@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { desktopFields, hitsField } from "../clients/pi-roam/desktop-fields.ts";
 import { HOLD_MS, Trackpad } from "../clients/pi-roam/desktop-trackpad.ts";
 import type { PadAct } from "../clients/pi-roam/desktop-trackpad.ts";
 import { followed, pinched, resting, UNZOOMED } from "../clients/pi-roam/desktop-zoom.ts";
@@ -76,5 +77,40 @@ describe("desktop phone trackpad", () => {
     expect(settled.scale).toBeCloseTo(2, 2);
     const shifted = followed(settled, { x: 0.98, y: 0.5 }, room);
     expect(shifted.x).toBeLessThan(settled.x);
+  });
+});
+
+describe("the desktop's editable areas", () => {
+  it("keeps only geometry and compares in screen pixels even when the video changes resolution", () => {
+    const fields = desktopFields(
+      JSON.stringify({
+        type: "desktop-fields",
+        width: 1280,
+        height: 800,
+        rects: [
+          [120, 350, 340, 100],
+          [0, 0, 1, 1, "not geometry"],
+          [null, 2, 3, 4],
+        ],
+        value: "sample password",
+      }),
+    );
+    expect(fields).toEqual({
+      type: "desktop-fields",
+      width: 1280,
+      height: 800,
+      rects: [[120, 350, 340, 100]],
+    });
+    expect(hitsField(fields, { x: 0.2, y: 0.5 })).toBe(true);
+    expect(hitsField(fields, { x: 0.2, y: 0.7 })).toBe(false);
+    expect(hitsField(undefined, { x: 0.2, y: 0.5 })).toBe(false);
+    for (const input of [
+      "invalid",
+      "{}",
+      '{"type":"clipboard","width":1,"height":1,"rects":[]}',
+      '{"type":"desktop-fields","width":0,"height":1,"rects":[]}',
+    ]) {
+      expect(desktopFields(input)).toBeUndefined();
+    }
   });
 });

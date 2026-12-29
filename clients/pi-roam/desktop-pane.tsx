@@ -80,18 +80,19 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => P
 	const session = useRef<DesktopSession | undefined>(undefined);
 	const [state, setState] = useState<DesktopState>({ kind: "starting" });
 	const latest = useRef(connect);
+	const pasteHint = t("pasteHint");
 	useLayoutEffect(() => {
 		latest.current = connect;
 	});
 	useEffect(() => {
 		if (canvas.current === null) return;
-		const started = new DesktopSession(canvas.current, (channel) => latest.current(channel), setState);
+		const started = new DesktopSession(canvas.current, (channel) => latest.current(channel), setState, { pasteHint });
 		session.current = started;
 		return () => {
 			started.stop();
 			session.current = undefined;
 		};
-	}, []);
+	}, [pasteHint]);
 	const said =
 		state.kind === "live"
 			? undefined
@@ -117,6 +118,15 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => P
 				</Text>
 			)}
 			<div className={styles.keys}>
+				<Button
+					density="compact"
+					hierarchy="secondary"
+					disabled={state.kind !== "live"}
+					onMouseDown={(event) => event.preventDefault()}
+					onClick={() => session.current?.paste()}
+				>
+					{t("paste")}
+				</Button>
 				<Button
 					density="compact"
 					hierarchy="secondary"

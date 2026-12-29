@@ -134,6 +134,7 @@ import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
@@ -4703,9 +4704,28 @@ export class Agent extends DurableObject<Env> {
       return gateway;
     }
     const { 0: client, 1: server } = new WebSocketPair();
-    server.addEventListener("message", () => this.sandbox.noteInteraction());
+    const fields = new AbortController();
+    let watching = false;
+    server.addEventListener("message", (event) => {
+      if (event.data !== FIELD_REQUEST) {
+        this.sandbox.noteInteraction();
+        return;
+      }
+      // Waymote closes a control socket on any command it doesn't recognise.
+      event.stopImmediatePropagation();
+      if (!watching) {
+        watching = true;
+        this.ctx.waitUntil(this.sandbox.watchDesktopFields(server, fields.signal));
+      }
+    });
     const joined = joinSockets(server, upstream);
-    this.ctx.waitUntil(joined.then(() => this.sandbox.clientLeft()));
+    server.send(FIELD_OFFER);
+    this.ctx.waitUntil(
+      joined.then(() => {
+        fields.abort();
+        return this.sandbox.clientLeft();
+      }),
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 

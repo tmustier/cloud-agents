@@ -18,6 +18,8 @@ import {
   vi,
 } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
+import { desktopFields, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
@@ -1833,6 +1835,57 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       expect(picture).toMatchObject({ partOf: expect.any(String) });
       expect(Number(picture?.["size"])).toBeGreaterThan(1000);
     }, poll);
+
+    const shell = terminal(agentId, expect);
+    const control = openAuthenticatedWebSocket(
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/control`,
+      apiToken,
+    );
+    let boxes: DesktopFields | undefined;
+    let active = false;
+    control.addEventListener("message", ({ data }) => {
+      if (data === FIELD_OFFER) {
+        control.send(FIELD_REQUEST);
+        control.send("acquire");
+      } else if (typeof data === "string") {
+        const message: unknown = JSON.parse(data);
+        if (isJsonObject(message) && message["type"] === "control-state") {
+          active = message["state"] === "active";
+        }
+        boxes = desktopFields(data) ?? boxes;
+      }
+    });
+    try {
+      await shell.see('{"type":"live"}');
+      shell.type(
+        `agent-browser open "data:text/html,<input id=p type=password style='position:fixed;left:300px;top:220px;width:400px;height:80px;box-sizing:border-box'>" && agent-browser click '#p' && echo field-''ready\r`,
+      );
+      await shell.see("field-ready");
+      await vi.waitFor(() => {
+        expect(active).toBe(true);
+        expect(boxes).toMatchObject({
+          width: 1280,
+          height: 800,
+          rects: [[300, expect.any(Number), 400, 80]],
+        });
+      }, poll);
+      control.send(
+        JSON.stringify({ type: "text", action: "commit", text: "dümmY!北🚲", sequence: 1 }),
+      );
+      shell.type(
+        `agent-browser wait --fn 'document.querySelector("input").value === "dümmY!北🚲"' && pgrep -x desktop-fields >/dev/null && echo typed-''once\r`,
+      );
+      await shell.see("typed-once");
+      control.close();
+      shell.type(
+        "while pgrep -x desktop-fields >/dev/null; do sleep 0.1; done; echo viewer-''gone; exit\r",
+      );
+      await shell.see("viewer-gone");
+      await shell.ended();
+    } finally {
+      control.close();
+      shell.close();
+    }
   });
 
   it("synthesizes speech and bridges a live voice room through the speech container", async ({

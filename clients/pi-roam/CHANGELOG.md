@@ -10,6 +10,8 @@
 
 ### Changed
 
+- On a phone, the Desktop clicks where you tap and asks for the keyboard on recognised Chrome text fields.
+  Paste sends text directly, without putting it on the sandbox clipboard.
 - News that ends a watch on GitHub says what happened, and no longer "You are no longer watching it", which was meant
   for the agent.
 

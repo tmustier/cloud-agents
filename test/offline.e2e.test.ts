@@ -3275,6 +3275,128 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return opened;
   };
 
+  it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
+    const id = await start("Desktop phone");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      `(() => {
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
+        const request = window.fetch;
+        window.fetch = (url, init) => String(url).endsWith('/desktop') ? Promise.resolve(Response.json({ok:true})) : request(url, init);
+        const Real = window.WebSocket;
+        window.clicks = [];
+        window.commits = [];
+        window.copies = [];
+        window.WebSocket = class extends EventTarget {
+          static OPEN = 1;
+          constructor(url, ...rest) {
+            super();
+            if (!String(url).includes('/desktop/')) return new Real(url, ...rest);
+            this.readyState = 0;
+            setTimeout(() => {
+              if (this.readyState === 3) return;
+              this.readyState = 1;
+              this.dispatchEvent(new Event('open'));
+              if (String(url).endsWith('/control')) {
+                window.grant = () => this.tell({type:'control-state', state:'active'});
+                this.tell({type:'desktop-fields'});
+              }
+            }, 0);
+          }
+          tell(value) { this.dispatchEvent(new MessageEvent('message', {data: JSON.stringify(value)})); }
+          send(frame) {
+            if (frame === 'desktop-fields') {
+              this.tell({type:'desktop-fields', width:1600, height:900, rects:[[240,520,320,130]]});
+              window.offered = true;
+            } else if (frame instanceof ArrayBuffer) {
+              const record = new DataView(frame);
+              if (record.getUint8(1) === 1) this.at = [4,8].map(offset => record.getUint32(offset,true) / 65535);
+              if (record.getUint8(1) === 2 && record.getUint8(2) === 1) clicks.push(this.at);
+            } else if (frame.startsWith('{')) {
+              const data = JSON.parse(frame);
+              if (data.type === 'text' && data.action === 'commit') commits.push(data.text);
+              if (data.type === 'clipboard-write') copies.push(data.text);
+            }
+          }
+          close() { this.readyState = 3; }
+        };
+      })()`,
+    );
+    await during(async () => {
+      await page.enableTouch();
+      await until(
+        'window.offered === true && document.querySelector(".desktop .screen:not([data-dim])") !== null',
+      );
+      const { value } = await page.run(`(() => {
+        const canvas = document.querySelector('.desktop canvas');
+        canvas.width = 1600;
+        canvas.height = 900;
+        const { left, top, width, height } = canvas.getBoundingClientRect();
+        return { x: left + width / 4, y: top + height / 2 + width * 135 / 1600 };
+      })()`);
+      if (
+        !isJsonObject(value) ||
+        typeof value["x"] !== "number" ||
+        typeof value["y"] !== "number"
+      ) {
+        throw new Error("No desktop");
+      }
+      const tap = async (x: number, y: number) => {
+        await page.touch("touchStart", x, y);
+        await page.touch("touchEnd");
+      };
+      await tap(value["x"], value["y"]);
+      const focused = `document.activeElement.matches('.desktop .screen input[type="password"]')`;
+      expect((await page.run(focused)).value).toBe(true);
+      expect((await page.run("clicks")).value).toEqual([
+        [expect.closeTo(0.25, 2), expect.closeTo(0.65, 2)],
+      ]);
+      await page.type("a");
+      await page.type("b");
+      await page.run(`navigator.clipboard.readText = async () => 'p!£北🚲'`);
+      await press(".desktop-keys button:first-child");
+      expect((await page.run("commits")).value).toEqual([]);
+      await page.run("grant()");
+      expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲");
+      await page.run(`navigator.clipboard.readText = async () => { throw new Error('denied') }`);
+      await press(".desktop-keys button:first-child");
+      await until(`document.activeElement.matches('input[data-paste]')`);
+      await page.run(`(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', 'sample-Ù');
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable:true}));
+      })()`);
+      expect((await page.run("document.activeElement.value")).value).toBe("");
+      expect((await page.run("commits.at(-1)")).value).toBe("sample-Ù");
+      await page.run(
+        `navigator.clipboard.readText = () => new Promise(resolve => { window.finishPaste = resolve })`,
+      );
+      await press(".desktop-keys button:first-child");
+      await page.run(
+        `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', code:'Tab'})); finishPaste('stale after Tab')`,
+      );
+      await press(".desktop-keys button:first-child");
+      await tap(value["x"] + 180, value["y"]);
+      expect((await page.run(focused)).value).toBe(false);
+      await page.run(`finishPaste('stale')`);
+      expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲sample-Ù");
+      expect((await page.run("copies")).value).toEqual([]);
+      await tap(value["x"], 100);
+      expect((await page.run("clicks.length")).value).toBe(2);
+      await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
+      await page.run("window.wasOpen = true; location.reload()");
+      await until(`!window.wasOpen && window.offered === true`);
+      expect(
+        (
+          await page.run(
+            `document.querySelector('.desktop-keys [aria-label="Switch to direct tap"]')?.getAttribute('aria-pressed')`,
+          )
+        ).value,
+      ).toBe("true");
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

@@ -15,6 +15,8 @@ import type {
 import script from "./changes.py?raw";
 import branchesScript from "./branches.py?raw";
 import typeSecretScript from "./type-secret.mjs?raw";
+import fieldsScript from "./desktop-fields.mjs?raw";
+import { desktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
@@ -809,6 +811,47 @@ export class Sandbox {
         throw new Error(
           new TextDecoder().decode(stderr).trim() || "Could not reset browser connections",
         );
+      }
+    }
+  }
+
+  /** Sends changes to the editable areas of the front tab for as long as a touch viewer is connected. */
+  async watchDesktopFields(socket: WebSocket, signal: AbortSignal): Promise<void> {
+    try {
+      const proc = await this.#container.exec(["node", "--input-type=module", "-e", fieldsScript], {
+        signal,
+        stderr: "ignore",
+        env: SHELL_ENV,
+      });
+      if (proc.stdout === null) {
+        proc.kill();
+        throw new Error("Container exec did not expose stdout");
+      }
+      let partial = "";
+      await Promise.all([
+        proc.exitCode,
+        proc.stdout.pipeThrough(new TextDecoderStream()).pipeTo(
+          new WritableStream<string>({
+            write(chunk) {
+              const lines = (partial + chunk).split("\n");
+              partial = lines.pop() ?? "";
+              for (const line of lines) {
+                const fields = desktopFields(line);
+                if (fields && socket.readyState === WebSocket.OPEN) {
+                  socket.send(JSON.stringify(fields));
+                }
+              }
+            },
+          }),
+        ),
+      ]);
+    } catch (error) {
+      if (!signal.aborted) {
+        throw error;
+      }
+    } finally {
+      if (!signal.aborted && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "desktop-fields", width: 1, height: 1, rects: [] }));
       }
     }
   }
