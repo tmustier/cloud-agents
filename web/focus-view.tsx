@@ -1,5 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
@@ -13,7 +13,8 @@ import type { Approval, Models } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
-import { usePutOff } from "./away.ts";
+import { ReplyBox, ReplyLine } from "./card-reply.tsx";
+import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
@@ -27,7 +28,7 @@ import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
 import { go, problemOf, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { nextMorning } from "./later.ts";
+import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -36,12 +37,13 @@ import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { PLACE_PATHS } from "./places.ts";
+import { PictureViewer } from "./pictures.tsx";
 import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { readSinceAsked, useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
-import { followSwipes } from "./swipe.ts";
+import { followSwipes, scrollsBack } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how long the cloud is glad that something was settled.
 const GLAD_MS = 900;
@@ -49,11 +51,30 @@ const GLAD_MS = 900;
 const MOST_DOTS = 8;
 // agent-default (not a user rule): 2026-12-29 — how many agents at work drift by.
 const MOST_DRIFTING = 3;
-// agent-default (not a user rule): 2026-12-29 — how far a card goes to the left before it is put off, and how much further its speed carries it.
-const FAR = 110;
+// agent-default (not a user rule): 2026-12-29 — how far a card is swiped before the next one comes, and how much further its speed carries it.
+const FAR = 90;
 const CARRY_MS = 200;
+// agent-default (not a user rule): 2026-12-29 — how much of a swipe a card follows where there is none to go to.
+const STOPPED = 0.25;
+/** How far apart two cards are as one follows the other, as in places.css. */
+const APART_PX = 12;
+const FLIP = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 
 type Refresh = () => Promise<void>;
+type Way = 1 | -1;
+type Flips = {
+  hasBefore: boolean;
+  hasAfter: boolean;
+  /** To the card after this one or before it, from where a finger that moved it `by` pixels let go. */
+  flip: (way: Way, by?: number) => void;
+};
+
+/** The message box of the card that a part of it is on. */
+const CardReplyContext = createContext({
+  answers: new LiveAnswers(),
+  isReplying: false,
+  reply: () => {},
+});
 
 /** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
 export function FocusView({
@@ -67,6 +88,7 @@ export function FocusView({
   isShown,
   isReady,
   dismiss,
+  beginReply,
   refresh,
   onMenu,
 }: {
@@ -86,18 +108,46 @@ export function FocusView({
   isReady: boolean;
   /** Takes a card away until its agent says something new; without `isGone` it is back. */
   dismiss: (key: string, isGone?: boolean) => void;
+  beginReply: BeginReply;
   refresh: Refresh;
   onMenu: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
   const [left, setLeft] = useState<string>();
+  const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
+  const [flipped, setFlipped] = useState<{ way: Way; to: string; by: number }>();
   // A card taken back is the one to see, not the one that came after it.
   const item =
-    items.find(({ key }) => key === left) ?? items.find(({ key }) => key === chosen) ?? items[0];
+    items.find(({ key }) => key === left) ??
+    items.find(({ key }) => key === chosen) ??
+    items.find(({ key }) => !passed.has(key)) ??
+    items[0];
   if (item?.key !== chosen) {
     setLeft(item?.key === left ? undefined : chosen);
     setChosen(item?.key);
   }
+  const at = items.findIndex(({ key }) => key === item?.key);
+  const going = useRef<Way>(undefined);
+  const hasBefore = at > 0;
+  const flips: Flips = {
+    hasBefore,
+    hasAfter: at < items.length - 1,
+    flip: (way, by = 0) => {
+      const to = items[at + way]?.key;
+      if (item === undefined || to === undefined) {
+        return;
+      }
+      going.current = way;
+      setPassed((before) =>
+        way === 1
+          ? new Set([...before, item.key])
+          : new Set([...before].filter((one) => one !== to)),
+      );
+      setFlipped({ way, to, by });
+      setLeft(undefined);
+      setChosen(to);
+    },
+  };
   const [last, setLast] = useState({ count: items.length, settled: 0 });
   if (last.count !== items.length) {
     setLast({
@@ -105,7 +155,7 @@ export function FocusView({
       settled: last.settled + Number(items.length < last.count),
     });
   }
-  const after = items[items.findIndex(({ key }) => key === item?.key) + 1]?.agent;
+  const after = items[at + 1]?.agent;
   useEffect(() => {
     if (after !== undefined) {
       void readSinceAsked(after);
@@ -116,22 +166,21 @@ export function FocusView({
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
   useFlight(hero, isShown);
+  const screen = useRef<HTMLElement>(null);
+  useFlipSwipe(screen, flips);
   useMoves(hero, item?.key);
   const mood: Mood = isGlad ? "glad" : !isClear ? "open" : working.length > 0 ? "glad" : "asleep";
   return (
-    <section className="chat focus" aria-label="Focus" data-clear={isClear ? "" : undefined}>
+    <section
+      ref={screen}
+      className="chat focus"
+      aria-label="Focus"
+      data-clear={isClear ? "" : undefined}
+      data-flips-back={hasBefore ? "" : undefined}
+    >
       <header className="bar">
         <PlainMenuButton onPress={onMenu} />
         <h1>Focus</h1>
-        {items.length > 0 && (
-          <span className="to-go" role="status" aria-label={`${items.length} to look at`}>
-            {items.length > MOST_DOTS
-              ? items.length
-              : items.map(({ key }) => (
-                  <i key={key} data-now={key === item?.key ? "" : undefined} />
-                ))}
-          </span>
-        )}
       </header>
       <div className="sky" aria-hidden="true">
         {working.slice(0, MOST_DRIFTING).map((name) => (
@@ -166,7 +215,11 @@ export function FocusView({
                 key={item.key}
                 item={item}
                 agents={agents}
+                flips={flips}
+                came={flipped?.to === item.key ? flipped : undefined}
+                going={going}
                 dismiss={dismiss}
+                beginReply={beginReply}
                 refresh={refresh}
                 hero={hero}
               />
@@ -186,7 +239,19 @@ export function FocusView({
           )
         )}
       </div>
-      {isNarrow && <StartNew projects={projects} models={models} refresh={refresh} />}
+      {items.length > 1 && <Pager items={items} at={at} flips={flips} />}
+      {isShown && <PictureViewer />}
+      {isNarrow && (
+        <HoldNew
+          label="New agent"
+          recent={projects}
+          project={undefined}
+          models={models}
+          onPress={startNew}
+          onSaid={showThreads}
+          onStarted={refresh}
+        />
+      )}
     </section>
   );
 }
@@ -200,31 +265,37 @@ const showThreads = () => {
   }
 };
 
-/** On a phone, where the list and its + are not beside Focus, what leads to a new agent. */
-function StartNew({
-  projects,
-  models,
-  refresh,
-}: {
-  projects: ReadonlyArray<InProject>;
-  models: Models | undefined;
-  refresh: Refresh;
-}) {
+/** Where this card is among all of them, and the way to the others. */
+function Pager({ items, at, flips }: { items: ReadonlyArray<Item>; at: number; flips: Flips }) {
+  const place = `${at + 1} of ${items.length}`;
   return (
-    <div className="start-new">
-      <button type="button" onClick={startNew}>
-        New agent…
+    <nav className="pager" aria-label="Cards">
+      <button
+        ref={ticks}
+        type="button"
+        className="icon"
+        aria-label="Previous card"
+        disabled={!flips.hasBefore}
+        onClick={() => flips.flip(-1)}
+      >
+        <BackIcon />
       </button>
-      <HoldNew
-        label="New agent"
-        recent={projects}
-        project={undefined}
-        models={models}
-        onPress={startNew}
-        onSaid={showThreads}
-        onStarted={refresh}
-      />
-    </div>
+      <span role="status" aria-label={place}>
+        {items.length > MOST_DOTS
+          ? place
+          : items.map(({ key }, index) => <i key={key} data-now={index === at ? "" : undefined} />)}
+      </span>
+      <button
+        ref={ticks}
+        type="button"
+        className="icon"
+        aria-label="Next card"
+        disabled={!flips.hasAfter}
+        onClick={() => flips.flip(1)}
+      >
+        <ChevronIcon />
+      </button>
+    </nav>
   );
 }
 
@@ -260,8 +331,8 @@ function useMoves(ref: RefObject<HTMLElement | null>, key: string | undefined): 
 }
 const spotBefore = new WeakMap<HTMLElement, ReturnType<typeof spotOf>>();
 
-/** Lets a card that is gone leave the way it went: up when it was settled, to the left when it was put off. */
-function useLeaving(ref: RefObject<HTMLElement | null>): void {
+/** Lets a card that is gone leave the way it went: up when it was settled, sideways when another was looked at. */
+function useLeaving(ref: RefObject<HTMLElement | null>, going: RefObject<Way | undefined>): void {
   useLayoutEffect(() => {
     const card = ref.current;
     const deck = card?.parentElement;
@@ -269,11 +340,11 @@ function useLeaving(ref: RefObject<HTMLElement | null>): void {
       return undefined;
     }
     return () => {
-      deck.style.removeProperty("--off");
+      const way = going.current;
+      going.current = undefined;
       if (prefersReducedMotion() || card.closest(".place")?.hasAttribute("data-under") !== false) {
         return;
       }
-      const isPutOff = card.style.translate !== "";
       const { offsetLeft: x, offsetTop: y, offsetWidth: width } = card;
       const ghost = document.createElement("article");
       ghost.className = card.className;
@@ -282,59 +353,86 @@ function useLeaving(ref: RefObject<HTMLElement | null>): void {
       ghost.ariaHidden = "true";
       ghost.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;margin:0;z-index:2`;
       deck.append(ghost);
-      const going = ghost.animate(
-        [
-          { translate: card.style.translate || "0 0", rotate: card.style.rotate || "0deg" },
-          isPutOff
-            ? { translate: "-120% 0", rotate: "-6deg", opacity: 0.4 }
-            : { translate: "0 -70px", scale: 0.96, opacity: 0 },
-        ],
-        { duration: 260, easing: "cubic-bezier(0.33, 1, 0.68, 1)", fill: "forwards" },
-      );
+      const from = { translate: card.style.translate || "0 0" };
+      const leaving =
+        way === undefined
+          ? ghost.animate([from, { translate: "0 -70px", scale: 0.96, opacity: 0 }], {
+              duration: 260,
+              easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+              fill: "forwards",
+            })
+          : ghost.animate([from, { translate: `${-way * (width + APART_PX)}px 0` }], {
+              ...FLIP,
+              fill: "forwards",
+            });
       const over = () => ghost.remove();
-      going.addEventListener("finish", over);
-      going.addEventListener("cancel", over);
+      leaving.addEventListener("finish", over);
+      leaving.addEventListener("cancel", over);
     };
+  }, [ref, going]);
+}
+
+/** Lets a card that was flipped to follow the one that it takes the place of. */
+function useArriving(
+  ref: RefObject<HTMLElement | null>,
+  came: { way: Way; by: number } | undefined,
+): void {
+  const first = useRef(came);
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (card !== null && first.current !== undefined && !prefersReducedMotion()) {
+      const { way, by } = first.current;
+      card.animate(
+        [{ translate: `${way * (card.offsetWidth + APART_PX) + by}px 0` }, { translate: "0 0" }],
+        FLIP,
+      );
+    }
   }, [ref]);
 }
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new";
 
-/** Swipes a card to the left. */
-function usePutOffSwipe(ref: RefObject<HTMLElement | null>, onPutOff: () => void): void {
-  const latest = useRef(onPutOff);
+/**
+ * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on
+ * its way. From the first a swipe back is for the menu.
+ */
+function useFlipSwipe(ref: RefObject<HTMLElement | null>, flips: Flips): void {
+  const latest = useRef(flips);
   useEffect(() => {
-    latest.current = onPutOff;
-  }, [onPutOff]);
+    latest.current = flips;
+  }, [flips]);
   useEffect(() => {
-    const card = ref.current;
-    if (card === null) {
+    const screen = ref.current;
+    if (screen === null) {
       return undefined;
     }
-    const rest = () => {
-      card.style.removeProperty("translate");
-      card.style.removeProperty("rotate");
-      card.parentElement?.style.removeProperty("--off");
-    };
-    return followSwipes<HTMLElement>(card, {
-      start: (target) => (target.closest(NOT_FROM) === null ? card : undefined),
-      goes: (_, by) => by < 0,
-      move: (_, by) => {
-        const off = Math.min(by, 0);
-        card.style.transition = "none";
-        card.style.translate = `${off}px 0`;
-        card.style.rotate = `${off / 60}deg`;
-        card.parentElement?.style.setProperty("--off", String(Math.min(1, -off / FAR)));
+    return followSwipes<{ card: HTMLElement; target: Element }>(screen, {
+      start: (target) => {
+        const card = screen.querySelector<HTMLElement>(".focus-card:not([inert])");
+        return card === null || target.closest(NOT_FROM) !== null ? undefined : { card, target };
       },
-      end: (_, by, speed) => {
+      goes: ({ target }, by) =>
+        by < 0 || (latest.current.hasBefore && !scrollsBack(target, screen)),
+      move: ({ card }, by) => {
+        const { hasBefore, hasAfter } = latest.current;
+        const isStopped = by < 0 ? !hasAfter : !hasBefore;
+        for (const animation of card.getAnimations()) {
+          animation.finish();
+        }
+        card.style.transition = "none";
+        card.style.translate = `${isStopped ? by * STOPPED : by}px 0`;
+      },
+      end: ({ card }, by, speed) => {
+        const { hasBefore, hasAfter, flip } = latest.current;
+        const to = by + speed * CARRY_MS;
         card.style.removeProperty("transition");
-        if (by + speed * CARRY_MS < -FAR) {
-          latest.current();
-          // Without a press to take back, nothing would take the card away.
-          setTimeout(rest, CARRY_MS);
+        if (to < -FAR && by < 0 && hasAfter) {
+          flip(1, by);
+        } else if (to > FAR && by > 0 && hasBefore) {
+          flip(-1, by);
         } else {
-          rest();
+          card.style.removeProperty("translate");
         }
       },
     });
@@ -344,26 +442,39 @@ function usePutOffSwipe(ref: RefObject<HTMLElement | null>, onPutOff: () => void
 function Card({
   item,
   agents,
+  flips,
+  came,
+  going,
   dismiss,
+  beginReply,
   refresh,
   hero,
 }: {
   item: Item;
   agents: ReadonlyArray<AgentRow>;
+  flips: Flips;
+  /** How it was flipped to, when it was. */
+  came: { way: Way; by: number } | undefined;
+  /** Which way the card that leaves is flipped. */
+  going: RefObject<Way | undefined>;
   dismiss: (key: string, isGone?: boolean) => void;
+  beginReply: BeginReply;
   refresh: Refresh;
   hero: RefObject<HTMLElement | null>;
 }) {
   const { agent, head } = item;
   const card = useRef<HTMLElement>(null);
-  const putOff = usePutOff(refresh);
   const archive = useAskArchive(refresh);
-  useLeaving(card);
-  usePutOffSwipe(card, () => putOff(head, nextMorning(Date.now())));
+  useLeaving(card, going);
+  useArriving(card, came);
   useHeroOn(card, hero);
+  const [isReplying, setReplying] = useState(false);
+  const [answers] = useState(() => new LiveAnswers());
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
   const isTold = item.kind === "result" || item.kind === "said";
+  const hasReply = isTold || item.kind === "failure";
+  const reply = () => setReplying(true);
   const { report } = useHeld();
   const gotIt = () => {
     const { key } = item;
@@ -380,32 +491,46 @@ function Card({
   useOffered([
     { name: "later", label: `Hide ${head.name} until later`, run: later },
     ...(isTold ? [{ name: "archive", label: `Archive ${head.name}`, run: putAway }] : []),
-    { name: "reply", label: `Open ${agent.name}`, run: open },
+    ...(hasReply ? [{ name: "reply", label: `Reply to ${agent.name}`, run: reply }] : []),
+    { name: hasReply ? "open" : "reply", label: `Open ${agent.name}`, run: open },
+    ...(flips.hasAfter ? [{ name: "next", label: "Next card", run: () => flips.flip(1) }] : []),
+    ...(flips.hasBefore
+      ? [{ name: "previous", label: "Previous card", run: () => flips.flip(-1) }]
+      : []),
   ]);
   return (
-    <>
-      <span className="put-off" aria-hidden="true">
-        Tomorrow
-      </span>
-      <article ref={card} className="focus-card" aria-label={agent.name}>
-        <p className="who">
-          <b>{agent.name}</b>
-          {agent.id !== head.id && <span>for {head.name}</span>}
-          <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
-        </p>
-        <div className="what">
+    <article
+      ref={card}
+      className="focus-card"
+      aria-label={agent.name}
+      data-came={came === undefined ? undefined : ""}
+    >
+      <p className="who">
+        <b>{agent.name}</b>
+        {agent.id !== head.id && <span>for {head.name}</span>}
+        <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
+      </p>
+      <div className="what">
+        <CardReplyContext value={{ answers, isReplying, reply }}>
           <What item={item} dismiss={dismiss} refresh={refresh} />
-        </div>
+        </CardReplyContext>
+      </div>
+      {isReplying ? (
+        <ReplyBox
+          agent={agent}
+          answers={answers}
+          beginReply={beginReply}
+          dismiss={(isGone) => dismiss(item.key, isGone)}
+          onShut={() => setReplying(false)}
+        />
+      ) : (
+        hasReply && <ReplyLine agent={agent} onOpen={reply} />
+      )}
+      {!isReplying && (
         <footer>
-          {item.kind === "said" ? (
-            <button ref={ticks} type="button" onClick={gotIt}>
-              Got it
-            </button>
-          ) : (
-            <button type="button" onClick={open}>
-              Open thread
-            </button>
-          )}
+          <button type="button" onClick={open}>
+            Open thread
+          </button>
           {isTold && (
             <button ref={ticks} type="button" onClick={putAway}>
               Archive
@@ -415,13 +540,13 @@ function Card({
             Later
           </button>
           {isTold && (
-            <Button ref={ticks} onClick={item.kind === "said" ? open : gotIt}>
-              {item.kind === "said" ? "Reply" : "Got it"}
+            <Button ref={ticks} onClick={gotIt}>
+              Got it
             </Button>
           )}
         </footer>
-      </article>
-    </>
+      )}
+    </article>
   );
 }
 
@@ -685,11 +810,14 @@ function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
   );
 }
 
-/** Has what is picked in a page wait in the message box of its chat, as it does there. */
+/** Has what is picked in a page wait in the message box, as it does in the chat. */
 function Answering({ id, children }: { id: string; children: ReactNode }) {
-  const [answers] = useState(() => new LiveAnswers());
+  const { answers, isReplying, reply } = useContext(CardReplyContext);
   const [hasPicked, setPicked] = useState(false);
   useEffect(() => {
+    if (isReplying) {
+      return undefined;
+    }
     let message = storedDraft(id);
     answers.update(message);
     return answers.attach((change) => {
@@ -698,12 +826,12 @@ function Answering({ id, children }: { id: string; children: ReactNode }) {
       answers.update(message);
       setPicked(message.some((part) => typeof part !== "string" && part.kind === "answer"));
     });
-  }, [answers, id]);
+  }, [answers, id, isReplying]);
   return (
     <LiveAnswersContext value={answers}>
       {children}
-      {hasPicked && (
-        <Button ref={ticks} onClick={() => go(`/a/${id}`)}>
+      {hasPicked && !isReplying && (
+        <Button ref={ticks} onClick={reply}>
           Reply with your pick
         </Button>
       )}

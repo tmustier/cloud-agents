@@ -261,7 +261,7 @@ const CARRY_MS = 200;
 const CLOSED_MS = 400;
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, dialog, [role='dialog']";
+  "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, .focus[data-flips-back], dialog, [role='dialog']";
 
 /**
  * Lets a swipe to the right push the place on screen aside, which shows the menu under it, as a chat pushed aside shows

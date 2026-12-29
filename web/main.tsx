@@ -412,6 +412,7 @@ function Page() {
             isShown={!isOver}
             isReady={agents !== undefined}
             dismiss={dismiss}
+            beginReply={beginReply}
             refresh={refresh}
             onMenu={menu.toggle}
           />
