@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
+import { isOnHomeScreen } from "./home-screen.tsx";
 import type { Directory } from "./api.ts";
 import { ServiceDirectory, ServiceIcon } from "./connector-directory.tsx";
 import {
@@ -22,9 +23,6 @@ import type { Read } from "./settings-part.tsx";
 // agent-default (not a user rule): 2026-12-27 — how soon a connection that is being made is looked at again.
 const AGAIN_MS = 2000;
 const NO_SERVICES: Directory = { services: [], closed: [] };
-
-/** On a phone's home screen a sign-in opens over the page, in a browser that may not be signed in to it. */
-const isOnHomeScreen = window.matchMedia("(display-mode: standalone)").matches;
 
 const serviceOf = (row: ConnectorStatusRow): string => row.service ?? row.id;
 const isConnected = ({ state }: ConnectorStatusRow): boolean => state === "ready";
@@ -107,6 +105,7 @@ export function Connections({
   ) => {
     const { authUrl, needsApp, error } = await api.connect(row.id, {
       ...of,
+      // On a phone's home screen a sign-in opens over the page, in a browser that may not be signed in to it.
       returns: !isOnHomeScreen,
     });
     if (error !== undefined) {
