@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDaemonToken, isOnlyPings, relayDaemon } from "../src/machine";
+import { isDaemonToken, isDesktopBookkeeping, isOnlyPings, relayDaemon } from "../src/machine";
 
 function setUp(output: ReadableStream<Uint8Array>) {
   const written: Array<string> = [];
@@ -121,5 +121,26 @@ describe("a client's keepalive", () => {
     expect(isOnlyPings(joined(ping, frame(1, "{}")))).toBe(false);
     expect(isOnlyPings(joined(ping.subarray(0, 8)))).toBe(false);
     expect(isOnlyPings(new ArrayBuffer(0))).toBe(false);
+  });
+});
+
+describe("a desktop viewer's messages", () => {
+  it("count as use only when someone types, points or copies", () => {
+    expect(isDesktopBookkeeping(JSON.stringify({ type: "ping", id: 3 }))).toBe(true);
+    expect(isDesktopBookkeeping(JSON.stringify({ type: "feedback", queue: 0, fps: 30 }))).toBe(
+      true,
+    );
+    expect(isDesktopBookkeeping(JSON.stringify({ type: "display-presented", generation: 2 }))).toBe(
+      true,
+    );
+    expect(
+      isDesktopBookkeeping(JSON.stringify({ type: "text", action: "preedit", text: "a" })),
+    ).toBe(false);
+    expect(isDesktopBookkeeping(JSON.stringify({ type: "clipboard-write", text: "a" }))).toBe(
+      false,
+    );
+    expect(isDesktopBookkeeping("release")).toBe(false);
+    expect(isDesktopBookkeeping("{not json")).toBe(false);
+    expect(isDesktopBookkeeping(new ArrayBuffer(4))).toBe(false);
   });
 });
