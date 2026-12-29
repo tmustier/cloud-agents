@@ -19,8 +19,7 @@ type Copying = {
 };
 
 /**
- * Each owner's queryable copy of their agents' transcripts. A query first copies what the agents said since the last
- * one, from each agent that did something since, then runs in a transaction that is always rolled back.
+ * Each owner's queryable copy of their agents' transcripts. Reads run in a transaction that is always rolled back.
  */
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
@@ -35,15 +34,10 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addSandboxEvent(agentId, at, event);
   }
 
-  async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {
-    const notCopied = await this.#copied(owner);
-    return { ...this.#readOnly(query), notCopied };
-  }
-
   // Cloudflare ends a chain of calls between Workers and Durable Objects at 16, and work an object goes on with after
   // answering continues the chain of whichever call reached it last. A copy made for the asking agent would put every
   // busy agent two calls further along that agent's chain, and their queries further again. An alarm starts a new one.
-  async #copied(owner: string): Promise<Array<string>> {
+  async copy(owner: string): Promise<Array<string>> {
     if (this.#copying === undefined) {
       const {
         promise: done,
@@ -114,10 +108,11 @@ export class Sessions extends DurableObject<Env> {
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, worker));
+    this.#store.optimize();
     return failed;
   }
 
-  #readOnly(query: string): QueryResult {
+  read(query: string): QueryResult {
     let result: QueryResult | undefined;
     try {
       this.ctx.storage.transactionSync(() => {

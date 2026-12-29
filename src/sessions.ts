@@ -32,7 +32,7 @@ export type MessageRow = {
   toolName: string | null;
   isError: number | null;
   durationMs: number | null;
-  papercut?: string;
+  feedback?: string;
 };
 
 export type ToolCallRow = {
@@ -141,14 +141,31 @@ export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "
           isError: message.isError ? 1 : 0,
           durationMs: message.durationMs ?? null,
         };
-        if (message.toolName === "papercut" && !message.isError && isJsonObject(message.details)) {
-          result.papercut = JSON.stringify(message.details);
+        if (
+          FEEDBACK_TOOLS.includes(message.toolName) &&
+          !message.isError &&
+          isJsonObject(message.details)
+        ) {
+          result.feedback = JSON.stringify(message.details);
         }
         messages.push(result);
       }
     });
   }
   return { messages, toolCalls };
+}
+
+/** `papercut` until 29 December 2026, for snags alone. */
+const FEEDBACK_TOOLS = ["papercut", "feedback"];
+
+function renamePapercuts(sql: Sql): void {
+  const [old] = sql
+    .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'papercut_results'")
+    .toArray();
+  if (old !== undefined) {
+    sql.exec("DROP VIEW IF EXISTS papercuts");
+    sql.exec("ALTER TABLE papercut_results RENAME TO feedback_results");
+  }
 }
 
 /**
@@ -159,7 +176,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY, name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
     parent_id TEXT, project TEXT, repo TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-    archived_at INTEGER, cost REAL NOT NULL)`,
+    archived_at INTEGER, cost REAL NOT NULL, target TEXT, sandbox INTEGER)`,
   `CREATE TABLE IF NOT EXISTS messages (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER,
     role TEXT NOT NULL, source TEXT, author TEXT, model TEXT, text TEXT NOT NULL,
@@ -173,22 +190,23 @@ const SCHEMA = [
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
     arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`,
   "CREATE INDEX IF NOT EXISTS tool_calls_call ON tool_calls (agent_id, call_id)",
-  `CREATE TABLE IF NOT EXISTS papercut_results (
+  `CREATE TABLE IF NOT EXISTS feedback_results (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, details TEXT NOT NULL,
     PRIMARY KEY (agent_id, entry, seq))`,
-  `CREATE VIEW IF NOT EXISTS papercuts AS
+  `CREATE VIEW IF NOT EXISTS feedback AS
     SELECT r.agent_id, r.entry, r.tool_call_id AS call_id, r.at,
+      COALESCE(json_extract(p.details, '$.kind'), 'snag') AS kind,
       json_extract(p.details, '$.surface') AS surface, json_extract(p.details, '$.note') AS note,
-      json_extract(p.details, '$.context') AS context, a.repo,
+      json_extract(p.details, '$.wanted') AS wanted, json_extract(p.details, '$.context') AS context, a.repo,
       json_extract(p.details, '$.target') AS target, json_extract(p.details, '$.revision') AS revision,
       m.model, json_extract(p.details, '$.thinking') AS thinking, json_extract(p.details, '$.speed') AS speed,
       m.input_tokens + m.cache_read_tokens + m.cache_write_tokens + m.output_tokens AS context_tokens,
       json_extract(p.details, '$.contextWindow') AS context_window
-    FROM papercut_results p JOIN messages r USING (agent_id, entry, seq)
+    FROM feedback_results p JOIN messages r USING (agent_id, entry, seq)
     JOIN agents a USING (agent_id)
     LEFT JOIN messages m ON m.agent_id = r.agent_id AND m.role = 'assistant' AND m.entry = (
       SELECT MAX(c.entry) FROM tool_calls c WHERE c.agent_id = r.agent_id AND c.entry < r.entry
-        AND c.call_id = r.tool_call_id AND c.name = 'papercut')`,
+        AND c.call_id = r.tool_call_id AND c.name IN ('${FEEDBACK_TOOLS.join("', '")}'))`,
   `CREATE VIEW IF NOT EXISTS turns AS
     WITH starts AS (
       SELECT agent_id, entry, at, source, author,
@@ -214,9 +232,22 @@ export class SessionStore {
 
   constructor(sql: Sql) {
     this.#sql = sql;
+    renamePapercuts(sql);
     for (const statement of SCHEMA) {
       sql.exec(statement);
     }
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(agents)").toArray();
+    if (!columns.some(({ name }) => name === "target")) {
+      sql.exec("ALTER TABLE agents ADD COLUMN target TEXT");
+    }
+    if (!columns.some(({ name }) => name === "sandbox")) {
+      sql.exec("ALTER TABLE agents ADD COLUMN sandbox INTEGER");
+    }
+  }
+
+  optimize(): void {
+    // SQLite's 0x10000 includes tables this connection has not queried yet; 0x02 refreshes missing or stale statistics.
+    this.#sql.exec("PRAGMA optimize(0x10002)").toArray();
   }
 
   addSandboxEvent(
@@ -238,10 +269,11 @@ export class SessionStore {
     for (const agent of records) {
       this.#sql.exec(
         `INSERT INTO agents (agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at,
-           archived_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           archived_at, cost, target, sandbox) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, task = excluded.task, model = excluded.model,
            status = excluded.status, parent_id = excluded.parent_id, project = excluded.project, repo = excluded.repo,
-           updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost`,
+           updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost,
+           target = excluded.target, sandbox = excluded.sandbox`,
         agent.id,
         agent.name,
         agent.task,
@@ -254,6 +286,8 @@ export class SessionStore {
         agent.updatedAt,
         agent.archivedAt ?? null,
         agent.usageCost,
+        agent.target ?? "sandbox",
+        Number(agent.sandbox),
       );
     }
   }
@@ -304,13 +338,13 @@ export class SessionStore {
         row.isError,
         row.durationMs,
       );
-      if (row.papercut !== undefined) {
+      if (row.feedback !== undefined) {
         this.#sql.exec(
-          "INSERT OR IGNORE INTO papercut_results (agent_id, entry, seq, details) VALUES (?, ?, ?, ?)",
+          "INSERT OR IGNORE INTO feedback_results (agent_id, entry, seq, details) VALUES (?, ?, ?, ?)",
           agentId,
           row.entry,
           row.seq,
-          row.papercut,
+          row.feedback,
         );
       }
     }
