@@ -596,7 +596,12 @@ main > .place {
 
 /* agent-default (not a user rule): 2026-12-29 — enough to recall what was asked. */
 .asked > .clipped:not([data-state="whole"]) {
+  overflow: hidden;
   max-block-size: 6lh;
+}
+
+.asked > .clipped[data-state="cut"] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2lh), transparent);
 }
 
 .asked .said {
