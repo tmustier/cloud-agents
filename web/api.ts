@@ -51,8 +51,26 @@ export type Directory = {
 // agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
 const PROVIDER_TIMEOUT_MS = 60_000;
 
+let changes = 0;
+
+/** Whether the server still has to answer something that was sent to it. */
+export const isChanging = (): boolean => changes > 0;
+
+async function ask(path: string, init: RequestInit): Promise<Response> {
+  const asked = fetch(`/api${path}`, { redirect: "manual", ...init });
+  if (init.method === undefined || init.method === "GET") {
+    return asked;
+  }
+  changes += 1;
+  try {
+    return await asked;
+  } finally {
+    changes -= 1;
+  }
+}
+
 async function call(path: string, init: RequestInit = {}, emptyStatus?: number): Promise<Response> {
-  const response = await fetch(`/api${path}`, { redirect: "manual", ...init });
+  const response = await ask(path, init);
   if (response.type === "opaqueredirect" || response.status === 401) {
     throw new SignedOut();
   }
