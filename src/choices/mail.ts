@@ -10,7 +10,8 @@ export const gmail: Connector = {
   id: "gmail",
   url: "https://gmail.example.invalid/mcp",
   auth: "oauth",
-  access: "open",
+  access: "write",
+  free: ["create_draft"],
   description: "Gmail: Email: search, read, draft and send",
 };
 

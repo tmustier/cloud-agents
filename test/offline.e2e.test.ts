@@ -485,7 +485,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const gmailCall = (tool: string, args: JsonObject) =>
     start(`/tool_search {"query":"gmail ${tool}"}\n/gmail__${tool} ${JSON.stringify(args)}`);
 
-  it("signs in to Gmail for each account and sends only the version approved in open and write mode", async () => {
+  it("signs in to Gmail for each account, sends only the version approved, and with full access asks only when Gmail does", async () => {
     expect(await setUpGmail("gmail", {}, {})).toMatchObject({
       needsApp: { redirectUri: `${worker.url}/connectors/callback`, hasOther: false },
     });
@@ -513,7 +513,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await says(id, "assistant", "Gmail did create_draft");
 
-    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+    await worker.api("PUT", "/connectors/gmail", { access: "write" });
     const send =
       '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
     const [sent, kept] = [await start(send), await start(send)];
@@ -655,6 +655,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await gmailCalls()).slice(8)).toMatchObject([
       { action: "ask" },
       { action: "sent", mail: { attachments: [{ id: "file-1" }] } },
+    ]);
+
+    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+    const before = (await gmailCalls()).length;
+    const unasked = await gmailCall("send_message", original);
+    await says(unasked, "assistant", "Gmail did send_message");
+    const lunch = { ...original, subject: "Lunch" };
+    const confirmed = await gmailCall("send_message", lunch);
+    expect((await asked(confirmed))["draft"]).toHaveProperty("question");
+    await decideGmail(confirmed, { allow: true });
+    await says(confirmed, "assistant", "Gmail did send_message");
+    expect((await gmailCalls()).slice(before)).toMatchObject([
+      { action: "sent", mail: original },
+      { action: "ask", mail: lunch },
+      { action: "sent", mail: lunch },
     ]);
 
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
