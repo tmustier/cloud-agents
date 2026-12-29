@@ -112,6 +112,7 @@ import {
 import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
+import type { ChoiceSurface } from "./choices/surface";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -342,6 +343,10 @@ const MAX_ALERT = 3000; // agent-default (not a user rule): 2026-12-24
 function spawnInputOf(record: AgentRecord): SpawnAgentInput {
   const { id, owner, requester, name, task, model } = record;
   return { id, owner, requester, name, task, model };
+}
+
+function codingExtension(read?: RunnerTarget["read"]) {
+  return withDoing(readImagesSafely(createCodingTools(), read));
 }
 
 function buildPreamble(
@@ -717,9 +722,7 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = withDoing(
-          readImagesSafely(createCodingTools(), this.#runnerTarget?.read),
-        );
+        const codingTools = codingExtension(this.#runnerTarget?.read);
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -915,12 +918,7 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
-              ...this.#agentTools(agentId, target.kind === "sandbox"),
-              feedbackTool(target.kind),
-              readAudio((path, ctx) => this.#fileAt(path, ctx)),
-              ...(target.kind === "sandbox"
-                ? [this.#typeSecretTool(agentId), this.#networkTool(agentId)]
-                : []),
+              ...this.#agentTools(agentId, target.kind, env.TIME_ZONE),
               ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
                 ? [portalTool(this.portals)]
                 : []),
@@ -1887,7 +1885,31 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  #agentTools(self: string, inSandbox: boolean): Array<ToolRegistration> {
+  /** Public sandbox declarations for fictional choice tests, independent of this agent's owner and session. */
+  choiceSurface(): ChoiceSurface {
+    const images = imagesExtension({ save() {}, read: () => [] });
+    const tools = [
+      ...(images.tools ?? []),
+      ...(codingExtension().tools ?? []),
+      ...this.#agentTools("choice", "sandbox", "UTC"),
+    ];
+    return {
+      preamble: buildPreamble("river", { kind: "sandbox" }, SANDBOX_CWD),
+      skills: skillsText(skills),
+      tools: tools.map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters: structuredClone(parameters),
+      })),
+    };
+  }
+
+  #agentTools(
+    self: string,
+    target: AgentTarget["kind"],
+    timeZone: string,
+  ): Array<ToolRegistration> {
+    const inSandbox = target === "sandbox";
     return [
       {
         name: "owner_details",
@@ -2804,7 +2826,7 @@ export class Agent extends DurableObject<Env> {
             date: { type: "string", description: "With at: once, on this day, YYYY-MM-DD." },
             time_zone: {
               type: "string",
-              description: `With at. Default ${this.env.TIME_ZONE}, your owner's.`,
+              description: `With at. Default ${timeZone}, your owner's.`,
             },
             id: { type: "string", description: "For stop: an id from list; leave out for all." },
           },
@@ -2816,7 +2838,7 @@ export class Agent extends DurableObject<Env> {
             const now = Date.now();
             let parsed: NewSchedule;
             try {
-              parsed = parseNewSchedule(args, this.env.TIME_ZONE, now);
+              parsed = parseNewSchedule(args, timeZone, now);
             } catch (error) {
               return { output: [{ type: "text", text: formatError(error) }], isError: true };
             }
@@ -3231,6 +3253,9 @@ export class Agent extends DurableObject<Env> {
           };
         },
       },
+      feedbackTool(target),
+      readAudio((path, ctx) => this.#fileAt(path, ctx)),
+      ...(inSandbox ? [this.#typeSecretTool(self), this.#networkTool(self)] : []),
     ];
   }
 
