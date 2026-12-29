@@ -32,7 +32,13 @@ import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { rowsOf } from "../src/sessions.ts";
 import { toTimelineEntries } from "../src/timeline-view.ts";
-import { bridge as runBridge, folder, received, TOKEN } from "./antigravity/run-bridge.ts";
+import {
+  bridge as runBridge,
+  folder,
+  received,
+  TOKEN,
+  memoryStore,
+} from "./antigravity/run-bridge.ts";
 
 vi.stubGlobal("scheduler", {
   wait: (ms: number) =>
@@ -89,8 +95,8 @@ async function agent(
     });
   };
   const startBridge = async () => {
-    running = await runBridge(dir, env);
     epoch++;
+    running = await runBridge(dir, { BRIDGE_EPOCH: String(epoch), ...env });
   };
   const stopTurn = async () => {
     if (open !== undefined) {
@@ -352,7 +358,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     ]);
     expect(result.status).toBe("done");
     expect(await seen()).toEqual(["NO_REPLY"]);
-    expect(readFileSync(join(dir, "bridge/quarantined.jsonl"), "utf8")).toContain(
+    expect(readFileSync(join(dir, ".antigravity-bridge/quarantined.jsonl"), "utf8")).toContain(
       "invented-commit",
     );
     await say([{ text: "A real follow-up." }]);
@@ -646,7 +652,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     const ending = submitted.wait(BACKGROUND_CONTEXT);
     await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
     bridge()?.child.kill("SIGKILL");
-    rmSync(join(dir, "bridge"), { recursive: true });
+    rmSync(join(dir, ".antigravity-bridge"), { recursive: true });
     notices.push("The sandbox was replaced.");
     waiting.get("wait 1")?.("The answer");
     expect((await ending).status).toBe("done");
@@ -675,6 +681,34 @@ describe("the Antigravity CLI as an agent's model", () => {
       expect(prompts()[1]?.[0]).toContain("Your call of send is over now. Its result:\nSent");
       expect((await seen()).at(-1)).toMatch(/still waiting[\s\S]*You said:/);
     }
+  });
+
+  it("remembers the conversation on another machine, and is told only what its copy lacks", async () => {
+    const store = await memoryStore();
+    const { say, seen, prompts, bridge, dir } = await agent(folder(), store.env);
+    const replace = () => {
+      bridge()?.child.kill("SIGKILL");
+      store.replaceMachine(dir);
+    };
+    await say("The word is heron");
+    await vi.waitFor(() => expect(store.copies()).toBe(1), 5000);
+    replace();
+    await say([{ remember: true }]);
+    expect((await seen()).at(-1)).toMatch(
+      /^I heard: The word is heron \| \[\{"remember":true\}\]$/,
+    );
+    expect(prompts().at(-1)).toHaveLength(1);
+    await vi.waitFor(() => expect(store.copies()).toBe(2), 5000);
+
+    store.close();
+    await say("Now it is stork");
+    await say("No, it is crane");
+    replace();
+    await say("Which word?");
+    const [missed, ...rest] = prompts().at(-1) ?? [];
+    expect(rest).toEqual(["Which word?"]);
+    expect(missed).toMatch(/went on without this session[\s\S]*Now it is stork[\s\S]*it is crane/);
+    expect(missed).not.toContain("heron");
   });
 
   it("goes on by itself when the bridge was started again in a step", async () => {
@@ -783,7 +817,9 @@ describe("the Antigravity CLI as an agent's model", () => {
     await conversation.configure({ model: CLI }, BACKGROUND_CONTEXT);
     await say("Which one?");
     const [, last] = prompts();
-    expect(last?.[0]).toMatch(/Another model answered[\s\S]*Think of a number[\s\S]*number is 7\./);
+    expect(last?.[0]).toMatch(
+      /went on without this session[\s\S]*Think of a number[\s\S]*number is 7\./,
+    );
     expect(last?.[0]).not.toContain("First");
     expect((await seen()).at(-1)).toContain("Which one?");
   });

@@ -1,11 +1,13 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterEach, expect } from "vite-plus/test";
+import { afterEach, expect, onTestFinished } from "vite-plus/test";
 import { isJsonObject, parseJsonObject } from "../../src/parse.ts";
 
 const BRIDGE = join(import.meta.dirname, "../../src/antigravity/bridge.mjs");
@@ -59,9 +61,10 @@ export async function bridge(dir: string, env: Record<string, string> = {}) {
       BRIDGE_TOKEN: TOKEN,
       BRIDGE_PORT: String(port),
       BRIDGE_HOST: "127.0.0.1",
-      BRIDGE_DIR: join(dir, "bridge"),
+      BRIDGE_DIR: join(dir, ".antigravity-bridge"),
       BRIDGE_CWD: dir,
       AGY_BIN: STAND_IN,
+      HOME: dir,
       STAND_IN_DIR: dir,
       HTTPS_PROXY: "http://127.0.0.1:7421",
       ...env,
@@ -139,6 +142,51 @@ export async function bridge(dir: string, env: Record<string, string> = {}) {
     until,
     turn,
     untilEnd: (after = 0) => until((event) => event["type"] === "end", after),
+  };
+}
+
+/** Stands in for the place outside the sandbox where a session's memory is kept. */
+export async function memoryStore() {
+  let kept: Buffer | undefined;
+  let copies = 0;
+  let isOpen = true;
+  const server = createHttpServer((request, response) => {
+    void (async () => {
+      const chunks: Array<Uint8Array> = [];
+      request.on("data", (chunk: Uint8Array) => chunks.push(chunk));
+      await once(request, "end");
+      if (isOpen && request.method === "PUT") {
+        kept = Buffer.concat(chunks);
+        copies++;
+      }
+      response.writeHead(isOpen ? 204 : 403).end();
+    })();
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  onTestFinished(() => {
+    server.close();
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("no port");
+  }
+  return {
+    env: { BRIDGE_MEMORY_URL: `http://127.0.0.1:${address.port}/antigravity/memory` },
+    copies: () => copies,
+    close: () => {
+      isOpen = false;
+    },
+    /** Leaves in `dir` what a new machine starts with. */
+    replaceMachine(dir: string) {
+      for (const name of [".gemini", ".antigravity-bridge", "sessions.json"]) {
+        rmSync(join(dir, name), { recursive: true, force: true });
+      }
+      if (kept !== undefined) {
+        execFileSync("tar", ["--zstd", "-xf", "-", "-C", dir], { input: kept });
+      }
+    },
   };
 }
 

@@ -23,7 +23,13 @@ import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
-import { SIGN_IN_HEADER, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
+import {
+  memoryKey,
+  MEMORY_PATH,
+  MOST_SIGN_IN_CHARS,
+  SIGN_IN_HEADER,
+  SIGN_IN_PATH,
+} from "./antigravity/sign-in";
 import { enrichPlaceWithGooglePlaces, fetchPagePreviewImage, fetchPublicImage } from "./map-media";
 import type { MirroredImage, PlaceEnrichQuery, PlaceEnrichResult } from "./map-media";
 
@@ -361,11 +367,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         (provider) => this.#control().credential(owner, provider),
       );
     }
-    if (url.pathname === SIGN_IN_PATH) {
+    if (url.pathname === SIGN_IN_PATH || url.pathname === MEMORY_PATH) {
       if (this.ctx.props.target !== "sandbox" || !this.ctx.props.agentId) {
         return new Response("Forbidden", { status: 403 });
       }
-      return this.#antigravitySignIn(request, agentId);
+      return url.pathname === SIGN_IN_PATH
+        ? this.#antigravitySignIn(request, agentId)
+        : this.#antigravityMemory(request, agentId);
     }
     const ticket = /^\/typed\/([\w-]+)$/.exec(url.pathname)?.[1];
     if (ticket !== undefined) {
@@ -407,6 +415,28 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return files === undefined
       ? new Response("Not signed in to Antigravity", { status: 404 })
       : new Response(files, { headers: { "cache-control": "no-store" } });
+  }
+
+  /** What the Antigravity CLI remembers of the agent's conversation, which only that agent's own machine can reach. */
+  async #antigravityMemory(request: Request, agentId: string): Promise<Response> {
+    const { owner } = this.ctx.props;
+    const key = memoryKey(owner, agentId);
+    if (request.method === "GET") {
+      const kept = await this.env.FILES.get(key);
+      return kept === null
+        ? new Response("Nothing kept", { status: 404 })
+        : new Response(kept.body, { headers: { "cache-control": "no-store" } });
+    }
+    const size = Number(request.headers.get("content-length"));
+    if (request.method !== "PUT" || request.body === null || !(size > 0)) {
+      return new Response("Not a memory", { status: 400 });
+    }
+    // R2 needs the length up front.
+    await this.env.FILES.put(key, request.body.pipeThrough(new FixedLengthStream(size)), {
+      httpMetadata: { contentType: "application/zstd" },
+      customMetadata: { owner, agentId },
+    });
+    return new Response(null, { status: 204 });
   }
 
   async #secretHosts(agentId: string): Promise<ReadonlyArray<string>> {

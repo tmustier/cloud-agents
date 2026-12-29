@@ -18,6 +18,13 @@ export const ANTIGRAVITY_SIGN_IN: SignIn = {
  */
 export const SIGN_IN_PATH = "/antigravity";
 
+/** The path at the same host where an agent's machine keeps the memory of the CLI's session, and a new one gets it. */
+export const MEMORY_PATH = "/antigravity/memory";
+
+/** Where that memory is stored, beside the backups of the agent's workspace. */
+export const memoryKey = (owner: string, agentId: string): string =>
+  `workspaces/${owner}/${agentId}/antigravity.tar.zst`;
+
 // agent-default (not a user rule): 2026-12-26 — far above what the CLI keeps of a sign-in, a few kilobytes.
 export const MOST_SIGN_IN_CHARS = 1024 * 1024;
 

@@ -2,10 +2,18 @@ import { formatError } from "../parse";
 import { CA, ENVIRONMENT_HOST } from "../sandbox";
 import { Bridge, BRIDGE_PORT } from "./bridge-client";
 import source from "./bridge.mjs?raw";
-import { AGY, failureIn, PROXY, takeSignIn, WITH_AGY } from "./sign-in";
+import { AGY, failureIn, MEMORY_PATH, PROXY, takeSignIn, WITH_AGY } from "./sign-in";
 
 const DIR = "/root/.antigravity-bridge";
 const BRIDGE = `node ${DIR}/bridge.mjs`;
+const MEMORY_URL = `https://${ENVIRONMENT_HOST}${MEMORY_PATH}`;
+
+/** Gives a new machine what the CLI remembered on the last one. Without it the CLI is told the conversation anew. */
+const TAKE_MEMORY = `if [ ! -e ${DIR}/state.json ] &&
+  curl -fsS --noproxy '*' --cacert ${CA} --retry 3 -o /run/antigravity-memory ${MEMORY_URL} 2>/dev/null; then
+  tar --zstd -xf /run/antigravity-memory -C /root || rm -f ${DIR}/state.json
+fi
+rm -f /run/antigravity-memory`;
 
 // The desktop's launcher ends the proxy when the owner turns routing off, and finds a running one by this command line.
 const KEEP_PROXY = `while pgrep -fx "${BRIDGE}" >/dev/null; do
@@ -23,12 +31,14 @@ ${WITH_AGY}
 ${takeSignIn(CA, ENVIRONMENT_HOST)}
 workspace=$PWD
 mkdir -p ${DIR} && cd ${DIR} || { echo "FAILED The bridge has no folder on this machine."; exit 0; }
+${TAKE_MEMORY}
 printf '%s' "$BRIDGE_SOURCE" > bridge.mjs
 unset BRIDGE_SOURCE BRIDGE_KEPT
 if pkill -fx "${BRIDGE}"; then
   for _ in $(seq 50); do pgrep -fx "${BRIDGE}" >/dev/null || break; sleep 0.1; done
 fi
 export BRIDGE_DIR=${DIR} BRIDGE_CWD="$workspace" BRIDGE_PORT=${BRIDGE_PORT} AGY_BIN=${AGY} NO_PROXY=127.0.0.1,localhost
+export BRIDGE_MEMORY_URL=${MEMORY_URL} BRIDGE_MEMORY_CA=${CA}
 (setsid nohup ${BRIDGE} >>${DIR}/out.log 2>&1 </dev/null &)
 for _ in $(seq 100); do
   if answers "$BRIDGE_TOKEN"; then
@@ -155,6 +165,7 @@ export class BridgeMachine {
       said = await this.#host.run(START_BRIDGE, {
         AGY_START: this.#signInTicket,
         BRIDGE_TOKEN: next.token,
+        BRIDGE_EPOCH: next.epoch,
         BRIDGE_KEPT: isReplaced ? "" : before.token,
         BRIDGE_SOURCE: source,
       });

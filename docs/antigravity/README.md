@@ -42,9 +42,10 @@ Run: `node bridge.mjs`. Environment: `BRIDGE_TOKEN` (required), `BRIDGE_PORT` (d
 `AGY_BIN` (default `agy`), `AGY_ARGS` (extra arguments after the bridge's own, split at spaces, for tests). Every
 request needs `Authorization: Bearer $BRIDGE_TOKEN`, because pages in the sandbox's Chrome can reach localhost;
 without it the answer is 401. A request that is malformed gets 400 with `{ error }`. The bridge passes its whole
-environment on to `agy`, `HTTPS_PROXY` included.
+environment on to `agy`, `HTTPS_PROXY` included. `BRIDGE_EPOCH` names this start of the bridge, and with
+`BRIDGE_MEMORY_URL` (and `BRIDGE_MEMORY_CA`, a certificate for it) it keeps a copy of the session there, see below.
 
-- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null, options }`. `agy` is null
+- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null, options, known? }`. `agy` is null
   until `agy acp` has answered `initialize`, which the bridge asks at once when it starts. `options` is null until
   a session exists, then what `agy` offers: `[{ id, current, values: [{ value, name }] }]` with the ids `model`,
   `thought_level` and `mode`. That is the only place the models of the account can be read from.
@@ -56,7 +57,7 @@ environment on to `agy`, `HTTPS_PROXY` included.
   up again. `history` is the conversation so far as text; it is used only when the session has to be made anew (a
   replaced sandbox, an agent that used another model before, a session `agy` no longer has), and then goes in front
   of the prompt as a text block. So leave it out or empty for the first message of a conversation. `missed` is what
-  another model did since `agy`'s last turn, used instead when the session is an old one. `model` and
+  another model did since `agy`'s last turn, or what an older copy of the session lacks, used instead when the session is an old one. `model` and
   `effort` are matched against the values or names in `options`, whatever the case; a model `agy` does not offer
   ends the turn with an error that lists those it offers, an effort it does not offer is left as it is. While
   another turn runs, the prompt steers it (ACP does this) and joins that turn: `turn` is the running one's. While a
@@ -202,6 +203,25 @@ blocks are omitted (text note).
 Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real bridge and the stand-in;
 `test/antigravity-machine.test.ts` has the parts without a process.
 
+## The session on another machine
+
+`agy` keeps a session under `/root/.gemini`, outside the workspace and so outside its backup. Until 29 December 2026 a
+sandbox that started from the image, as it does after a release with a new one, had lost it: the CLI was told the
+conversation anew, as text of at most 185,000 bytes.
+
+The bridge now keeps a copy after every turn, after a compaction and every five minutes in a turn. It sends it to
+`https://environment.cloud-agents.internal/antigravity/memory`, which `Egress` stores in R2 beside the workspace's backup
+(`memoryKey`), for that agent's own machines alone. `START_BRIDGE` fetches it on a machine that has no `state.json`. It
+goes when the agent's backups do.
+
+- The copy has `conversations/<id>.db`, taken with SQLite's own backup as `agy` keeps it in WAL mode, and `brain/<id>/`
+  (images it was given, long tool output) without its logs. That is all `session/resume` needs in 1.6.5: the prompt cache
+  still hits, as long as home and working directory stay the same. A conversation of an hour was 73 KB.
+- It can be older than the conversation. `known` in `GET /health` says up to which event of which start of the bridge the
+  session remembers; `forgotten` (`conversation.ts`) finds what was said since, which goes in front of the next message.
+- A session whose copy ends in a turn reports the step that ran as cancelled.
+- Without a copy, or when `agy` can't open it, the conversation is told anew as before.
+
 ## What real turns showed
 
 `agy` 1.6.4, signed in, driven through the bridge on 26 December 2026:
@@ -213,7 +233,8 @@ Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real br
   `play` at `googleapis.com`, and `lh3.googleusercontent.com`.
 - The system-prompt append takes effect, our tools can be called directly, and images in a prompt are seen.
 - A call of one of our tools also comes as a `tool` event, titled `Run mcp_cloud_<name>`; `isOwnAccount` knows it.
-- `agy` waited 150 seconds for one of our tools. Its limit, if there is one, is not known.
+- `agy` gives a call of one of our tools up after 3 minutes, also when it hears of progress (1.6.5, 29 December 2026).
+- It keeps the first 192,000 bytes of a prompt and drops the rest (1.6.5, 29 December 2026).
 - Its own tools name a file `Path` and a command `CommandLine`. A web search shows as `antigravity` with its title.
 - A session is taken up again after `agy` and the bridge were started anew, and remembers what it did.
 - A steered turn has one `end`, after an answer to both prompts. A cancel ends the running command and the turn at once.
@@ -221,5 +242,4 @@ Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real br
 
 ## Not known yet
 
-- How long `agy` waits at most for one of our tools. If it gives up, the result reaches it with the next prompt.
 - What a turn does that runs into the plan's limit.

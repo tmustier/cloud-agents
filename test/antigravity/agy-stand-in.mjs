@@ -3,9 +3,11 @@
  * Stands in for `agy acp` in tests of src/antigravity/bridge.mjs: enough of the Agent Client Protocol to run a turn.
  * A prompt whose last text block is a JSON list is a script of steps (see `STEPS`); any other prompt is echoed.
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 
 const DIR = process.env["STAND_IN_DIR"] ?? process.cwd();
 // As the real one, it doesn't see its sign-in's file while there is a session bus, except over SSH.
@@ -39,6 +41,17 @@ function record(method, params) {
 
 function sessions() {
   return existsSync(SESSIONS_FILE) ? JSON.parse(readFileSync(SESSIONS_FILE, "utf8")) : [];
+}
+
+const databaseOf = (sessionId) =>
+  join(homedir(), ".gemini", "antigravity-cli", "conversations", `${sessionId}.db`);
+
+/** Opens the session's database, in the place and the mode the real one has it. */
+function memoryOf(sessionId) {
+  mkdirSync(join(databaseOf(sessionId), ".."), { recursive: true });
+  const memory = new DatabaseSync(databaseOf(sessionId));
+  memory.exec("PRAGMA journal_mode = wal; CREATE TABLE IF NOT EXISTS heard (text TEXT)");
+  return memory;
 }
 
 function configOptions() {
@@ -161,6 +174,10 @@ const STEPS = {
       }
     }
   },
+  remember: (run) => {
+    const heard = memoryOf(run.sessionId).prepare("SELECT text FROM heard").all();
+    STEPS.text(run, `I heard: ${heard.map(({ text }) => text).join(" | ")}`);
+  },
   hold: async (run) => {
     await new Promise((resolve) => {
       run.release = resolve;
@@ -235,6 +252,8 @@ function prompt(id, params) {
     return;
   }
   const steps = stepsOf(params.prompt);
+  const texts = params.prompt.map((block) => block.text ?? block.type).join(" ");
+  memoryOf(params.sessionId).prepare("INSERT INTO heard VALUES (?)").run(texts);
   if (turn === null) {
     turn = {
       sessionId: params.sessionId,
@@ -263,12 +282,13 @@ function open(method, id, params) {
   }
   if (method === "session/new") {
     const sessionId = `session-${sessions().length + 1}`;
+    memoryOf(sessionId).close();
     writeFileSync(SESSIONS_FILE, JSON.stringify([...sessions(), sessionId]));
     servers.set(sessionId, params.mcpServers[0]);
     send({ id, result: { sessionId, configOptions: configOptions() } });
     return;
   }
-  if (!sessions().includes(params.sessionId)) {
+  if (!existsSync(databaseOf(params.sessionId))) {
     send({ id, error: { code: -32_002, message: `Session not found: ${params.sessionId}` } });
     return;
   }

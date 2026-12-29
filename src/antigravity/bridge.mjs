@@ -2,7 +2,7 @@
  * Runs Google's `agy acp` unmodified and gives the agent's Durable Object an HTTP interface to it.
  * The contract is in docs/antigravity/README.md. No dependencies: the Worker writes this file into a sandbox as text.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   appendFileSync,
@@ -12,12 +12,15 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { backup, DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 
 const TOKEN = process.env["BRIDGE_TOKEN"] ?? "";
 const PORT = Number(process.env["BRIDGE_PORT"] ?? 7431);
@@ -25,6 +28,13 @@ const HOST = process.env["BRIDGE_HOST"] ?? "0.0.0.0";
 const DIR = process.env["BRIDGE_DIR"] ?? join(homedir(), ".antigravity-bridge");
 const CWD = process.env["BRIDGE_CWD"] ?? process.cwd();
 const AGY_BIN = process.env["AGY_BIN"] ?? "agy";
+/** Names this start of the bridge, in the places its events are known by. */
+const EPOCH = process.env["BRIDGE_EPOCH"] ?? "";
+/** Where the session's memory is kept for another machine to go on with. */
+const MEMORY_URL = process.env["BRIDGE_MEMORY_URL"];
+const MEMORY_CA = process.env["BRIDGE_MEMORY_CA"];
+// agent-default (not a user rule): 2026-12-29 — how often it is also kept while a turn runs.
+const KEEP_EVERY_MS = 5 * 60_000;
 // agy (seen in 1.6.5) gives a tool call up after 3 minutes, whatever progress it hears of, and an answer after that
 // reaches nobody. A server given with the session can't ask for longer.
 const HOLD_MS = Number(process.env["BRIDGE_HOLD_MS"] ?? 170_000);
@@ -124,6 +134,15 @@ function readState() {
 
 const events = readEvents();
 const state = readState();
+/**
+ * What the session remembers of the starts before this one: all of a start whose log ended here, and up to `seq` of
+ * one whose memory was copied from another machine. Null for a session from before this was written down.
+ */
+const known =
+  state.session !== null && state.known === undefined
+    ? null
+    : (state.known ?? []).map(({ epoch, seq }) => ({ epoch, seq: seq ?? events.length }));
+state.known = [...(known ?? []), { epoch: EPOCH }];
 const callIds = new Set(events.filter((event) => event.type === "call").map((event) => event.id));
 const waiters = new Set();
 
@@ -131,6 +150,88 @@ function saveState() {
   writeFileSync(`${STATE_FILE}.new`, JSON.stringify(state));
   renameSync(`${STATE_FILE}.new`, STATE_FILE);
 }
+
+const execute = promisify(execFile);
+const CLI_HOME = join(".gemini", "antigravity-cli");
+
+/** Of agy 1.6.5's files a session is resumed from its database and its own folder, whose logs it does without. */
+async function copyMemory() {
+  const { session } = state;
+  const database = join(CLI_HOME, "conversations", `${session}.db`);
+  const folder = join(CLI_HOME, "brain", session);
+  const source = join(homedir(), database);
+  if (!existsSync(source)) {
+    log(`no memory to keep: agy has no ${source}`);
+    return;
+  }
+  const stage = join(DIR, "memory");
+  const archive = `${stage}.tar.zst`;
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(join(stage, dirname(database)), { recursive: true });
+  mkdirSync(join(stage, ".antigravity-bridge"));
+  const seq = events.length;
+  const open = new DatabaseSync(source, { readOnly: true });
+  try {
+    await backup(open, join(stage, database));
+  } finally {
+    open.close();
+  }
+  const place = join(".antigravity-bridge", "state.json");
+  writeFileSync(
+    join(stage, place),
+    JSON.stringify({ session, known: [...(known ?? []), { epoch: EPOCH, seq }] }),
+  );
+  const own = existsSync(join(homedir(), folder)) ? ["-C", homedir(), folder] : [];
+  // Files alone: a folder would bring its permissions to the home it is unpacked in.
+  const packed = ["--zstd", "-cf", archive, `--exclude=${folder}/.system_generated/logs`];
+  try {
+    await execute("tar", [...packed, "-C", stage, database, place, ...own]);
+  } catch (error) {
+    // GNU tar exits with 1 when a file changed while it was read, and has packed it all the same.
+    if (!isObject(error) || error.code !== 1) {
+      throw error;
+    }
+  }
+  const trust = MEMORY_CA === undefined ? [] : ["--cacert", MEMORY_CA];
+  await execute("curl", [
+    "-fsS",
+    "--noproxy",
+    "*",
+    "--retry",
+    "2",
+    ...trust,
+    "-T",
+    archive,
+    MEMORY_URL,
+  ]);
+  rmSync(stage, { recursive: true, force: true });
+  rmSync(archive, { force: true });
+}
+
+let keeping = null;
+let isToKeepAgain = false;
+
+function keepMemory() {
+  if (MEMORY_URL === undefined || state.session === null) {
+    return;
+  }
+  if (keeping !== null) {
+    isToKeepAgain = true;
+    return;
+  }
+  keeping = copyMemory()
+    .catch((/** @type {unknown} */ error) =>
+      log(`the session's memory was not kept: ${messageOf(error)}`),
+    )
+    .finally(() => {
+      keeping = null;
+      if (isToKeepAgain) {
+        isToKeepAgain = false;
+        keepMemory();
+      }
+    });
+}
+setInterval(() => running !== null && keepMemory(), KEEP_EVERY_MS).unref();
 
 function emit(turn, type, fields) {
   const event = { seq: events.length + 1, turn, type, ...fields };
@@ -459,7 +560,10 @@ async function prepare(request) {
 function withEarlier(prompt, isNew, { history, missed }) {
   const [about, earlier] = isNew
     ? ["This conversation began before this session. What was said so far:", history]
-    : ["Another model answered in this conversation since your last turn. What was said:", missed];
+    : [
+        "This conversation went on without this session since your last turn in it. What was said and done:",
+        missed,
+      ];
   if (!earlier) {
     return prompt;
   }
@@ -662,6 +766,7 @@ function finish(run) {
   });
   running = null;
   run.end();
+  keepMemory();
 }
 
 // agent-default (not a user rule): 2026-12-26 — how long agy may take to end a cancelled turn before it is stopped.
@@ -1178,6 +1283,7 @@ async function postCompact() {
     sessionId: liveSession,
     prompt: [{ type: "text", text: "/compact" }],
   });
+  keepMemory();
   return {
     status: 200,
     json: {
@@ -1258,6 +1364,7 @@ async function route(request) {
           turn: running?.turn ?? null,
           options,
           ...(lastSize !== null && { contextWindow: lastSize }),
+          ...(known !== null && { known }),
         },
       };
     case "GET /events":

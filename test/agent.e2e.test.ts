@@ -1264,9 +1264,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it("gives an agent its files back, and tells it, when its sandbox ends while it works", async () => {
+    // The Antigravity CLI's memory goes the same way out of the machine and back.
+    const memory = `curl -fsS --noproxy '*' --cacert /etc/cloudflare/certs/cloudflare-containers-ca.crt https://environment.cloud-agents.internal/antigravity/memory`;
     const id = await startNamed(
       "crash-e2e",
-      "This tests what happens when your own sandbox crashes. Make these bash calls one after the other, each once, whatever happens: first `echo early > /workspace/early`, then `sleep 60`, then `echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; sleep 30`, then `ls /workspace`. Then reply with done.",
+      `This tests what happens when your own sandbox crashes. Make these bash calls one after the other, each once, whatever happens: first \`echo early > /workspace/early; echo heron > /tmp/memory; ${memory} -T /tmp/memory\`, then \`sleep 60\`, then \`echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; sleep 30\`, then \`ls /workspace; ${memory}\`. Then reply with done.`,
     );
     await vi.waitUntil(() => isRunning(id, 'bash {"command":"sleep 60"'), {
       timeout: START_MS,
@@ -1288,6 +1290,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
     expect(listing).toMatch(/^early$/m);
     expect(listing).not.toMatch(/^late$/m);
+    expect(listing).toMatch(/^heron$/m);
   });
 
   function terminal(agentId: string, check: typeof expect) {
