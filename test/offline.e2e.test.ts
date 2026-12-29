@@ -3499,6 +3499,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("loads a newer page as its reader comes back, unless they wrote something or press first", async () => {
+    const { page, until, write, shows, during } = await openPage("/new?project=none");
+    const comeBack = `(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => window.isAway ? "hidden" : "visible" });
+      for (const isAway of [true, false]) {
+        window.isAway = isAway;
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    })()`;
+    const release = `(() => {
+      const ask = window.fetch;
+      window.asked = 0;
+      window.fetch = async (input, init) => {
+        if (String(input) !== "/") return ask(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        window.asked += 1;
+        return new Response('<script type="module" src="/assets/index-newer.js"></script>');
+      };
+    })()`;
+    const stays = async () => {
+      await setTimeout(500);
+      expect((await page.run("window.asked")).value).toBeGreaterThan(0);
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(release);
+      await write("Not sent yet");
+      await page.run(comeBack);
+      await stays();
+      await page.run(
+        `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+      );
+      await until(`${BOX}.textContent === ""`);
+      await page.run(comeBack);
+      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await stays();
+      await page.run(comeBack);
+      await until("window.asked === undefined");
+      await shows("Claude Opus");
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
@@ -4419,6 +4461,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await snapshot()).not.toHaveProperty("live.compactionFailure");
       await until(`document.querySelector(".chat .failed") === null`);
     });
+  });
+
+  it("says in the list that an agent waits for its summary, not the step before it", async () => {
+    // The smallest window, which one long message fills.
+    const id = await start(
+      'Weather\n/refuse {"summary":true,"times":1,"status":429,"delay":3000}\n/bash {"command":"true","doing":"Looking at the sky"}',
+      { model: "anthropic/claude-haiku-4-5" },
+    );
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "rain".repeat(190_000) });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "running",
+          activity: "Compacting the conversation",
+        }),
+      WAIT,
+    );
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(row).toMatchObject({ status: "idle" });
+      expect(row?.["activity"]).not.toBe("Compacting the conversation");
+    }, WAIT);
   });
 
   it("shows that a conversation is being compacted, and that it was", async () => {

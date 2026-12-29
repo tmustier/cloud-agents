@@ -159,6 +159,7 @@ import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, plansLine, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
+import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -806,6 +807,12 @@ export class Agent extends DurableObject<Env> {
             this.#approvalReceipts.remember,
           ),
         );
+        const showStep = (step: string | undefined) =>
+          this.ctx.waitUntil(
+            this.#controlFor(owner)
+              .setAgentStep(owner, agentId, step)
+              .catch(() => {}),
+          );
         this.registry.install(
           defineExtension({
             name: "cloud-agent",
@@ -862,11 +869,7 @@ export class Agent extends DurableObject<Env> {
                 beforeTool: async (call) => {
                   const args = isJsonObject(call.arguments) ? call.arguments : {};
                   this.#step = stepOf(call.name, args);
-                  this.ctx.waitUntil(
-                    this.#controlFor(owner)
-                      .setAgentStep(owner, agentId, this.#step)
-                      .catch(() => {}),
-                  );
+                  showStep(this.#step);
                   return undefined;
                 },
               }),
@@ -917,7 +920,9 @@ export class Agent extends DurableObject<Env> {
           this.#models.setProvider(
             providerWithHeaders(
               providerWithImages(
-                providerWithoutSteps(providerWithModes(provider, selected)),
+                providerWithoutSteps(
+                  providerWithBriefSummaries(providerWithModes(provider, selected)),
+                ),
                 images,
               ),
               (response) => {
@@ -960,7 +965,13 @@ export class Agent extends DurableObject<Env> {
           context,
         );
         pi.observeCommits({
-          advance: ({ changes }) => this.#afterFailedRun.observe(changes),
+          advance: ({ changes }) => {
+            this.#afterFailedRun.observe(changes);
+            const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
+            if (compaction !== undefined) {
+              showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
+            }
+          },
           end: () => {},
         });
         this.#afterFailedRun.initialize(await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context));

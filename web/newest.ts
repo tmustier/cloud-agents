@@ -1,0 +1,89 @@
+import { useEffect } from "react";
+import { isChanging } from "./api.ts";
+import { liveCall } from "./live-call.ts";
+import { scriptIn } from "./page-script.ts";
+
+const mine = scriptIn(document.documentElement.outerHTML);
+
+async function isNewerOut(): Promise<boolean> {
+  if (mine === undefined) {
+    return false;
+  }
+  try {
+    const answer = await fetch("/", { redirect: "manual", cache: "no-store" });
+    const newest = answer.ok ? scriptIn(await answer.text()) : undefined;
+    return newest !== undefined && newest !== mine;
+  } catch {
+    // Offline: the next time will do.
+    return false;
+  }
+}
+
+/** Loads the page again if the Worker has a newer one, as a release takes away the parts an older page still has to load. */
+export async function loadNewest(): Promise<void> {
+  if (await isNewerOut()) {
+    location.reload();
+  }
+}
+
+// agent-default (not a user rule): 2026-12-29 — how far from the start and the end of a screen its reader has a place to lose.
+const AT_EDGE = 60;
+
+const all = <T extends Element>(selector: string): Array<T> => [
+  ...document.querySelectorAll<T>(selector),
+];
+
+const isAnyWritten = (): boolean =>
+  all<HTMLInputElement | HTMLTextAreaElement>(
+    "textarea, input:not([type=checkbox], [type=radio], [type=range])",
+  ).some(({ value }) => value !== "") ||
+  all("[contenteditable]").some(({ textContent }) => textContent.trim() !== "");
+
+const isReadHalfway = (scroller: Element): boolean =>
+  scroller.checkVisibility({ visibilityProperty: true }) &&
+  scroller.scrollTop > AT_EDGE &&
+  scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > AT_EDGE;
+
+const isPlaying = (media: HTMLMediaElement): boolean => !media.paused;
+
+/** Whether loading the page again would take something from its reader: a call, a form, an app, their place in a text. */
+function isInUse(): boolean {
+  return (
+    isChanging() ||
+    liveCall.view() !== undefined ||
+    ("speechSynthesis" in window && speechSynthesis.speaking) ||
+    all("iframe, dialog[open], [role=dialog], [role=alertdialog], .voice, .dictation").length > 0 ||
+    isAnyWritten() ||
+    all<HTMLMediaElement>("audio, video").some(isPlaying) ||
+    all(".scroll").some(isReadHalfway)
+  );
+}
+
+/** Loads a newer page as its reader comes back to it, before they do anything and only if they lose nothing. */
+export function useNewest(): void {
+  useEffect(() => {
+    let back: AbortController | undefined;
+    const look = async () => {
+      back?.abort();
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const looking = new AbortController();
+      back = looking;
+      const { signal } = looking;
+      for (const type of ["pointerdown", "keydown", "wheel"]) {
+        window.addEventListener(type, () => looking.abort(), { signal, capture: true });
+      }
+      if ((await isNewerOut()) && !signal.aborted && !isInUse()) {
+        location.reload();
+      }
+      looking.abort();
+    };
+    const again = () => void look();
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      back?.abort();
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, []);
+}
