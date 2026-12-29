@@ -49,7 +49,7 @@ it("keeps a failing case when the next run passes, without recording test data o
     expect(log).toMatch(
       /test:e2e .*failed \(7\).*test\/jobs.test.ts:32:9.*AssertionError\n.*test:e2e .*passed/,
     );
-    expect(log).not.toMatch(/private|fictional/);
+    expect(log).not.toMatch(/private|fictional|unrelated/);
     expect(run(0).stderr).not.toContain(INVESTIGATE_FAILED_CHECK);
   } finally {
     rmSync(cwd, { recursive: true });

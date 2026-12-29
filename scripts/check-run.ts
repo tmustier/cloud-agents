@@ -35,10 +35,16 @@ let location: string | undefined;
 let category: string | undefined;
 function inspect(raw: string) {
   const line = stripVTControlCharacters(raw).trim();
-  test ??=
-    check === "test:ui"
-      ? /^✗ (\w+)$/.exec(line)?.[1]
-      : /^FAIL\s+(test\/[\w./-]+\.test\.ts)\b/.exec(line)?.[1];
+  if (!test) {
+    test =
+      check === "test:ui"
+        ? /^✗ ([\w-]+)$/.exec(line)?.[1]
+        : /^FAIL\s+(test\/[\w./-]+\.test\.ts)\b/.exec(line)?.[1];
+    if (test) {
+      location = undefined;
+      category = undefined;
+    }
+  }
   location ??=
     /(?:^|\s|\[)((?:test|src|web|scripts)\/[\w./-]+\.tsx?:\d+:\d+)\b/.exec(line)?.[1] ??
     /^((?:test|src|web|scripts)\/[\w./-]+\.tsx?) \(\d+ms\)$/.exec(line)?.[1];
@@ -60,7 +66,9 @@ if (status === null) {
   throw new Error("Missing check exit status");
 }
 process.exitCode = status;
-const evidence = [location ?? test, category].filter(Boolean).join(" ");
+const evidence = [test && !location?.startsWith(`${test}:`) ? test : undefined, location, category]
+  .filter(Boolean)
+  .join(" ");
 const receipt =
   status === 0 ? `${started} passed` : `${started} failed (${status}) ${evidence}`.trimEnd();
 const dir = process.env["CHECK_DIR"] ?? ".wrangler/checks";

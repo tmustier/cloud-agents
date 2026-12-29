@@ -22,4 +22,4 @@ export const MAP_PHOTOS_DEFAULT =
 
 // agent-rule (not a user rule): 2026-12-29 — the owner agreed that a passing retry or a failure on base still needs an investigator.
 export const INVESTIGATE_FAILED_CHECK =
-  "Even if a retry passes or base fails too, check who is investigating and what’s fixed. Fix your regression and rerun. Otherwise verify the fix, investigate, or hand the reproduction to a named agent and confirm they took it on. Then put the cause or progress, revision, case, rerun and investigator in feedback.";
+  "A green retry or a failure on base still needs an explanation. Verify a fix, investigate, or get a named agent to accept the reproduction. For an unexplained failure, put the revision, case, rerun, investigator and progress in feedback.";
