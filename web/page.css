@@ -7272,14 +7272,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   inline-size: 32px;
   block-size: 32px;
   border-radius: var(--round-small);
-  background: var(--fill);
-  object-fit: contain;
+  background: light-dark(#fff, var(--fill));
   font-weight: 600;
-}
-
-img.logo {
-  background: #fff;
-  padding: 3px;
 }
 
 .directory ul {
