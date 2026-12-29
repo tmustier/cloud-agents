@@ -133,7 +133,6 @@ import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./out
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
-import { COMPACTING } from "../clients/pi-roam/agent-row.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -1102,7 +1101,7 @@ export class Agent extends DurableObject<Env> {
             this.#afterFailedRun.observe(changes);
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
-              showStep(compaction === "ended" ? this.#step : COMPACTING);
+              showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
             }
           },
           end: () => {},

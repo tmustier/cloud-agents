@@ -18,7 +18,6 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { COMPACTING } from "../clients/pi-roam/agent-row.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import {
   ancestorsOf,
@@ -945,14 +944,13 @@ function Resting({
   );
 }
 
-type ShownMark = Mark | "missed" | "compacting";
+type ShownMark = Mark | "missed";
 
 const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   needsYou: "needs you",
   failed: "failed",
   missed: "missed a scheduled run",
   working: "working",
-  compacting: "compacting its conversation",
   retrying: "held up by its model, tries again by itself",
   unread: "unread",
   waiting: "waiting, goes on by itself",
@@ -964,22 +962,15 @@ const POSES: Record<Exclude<ShownMark, "none" | "working" | "done">, Pose> = {
   missed: "asks",
   failed: "failed",
   unread: "news",
-  compacting: "compacting",
   retrying: "retrying",
   waiting: "waiting",
 };
-
-const isCompactingOrRests = ({ status, activity }: AgentRow) =>
-  status !== "running" || activity === COMPACTING;
 
 /** The mark of a family, where what needs its owner comes first. */
 function markIn(node: AgentNode, now: number): ShownMark {
   const mark = signOf(node);
   if (mark !== "needsYou" && mark !== "failed" && needsOwner(node, now)) {
     return "missed";
-  }
-  if (mark === "working" && familyOf(node).every(isCompactingOrRests)) {
-    return "compacting";
   }
   return (mark === "none" || mark === "done") && familyOf(node).some(isInMiddle) ? "waiting" : mark;
 }
@@ -1015,16 +1006,7 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
 export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: number }) {
   const marks = new Set(nodes.map((node) => markIn(node, now)));
   return (
-    [
-      "needsYou",
-      "failed",
-      "missed",
-      "working",
-      "compacting",
-      "retrying",
-      "unread",
-      "waiting",
-    ] as const
+    ["needsYou", "failed", "missed", "working", "retrying", "unread", "waiting"] as const
   ).flatMap((mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []));
 }
 
