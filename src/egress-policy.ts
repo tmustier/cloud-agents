@@ -77,6 +77,24 @@ export function leavesUntouched(host: string, port: number): boolean {
 /** What a sandbox sends in place of the owner's Cloudflare login, which only Egress holds. */
 export const CLOUDFLARE_PLACEHOLDER = "Bearer set-by-cloud-agents";
 
+export const NO_DEPLOY_LOGIN =
+  "The sandbox has no managed Cloudflare login (Settings → Platform keys → Add key → Cloudflare deploys).";
+
+/** Only local denials are safe to repeat verbatim, not an upstream response that may echo credentials. */
+export async function cloudflareReadError(response: Response, operation: string): Promise<string> {
+  const body = await response.text();
+  if (body.includes(NO_DEPLOY_LOGIN)) {
+    return NO_DEPLOY_LOGIN;
+  }
+  if (
+    body === "Blocked by sandbox egress allowlist: api.cloudflare.com" ||
+    body === "Platform credentials cannot be routed"
+  ) {
+    return body;
+  }
+  return `${operation} failed (HTTP ${response.status}).`;
+}
+
 export function hasCloudflarePlaceholder(request: Request): boolean {
   return (
     new URL(request.url).origin === "https://api.cloudflare.com" &&

@@ -6,10 +6,12 @@ if git rev-parse --verify --quiet origin/release >/dev/null; then
 else
   echo 'No origin/release here; skipped the Durable Object method comparison.' >&2
 fi
-if [[ ! -f .env && "${GH_TOKEN:-}" == added-by-egress ]]; then
+if [[ "${GH_TOKEN:-}" == added-by-egress ]]; then
   . scripts/test-cloudflare.sh
-  settings="$(node scripts/live-settings.mjs)"
-  eval "$settings"
+  if [[ ! -f .env ]]; then
+    settings="$(node scripts/live-settings.mjs)"
+    eval "$settings"
+  fi
 fi
 export SUITE=agent
 exec ./node_modules/.bin/vp test run --test-timeout=900000 --hook-timeout=900000 --reporter=verbose "$@"

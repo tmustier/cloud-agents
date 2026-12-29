@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { wranglerDiagnostic } from "../src/wrangler";
 import { Egress } from "../src/egress.ts";
 import type { EgressProps } from "../src/egress.ts";
 import { parseSecretUse, secretExports, secretHeaders, secretHosts } from "../src/secrets.ts";
@@ -29,7 +30,7 @@ const control = vi.hoisted(() => ({
     (owner: string, agentId: string, files: string, ticket: string) => Promise<boolean>
   >(async (_owner, _agentId, _files, ticket) => ticket === "newest"),
   redeemTypedSecret: vi.fn<(agentId: string, ticket: string) => Promise<object | undefined>>(),
-  secret: vi.fn<(owner: string, provider: string) => Promise<string>>(
+  secret: vi.fn<(owner: string, provider: string) => Promise<string | undefined>>(
     async (_, provider) => `${provider}-value`,
   ),
 }));
@@ -260,6 +261,26 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
     const other = await send(`${scripts}/cloud-agents-test-a`, { authorization: "Bearer own" });
     expect(other.request?.headers.get("authorization")).toBe("Bearer own");
+  });
+
+  it("report a missing managed login without forwarding the placeholder or trying another credential", async () => {
+    control.secret.mockResolvedValueOnce(undefined);
+    const note = await wranglerDiagnostic(
+      "npx wrangler whoami",
+      {
+        output: [{ type: "text", text: "You are not authenticated. Please run `wrangler login`." }],
+      },
+      "a",
+      async (probe) => {
+        const { request, response } = await send(probe);
+        expect(request).toBeUndefined();
+        expect(response.status).toBe(403);
+        return response;
+      },
+    );
+    expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ allowed: false, status: 403 });
+    expect(note?.diagnostics?.[0]?.message).toContain("Add key → Cloudflare deploys");
+    expect(note?.diagnostics?.[0]?.message).not.toContain("set-by-cloud-agents");
   });
 
   it("check multipart uploads before forwarding them with the deploy login", async () => {
