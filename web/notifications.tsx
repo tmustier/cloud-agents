@@ -142,6 +142,16 @@ export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: 
   }, [isSignedOut, isSignedIn]);
 }
 
+/** Keeps on the app's icon how many agents need its person; undefined while that is not known. */
+export function useBadge(needing: number | undefined): void {
+  useEffect(() => {
+    if (needing !== undefined && "setAppBadge" in navigator) {
+      // Refused while the app is not installed or may not notify.
+      navigator.setAppBadge(needing).catch(() => {});
+    }
+  }, [needing]);
+}
+
 /** Opens the agent a pressed notification is about, in the page that already shows. */
 export function useNotificationPresses(): void {
   useEffect(() => {

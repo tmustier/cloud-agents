@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { countNeeding, missedIn } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "../web/scheduled.ts";
 import {
   archivedIn,
   keep,
   keepsSection,
-  missedIn,
   projectsIn,
   sectionsOf,
   treesOf,
@@ -38,6 +38,26 @@ const namesOf = (agents: Array<AgentRow>, kept?: ReturnType<typeof keep>) =>
       [...nodes.map((node) => node.agent.id), ...resting.map((node) => `(${node.agent.id})`)],
     ]),
   );
+
+describe("the number on the app's icon", () => {
+  it("counts each family that needs its person once, pinned ones too, and none that is put off, put away or another's", () => {
+    const agents = [
+      agent("asks", { needsYou: "question", unread: true }),
+      agent("helper", { parentId: "asks", needsYou: "approval", pendingApprovals: 1 }),
+      agent("failed", { status: "failed", needsYou: "failure" }),
+      agent("missed", { schedules: every(NOW - DAY) }),
+      agent("kept", { pinned: true, needsYou: "question" }),
+      agent("said", { unread: true }),
+      agent("runs", { status: "running" }),
+      agent("theirs", { access: "view", needsYou: "question" }),
+      agent("away", { archivedAt: 1, needsYou: "question" }),
+      agent("later", { needsYou: "question", later: { at: NOW - 1, until: NOW + DAY } }),
+    ];
+    expect(countNeeding(agents, NOW)).toBe(4);
+    expect(countNeeding(agents, NOW + 2 * DAY)).toBeGreaterThan(4);
+    expect(countNeeding([], NOW)).toBe(0);
+  });
+});
 
 describe("the list's sections", () => {
   it("puts each agent where its next move is, with Pinned up top and Ready above Working, and leaves out what is scheduled or put away", () => {

@@ -29,6 +29,7 @@ import {
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack } from "../clients/pi-roam/later.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
 import { api } from "./api.ts";
@@ -67,8 +68,6 @@ import {
   isInMiddle,
   keep,
   keepsSection,
-  missedIn,
-  needsOwner,
   projectsIn,
   SECTIONS,
   sectionsOf,

@@ -3209,6 +3209,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps on the app's icon how many agents need their owner", async () => {
+    const { page, until, during } = await openPage("/");
+    await during(async () => {
+      await until(`document.querySelector('.list a[data-agent], .list .pad') !== null`);
+      await page.run(
+        "window.badges = []; navigator.setAppBadge = async (count) => { badges.push(count); };",
+      );
+      const id = await start(ask({ question: "Tea or coffee?" }));
+      await until("badges.length === 1");
+      await worker.api("POST", `/agents/${id}/archive`);
+      await until("badges.length === 2 && badges[1] === badges[0] - 1");
+    });
+  });
+
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {
     const id = await start(ask({ question: "Tea or coffee?" }));
     await vi.waitFor(async () => {
