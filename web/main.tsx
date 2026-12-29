@@ -210,6 +210,7 @@ function Page() {
       <AgentList
         agents={agents}
         approvals={approvals}
+        models={models}
         problem={problem}
         selected={route.id}
         isInSight={!narrow || !isInside}

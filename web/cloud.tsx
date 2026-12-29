@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useReducedMotion } from "./hooks.ts";
 
-type Mood = "open" | "glad" | "asleep";
+export type Mood = "open" | "glad" | "asleep";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
@@ -45,7 +45,7 @@ export function Loading({ what }: { what?: string }) {
 }
 
 /** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
-function Cloud({ mood }: { mood: Mood }) {
+export function Cloud({ mood }: { mood: Mood }) {
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <g fill="var(--cloud)">

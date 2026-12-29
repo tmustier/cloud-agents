@@ -5,6 +5,9 @@ import { withoutImageMarks } from "../src/image-marks.ts";
 /** `requestId` is what the list will have the agent under, once the page has made it. */
 export type Start = { readonly row: AgentRow; readonly requestId?: string };
 
+/** The first ids of agents whose task was spoken to the cloud, which marks their rows from the start. */
+const spoken = new Set<string>();
+
 const PREFIX = "starting-";
 
 let starts: ReadonlyArray<Start> = [];
@@ -28,6 +31,9 @@ export const isStarting = (id: string): boolean => id.startsWith(PREFIX);
 /** The same for an agent's row before and after the Worker named it. */
 export const rowIdOf = (id: string): string => firstIds.get(id) ?? id;
 
+/** Whether the cloud took this agent's task to the list. */
+export const isSpoken = (id: string): boolean => spoken.has(rowIdOf(id));
+
 const confirmedAs = (startingId: string): string | undefined =>
   [...firstIds].find(([, first]) => first === startingId)?.[0];
 
@@ -41,7 +47,10 @@ function confirm(startingId: string, id: string): void {
 }
 
 /** Shows an agent in the list before the Worker has answered. */
-export function beginStart({ task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo">) {
+export function beginStart(
+  { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo">,
+  bySpeech = false,
+) {
   const now = Date.now();
   const id = PREFIX + crypto.randomUUID();
   const row: AgentRow = {
@@ -55,8 +64,18 @@ export function beginStart({ task, ...of }: Pick<AgentRow, "task" | "model" | "p
     createdAt: now,
     updatedAt: now,
   };
+  if (bySpeech) {
+    spoken.add(id);
+  }
   show([{ row }, ...starts]);
   return {
+    id,
+    say: (words: string) =>
+      show(
+        starts.map((one) =>
+          one.row.id === id ? { ...one, row: { ...one.row, name: words, task: words } } : one,
+        ),
+      ),
     asked: (requestId: string) =>
       show(starts.map((one) => (one.row.id === id ? { ...one, requestId } : one))),
     confirm: (agent: string) => confirm(id, agent),

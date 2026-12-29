@@ -4,7 +4,7 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -26,7 +26,6 @@ import {
 import type { Message, MessageChip } from "./draft.ts";
 import { FileChipView } from "./file-chip.tsx";
 import { useFileDrop } from "./file-drop.ts";
-import { handedOver, handOver } from "./handed.ts";
 import { ticks } from "./haptics.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -128,11 +127,7 @@ export function MessageBox({
   /** What is picked in the chat's live pages goes in the box. */
   answers?: LiveAnswers;
 }) {
-  const [handed] = useState(() => chipsOf(draft === "new" ? handedOver() : []));
-  const [written, setMessage] = useState<Message>(() => [
-    ...storedDraft(draft),
-    ...handed.map(({ chip }) => chip),
-  ]);
+  const [written, setMessage] = useState<Message>(() => storedDraft(draft));
   const uploads = useUploads();
   const message = useMemo(() => withArrived(written, uploads), [written, uploads]);
   const { pending, problem, run } = useAction();
@@ -239,6 +234,7 @@ export function MessageBox({
       : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
   });
   const voice = useVoice({
+    takesLeft: draft === "new",
     model,
     pending: pending || isUploading,
     task: onTask,
@@ -270,19 +266,6 @@ export function MessageBox({
       actionsRef.current?.focus();
     },
   });
-  const attachAll = (chips: ReturnType<typeof chipsOf>) => {
-    for (const one of chips) {
-      attach(one).catch(() => {});
-    }
-  };
-  const takeFiles = useEffectEvent(() => {
-    if (handed.length > 0 && handedOver().length > 0) {
-      handOver([]);
-      isTouched.current = true;
-      queueMicrotask(() => attachAll(handed));
-    }
-  });
-  useEffect(() => takeFiles(), []);
   const mismatch = needsAudioModel(message, model);
   const waiting =
     broken.length > 0 || unsent.some((chip) => chip.voice === true) || voice.recording || mismatch;
@@ -427,7 +410,9 @@ export function MessageBox({
       onAttach={(picked, details) => {
         const chips = chipsOf(picked);
         if (details.insert(chips.map(({ chip }) => chip))) {
-          attachAll(chips);
+          for (const one of chips) {
+            attach(one).catch(() => {});
+          }
         }
       }}
     >

@@ -3781,35 +3781,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
-
-      await back();
-      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("screenshot"));
-      await until(`${way("screenshot")}.dataset.over === ""`);
-      await touch("pointerup", way("screenshot"));
-      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
-      await page.run(`(() => {
-        const input = document.querySelector('.hold-new input[type="file"]');
-        const picked = new DataTransfer();
-        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
-        input.files = picked.files;
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-      await until(`location.search.startsWith("?project=")`);
-      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
-
-      await page.run(
-        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
-      );
-      await until(`location.pathname === "/" && ${isShut}`);
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("call"));
-      await touch("pointerup", way("call"));
-      await until(`location.search.startsWith("?project=")`);
-      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 
@@ -3895,6 +3866,101 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
+    });
+  });
+
+  it("starts a new agent with what is said while a phone's + is pulled to the left and held", async () => {
+    const { json: shed } = await worker.api("POST", "/projects", { name: "Shed" });
+    const project = isJsonObject(shed) ? shed["id"] : undefined;
+    await start("Paint the door", project === undefined ? {} : { project });
+    const { page, until, shows, during } = await openPage("/", { width: 390, height: 844 });
+    const touch = (kind: string, left = 0) =>
+      page.run(`(() => {
+        const plus = document.querySelector(".hold-new .new");
+        const { x, y } = plus.getBoundingClientRect();
+        plus.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + 28 - ${left}, clientY: y + 28, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const is = (phase: string) =>
+      until(`document.querySelector(".pull")?.dataset.phase === "${phase}"`);
+    const isGone = () =>
+      until(
+        `document.querySelector(".pull") === null && window.mics.every((one) => one.readyState === "ended")`,
+      );
+    const pull = async () => {
+      await touch("pointerdown");
+      await touch("pointermove", 60);
+      await is("pulled");
+      await touch("pointermove", 200);
+    };
+    await during(async () => {
+      await until(`${rowNamed("Paint the door")} !== undefined`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.says = "Oil the hinges slowly";
+        window.asked = [];
+        window.mics = [];
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("/voice/transcribe")) {
+            return window.says === "" ? new Response("", { status: 422 }) : new Response(window.says);
+          }
+          if (String(input) === "/api/agents" && init?.method === "POST") {
+            window.asked.push(JSON.parse(init.body));
+            if (window.refuses) return Response.json({ error: "No room." }, { status: 503 });
+          }
+          return ask(input, init);
+        };
+        const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await open(of);
+          window.mics.push(...stream.getTracks());
+          return stream;
+        };
+      })()`);
+
+      await pull();
+      await touch("pointerup", 200);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("arming");
+      await is("listening");
+      await touch("pointermove", 20);
+      await is("back");
+      await touch("pointerup", 20);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await until(`${rowNamed("Oil the hinges slowly")}?.querySelector(".sign .busy") !== null`);
+      await until("window.asked.length === 1");
+      expect((await page.run("window.asked[0]")).value).toMatchObject({
+        task: "Oil the hinges slowly",
+        project,
+      });
+      await isGone();
+      expect((await page.run("location.pathname")).value).toBe("/");
+
+      await page.run('window.says = ""');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("I didn’t hear anything, so no agent started.");
+      await isGone();
+
+      await page.run('window.says = "Mend the roof"; window.refuses = true');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("The new agent didn’t start: No room. What you said is in New agent.");
+      await until(`${rowNamed("Mend the roof")} === undefined`);
+      await isGone();
+      await page.run(`document.querySelector(".hold-new .new").click()`);
+      await until(`${BOX}?.textContent === "Mend the roof"`);
     });
   });
 
