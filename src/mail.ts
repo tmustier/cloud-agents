@@ -27,8 +27,10 @@ function ordered(value: JsonValue): JsonValue {
 }
 
 export function sameMail(approved: JsonObject, current: JsonObject): boolean {
-  const { question: _question, ...mail } = approved;
-  return JSON.stringify(ordered(mail)) === JSON.stringify(ordered(current));
+  const [before, now] = [approved, current].map(
+    ({ question: _question, relinked: _relinked, ...mail }) => JSON.stringify(ordered(mail)),
+  );
+  return before === now;
 }
 
 function hasAddresses(value: JsonValue | undefined): boolean {

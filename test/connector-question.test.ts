@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { addedTo, askView, gmailDraft, trueLinks } from "../src/ask-view.ts";
+import { addedTo, askView, gmailDraft, isRelinked, trueLinks } from "../src/ask-view.ts";
 import {
   gmailOnce,
   questionIn,
@@ -248,5 +248,24 @@ describe("a question by a connector's server", () => {
     ).toMatchObject({ body: "See https://test.com/a?b=1&c=2.", htmlBody: trueLinks(html, true) });
     const own = "https://www.google.com/url?q=https://test.com";
     expect(trueLinks(own, false)).toBe(own);
+  });
+
+  it("says when the recipient gets Google's links in place of those on the card", () => {
+    const gmail = { mail: "gmail" };
+    for (const body of ["See https://a.example/b", "See example.com.", "www.test.org/a"]) {
+      expect(isRelinked({ body }, gmail)).toBe(true);
+      expect(askView("gmail__send_message", { to: ["a@b.com"], body }, gmail).note).toBeDefined();
+    }
+    for (const body of ["Write to me@example.com", "menu.txt, e.g. at 8.30"]) {
+      expect(isRelinked({ body }, gmail)).toBe(false);
+    }
+    expect(isRelinked({ body: "https://a.example" }, { mail: "superhuman" })).toBe(false);
+    // Links typed into the draft in Gmail stay as they are, until the text is saved from here.
+    const call = { draftId: "r-1" };
+    const link = '<a href="https://a.example">a</a>';
+    expect(isRelinked(call, { ...gmail, htmlBody: link })).toBe(false);
+    expect(isRelinked(call, { ...gmail, htmlBody: link }, link)).toBe(true);
+    expect(isRelinked(call, { ...gmail, relinked: true })).toBe(true);
+    expect(isRelinked(call, { ...gmail, relinked: true }, "No link")).toBe(false);
   });
 });

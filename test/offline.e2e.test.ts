@@ -1106,6 +1106,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(
         `document.querySelector(".letter a").dataset.leads === "example.com/a?b=1&c=2"`,
       );
+      await chat.until(`document.querySelector(".approval").innerText.includes("Redirect Notice")`);
       await select("See");
       await type("Here is");
     });

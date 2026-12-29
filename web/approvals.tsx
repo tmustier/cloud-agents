@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
-import { askView } from "../src/ask-view.ts";
+import { askView, isRelinked, RELINKED } from "../src/ask-view.ts";
 import { editableMail, losesFiles, mailChanges } from "../src/mail-edit.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
 import { PromptLinks } from "./approval-details.tsx";
@@ -187,6 +187,15 @@ export function ApprovalCard({
   const narrow = useNarrow();
   const { card, isFull, fill, shrink } = useFullScreen(shell);
   const isCut = isLong && !isFull && (narrow || !isOpen);
+  const isTextWritten =
+    written !== undefined &&
+    editable !== undefined &&
+    JSON.stringify(written.text) !== JSON.stringify(letterOf(editable).text);
+  const isLinkChanged = isRelinked(
+    approval.arguments,
+    approval.draft,
+    isTextWritten ? (written.text.html ?? written.text.body) : undefined,
+  );
   const isFixed = losesFiles(approval.arguments, approval.draft);
   const decide = (allow: boolean) => {
     let edit: MailEdit | undefined;
@@ -369,6 +378,7 @@ export function ApprovalCard({
               </button>
             )}
             {warning !== undefined && <p className="warning">{warning}</p>}
+            {isLinkChanged && <p className="quiet">{RELINKED}</p>}
             {url !== undefined && (
               <a href={url} target="_blank" rel="noreferrer">
                 Open the draft

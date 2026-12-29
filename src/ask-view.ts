@@ -15,6 +15,8 @@ export type AskView = {
   says?: string;
   /** What this view can't show, and so what to look at first. */
   warning?: string;
+  /** What the service does to the email that the view shows otherwise. */
+  note?: string;
   /** Where to read it in the service's own page. */
   url?: string;
 };
@@ -195,6 +197,9 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     view.warning =
       "The text of this draft can’t be shown here. Read it in your drafts before you approve.";
   }
+  if (isRelinked(args, draft)) {
+    view.note = RELINKED;
+  }
   if (typeof draft?.["open_url"] === "string" && /^https:\/\//.test(draft["open_url"])) {
     view.url = draft["open_url"];
   }
@@ -279,10 +284,11 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
 }
 
 /** `view` as plain lines, for where there is no page. */
-export function askLines({ fields, body, warning }: AskView): string {
+export function askLines({ fields, body, note, warning }: AskView): string {
   return [
     ...fields.map(({ name, value }) => `${name}: ${value}`),
     ...(body === undefined ? [] : ["", body]),
+    ...(note === undefined ? [] : ["", note]),
     ...(warning === undefined ? [] : ["", warning]),
   ]
     .join("\n")
@@ -304,6 +310,29 @@ export function trueLinks(text: string, isHtml: boolean): string {
       return whole;
     }
   });
+}
+
+// agent-default (not a user rule): 2026-12-29 — Google links bare addresses too, and these endings cover the usual ones.
+const LINK =
+  /https?:\/\/|(?<![@\w.-])(?:www\.[\w-]+\.\w|(?:[\w-]+\.)+(?:com|org|net|io|ai|app|dev|co|uk|fr|de|eu)\b)/i;
+
+export const RELINKED =
+  "Google’s Gmail connection sends each link as a longer google.com/url link, which may first show a “Redirect Notice”. This card shows where the links lead.";
+
+/**
+ * Whether the recipient gets Google's links in place of those on the card: https://github.com/google/mcp/issues/69. What
+ * was written into a draft in Gmail itself keeps its own. `written` is the text when its owner changed it here.
+ */
+export function isRelinked(args: JsonObject, draft?: JsonObject, written?: string): boolean {
+  if (draft?.["mail"] !== "gmail") {
+    return false;
+  }
+  if (written === undefined && typeof args["draftId"] === "string") {
+    return draft["relinked"] === true;
+  }
+  const texts =
+    written === undefined ? [args["htmlBody"], args["body"], args["forwardText"]] : [written];
+  return texts.some((text) => typeof text === "string" && LINK.test(text));
 }
 
 /** Gmail's own `get_draft` answer, under the names the other services use. */
@@ -332,8 +361,12 @@ export function gmailDraft(result: string): JsonObject | undefined {
     return undefined;
   }
   const { htmlBody } = fields;
+  const isSavedAnew = [htmlBody, plaintextBody].some(
+    (text) => typeof text === "string" && trueLinks(text, false) !== text,
+  );
   return {
     ...fields,
+    ...(isSavedAnew && { relinked: true }),
     ...(typeof htmlBody === "string" && { htmlBody: trueLinks(htmlBody, true) }),
     draft_id: id,
     body: typeof plaintextBody === "string" ? trueLinks(plaintextBody, false) : "",
