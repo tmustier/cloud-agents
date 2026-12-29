@@ -268,14 +268,20 @@ it("matches overlapping requests by ID across snapshots and speaks a joint answe
   expect(second).toHaveBeenCalledExactlyOnceWith("No", "answer");
   replies.watch("c", first, call.signal);
   replies.watch("d", second, call.signal);
-  replies.read([question(8, "c"), question(9, "d"), answer(10, "Together")]);
+  replies.read([
+    question(8, "c"),
+    question(9, "d"),
+    { ...question(10, "update"), source: "agent" },
+    { ...question(11, "result"), source: "child_result" },
+    answer(12, "Together"),
+  ]);
   expect(first).toHaveBeenCalledTimes(2);
   expect(second).toHaveBeenCalledTimes(2);
   expect(second).toHaveBeenLastCalledWith("Together", "answer");
   replies.watch("e", first, call.signal);
-  replies.read([question(11, "e")]);
+  replies.read([question(13, "e")]);
   call.abort();
-  replies.read([answer(12, "Too late")]);
+  replies.read([answer(14, "Too late")]);
   expect(first).toHaveBeenCalledTimes(2);
 });
 

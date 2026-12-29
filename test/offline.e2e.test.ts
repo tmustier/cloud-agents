@@ -129,6 +129,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       WAIT,
     );
 
+  const decline = (key: unknown, reason?: string) =>
+    worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason });
+
   const asked = async (agentId: string) => {
     await approval(agentId);
     return (await rows("/approvals")).find((row) => row["agentId"] === agentId) ?? {};
@@ -986,7 +989,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       trace.push({ action: "Replay", state: await active() });
       if (!wait && result === "done") {
         await worker.api("POST", `/agents/${parent}/messages`, {
-          text: `/agent_send {"id":"${id}","text":"Include a summary","steer":true}`,
+          text: `/agent_send {"id":"${id}","text":"Include a summary"}`,
         });
         await says(parent, "tool result", "Delivered message");
         trace.push({ action: "Steer", state: await active() });
@@ -1052,25 +1055,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
-  it("keeps only successful papercuts with their session metadata after archiving", async () => {
+  it("keeps only successful feedback with their session metadata after archiving", async () => {
     const id = await start(
       [
-        '/papercut {"note":"   ","surface":"gh"}',
-        '/papercut {"note":"A test api_key=not-a-real-key was printed.","surface":"logs"}',
-        '/papercut {"note":"Cannot find this setting.","surface":"mail","context":"user@example.org"}',
-        '/papercut {"note":"  Had to reopen the list to see the new label.  ","surface":"gh pr list","context":"Reviewing changes"}',
+        '/feedback {"kind":"snag","note":"   ","surface":"gh"}',
+        '/feedback {"kind":"snag","note":"A test api_key=not-a-real-key was printed.","surface":"logs"}',
+        '/feedback {"kind":"missing","note":"Cannot find this setting.","surface":"mail","wanted":"The address user@example.org"}',
+        '/feedback {"kind":"missing","note":"  Had to reopen the list to see the new label.  ","surface":"gh pr list","wanted":"A list that refreshes, to see when a review is done","context":"Reviewing changes"}',
       ].join("\n"),
       { model: "anthropic/claude-opus-5-5", thinking: "low" },
     );
-    await says(id, "assistant", "It returned: Recorded in papercuts.");
+    await says(id, "assistant", "It returned: Recorded.");
     await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
-    const query = `SELECT surface, note, context, repo, target, revision IS NOT NULL, model, thinking,
-      speed, context_tokens, context_window > 0, at > 0 FROM papercuts WHERE agent_id = '${id}'`;
+    const query = `SELECT kind, surface, note, wanted, context, repo, target, revision IS NOT NULL, model, thinking,
+      speed, context_tokens, context_window > 0, at > 0 FROM feedback WHERE agent_id = '${id}'`;
     expect(await sql(query)).toMatchObject({
       rows: [
         [
+          "missing",
           "gh pr list",
           "Had to reopen the list to see the new label.",
+          "A list that refreshes, to see when a review is done",
           "Reviewing changes",
           null,
           "sandbox",
@@ -1086,7 +1091,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     expect(
       await sql(
-        `SELECT is_error FROM messages WHERE agent_id = '${id}' AND tool_name = 'papercut' ORDER BY entry`,
+        `SELECT is_error FROM messages WHERE agent_id = '${id}' AND tool_name = 'feedback' ORDER BY entry`,
       ),
     ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
@@ -1112,7 +1117,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toMatchObject({
       rows: [[1]],
     });
-    await expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table");
+    const [before, after] = await Promise.all([
+      sql("SELECT 1"),
+      sql("SELECT 2"),
+      expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table"),
+    ]);
+    expect(before).toMatchObject({ rows: [[1]] });
+    expect(after).toMatchObject({ rows: [[2]] });
   });
 
   it("archives agents for another agent, but none that a schedule will wake", async () => {
@@ -1257,8 +1268,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       value: JSON.stringify(card),
       use: { kind: "typed", form: "card" },
     });
-    expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
-    expect(JSON.stringify(await rows("/secrets"))).not.toContain("737");
+    const summary = {
+      name: "CARD",
+      use: { kind: "typed", form: "card", card: "Visa ending 4242" },
+      how: "Visa ending 4242, typed into payment forms; agents cannot read it",
+      updatedAt: expect.any(Number),
+    };
+    expect(kept.json).toEqual(summary);
+    expect((await rows("/secrets")).filter((row) => row["name"] === "CARD")).toEqual([summary]);
     const id = await start(
       '/type_secret {"secret":"PASSPORT","site":"shop.example","reason":"A$50 deposit"}',
     );
@@ -1629,7 +1646,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   };
 
   const offered = async (where: JsonObject) => {
-    const id = await start("/offered schedule network_route", where);
+    const id = await start("/offered schedule network_route read", where);
     await says(id, "assistant", "Offered: ");
     const entries = await rows(`/agents/${id}/transcript`);
     return String(entries.find(({ role }) => role === "assistant")?.["text"]);
@@ -1640,12 +1657,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(sandbox).toContain('"name":"schedule"');
     expect(sandbox).toContain('"name":"network_route"');
     expect(sandbox).toContain('"script_minutes"');
+    expect(sandbox).toContain("2000×2000 pixels");
     await onRunner("tools", async (cwd) => {
       const runner = await offered({ target: "runner:tools", cwd });
       expect(runner).toContain('"name":"schedule"');
+      expect(runner).toContain("2000×2000 pixels");
       expect(runner).not.toContain('"name":"network_route"');
       expect(runner).not.toMatch(/"script(_minutes)?"|your sandbox/);
     });
+  });
+
+  it("explains incompatible runner models before starting a child", async () => {
+    const id = await start(
+      '/agent_start {"model":"antigravity/default","target":"runner:mac","task":"Read the files"}',
+    );
+    await says(id, "tool error", "Antigravity runs in a cloud sandbox");
+    expect((await rows("/agents")).some((row) => row["parentId"] === id)).toBe(false);
   });
 
   it("works on this machine through a runner", async () => {
@@ -1695,6 +1722,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await says(id, "assistant", "You said: Still there?");
     });
+  });
+
+  it("takes all child replies after the current tool, ahead of an explicit follow-up", async () => {
+    const children = ["One", "Two"].map(
+      (name) => `/agent_start ${JSON.stringify({ name, task: mail(`${name}@example.com`) })}`,
+    );
+    const parent = await start([...children, mail("parent@example.com")].join("\n"));
+    const key = await approval(parent);
+    const ids = (await rows("/agents")).filter((row) => row["parentId"] === parent);
+    expect(ids).toHaveLength(2);
+    await start(`/agent_send {"id":"${parent}","text":"Separate request","steer":false}`);
+    for (const child of ids) {
+      await decline(await approval(String(child["id"])));
+    }
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", `/agents/${parent}`);
+      expect(isJsonObject(json) && json["pending"]).toHaveLength(4);
+    }, WAIT);
+    await decline(key);
+    await says(parent, "assistant", "Separate request");
+    const lines = await rows(`/agents/${parent}/transcript`);
+    const lastTool = lines.findLastIndex((row) => String(row["role"]).startsWith("tool "));
+    expect(lines.slice(lastTool + 1).map((row) => row["role"])).toEqual([
+      expect.stringMatching(/^message \(child_result:/),
+      expect.stringMatching(/^message \(child_result:/),
+      "assistant",
+      expect.stringMatching(/^message \(agent:/),
+      "assistant",
+    ]);
+  });
+
+  it("keeps a child's answer through a stop and takes it once work resumes", async () => {
+    const task = mail("before-stop@example.com");
+    const parent = await start(
+      `/agent_start ${JSON.stringify({ name: "Reporter", task })}\n${mail("stop@example.com")}`,
+    );
+    await approval(parent);
+    const child = (await rows("/agents")).find((row) => row["parentId"] === parent);
+    const key = await approval(String(child?.["id"]));
+    await decline(key, "declined");
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", `/agents/${parent}`);
+      expect(isJsonObject(json) && json["pending"]).toHaveLength(2);
+    }, WAIT);
+    await worker.api("POST", `/agents/${parent}/abort`);
+    await worker.api("POST", `/agents/${parent}/messages`, { text: "Resume" });
+    await says(parent, "message (child_result:Reporter)", "declined");
+    await says(parent, "assistant", "Resume");
+    const lines = await rows(`/agents/${parent}/transcript`);
+    expect(lines.filter((row) => row["role"] === "message (child_result:Reporter)")).toHaveLength(
+      1,
+    );
   });
 
   it("tells an agent that waits for an answer when the other is stopped before it read the message", async () => {
@@ -3685,7 +3764,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
     };
     await during(async () => {
-      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      // One that ends as the list slides in would move the rows below it.
+      await until(
+        `[...document.querySelectorAll(".list .row")].filter((one) => one.innerText.includes("You said: Filler")).length === 14`,
+      );
       await page.run(`(() => {
         const ask = window.fetch;
         window.starts = [];
@@ -3704,14 +3786,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Left behind slowly");
       await until(isList);
       await rowSays("Left behind slowly", true);
-      expect(
-        (
-          await page.run(`(() => {
-            const { top, bottom } = ${rowNamed("Left behind slowly")}.getBoundingClientRect();
-            return top >= 0 && bottom <= innerHeight;
-          })()`)
-        ).value,
-      ).toBe(true);
+      await until(`(() => {
+        const { top, bottom } = ${rowNamed("Left behind slowly")}.getBoundingClientRect();
+        const plus = document.querySelector(".hold-new .new").getBoundingClientRect();
+        return top >= 0 && bottom <= plus.top;
+      })()`);
 
       await open();
       await until(`${BOX}?.textContent === ""`);
@@ -3947,7 +4026,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
   const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
 
-  it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns both answers to the call", async () => {
+  it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
     const key = await approval(id);
     const { page, until, shows, during } = await openPage(`/a/${id}`);
@@ -3973,10 +4052,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.body.innerText.split("Queued until you approve or decline").length === 3`,
       );
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
-      await until("window.answers.length >= 2");
+      await until("window.answers.length >= 1");
       expect((await page.run("window.answers")).value).toEqual([
-        ["first", "You said: first"],
-        ["second", "You said: second"],
+        ["second", "You said: first\nYou said: second"],
       ]);
     });
   });

@@ -4910,10 +4910,12 @@ dialog.later {
   justify-content: end;
 }
 
-/* It ends at the edge of the card below it, so that it looks over it. */
+/* It ends at the edge of the card below it, so that it looks over it, and takes no room. */
 .peeking {
-  position: absolute;
-  inset: auto 28px 100% auto;
+  position: relative;
+  flex: none;
+  align-self: end;
+  margin: -120px 28px 0 0;
   inline-size: 104px;
   block-size: 120px;
   overflow: visible clip;
@@ -6020,6 +6022,7 @@ button.number {
 
   .list > .scroll {
     padding-block-end: calc(88px + env(safe-area-inset-bottom));
+    scroll-padding-block-end: calc(88px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {

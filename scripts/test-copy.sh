@@ -6,29 +6,28 @@ set -euo pipefail
 # where the platform adds the Cloudflare login to requests for test copies.
 
 cd "$(dirname "$0")/.."
-name="${1:?Usage: scripts/test-copy.sh <name> [--delete]}"
+usage() {
+  echo 'Usage: scripts/test-copy.sh <name> [--delete] (lowercase letters, digits and hyphens, up to 31 characters)' >&2
+  exit 2
+}
+name=
+delete=false
+for arg in "$@"; do
+  if [[ "$arg" == --delete && "$delete" == false ]]; then
+    delete=true
+  elif [[ -z "$name" && "$arg" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]]; then
+    name="$arg"
+  else
+    usage
+  fi
+done
+[[ -n "$name" ]] || usage
 export CLOUD_AGENTS_WORKER="cloud-agents-test-$name"
 secrets=".test-copy-$name.env"
 
-if [ -f .env ]; then
-  set -a
-  # shellcheck source=/dev/null
-  . ./.env
-  set +a
-  CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(./node_modules/.bin/wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}"
-  export CLOUDFLARE_API_TOKEN
-elif [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-  export CLOUDFLARE_API_TOKEN=set-by-cloud-agents
-  in_sandbox="  export CLOUDFLARE_API_TOKEN=set-by-cloud-agents CLOUDFLARE_ACCOUNT_ID="
-fi
-if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-  CLOUDFLARE_ACCOUNT_ID="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-    https://api.cloudflare.com/client/v4/accounts \
-    | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result[0].id)')"
-  export CLOUDFLARE_ACCOUNT_ID
-fi
+. scripts/test-cloudflare.sh
 
-if [ "${2:-}" = --delete ]; then
+if [ "$delete" = true ]; then
   ./node_modules/.bin/cf workers delete "$CLOUD_AGENTS_WORKER" --delete-containers --force
   rm -f "$secrets"
   exit 0

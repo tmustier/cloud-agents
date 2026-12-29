@@ -83,18 +83,20 @@ cloud-agents secrets
 
 `cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost at API prices, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
 
-### Papercuts
+### Feedback
 
-When an agent hits a small snag it can work past, it can call `papercut` with a short `note`, the affected `surface` and optional task `context`. Ask an agent to review recurring papercuts, or query your own inbox directly:
+Agents say what got in their way with the `feedback` tool: a `snag` they worked past, a `blocker` that stopped part of the work or left it to their owner, or something `missing` that they would have used. Each has a short `note`, the affected `surface`, and optionally what they `wanted` and why, and some `context`. Read the reports yourself, or ask an agent to sort them:
 
 ```sh
-cloud-agents sql "SELECT surface, count(*) AS reports, count(DISTINCT agent_id) AS agents FROM papercuts GROUP BY surface ORDER BY reports DESC"
-cloud-agents sql "SELECT datetime(at/1000,'unixepoch'), repo, surface, note, context, agent_id, entry FROM papercuts ORDER BY at DESC"
+cloud-agents sql "SELECT kind, surface, count(*) AS reports, count(DISTINCT agent_id) AS agents FROM feedback GROUP BY kind, surface ORDER BY reports DESC"
+cloud-agents sql "SELECT datetime(at/1000,'unixepoch'), kind, repo, surface, note, wanted, agent_id, entry FROM feedback ORDER BY at DESC"
 ```
 
-The `papercuts` view shows successful reports even after the agent is archived. It links each report to the transcript (`agent_id`, result `entry`, `call_id`) and includes the starting repo, sandbox or runner, Worker revision, model, thinking level, speed, and tokens used by the reporting model call (including cache and output) alongside the context window. Join `agents` on `agent_id` for the project or parent.
+Reports stay after their agent is archived. Each links to the transcript (`agent_id`, result `entry`, `call_id`) and has the starting repo, sandbox or runner, Worker revision, model, thinking level, speed, and tokens used by the reporting model call (including cache and output) alongside the context window. Join `agents` on `agent_id` for the project or parent. Reports from before 29 December 2026, when the tool was called `papercut`, are all snags.
 
-Nothing goes to GitHub, a project file or a notification. Agents are asked to omit private content and skip uncertain cases. The tool rejects common credential patterns and email addresses. Like other tool calls, even rejected attempts are in the transcript, visible to anyone the agent is shared with.
+Agents work past much without reporting it, so look at failed tool results in `messages` (`is_error = 1`) too.
+
+Nothing goes to GitHub, a project file or a notification. Agents are asked to omit private content. The tool rejects common credential patterns and email addresses. Like other tool calls, even rejected attempts are in the transcript, visible to anyone the agent is shared with.
 
 ### Connectors
 
@@ -172,7 +174,7 @@ The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.
 
 ## Local development
 
-- `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The model repeats your message and calls tools named on lines such as `/schedule {"action":"list"}`. Agents get no sandbox. It prints the rest.
+- `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The model repeats your message and calls tools named on lines such as `/schedule {"action":"list"}`. Agents get no sandbox. This is a foreground server; start it in the background to run other commands in the same shell.
 - `npm run test:offline` tests that Worker and page in about a minute: it builds them once and serves that several times, each with data and a Chrome of its own. `-- -t "email"` runs only the tests with that in their name. In them a schedule's minute lasts 2 seconds, and the model takes its time only over a message that says "slowly".
 - `npm run dev:pi` adds a Pi with the plugin in `clients/pi-roam`, signed in to that Worker. It prints what to open and press.
 - `npm run test:ui -- [seconds] [width] [height]` explores that page by itself with [Bombadil](https://github.com/antithesishq/bombadil), pressing as a finger does, and says which rule of `test/ui/page.rules.ts` broke and after which presses. The rules say what always holds, such as that nothing lies over the buttons. A bug on screen is worth a rule there.
@@ -204,7 +206,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ### Test copies
 
-`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Cloudflare's Workers Builds API refuses account tokens such as this login, so agents read and retry builds with a token of your own user that has only "Workers Builds Configuration: Edit", stored as the secret `CLOUDFLARE_BUILDS_TOKEN` for every agent, added to requests to `api.cloudflare.com/client/v4/accounts/<account>/builds`. Deleting a Worker ends its builds.
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout. `scripts/test-copy.sh <name> --delete` removes it. If an image changed and is not yet in the registry, the first deployment of a test copy needs Docker and a Cloudflare login; pushing a working branch does not publish images. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Cloudflare's Workers Builds API refuses account tokens such as this login, so agents read and retry builds with a token of your own user that has only "Workers Builds Configuration: Edit", stored as the secret `CLOUDFLARE_BUILDS_TOKEN` for every agent, added to requests to `api.cloudflare.com/client/v4/accounts/<account>/builds`. Deleting a Worker ends its builds.
 
 ## Notes for maintainers
 

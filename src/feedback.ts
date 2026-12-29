@@ -1,5 +1,5 @@
 import { defineTool } from "@earendil-works/pi-durable";
-import { obj, opt, str } from "@earendil-works/pi-schema";
+import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { SelectedModel } from "./models";
 
 declare const WORKER_REVISION: string;
@@ -20,15 +20,20 @@ function sensitive(text: string): boolean {
   return SENSITIVE.some((pattern) => pattern.test(text));
 }
 
-export function papercutTool(target: "sandbox" | "runner") {
+export function feedbackTool(target: "sandbox" | "runner") {
   return defineTool({
-    name: "papercut",
+    name: "feedback",
     description:
-      "Record small tool, UI or workflow friction you directly encountered, once per distinct snag in a task. Goes to your owner's papercuts in sessions_sql, not an issue tracker. Use sanitized text only. Not for blockers, tracked bugs, requested work, status or speculation.",
+      "Report what got in your way, once for each distinct thing in a task: in tools, websites, repositories, your instructions or the platform you run on. An agent sorts the reports each day and has the causes fixed. Nobody replies, so what your owner needs to know now goes in your answer too. Report what you met yourself, not guesses, status or work you were asked to do. Leave out secrets and private or customer content.",
     // agent-default (not a user rule): 2026-12-26 — field lengths from Vibes.
     parameters: obj({
+      kind: oneOf(["snag", "blocker", "missing"], {
+        description:
+          "snag: you worked past it. blocker: it stopped part of the work, or left it to your owner. missing: a tool, access or information that you would have used.",
+      }),
       note: str({
-        description: "One or two sentences: what got in the way and its effect.",
+        description:
+          "One or two sentences: what happened and what it cost, such as time, a wrong turn or a part left undone.",
         minLength: 1,
         maxLength: 600,
       }),
@@ -38,6 +43,13 @@ export function papercutTool(target: "sandbox" | "runner") {
         minLength: 1,
         maxLength: 240,
       }),
+      wanted: opt(
+        str({
+          description:
+            "What would have helped, and what you would have used it for. For something missing, always.",
+          maxLength: 600,
+        }),
+      ),
       context: opt(
         str({
           description: "Short task context if helpful. The starting repo is automatic.",
@@ -47,8 +59,12 @@ export function papercutTool(target: "sandbox" | "runner") {
     }),
     callers: ["model"],
     replay: "safe",
-    execute: async ({ note, surface, context }, api, ctx) => {
-      if (!note.trim() || !surface.trim() || [note, surface, context ?? ""].some(sensitive)) {
+    execute: async ({ kind, note, surface, wanted, context }, api, ctx) => {
+      if (
+        !note.trim() ||
+        !surface.trim() ||
+        [note, surface, wanted ?? "", context ?? ""].some(sensitive)
+      ) {
         return {
           isError: true,
           output: [
@@ -62,10 +78,12 @@ export function papercutTool(target: "sandbox" | "runner") {
       const agent = await api.agent(ctx);
       const model: SelectedModel | undefined = agent.model;
       return {
-        output: [{ type: "text", text: "Recorded in papercuts." }],
+        output: [{ type: "text", text: "Recorded." }],
         details: {
+          kind,
           note: note.trim(),
           surface: surface.trim(),
+          wanted: wanted?.trim() || null,
           context: context?.trim() || null,
           target,
           revision: WORKER_REVISION,

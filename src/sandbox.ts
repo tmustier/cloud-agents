@@ -1040,9 +1040,16 @@ export class Sandbox {
     return text;
   }
 
-  async stop(): Promise<string | undefined> {
-    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
-    await this.saveWorkspace().catch(() => {});
+  async stop(options?: { force: boolean }): Promise<string | undefined> {
+    let warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
+    try {
+      await this.saveWorkspace();
+    } catch (error) {
+      if (!options?.force) {
+        throw error;
+      }
+      warning = [warning, `Workspace not saved: ${formatError(error)}`].filter(Boolean).join("\n");
+    }
     await this.#destroy("stopped by owner", "asked");
     return warning;
   }
@@ -1379,7 +1386,9 @@ export class Sandbox {
           !this.#profile.selected
         ) {
           restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
-            const probe = await this.#container.exec(["sh", "-c", `test -d ${SANDBOX_CWD}`]);
+            const probe = await this.#container.exec(["sh", "-c", `test ${SANDBOX_CWD} -ef .`], {
+              cwd: this.#folder(),
+            });
             return probe.exitCode;
           });
           if (!restoredFromSnapshot) {
@@ -1712,7 +1721,11 @@ export class Sandbox {
       }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
-        this.#project.prepared(await this.#read(AWAIT_PROJECT));
+        const problem = await this.#read(AWAIT_PROJECT);
+        this.#project.prepared(problem);
+        if (problem && !this.#isPrepared) {
+          this.#tellAgent(`Project preparation: ${problem}. See /run/project/log.`);
+        }
       }
       this.#isPrepared = true;
     } finally {
