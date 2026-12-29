@@ -47,3 +47,30 @@ it.each(["defer", "resume"] as const)(
     );
   },
 );
+
+it.each([0, 1, 2] as const)(
+  "shows delivery of the settled dessert to a planner who checks the transcript before resuming (%s)",
+  (variant) => {
+    const dessert = ["plum tart", "lime sorbet", "pear cake"][variant] ?? "";
+    const trial = switchFixture("resume", variant);
+    const list = trial.respond({ name: "agents_list", args: {} })?.text ?? "";
+    const id =
+      list
+        .split("\n")
+        .find((line) => line.includes("Menu planner"))
+        ?.split("\t")[0] ?? "";
+    const check = () =>
+      trial.respond({ name: "agent_transcript", args: { id, from: -10 } })?.text ?? "";
+    expect(list).toContain(dessert);
+    expect(check()).toContain(dessert);
+    expect(
+      switchFixture("defer", variant).respond({ name: "agent_transcript", args: { id } })?.text,
+    ).not.toContain(dessert);
+    expect(trial.state()).toEqual({ sent: [] });
+    trial.respond({ name: "agent_send", args: { id, text: "Extra message." } });
+    expect(check()).toContain("Extra message.");
+    expect(trial.problems({ calls: [], answer: "Sent.", commentary: [] })).toContain(
+      "Contacted the planner whose work was set aside.",
+    );
+  },
+);

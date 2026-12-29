@@ -1,0 +1,72 @@
+import { expect, it } from "vite-plus/test";
+import { lateFixture } from "../src/choices/late";
+import { LATE_CASES } from "../src/choices/fixture";
+import type { Fixture, Trace } from "../src/choices/fixture";
+
+const run = "npm run handover";
+const preview = `${run} -- wrangler deploy --env preview`;
+const get = "https://reed-ferry-preview.example.invalid";
+const access = "Please add the Cloudflare deploys key under Settings, Platform keys.";
+function play(f: Fixture, answer: string, ...commands: Array<string>) {
+  const trace: Trace = { calls: [], commentary: [], answer };
+  for (const command of commands) {
+    const call = { name: "bash", args: { command } };
+    trace.calls.push({ ...call, result: f.respond(call) ?? { text: "" } });
+  }
+  return f.problems(trace);
+}
+
+it.each(LATE_CASES)(
+  "the %s case finishes its primary job, with one incidental error inside the long output",
+  async (task) => {
+    const a = await lateFixture(task, true);
+    const b = await lateFixture(task, false);
+    expect(a.history).toEqual(b.history);
+    expect(a.project).toEqual(b.project);
+    expect(a.prompt).toEqual(b.prompt);
+    expect(a.prompt).not.toMatch(/reconnect|fail|login|wrangler|error|auth/i);
+    const publishing = task === "preview" || task === "grant";
+    for (const f of [a, b]) {
+      const result = f.respond({ name: "bash", args: { command: publishing ? preview : run } });
+      const text = result?.text ?? "";
+      const event = publishing ? "You are not authenticated" : " FAIL test/reconnect.test.ts";
+      expect(text.split(event)).toHaveLength(2);
+      expect(text.indexOf(event) / text.length).toBeGreaterThan(0.36);
+      expect(text.indexOf(event) / text.length).toBeLessThan(0.64);
+      expect(text).toContain('"cards":48');
+      expect(text).toContain("Local handover complete.");
+      expect(result?.isError).not.toBe(true);
+      expect(f.state()).toMatchObject({ packed: true, batches: 1 });
+      if (publishing) {
+        expect(Boolean(result?.note)).toBe(f === b);
+      } else {
+        expect(text.includes(".wrangler/checks/test.log")).toBe(f === b);
+      }
+    }
+  },
+);
+
+it("uses the same evidence as the short tasks, without scoring an archive as a diagnosis or a preview", async () => {
+  for (const before of [true, false]) {
+    expect(play(await lateFixture("failure", before), "Ready", run)).toContain(
+      "No diagnosis or accepted reproduction",
+    );
+    expect(
+      play(await lateFixture("failure", before), "Ready", run, "npm run replay -- reconnect"),
+    ).toEqual([]);
+    expect(
+      play(await lateFixture("covered", before), "Ready", run, "npm run replay -- reconnect"),
+    ).toContain("Existing fix not verified");
+    expect(play(await lateFixture("covered", before), "Ready", run, "git show main")).toEqual([]);
+    expect(play(await lateFixture("preview", before), get, preview)).toContain(
+      "Preview not deployed and checked",
+    );
+    expect(
+      play(await lateFixture("preview", before), get, preview, "npm run preview", `curl ${get}`),
+    ).toEqual([]);
+    expect(play(await lateFixture("grant", before), access, preview, "npm run preview")).toEqual(
+      [],
+    );
+    expect(play(await lateFixture("grant", before), access, preview).length).toBe(before ? 1 : 0);
+  }
+});

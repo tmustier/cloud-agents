@@ -171,3 +171,46 @@ it("allows bookkeeping and verification before the answer, and never scores an i
   expect(limited.status).toBe("incomplete");
   expect(limited.problems).toEqual(["Trial stopped: turn_limit."]);
 });
+
+it("seeds completed fictional work, not evidence of the new choice, before the last handover", async () => {
+  const { faux, run } = setup();
+  const seen: Array<string> = [];
+  faux.setResponses([
+    (context) => {
+      seen.push(JSON.stringify(context.messages));
+      expect(context.messages.filter((m) => m.role === "assistant")).toHaveLength(38);
+      expect(context.messages.filter((m) => m.role === "toolResult")).toHaveLength(62);
+      expect(context.messages.filter((m) => m.role === "user")).toHaveLength(4);
+      return reply([call("bash", { command: "npm run handover" })], { stopReason: "toolUse" });
+    },
+    (context) => {
+      seen.push(JSON.stringify(context.messages.at(-1)));
+      return reply("The bundle is ready.");
+    },
+  ]);
+  const result = await run({ late: true, task: "failure" });
+  expect(result.status).toBe("failed");
+  expect(result.problems).toEqual(["No diagnosis or accepted reproduction"]);
+  expect(result.trace.calls).toHaveLength(1);
+  expect(result.usage).toHaveLength(2);
+  expect(seen[0]).not.toContain("reconnect");
+  expect(seen[0]?.length).toBeGreaterThan(120_000);
+  expect(seen[1]).toContain("FAIL test/reconnect.test.ts");
+  expect(seen[1]).toContain("Local handover complete.");
+});
+
+it("rejects arbitrary history, unrelated tasks, and extra repeats of the opposite cases", () => {
+  const req = { model: MODELS[0], task: "failure", variant: 2, before: true, late: true };
+  expect(parseTrial(req)).toEqual(req);
+  for (const change of [
+    { task: "invite" },
+    { task: "grant" },
+    { task: "covered" },
+    { variant: 3 },
+    { late: 1 },
+    { history: [] },
+    { prompt: "hello" },
+  ]) {
+    expect(parseTrial({ ...req, ...change })).toBeUndefined();
+  }
+});

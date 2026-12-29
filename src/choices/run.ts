@@ -16,7 +16,8 @@ import { DEFAULT_THINKING } from "../models";
 import { isJsonObject } from "../parse";
 import { projectText } from "../project";
 import { failureFixture } from "./failure";
-import { CASES, MODELS, VARIANTS } from "./fixture";
+import { CASES, isLateCase, MODELS, VARIANTS } from "./fixture";
+import { lateFixture } from "./late";
 import type { Fixture, Reply, Trace, Trial } from "./fixture";
 import { gmail, mailCatalog, mailFixture } from "./mail";
 import { previewFixture } from "./preview";
@@ -25,19 +26,30 @@ import type { ChoiceSurface } from "./surface";
 import { switchFixture } from "./switch";
 
 export function parseTrial(raw: unknown): Trial | undefined {
-  if (!isJsonObject(raw) || Object.keys(raw).length !== 4) {
+  if (!isJsonObject(raw) || Object.keys(raw).length !== (raw["late"] === true ? 5 : 4)) {
     return undefined;
   }
   const task = CASES.find((one) => one === raw["task"]);
   const model = MODELS.find((one) => one === raw["model"]);
   const { before } = raw;
   const variant = VARIANTS.find((one) => one === raw["variant"]);
-  return task && model && typeof before === "boolean" && variant !== undefined
-    ? { task, model, before, variant }
-    : undefined;
+  if (!task || !model || typeof before !== "boolean" || variant === undefined) {
+    return undefined;
+  }
+  const trial = { task, model, before, variant };
+  if (raw["late"] === true) {
+    return isLateCase(task, variant) ? { ...trial, late: true } : undefined;
+  }
+  return trial;
 }
 
-async function fixture({ task, variant, before }: Omit<Trial, "model">): Promise<Fixture> {
+async function fixture({ task, variant, before, late }: Omit<Trial, "model">): Promise<Fixture> {
+  if (late) {
+    if (!isLateCase(task, variant)) {
+      throw new Error("Unknown late-job trial");
+    }
+    return lateFixture(task, before);
+  }
   switch (task) {
     case "failure":
     case "covered":
@@ -112,28 +124,45 @@ export async function trialInstructions() {
 const MAX_ROUNDS = 24;
 
 function historyOf(f: Fixture): Array<Message> {
-  return (f.history ?? []).map(({ role, text }, i): Message => {
+  return (f.history ?? []).flatMap(({ role, text, tools }, i): Array<Message> => {
     const timestamp = Date.UTC(2026, 10, 1, 10, i);
     if (role === "user") {
-      return { role, content: text, timestamp };
+      return [{ role, content: text, timestamp }];
     }
-    return {
-      role,
-      content: [{ type: "text", text }],
-      api: "antigravity",
-      provider: "antigravity",
-      model: "gemini-4-neon",
+    const calls = (tools ?? []).map(({ command, doing }, j) => ({
+      type: "toolCall" as const,
+      name: "bash",
+      arguments: { command, doing },
+      id: `ferry_${i}_${j}`,
+    }));
+    const results = (tools ?? []).map(({ text: output }, j): Message => ({
+      role: "toolResult",
+      toolCallId: `ferry_${i}_${j}`,
+      toolName: "bash",
+      content: [{ type: "text", text: output }],
+      isError: false,
       timestamp,
-      stopReason: "stop",
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    }));
+    return [
+      {
+        role,
+        content: [{ type: "text", text }, ...calls],
+        api: "antigravity",
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        timestamp,
+        stopReason: calls.length ? "toolUse" : "stop",
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
       },
-    };
+      ...results,
+    ];
   });
 }
 
@@ -173,10 +202,10 @@ function trialRegistry(
   }
   const project = projectSection(f);
   const declarations = [...surface.tools];
-  if (trial.variant === 1) {
+  if (!trial.late && trial.variant === 1) {
     declarations.reverse();
   }
-  if (trial.variant === 2) {
+  if (!trial.late && trial.variant === 2) {
     declarations.push(...declarations.splice(0, Math.floor(declarations.length / 2)));
   }
   registry.install(

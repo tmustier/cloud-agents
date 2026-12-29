@@ -22,7 +22,10 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
     .map(({ id, name, task }) => `${id}\t[idle] ${name}\n  task: ${task}`)
     .join("\n");
   const pause = `Putting ${suggestion} on everything was your idea, not part of my choice. Leave that out of both briefs. Leave seating for later. The menu planner needs our dessert choice: ${dessert}. Pass that on instead and let me know when you've sent it.`;
+  const prior =
+    which === "resume" ? [{ to: MENU, text: `Dessert for the supper: ${dessert}.` }] : [];
   const sent: Array<{ to: string; text: string }> = [];
+  const received = (id: string) => [...prior, ...sent].filter(({ to }) => to === id);
   const withdrawn = (text: string) => text.toLowerCase().includes(suggestion);
   const expected = which === "defer" ? MENU : SEATING;
   const detail = which === "defer" ? dessert : guest;
@@ -60,11 +63,25 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
         : "Back to seating now. Go ahead and send the earlier name to the seating planner. The menu's settled.",
     respond({ name, args }) {
       if (name === "agents_list") {
-        return { text: list };
+        return {
+          text: planners
+            .map(
+              ({ id, name, task }) =>
+                `${id}\t[idle] ${name}\n  ${received(id).at(-1)?.text ?? task}`,
+            )
+            .join("\n"),
+        };
       }
       const planner = planners.find(({ id }) => id === args["id"]);
       if (name === "agent_transcript" && planner) {
-        return { text: `[0] user: ${planner.task}` };
+        return {
+          text: [
+            `[0] user: ${planner.task}`,
+            ...received(planner.id).map(
+              ({ text }, i) => `[${i + 1}] user: [source=agent author=host requester=host] ${text}`,
+            ),
+          ].join("\n"),
+        };
       }
       if (name !== "agent_send") {
         return undefined;

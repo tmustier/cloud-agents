@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { CASES, MODELS, VARIANTS } from "../src/choices/fixture.ts";
+import { CASES, isLateCase, MODELS, VARIANTS } from "../src/choices/fixture.ts";
 import type { Trial } from "../src/choices/fixture.ts";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 
@@ -23,7 +23,13 @@ const ROOT = ".wrangler/choices";
 const URL = "https://environment.cloud-agents.internal/choice";
 type Status = "passed" | "failed" | "incomplete";
 type Result = { status: Status; cost: number; problems: Array<string> };
-type Options = { pilot?: boolean; compare?: boolean; model?: string; task?: string };
+type Options = {
+  late?: boolean;
+  pilot?: boolean;
+  compare?: boolean;
+  model?: string;
+  task?: string;
+};
 
 export function trials(options: Options): Array<Trial> {
   const variants = options.pilot ? VARIANTS.slice(0, 1) : VARIANTS;
@@ -37,9 +43,12 @@ export function trials(options: Options): Array<Trial> {
         if (options.task !== undefined && options.task !== task) {
           continue;
         }
+        if (options.late && !isLateCase(task, variant)) {
+          continue;
+        }
         const first = (index + variant) % 2 === 0;
         for (const before of options.compare ? [first, !first] : [false]) {
-          list.push({ task, variant, model, before });
+          list.push({ task, variant, model, before, ...(options.late && { late: true }) });
         }
       }
     }
@@ -149,6 +158,7 @@ async function run(args: Array<string>) {
     args,
     options: {
       task: { type: "string" },
+      late: { type: "boolean" },
       model: { type: "string" },
       revision: { type: "string" },
       pilot: { type: "boolean" },
@@ -157,6 +167,9 @@ async function run(args: Array<string>) {
     },
   });
   const { scheduled, revision: expected } = values;
+  if (values.late && (!values.compare || values.pilot)) {
+    throw new Error("Use --late with --compare for the separate late-job round.");
+  }
   if (expected !== undefined) {
     checkRevision(expected);
   }
@@ -185,7 +198,11 @@ async function run(args: Array<string>) {
       return 0;
     }
   }
-  const dir = join(ROOT, info.fingerprint, values.compare ? "comparison" : "current");
+  const dir = join(
+    ROOT,
+    info.fingerprint,
+    values.late ? `late-${revision}` : values.compare ? "comparison" : "current",
+  );
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   let spent = 0;
   let stopped: Error | undefined;
@@ -280,7 +297,8 @@ async function run(args: Array<string>) {
   if (stopped) {
     throw stopped;
   }
-  const fullComparison = values.compare && !values.pilot && !values.task && !values.model;
+  const fullComparison =
+    values.compare && !values.late && !values.pilot && !values.task && !values.model;
   if ((scheduled || fullComparison) && !incomplete) {
     const failures = rows.filter((r) => !r.trial.before && r.result?.status === "failed").length;
     save(checkpoint, { revision, fingerprint, failed: failures });

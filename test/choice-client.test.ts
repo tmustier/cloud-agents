@@ -238,3 +238,29 @@ linux(
     expect(f.calls()).toHaveLength(2);
   },
 );
+
+it("keeps the repeated, late-job cases out of the regular matrix", () => {
+  const late = trials({ compare: true, late: true });
+  expect(late).toHaveLength(32);
+  expect(new Set(late.map((t) => JSON.stringify(t))).size).toBe(32);
+  for (const t of late) {
+    expect(t.late).toBe(true);
+    if (t.task !== "failure" && t.task !== "preview") {
+      expect(t.variant).toBe(0);
+    }
+  }
+  expect(trials({ compare: true }).some((t) => t.late)).toBe(false);
+});
+linux(
+  "keeps a separate ledger for late trials without changing the standing checkpoint",
+  ({ onTestFinished }) => {
+    const f = fixture(onTestFinished);
+    expect(f.run(["--compare", "--late"]).status).toBe(0);
+    expect(f.calls()).toHaveLength(32);
+    expect(existsSync(f.file(join(f.root, "checked.json")))).toBe(false);
+    expect(f.run(["--compare", "--late"]).status).toBe(0);
+    expect(f.calls()).toHaveLength(32);
+    expect(f.run(["--scheduled", "--revision", sha, "--late"]).status).toBe(2);
+    expect(f.calls()).toHaveLength(32);
+  },
+);
