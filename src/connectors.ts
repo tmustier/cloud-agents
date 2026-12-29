@@ -19,12 +19,14 @@ import {
   connectionFailure,
   connectorById,
   gate,
+  isGmail,
   isRead,
   normalizeCallResult,
   offeredTools,
   toolName,
 } from "./connector-policy";
 import type { KeptTools } from "./connector-policy";
+import type { DraftFiles } from "./draft-files";
 import type {
   CallResult,
   CatalogTool,
@@ -411,13 +413,17 @@ export class ConnectorProxyPool {
   /** Connectors whose server asks the owner things. Only they are told that this client can ask. */
   readonly #asking = new Set<string>();
 
-  /** `added` finds a connector that is not built in. */
+  readonly drafts: DraftFiles | undefined;
+
+  /** `added` finds a connector that is not built in; `drafts` keeps the files that go into Gmail drafts. */
   constructor(
     proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>,
     added: (connectorId: string) => Promise<Connector | undefined>,
+    drafts?: DraftFiles,
   ) {
     this.#proxyFor = proxyFor;
     this.#added = added;
+    this.drafts = drafts;
   }
 
   async call(
@@ -450,7 +456,14 @@ export class ConnectorProxyPool {
     const invoke = async (client: Client) => {
       const result: unknown = await client.callTool(params, { allowInputRequired: true });
       const question = questionIn(result);
-      return question === undefined ? normalizeCallResult(result) : { question };
+      if (question !== undefined) {
+        return { question };
+      }
+      const done = normalizeCallResult(result);
+      if (isGmail(connector)) {
+        await this.drafts?.note(connector.id, name, args, done);
+      }
+      return done;
     };
     const firstClient = this.#clientFor(connector);
     try {

@@ -153,7 +153,8 @@ import { addedConnectorsText, agentCatalog } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
-import { mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
+import { DraftFiles } from "./draft-files";
+import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
 import {
   draftUpdate,
   editableMail,
@@ -786,6 +787,7 @@ export class Agent extends DurableObject<Env> {
           props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
         }),
       async (connectorId) => (await this.#control()).connector(connectorId),
+      new DraftFiles(this.env.FILES, () => this.#owner()),
     );
     this.sync = new AgentSyncCapability(async () => {
       const again = await this.#reconcile();
@@ -5280,7 +5282,17 @@ export class Agent extends DurableObject<Env> {
         edited = { ...edited, ...card.edit };
         // What the service asked was about the email as it was.
         answer = undefined;
-        const update = draftUpdate(args, draft, card.edit);
+        const shownDraft = draft;
+        const files =
+          draft["keptFiles"] === true && typeof args["draftId"] === "string"
+            ? await this.connectors.drafts?.of(tool.connector, args["draftId"], draft["messageId"])
+            : undefined;
+        if (draft["keptFiles"] === true && files === undefined) {
+          return notRun(
+            `The files of this draft could not be put back into it. Nothing sent. ${editedNote(card.edit, true)}`,
+          );
+        }
+        const update = draftUpdate(args, draft, card.edit, files);
         if (update === undefined) {
           const call = editedCall(toolName(tool), args, draft, card.edit);
           ({ args } = call);
@@ -5297,7 +5309,11 @@ export class Agent extends DurableObject<Env> {
           }
           draft = await mailSnapshot(this.connectors, tool, args);
           const now = editableMail(args, draft);
-          if (now === undefined || !isEdited(shown, now, card.edit)) {
+          if (
+            now === undefined ||
+            !isEdited(shown, now, card.edit) ||
+            !hasSameFiles(shownDraft, draft)
+          ) {
             return askAgain(draft);
           }
         }

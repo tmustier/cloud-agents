@@ -250,8 +250,8 @@ export function ApprovalCard({
           )}
           {isFixed && (
             <p className="quiet">
-              To change it, open the draft: it has files, which would be lost here. Approve then
-              shows you the new version first.
+              To change it, open the draft: it has files that would be lost here, as there is no
+              copy of them. Approve then shows you the new version first.
             </p>
           )}
           {isLong && asker !== undefined && written === undefined && (

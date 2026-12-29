@@ -557,7 +557,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(
       '/tool_search {"query":"gmail-work labels draft"}\n/gmail-work__list_labels {}\n/gmail-work__create_draft {}',
     );
-    await says(id, "assistant", "Gmail did create_draft");
+    await says(id, "assistant", '"messageId":"version-1"');
 
     await worker.api("PUT", "/connectors/gmail", { access: "write" });
     const send =
@@ -670,24 +670,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
     const editing = await start(send);
     const initial = await asked(editing);
-    const edit = async (fileId: string) => {
+    const edit = async (content: string) => {
       const update = await gmailCall("update_draft", {
         draftId: "r-1",
-        attachments: [{ filename: "plan.txt", id: fileId }],
+        attachments: [{ filename: "plan.txt", content }],
       });
-      await says(update, "assistant", "Gmail did update_draft");
+      await says(update, "assistant", '"messageId":"version-');
       await decideGmail(editing, { allow: true });
       const fresh = await asked(editing);
-      expect(fresh["draft"]).toMatchObject({ attachments: [{ filename: "plan.txt", id: fileId }] });
+      expect(fresh["draft"]).toMatchObject({
+        attachments: [{ filename: "plan.txt", sizeBytes: 3 }],
+        keptFiles: true,
+      });
       expect(await gmailCalls()).toHaveLength(8);
       return fresh["key"];
     };
-    const versions = [
-      initial["key"],
-      await edit("file-1"),
-      await edit("file-2"),
-      await edit("file-1"),
-    ];
+    const versions = [initial["key"], await edit("b25l"), await edit("dHdv"), await edit("b25l")];
     expect(new Set(versions).size).toBe(4);
     await expect(
       worker.api("POST", `/approvals/${String(initial["key"])}`, {
@@ -700,7 +698,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(editing, "assistant", "Gmail did send_message");
     expect((await gmailCalls()).slice(8)).toMatchObject([
       { action: "ask" },
-      { action: "sent", mail: { attachments: [{ id: "file-1" }] } },
+      { action: "sent", mail: { files: [{ content: "b25l" }] } },
     ]);
 
     await worker.api("PUT", "/connectors/gmail", { access: "open" });
@@ -908,6 +906,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
       args: { draftId: "r-1" },
       mail: { plaintextBody: "See you at 9", subject: "Saturday" },
     });
+
+    const files = [
+      { filename: "menu.txt", mimeType: "text/plain", content: "SGVsbG8gbWVudQo=" },
+      { filename: "menu.txt", mimeType: "text/plain", content: "U2Vjb25kIG1lbnUK" },
+    ];
+    const withFiles = async (change: JsonObject = {}) => {
+      const writer = await gmailCall("create_draft", {
+        to: ["marco@example.com"],
+        subject: "The menu",
+        body: "Hi Marco,\n\nThe menu for eight is attached.",
+        attachments: files,
+        ...change,
+      });
+      let draftId = "";
+      await vi.waitFor(async () => {
+        const said = (await rows(`/agents/${writer}/transcript`)).findLast(
+          ({ role }) => role === "assistant",
+        );
+        draftId = /"id":"([^"]+)"/.exec(String(said?.["text"]))?.[1] ?? "";
+        expect(draftId).not.toBe("");
+      }, WAIT);
+      return draftId;
+    };
+    const attached = await withFiles();
+    const resent = await rewrite("send_message", { draftId: attached }, async () => {
+      await chat.shows("menu.txt · 11 bytes");
+      await picture("files-card.png");
+      await write("Hi Marco,\n\nThe menu for nine is attached.");
+      await picture("files-edit.png");
+    });
+    expect(resent).toMatchObject({
+      args: { draftId: attached },
+      mail: { files, subject: "The menu", plaintextBody: expect.stringContaining("nine") },
+    });
+
+    // The same mailbox, changed where this connection doesn't see it.
+    await signInGmail(await setUpGmail("gmail-work", { account: "Work" }, { app: "other" }));
+    const changed = await withFiles();
+    await says(
+      await start(
+        `/tool_search {"query":"gmail-work update draft"}\n/gmail-work__update_draft ${JSON.stringify({ draftId: changed, body: "Another", attachments: files })}`,
+      ),
+      "assistant",
+      '"messageId"',
+    );
+    const drawn = await withFiles({ attachments: [{ ...files[0], inline: true }] });
+    for (const draftId of [changed, drawn]) {
+      const fixed = await gmailCall("send_message", { draftId });
+      expect((await asked(fixed))["draft"]).toMatchObject({ hasUnnamedFiles: true });
+      const seen = await openPage(`/a/${fixed}`, { width: 390, height: 844 });
+      await seen.during(async () => {
+        await seen.shows("Files that Gmail doesn’t name here");
+        await seen.shows("To change it, open the draft");
+        await seen.until(`document.querySelector(".letter[contenteditable]") === null`);
+      });
+      await expect(
+        decideGmail(fixed, { allow: true, edit: { subject: "Changed" } }),
+      ).rejects.toThrow("can’t be edited here");
+      await decideGmail(fixed, { allow: true });
+      await says(fixed, "assistant", "Gmail did send_message");
+      expect((await gmailCalls()).at(-1)).toMatchObject({ action: "sent", args: { draftId } });
+    }
 
     const wrong = await gmailCall("send_message", table);
     await asked(wrong);

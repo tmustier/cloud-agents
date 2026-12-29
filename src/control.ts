@@ -38,6 +38,7 @@ import { APPS } from "./connector-directory";
 import { connectionFailure, readOwnApp } from "./connector-policy";
 import type { ConnectResult, OwnApp } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connectors";
+import { forgetDraftFiles } from "./draft-files";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
@@ -1238,6 +1239,7 @@ export class Control extends DurableObject<Env> {
     await this.lifecycle.start();
     const owner = this.#owner();
     const registered = await this.connectors.disconnect(id);
+    await forgetDraftFiles(this.env.FILES, owner, id);
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
     const { rowsWritten } = this.ctx.storage.sql.exec(

@@ -355,14 +355,17 @@ export type Gate = "run" | "approve";
 
 type MailService = "gmail" | "superhuman";
 
+export const isGmail = ({ service, url }: Pick<Connector, "service" | "url">): boolean =>
+  service === "gmail" || new URL(url).hostname === "gmailmcp.googleapis.com";
+
 function mailSend(connector: Connector, name: string): MailService | undefined {
   if (!/^(?:send_(?:draft|e?mail|message)|reply|forward)$/.test(name)) {
     return undefined;
   }
-  const host = new URL(connector.url).hostname;
-  if (connector.service === "gmail" || host === "gmailmcp.googleapis.com") {
+  if (isGmail(connector)) {
     return "gmail";
   }
+  const host = new URL(connector.url).hostname;
   return connector.service === "superhuman" || host === "mcp.mail.superhuman.com"
     ? "superhuman"
     : undefined;

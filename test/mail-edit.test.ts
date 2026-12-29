@@ -41,6 +41,8 @@ it("offers every email as its card shows it, but for a saved draft whose files w
 
   const attached = { ...saved, attachments: [{ filename: "a.pdf" }] };
   expect(losesFiles({ draftId: "1" }, attached)).toBe(true);
+  expect(losesFiles({ draftId: "1" }, { ...attached, keptFiles: true })).toBe(false);
+  expect(losesFiles({ draftId: "1" }, { mail: "gmail", hasUnnamedFiles: true })).toBe(true);
   for (const [given, shown] of [
     [args, undefined],
     [args, { connection: "linear" }],
@@ -140,6 +142,11 @@ it("writes into a saved draft, and knows whether the service kept it so", () => 
   expect(draftUpdate({ draftId: "1" }, saved, { html: "<b>New</b>" })).toEqual({
     name: "update_draft",
     args: { draftId: "1", htmlBody: "<b>New</b>" },
+  });
+  const files = [{ filename: "menu.txt", content: "SGk=" }];
+  expect(draftUpdate({ draftId: "1" }, saved, { subject: "New" }, files)).toEqual({
+    name: "update_draft",
+    args: { subject: "New", attachments: files, draftId: "1" },
   });
   expect(draftUpdate(args, draft, { subject: "New" })).toBeUndefined();
   const superhuman = {
