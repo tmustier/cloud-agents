@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox, sandboxInstance } from "../src/sandbox";
+import { Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
 import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
@@ -1577,3 +1578,31 @@ it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance(undefined)).toBe("compact");
   expect(sandboxInstance("huge")).toBe("compact");
 });
+
+it.runIf(process.platform === "linux" && process.getuid?.() === 0)(
+  "has a first process that clears away what lost its parent, and no child that looks like a program",
+  async () => {
+    const look = `for i in 1 2 3; do (sleep 0.1 &); done; sleep 1; ps -eo ppid=,stat= | awk '$1 == 1 { n++ } END { print n }'`;
+    const machine = spawn(
+      "unshare",
+      [
+        "--kill-child",
+        "-pf",
+        "--mount-proc",
+        "sh",
+        "-c",
+        `bash -c "$1" & ${WAIT_FOREVER}`,
+        "sh",
+        look,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    try {
+      const [printed] = await once(machine.stdout, "data");
+      // The one that looks.
+      expect(String(printed)).toBe("1\n");
+    } finally {
+      machine.kill("SIGKILL");
+    }
+  },
+);

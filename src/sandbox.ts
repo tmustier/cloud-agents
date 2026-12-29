@@ -354,6 +354,13 @@ export type SandboxActivity = {
 type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) => Promise<void> };
 
 /**
+ * The machine's first process, which gets every program whose parent has gone. Bash clears those away when they end, where
+ * `sleep infinity` kept them all: one sandbox had 6,000, and what looks through the processes took minutes. It waits on a
+ * pipe that nobody writes to, as `READ_LEFT` would take a child of it for something the agent started.
+ */
+export const WAIT_FOREVER = `exec bash -c 'exec 3<> <(:); while :; do read -r -u 3; done'`;
+
+/**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
  * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
@@ -1384,7 +1391,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
+          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
         ];
         this.#running = adaptive(this.#instance)
           ? larger(this.#instance, await this.#size.preferred())
