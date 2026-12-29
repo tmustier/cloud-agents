@@ -3764,7 +3764,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
     };
     await during(async () => {
-      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      // One that ends as the list slides in would move the rows below it.
+      await until(
+        `[...document.querySelectorAll(".list .row")].filter((one) => one.innerText.includes("You said: Filler")).length === 14`,
+      );
       await page.run(`(() => {
         const ask = window.fetch;
         window.starts = [];
@@ -3783,14 +3786,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Left behind slowly");
       await until(isList);
       await rowSays("Left behind slowly", true);
-      expect(
-        (
-          await page.run(`(() => {
-            const { top, bottom } = ${rowNamed("Left behind slowly")}.getBoundingClientRect();
-            return top >= 0 && bottom <= innerHeight;
-          })()`)
-        ).value,
-      ).toBe(true);
+      await until(`(() => {
+        const { top, bottom } = ${rowNamed("Left behind slowly")}.getBoundingClientRect();
+        const plus = document.querySelector(".hold-new .new").getBoundingClientRect();
+        return top >= 0 && bottom <= plus.top;
+      })()`);
 
       await open();
       await until(`${BOX}?.textContent === ""`);
