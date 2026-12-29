@@ -243,9 +243,14 @@ export function ApprovalCard({
             </div>
           )}
           {editable !== undefined && says !== undefined && (
-            <div className="letter" data-plain="">
-              {says}
-            </div>
+            <>
+              <p className="quiet">
+                {approval.draft?.["mail"] === "gmail" ? "What Gmail says" : "What the service says"}
+              </p>
+              <div className="letter" data-plain="">
+                {says}
+              </div>
+            </>
           )}
           {editable === undefined && body !== undefined && (
             <div className="letter" data-plain="" data-cut={isLong && !isOpen ? "" : undefined}>

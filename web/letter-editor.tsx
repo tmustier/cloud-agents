@@ -3,7 +3,7 @@ import { FormatItalicIcon } from "@earendil-works/elanor-icons-react/format-ital
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
 import { FormatUnderlinedIcon } from "@earendil-works/elanor-icons-react/format-underlined";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent } from "react";
 import { splitPeople } from "../src/mail-edit.ts";
 import type { EditableMail, MailEdit } from "../src/mail-edit.ts";
@@ -142,12 +142,30 @@ const addressOf = (text: string): string => {
 const paste = (event: ClipboardEvent) => {
   event.preventDefault();
   const html = event.clipboardData.getData("text/html");
-  if (html === "") {
-    command("insertText", event.clipboardData.getData("text/plain"));
+  const text = event.clipboardData.getData("text/plain");
+  if (/^https?:\/\/\S+$/i.test(text.trim()) && document.getSelection()?.isCollapsed === false) {
+    command("createLink", text.trim());
+  } else if (html === "") {
+    command("insertText", text);
   } else {
     command("insertHTML", pasted(html));
   }
 };
+
+/** Enter goes to the next line, not past the gap of a new paragraph; twice looks like one. */
+const breakLine = (event: InputEvent) => {
+  const node = document.getSelection()?.anchorNode ?? null;
+  const block = node?.parentElement?.closest("li, blockquote, h1, h2, h3, h4, div, p");
+  if (
+    event.inputType === "insertParagraph" &&
+    (node?.nodeName === "P" || block?.nodeName === "P") &&
+    block?.closest("li, blockquote") === null
+  ) {
+    event.preventDefault();
+    command("insertLineBreak");
+  }
+};
+
 function LetterBody({
   text,
   isCut = false,
@@ -173,17 +191,30 @@ function LetterBody({
     }
   }, [source]);
   useEffect(() => {
+    const { current } = root;
+    current?.addEventListener("beforeinput", breakLine);
+    return () => current?.removeEventListener("beforeinput", breakLine);
+  }, [isCut]);
+  /** Keeps what is chosen in the text for when a press takes the focus; undefined while nothing there is. */
+  const remember = useCallback(() => {
+    const selection = document.getSelection();
+    if (
+      selection === null ||
+      selection.rangeCount === 0 ||
+      root.current?.contains(selection.anchorNode) !== true
+    ) {
+      return undefined;
+    }
+    range.current = selection.getRangeAt(0).cloneRange();
+    return selection;
+  }, []);
+  useEffect(() => {
     if (!isWriting) {
       return undefined;
     }
     const follow = () => {
-      const selection = document.getSelection();
-      if (
-        selection !== null &&
-        selection.rangeCount > 0 &&
-        root.current?.contains(selection.anchorNode) === true
-      ) {
-        range.current = selection.getRangeAt(0).cloneRange();
+      const selection = remember();
+      if (selection !== undefined) {
         const isLink = linkAt(selection.anchorNode) !== null;
         // A link is underlined by itself.
         const names = COMMANDS.flatMap(([name]) =>
@@ -194,7 +225,7 @@ function LetterBody({
     };
     document.addEventListener("selectionchange", follow);
     return () => document.removeEventListener("selectionchange", follow);
-  }, [isWriting]);
+  }, [isWriting, remember]);
   const read = () => {
     if (root.current !== null) {
       const now = source.read(root.current);
@@ -210,6 +241,7 @@ function LetterBody({
     }
   };
   const startLink = () => {
+    remember();
     const present = linkAt(range.current?.startContainer ?? null);
     if (present !== null && range.current !== undefined) {
       range.current.selectNodeContents(present);
@@ -220,7 +252,9 @@ function LetterBody({
     goBack();
     const wanted = (link ?? "").trim();
     if (wanted === "") {
-      command("unlink");
+      if (on.has("link")) {
+        command("unlink");
+      }
     } else if (range.current?.collapsed === false) {
       command("createLink", addressOf(wanted));
     } else {
@@ -253,9 +287,9 @@ function LetterBody({
         command("defaultParagraphSeparator", "div");
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        // On an iPhone a press on a button takes the focus from the address and gives it to nothing.
+        if (link === undefined && !event.currentTarget.contains(event.relatedTarget)) {
           setWriting(false);
-          setLink(undefined);
         }
       }}
     >
@@ -285,6 +319,7 @@ function LetterBody({
               onPointerDown={(event) => event.preventDefault()}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
+                remember();
                 goBack();
                 command(name);
                 read();
@@ -332,8 +367,14 @@ function LetterBody({
               }
             }}
           />
-          <button type="submit" className="plain">
-            {on.has("link") && link.trim() === "" ? "Remove link" : "Set link"}
+          <button
+            type="submit"
+            className="plain"
+            // The keyboard stays.
+            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {link.trim() !== "" ? "Set link" : on.has("link") ? "Remove link" : "Cancel"}
           </button>
         </form>
       )}

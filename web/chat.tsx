@@ -544,7 +544,15 @@ export function Chat({
     }
   }, [target, known, live, earlier, run, toEnd, fresh]);
   useEffect(() => {
-    const resized = new ResizeObserver(toEnd);
+    const resized = new ResizeObserver((changes) => {
+      // What someone writes in moves its cursor down, not the page up.
+      const isWritten =
+        document.activeElement?.closest("[contenteditable], textarea") !== null &&
+        content.current?.contains(document.activeElement) === true;
+      if (!isWritten || changes.some(({ target: one }) => one === scroller.current)) {
+        toEnd();
+      }
+    });
     for (const element of [scroller.current, content.current]) {
       if (element !== null) {
         resized.observe(element);

@@ -194,6 +194,49 @@ describe("a question by a connector's server", () => {
       );
     });
 
+    it("knows an HTML letter with a list, a link and an entity as Gmail lays it out", () => {
+      // The preview as Google sent it on 29 December 2026.
+      const real = String.raw`To: alice＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Thomas,${"\n\n"}Change this bold word on the card, then press Approve edits.${"\n\n"}\- The formatting should stay${"\n"}\- The file menu.txt should still be attached${"\n\n"}Your agent`;
+      const letter = {
+        mail: "gmail",
+        from: "alice@example.com",
+        connection: "gmail",
+        to: ["alice@example.com"],
+        subject: "Test 3: edit me on the card",
+        attachments: [{ filename: "menu.txt" }],
+        body: "",
+        htmlBody:
+          "<p>Hi Thomas,</p><p>Change <b>this bold word</b> on the card, then press Approve edits.</p><ul><li>The formatting should stay</li><li>The file menu.txt should still be attached</li></ul><p>Your agent</p>",
+      };
+      expect(isSaidByCard(real, { draftId: "r-1" }, letter)).toBe(true);
+      const answers = "Allow cloud-agents to use send_message for this recipient? Allow once";
+      const ask = (message: string) =>
+        askView(
+          "gmail__send_message",
+          { draftId: "r-1" },
+          { ...letter, question: { message, answers } },
+        );
+      expect(ask(real).says).toBeUndefined();
+      expect(ask(real).fields.map(({ name }) => name)).toEqual([
+        "From",
+        "To",
+        "Subject",
+        "Attached",
+      ]);
+      expect(ask(`External recipient!\n${real}`).says).toContain("External recipient!");
+      expect(ask(`External recipient!\n${real}`).fields).toContainEqual({
+        name: "Gmail asks",
+        value: answers,
+      });
+      const typed = { ...letter, attachments: [], subject: "Hi", to: ["a@example.com"] };
+      expect(
+        isSaidByCard(toOne("1. We’re co-hosts\n2. Nº — é"), {
+          ...typed,
+          htmlBody: "<ol><li>We&rsquo;re co-hosts</li><li>Nº &#8212; &#xE9;</li></ol>",
+        }),
+      ).toBe(true);
+    });
+
     it("does not collapse meaningful characters or hide an extra warning behind repeated text", () => {
       const mail = { to: ["a@example.com"], subject: "Hi", body: "Pay 1 200" };
       const headings = "To: a@example.com\nSubject: Hi";

@@ -984,6 +984,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(open).toMatchObject({
       args: { subject: "Tonight", htmlBody: styled.replace("eight", "nine") },
     });
+    // Google lays a list out in its own way, which is no reason to ask twice.
+    const listed = "<p>Hi</p><ul><li>One</li><li>Two</li></ul><p>Thomas</p>";
+    const beforeList = (await gmailCalls()).filter((row) => row["action"] === "sent").length;
+    const list = await rewrite("send_message", { ...html, htmlBody: listed }, async () => {
+      await chat.until(`!document.body.innerText.includes("Gmail asks")`);
+      await picture("list-card.png");
+      await chat.until(`(() => {
+        const letter = document.querySelector(".letter[contenteditable]");
+        letter.focus();
+        document.getSelection().selectAllChildren(letter.querySelector("p:last-child"));
+        document.getSelection().collapseToEnd();
+        return true;
+      })()`);
+      for (const line of ["Ada", "", "PS"]) {
+        await chat.page.enter();
+        await chat.page.type(line);
+      }
+      await select("Two");
+      await format("Link");
+      await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+      await type("example.com");
+      // As on an iPhone, where the press takes the focus from the field.
+      await chat.until(`(document.activeElement.blur(), true)`);
+      await chat.until(`(document.querySelector("form.letter-tools button").click(), true)`);
+    });
+    expect(list).toMatchObject({
+      args: {
+        htmlBody:
+          '<p>Hi</p><ul><li>One</li><li><a href="https://example.com">Two</a></li></ul><p>Thomas<br>Ada<br><br>PS</p>',
+      },
+    });
+    expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(
+      beforeList + 1,
+    );
     const openReply = await rewrite("reply", { messageId: "m-2", body: "Yes" }, () =>
       write("We will"),
     );

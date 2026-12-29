@@ -36,9 +36,24 @@ const ENTITIES = new Map([
 	["lt", "<"],
 	["gt", ">"],
 	["quot", '"'],
-	["#39", "'"],
 	["nbsp", " "],
+	["rsquo", "’"],
+	["lsquo", "‘"],
+	["rdquo", "”"],
+	["ldquo", "“"],
+	["ndash", "–"],
+	["mdash", "—"],
+	["hellip", "…"],
+	["bull", "•"],
+	["euro", "€"],
+	["pound", "£"],
 ]);
+
+function entity(whole: string, name: string): string {
+	const [, hex, decimal] = /^#(?:x([\da-f]+)|(\d+))$/i.exec(name) ?? [];
+	const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
+	return code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : (ENTITIES.get(name) ?? whole);
+}
 
 /** A tag, but not an address in angle brackets. */
 const TAG = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?\/?>/i;
@@ -58,7 +73,7 @@ export function plain(html: string): string {
 		.replaceAll(/<\/p>/gi, "\n\n")
 		.replaceAll(/<br\s*\/?>|<\/(?:div|li|h\d|tr|blockquote)>/gi, "\n")
 		.replaceAll(new RegExp(TAG, "gi"), "")
-		.replaceAll(/&(#?\w+);/g, (whole, name: string) => ENTITIES.get(name.toLowerCase()) ?? whole)
+		.replaceAll(/&(#?\w+);/g, entity)
 		.replaceAll(/\n{3,}/g, "\n\n")
 		.trim();
 }

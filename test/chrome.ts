@@ -15,6 +15,7 @@ export type ChromePage = {
   /** Runs an expression in the page and gives its JSON value. */
   run: (expression: string) => Promise<{ value: unknown }>;
   type: (text: string) => Promise<void>;
+  enter: () => Promise<void>;
   /** Presses where `selector` is, `below` pixels under its top left corner: also inside a frame, which `run` can't reach. */
   pressAt: (selector: string, below: number) => Promise<void>;
   enableTouch: () => Promise<void>;
@@ -244,6 +245,11 @@ export async function openInChrome(url: string, size: Size, first = ""): Promise
     },
     type: async (text) => {
       await send("Input.insertText", { text });
+    },
+    enter: async () => {
+      const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
     },
     enableTouch: async () => {
       await send("Emulation.setTouchEmulationEnabled", { enabled: true });
