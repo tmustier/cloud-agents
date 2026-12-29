@@ -3499,6 +3499,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("loads a newer page as its reader comes back, unless they wrote something or press first", async () => {
+    const { page, until, write, shows, during } = await openPage("/new?project=none");
+    const comeBack = `(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => window.isAway ? "hidden" : "visible" });
+      for (const isAway of [true, false]) {
+        window.isAway = isAway;
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    })()`;
+    const release = `(() => {
+      const ask = window.fetch;
+      window.asked = 0;
+      window.fetch = async (input, init) => {
+        if (String(input) !== "/") return ask(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        window.asked += 1;
+        return new Response('<script type="module" src="/assets/index-newer.js"></script>');
+      };
+    })()`;
+    const stays = async () => {
+      await setTimeout(500);
+      expect((await page.run("window.asked")).value).toBeGreaterThan(0);
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(release);
+      await write("Not sent yet");
+      await page.run(comeBack);
+      await stays();
+      await page.run(
+        `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+      );
+      await until(`${BOX}.textContent === ""`);
+      await page.run(comeBack);
+      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await stays();
+      await page.run(comeBack);
+      await until("window.asked === undefined");
+      await shows("Claude Opus");
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
