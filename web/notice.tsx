@@ -1,4 +1,5 @@
 import type { Problem } from "./hooks.ts";
+import { signInAgain } from "./shell.ts";
 
 export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
   if (problem === undefined) {
@@ -8,7 +9,7 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
     <div className="notice" role="alert">
       <span>{problem.text}</span>
       {problem.signedOut ? (
-        <button type="button" onClick={() => location.reload()}>
+        <button type="button" onClick={() => void signInAgain()}>
           Sign in
         </button>
       ) : (

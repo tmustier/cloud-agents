@@ -5,6 +5,7 @@ import { scriptIn } from "./page-script.ts";
 
 const mine = scriptIn(document.documentElement.outerHTML);
 
+/** The service worker answers this once it has all of a newer page, so that loading that one takes no connection. */
 async function isNewerOut(): Promise<boolean> {
   if (mine === undefined) {
     return false;
@@ -59,7 +60,7 @@ function isInUse(): boolean {
   );
 }
 
-/** Loads a newer page as its reader comes back to it, before they do anything and only if they lose nothing. */
+/** Loads a newer page as its reader opens this one or comes back to it, before they do anything and only if they lose nothing. */
 export function useNewest(): void {
   useEffect(() => {
     let back: AbortController | undefined;
@@ -80,6 +81,7 @@ export function useNewest(): void {
       looking.abort();
     };
     const again = () => void look();
+    again();
     document.addEventListener("visibilitychange", again);
     return () => {
       back?.abort();

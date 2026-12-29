@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { claimWarmStream, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
@@ -6,6 +6,8 @@ import { withNews } from "../web/news.ts";
 import { startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
 import { IDLE } from "../src/timeline.ts";
+
+vi.stubGlobal("localStorage", { length: 0 });
 
 const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
   id,

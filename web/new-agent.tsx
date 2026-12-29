@@ -8,7 +8,7 @@ import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
-import { draftRevision, namesIn } from "./draft.ts";
+import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -20,6 +20,7 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
+import { hold, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
@@ -28,6 +29,8 @@ import { startAgent } from "./start-agent.ts";
 import { PictureViewer } from "./pictures.tsx";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
+import { namesIn } from "./unsent.ts";
+import { withArrived } from "./uploads.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
@@ -207,7 +210,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, brings, key, ready }: Sent,
+    { text, files, brings, key, ready, written }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -227,34 +230,48 @@ export function NewAgent({
       ...(place.kind === "repository" && { repo: place.repo }),
       ...(profile !== undefined && { profile }),
     };
-    const shown = beginStart({
+    const row = {
       task: text,
       model: choice.model,
       ...(place.kind === "project" && { project: { id: place.id, name: place.name } }),
       ...(place.kind === "repository" && { repo: place.repo }),
-    });
+    };
+    const shown = beginStart(row);
     const isLeft = sendsDraft && leaves;
     if (isLeft) {
       toList();
     }
-    const asked = async () => {
-      const input = { ...settings, files: (await files?.()) ?? [] };
-      await ready;
-      let requestId = key;
-      if (sendsDraft) {
-        const bytes = new TextEncoder().encode(JSON.stringify(input));
-        const signature = Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-        ).join(".");
-        requestId = `new:${key}:${signature}`;
+    const kept = isLeft ? written : undefined;
+    const bodyWith = async (ids: Array<string>) => {
+      const input = { ...settings, files: ids };
+      if (!sendsDraft) {
+        return { ...input, requestId: key };
       }
+      const bytes = new TextEncoder().encode(JSON.stringify(input));
+      const signature = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      ).join(".");
       return {
         ...input,
-        requestId,
-        ...(sendsDraft && { draftRevision: draftRevision("new") }),
+        requestId: `new:${key}:${signature}`,
+        draftRevision: draftRevision("new"),
       };
     };
-    starting.current = startAgent(shown, asked, { asksAgain: isLeft, brings });
+    const asked = async () => {
+      if (kept !== undefined) {
+        const body = await bodyWith(uploadedIn(kept));
+        hold({ kind: "start", key, written: kept, body, row });
+      }
+      const ids = (await files?.()) ?? [];
+      await ready;
+      return bodyWith(ids);
+    };
+    starting.current = startAgent(shown, asked, {
+      brings,
+      ...(kept !== undefined && {
+        held: { key, now: () => ({ row, written: withArrived(kept) }) },
+      }),
+    });
     try {
       const id = await starting.current;
       started?.(id);
@@ -357,7 +374,7 @@ export function NewAgent({
               show(id, from);
             }
           } catch (error) {
-            if (screen.current === null || location.href !== from) {
+            if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
               const { text, signedOut } = problemOf(error);
               report({
                 text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,
