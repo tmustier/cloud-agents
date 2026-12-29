@@ -25,9 +25,12 @@ import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
+import { takeCopy } from "./e2e-copy.ts";
 import { startLocalRunner } from "./local-runner.ts";
 
 const OWNER_SLACK_ID = "U0E2EOWNER";
+/** Names what this run makes, as a kept test copy still has what earlier runs made. */
+const RUN = Date.now().toString(36);
 const SONNET = "anthropic/claude-sonnet-5-5";
 // agent-default (not a user rule): 2026-12-26
 const QUICK = { model: "anthropic/claude-haiku-5-5", thinking: "off" };
@@ -172,12 +175,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
       times.state = task.result?.state ?? "?";
     }
   });
-  const workerName = `cloud-agents-test-${Date.now().toString(36)}`;
+  // agent-default (not a user rule): 2026-12-29 — E2E_FRESH=1 deploys a copy for this run alone, as all runs did before.
+  const copy = takeCopy(ROOT, process.env["E2E_FRESH"] === "1");
+  const { worker: workerName, apiToken, secretsFile } = copy;
   let workerUrl = "";
-  const apiToken = randomBytes(24).toString("hex");
-  const secretDir = mkdtempSync(join(tmpdir(), "cloud-agents-e2e-"));
-  const secretsFile = join(secretDir, "secrets.env");
   let deployed = false;
+  /** Agents from earlier runs on a kept copy, whose sandboxes those runs stopped. */
+  let earlier = new Set<string>();
   /** A model sign-in, which only tests that start agents wait for. */
   let signedIn: Promise<void> | undefined;
   // agent-default (not a user rule): 2026-12-26
@@ -262,11 +266,12 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const READY_JOB = "/jobs/e2e-ready";
 
   /**
-   * Waits until the Worker and the kinds of Durable Object that tests reach first answer. A new workers.dev address can
-   * answer once and then fall back to a 404 page from other edge locations, and new objects answered "internal error"
-   * for up to a minute after the address first did, so `streak` asks for several answers in a row.
+   * Waits until the Worker and the kinds of Durable Object that tests reach first answer, on the code of `revision`. A
+   * new workers.dev address can answer once and then fall back to a 404 page from other edge locations, new objects
+   * answered "internal error" for up to a minute after the address first did, and objects of a copy deployed over can
+   * run the code from before for a while, so `streak` asks for several answers in a row.
    */
-  async function waitUntilReady(streak: number): Promise<void> {
+  async function waitUntilReady(revision: string, streak: number): Promise<void> {
     const ask = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(`${workerUrl}${path}`, {
         method,
@@ -275,10 +280,23 @@ describe.concurrent("ephemeral deployment e2e", () => {
         signal: AbortSignal.timeout(10_000),
       }).catch(() => undefined);
       const status = response?.status ?? 0;
-      if (response !== undefined && status !== 200) {
-        said.set(`${method} ${path} ${status}`, (await response.text()).slice(0, 200));
+      const text = (await response?.text()) ?? "";
+      if (status !== 200) {
+        said.set(`${method} ${path} ${status}`, text.slice(0, 200));
+        return String(status);
       }
-      return status;
+      if (path !== "/revision") {
+        return "200";
+      }
+      const running: unknown = JSON.parse(text);
+      const behind = isJsonObject(running)
+        ? Object.entries(running).filter(([, value]) => value !== revision)
+        : [["answer", text]];
+      if (behind.length === 0) {
+        return "200";
+      }
+      said.set(`not yet on ${revision}`, JSON.stringify(Object.fromEntries(behind)));
+      return "old";
     };
     const said = new Map<string, string>();
     const job = {
@@ -290,11 +308,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
       allowedDomains: [],
     };
     const probes = [
-      () => ask("GET", "/agents"),
+      () => ask("GET", "/revision"),
       () => ask("POST", "/sessions/sql", { query: "SELECT 1" }),
       async () => {
         const configured = await ask("PUT", READY_JOB, job);
-        return configured === 200 ? ask("GET", READY_JOB) : configured;
+        return configured === "200" ? ask("GET", READY_JOB) : configured;
       },
     ].slice(0, streak === 1 ? 1 : undefined);
     // agent-default (not a user rule): 2026-12-29 — a new address took 2 to 90 s to answer in six runs.
@@ -386,7 +404,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
       (entry) => entry["role"] === "tool call" && String(entry["text"]).startsWith(tool),
     );
 
-  function deploy(cfToken: string, settings: Record<string, string> = {}): void {
+  /** Deploys, and says which revision the new code reports. */
+  function deploy(cfToken: string, settings: Record<string, string> = {}): string {
+    const deployId = randomBytes(4).toString("hex");
     execFileSync(join(ROOT, "scripts", "deploy.sh"), ["--secrets-file", secretsFile], {
       cwd: ROOT,
       env: {
@@ -395,15 +415,24 @@ describe.concurrent("ephemeral deployment e2e", () => {
         CLOUD_AGENTS_WORKER: workerName,
         FAST_STARTS: "on",
         E2E_INTERRUPT: "1",
+        E2E_DEPLOY_ID: deployId,
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         ...settings,
       },
       stdio: "inherit",
     });
+    return `${readLocalKey("git", ["rev-parse", "--short=10", "HEAD"])}+${deployId}`;
   }
 
   const usesGitHub = { skip: GITHUB_TOKEN === undefined };
+
+  async function lentLogin() {
+    const { json } = await api("GET", "/credentials");
+    return Array.isArray(json)
+      ? json.filter(isJsonObject).find(({ provider }) => provider === "anthropic")
+      : undefined;
+  }
 
   /** With this machine's test login, or else by the cloud agent that runs these tests and reads their output. */
   async function signInToModel() {
@@ -412,14 +441,19 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
       return;
     }
+    const kept = await lentLogin();
+    if (kept !== undefined && Number(kept["expires"]) > Date.now() + LOGIN_LEFT_MS) {
+      phase("it still has the sign-in lent to an earlier run");
+      return;
+    }
     process.stderr.write(
       `\nWaiting for a model sign-in. Call test_copy_login with worker ${workerName} and token ${apiToken}\n`,
     );
     const lent = await vi.waitUntil(
       async () => {
-        const { json } = await api("GET", "/credentials");
-        return Array.isArray(json)
-          ? json.filter(isJsonObject).find(({ provider }) => provider === "anthropic")
+        const login = await lentLogin();
+        return login !== undefined && Number(login["expires"]) !== Number(kept?.["expires"])
+          ? login
           : undefined;
       },
       // agent-default (not a user rule): 2026-12-26
@@ -544,16 +578,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
   beforeAll(async () => {
     const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
-    writeFileSync(
-      secretsFile,
-      `API_TOKEN=${apiToken}\nPROFILE_KEY=${randomBytes(32).toString("hex")}\n`,
-      { mode: 0o600 },
-    );
     deployed = true;
-    phase("deploying");
-    deploy(cfToken);
+    phase(`deploying ${copy.kept ? "to the copy this checkout keeps," : ""} ${workerName}`);
+    const revision = deploy(cfToken);
     phase("deployed");
-    await waitUntilReady(1);
+    await waitUntilReady(revision, 1);
     phase("answering");
     const signing = signInToModel().then(() => {
       phase("signed in");
@@ -562,9 +591,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     signing.catch(() => {});
     signedIn = signing;
     // agent-default (not a user rule): 2026-12-29
-    await waitUntilReady(5);
+    await waitUntilReady(revision, 5);
     expect((await api("DELETE", READY_JOB)).status).toBe(200);
     phase("ready");
+    earlier = new Set(await listedIds("/agents?all=1"));
     if (GITHUB_TOKEN !== undefined) {
       const github = { type: "api_key", key: GITHUB_TOKEN };
       expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
@@ -585,15 +615,16 @@ describe.concurrent("ephemeral deployment e2e", () => {
     });
   }
 
-  async function deleteDeployment() {
+  /** Stops what this run started, then deletes the copy, or keeps it for the next run. */
+  async function cleanUp() {
     const keys: Array<string> = [];
     try {
-      const ids = await listedIds("/agents?all=1");
+      const ids = (await listedIds("/agents?all=1")).filter((id) => !earlier.has(id));
       for (const id of ids) {
         const folder = `workspaces/${OWNER}/${id}`;
         keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
       }
-      // Deleting the Worker leaves its sandboxes billing until Cloudflare's inactivity timeout, about 20 minutes.
+      // A sandbox bills until Cloudflare's inactivity timeout, about 20 minutes, also once its Worker is deleted.
       await Promise.allSettled(ids.map((id) => api("POST", `/agents/${id}/stop-sandbox`)));
       phase(`stopped the sandboxes of ${ids.length} agents`);
       const deleted = await Promise.all(
@@ -602,23 +633,29 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect(deleted.filter((status) => status !== 200)).toEqual([]);
     } finally {
       const cfToken = resolveCloudflareToken();
-      phase("deleting the Worker");
-      execFileSync(
-        join(ROOT, "node_modules", ".bin", "cf"),
-        ["workers", "delete", workerName, "--delete-containers", "--force"],
-        {
-          cwd: ROOT,
-          env: {
-            ...process.env,
-            CLOUDFLARE_API_TOKEN: cfToken,
-            CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+      if (copy.kept) {
+        process.stderr.write(
+          `\nKept ${workerName} for the next run here, which deploys over it. Delete it at the end of your work with: npm run test:e2e:delete\n`,
+        );
+      } else {
+        phase("deleting the Worker");
+        execFileSync(
+          join(ROOT, "node_modules", ".bin", "cf"),
+          ["workers", "delete", workerName, "--delete-containers", "--force"],
+          {
+            cwd: ROOT,
+            env: {
+              ...process.env,
+              CLOUDFLARE_API_TOKEN: cfToken,
+              CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+            },
+            stdio: "inherit",
           },
-          stdio: "inherit",
-        },
-      );
+        );
+        phase("deleted");
+      }
       // A sandbox's Cloudflare login may not delete objects; the test bucket's expire after a day.
       await Promise.all((isInSandbox ? [] : keys).map((key) => deleteWorkspace(key, cfToken)));
-      phase("deleted");
     }
   }
 
@@ -631,17 +668,16 @@ describe.concurrent("ephemeral deployment e2e", () => {
     try {
       if (deployed) {
         const starts = await api("POST", "/sessions/sql", {
-          query:
-            "SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready')",
+          query: `SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready') AND at >= ${suiteStart}`,
         });
         const [columns, rows] = isJsonObject(starts.json)
           ? [starts.json["columns"], starts.json["rows"]]
           : [];
         phase(`sandboxes: ${JSON.stringify(columns)} ${JSON.stringify(rows)}`);
-        await deleteDeployment();
+        await cleanUp();
       }
     } finally {
-      rmSync(secretDir, { recursive: true, force: true });
+      copy.release();
     }
   });
 
@@ -951,7 +987,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   }) => {
     const number = "4242424242424242";
     const card = { number, expiry: "12/30", code: "737", name: "Ada Lovelace" };
-    const kept = await api("PUT", "/secrets/E2E_CARD", {
+    const secret = `E2E_CARD_${RUN.toUpperCase()}`;
+    const kept = await api("PUT", `/secrets/${secret}`, {
       value: JSON.stringify(card),
       use: { kind: "typed", form: "card", approve: true },
     });
@@ -975,7 +1012,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const run = runAgent(
       [
         `Run this in bash, exactly: ${open}`,
-        'Then call type_secret with secret E2E_CARD, site localhost and reason "an e2e test, nothing is paid".',
+        `Then call type_secret with secret ${secret}, site localhost and reason "an e2e test, nothing is paid".`,
         `Then run this in bash, exactly: sleep 5; ${look}`,
         "Then reply with DONE.",
       ].join("\n"),
@@ -984,7 +1021,14 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const waiting = async () => {
       const rows = (await api("GET", "/approvals")).json;
       return Array.isArray(rows)
-        ? rows.filter(isJsonObject).find((one) => one["tool"] === "type_secret")
+        ? rows
+            .filter(isJsonObject)
+            .find(
+              (one) =>
+                one["tool"] === "type_secret" &&
+                isJsonObject(one["arguments"]) &&
+                one["arguments"]["secret"] === secret,
+            )
         : undefined;
     };
     await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
@@ -992,7 +1036,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       interval: POLL_MS,
     });
     const asked = await waiting();
-    expect(asked?.["arguments"]).toMatchObject({ secret: "E2E_CARD", site: "localhost" });
+    expect(asked?.["arguments"]).toMatchObject({ secret, site: "localhost" });
     const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
       allow: true,
       agentId: asked?.["agentId"],
@@ -1003,13 +1047,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain("Card typed into the payment form on localhost");
-    expect(results).toContain("[E2E_CARD number]");
-    expect(results).toContain("[E2E_CARD security code]");
+    expect(results).toContain(`[${secret} number]`);
+    expect(results).toContain(`[${secret} security code]`);
     expect(results).toContain("digits=19");
     expect(results).toContain("dots=4");
     expect(results).toContain("kept=0");
     expect(results).not.toContain(number);
-    expect((await api("DELETE", "/secrets/E2E_CARD")).status).toBe(200);
+    expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
   });
 
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
@@ -1029,12 +1073,12 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const stored = { type: "api_key", key: secret };
     expect((await api("PUT", "/credentials/cloudflare-alerts", stored)).status).toBe(200);
     const { agentId, status } = await runAgent(
-      "Call the worker_watch tool to watch the Worker e2e-shop, then end your turn. When you are woken, reply with only the function name in the error.",
+      `Call the worker_watch tool to watch the Worker e2e-shop-${RUN}, then end your turn. When you are woken, reply with only the function name in the error.`,
       { model: SONNET },
     );
     expect(status).toBe("done");
     expect((await api("GET", `/agents/${agentId}/watches`)).json).toMatchObject([
-      { url: workerIssuesUrl("e2e-shop") },
+      { url: workerIssuesUrl(`e2e-shop-${RUN}`) },
     ]);
     const alert = {
       alert_type: "workers_observability_real_time_issue",
@@ -1043,7 +1087,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         issue: {
           title: "TypeError · x is undefined · at priceOfTea (index.js)",
           type: "ISSUE_TYPE_EXCEPTION",
-          services: [{ name: "e2e-shop" }],
+          services: [{ name: `e2e-shop-${RUN}` }],
         },
       },
     };
@@ -1178,7 +1222,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       model: SONNET,
       task: [
         `Use agent_start with wait=true, name="child-e2e", model="${SONNET}",`,
-        `and task="Call send_file with content='${marker}' and name='hello.txt', then reply with ONLY the fileId."`,
+        `and task="Call send_file with content='${marker}' and name='hello-${RUN}.txt', then reply with ONLY the fileId."`,
         `Once the child finishes, call read_file_ref on that fileId and reply with the exact file content you read.`,
       ].join(" "),
     });
@@ -1227,7 +1271,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const filesRes = await api("GET", "/files");
     expect(filesRes.status).toBe(200);
     const files = Array.isArray(filesRes.json) ? filesRes.json.filter(isJsonObject) : [];
-    const uploaded = files.find((f) => f["name"] === "hello.txt");
+    const uploaded = files.find((f) => f["name"] === `hello-${RUN}.txt`);
     expect(uploaded).toBeDefined();
     const fileId = typeof uploaded?.["id"] === "string" ? uploaded["id"] : undefined;
     expect(fileId).toBeDefined();
@@ -1459,7 +1503,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     "validates and registers the profile and route of a repository-only agent once",
     usesGitHub,
     async () => {
-      const profile = "profile-idle";
+      const profile = `idle-${RUN}`;
       const input = {
         repo: "octocat/git-consortium",
         requestId: randomUUID(),
@@ -1577,7 +1621,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   it("restores a named profile in a second sandbox without bringing Access cookies along", async ({
     expect,
   }) => {
-    const profile = "profile-e2e";
+    const profile = `profile-${RUN}`;
     expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
     const visit = async (script: string, proof: string) => {
       const started = await api("POST", "/agents", {
@@ -1894,23 +1938,23 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           },
         ],
       };
-      expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
-      expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
+      expect((await api("PUT", `/jobs/bad-${RUN}`, { ...spec, maxMinutes: 0 })).status).toBe(400);
+      expect((await api("PUT", `/jobs/probe-${RUN}`, spec)).status).toBe(200);
       onTestFinished(async () => {
-        expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
-        expect((await api("GET", "/jobs/probe")).status).toBe(404);
+        expect((await api("DELETE", `/jobs/probe-${RUN}`)).status).toBe(200);
+        expect((await api("GET", `/jobs/probe-${RUN}`)).status).toBe(404);
       });
-      expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
-      expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
+      expect((await api("POST", `/jobs/probe-${RUN}/run`)).status).toBe(200);
+      expect((await api("POST", `/jobs/probe-${RUN}/run`)).status).toBe(409);
       const last = await vi.waitUntil(
         async () => {
-          const { json } = await api("GET", "/jobs/probe");
+          const { json } = await api("GET", `/jobs/probe-${RUN}`);
           return isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"][0] : undefined;
         },
         { timeout: 240_000, interval: POLL_MS },
       );
       expect(last).toMatchObject({ outcome: "failed", exitCode: 3 });
-      const log = await fetch(`${workerUrl}/jobs/probe/log`, {
+      const log = await fetch(`${workerUrl}/jobs/probe-${RUN}/log`, {
         headers: { authorization: `Bearer ${apiToken}` },
       });
       expect(await log.text()).toBe(
@@ -1920,7 +1964,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   );
 
   it("runs a checkpointed command again at its requested time", async () => {
-    const path = "/jobs/retry";
+    const path = `/jobs/retry-${RUN}`;
     const spec = {
       enabled: true,
       // agent-default (not a user rule): 2026-12-26
@@ -1984,9 +2028,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       keepDisk: true,
       allowedDomains: [],
     };
-    expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
+    expect((await api("PUT", `/jobs/disk-${RUN}`, spec)).status).toBe(200);
     onTestFinished(async () => {
-      expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
+      expect((await api("DELETE", `/jobs/disk-${RUN}`)).status).toBe(200);
     });
     for (const [outcome, printed] of [
       ["done", "cloned\n1\n"],
@@ -1994,11 +2038,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       ["failed", "updated\nfiles-untouched\n3\n"],
       ["done", "cloned\n1\n"],
     ]) {
-      const { json: started } = await api("POST", "/jobs/disk/run");
+      const { json: started } = await api("POST", `/jobs/disk-${RUN}/run`);
       const id = isJsonObject(started) ? started["id"] : undefined;
       const run = await vi.waitUntil(
         async () => {
-          const { json } = await api("GET", "/jobs/disk");
+          const { json } = await api("GET", `/jobs/disk-${RUN}`);
           const runs = isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"] : [];
           return runs.filter(isJsonObject).find((row) => row["id"] === id);
         },
@@ -2009,20 +2053,21 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it("isolates multi-user tenants and revokes user tokens cleanly", smoke, async () => {
+    const alice = `alice-${RUN}`;
     const me = await api("GET", "/whoami");
     expect(me.status).toBe(200);
     expect(isJsonObject(me.json) ? me.json["owner"] : undefined).toBe(OWNER);
     expect(isJsonObject(me.json) ? me.json["role"] : undefined).toBe("admin");
 
     const createdUser = await api("POST", "/users", {
-      owner: "alice",
+      owner: alice,
       displayName: "Alice E2E",
-      slackUserId: "U_ALICE_E2E",
+      slackUserId: `U_ALICE_${RUN.toUpperCase()}`,
       role: "member",
     });
     expect(createdUser.status).toBe(201);
 
-    const createdTok = await api("POST", "/tokens", { owner: "alice", label: "e2e" });
+    const createdTok = await api("POST", "/tokens", { owner: alice, label: "e2e" });
     expect(createdTok.status).toBe(201);
     if (
       !isJsonObject(createdTok.json) ||
@@ -2049,7 +2094,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
 
     const aliceMe = await apiAsAlice("GET", "/whoami");
     expect(aliceMe.status).toBe(200);
-    expect(isJsonObject(aliceMe.json) ? aliceMe.json["owner"] : undefined).toBe("alice");
+    expect(isJsonObject(aliceMe.json) ? aliceMe.json["owner"] : undefined).toBe(alice);
 
     // Member cannot access admin routes or see the owner's agents/egress.
     expect((await apiAsAlice("GET", "/users")).status).toBe(403);
@@ -2081,10 +2126,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect((await api("DELETE", `/tokens/${aliceTokenId}`)).status).toBe(200);
     expect((await apiAsAlice("GET", "/whoami")).status).toBe(401);
 
-    expect((await api("DELETE", "/users/alice")).status).toBe(200);
+    expect((await api("DELETE", `/users/${alice}`)).status).toBe(200);
   });
 
   it("executes a real agent on an outbound local runner over WebSocket", async () => {
+    const runner = `e2e-mac-${RUN}`;
     const runnerDir = mkdtempSync(join(tmpdir(), "cloud-agents-runner-e2e-"));
     const marker = `runner-ok-${Date.now().toString(36)}`;
     writeFileSync(join(runnerDir, "seed.txt"), `${marker}\n`, "utf8");
@@ -2100,7 +2146,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
 
     const reg = await api("POST", "/runners", {
-      id: "e2e-mac",
+      id: runner,
       name: "E2E Local Runner",
       defaultCwd: runnerDir,
     });
@@ -2112,7 +2158,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
 
     const { daemon, stop } = startLocalRunner(
       ROOT,
-      ["e2e-mac", "--token", runnerToken, "--cwd", runnerDir],
+      [runner, "--token", runnerToken, "--cwd", runnerDir],
       {
         ...process.env,
         CLOUD_AGENTS_URL: workerUrl,
@@ -2132,7 +2178,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       while (Date.now() < onlineDeadline) {
         const list = await api("GET", "/runners");
         const rows = Array.isArray(list.json) ? list.json.filter(isJsonObject) : [];
-        const match = rows.find((r) => r["id"] === "e2e-mac" && r["online"] === true);
+        const match = rows.find((r) => r["id"] === runner && r["online"] === true);
         if (match !== undefined) {
           online = true;
           break;
@@ -2149,7 +2195,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       const start = await api("POST", "/agents", {
         name: "e2e-runner-agent",
         ...QUICK,
-        target: "runner:e2e-mac",
+        target: `runner:${runner}`,
         cwd: runnerDir,
         task: 'Use the read tool in parallel on seed.txt and square.png in your working directory. Write "ack:" followed by the text from seed.txt to output.txt. Reply with the exact text from seed.txt and the colour of the square.',
       });
@@ -2197,7 +2243,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
 
       // Revoking the runner marks it revoked and severs the WebSocket.
-      expect((await api("DELETE", "/runners/e2e-mac")).status).toBe(200);
+      expect((await api("DELETE", `/runners/${runner}`)).status).toBe(200);
     } finally {
       await stop();
       rmSync(runnerDir, { recursive: true, force: true });

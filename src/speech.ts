@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
 import { formatError } from "./parse";
 import { filterRoomCommand, parseSampleRequest, parseSilence } from "./speech-protocol";
+import { REVISION } from "./revision";
 
 export {
   DEFAULT_LANGUAGE,
@@ -97,6 +98,10 @@ export class Speech extends DurableObject<Env> {
   #starting?: Promise<string>;
   #lastTouch = 0;
 
+  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  revision(): string {
+    return REVISION;
+  }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const { container } = ctx;

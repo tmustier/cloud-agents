@@ -5,6 +5,7 @@ import { MAX_ROWS } from "./session-query";
 import { SessionStore } from "./sessions";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
+import { REVISION } from "./revision";
 
 // agent-default (not a user rule): 2026-12-26 — agents whose transcripts are copied at once.
 const PARALLEL = 8;
@@ -25,6 +26,10 @@ export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
   #copying: Copying | undefined;
 
+  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  revision(): string {
+    return REVISION;
+  }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#store = new SessionStore(ctx.storage.sql);
