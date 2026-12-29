@@ -361,3 +361,14 @@ const plusOverRow = extract(({ document }) => {
 });
 
 export const lastRowClearsThePlus = always(() => !plusOverRow.current);
+
+const juggling = extract(
+  ({ document }) =>
+    [...document.querySelectorAll(".chat .rows .busy")].filter(
+      (one) =>
+        one.checkVisibility() && one.closest(".fold .subs, .reveal:not([data-open])") === null,
+    ).length,
+);
+
+/** Thomas, 29 December 2026, of three in one chat: "lotta clouds". */
+export const onlyTheChatsOwnAgentJuggles = always(() => juggling.current <= 1);
