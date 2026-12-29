@@ -39,7 +39,7 @@ for (const stream of [explorer.stdout, explorer.stderr]) {
     said += text;
   });
 }
-const [code] = await once(explorer, "close");
+const [code, signal] = await once(explorer, "close");
 
 const ACTION = /^\d\d:\d\d\.\d{3} /;
 const recent = [];
@@ -65,7 +65,7 @@ for (const { rule, found, by } of broken.values()) {
 }
 console.log(`\n${count} actions in ${seconds} s at ${width}×${height}: ${broken.size} broken.`);
 console.log(`Look at each step: npx bombadil browser inspect ${trace}`);
-if (count === 0) {
-  console.log(said.slice(-2000));
+if (count === 0 || (code !== 0 && broken.size === 0)) {
+  console.error(`Error: UI explorer exited with ${signal ?? code}.`, said.slice(-2000));
 }
 process.exit(broken.size > 0 || count === 0 ? 1 : (code ?? 0));

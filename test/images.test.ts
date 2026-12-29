@@ -515,12 +515,97 @@ function pngOf(width: number, height: number): Buffer {
   return header;
 }
 
+async function runReads(
+  env: NodeExecutionEnv,
+  responses: Array<AssistantMessage | FauxResponseFactory>,
+  onRunner?: Parameters<typeof readImagesSafely>[1],
+) {
+  const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
+  faux.setResponses(responses);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const registry = createRegistry();
+  registry.install(readImagesSafely(createCodingTools(), onRunner));
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry, env: () => env },
+    BACKGROUND_CONTEXT,
+  );
+  const model = faux.getModel();
+  const root = await harness.root(BACKGROUND_CONTEXT, {
+    agent: { model: { provider: model.provider, modelId: model.id } },
+  });
+  const submission = await root.submit({ type: "input", content: "Look." }, BACKGROUND_CONTEXT);
+  expect(await submission.wait(BACKGROUND_CONTEXT)).toMatchObject({ status: "done" });
+  const { messages } = await root.context(BACKGROUND_CONTEXT);
+  await harness.close(BACKGROUND_CONTEXT);
+  await rm(env.cwd, { recursive: true });
+  return messages;
+}
+
+const read = (path: string) => fauxToolCall("read", { path }, { id: path });
+
 describe("readImagesSafely", () => {
+  it("waits for the command naming each picture, in either call order, before opening it", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const env = new NodeExecutionEnv({ cwd });
+    const fresh = pngOf(640, 480);
+    await writeFile(join(cwd, "old [1].png"), pngOf(100, 100));
+    await writeFile(join(cwd, "other.png"), pngOf(200, 200));
+    const independent = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const order: Array<string> = [];
+    const producer = "render 'old [1].png' --output=new.png missing.png";
+    const exec = vi.spyOn(env, "exec").mockImplementation(async (command) => {
+      if (command === producer) {
+        await independent.promise;
+        await writeFile(join(cwd, "old [1].png"), fresh);
+        await writeFile(join(cwd, "new.png"), fresh);
+        order.push("produced");
+      } else {
+        await opened.promise;
+      }
+      return { ok: true, value: { exitCode: 0 } };
+    });
+    const calls = [
+      read("old [1].png"),
+      fauxToolCall("bash", { command: producer }),
+      read("new.png"),
+      read("missing.png"),
+      fauxToolCall("bash", { command: "inspect new.png.bak" }),
+      read("other.png"),
+    ];
+    const messages = await runReads(
+      env,
+      [fauxAssistantMessage(calls, { stopReason: "toolUse" }), fauxAssistantMessage("done")],
+      async (_, { callId }) => {
+        order.push(callId);
+        if (callId === "other.png") {
+          independent.resolve();
+        }
+        if (callId === "new.png") {
+          opened.resolve();
+        }
+        return undefined;
+      },
+    );
+    expect(order.slice(0, 2)).toEqual(["other.png", "produced"]);
+    expect(exec).toHaveBeenCalledTimes(2);
+    const results = messages.filter((message) => message.role === "toolResult");
+    for (const id of ["old [1].png", "new.png"]) {
+      expect(results.find((result) => result.toolCallId === id)?.content).toContainEqual({
+        type: "image",
+        data: fresh.toString("base64"),
+        mimeType: "image/png",
+      });
+    }
+    expect(results.find((result) => result.toolCallId === "missing.png")?.isError).toBe(true);
+  });
+
   it("tells the model to crop an image that is too large, and only that", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "images-"));
     await writeFile(join(cwd, "large.png"), pngOf(2064, 1116));
     await writeFile(join(cwd, "small.png"), pngOf(640, 480));
-    const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
     const seen: Array<string> = [];
     const readThen =
       (path: string): FauxResponseFactory =>
@@ -528,7 +613,7 @@ describe("readImagesSafely", () => {
         seen.push(JSON.stringify(messages.at(-1)));
         return fauxAssistantMessage(fauxToolCall("read", { path }), { stopReason: "toolUse" });
       };
-    faux.setResponses([
+    await runReads(new NodeExecutionEnv({ cwd }), [
       readThen("large.png"),
       readThen("small.png"),
       ({ messages }) => {
@@ -536,23 +621,6 @@ describe("readImagesSafely", () => {
         return fauxAssistantMessage("done");
       },
     ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const registry = createRegistry();
-    registry.install(readImagesSafely(createCodingTools()));
-    const harness = await Harness.open(
-      new MemoryStorage(),
-      { models, registry, env: () => new NodeExecutionEnv({ cwd }) },
-      BACKGROUND_CONTEXT,
-    );
-    const model = faux.getModel();
-    const root = await harness.root(BACKGROUND_CONTEXT, {
-      agent: { model: { provider: model.provider, modelId: model.id } },
-    });
-    const submission = await root.submit({ type: "input", content: "Look." }, BACKGROUND_CONTEXT);
-    await submission.wait(BACKGROUND_CONTEXT);
-    await rm(cwd, { recursive: true });
-
     expect(seen[1]).toMatch(/2064x1116.*Crop it into overlapping parts/);
     expect(seen[2]).toContain('"type":"image"');
     expect(seen[2]).not.toContain("Crop it");

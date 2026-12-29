@@ -9,7 +9,7 @@ import type {
   TextContent,
   TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { defineExtension, defineTool, hook, ToolTask } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, hook, LiveDoc, ToolTask } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
   Cursor,
@@ -27,6 +27,7 @@ import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
 import { obj, str } from "@earendil-works/pi-schema";
 
 import { codexAudio, takesAudio } from "./audio";
+import { isJsonObject } from "./parse";
 import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
@@ -507,6 +508,49 @@ function mimeTypeOf(data: string): string | undefined {
   return signatures.find(([start]) => data.startsWith(start))?.[1];
 }
 
+function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
+  return isJsonObject(input) && input.kind === "model" && typeof input.assistant === "number";
+}
+
+async function waitForImageCommands(args: unknown, api: ToolExecutionApi, context: Context) {
+  if (
+    api.caller !== "model" ||
+    !isJsonObject(args) ||
+    typeof args.path !== "string" ||
+    !/\.(?:png|jpe?g|gif|webp)$/i.test(args.path)
+  ) {
+    return;
+  }
+  const live = await api.snapshot(LiveDoc, api.conversationId, context);
+  const commands = live?.tools?.filter((slot) => slot.name === "bash" && slot.status !== "done");
+  if (!commands?.length) {
+    return;
+  }
+  const message = await api.commit(async (tx) => {
+    const input = (await tx.task(api.taskId))?.input;
+    return hasAssistantEntry(input) ? (await tx.entry(input.assistant))?.model?.[0] : undefined;
+  }, context);
+  if (message?.role !== "assistant") {
+    return;
+  }
+  const literal = args.path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const path = new RegExp(String.raw`(?:^|[\s'"=<>;|&(])${literal}(?:$|[\s'"<>;|&)])`);
+  for (const call of message.content) {
+    if (
+      call.type !== "toolCall" ||
+      call.name !== "bash" ||
+      typeof call.arguments.command !== "string" ||
+      !path.test(call.arguments.command)
+    ) {
+      continue;
+    }
+    const id = commands.find((slot) => slot.callId === call.id)?.taskId;
+    if (id !== undefined) {
+      await api.waitForTask(id, context);
+    }
+  }
+}
+
 /**
  * `extension` with its `read` tool fit for images: one call at a time, so parallel reads never hold several images in
  * memory, and advice to crop an image that is too large, as shrinking one loses its detail.
@@ -525,6 +569,7 @@ export function readImagesSafely<Tool extends ToolRegistration>(
       return tool;
     }
     const execute: Tool["execute"] = async (args, api, context) => {
+      await waitForImageCommands(args, api, context);
       if (onRunner !== undefined) {
         const local = await onRunner(args, api, context);
         if (local !== undefined) {
