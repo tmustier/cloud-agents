@@ -263,6 +263,7 @@ export function Chat({
   const target = useTarget();
   const reached = useRef<string>(undefined);
   const atEnd = useRef(target === undefined);
+  const scrolledTo = useRef(0);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
   useEffect(() => {
@@ -1038,8 +1039,12 @@ export function Chat({
           className="scroll"
           onScroll={(event) => {
             const element = event.currentTarget;
-            atEnd.current =
+            const isNear =
               element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
+            // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
+            const wentUp = element.scrollTop < scrolledTo.current;
+            scrolledTo.current = element.scrollTop;
+            atEnd.current = isNear || (atEnd.current && !wentUp);
             setAway(!atEnd.current);
           }}
         >

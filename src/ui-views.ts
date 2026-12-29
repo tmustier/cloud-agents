@@ -145,7 +145,7 @@ Call \`ui({ kind: "file", data: { path: "src/app.ts" } })\`.
 
 ## Payload (\`data\`)
 - \`path\` (string, required): from your working directory, or absolute.
-- \`changes\` (boolean, optional): show what you changed in it instead of what it says. Not on a runner.
+- \`changes\` (boolean, optional): show what you changed in it instead of what it says: in a repository, since your work began; elsewhere, a new file whole. Not on a runner.
 - \`lines\` (string, optional): only these lines, such as "40-80".
 - \`note\` (string, optional): why it is worth looking at, in a sentence.
 
