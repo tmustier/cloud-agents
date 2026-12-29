@@ -3971,19 +3971,10 @@ button.view-head:active,
   overflow: hidden;
 }
 
-/* The name first, and when it runs only where there is room for all of it. */
-.job:not([data-off]) {
-  display: flex;
-  flex-wrap: wrap;
-  block-size: 20px;
-  overflow: hidden;
-  white-space: pre;
-}
-
-.job:not([data-off]) > .name {
-  max-inline-size: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+@media (width < 860px) {
+  .fold:not([open]) .job > .interval {
+    display: none;
+  }
 }
 
 .gist:has(> .job[data-off]) {

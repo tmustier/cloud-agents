@@ -77,7 +77,7 @@ function Job({
         <span className="job" data-off={off ? "" : undefined}>
           <span className="name">{name ?? when}</span>
           {isPaused && <span> · paused</span>}
-          {name !== undefined && <span> · {when}</span>}
+          {name !== undefined && <span className="interval"> · {when}</span>}
           {off && <span className="amiss">{receipt}</span>}
         </span>
       }
