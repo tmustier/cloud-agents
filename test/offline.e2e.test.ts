@@ -91,9 +91,18 @@ const within = (part: string, item: string) =>
 const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
 const connectionAction = (label: string) => `${connection(label)} .does button`;
 
-/** A port under those that Linux gives to outgoing connections, one of which could take it before the Worker does. */
+/**
+ * A port that no other test gets, as two that start at once would now and then pick the same. It is under those that Linux
+ * gives to outgoing connections, one of which could take it before the Worker does.
+ */
 function freePort(): Promise<number> {
   const port = randomInt(20_000, 32_000);
+  if (
+    TAKEN !== undefined &&
+    mkdirSync(join(TAKEN, `port-${port}`), { recursive: true }) === undefined
+  ) {
+    return freePort();
+  }
   return new Promise((resolve) => {
     const server = createServer()
       .once("error", () => resolve(freePort()))
