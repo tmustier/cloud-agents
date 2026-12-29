@@ -96,6 +96,8 @@ import { apiPriced } from "./antigravity/prices";
 import { daysOf } from "./bills";
 import type { Billed, Bills, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
+import { USUAL_ALERTS, USUAL_SLEEP } from "./cost-settings";
+import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
 import type { Push } from "./pushes";
 import type { AnalyticsQuery } from "./cloudflare-costs";
@@ -2345,7 +2347,17 @@ export class Control extends DurableObject<Env> {
         .filter(({ model }) => keyed.has(model.split("/")[0] ?? ""))
         .map(({ day, model, agentId, cost }) => ({ day, model, agentId, cost })),
       plans: this.#plans(owner),
+      settings: this.costSettings(),
     };
+  }
+
+  costSettings(): CostSettings {
+    const kept = this.ctx.storage.kv.get<Partial<CostSettings>>("costSettings");
+    return { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP, ...kept };
+  }
+
+  setCostSettings(next: Partial<CostSettings>): void {
+    this.ctx.storage.kv.put("costSettings", { ...this.costSettings(), ...next });
   }
 
   /** Sets what `owner` pays a month for the plan of `provider`; null takes it away. */
@@ -2498,8 +2510,12 @@ export class Control extends DurableObject<Env> {
     if (day !== yesterday || kv.get<string>("cloudflareToldDay") === day) {
       return;
     }
+    const { alerts } = this.costSettings();
+    if (alerts.then === "nothing") {
+      return;
+    }
     kv.put("cloudflareToldDay", day);
-    const jump = this.#cloudflare.jump(day);
+    const jump = this.#cloudflare.jump(day, alerts);
     const toldDear = kv.get<string>("cloudflareToldDear");
     const isRepeat =
       jump?.jumped === false &&
@@ -2524,6 +2540,7 @@ export class Control extends DurableObject<Env> {
       day,
       account: this.env.ACCOUNT_ID,
       usage: `${origin}/cost`,
+      mayFix: alerts.then === "fix",
       dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ subject, cost }) => ({
         name: names.get(subject) ?? subject.replace(/^job:/, "job "),
         cost,

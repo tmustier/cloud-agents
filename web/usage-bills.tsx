@@ -5,6 +5,7 @@ import type { Bills, PlanPrice } from "../src/bills.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { CostAsk } from "./cost-ask.tsx";
+import { CostControls } from "./cost-settings.tsx";
 import { costText, countText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
 import { GITHUB_BILLING, NEW_BILLING_TOKEN } from "./settings-keys.tsx";
@@ -143,6 +144,13 @@ function Report({
         onPick={setPart}
       />
       {isMonth && <Allowance bills={bills} />}
+      {isMonth && bills.settings !== undefined && (
+        <CostControls
+          settings={bills.settings}
+          hasCloudflare={bills.cloudflare !== undefined}
+          refresh={refresh}
+        />
+      )}
       {asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       <ByAgent charges={charges} agents={agents} />
       {project === undefined && charges.length > 0 && (
@@ -443,7 +451,7 @@ function Sources({ bills: { cloudflare, github, since, pushesSince, month } }: {
       <p className="quiet">
         {cloudflare === undefined
           ? "Cloudflare is not included. In Settings → Platform keys → Add key, choose Cloudflare costs and enter an Account Analytics Read token."
-          : `Cloudflare is the whole account, by day in UTC.${checked(cloudflare.readAt)} A cost jump can start an agent to investigate and fix waste.`}
+          : `Cloudflare is the whole account, by day in UTC.${checked(cloudflare.readAt)}`}
         {isPart && ` Counted since ${date.format(Date.parse(since))}.`}
       </p>
       <p className="quiet">

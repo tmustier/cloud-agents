@@ -7972,7 +7972,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: var(--text-body);
 }
 
-.settings :is(input:not([type="range"], [type="radio"]), select),
+:is(.settings, .usage) :is(input:not([type="range"], [type="radio"]), select),
 .settings .pick {
   inline-size: 100%;
   min-block-size: 44px;
@@ -8505,7 +8505,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 @media (pointer: coarse) {
   :is(.questions, .job-details) .buttons button,
   .own-words button,
-  .settings button[data-hierarchy],
+  :is(.settings, .usage) button[data-hierarchy],
   .resting button,
   .sub {
     min-block-size: 44px;

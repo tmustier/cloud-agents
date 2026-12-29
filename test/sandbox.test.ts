@@ -11,6 +11,7 @@ import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
+import type { SandboxSleep } from "../src/cost-settings";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
 import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
@@ -51,6 +52,7 @@ function setUp({
   awake = () => {},
   instance = "standard-2",
   size,
+  sleep,
 }: {
   withProfile?: boolean;
   route?: NetworkRoute;
@@ -59,6 +61,7 @@ function setUp({
   awake?: () => void;
   instance?: SandboxInstance;
   size?: ConstructorParameters<typeof Sandbox>[0]["size"];
+  sleep?: () => SandboxSleep;
 } = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
@@ -304,6 +307,7 @@ function setUp({
     agentId: "agent",
     instance,
     ...(size !== undefined && { size }),
+    ...(sleep !== undefined && { sleep }),
     usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
@@ -660,6 +664,25 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
     expect(await sandbox.rest()).toBeUndefined();
+  });
+
+  it("stops when its owner has sandboxes stop, also once they change that while it runs", async () => {
+    let times: SandboxSleep = { quiet: 2, programs: 10, used: 30 };
+    const { sandbox, state } = setUp({ sleep: () => times });
+    const begun = Date.now();
+    await sandbox.ready();
+    expect(await sandbox.rest()).toBe(begun + 2 * 60_000);
+    state.left = "programs";
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(await sandbox.rest()).toBe(begun + 10 * 60_000);
+    times = { quiet: 20, programs: 5, used: 5 };
+    await sandbox.followSleep();
+    expect(await sandbox.rest()).toBe(begun + 20 * 60_000);
+    state.left = "";
+    times = { quiet: 1, programs: 5, used: 5 };
+    await sandbox.followSleep();
+    expect(await sandbox.rest()).toBeUndefined();
+    expect(state.running).toBe(false);
   });
 
   it("obeys the idle deadlines across cold alarms, including a return during the last save", async () => {

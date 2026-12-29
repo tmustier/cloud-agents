@@ -27,7 +27,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "PUT",
     new RegExp(
-      String.raw`^\/(?:workspace|details|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|${AGENT}\/profile)$`,
+      String.raw`^\/(?:workspace|details|cost-settings|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|${AGENT}\/profile)$`,
     ),
   ],
   [

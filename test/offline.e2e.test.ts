@@ -2783,6 +2783,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("has sandboxes stop when the owner sets it on the Cost page, and tells an agent of it, also of a change", async () => {
+    const settings = async () => {
+      const { json } = await worker.api("GET", "/bills");
+      return isJsonObject(json) ? json["settings"] : undefined;
+    };
+    expect(await settings()).toMatchObject({ sleep: { quiet: 1, programs: 5, used: 20 } });
+    await expect(
+      worker.api("PUT", "/cost-settings", { sleep: { quiet: 0, programs: 5, used: 20 } }),
+    ).rejects.toThrow("not as expected");
+    const { until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      const row = `document.querySelector('[role="group"][aria-label="Idle sandboxes"]')`;
+      await until(
+        `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
+      );
+      await until(
+        `(() => { const select = ${row}.querySelector('select'); if (select === null) return false; select.value = '5'; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+      );
+      await until(
+        `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
+      );
+      await until(`${row}.innerText.includes('Stop after 5 minutes')`);
+    });
+    expect(await settings()).toMatchObject({
+      alerts: { then: "fix" },
+      sleep: { quiet: 5, programs: 5, used: 20 },
+    });
+    const id = await start("/told It also stops");
+    await says(id, "assistant", "Told: It also stops while nothing happens there: 5 minutes after");
+    await worker.api("PUT", "/cost-settings", { sleep: { quiet: 1, programs: 5, used: 20 } });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "/told It also stops" });
+    await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
+  });
+
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
     const id = await start("List refresh");
     await says(id, "assistant", "You said: List refresh");

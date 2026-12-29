@@ -35,6 +35,15 @@ const ASKS: ReadonlyArray<{
 const SOURCE = (): string =>
   `The figures are from my Cost page, ${location.origin}/cost. src/cloudflare-costs.ts and src/github-costs.ts in cloud-agents show where they come from.`;
 
+/** Opens New agent with `text` in its box, after what is there already. */
+export function askInNew(text: string): void {
+  const written = storedDraft("new");
+  if (!written.some((part) => typeof part === "string" && part.includes(text))) {
+    storeDraft("new", written.length === 0 ? [text] : [...written, `\n\n${text}`]);
+  }
+  go("/new");
+}
+
 /** Starts a thread about the cost on screen: the question is written, to change and send as any other. */
 export function CostAsk({ what, when, cost }: Asked) {
   return (
@@ -47,12 +56,11 @@ export function CostAsk({ what, when, cost }: Asked) {
           <Button
             key={label}
             hierarchy="secondary"
-            onClick={() => {
-              const written = storedDraft("new");
-              const asked = `${text({ what: what ?? "our cloud and API use", when, cost })}\n\n${SOURCE()}`;
-              storeDraft("new", written.length === 0 ? [asked] : [...written, `\n\n${asked}`]);
-              go("/new");
-            }}
+            onClick={() =>
+              askInNew(
+                `${text({ what: what ?? "our cloud and API use", when, cost })}\n\n${SOURCE()}`,
+              )
+            }
           >
             {label}
           </Button>

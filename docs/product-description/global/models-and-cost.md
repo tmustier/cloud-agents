@@ -10,9 +10,14 @@ Source: `web/menu.tsx`, `web/models-page.tsx`, `web/usage-models.tsx`, `web/cost
 
 On Models, the row of a provider you signed in to says “76% left” with a bar, when that resets, and what is left of its other windows. Open the row to change the sign-in. Below the providers, “Used by your agents” starts on “7d”.
 
-Cost starts on this month. “Loading…” gives way to a total, a column for each day and tables by service, agent, scheduled job and project. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Press “With 5 agents it started” to see each of those agents’ own part, or an agent’s name to open its chat.
+Cost starts on this month. “Loading…” gives way to a total, a column for each day and tables by service, agent, scheduled job and project. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
 
-Source: `web/usage-bills.tsx`, `web/cost-ask.tsx`, `scripts/preview-page.mjs`.
+- **Alerts**, once a “Cloudflare costs” key is stored. After each day, when a Cloudflare service cost a multiple of its usual day and at least so much, or the whole account cost more than an amount, an agent looks into it. The choice is whether it fixes what is safe to fix, only reports, or does not start.
+- **Idle sandboxes**: how many minutes after an agent’s last command its sandbox stops, how long while a program still waits there, and how long after its owner used it or wrote to its agent. An agent that runs follows a change from its next step, one that rests from its next message. “Test on past days” opens New agent with the task to work out what other times would have cost.
+
+Press “With 5 agents it started” to see each of those agents’ own part, or an agent’s name to open its chat.
+
+Source: `web/usage-bills.tsx`, `web/cost-ask.tsx`, `web/cost-settings.tsx`, `src/cost-settings.ts`, `scripts/preview-page.mjs`.
 
 ## The interaction, event by event
 

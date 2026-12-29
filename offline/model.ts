@@ -35,6 +35,7 @@ export async function answerModel(request: Request): Promise<Response> {
     observed(body["messages"]) ??
     judged(body["messages"]) ??
     sorted(body["messages"]) ??
+    told(body) ??
     nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
   return new Response(events(String(body["model"]), turn, wordMs), {
@@ -151,6 +152,27 @@ function sorted(messages: ReadonlyArray<unknown>): Turn | undefined {
     };
   });
   return { text: JSON.stringify({ parts }) };
+}
+
+/** `/told It also stops` has it repeat the latest sentence that begins so, of its instructions and their updates. */
+function told({ system, messages }: JsonObject): Turn | undefined {
+  // An update of its instructions is a message of its own, beside the one that it is sent with.
+  const all = Array.isArray(messages) ? messages.filter(isJsonObject) : [];
+  const answered = all.findLastIndex((message) => message["role"] === "assistant");
+  const texts = [...blocks({ content: system }), ...all.flatMap(blocks)].map(textOf);
+  const begins = all
+    .slice(answered + 1)
+    .flatMap(blocks)
+    .map((block) => /^\/told (.+)$/m.exec(textOf(block))?.[1])
+    .findLast((one) => one !== undefined);
+  if (begins === undefined) {
+    return undefined;
+  }
+  const said = texts
+    .filter((text) => !text.includes(`/told ${begins}`))
+    .flatMap((text) => text.split(/(?<=\.) |\n/))
+    .findLast((sentence) => sentence.startsWith(begins));
+  return { text: `Told: ${said ?? "nothing"}` };
 }
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */
