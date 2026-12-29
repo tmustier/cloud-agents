@@ -27,11 +27,17 @@ export function withOldBackups(sql: StoredSql, owner: string, now: number): Arra
 }
 
 /** What a running agent does now. */
-export function writeStep(sql: Sql, owner: string, id: string, step: string, now: number): void {
+export function writeStep(
+  sql: Sql,
+  owner: string,
+  id: string,
+  step: string | undefined,
+  now: number,
+): void {
   sql.exec(
     `UPDATE agents SET activity = ?, updated_at = MAX(COALESCE(updated_at, 0), ?)
      WHERE owner = ? AND id = ? AND status IN ('running', 'waiting_approval')`,
-    step,
+    step ?? null,
     now,
     owner,
     id,

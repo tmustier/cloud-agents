@@ -1,6 +1,8 @@
+import { Connection, listTerminals, localDaemon } from "@earendil-works/pi-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { parseTerminalMessage, SandboxTerminal } from "../src/terminal";
-import type { TerminalSize } from "../src/terminal";
+import { expireShell, openShell } from "../src/kept-shell";
+import type { ShellDeadline, TerminalSize } from "../src/terminal";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -29,24 +31,23 @@ function fakeShell() {
   const shell = {
     typed,
     sizes,
-    signals: [] as Array<number | undefined>,
+    closed: false,
     say: (text: string) => output?.enqueue(encode(text)),
     exit: (code: number) => {
       output?.close();
       exit.resolve(code);
     },
     process: {
-      stdin: new WritableStream<Uint8Array>({
-        write: (chunk) => void typed.push(new TextDecoder().decode(chunk)),
-      }),
+      replay: new Array<Uint8Array>(),
+      write: (chunk: Uint8Array) => void typed.push(new TextDecoder().decode(chunk)),
       stdout: new ReadableStream<Uint8Array>({
         start: (controller) => {
           output = controller;
         },
       }),
       exitCode: exit.promise,
-      kill: (signal?: number) => {
-        shell.signals.push(signal);
+      close: () => {
+        shell.closed = true;
         shell.exit(129);
       },
       resize: (cols: number, rows: number) => void sizes.push(`${cols}x${rows}`),
@@ -62,6 +63,9 @@ describe("sandbox terminal", () => {
   let inputs = 0;
   let beats = 0;
   let refuse: string | undefined;
+  let until: ShellDeadline;
+  let expire: () => Promise<void>;
+  let resumed: boolean;
   let terminal: SandboxTerminal;
   const attach = async () => {
     const socket = fakeSocket();
@@ -82,8 +86,13 @@ describe("sandbox terminal", () => {
     inputs = 0;
     beats = 0;
     refuse = undefined;
+    until = undefined;
+    expire = async () => {};
+    resumed = false;
     terminal = new SandboxTerminal({
-      open: () => {
+      kept: { remember: (next) => void (until = next), expire: () => expire() },
+      open: (_size, resume) => {
+        resumed = resume;
         if (refuse !== undefined) {
           return Promise.reject(new Error(refuse));
         }
@@ -145,12 +154,71 @@ describe("sandbox terminal", () => {
     const second = await attach();
     expect(second.sent).toEqual(['{"type":"attached"}', "«one »", "«two »", '{"type":"live"}']);
     await vi.advanceTimersByTimeAsync(60 * 60_000);
-    expect(shells[0]?.signals).toEqual([]);
+    expect(shells[0]?.closed).toBe(false);
     expect(beats).toBe(10);
     second.leave();
     await vi.advanceTimersByTimeAsync(15 * 60_000);
-    expect(shells[0]?.signals).toEqual([1]);
+    expect(shells[0]?.closed).toBe(true);
     expect(quiet).toBe(3);
+  });
+
+  it("keeps the original deadline across a reset and a failed reconnect", async () => {
+    const deadline = Date.now() + 5000;
+    const removing = Promise.withResolvers<void>();
+    const expired = vi.fn(() => removing.promise);
+    expire = expired;
+    terminal.recover(deadline);
+    await vi.advanceTimersByTimeAsync(4000);
+    refuse = "no connection";
+    expect((await attach()).closed).toBe(4002);
+    expect(resumed).toBe(true);
+    expect(until).toBe(deadline);
+    expect(expired).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(expired).toHaveBeenCalledOnce();
+    expect(until).toBe(deadline);
+    refuse = undefined;
+    const next = attach();
+    await settle();
+    expect(shells).toHaveLength(0);
+    removing.resolve();
+    expect((await next).sent.at(-1)).toBe('{"type":"live"}');
+    expect(resumed).toBe(false);
+    expect(until).toBeNull();
+  });
+
+  it("gives a viewer cut off by a deploy one grace period, not one per recovery", async () => {
+    const expired = vi.fn(async () => {});
+    expire = expired;
+    terminal.recover(null);
+    expect(until).toBe(Date.now() + 15 * 60_000);
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    terminal.recover(until);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(expired).toHaveBeenCalledOnce();
+    expect(until).toBeUndefined();
+    expect(shells).toHaveLength(0);
+  });
+
+  it("does not attach a new viewer to an expired shell still shutting down", async () => {
+    const first = await attach();
+    const old = shells[0];
+    if (old === undefined) {
+      throw new Error("No shell");
+    }
+    old.process.close = () => void (old.closed = true);
+    first.leave();
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(old.closed).toBe(true);
+    const next = attach();
+    await settle();
+    old.say("stale");
+    old.exit(137);
+    const socket = await next;
+    await settle();
+    expect(socket.closed).toBeUndefined();
+    expect(socket.sent).toEqual(['{"type":"attached"}', '{"type":"live"}']);
+    expect(shells).toHaveLength(2);
   });
 
   it("moves to the newest viewer", async () => {
@@ -168,7 +236,7 @@ describe("sandbox terminal", () => {
     expect(quiet).toBe(0);
   });
 
-  it("makes the program wait for a slow viewer, and drops one that stopped reading", async () => {
+  it("pauses output for a slow viewer, and drops one that stopped reading", async () => {
     const socket = await attach();
     const chunk = "x".repeat(400 * 1024);
     for (let index = 0; index < 4; index++) {
@@ -200,3 +268,69 @@ describe("sandbox terminal", () => {
     expect(parseTerminalMessage('{"type":"ack","bytes":-1}')).toBeUndefined();
   });
 });
+
+const connect = () => new Connection({ command: [localDaemon()] });
+
+it.runIf(process.platform === "linux")(
+  "keeps a real PTY, its state and replay across a new daemon and agent object",
+  async () => {
+    const scope = `shell-test:${crypto.randomUUID()}`;
+    const observer = connect();
+    const view = (until: ShellDeadline) => {
+      const daemon = connect();
+      const socket = fakeSocket();
+      const terminal = new SandboxTerminal({
+        open: (size, resume) =>
+          openShell(() => daemon, scope, resume, {
+            ...size,
+            argv: ["bash", "--norc", "--noprofile"],
+            cwd: process.cwd(),
+          }),
+        kept: {
+          remember: (next) => void (until = next),
+          expire: () => expireShell(connect(), scope),
+        },
+        onQuiet: async () => {},
+        onInput: () => {},
+        keepAlive: async () => {},
+      });
+      terminal.recover(until);
+      return { daemon, socket, terminal, deadline: () => until };
+    };
+    const first = view(undefined);
+    let second: ReturnType<typeof view> | undefined;
+    try {
+      const one = first.terminal.attach(first.socket, { cols: 100, rows: 30 });
+      await one.shown;
+      one.receive(encode("X=kept$((40+2)); stty size; echo first-$X:$$\r").buffer);
+      const [held] = await listTerminals(observer, scope);
+      expect(held?.pid).toBeGreaterThan(0);
+      const marker = `first-kept42:${held?.pid}`;
+      await vi.waitUntil(() => first.socket.sent.join("").includes(marker));
+      one.leave();
+      const deadline = first.deadline();
+      expect(deadline).toBeTypeOf("number");
+      await first.daemon.close();
+      second = view(deadline);
+      const { socket, terminal } = second;
+      const two = terminal.attach(socket, { cols: 83, rows: 25 });
+      await two.shown;
+      const replay = socket.sent.join("").split('{"type":"live"}')[0];
+      expect(replay).toContain(marker);
+      expect(replay).toContain("30 100");
+      two.receive(encode("stty size; echo again-$X:$$; exit 3\r").buffer);
+      await vi.waitUntil(() => socket.closed !== undefined);
+      expect(socket.sent.join("")).toContain("25 83");
+      expect(socket.sent.join("")).toContain(`again-kept42:${held?.pid}`);
+      expect(socket.sent.at(-1)).toBe('{"type":"exit","code":3}');
+      expect(second.deadline()).toBeUndefined();
+      expect(await listTerminals(observer, scope)).toEqual([]);
+    } finally {
+      first.terminal.end();
+      second?.terminal.end();
+      await first.daemon.close();
+      await second?.daemon.close();
+      await expireShell(observer, scope);
+    }
+  },
+);

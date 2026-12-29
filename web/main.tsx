@@ -36,7 +36,7 @@ import {
 } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { followKeyboard } from "./keyboard.ts";
-import { Newer } from "./newer.tsx";
+import { loadNewest, useNewest } from "./newest.ts";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
 import { isStarting, useStartedPath, useWithStarting } from "./starting.ts";
@@ -164,6 +164,7 @@ function Page() {
   );
   const models = useModels();
   useSignInAgain(problem?.signedOut === true);
+  useNewest();
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   useEffect(() => {
     document.title =
@@ -273,9 +274,13 @@ if (window.visualViewport !== null) {
 
 const root = document.querySelector("#root");
 if (root !== null) {
-  createRoot(root).render(
+  createRoot(root, {
+    onUncaughtError: (error) => {
+      reportError(error);
+      void loadNewest();
+    },
+  }).render(
     <StrictMode>
-      <Newer />
       <HeldPresses>
         <Page />
       </HeldPresses>

@@ -7,6 +7,7 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
+import { isSummaryRequest } from "./brief-summaries.ts";
 import { providerWithLimitReasons } from "./chatgpt-limits.ts";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import type { CompactionSettings, JsonObject } from "@earendil-works/pi-durable";
@@ -259,9 +260,8 @@ export function providerWithModes<TApi extends Api>(
           const accelerated =
             speed !== undefined && speed !== "standard" && speedsOf(model).includes(speed);
           const claude = accelerated && model.api === "anthropic-messages";
-          // pi-durable's CompactionTask marks summary requests with cacheRetention: "none".
           const persistent =
-            choice.persistent && options?.cacheRetention !== "none" && supportsPersistent(model);
+            choice.persistent && !isSummaryRequest(options) && supportsPersistent(model);
           // Pi records the mapped provider effort and replays changes as Codex configuration_update items.
           const requested = persistent
             ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, medium: "disabled" } }

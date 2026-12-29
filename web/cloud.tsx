@@ -215,8 +215,9 @@ export function PeekingCloud({ isOff }: { isOff: boolean }) {
 const GLAD_MS = 1200;
 // agent-default (not a user rule): 2026-12-29 — how long it shows that nothing needs its owner any more; `sunny` in page.css lasts as long.
 const SUNNY_MS = 2800;
-// agent-default (not a user rule): 2026-12-29 — how far the list is pulled down before the cloud behind it is glad.
+// agent-default (not a user rule): 2026-12-29 — how far the list is pulled down before the cloud above it is glad, and how much it still grows once it has its full size.
 const PULLED_PX = 84;
+const SWELLS = 0.2;
 
 /** The cloud at the end of the list: asleep while no agent works. */
 export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
@@ -275,7 +276,16 @@ export function SunnyCloud() {
   );
 }
 
-/** The cloud behind the top of a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. */
+/** How large the cloud is in the gap over a list that is pulled down this far: whole at any size, with air around it. */
+function sizeIn(pulled: number): number {
+  const fits = Math.max(0, (pulled - 12) / 63);
+  return fits < 1 ? fits : 1 + (fits - 1) * SWELLS;
+}
+
+/**
+ * The cloud in the gap over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. It grows
+ * as the list is pulled, leans and looks towards the finger, and once glad stays so until the list is back.
+ */
 export function PulledCloud({ scroller }: { scroller: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [isGlad, setGlad] = useState(false);
@@ -284,16 +294,39 @@ export function PulledCloud({ scroller }: { scroller: RefObject<HTMLElement | nu
     if (list === null) {
       return undefined;
     }
+    let pulled = 0;
     const follow = () => {
-      const pulled = Math.max(0, -list.scrollTop);
-      ref.current?.style.setProperty("block-size", `${pulled}px`);
-      setGlad(pulled >= PULLED_PX);
+      const was = pulled;
+      pulled = Math.max(0, -list.scrollTop);
+      const cloud = ref.current;
+      if (cloud === null || pulled === was) {
+        return;
+      }
+      cloud.style.setProperty("--pulled", `${pulled}px`);
+      cloud.style.setProperty("--size", String(sizeIn(pulled)));
+      if (pulled === 0) {
+        cloud.style.removeProperty("--look-x");
+        setGlad(false);
+      } else if (pulled >= PULLED_PX) {
+        setGlad(true);
+      }
+    };
+    const lookAt = ({ touches: [finger] }: TouchEvent) => {
+      if (pulled > 0 && finger !== undefined) {
+        const { left, width } = list.getBoundingClientRect();
+        const x = ((finger.clientX - left) / width) * 2 - 1;
+        ref.current?.style.setProperty("--look-x", String(x));
+      }
     };
     list.addEventListener("scroll", follow, { passive: true });
-    return () => list.removeEventListener("scroll", follow);
+    list.addEventListener("touchmove", lookAt, { passive: true });
+    return () => {
+      list.removeEventListener("scroll", follow);
+      list.removeEventListener("touchmove", lookAt);
+    };
   }, [scroller]);
   return (
-    <div className="pulled" aria-hidden="true">
+    <div className="pulled" data-mood={isGlad ? "glad" : "open"} aria-hidden="true">
       <div ref={ref}>
         <Cloud mood={isGlad ? "glad" : "open"} />
       </div>

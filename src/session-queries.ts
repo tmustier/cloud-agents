@@ -6,16 +6,47 @@ type Database = {
   read: (query: string) => Promise<QueryResult>;
 };
 
+type SessionAnswer = QueryResult & { notCopied: Array<string> };
+
+function missingMethod(error: unknown, method: string): boolean {
+  return formatError(error) === `The RPC receiver does not implement the method "${method}".`;
+}
+
+// Cloudflare can keep each busy object on an earlier release for an hour, independently of the caller.
+export async function queryDuringRollout(
+  owner: string,
+  query: string,
+  control: { querySessions: (query: string) => Promise<SessionAnswer> },
+  connect: () => Database & { query: (owner: string, query: string) => Promise<SessionAnswer> },
+): Promise<SessionAnswer> {
+  try {
+    return await control.querySessions(query);
+  } catch (error) {
+    if (
+      !missingMethod(error, "querySessions") &&
+      !missingMethod(error, "copy") &&
+      !missingMethod(error, "read")
+    ) {
+      throw error;
+    }
+  }
+  try {
+    return await connect().query(owner, query);
+  } catch (error) {
+    if (!missingMethod(error, "query")) {
+      throw error;
+    }
+  }
+  const notCopied = await connect().copy(owner);
+  return { ...(await connect().read(query)), notCopied };
+}
+
 /** One queue per owner, outside the Sessions object so a CPU reset loses only the in-flight SQL call. */
 export class SessionQueries {
   #ready: Promise<void> = Promise.resolve();
   #copying: Promise<Array<string>> | undefined;
 
-  run(
-    owner: string,
-    query: string,
-    connect: () => Database,
-  ): Promise<QueryResult & { notCopied: Array<string> }> {
+  run(owner: string, query: string, connect: () => Database): Promise<SessionAnswer> {
     const copied = (this.#copying ??= this.#ready
       .then(() => connect().copy(owner))
       .finally(() => {
