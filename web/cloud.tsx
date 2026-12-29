@@ -20,17 +20,31 @@ const PUFFS = [
   { cx: 37, cy: 36, r: 13.5 },
 ];
 
-/** The cloud as small as a letter, for what is at work: it bobs, and looks about. */
-export function BusyCloud() {
+function Fluff() {
   return (
-    <svg className="busy" viewBox="15 19 71 60" aria-hidden="true">
+    <g fill="var(--cloud)">
       <circle {...HEART} />
       {PUFFS.map((puff) => (
         <circle key={puff.cx} {...puff} />
       ))}
-      <g>
-        <circle cx="40" cy="50" r="6" />
-        <circle cx="61" cy="50" r="6" />
+    </g>
+  );
+}
+
+/** The same cloud as small as a letter, for what is at work: it bobs, looks about and blinks. Its eyes are larger, to be seen at that size. */
+export function BusyCloud() {
+  return (
+    <svg className="busy" viewBox="15 19 71 60" aria-hidden="true">
+      <Fluff />
+      <g className="look">
+        <g className="blink" fill="var(--cloud-eyes)">
+          <ellipse cx="39" cy="49" rx="7" ry="8.6" />
+          <ellipse cx="61" cy="49" rx="7" ry="8.6" />
+          <g fill="var(--cloud)">
+            <circle cx="41.4" cy="45.8" r="2.7" />
+            <circle cx="63.4" cy="45.8" r="2.7" />
+          </g>
+        </g>
       </g>
     </svg>
   );
@@ -49,12 +63,7 @@ export function Loading({ what }: { what?: string }) {
 export function Cloud({ mood }: { mood: Mood }) {
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
-      <g fill="var(--cloud)">
-        <circle {...HEART} />
-        {PUFFS.map((puff) => (
-          <circle key={puff.cx} {...puff} />
-        ))}
-      </g>
+      <Fluff />
       <g className="look">
         {mood === "open" ? (
           <g className="blink" fill="var(--cloud-eyes)">
