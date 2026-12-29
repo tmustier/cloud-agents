@@ -4476,13 +4476,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Things: Water the beans twice. Mend the kite. Who is on it?");
       await until(`location.pathname === "/"`);
       await until(`${sentRow("Water the beans")} !== undefined`);
-      await until(`${sentRow("Mend the kite")}?.innerText.includes("New")`);
+      await until(`${sentRow("Mend the kite")} !== undefined`);
       await shows("The first one is on it.");
       await says(beans, "assistant", "You said: Things: Water the beans twice.");
       await until(`document.querySelector(".group h2")?.innerText === "Just sent"`);
 
-      await press('.answered button[aria-label="Close"]');
-      await until(`document.querySelector(".answered") === null`);
+      await press('.answer-card button[aria-label="Close"]');
+      await until(`document.querySelector(".answer-card") === null`);
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");

@@ -824,7 +824,7 @@ p.under {
   white-space: normal;
 }
 
-.answered {
+.answer-card {
   position: relative;
   margin: 12px 12px 0;
   padding: 14px 0 0;
@@ -834,26 +834,26 @@ p.under {
   overflow: hidden;
 }
 
-.answered > p {
+.answer-card > p {
   margin: 0;
   padding: 0 18px 12px;
 }
 
-.answered > p.quiet {
+.answer-card > p.quiet {
   padding: 0 52px 4px 18px;
   font-size: var(--text-dense);
 }
 
-.answered > .icon {
+.answer-card > .icon {
   position: absolute;
   inset: 2px 4px auto auto;
 }
 
-.answered li {
+.answer-card li {
   border-block-start: var(--line);
 }
 
-.answered li button {
+.answer-card li button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 18px;
   align-items: center;
@@ -864,16 +864,16 @@ p.under {
   text-align: start;
 }
 
-.answered li button:active {
+.answer-card li button:active {
   background: var(--pressed);
 }
 
-.answered li .line {
+.answer-card li .line {
   grid-column: 1;
   grid-row: 2;
 }
 
-.answered li svg {
+.answer-card li svg {
   grid-column: 2;
   grid-row: 1 / span 2;
   inline-size: 18px;
@@ -893,12 +893,12 @@ p.under {
   gap: 0 12px;
   inline-size: 100%;
   min-block-size: 56px;
-  padding: 10px 20px;
+  padding: 10px 0;
   text-align: start;
 }
 
-.said-parts button:is(:hover, :active) {
-  background: var(--pressed);
+.said-parts button:active {
+  opacity: 0.6;
 }
 
 .said-parts .quiet {
@@ -916,7 +916,7 @@ p.under {
 
 .said-part {
   margin: 0;
-  padding: 4px 20px 10px;
+  padding: 0 0 10px;
   color: var(--quiet);
   font-size: var(--text-dense);
 }

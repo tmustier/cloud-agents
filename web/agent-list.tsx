@@ -1262,7 +1262,7 @@ function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: bool
   const isJustSent = isSent && got !== undefined;
   const parts =
     isJustSent && kind === undefined
-      ? [`“${got.words}”`]
+      ? [`${got.isNew ? "New: " : ""}“${got.words}”`]
       : [
           ...(waits === undefined ? [] : [waits.why]),
           ...(news === undefined ? [] : [`New from ${news.name}`]),
@@ -1284,9 +1284,9 @@ function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: bool
       <span className="name" data-unread={comesBack || agent.unread} title={title}>
         {agent.name}
       </span>
-      {(whose !== undefined || (isJustSent && got.isNew)) && (
+      {whose !== undefined && (
         <span className="whose">
-          <span>{whose ?? "New"}</span>
+          <span>{whose}</span>
         </span>
       )}
       {waits !== undefined ? (

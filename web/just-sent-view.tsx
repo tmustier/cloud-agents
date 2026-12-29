@@ -55,7 +55,7 @@ function Answer({
 }) {
   const action = useAction();
   return (
-    <section className="answered" aria-label="Answer">
+    <section className="answer-card" aria-label="Answer">
       <p className="quiet">{question}</p>
       <button type="button" className="icon" aria-label="Close" onClick={() => closeAnswer(at)}>
         <CloseIcon />
