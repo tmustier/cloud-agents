@@ -127,6 +127,8 @@ async function listModels(
   const response = await fetch(`${of.baseUrl}${isAnthropic ? "/v1/models" : "/models"}`, {
     headers: {
       accept: "application/json",
+      // A Worker sends none of its own, and some servers refuse a request without one.
+      "user-agent": "cloud-agents",
       ...(isAnthropic
         ? { "x-api-key": key ?? "", "anthropic-version": "2023-06-01" }
         : { authorization: `Bearer ${key ?? ""}` }),

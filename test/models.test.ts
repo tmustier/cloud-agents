@@ -67,6 +67,12 @@ describe("models", () => {
       signsIn: true,
       takesKey: true,
     });
+    expect(signIns().find(({ provider }) => provider === "meta")).toEqual({
+      provider: "meta",
+      name: "Meta",
+      signsIn: false,
+      takesKey: true,
+    });
     expect(signIns().find(({ provider }) => provider === "radius")).toEqual({
       provider: "radius",
       name: "Radius",

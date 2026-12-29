@@ -53,6 +53,15 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
 }
 
 /**
+ * `provider` without its sign-in. Meta answers a request that has no `User-Agent` with a redirect to a web page, and
+ * neither Pi's sign-in nor a Worker's `fetch` adds one.
+ */
+function byKeyOnly(provider: Provider): Provider {
+  const { oauth: _, ...auth } = provider.auth;
+  return { ...provider, auth };
+}
+
+/**
  * Providers that need more than Pi's sign-in asks for: an AWS or Google Cloud login on the machine Pi runs on, or for
  * Azure the address of your own resource, which Pi reads from its environment.
  */
@@ -66,6 +75,8 @@ export function modelProviders(): Array<Provider> {
       switch (provider.id) {
         case "anthropic":
           return cachedForAnHour(provider);
+        case "meta":
+          return byKeyOnly(provider);
         case "openai-codex":
           return providerWithLimitReasons(overEvents(provider));
         default:
