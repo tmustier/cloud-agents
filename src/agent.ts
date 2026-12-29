@@ -111,6 +111,7 @@ import {
 } from "./outcome";
 import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
+import { wranglerDiagnostic } from "./wrangler";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -872,6 +873,28 @@ export class Agent extends DurableObject<Env> {
                   this.#step = stepOf(call.name, args);
                   showStep(this.#step);
                   return undefined;
+                },
+                afterTool: async (call, result) => {
+                  if (target.kind !== "sandbox" || call.name !== "bash" || !record) {
+                    return undefined;
+                  }
+                  const command = call.arguments["command"];
+                  if (typeof command !== "string") {
+                    return undefined;
+                  }
+                  return wranglerDiagnostic(command, result, this.env.ACCOUNT_ID, (request) =>
+                    ctx.exports
+                      .Egress({
+                        props: {
+                          owner,
+                          agentId,
+                          target: "sandbox",
+                          routingOff: false,
+                          allowedDomains: record.allowedDomains,
+                        },
+                      })
+                      .fetch(request),
+                  );
                 },
               }),
               hook(CompactionTask, {

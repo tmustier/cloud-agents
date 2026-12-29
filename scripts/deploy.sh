@@ -43,7 +43,8 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
 fi
 # Workers Builds and cloud agents' sandboxes have no .env.
 if [ ! -f .env ]; then
-  eval "$(node scripts/live-settings.mjs)"
+  settings="$(node scripts/live-settings.mjs)"
+  eval "$settings"
 fi
 : "${CLOUD_AGENTS_OWNER:?Set CLOUD_AGENTS_OWNER in .env (see .env.example)}"
 export CLOUD_AGENTS_OWNER
