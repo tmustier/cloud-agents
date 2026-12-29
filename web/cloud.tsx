@@ -124,28 +124,31 @@ function slide(
 function useThrow(cloud: RefObject<HTMLElement | null>): void {
   const isStill = useReducedMotion();
   useEffect(() => {
-    const card = cloud.current?.parentElement;
-    const room = card?.closest(".start");
+    const place = cloud.current?.parentElement;
+    const card = place?.querySelector<HTMLElement>(".setup");
+    const room = place?.closest(".start");
     const box = room?.parentElement?.querySelector(".box");
-    if (isStill || !card || !room || !box) {
+    if (isStill || !place || !card || !room || !box) {
       return undefined;
     }
-    let top = card.offsetTop;
+    const topOfCard = () => place.offsetTop + card.offsetTop;
+    let top = topOfCard();
     let size = box.clientHeight;
     const follow = () => {
-      const moved = top - card.offsetTop;
+      const now = topOfCard();
+      const moved = top - now;
       const isByBox = size !== box.clientHeight;
-      top = card.offsetTop;
+      top = now;
       size = box.clientHeight;
       const drawn = cloud.current?.firstElementChild;
       if (!isByBox || moved === 0 || !drawn) {
         return;
       }
-      if (card.offsetHeight < room.clientHeight) {
+      if (place.offsetHeight < room.clientHeight) {
         // A card drawn lower counts as something to scroll to, which would flash a scrollbar.
         room.animate({ overflow: ["hidden", "hidden"] }, RISE_MS);
       }
-      slide(card, moved, [{ transform: "none" }], RISE_MS);
+      slide(place, moved, [{ transform: "none" }], RISE_MS);
       const thrown = Math.min(THROWN_PX, Math.abs(moved) * THROWN);
       slide(
         drawn,
