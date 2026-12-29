@@ -343,7 +343,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
     );
     const lent = await vi.waitUntil(
       async () => {
-        const { json } = await api("GET", "/credentials");
+        // A new workers.dev address can answer "Page not found" for a while after it has worked.
+        const { json } = await api("GET", "/credentials").catch((error: unknown) => {
+          process.stderr.write(`\n${String(error)}; asking again\n`);
+          return { json: undefined };
+        });
         return Array.isArray(json)
           ? json.filter(isJsonObject).find(({ provider }) => provider === "anthropic")
           : undefined;
