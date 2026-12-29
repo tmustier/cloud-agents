@@ -158,6 +158,10 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
       .filter((tool) => offered.includes(String(tool["name"])));
     return { text: `Offered: ${JSON.stringify(found)}` };
   }
+  const reply = /^\/reply (".*")$/m.exec(asked)?.[1];
+  if (reply !== undefined) {
+    return { text: String(JSON.parse(reply)) };
+  }
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };
   }

@@ -352,11 +352,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
   }
 
-  let interrupted: Awaited<ReturnType<typeof interruptWork>> | undefined;
   // agent-default (not a user rule): 2026-12-26
   const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
-  async function runningToken(id: string, keepShell: boolean) {
+  async function runningToken(id: string) {
     const shell = terminal(id, expect);
     try {
       // agent-default (not a user rule): 2026-12-28 — the same wait as a terminal in the other end-to-end cases.
@@ -365,7 +364,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         interval: 200,
       });
       shell.type(
-        `until [ -s /tmp/started ]; do sleep 0.2; done; token=$(cat /tmp/started); echo started:$token${keepShell ? "" : "; exit"}\r`,
+        "until [ -s /tmp/started ]; do sleep 0.2; done; token=$(cat /tmp/started); echo started:$token\r",
       );
       return await vi.waitUntil(() => shell.output().match(/started:([a-f0-9-]{36})/)?.[1], {
         timeout: 120_000,
@@ -407,15 +406,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
     );
     expect((await api("POST", path, { run })).status).toBe(200);
     const [commandToken, scriptToken] = await Promise.all([
-      runningToken(command, false),
-      runningToken(script, true),
+      runningToken(command),
+      runningToken(script),
     ]);
     deploy(resolveCloudflareToken(), {
       E2E_TIME_ZONE:
         process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
     });
-    // `cf deploy` returns before the new code reaches every Durable Object. An immediate rollout can reset agents
-    // started in that gap, including those of unrelated tests.
     const output = await vi.waitUntil(async () => {
       const result = await resultsOf(command);
       return result.includes(`lasted:${commandToken}`) ? result : undefined;
@@ -423,8 +420,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     return { command, commandToken, output, script, scriptToken };
   }
 
-  // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring its fixtures argument to access the suite.
-  beforeAll(async ({}, suite) => {
+  beforeAll(async () => {
     const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     writeFileSync(
@@ -440,9 +436,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
     if (GITHUB_TOKEN !== undefined) {
       const github = { type: "api_key", key: GITHUB_TOKEN };
       expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
-    }
-    if (suite.tasks.some((task) => task.mode === "run" && task.tags?.includes("redeploy"))) {
-      interrupted = await interruptWork();
     }
   });
 
@@ -501,39 +494,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
     } finally {
       rmSync(secretDir, { recursive: true, force: true });
     }
-  });
-
-  it("finishes the work a deploy interrupts", { tags: "redeploy" }, async ({ expect }) => {
-    if (interrupted === undefined) {
-      throw new Error("The work did not start before the redeploy");
-    }
-    const { command, commandToken, output, script, scriptToken } = interrupted;
-    const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
-    expect(output).toContain(`started:${commandToken}`);
-    expect(followers).toHaveLength(2);
-    expect(followers[0]).not.toBe(followers[1]);
-    const shell = terminal(script, expect);
-    try {
-      await shell.see('{"type":"live"}');
-      shell.type("touch /tmp/resumed && echo script-''released:$token; exit\r");
-      await shell.see("script-released:");
-      expect(shell.output()).toContain(`started:${scriptToken}`);
-      expect(shell.output()).toContain(`script-released:${scriptToken}`);
-    } finally {
-      shell.close();
-    }
-    await vi.waitUntil(
-      async () =>
-        (await transcript(script)).some(
-          (entry) =>
-            entry["role"] !== "tool call" &&
-            entry["role"] !== "user" &&
-            String(entry["text"]).includes(`which printed:\n\nscript-lasted:${scriptToken}`),
-        ),
-      resumeWait,
-    );
-    const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
-    expect(entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
   });
 
   it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
@@ -2038,4 +1998,45 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       rmSync(runnerDir, { recursive: true, force: true });
     }
   });
+
+  // Cloudflare updates each Durable Object at a different time. A deploy can still cut off another test's
+  // WebSocket handshake after the command's object has already resumed on the new code.
+  it(
+    "finishes the work a deploy interrupts",
+    { tags: "redeploy", concurrent: false },
+    async ({ expect }) => {
+      const { command, commandToken, output, script, scriptToken } = await interruptWork();
+      const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
+      expect(output).toContain(`started:${commandToken}`);
+      expect(followers).toHaveLength(2);
+      expect(followers[0]).not.toBe(followers[1]);
+      for (const [agent, token] of [
+        [command, commandToken],
+        [script, scriptToken],
+      ] as const) {
+        const shell = terminal(agent, expect);
+        try {
+          await shell.see('{"type":"live"}');
+          shell.type("touch /tmp/resumed && echo shell-''resumed:$token; exit\r");
+          await shell.see("shell-resumed:");
+          expect(shell.output()).toContain(`started:${token}`);
+          expect(shell.output()).toContain(`shell-resumed:${token}`);
+        } finally {
+          shell.close();
+        }
+      }
+      await vi.waitUntil(
+        async () =>
+          (await transcript(script)).some(
+            (entry) =>
+              entry["role"] !== "tool call" &&
+              entry["role"] !== "user" &&
+              String(entry["text"]).includes(`which printed:\n\nscript-lasted:${scriptToken}`),
+          ),
+        resumeWait,
+      );
+      const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
+      expect(entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
+    },
+  );
 });

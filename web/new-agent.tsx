@@ -25,6 +25,7 @@ import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 import { startAgent } from "./start-agent.ts";
+import { PictureViewer } from "./pictures.tsx";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
 
@@ -206,7 +207,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, key, ready }: Sent,
+    { text, files, brings, key, ready }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -218,9 +219,8 @@ export function NewAgent({
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
-    const input = {
+    const settings = {
       task: text,
-      files,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
@@ -238,6 +238,7 @@ export function NewAgent({
       toList();
     }
     const asked = async () => {
+      const input = { ...settings, files: (await files?.()) ?? [] };
       await ready;
       let requestId = key;
       if (sendsDraft) {
@@ -253,7 +254,7 @@ export function NewAgent({
         ...(sendsDraft && { draftRevision: draftRevision("new") }),
       };
     };
-    starting.current = startAgent(shown, asked, isLeft);
+    starting.current = startAgent(shown, asked, { asksAgain: isLeft, brings });
     try {
       const id = await starting.current;
       started?.(id);
@@ -382,12 +383,11 @@ export function NewAgent({
             return;
           }
           const from = location.href;
-          const id = await start({ text, files: [], key }, false, (started) =>
-            hear(taskMessageId(started)),
-          );
+          const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
           show(id, from);
         }}
       />
+      <PictureViewer />
     </section>
   );
 }

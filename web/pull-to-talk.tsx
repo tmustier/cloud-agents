@@ -217,7 +217,7 @@ export function usePullToTalk({
               sendsDraft: false,
             };
           },
-          true,
+          { asksAgain: true },
         );
         void onStarted();
       } catch (error) {

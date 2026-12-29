@@ -2,6 +2,7 @@ import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import { untilVisible } from "./hooks.ts";
 import { sendInOrder } from "./sending.ts";
+import type { Sending } from "./sending.ts";
 import type { beginStart } from "./starting.ts";
 
 type Asked = Parameters<typeof api.start>[0];
@@ -17,7 +18,7 @@ const isLost = (error: unknown): boolean =>
 export async function startAgent(
   shown: ReturnType<typeof beginStart>,
   asked: () => Promise<Asked>,
-  asksAgain: boolean,
+  { asksAgain, brings }: { asksAgain: boolean; brings?: Sending["brings"] },
 ): Promise<string> {
   try {
     const of = await asked();
@@ -30,7 +31,9 @@ export async function startAgent(
       return api.start(of);
     });
     shown.confirm(id);
-    void sendInOrder(id, { key: taskMessageId(id), text: of.task }, () => Promise.resolve());
+    void sendInOrder(id, { key: taskMessageId(id), text: of.task, brings }, () =>
+      Promise.resolve(),
+    );
     return id;
   } catch (error) {
     const listed = shown.agent();
