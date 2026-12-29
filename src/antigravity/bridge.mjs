@@ -176,14 +176,16 @@ async function copyMemory() {
   } finally {
     open.close();
   }
+  const place = join(".antigravity-bridge", "state.json");
   writeFileSync(
-    join(stage, ".antigravity-bridge", "state.json"),
+    join(stage, place),
     JSON.stringify({ session, known: [...(known ?? []), { epoch: EPOCH, seq }] }),
   );
   const own = existsSync(join(homedir(), folder)) ? ["-C", homedir(), folder] : [];
+  // Files alone: a folder would bring its permissions to the home it is unpacked in.
   const packed = ["--zstd", "-cf", archive, `--exclude=${folder}/.system_generated/logs`];
   try {
-    await execute("tar", [...packed, "-C", stage, ".", ...own]);
+    await execute("tar", [...packed, "-C", stage, database, place, ...own]);
   } catch (error) {
     // GNU tar exits with 1 when a file changed while it was read, and has packed it all the same.
     if (!isObject(error) || error.code !== 1) {
