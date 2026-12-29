@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { withoutImageMarks } from "../src/image-marks.ts";
 
 /** `requestId` is what the list will have the agent under, once the page has made it. */
 export type Start = { readonly row: AgentRow; readonly requestId?: string };
@@ -46,7 +47,7 @@ export function beginStart({ task, ...of }: Pick<AgentRow, "task" | "model" | "p
   const row: AgentRow = {
     ...of,
     id,
-    name: task,
+    name: withoutImageMarks(task),
     task,
     status: "running",
     pendingApprovals: 0,
