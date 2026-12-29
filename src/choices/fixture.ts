@@ -1,15 +1,26 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 
-export type Case =
-  | "failure"
-  | "covered"
-  | "preview"
-  | "grant"
-  | "invite"
-  | "which"
-  | "defer"
-  | "resume";
-export type Variant = 0 | 1 | 2;
+export const CASES = [
+  "failure",
+  "covered",
+  "preview",
+  "grant",
+  "invite",
+  "which",
+  "defer",
+  "resume",
+] as const;
+export type Case = (typeof CASES)[number];
+export const VARIANTS = [0, 1, 2] as const;
+export type Variant = (typeof VARIANTS)[number];
+export const MODELS = ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-6"] as const;
+export type Trial = {
+  task: Case;
+  variant: Variant;
+  before: boolean;
+  model: (typeof MODELS)[number];
+};
+
 export type Call = { name: string; args: JsonObject };
 export type Reply = { text: string; isError?: boolean; note?: string };
 export type Trace = {

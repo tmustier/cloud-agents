@@ -6,8 +6,9 @@ import {
   fauxToolCall as call,
 } from "@earendil-works/pi-ai/providers/faux";
 import { it, expect, vi } from "vite-plus/test";
-import { MODELS, parseTrial, runTrial } from "../src/choices/run";
-import type { Trial } from "../src/choices/run";
+import { MODELS } from "../src/choices/fixture";
+import { parseTrial, runTrial } from "../src/choices/run";
+import type { Trial } from "../src/choices/fixture";
 
 const trial: Trial = { task: "resume", model: MODELS[0], variant: 0, before: false };
 function setup() {

@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { EgressProps } from "../src/egress";
 import { hasReference } from "../src/choices/surface";
 import { fingerprint } from "../src/choices/route";
-import { MODELS } from "../src/choices/run";
+import { MODELS } from "../src/choices/fixture";
 
 const route = "https://environment.cloud-agents.internal/choice";
 function sandbox(props: Partial<EgressProps> = {}) {

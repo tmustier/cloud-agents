@@ -174,6 +174,8 @@ Every hour a cloud agent runs [`scripts/check-main.sh`](scripts/check-main.sh). 
 
 To recreate the schedule, use a dedicated cloud agent in this repo with `every_minutes: 60` and `script_minutes: 30` (agent default, not requested). Paste the contents of [`scripts/hourly.sh`](scripts/hourly.sh) as the scheduled script. It fetches the check script from `main` and wakes the agent after three hours without a result (agent default, not requested), even if GitHub is unreachable. Unit and offline tests get one retry (agent default, not requested), recorded in `.wrangler/hourly/retries.log`. A pass on retry still wakes the checking agent to investigate, without counting as a broken build. Its receipts survive the temporary checkout in `.wrangler/hourly/checks/`. The commit, last pass and result are in `.wrangler/hourly/status`, alongside the latest log and first failure log. Missing state means a fresh run.
 
+The [eight decision checks](docs/overnight/devloop/choices.md) use real models with fictional tools. A separate cloud schedule checks whether a release changed the instructions or the tested models. Only then do the agents run again.
+
 The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
 
 ## Local development

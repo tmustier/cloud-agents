@@ -15,36 +15,25 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import type { Case, Variant } from "../src/choices/fixture.ts";
+import { CASES, MODELS, VARIANTS } from "../src/choices/fixture.ts";
+import type { Trial } from "../src/choices/fixture.ts";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 
 const ROOT = ".wrangler/choices";
 const URL = "https://environment.cloud-agents.internal/choice";
-const TASKS: Array<Case> = [
-  "failure",
-  "covered",
-  "preview",
-  "grant",
-  "invite",
-  "which",
-  "defer",
-  "resume",
-];
-const MODELS = ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-6"];
-type Trial = { task: Case; variant: Variant; model: string; before: boolean };
 type Status = "passed" | "failed" | "incomplete";
 type Result = { status: Status; cost: number; problems: Array<string> };
 type Options = { pilot?: boolean; compare?: boolean; model?: string; task?: string };
 
 export function trials(options: Options): Array<Trial> {
-  const variants: Array<Variant> = options.pilot ? [0] : [0, 1, 2];
+  const variants = options.pilot ? VARIANTS.slice(0, 1) : VARIANTS;
   const list: Array<Trial> = [];
   for (const model of MODELS) {
     if (options.model !== undefined && options.model !== model) {
       continue;
     }
     for (const variant of variants) {
-      for (const [index, task] of TASKS.entries()) {
+      for (const [index, task] of CASES.entries()) {
         if (options.task !== undefined && options.task !== task) {
           continue;
         }
@@ -56,7 +45,7 @@ export function trials(options: Options): Array<Trial> {
     }
   }
   if (!list.length) {
-    throw new Error(`Choose a task from ${TASKS.join(", ")} and a model from ${MODELS.join(", ")}`);
+    throw new Error(`Choose a task from ${CASES.join(", ")} and a model from ${MODELS.join(", ")}`);
   }
   return list;
 }
@@ -116,7 +105,8 @@ function validate(data: JsonObject, trial: Trial, fingerprint: string, revision?
   if (
     data.fingerprint !== fingerprint ||
     Object.entries(trial).some(([k, v]) => data[k] !== v) ||
-    data.thinking !== "medium" ||
+    typeof data.thinking !== "string" ||
+    !data.thinking ||
     (status !== "passed" && status !== "failed" && status !== "incomplete") ||
     !Array.isArray(problems) ||
     !problems.every((p) => typeof p === "string") ||
@@ -248,6 +238,9 @@ async function run(args: Array<string>) {
           const result = validate(data, trial, fingerprint, revision);
           save(join(dir, `${key}.${Date.now()}.${randomUUID()}.json`), data);
           record(key, result);
+          if (result.status === "incomplete") {
+            break;
+          }
         } catch (error) {
           stopped = error instanceof Error ? error : new Error("Choice run interrupted.");
         }

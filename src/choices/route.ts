@@ -1,7 +1,8 @@
 import { createModels } from "@earendil-works/pi-ai";
 import type { Credential } from "@earendil-works/pi-ai";
 import { modelProviders } from "../models";
-import { MODELS, parseTrial, runTrial, trialInstructions } from "./run";
+import { MODELS } from "./fixture";
+import { parseTrial, runTrial, trialInstructions } from "./run";
 import { hasReference } from "./surface";
 import type { ChoiceSurface } from "./surface";
 

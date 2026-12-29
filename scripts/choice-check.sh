@@ -10,8 +10,8 @@ if [[ $result != success ]]; then exit 0; fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/src" "$work/scripts"
-for file in scripts/choice-run.ts src/parse.ts; do
+mkdir -p "$work/src/choices" "$work/scripts"
+for file in scripts/choice-run.ts src/parse.ts src/choices/fixture.ts; do
   git show "$sha:$file" > "$work/$file"
 done
 node "$work/scripts/choice-run.ts" --scheduled --revision "${sha:0:10}"

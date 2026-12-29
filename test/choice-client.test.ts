@@ -50,6 +50,7 @@ case "$*" in
   'rev-parse --verify FETCH_HEAD^{commit}') printf '%s%030d\\n' "$REV" 0;;
   "show $REV"*':scripts/choice-run.ts') cat "$CLIENT";;
   "show $REV"*':src/parse.ts') cat "$PARSER";;
+  "show $REV"*':src/choices/fixture.ts') cat "$FIXTURE";;
   *) exit 9;;
 esac`,
   );
@@ -112,6 +113,7 @@ console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:FP,think
           BUILD: "success",
           CLIENT: client,
           PARSER: script("../src/parse.ts"),
+          FIXTURE: script("../src/choices/fixture.ts"),
           REV: sha,
           FP: fingerprint,
           CURL_CA_BUNDLE: ca,
@@ -125,7 +127,7 @@ console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:FP,think
   return { file, put, read, files, folder, calls, run, root };
 }
 
-const one = ["--pilot", "--model", astra, "--task", "grant"];
+const one = ["--pilot", "--model", astra, "--task", "preview"];
 linux(
   "resumes partial writes and incomplete attempts without retrying or erasing a red result",
   ({ onTestFinished }) => {
@@ -143,7 +145,7 @@ linux(
     expect(statSync(f.file(path)).mode & 0o777).toBe(0o600);
     expect(statSync(f.file(f.folder)).mode & 0o777).toBe(0o700);
     renameSync(f.file(path), f.file(`${path}.fa-ed.tmp`));
-    f.put(join(f.folder, "gpt-6.3-astra-grant-0-after.broken.json.aabb.tmp"), '{"status":');
+    f.put(join(f.folder, "gpt-6.3-astra-preview-0-after.broken.json.aabb.tmp"), '{"status":');
     const next = f.run(args);
     expect(next.status, next.output).toBe(1);
     expect(next.output).toContain("1 passed, 1 failed, 0 incomplete; $0.3750");
@@ -224,4 +226,15 @@ linux(
     expect(f.calls()).toHaveLength(96);
   },
   30_000,
+);
+
+linux(
+  "stops an interrupted provider rather than using the whole round on a service error",
+  ({ onTestFinished }) => {
+    const f = fixture(onTestFinished);
+    const result = f.run(["--pilot"], { MODE: "incomplete" });
+    expect(result.status).toBe(2);
+    expect(result.output).toContain("0 passed, 0 failed, 16 incomplete");
+    expect(f.calls()).toHaveLength(2);
+  },
 );

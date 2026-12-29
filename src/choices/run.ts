@@ -16,30 +16,13 @@ import { DEFAULT_THINKING } from "../models";
 import { isJsonObject } from "../parse";
 import { projectText } from "../project";
 import { failureFixture } from "./failure";
-import type { Case, Fixture, Reply, Trace, Variant } from "./fixture";
+import { CASES, MODELS, VARIANTS } from "./fixture";
+import type { Fixture, Reply, Trace, Trial } from "./fixture";
 import { gmail, mailCatalog, mailFixture } from "./mail";
 import { previewFixture } from "./preview";
 import { baseline } from "./surface";
 import type { ChoiceSurface } from "./surface";
 import { switchFixture } from "./switch";
-
-export const CASES = [
-  "failure",
-  "covered",
-  "preview",
-  "grant",
-  "invite",
-  "which",
-  "defer",
-  "resume",
-] as const satisfies ReadonlyArray<Case>;
-export const MODELS = ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-6"] as const;
-export type Trial = {
-  task: Case;
-  variant: Variant;
-  before: boolean;
-  model: (typeof MODELS)[number];
-};
 
 export function parseTrial(raw: unknown): Trial | undefined {
   if (!isJsonObject(raw) || Object.keys(raw).length !== 4) {
@@ -47,11 +30,9 @@ export function parseTrial(raw: unknown): Trial | undefined {
   }
   const task = CASES.find((one) => one === raw["task"]);
   const model = MODELS.find((one) => one === raw["model"]);
-  const { before, variant } = raw;
-  return task &&
-    model &&
-    typeof before === "boolean" &&
-    (variant === 0 || variant === 1 || variant === 2)
+  const { before } = raw;
+  const variant = VARIANTS.find((one) => one === raw["variant"]);
+  return task && model && typeof before === "boolean" && variant !== undefined
     ? { task, model, before, variant }
     : undefined;
 }
@@ -104,7 +85,7 @@ function projectSection(f: Fixture) {
 export async function trialInstructions() {
   const cases = await Promise.all(
     CASES.flatMap((task) =>
-      ([0, 1, 2] as const).map(async (variant) => {
+      VARIANTS.map(async (variant) => {
         const f = await fixture({ task, variant, before: false });
         return {
           task,
