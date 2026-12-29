@@ -8,7 +8,7 @@ import { isUnsent, namesIn } from "./unsent.ts";
  * not have yet (`unsent.ts`), stay only until the sign-in ends.
  */
 const LASTING =
-  /^(?:last-choice|beside|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
+  /^(?:last-choice|beside|notifications-declined|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
 
 /** A short mark for `text` that tells it from others but not what it says. */
 export function markOf(text: string): string {

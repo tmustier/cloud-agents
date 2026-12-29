@@ -61,6 +61,7 @@ import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
+import { NotificationsOffer } from "./notifications.tsx";
 import { AppLinks, CloudButton, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
@@ -361,6 +362,7 @@ export function AgentList({
             <Notice problem={problem ?? approvals.problem} />
           </div>
         )}
+        <NotificationsOffer />
         {agents === undefined && problem === undefined && (
           <div className="pad">
             <Loading />

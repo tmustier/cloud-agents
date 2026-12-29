@@ -487,6 +487,32 @@ p.under {
   padding-inline: 16px;
 }
 
+.notifications-offer {
+  margin: 8px 12px;
+  border-radius: var(--round-card);
+  background: var(--fill);
+}
+
+.notifications-offer > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px 8px 16px;
+}
+
+.notifications-offer > div > svg {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--quiet);
+}
+
+.notifications-offer p {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-dense);
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;

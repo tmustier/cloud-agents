@@ -18,7 +18,7 @@ Open the app while Rain alerts asks “Open a pull request for the rain alerts?�
 
 Below 860 px the menu lies under the place on screen. Press the cloud, or swipe right on a place, anywhere but on the row of projects, to push the place aside. In a chat the same swipe goes back to the place it was opened from; another one shows the menu. A chosen place replaces the one before it in the browser’s history. The cloud has an amber dot while Focus has cards. In Focus the cloud is over the card, so the button has two lines instead.
 
-In a browser that can put the page on a home screen or among a computer’s apps, the menu and Settings → Notifications have “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page can’t ask for it.
+In a browser that can put the page on a home screen or among a computer’s apps, the menu and Settings → Notifications have “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page can’t ask for it. An iPhone keeps the picture and name from when the app was added; to get a new picture, delete the app and add it again.
 
 From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, Models, Cost and Settings below it.
 

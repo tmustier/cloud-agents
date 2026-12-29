@@ -14,6 +14,8 @@ Open Settings → Notifications and press “Turn on”. Give the browser permis
 
 The page looks up the browser subscription and whether it is registered for this owner. The text below it distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. “Turn off” removes that registration and unsubscribes here.
 
+An app on a home screen, or installed on a computer, starts without a subscription of its own, also where the one it replaces had one. While it has none, the list and Focus show “Notifications are off” with “Turn on” and a cross. The cross, or turning notifications off in Settings, keeps the line away on that device. A browser tab doesn’t show it.
+
 ### Ending at once
 
 Refusing permission does not switch on. A failed first notification removes the new registration. A quiet sign-in refresh only renews an already registered endpoint; it cannot silently enable one. A browser subscription alone is not proof of registration.
@@ -90,7 +92,7 @@ Source: `web/notifications.tsx`, `web/public/notifications.js`, `clients/pi-roam
 
 **Archived agents.** Archiving marks read but cannot recall a push.
 
-**Offline and reconnection.** A gone subscription is removed. A transient delivery failure differs from no available route.
+**Offline and reconnection.** A gone subscription is removed. Until the push service reports it gone, a removed app's subscription can still accept messages, which keeps them from Slack. A transient delivery failure differs from no available route.
 
 **Other devices and members.** There is no device inventory here. A laptop’s acceptance can silence Slack even while the laptop is shut.
 

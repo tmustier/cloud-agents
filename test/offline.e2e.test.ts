@@ -3490,6 +3490,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("offers notifications in the app on a home screen until they are on or declined", async () => {
+    // Stands in for a phone's permission, subscription and push service, which last over a reload.
+    const phone = `
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        query === "(display-mode: standalone)" ? { ...media("all"), matches: true } : media(query);
+      Object.defineProperty(Notification, "permission", {
+        get: () => sessionStorage.getItem("test-permission") ?? "default",
+      });
+      Notification.requestPermission = async () => {
+        sessionStorage.setItem("test-permission", "granted");
+        return "granted";
+      };
+      const subscription = {
+        endpoint: "https://web.push.apple.com/test",
+        toJSON: () => ({ keys: { p256dh: "key", auth: "auth" } }),
+      };
+      PushManager.prototype.getSubscription = async () =>
+        sessionStorage.getItem("test-push") === null ? null : subscription;
+      PushManager.prototype.subscribe = async () => subscription;
+      const send = window.fetch.bind(window);
+      window.fetch = async (path, init) => {
+        if (!String(path).startsWith("/api/push")) return send(path, init);
+        if (init?.method === "POST") {
+          sessionStorage.setItem("test-push", init.body);
+          return Response.json({ ok: true });
+        }
+        const { key } = await (await send("/api/push", init)).json();
+        return Response.json({ key, on: sessionStorage.getItem("test-push") !== null });
+      };
+    `;
+    const size = { width: 390, height: 844 };
+    const offer = "document.querySelector('.notifications-offer')";
+    const settled = "new Promise((resolve) => setTimeout(resolve, 2500)).then(() => true)";
+    const opened = await openPage("/focus", size, phone);
+    await opened.during(async () => {
+      await opened.until(`${offer} !== null`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "notifications-offer.png"), await opened.page.picture());
+      }
+      await opened.press(".focus .notifications-offer [data-hierarchy]");
+      await opened.until(`${offer} === null`);
+      const { value } = await opened.page.run("sessionStorage.getItem('test-push')");
+      expect(JSON.parse(String(value))).toMatchObject({ isQuiet: false });
+      await opened.page.run("location.reload()");
+      await opened.until("document.querySelector('.focus .deck') !== null");
+      await opened.until(settled);
+      expect((await opened.page.run(`${offer} === null`)).value).toBe(true);
+    });
+    const declined = await openPage("/focus", size, phone);
+    await declined.during(async () => {
+      await declined.press('.focus .notifications-offer [aria-label="Not now"]');
+      await declined.until(`${offer} === null`);
+      await declined.page.run("location.reload()");
+      await declined.until("document.querySelector('.focus .deck') !== null");
+      await declined.until(settled);
+      expect((await declined.page.run(`${offer} === null`)).value).toBe(true);
+    });
+  });
+
   it("keeps on the app's icon how many agents need their owner", async () => {
     const { page, until, during } = await openPage("/");
     await during(async () => {

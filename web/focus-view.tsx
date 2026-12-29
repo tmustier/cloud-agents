@@ -32,6 +32,7 @@ import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { PlainMenuButton } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
+import { NotificationsOffer } from "./notifications.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { Questions } from "./questions.tsx";
 import { hasShown } from "./shown.ts";
@@ -138,6 +139,7 @@ export function FocusView({
           </span>
         ))}
       </div>
+      <NotificationsOffer />
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
         {isReady ? (
