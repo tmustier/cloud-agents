@@ -32,6 +32,37 @@ function bodyOf(letter: JsonObject): string | undefined {
       : plain(words(text));
 }
 
+function attachmentList(value: JsonObject[string]): string {
+  return (Array.isArray(value) ? value : [value])
+    .map((file) => {
+      const info = isJsonObject(file) ? file : {};
+      const name =
+        info["filename"] ?? info["name"] ?? (typeof file === "string" ? file : "Unnamed file");
+      const size = info["sizeBytes"] ?? info["size_bytes"] ?? info["size"];
+      const bytes =
+        size === undefined || size === null || size === ""
+          ? "size unknown"
+          : /^\d+$/.test(words(size))
+            ? `${words(size)} ${Number(size) === 1 ? "byte" : "bytes"}`
+            : words(size);
+      const content = info["contentId"];
+      // agent-default (not a user rule): 2026-12-29 — the card shows a short version label; the approval covers the whole attachment.
+      const version =
+        typeof content === "string" ? content.slice(0, 8) : (info["id"] ?? info["attachmentId"]);
+      const details = [
+        words(name),
+        bytes,
+        info["inline"] === true && "inline",
+        "contents not shown",
+      ];
+      if (version) {
+        details.push(`ref ${words(version)}`);
+      }
+      return details.filter(Boolean).join(" · ");
+    })
+    .join("\n");
+}
+
 function mailFields(draft: JsonObject | undefined, args: JsonObject) {
   if (draft?.["mail"] === undefined) {
     return [];
@@ -46,7 +77,9 @@ function mailFields(draft: JsonObject | undefined, args: JsonObject) {
   if (args["acting_email"] === undefined && draft["from"] !== draft["acting_email"]) {
     add("Account", draft["acting_email"]);
   }
-  add("Attachment IDs", draft["attachmentIds"]);
+  if (draft["attachmentIds"] !== undefined) {
+    add("Attachment IDs", attachmentList(draft["attachmentIds"]));
+  }
   const text = args["body"] ?? args["forwardText"] ?? draft["body"];
   const html = args["htmlBody"] ?? draft["htmlBody"];
   if (typeof html === "string" && html && text !== plain(html)) {
@@ -58,8 +91,12 @@ function mailFields(draft: JsonObject | undefined, args: JsonObject) {
     add("Originally to", original["toRecipients"]);
     add("Original Cc", original["ccRecipients"]);
     add("Sent", original["date"]);
-    add("Forwarded attachments", original["attachments"]);
-    add("Forwarded attachment IDs", original["attachmentIds"]);
+    if (original["attachments"] !== undefined) {
+      add("Forwarded attachments", attachmentList(original["attachments"]));
+    }
+    if (original["attachmentIds"] !== undefined) {
+      add("Forwarded attachment IDs", attachmentList(original["attachmentIds"]));
+    }
     if (
       typeof original["htmlBody"] === "string" &&
       original["htmlBody"] !== "" &&
@@ -125,7 +162,12 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     title,
     fields: [
       ...(isLetter ? HEAD : []).flatMap(([key, label]) => {
-        const value = letter[key] === undefined ? "" : words(letter[key]);
+        const value =
+          letter[key] === undefined
+            ? ""
+            : key === "attachments" && draft?.["mail"] !== undefined
+              ? attachmentList(letter[key])
+              : words(letter[key]);
         return value === "" ? [] : [{ name: label, value }];
       }),
       ...mailFields(draft, args),

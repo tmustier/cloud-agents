@@ -551,6 +551,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const keptBack = await call("send_message", original);
     expect((await asked(keptBack))["arguments"]).toEqual(original);
+    if (PICTURES !== undefined) {
+      const { page, until } = await openPage(`/a/${keptBack}`, { width: 390, height: 844 });
+      await until(`document.querySelector(".chat .approval") !== null`);
+      await page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
+      writeFileSync(join(PICTURES, "gmail-attached.png"), await page.picture());
+      await page.close();
+    }
     expect(await gmailCalls()).toHaveLength(4);
     await decide(keptBack, { allow: false, reason: "Make it Sunday" });
     await says(keptBack, "assistant", "Make it Sunday");

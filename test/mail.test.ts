@@ -83,6 +83,7 @@ it("matches a forward only if the quoted message is present in full", async () =
   );
   const view = askView("work__forward", message, letter);
   expect(view.body).toContain("Menu (https://example.com/menu)");
+  expect(askLines(view)).toContain("plan.txt · size unknown · contents not shown");
   const heading = "To: guest@example.com\nSubject: Fwd: Picnic\nBody:\n";
   expect(isSaidByCard(heading + message.forwardText, message, letter)).toBe(false);
   expect(isSaidByCard(heading + String(view.body), message, letter)).toBe(true);
@@ -113,7 +114,7 @@ it("checks the requested Superhuman account and shows quoted text and live attac
   expect(service.call).toHaveBeenCalledWith("work", "get_draft", call, { retryable: true });
   const preview = askLines(askView("work__send_draft", call, letter));
   expect(preview).toContain("Old message");
-  expect(preview).toContain("list.txt");
+  expect(preview).toContain("list.txt · size unknown · contents not shown");
   await expect(
     mailSnapshot(service, superhuman, { ...call, acting_email: "other@example.com" }),
   ).rejects.toThrow("another account");
@@ -132,7 +133,7 @@ it("distinguishes different bytes under one name without putting base64 on the c
     };
     const letter = await mailSnapshot(pool, gmail, message);
     const shown = askLines(askView("work__send_message", message, letter));
-    expect(shown).toContain("list.txt");
+    expect(shown).toContain("list.txt · 4 bytes · contents not shown");
     expect(shown).toContain("Read <code> as text");
     expect(shown).not.toContain(content);
     return shown;
@@ -160,4 +161,22 @@ it("gives an actionable error instead of approving unknown recipients, a missing
   await expect(
     mailSnapshot(sourceMail, reply, { messageId: "m1", includeSignature: true }),
   ).rejects.toThrow("create a draft");
+});
+
+it("shows an available size for saved files and marks unseen contents without showing encoded data", async () => {
+  const letter = await mailSnapshot(
+    source({
+      ...draft,
+      attachments: [
+        { filename: "brief.doc", size: 14_500, id: "d2" },
+        { filename: "small.txt", content: "YQ" },
+      ],
+    }),
+    gmail,
+    args,
+  );
+  const card = askLines(askView("work__send_message", args, letter));
+  expect(card).toContain("brief.doc · 14500 bytes · contents not shown");
+  expect(card).toContain("small.txt · 1 byte · contents not shown");
+  expect(card).not.toContain("YQ");
 });

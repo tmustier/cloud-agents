@@ -392,7 +392,7 @@ export function gate(
   if (connector.access === "read" || connector.blocked?.includes(tool.name)) {
     return undefined;
   }
-  // agent-rule (not a user rule): 2026-12-29 — Thomas agreed to one exact approval for outgoing mail, even if the server stops asking.
+  // user-rule: 2026-12-29 — “For email, even internally, show the recipients, subject, full body and attachments. Wait for explicit approval to send that version. Ask again after any material change.”
   if (mailSend(connector, tool.name) !== undefined) {
     return "approve";
   }

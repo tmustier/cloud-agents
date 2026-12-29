@@ -50,7 +50,16 @@ async function attachmentsOf(attachments: Array<JsonValue>): Promise<Array<JsonV
         return file;
       }
       const { content, ...metadata } = file;
-      return { ...metadata, contentId: await digest("attachment", content) };
+      const encoded = content.replaceAll(/\s/g, "").replace(/={1,2}$/, "");
+      const bytes =
+        /^[A-Za-z0-9+/_-]*$/.test(encoded) && encoded.length % 4 !== 1
+          ? Math.floor((encoded.length * 3) / 4)
+          : undefined;
+      return {
+        ...metadata,
+        ...(bytes !== undefined && { sizeBytes: bytes }),
+        contentId: await digest("attachment", content),
+      };
     }),
   );
 }
