@@ -172,10 +172,19 @@ const presses: ActionGenerator<ActionTemplate> = actions(() =>
   ),
 );
 
+const openingDialog = extract(({ document }) =>
+  [...document.querySelectorAll("dialog[open]")].some((dialog) =>
+    dialog
+      .getAnimations()
+      .some((animation) => animation.playState === "running" && "transitionProperty" in animation),
+  ),
+);
+
 export const useThePage = weighted([
   [8, presses],
   [2, scroll],
   [1, back],
+  [1, actions(() => (openingDialog.current && pressable.current.length === 0 ? ["Wait"] : []))],
 ]);
 
 const press = extract(({ window }) => window.lastPress ?? null);
