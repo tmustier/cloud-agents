@@ -140,6 +140,7 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     ...args,
     ...(draft?.["attachmentInfo"] !== undefined && { attachments: draft["attachmentInfo"] }),
     ...(draft?.["mail"] === "gmail" && draft["to"] !== undefined && { to: draft["to"] }),
+    ...(draft?.["mail"] === "gmail" && draft["cc"] !== undefined && { cc: draft["cc"] }),
   };
   const isLetter =
     draft?.["mail"] !== undefined || (letter["to"] !== undefined && letter["body"] !== undefined);
