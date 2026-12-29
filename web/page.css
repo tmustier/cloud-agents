@@ -1163,7 +1163,6 @@ p.under {
   inline-size: 18px;
   block-size: 16px;
   overflow: visible;
-  fill: var(--accent);
   margin-inline-end: 3px;
   vertical-align: -3px;
 }
@@ -1172,8 +1171,8 @@ p.under {
   margin-inline-end: 0;
 }
 
-.busy > g {
-  fill: var(--on-accent);
+.sign > .busy {
+  inline-size: 18px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1181,7 +1180,7 @@ p.under {
     animation: bob 1.6s ease-in-out infinite;
   }
 
-  .busy > g {
+  .busy > .look {
     animation: look-about 4s step-end infinite;
   }
 }
