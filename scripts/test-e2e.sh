@@ -13,5 +13,7 @@ if [[ "${GH_TOKEN:-}" == added-by-egress ]]; then
     eval "$settings"
   fi
 fi
+# Beside the run, as it changes nothing the run uses.
+node scripts/e2e-old-copies.mjs || echo 'Could not delete old kept test copies.' >&2 &
 export SUITE=agent
 exec ./node_modules/.bin/vp test run --test-timeout=900000 --hook-timeout=900000 --reporter=verbose "$@"

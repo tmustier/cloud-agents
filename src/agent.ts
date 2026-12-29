@@ -312,7 +312,7 @@ import { antigravityProvider, providerWithoutSteps } from "./antigravity/provide
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
-import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
+import type { DesktopChannel, KnowledgeBase, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
 registerLazyBedrockProvider();
@@ -322,6 +322,8 @@ export const PI_SESSION_NAME = "Pi session";
 const SIGN_IN_NAME = "Antigravity sign-in";
 
 // agent-default (not a user rule): 2026-12-28 — waits after each failed try to read the connectors' tools.
+/** A test copy's sandboxes find no knowledge base published, and so load none. */
+const NO_KNOWLEDGE_BASE: KnowledgeBase = { head: async () => null, get: async () => null };
 const CATALOG_RETRY_MS = [250, 1000, 3000];
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -707,7 +709,7 @@ export class Agent extends DurableObject<Env> {
         return this.#controlFor(record.owner).sandboxSettings(record.id);
       },
       egress: ctx.exports.Egress,
-      kb: env.KB,
+      kb: env.KNOWLEDGE_BASE === "off" ? NO_KNOWLEDGE_BASE : env.KB,
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
       saveWorkspaceRecord: async (record) => {

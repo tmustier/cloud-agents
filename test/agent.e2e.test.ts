@@ -416,6 +416,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         FAST_STARTS: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
+        // No test uses the knowledge base, which each sandbox would otherwise download, 492 MB on 29 December.
+        KNOWLEDGE_BASE: "off",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         ...settings,

@@ -110,6 +110,9 @@ const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
 
 /** Egress answers this name itself, with what a sandbox has in its environment. */
+/** Where a sandbox finds the knowledge base it loads. */
+export type KnowledgeBase = Pick<R2Bucket, "head" | "get">;
+
 export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
 
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
@@ -397,7 +400,7 @@ export class Sandbox {
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
   readonly #egress: EgressBinding;
-  readonly #kb: R2Bucket;
+  readonly #kb: KnowledgeBase;
   readonly #files: R2Bucket;
   readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
   readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
@@ -467,7 +470,7 @@ export class Sandbox {
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
     egress: EgressBinding;
-    kb: R2Bucket;
+    kb: KnowledgeBase;
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
