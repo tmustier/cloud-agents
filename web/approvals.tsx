@@ -196,6 +196,9 @@ export function ApprovalCard({
     approval.draft,
     isTextWritten ? (written.text.html ?? written.text.body) : undefined,
   );
+  /** It goes out through the owner's own sign-in to Gmail, as from an email app. */
+  const isOwnSend = approval.draft?.["isOwnSend"] === true;
+  const yes = isOwnSend ? "Send" : written === undefined ? "Approve" : "Approve edits";
   const isFixed = losesFiles(approval.arguments, approval.draft);
   const decide = (allow: boolean) => {
     let edit: MailEdit | undefined;
@@ -210,7 +213,13 @@ export function ApprovalCard({
     setRefused(undefined);
     shrink();
     press(key, {
-      said: allow ? (edit === undefined ? "Approved" : "Approved as you edited it") : "Refused",
+      said: !allow
+        ? "Refused"
+        : isOwnSend
+          ? "Sending"
+          : edit === undefined
+            ? "Approved"
+            : "Approved as you edited it",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
       ...(leaves && { about: title.replace(/\?$/, "") }),
       send: () => api.decide(approval, allow, { edit }),
@@ -239,7 +248,7 @@ export function ApprovalCard({
   useOffered(
     hasKeys
       ? [
-          { name: "approve", label: `Approve: ${title}`, run: () => decide(true) },
+          { name: "approve", label: `${yes}: ${title}`, run: () => decide(true) },
           { name: "refuse", label: `Don’t: ${title}`, run: () => decide(false) },
         ]
       : [],
@@ -284,7 +293,7 @@ export function ApprovalCard({
             {isFull
               ? wanted === "" && (
                   <Button ref={ticks} onClick={() => decide(true)}>
-                    {written === undefined ? "Approve" : "Approve edits"}
+                    {yes}
                   </Button>
                 )
               : body !== undefined && (
@@ -359,7 +368,7 @@ export function ApprovalCard({
             {isFixed && (
               <p className="quiet">
                 To change it, open the draft: it has files that would be lost here, as there is no
-                copy of them. Approve then shows you the new version first.
+                copy of them. {yes} then shows you the new version first.
               </p>
             )}
             {isLong && narrow && !isFull && (
@@ -400,7 +409,7 @@ export function ApprovalCard({
                 <>
                   {!isFull && (
                     <Button ref={ticks} onClick={() => decide(true)}>
-                      Approve edits
+                      {yes}
                     </Button>
                   )}
                   <Button
@@ -418,7 +427,7 @@ export function ApprovalCard({
                 <>
                   {!isFull && (
                     <Button ref={ticks} onClick={() => decide(true)}>
-                      Approve {hasKeys && <KeyHint name="approve" />}
+                      {yes} {hasKeys && <KeyHint name="approve" />}
                     </Button>
                   )}
                   <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>

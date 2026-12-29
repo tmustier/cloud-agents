@@ -1,6 +1,7 @@
 import { ButtonLink } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
+import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import { isOnHomeScreen } from "./home-screen.tsx";
@@ -11,6 +12,7 @@ import {
   AccessPicker,
   AccountForm,
   OwnAppForm,
+  SenderForm,
   ServerForm,
 } from "./connector-forms.tsx";
 import { isListed } from "./connector-rows.ts";
@@ -76,12 +78,14 @@ export function Connections({
   const [keyed, setKeyed] = useState<string>();
   const [adding, setAdding] = useState<"service" | "server">();
   const [arrived] = useState(() => new URLSearchParams(location.search).get("connected"));
+  const [sends] = useState(() => new URLSearchParams(location.search).get("sends"));
+  const sender = rows?.find(({ id }) => id === sends)?.sender;
 
   useEffect(() => {
-    if (arrived !== null && rows !== undefined && location.search !== "") {
+    if ((arrived !== null || sends !== null) && rows !== undefined && location.search !== "") {
       go("/settings/connections", true);
     }
-  }, [arrived, rows]);
+  }, [arrived, sends, rows]);
 
   const isWaiting = rows?.some((row) => !isSettled(row)) === true;
   useEffect(() => {
@@ -163,6 +167,9 @@ export function Connections({
       <Notice problem={noDirectory ?? credentials.problem} />
       {arrived !== null && rows?.some((row) => row.id === arrived && isConnected(row)) === true && (
         <p role="status">{names.get(arrived) ?? arrived} is connected. New agents can use it.</p>
+      )}
+      {typeof sender === "string" && (
+        <p role="status">What you approve now goes out from {sender}, with its links as written.</p>
       )}
       <Group label="Connections">
         <GitHub credentials={credentials} />
@@ -343,6 +350,9 @@ function Manage({
         {row.added !== undefined && row.service === undefined && ` · ${row.added}`}
       </p>
       {row.takesAccounts === true && <Accounts id={row.id} title={title} />}
+      {row.sender !== undefined && (
+        <Sender id={row.id} address={row.sender ?? undefined} refresh={refresh} />
+      )}
       {isNaming && addAccount !== undefined ? (
         <AccountForm
           title={title}
@@ -370,6 +380,58 @@ function Manage({
         </div>
       )}
     </div>
+  );
+}
+
+/** Whether an email that its owner approves goes out through their own sign-in to Gmail. */
+function Sender({
+  id,
+  address,
+  refresh,
+}: {
+  id: string;
+  address: string | undefined;
+  refresh: () => Promise<void>;
+}) {
+  const [setup, setSetup] = useState<SenderSetup>();
+  const signIn = async (app?: OwnApp) => {
+    const { authUrl, needsApp } = await api.connectSender(id, {
+      ...(app !== undefined && { app }),
+      returns: !isOnHomeScreen,
+    });
+    if (authUrl !== undefined) {
+      location.assign(authUrl);
+    }
+    setSetup(needsApp);
+  };
+  if (setup !== undefined) {
+    return <SenderForm setup={setup} give={signIn} onClose={() => setSetup(undefined)} />;
+  }
+  return address === undefined ? (
+    <>
+      <p className="quiet">
+        Google changes the links in emails that agents send. With a Send button of your own, those
+        you approve go out as from an email app, with their links as written.
+      </p>
+      <div className="does">
+        <Act label="Set up the Send button" run={() => signIn()} />
+      </div>
+    </>
+  ) : (
+    <>
+      <p className="quiet">What you approve goes out from {address}, as from an email app.</p>
+      <div className="does">
+        <Act label="Sign in again" run={() => signIn()} />
+        <Act
+          label="Remove the Send button"
+          isRisky
+          run={async () => {
+            await api.disconnectSender(id);
+            await refresh();
+          }}
+        />
+      </div>
+    </>
   );
 }
 

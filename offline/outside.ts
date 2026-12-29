@@ -1,4 +1,4 @@
-import { answerGmail } from "./gmail.ts";
+import { answerGmail, answerGmailApi, answerSender, isSender } from "./gmail.ts";
 import { answerSlack } from "./slack.ts";
 import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
@@ -46,10 +46,13 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
     case "radius.pi.dev":
     case "models.example.test":
       return answerProviders(request);
+    case "gmail.googleapis.com":
+      return answerGmailApi(request);
     case "gmailmcp.googleapis.com":
     case "accounts.google.com":
-    case "oauth2.googleapis.com":
       return answerGmail(request);
+    case "oauth2.googleapis.com":
+      return (await isSender(request)) ? answerSender(request) : answerGmail(request);
     case "mcp.mail.superhuman.com":
       return answerSuperhuman(request);
     case "refused.example.test":

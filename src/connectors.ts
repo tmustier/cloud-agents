@@ -414,16 +414,20 @@ export class ConnectorProxyPool {
   readonly #asking = new Set<string>();
 
   readonly drafts: DraftFiles | undefined;
+  /** Whether what the owner approves goes out through their own sign-in to Gmail. */
+  readonly sendsAsOwner: ((connectorId: string) => Promise<boolean>) | undefined;
 
   /** `added` finds a connector that is not built in; `drafts` keeps the files that go into Gmail drafts. */
   constructor(
     proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>,
     added: (connectorId: string) => Promise<Connector | undefined>,
     drafts?: DraftFiles,
+    sendsAsOwner?: (connectorId: string) => Promise<boolean>,
   ) {
     this.#proxyFor = proxyFor;
     this.#added = added;
     this.drafts = drafts;
+    this.sendsAsOwner = sendsAsOwner;
   }
 
   async call(

@@ -3,11 +3,13 @@ import { digest } from "./approvals";
 import { gmailDraft } from "./ask-view";
 import type { CallResult, CatalogTool } from "./connector-policy";
 import type { ConnectorProxyPool } from "./connectors";
+import { draftToSend } from "./mail-edit";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 type JsonValue = JsonObject[string];
 
-type MailSource = Pick<ConnectorProxyPool, "call"> & Partial<Pick<ConnectorProxyPool, "drafts">>;
+type MailSource = Pick<ConnectorProxyPool, "call"> &
+  Partial<Pick<ConnectorProxyPool, "drafts" | "sendsAsOwner">>;
 
 const textOf = (result: CallResult) =>
   result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
@@ -28,7 +30,8 @@ function ordered(value: JsonValue): JsonValue {
 
 export function sameMail(approved: JsonObject, current: JsonObject): boolean {
   const [before, now] = [approved, current].map(
-    ({ question: _question, relinked: _relinked, ...mail }) => JSON.stringify(ordered(mail)),
+    ({ question: _question, relinked: _relinked, isOwnSend: _isOwnSend, ...mail }) =>
+      JSON.stringify(ordered(mail)),
   );
   return before === now;
 }
@@ -315,9 +318,14 @@ export async function mailSnapshot(
     throw new Error("No recipients to show for this email. Nothing sent.");
   }
   const files = fields["attachments"];
+  const isOwnSend =
+    mail === "gmail" &&
+    (draftId !== undefined || draftToSend(name, args, { ...letter, mail }) !== undefined) &&
+    (await pool.sendsAsOwner?.(connector)) === true;
   return {
     ...letter,
     connection: connector,
+    ...(isOwnSend && { isOwnSend }),
     ...(mail !== undefined && { mail }),
     ...(Array.isArray(files) &&
       files.some((item) => isJsonObject(item) && item["content"] !== undefined) && {

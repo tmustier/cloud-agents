@@ -125,6 +125,8 @@ export type ConnectorStatusRow = {
   approval: number;
   /** Whether more accounts can be added to the connection. */
   takesAccounts?: boolean;
+  /** For Gmail: whose own sign-in sends what the owner approves, or null while there is none. */
+  sender?: string | null;
   authUrl?: string;
 };
 

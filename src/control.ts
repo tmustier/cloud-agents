@@ -30,14 +30,17 @@ import type {
   ApprovalOutcome,
   ApprovalRecord,
   AskingCall,
+  ApprovedCall,
 } from "./approvals";
 import { readMailEdit } from "./mail-edit";
 import type { MailEdit } from "./mail-edit";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import { APPS } from "./connector-directory";
-import { connectionFailure, readOwnApp } from "./connector-policy";
-import type { ConnectResult, OwnApp } from "./connector-policy";
+import { connectionFailure, isGmail, readOwnApp } from "./connector-policy";
+import type { ConnectResult, ConnectorStatusRow, OwnApp } from "./connector-policy";
+import type { SenderSetup } from "./gmail-sender";
+import { GmailSenders } from "./gmail-senders";
 import type { CatalogTool, Connector } from "./connectors";
 import { forgetDraftFiles } from "./draft-files";
 import type { EgressLogEntry } from "./egress-policy";
@@ -341,6 +344,7 @@ export class Control extends DurableObject<Env> {
   #isDeletingBackups = false;
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
+  readonly #senders: GmailSenders;
   readonly #watches: GitHubWatches;
   readonly #landings: Landings;
   readonly #runnerWatches: RunnerWatches;
@@ -413,6 +417,16 @@ export class Control extends DurableObject<Env> {
     this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
       exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
     );
+    this.#senders = new GmailSenders({
+      kv: ctx.storage.kv,
+      read: (connector) => this.secret(this.#owner(), senderKey(connector)),
+      write: (connector, key) =>
+        this.#write(this.#owner(), senderKey(connector), { type: "api_key", key }),
+      forget: (connector) => this.deleteCredential(this.#owner(), senderKey(connector)),
+      callbackUrl: () => this.connectors.callbackUrl(),
+      page: (said) => connectedPage(said, env.DOMAIN),
+      locked: (key, work) => this.#locked(key, work),
+    });
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) => {
         const settings = this.ctx.storage.kv.get<string>(`connectorReturn:${result.serverId}`);
@@ -463,6 +477,7 @@ export class Control extends DurableObject<Env> {
     });
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
+      .use(this.#senders)
       .use(this.connectors.mcp)
       .use(this.#watches)
       .use(this.#runnerWatches)
@@ -552,6 +567,7 @@ export class Control extends DurableObject<Env> {
         .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
         WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
       ensureColumn(this.ctx.storage.sql, "approvals", "slack_actor", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "sent_at", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -1270,6 +1286,7 @@ export class Control extends DurableObject<Env> {
     const owner = this.#owner();
     const registered = await this.connectors.disconnect(id);
     await forgetDraftFiles(this.env.FILES, owner, id);
+    await this.#senders.disconnect(id);
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
     const { rowsWritten } = this.ctx.storage.sql.exec(
@@ -1315,11 +1332,65 @@ export class Control extends DurableObject<Env> {
     this.#askedForModels.delete(provider);
   }
 
-  async connectorStatus() {
+  async connectorStatus(): Promise<Array<ConnectorStatusRow>> {
     await this.lifecycle.start();
-    return this.connectors.status();
+    const rows = await this.connectors.status();
+    return rows.map((row) => {
+      const connector = this.connector(row.id);
+      return connector === undefined || !isGmail(connector)
+        ? row
+        : { ...row, sender: this.#senders.of(row.id)?.address ?? null };
+    });
   }
 
+  /** Starts the owner's own sign-in to Gmail, through which goes out what they approve, or says what it needs first. */
+  async connectSender(
+    origin: string,
+    connector: string,
+    of: { app?: OwnApp; returnsTo?: string },
+  ): Promise<{ authUrl: string } | { needsApp: SenderSetup }> {
+    this.ctx.storage.kv.put("origin", origin);
+    return this.#senders.connect(connector, of);
+  }
+
+  async disconnectSender(connector: string): Promise<{ removed: boolean }> {
+    return { removed: await this.#senders.disconnect(connector) };
+  }
+
+  hasSender(connector: string): boolean {
+    return this.#senders.of(connector) !== undefined;
+  }
+
+  /** For `Egress` alone: a token that sends, given only for an email that its owner approved. */
+  async senderToken(
+    connector: string,
+    call: ApprovedCall,
+    stale?: string,
+  ): Promise<{ token: string } | { problem: string }> {
+    return this.#isApprovedToSend(connector, call)
+      ? this.#senders.token(connector, stale)
+      : { problem: "There is no approval for this email." };
+  }
+
+  /** Whether this is the one time that an approval may be used to send. */
+  claimSend(connector: string, call: ApprovedCall): boolean {
+    return (
+      this.#isApprovedToSend(connector, call) &&
+      this.ctx.storage.sql.exec(
+        "UPDATE approvals SET sent_at = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND sent_at IS NULL",
+        Date.now(),
+        call.agentId,
+        call.taskId,
+        call.key,
+      ).rowsWritten > 0
+    );
+  }
+
+  #isApprovedToSend(connector: string, { agentId, taskId, key }: ApprovedCall): boolean {
+    const card = this.approvedCard(agentId, taskId, key);
+    const mail = card?.draftJson === undefined ? {} : parseJsonObject(card.draftJson);
+    return mail["isOwnSend"] === true && mail["connection"] === connector;
+  }
   async connectorCatalog(): Promise<Array<CatalogTool>> {
     await this.lifecycle.start();
     return this.connectors.catalog();
@@ -4109,6 +4180,8 @@ function toFileRecord(row: FileSqlRow): FileRecord {
 
 const appKey = ({ client, account }: Connector): string =>
   `connector:app:${client?.app}${account === undefined ? "" : `:${account.toLowerCase()}`}`;
+
+const senderKey = (connector: string): string => `connector:sender:${connector}`;
 
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));

@@ -1,3 +1,4 @@
+import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
@@ -557,6 +558,14 @@ export const api = {
   connect: (id: string, of: { key?: string; app?: OwnApp | "other"; returns: boolean }) =>
     write<ConnectResult>(`/connectors/${id}`, of, PROVIDER_TIMEOUT_MS),
   disconnect: (id: string) => remove(`/connectors/${id}`),
+  /** The owner's own sign-in to Gmail, which sends what they approve. */
+  connectSender: (id: string, of: { app?: OwnApp; returns: boolean }) =>
+    write<{ authUrl?: string; needsApp?: SenderSetup }>(
+      `/connectors/${id}/sender`,
+      of,
+      PROVIDER_TIMEOUT_MS,
+    ),
+  disconnectSender: (id: string) => remove(`/connectors/${id}/sender`),
   accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
   addAccount: (id: string) =>
     write<Pick<ConnectResult, "authUrl">>(`/connectors/${id}/accounts`, {}, PROVIDER_TIMEOUT_MS),

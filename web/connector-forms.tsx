@@ -2,6 +2,7 @@ import { Button, ButtonLink, Input, SegmentedControl } from "@earendil-works/ela
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
+import type { SenderSetup } from "../src/gmail-sender.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
@@ -122,6 +123,95 @@ export function AccountForm({
   );
 }
 
+function CopyAddress({ address }: { address: string }) {
+  const [isCopied, setCopied] = useState(false);
+  return (
+    <li>
+      Copy this address.
+      <code>{address}</code>
+      <button
+        type="button"
+        className="plain"
+        onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}
+      >
+        {isCopied ? "Copied" : "Copy"}
+      </button>
+    </li>
+  );
+}
+
+function AppFields({ app, onChange }: { app: OwnApp; onChange: (app: OwnApp) => void }) {
+  return (
+    <>
+      <label>
+        <span>Client ID</span>
+        <Input
+          {...PLAIN}
+          value={app.id}
+          onChange={(event) => onChange({ ...app, id: event.target.value })}
+        />
+      </label>
+      <label>
+        <span>Client secret</span>
+        <Input
+          {...PLAIN}
+          type="password"
+          value={app.secret}
+          onChange={(event) => onChange({ ...app, secret: event.target.value })}
+        />
+      </label>
+    </>
+  );
+}
+
+const NO_APP: OwnApp = { id: "", secret: "" };
+const trimmed = ({ id, secret }: OwnApp): OwnApp => ({ id: id.trim(), secret: secret.trim() });
+const isWhole = (app: OwnApp) => Object.values(trimmed(app)).every((part) => part !== "");
+
+/** The steps to the owner's own sign-in to Gmail, which sends what they approve. */
+export function SenderForm({
+  setup: { redirectUri, setup },
+  give,
+  onClose,
+}: {
+  setup: SenderSetup;
+  give: (app: OwnApp) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [app, setApp] = useState(NO_APP);
+  return (
+    <Form
+      label="Sign in to Google"
+      isReady={isWhole(app)}
+      submit={() => give(trimmed(app))}
+      onClose={onClose}
+    >
+      <p>
+        Google wants a client of its own for what you send yourself, next to the one your agents
+        use.
+      </p>
+      <ol className="how-to">
+        <CopyAddress address={redirectUri} />
+        <li>
+          Open Google’s page, in the project you made for this Gmail account. Pick “Web
+          application”, leave “Use this client for an AI-powered agent” off, add the address under
+          “Authorized redirect URIs” and press “Create”.
+          <ButtonLink hierarchy="secondary" href={setup} target="_blank" rel="noreferrer">
+            Open Google’s page
+          </ButtonLink>
+        </li>
+        <li>Paste the client ID and secret it shows.</li>
+      </ol>
+      <AppFields app={app} onChange={setApp} />
+      <p className="quiet">
+        Google asks whether cloud-agents may manage drafts and send emails. It can’t open your other
+        mail with that. If Google says it hasn’t verified the app, that is because the app is yours:
+        press “Advanced” and go on.
+      </p>
+    </Form>
+  );
+}
+
 /** The steps to make an app of your own at a provider, whose id and secret go in here. */
 export function OwnAppForm({
   needed,
@@ -132,34 +222,20 @@ export function OwnAppForm({
   give: (app: OwnApp | "other") => Promise<void>;
   onClose: () => void;
 }) {
-  const [id, setId] = useState("");
-  const [secret, setSecret] = useState("");
-  const [isCopied, setCopied] = useState(false);
+  const [app, setApp] = useState(NO_APP);
   const other = useAction();
   return (
     <Form
       label={`Sign in to ${needed.name}`}
-      isReady={id.trim() !== "" && secret.trim() !== ""}
-      submit={() => give({ id: id.trim(), secret: secret.trim() })}
+      isReady={isWhole(app)}
+      submit={() => give(trimmed(app))}
       onClose={onClose}
     >
       <p>
         {needed.name} needs an app of your own, made once for each {needed.name} account.
       </p>
       <ol className="how-to">
-        <li>
-          Copy this address.
-          <code>{needed.redirectUri}</code>
-          <button
-            type="button"
-            className="plain"
-            onClick={() =>
-              void navigator.clipboard.writeText(needed.redirectUri).then(() => setCopied(true))
-            }
-          >
-            {isCopied ? "Copied" : "Copy"}
-          </button>
-        </li>
+        <CopyAddress address={needed.redirectUri} />
         <li>
           Open {needed.name}’s page and sign in with that account. Press “Add URI” under “Authorized
           redirect URIs”, paste the address, agree to the policy and press “Continue”.
@@ -169,19 +245,7 @@ export function OwnAppForm({
         </li>
         <li>Paste the client ID and secret it shows.</li>
       </ol>
-      <label>
-        <span>Client ID</span>
-        <Input {...PLAIN} value={id} onChange={(event) => setId(event.target.value)} />
-      </label>
-      <label>
-        <span>Client secret</span>
-        <Input
-          {...PLAIN}
-          type="password"
-          value={secret}
-          onChange={(event) => setSecret(event.target.value)}
-        />
-      </label>
+      <AppFields app={app} onChange={setApp} />
       {needed.hasOther && (
         <>
           <button

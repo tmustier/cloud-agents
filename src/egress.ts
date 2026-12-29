@@ -17,6 +17,9 @@ import type { EgressLogEntry } from "./egress-policy";
 import { formatError } from "./parse";
 import { mergedIn, pushesIn } from "./pushes";
 import type { Merge, Push } from "./pushes";
+import { sendDraft } from "./gmail-sender";
+import type { DraftToSend, OwnSend } from "./gmail-sender";
+import type { ApprovedCall } from "./approvals";
 import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
@@ -590,6 +593,34 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return results;
+  }
+
+  /** Sends a draft through the owner's own sign-in to Gmail, once, and only when they approved it. */
+  async sendDraft(draft: DraftToSend, { taskId, key }: Omit<ApprovedCall, "agentId">) {
+    const { agentId, target } = this.ctx.props;
+    if (agentId === undefined || target === undefined) {
+      return { problem: "Only an agent’s approved email goes out here.", isSent: false } as const;
+    }
+    const call = { agentId, taskId, key };
+    const control = this.#control();
+    let isClaimed = false;
+    const claim = async () => {
+      isClaimed = await control.claimSend(target, call);
+      return isClaimed;
+    };
+    const send = async (stale?: string): Promise<OwnSend> => {
+      const given = await control.senderToken(target, call, stale);
+      return "problem" in given
+        ? { ...given, isSent: false }
+        : sendDraft(draft, given.token, claim, (token) =>
+            stale === undefined ? send(token) : undefined,
+          );
+    };
+    try {
+      return await send();
+    } catch (error) {
+      return { problem: formatError(error), isSent: isClaimed ? "unknown" : false } as const;
+    }
   }
 
   #logEgress(entry: EgressLogEntry): void {

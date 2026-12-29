@@ -230,6 +230,9 @@ export async function digest(name: string, argumentsJson: string): Promise<strin
 /** The call that asked. Calls with the same tool and arguments share a key, so a key alone may not say which. */
 export type AskingCall = { agentId: string; taskId: string };
 
+/** The very version of a call that was approved. */
+export type ApprovedCall = AskingCall & { key: string };
+
 /** Which call a decision is about, if it says so. `isNeeded` refuses one that does not. */
 export function readAskingCall(
   body: JsonObject,

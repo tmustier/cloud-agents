@@ -48,6 +48,17 @@ const longWord = (length: number) =>
     .slice(0, length);
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
+
+/** The parts of what was sent that held a link, decoded. */
+const partsOf = (row: JsonObject | undefined) =>
+  [
+    ...String(row?.["source"]).matchAll(
+      /Content-Transfer-Encoding: base64\r\n\r\n([\w+/=\r\n]+?)\r\n--/g,
+    ),
+  ].map(([, part = ""]) => atob(part.replaceAll(/\s/g, "")));
+
+const settingsRow = (name: string) =>
+  `[...document.querySelectorAll("button, summary")].find((one) => one.innerText.startsWith("${name}"))`;
 const BOX = "document.querySelector('.box [role=textbox]')";
 /** A picture of one pixel. */
 const DOT = Buffer.from(
@@ -797,6 +808,163 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   const mailsSent = async () =>
     (await gmailCalls()).filter((row) => row["action"] === "sent").map((row) => row["args"]);
+
+  const gmailIs = async (row: JsonObject) =>
+    vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "gmail", state: "ready", ...row }),
+      );
+    }, WAIT);
+  const askSender = async (of: JsonObject) => {
+    const { json } = await worker.api("POST", "/connectors/gmail/sender", of);
+    return isJsonObject(json) ? json : {};
+  };
+  it("sends what its owner approves through their own sign-in to Gmail, with its links as written", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    expect(await askSender({})).toMatchObject({
+      needsApp: { redirectUri: `${worker.url}/connectors/callback` },
+    });
+    const own = { id: "offline-sender", secret: "offline-secret" };
+    const signIn = async (code: string) => {
+      const { authUrl } = await askSender({ app: own, returns: true });
+      const { searchParams: asks } = new URL(String(authUrl));
+      expect(asks.get("client_id")).toBe(own.id);
+      expect(asks.get("scope")).toBe("openid email https://www.googleapis.com/auth/gmail.compose");
+      const state = encodeURIComponent(asks.get("state") ?? "");
+      return fetch(`${worker.url}/connectors/callback?code=${code}&state=${state}`, {
+        redirect: "manual",
+      });
+    };
+    expect(await (await signIn("unticked")).text()).toContain("tick that box");
+    await gmailIs({ sender: null });
+    if (PICTURES !== undefined) {
+      const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
+      await settings.during(async () => {
+        await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+        await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+        await settings.shows("Client secret");
+        writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
+      });
+    }
+    const back = await signIn("fine");
+    expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?sends=gmail`);
+    await gmailIs({ sender: "ada@example.com" });
+
+    const approveOnPage = async (
+      id: string,
+      name: string,
+      act?: (chat: Awaited<ReturnType<typeof openPage>>) => Promise<void>,
+    ) => {
+      await asked(id);
+      const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+      await chat.during(async () => {
+        const send = `[...document.querySelectorAll(".chat .approval button")].find((one) => one.innerText.trim() === "Send")`;
+        await chat.until(`${send} !== undefined`);
+        await chat.until(`!document.body.innerText.includes("Redirect Notice")`);
+        await act?.(chat);
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, name), await chat.page.picture());
+        }
+        await chat.until(`(${send}.click(), true)`);
+        await says(id, "assistant", '"threadId":"t-own"');
+      });
+      return (await gmailCalls()).at(-1);
+    };
+    const menu = { filename: "menu.txt", mimeType: "text/plain", content: btoa("Soup") };
+    const booking = {
+      to: ["venue@example.com"],
+      bcc: ["chef@example.com"],
+      subject: "Our table",
+      htmlBody: '<p>See <a href="https://example.com/a?b=1&amp;c=2">the menu</a></p>',
+      attachments: [menu],
+    };
+    const first = await approveOnPage(
+      await gmailCall("send_message", booking),
+      "own-send.png",
+      async (chat) => {
+        await chat.until(`(() => {
+          const letter = document.querySelector(".letter[contenteditable]");
+          letter.focus();
+          document.getSelection().selectAllChildren(letter.querySelector("p"));
+          document.getSelection().collapseToStart();
+          return document.execCommand("insertText", false, "Hi! ");
+        })()`);
+      },
+    );
+    expect(first).toMatchObject({ action: "sent", name: "own" });
+    expect(partsOf(first)).toEqual([
+      '<p>Hi! See <a href="https://example.com/a?b=1&amp;c=2">the menu</a></p>',
+      "Soup",
+    ]);
+    expect(first?.["source"]).toContain("Bcc: chef@example.com");
+
+    // Plain text, whose address without a scheme Google makes a link of too; and an answer, which stays in its thread.
+    const reply = await approveOnPage(
+      await gmailCall("reply", { messageId: "m-1", body: "It is on https://example.com/x" }),
+      "own-reply.png",
+    );
+    expect(reply).toMatchObject({ name: "own" });
+    expect(partsOf(reply)[0]).toBe("It is on https://example.com/x");
+    expect(reply?.["source"]).toContain("Subject: Re: Food");
+    expect(reply?.["source"]).toContain("To: host@example.com");
+
+    // A draft that was saved before goes out whole.
+    const writer = await gmailCall("create_draft", booking);
+    await says(writer, "assistant", "messageId");
+    const { json: said } = await worker.api("GET", `/agents/${writer}/entries?through=9999`);
+    const draftId = /r-new-\d+/.exec(JSON.stringify(said))?.[0] ?? "";
+    const draft = await approveOnPage(
+      await gmailCall("send_message", { draftId }),
+      "own-draft.png",
+    );
+    expect(partsOf(draft)).toEqual([booking.htmlBody, "Soup"]);
+
+    // Gmail alone can forward a file, so that one goes the old way, and its card says what becomes of the links.
+    const forward = await gmailCall("forward", {
+      messageId: "m-1",
+      to: ["guest@example.com"],
+      forwardText: "See https://example.com",
+    });
+    const card = await asked(forward);
+    expect(card["draft"]).not.toHaveProperty("isOwnSend");
+    await decideGmail(forward, { allow: false });
+    // Nothing that an agent asks for goes out this way without its owner.
+    const sent = (await gmailCalls()).filter((row) => row["action"] === "sent").length;
+    const refused = await gmailCall("send_message", { ...booking, subject: "Refused" });
+    await asked(refused);
+    await decideGmail(refused, { allow: false });
+    await says(refused, "assistant", "refused");
+    expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(sent);
+
+    // With full access Gmail's own question brings up the same card.
+    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+    expect(
+      await approveOnPage(await gmailCall("send_message", booking), "own-open.png"),
+    ).toMatchObject({ name: "own" });
+    await worker.api("PUT", "/connectors/gmail", { access: "write" });
+
+    if (PICTURES !== undefined) {
+      const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+      await settings.during(async () => {
+        await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+        await settings.shows("goes out from ada@example.com");
+        writeFileSync(join(PICTURES, "own-settings.png"), await settings.page.picture());
+      });
+    }
+    await signIn("ends");
+    const ended = await gmailCall("send_message", { ...booking, subject: "Too late" });
+    await asked(ended);
+    const before = (await gmailCalls()).length;
+    await decideGmail(ended, { allow: true });
+    await says(ended, "assistant", "Google ended the sign-in to send with");
+    await says(ended, "assistant", "Nothing sent");
+    expect(await gmailCalls()).toHaveLength(before);
+    await worker.api("DELETE", "/connectors/gmail/sender");
+    await gmailIs({ sender: null });
+    expect((await gmailCalls()).at(-1)).toMatchObject({ action: "revoked" });
+    await worker.api("DELETE", "/connectors/gmail");
+  });
 
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));

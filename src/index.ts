@@ -33,6 +33,7 @@ import {
   accountLinkIn,
   accountsIn,
   parseAddedConnector,
+  isGmail,
   readOwnApp,
   withAccess,
 } from "./connector-policy";
@@ -865,6 +866,34 @@ async function answerApi(
           }
         }
         return json(result);
+      }
+      if (connectorId !== undefined && parts.length === 3 && parts[2] === "sender") {
+        const connector = await control.connector(connectorId);
+        if (connector === undefined || !isGmail(connector)) {
+          return json({ error: `${connectorId} is no connection to Gmail` }, 404);
+        }
+        if (request.method === "DELETE") {
+          return json(await control.disconnectSender(connectorId));
+        }
+        if (request.method === "POST") {
+          const body = await readOptionalJsonObject(request);
+          const app = readOwnApp(body["app"]);
+          if (body["app"] !== undefined && app === undefined) {
+            return json({ error: "app is its id and secret" }, 400);
+          }
+          const settings = env.DOMAIN === "" ? url.origin : `https://${env.DOMAIN}`;
+          const result = await control.connectSender(publicOrigin(url, env), connectorId, {
+            ...(app !== undefined && { app }),
+            ...(body["returns"] === true && {
+              returnsTo: `${settings}/settings/connections?sends=${connectorId}`,
+            }),
+          });
+          if ("authUrl" in result) {
+            const state = new URL(result.authUrl).searchParams.get("state") ?? "";
+            await directory.registerOAuthState(state, owner);
+          }
+          return json(result);
+        }
       }
       if (connectorId !== undefined && parts.length === 3 && parts[2] === "accounts") {
         const accountTools = (await control.connector(connectorId))?.accountTools;

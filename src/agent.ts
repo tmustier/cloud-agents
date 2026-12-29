@@ -72,7 +72,7 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import type { ApprovalDecision } from "./approvals";
+import type { ApprovalDecision, ApprovedCall } from "./approvals";
 import {
   formatShown,
   namedIn,
@@ -161,7 +161,9 @@ import {
   editedNote,
   isEdited,
   readMailEdit,
+  draftToSend,
 } from "./mail-edit";
+import type { DraftToSend } from "./gmail-sender";
 import type { MailEdit } from "./mail-edit";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
@@ -790,6 +792,7 @@ export class Agent extends DurableObject<Env> {
         }),
       async (connectorId) => (await this.#control()).connector(connectorId),
       new DraftFiles(this.env.FILES, () => this.#owner()),
+      async (connectorId) => (await this.#control()).hasSender(connectorId),
     );
     this.sync = new AgentSyncCapability(async () => {
       const again = await this.#reconcile();
@@ -5279,6 +5282,7 @@ export class Agent extends DurableObject<Env> {
     };
 
     let draft: JsonObject | undefined;
+    let isOwnSend = false;
     if (tool.mail !== undefined && (tool.gate === "approve" || api.wake !== undefined)) {
       previous ??= (await approvalVersion(api, context, toolName(tool), args)).key;
       const control = await this.#control();
@@ -5290,6 +5294,7 @@ export class Agent extends DurableObject<Env> {
       if (card.draftJson === undefined || !sameMail(parseJsonObject(card.draftJson), draft)) {
         return askAgain(draft);
       }
+      isOwnSend = parseJsonObject(card.draftJson)["isOwnSend"] === true;
       if (card.edit !== undefined) {
         const shown = editableMail(args, draft);
         if (shown === undefined) {
@@ -5334,6 +5339,9 @@ export class Agent extends DurableObject<Env> {
           }
         }
       }
+    }
+    if (isOwnSend && draft !== undefined && previous !== undefined) {
+      return this.#sendAsOwner(tool, args, draft, { taskId, key: previous }, edited);
     }
     // The service takes the answer to its question only with the very call it asked about.
     const sending =
@@ -5387,6 +5395,71 @@ export class Agent extends DurableObject<Env> {
           ],
           isError: outcome.isError,
         };
+  }
+
+  /**
+   * Sends an email as its owner approved it, through their own sign-in to Gmail. It goes out as a draft that Google's
+   * server for agents saved, so one that is no draft yet is saved first.
+   */
+  async #sendAsOwner(
+    tool: CatalogTool,
+    args: JsonObject,
+    draft: JsonObject,
+    call: Omit<ApprovedCall, "agentId">,
+    edited: MailEdit | undefined,
+  ): Promise<ToolExecutionResult> {
+    const { kv } = this.ctx.storage;
+    const mark = `ownDraft:${call.taskId}:${call.key}`;
+    const written = [
+      edited?.body,
+      edited?.html,
+      args["body"],
+      args["forwardText"],
+      args["htmlBody"],
+      draft["body"],
+    ]
+      .filter((text) => typeof text === "string")
+      .join("\n");
+    let saved = kv.get<Pick<DraftToSend, "draftId" | "messageId">>(mark);
+    if (saved === undefined) {
+      const { draftId } = args;
+      if (typeof draftId === "string") {
+        saved = { draftId, messageId: String(draft["messageId"]) };
+      } else {
+        const wanted = draftToSend(tool.name, args, draft);
+        const made =
+          wanted === undefined
+            ? undefined
+            : await this.connectors.call(tool.connector, "create_draft", wanted);
+        const { id, messageId } =
+          made === undefined || made.isError ? {} : parseJsonObject(textOf(made.content));
+        if (typeof id !== "string" || typeof messageId !== "string") {
+          return notRun(
+            `Gmail did not save this email as a draft to send: ${made === undefined ? "it can’t be one" : textOf(made.content)}\nNothing sent.`,
+          );
+        }
+        saved = { draftId: id, messageId };
+        kv.put(mark, saved);
+      }
+    }
+    const sent = await this.ctx.exports
+      .Egress({
+        props: { owner: await this.#owner(), agentId: this.#selfId(), target: tool.connector },
+      })
+      .sendDraft({ ...saved, written }, call);
+    kv.delete(mark);
+    const note = (hasFailed: boolean) =>
+      edited === undefined ? "" : `\n${editedNote(edited, hasFailed)}`;
+    if ("problem" in sent) {
+      return notRun(
+        sent.isSent === false
+          ? `${sent.problem} Nothing sent. The email is in Drafts as ${saved.draftId}.${note(true)}`
+          : `${sent.problem} It may have been sent: look in Sent before you send it again. Its draft was ${saved.draftId}.${note(true)}`,
+      );
+    }
+    return {
+      output: [{ type: "text", text: `${JSON.stringify(sent)}${note(false)}` }],
+    };
   }
 
   async #approvalIdentity(owner: string, task: TaskId) {

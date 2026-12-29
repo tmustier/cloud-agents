@@ -353,3 +353,139 @@ function completed(id: JsonObject[string] | undefined, text: string) {
     result: { resultType: "complete", content: [{ type: "text", text }] },
   };
 }
+
+const SENDER = "offline-sender";
+/** Every sign-in to send starts with a token that is spent, so that the first email has to renew it. */
+let sendTokens = 0;
+
+const formOf = async (request: Request) => new URLSearchParams(await request.clone().text());
+
+export async function isSender(request: Request): Promise<boolean> {
+  const form = await formOf(request);
+  return form.get("client_id") === SENDER || form.has("token");
+}
+
+/** Google's answers to the owner's own sign-in, which is another client than their agents'. */
+export async function answerSender(request: Request): Promise<Response> {
+  const form = await formOf(request);
+  if (new URL(request.url).pathname === "/revoke") {
+    gmailCalls.push({ action: "revoked", token: form.get("token") ?? "" });
+    return Response.json({});
+  }
+  if (form.get("grant_type") === "refresh_token") {
+    return form.get("refresh_token") === "offline-send-renewal"
+      ? Response.json({ access_token: `offline-send-${++sendTokens}`, expires_in: 3599 })
+      : Response.json(
+          { error: "invalid_grant", error_description: "Token has been revoked." },
+          { status: 400 },
+        );
+  }
+  return Response.json({
+    access_token: "offline-send-first",
+    expires_in: 3599,
+    refresh_token: form.get("code") === "ends" ? "offline-ended" : "offline-send-renewal",
+    scope:
+      form.get("code") === "unticked"
+        ? "openid"
+        : "openid https://www.googleapis.com/auth/gmail.compose",
+    id_token: `head.${btoa(JSON.stringify({ email: "Ada@example.com" }))}.signature`,
+  });
+}
+
+const quoted = (text: string) =>
+  // As Google writes it, the "=" before the time isn't escaped.
+  Array.from(new TextEncoder().encode(text), (byte) =>
+    (byte >= 32 && byte < 127 && byte !== 61) || byte === 10
+      ? String.fromCharCode(byte)
+      : `=${byte.toString(16).toUpperCase().padStart(2, "0")}`,
+  )
+    .join("")
+    .replaceAll("ust=3D", "ust=")
+    .replaceAll("\n", "\r\n")
+    .replaceAll(/[^\r\n]{70}(?=[^\r\n]{4})/g, (line) => `${line}=\r\n`)
+    .replaceAll(/=([0-9A-F]?)=\r\n([0-9A-F]{1,2})/g, "=$1$2=\r\n");
+
+const people = (value: JsonObject[string] | undefined) =>
+  Array.isArray(value) ? value.map(String).join(", ") : "";
+
+const text = (kind: string, body: JsonObject[string] | undefined) =>
+  body === undefined
+    ? []
+    : [
+        `Content-Type: text/${kind}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${quoted(String(body))}`,
+      ];
+const parts = (boundary: string, of: ReadonlyArray<string>) =>
+  `${of.map((part) => `--${boundary}\r\n${part}\r\n`).join("")}--${boundary}--`;
+
+/** A saved draft as Google hands out its source. */
+function sourceOf(draft: JsonObject): string {
+  const files = Array.isArray(draft["files"]) ? draft["files"].filter(isJsonObject) : [];
+  const texts = parts("texts", [
+    ...text("plain", draft["plaintextBody"]),
+    ...text("html", draft["htmlBody"]),
+  ]);
+  return [
+    "MIME-Version: 1.0",
+    `From: Ada <${String(draft["sender"])}>`,
+    ...(
+      [
+        ["To", "toRecipients"],
+        ["Cc", "ccRecipients"],
+        ["Bcc", "bccRecipients"],
+      ] as const
+    ).flatMap(([name, key]) =>
+      people(draft[key]) === "" ? [] : [`${name}: ${people(draft[key])}`],
+    ),
+    `Subject: ${String(draft["subject"])}`,
+    ...(draft["threadId"] === undefined ? [] : ["In-Reply-To: <first@example.com>"]),
+    'Content-Type: multipart/mixed; boundary="all"',
+    "",
+    parts("all", [
+      `Content-Type: multipart/alternative; boundary="texts"\r\n\r\n${texts}`,
+      ...files.map(
+        (file) =>
+          `Content-Type: ${String(file["mimeType"])}; name="${String(file["filename"])}"\r\nContent-Disposition: attachment; filename="${String(file["filename"])}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${String(file["content"])}`,
+      ),
+    ]),
+  ].join("\r\n");
+}
+
+const refusal = (code: number, message: string) =>
+  Response.json({ error: { code, message } }, { status: code });
+
+/** Gmail itself, to which only the owner's own sign-in gets. */
+export async function answerGmailApi(request: Request): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const token = request.headers.get("authorization");
+  if (pathname.endsWith("/profile")) {
+    return Response.json({ emailAddress: "ada@example.com" });
+  }
+  if (token !== `Bearer offline-send-${sendTokens}`) {
+    return refusal(401, "Request had invalid authentication credentials.");
+  }
+  if (request.method === "GET") {
+    const id = decodeURIComponent(pathname.split("/").at(-1) ?? "");
+    const draft = drafts.get(id);
+    if (draft === undefined) {
+      return refusal(404, "Requested entity was not found.");
+    }
+    const raw = btoa(sourceOf(draft)).replaceAll("+", "-").replaceAll("/", "_");
+    const message = { id: draft["messageId"] ?? "", threadId: draft["threadId"] ?? "t-own", raw };
+    return Response.json({ id, message });
+  }
+  const mark = /boundary=(.*)$/.exec(request.headers.get("content-type") ?? "")?.[1] ?? "";
+  const [, about = "", email = ""] = (await request.text()).split(`--${mark}`);
+  const said: unknown = JSON.parse(about.split("\r\n\r\n")[1] ?? "{}");
+  const sending = isJsonObject(said) ? said : {};
+  const id = String(sending["id"]);
+  if (!drafts.delete(id)) {
+    return refusal(404, "Requested entity was not found.");
+  }
+  gmailCalls.push({
+    action: "sent",
+    name: "own",
+    message: sending["message"] ?? {},
+    source: email.slice(email.indexOf("\r\n\r\n") + 4, -2),
+  });
+  return Response.json({ id: `sent-${gmailCalls.length}`, threadId: "t-own", labelIds: ["SENT"] });
+}

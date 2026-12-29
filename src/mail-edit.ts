@@ -334,6 +334,50 @@ export function draftUpdate(
   };
 }
 
+const DRAFTED = new Set([
+  "to",
+  "cc",
+  "bcc",
+  "subject",
+  "body",
+  "htmlBody",
+  "attachments",
+  "replyToMessageId",
+]);
+
+/**
+ * What to give Gmail's `create_draft` for the email that a call of `tool` would send, so that its owner's own sign-in can
+ * send it; undefined for one that Gmail has no such draft of.
+ */
+export function draftToSend(
+  tool: string,
+  args: JsonObject,
+  draft: JsonObject,
+): JsonObject | undefined {
+  let wanted = args;
+  if (tool === "forward") {
+    const subject = editableMail(args, draft)?.subject;
+    if (subject === undefined) {
+      return undefined;
+    }
+    wanted = editedCall(tool, args, draft, { subject }).args;
+  } else if (tool === "reply") {
+    const { messageId, replyAll: _replyAll, ...rest } = args;
+    wanted = {
+      ...rest,
+      ...Object.fromEntries(
+        ["to", "cc", "subject"].flatMap((key) =>
+          draft[key] === undefined ? [] : [[key, draft[key]]],
+        ),
+      ),
+      ...(messageId !== undefined && { replyToMessageId: messageId }),
+    };
+  } else if (tool !== "send_message") {
+    return undefined;
+  }
+  return Object.keys(wanted).every((key) => DRAFTED.has(key)) ? wanted : undefined;
+}
+
 const list = (people: ReadonlyArray<string>) =>
   people.length === 0 ? "nobody" : people.join(", ");
 

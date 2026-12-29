@@ -298,16 +298,22 @@ export function askLines({ fields, body, note, warning }: AskView): string {
 const GOOGLE_LINK =
   /https:\/\/www\.google\.com\/url\?q=([^\s"'<>&]+)&(?:amp;)?source=gmail&(?:amp;)?ust=\d+&(?:amp;)?sa=E/g;
 
-/** Google's Gmail server saves every link as one through its own page, and here is what it leads to. */
-export function trueLinks(text: string, isHtml: boolean): string {
-  return text.replaceAll(GOOGLE_LINK, (whole, wrapped: string) => {
+/**
+ * Google's Gmail server saves every link as one through its own page, and here is what it leads to. It also makes a link
+ * of an address without a scheme, which stands as it was in the text where `written` has it so.
+ */
+export function trueLinks(text: string, isHtml: boolean, written = ""): string {
+  return text.replaceAll(GOOGLE_LINK, (saved, wrapped: string, at: number) => {
     try {
-      const link = decodeURIComponent(wrapped);
+      const whole = decodeURIComponent(wrapped);
+      const bare = whole.replace(/^http:\/\//, "");
+      const isText = !/["']/.test(text.charAt(at - 1));
+      const link = isText && !written.includes(whole) && written.includes(bare) ? bare : whole;
       return isHtml
         ? link.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
         : link;
     } catch {
-      return whole;
+      return saved;
     }
   });
 }
@@ -324,7 +330,7 @@ export const RELINKED =
  * was written into a draft in Gmail itself keeps its own. `written` is the text when its owner changed it here.
  */
 export function isRelinked(args: JsonObject, draft?: JsonObject, written?: string): boolean {
-  if (draft?.["mail"] !== "gmail") {
+  if (draft?.["mail"] !== "gmail" || draft["isOwnSend"] === true) {
     return false;
   }
   if (written === undefined && typeof args["draftId"] === "string") {
