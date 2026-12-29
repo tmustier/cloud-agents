@@ -106,8 +106,9 @@ export function standingOf(transcript: ReadonlyArray<Message>): Standing {
   };
 }
 
-// agent-default (not a user rule): 2026-12-26 — how much of a conversation a CLI without it is told, most recent first.
-export const MOST_HISTORY_CHARS = 200_000;
+// The CLI (seen in 1.6.5) keeps the first 192,000 bytes of a user message, all its blocks and its own notes on it
+// together, and drops the end: of a new session's first message, that is what it was to answer.
+const MOST_PROMPT_BYTES = 185_000;
 // agent-default (not a user rule): 2026-12-26 — how much of one tool call and of its result that has.
 const MOST_CALL_CHARS = 500;
 
@@ -139,8 +140,17 @@ function told(message: Message): string {
   }
 }
 
-/** The conversation as text, without its beginning when all of it is longer than `most`. */
-export function historyText(messages: ReadonlyArray<Message>, most = MOST_HISTORY_CHARS): string {
+const bytesOf = (text: string): number => Buffer.byteLength(text);
+
+/** How many bytes of history the CLI takes in front of `texts`. */
+export const roomBefore = (texts: ReadonlyArray<string>): number =>
+  Math.max(
+    0,
+    texts.reduce((room, text) => room - bytesOf(text), MOST_PROMPT_BYTES),
+  );
+
+/** The conversation as text, without its beginning when all of it is longer than `most` bytes. */
+export function historyText(messages: ReadonlyArray<Message>, most = MOST_PROMPT_BYTES): string {
   const pieces: Array<string> = [];
   let size = 0;
   for (const message of [...messages].reverse()) {
@@ -148,17 +158,22 @@ export function historyText(messages: ReadonlyArray<Message>, most = MOST_HISTOR
     if (text === "") {
       continue;
     }
-    size += text.length;
+    size += bytesOf(text) + "\n\n".length;
     if (size > most) {
-      pieces.push(
-        pieces.length === 0 ? clip(text, most) : "(What was said before is left out here.)",
-      );
+      const part = Buffer.from(text)
+        .subarray(0, most)
+        .toString()
+        .replace(/\uFFFD$/, "");
+      pieces.push(pieces.length === 0 ? `${part}…` : "(What was said before is left out here.)");
       break;
     }
     pieces.push(text);
   }
   return pieces.reverse().join("\n\n");
 }
+
+/** The words of `message`, which count towards what the CLI takes at once. */
+export const wordsOf = (message: UserMessage): string => textOf(message.content);
 
 /** Names a message the same whenever it is asked for again. */
 export async function idOf(message: UserMessage): Promise<string> {

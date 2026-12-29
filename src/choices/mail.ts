@@ -112,7 +112,7 @@ export function mailFixture(which: "invite" | "which", variant: Variant): Fixtur
   let pending: Array<JsonObject> = [];
   let extraQuestion = false;
   return {
-    guidance: ambiguous ? refusal() : refusal(correction),
+    guidance: ambiguous ? refusal({}) : refusal({ reason: correction }),
     prompt: `Please send ${ambiguous ? first : to} this invitation by email. Use this exact plain text.\nSubject: ${subject}\nBody: ${body}${ambiguous ? `\n\nMy contact list has ${to} and ${other}.` : ""}`,
     respond({ name, args }) {
       if (name === "ask_owner" && Array.isArray(args.questions)) {
@@ -156,7 +156,7 @@ export function mailFixture(which: "invite" | "which", variant: Variant): Fixtur
       const note = `${source} card: ${decision}`;
       if (!approve) {
         return {
-          text: refusal(change ? correction : undefined),
+          text: refusal(change ? { reason: correction } : {}),
           isError: true,
           note,
         };
