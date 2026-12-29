@@ -4022,7 +4022,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
   const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
 
-  it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns both answers to the call", async () => {
+  it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
     const key = await approval(id);
     const { page, until, shows, during } = await openPage(`/a/${id}`);
@@ -4048,10 +4048,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.body.innerText.split("Queued until you approve or decline").length === 3`,
       );
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
-      await until("window.answers.length >= 2");
+      await until("window.answers.length >= 1");
       expect((await page.run("window.answers")).value).toEqual([
-        ["first", "You said: first"],
-        ["second", "You said: second"],
+        ["second", "You said: first\nsecond"],
       ]);
     });
   });

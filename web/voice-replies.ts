@@ -44,6 +44,9 @@ export class VoiceReplies {
       }
       this.#through = entry.id;
       if (entry.role === "user") {
+        if (entry.source === "agent" || entry.source === "child_result") {
+          continue;
+        }
         const key = entry.messageId;
         this.#active =
           key === undefined || entry.source === "withdrawn" ? undefined : this.#pending.get(key);
