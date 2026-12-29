@@ -32,6 +32,7 @@ import type { Problem } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
+import { wasTakenBack } from "./outbox.ts";
 import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
@@ -59,6 +60,8 @@ export type Sent = {
   /** The ids of its files, once they are all uploaded. */
   files?: () => Promise<Array<string>>;
   ready?: Promise<void>;
+  /** What was in the box. Without it nothing keeps the message for when there is a connection. */
+  written?: Message;
 };
 
 const chipsOf = (picked: ReadonlyArray<File>) =>
@@ -336,7 +339,7 @@ export function MessageBox({
     const held = holdDraft(draft);
     storeDraft(draft, []);
     try {
-      await deliver({ text, files, brings, key, ready: held.then(() => {}) });
+      await deliver({ text, files, brings, key, written, ready: held.then(() => {}) });
       settle();
     } catch (error) {
       if (latest.current?.has(key)) {
@@ -346,7 +349,7 @@ export function MessageBox({
       tried.current = { said, key };
       settle();
       returnToDraft(draft, withArrived(written));
-      setFailed(problemOf(error));
+      setFailed(wasTakenBack(error) ? undefined : problemOf(error));
     } finally {
       const release = await held;
       release();

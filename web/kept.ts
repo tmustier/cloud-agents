@@ -4,18 +4,19 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
-import { forgetSavedDrafts, namesIn } from "./draft.ts";
+import { forgetSavedDrafts } from "./draft.ts";
+import { namesIn } from "./unsent.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
 export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
 const MOST_CHATS = 30;
-// agent-default (not a user rule): 2026-12-27 — recent chats kept in this tab's sessionStorage so iOS tab reloads open at once.
-const SESSION_CHATS = 6;
-// agent-default (not a user rule): 2026-12-27 — skip persisting oversized chats in sessionStorage.
-const MAX_SESSION_CHAT_BYTES = 180_000;
-// agent-default (not a user rule): 2026-12-27 — how long after streaming pauses a chat is flushed to sessionStorage.
+// agent-default (not a user rule): 2026-12-27 — recent chats kept on the device, so that they open at once and without a connection.
+const DEVICE_CHATS = 6;
+// agent-default (not a user rule): 2026-12-27 — larger chats are not kept on the device.
+const MAX_DEVICE_CHAT_BYTES = 180_000;
+// agent-default (not a user rule): 2026-12-27 — how long after streaming pauses a chat is written to the device.
 const PERSIST_MS = 800;
 // agent-default (not a user rule): 2026-12-26 — a chat fetched ahead is given up after this long.
 const AHEAD_MS = 15_000;
@@ -24,16 +25,23 @@ const WARM_MS = 4000;
 // agent-default (not a user rule): 2026-12-27 — how long HTML bootstrap data counts as fresh on mount.
 const BOOT_FRESH_MS = 3000;
 
-const AGENTS = "agents/2";
-const APPROVALS = "approvals/1";
-const MODELS = "models/1";
-const WORKSPACE = "workspace/2";
-const PLACES = "places/1";
-const CHAT_INDEX = "chats/1";
-const CHAT_PREFIX = "chat/";
+// agent-default (not a user rule): 2026-12-29 — what the device keeps goes once the page has not been signed in for this long.
+const SIGNED_IN_MS = 7 * 24 * 60 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-29 — how often the device notes that the page is still signed in.
+const NOTED_MS = 60_000;
 
-/** Where one release kept the list for good, also after a sign-out. */
-const OUTLIVED = "agents/1";
+const PREFIX = "kept/";
+const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
+const AGENTS = `${PREFIX}agents/2`;
+const APPROVALS = `${PREFIX}approvals/1`;
+const MODELS = `${PREFIX}models/1`;
+const WORKSPACE = `${PREFIX}workspace/2`;
+const PLACES = `${PREFIX}places/1`;
+const CHAT_INDEX = `${PREFIX}chats/1`;
+const CHAT_PREFIX = `${PREFIX}chat/`;
+
+/** Whether `name` holds what a sign-out takes off the device. */
+export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
@@ -52,17 +60,31 @@ let bootRead = false;
 let bootedAt = 0;
 let bootedChatId: string | undefined;
 
-function hasSessionStorage(): boolean {
-  return typeof sessionStorage !== "undefined";
+const hasDevice = (): boolean => typeof document !== "undefined";
+
+let notedAt = 0;
+
+/** Notes that the Worker just answered whoever is signed in, which is what the device may keep something for. */
+export function noteSignedIn(): void {
+  if (hasDevice() && Date.now() - notedAt > NOTED_MS) {
+    notedAt = Date.now();
+    writeJson(SIGNED_IN_AT, notedAt);
+  }
+}
+
+function clearDevice(): void {
+  for (const name of namesIn(localStorage).filter(isKept)) {
+    localStorage.removeItem(name);
+  }
 }
 
 function readJson<T>(key: string): T | undefined {
-  if (!hasSessionStorage()) {
+  if (!hasDevice()) {
     return undefined;
   }
   try {
-    const raw = sessionStorage.getItem(key);
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this module writes these sessionStorage keys.
+    const raw = localStorage.getItem(key);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this module writes these keys.
     return raw === null ? undefined : (JSON.parse(raw) as T);
   } catch {
     return undefined;
@@ -70,11 +92,11 @@ function readJson<T>(key: string): T | undefined {
 }
 
 function writeJson(key: string, value: unknown): void {
-  if (!hasSessionStorage()) {
+  if (!hasDevice()) {
     return;
   }
   try {
-    sessionStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // A full store only costs the head start.
   }
@@ -83,7 +105,7 @@ function writeJson(key: string, value: unknown): void {
 function persistChatNow(id: string): void {
   clearTimeout(pendingPersist.get(id));
   pendingPersist.delete(id);
-  if (!hasSessionStorage()) {
+  if (!hasDevice()) {
     return;
   }
   const chat = chats.get(id);
@@ -91,27 +113,27 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const serialized = JSON.stringify(chat);
-    if (serialized.length > MAX_SESSION_CHAT_BYTES) {
+    const serialized = JSON.stringify({ ...chat, updatedAt: chatVersions.get(id) });
+    if (serialized.length > MAX_DEVICE_CHAT_BYTES) {
       return;
     }
-    sessionStorage.setItem(CHAT_PREFIX + id, serialized);
+    localStorage.setItem(CHAT_PREFIX + id, serialized);
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
-    while (index.length > SESSION_CHATS) {
+    while (index.length > DEVICE_CHATS) {
       const evicted = index.shift();
       if (evicted !== undefined) {
-        sessionStorage.removeItem(CHAT_PREFIX + evicted);
+        localStorage.removeItem(CHAT_PREFIX + evicted);
       }
     }
-    sessionStorage.setItem(CHAT_INDEX, JSON.stringify(index));
+    localStorage.setItem(CHAT_INDEX, JSON.stringify(index));
   } catch {
     // Quota exceeded only costs the reload head start.
   }
 }
 
 function schedulePersistChat(id: string): void {
-  if (!hasSessionStorage()) {
+  if (!hasDevice()) {
     return;
   }
   clearTimeout(pendingPersist.get(id));
@@ -140,12 +162,8 @@ function ensureBoot(): void {
     return;
   }
   bootRead = true;
-  if (typeof localStorage !== "undefined") {
-    localStorage.removeItem(OUTLIVED);
-  }
-  if (hasSessionStorage()) {
-    sessionStorage.removeItem("agents/1");
-    sessionStorage.removeItem("workspace/1");
+  if (Date.now() - (readJson<number>(SIGNED_IN_AT) ?? 0) > SIGNED_IN_MS) {
+    clearDevice();
   }
   const element = document.querySelector("#boot");
   if (element === null) {
@@ -161,6 +179,7 @@ function ensureBoot(): void {
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
       storeAgents(boot.agents);
+      noteSignedIn();
       bootedAt = Date.now();
     }
     if (Array.isArray(boot.approvals)) {
@@ -207,21 +226,24 @@ function stripLive(chat: KeptChat): KeptChat {
   return { timeline: { ...chat.timeline, live }, known: chat.known };
 }
 
-/** A chat as it last showed here, in this tab's sessionStorage, or as `fetchAhead` found it. */
+/** A chat as it last showed on this device, or as `fetchAhead` found it. */
 export function kept(id: string): KeptChat | undefined {
   ensureBoot();
   const inMemory = chats.get(id);
   if (inMemory !== undefined) {
     return inMemory;
   }
-  const fromSession = readJson<KeptChat>(CHAT_PREFIX + id);
+  const found = readJson<KeptChat & { updatedAt?: number }>(CHAT_PREFIX + id);
   if (
-    fromSession !== undefined &&
-    Array.isArray(fromSession.timeline?.entries) &&
-    Array.isArray(fromSession.known?.entries)
+    found !== undefined &&
+    Array.isArray(found.timeline?.entries) &&
+    Array.isArray(found.known?.entries)
   ) {
-    const clean = stripLive(fromSession);
+    const clean = stripLive(found);
     chats.set(id, clean);
+    if (found.updatedAt !== undefined) {
+      chatVersions.set(id, found.updatedAt);
+    }
     return clean;
   }
   return undefined;
@@ -361,12 +383,12 @@ function readList(json: string | null | undefined): ReadonlyArray<AgentRow> | un
 }
 
 /**
- * The list to show until it is read again: the one the page came with, or else as it was last read in this tab or
- * installed page. That one goes when the tab is closed and when the sign-in ends.
+ * The list to show until it is read again: the one the page came with, or else as it was last read on this device,
+ * which goes when the sign-in ends.
  */
 export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
   ensureBoot();
-  return hasSessionStorage() ? readList(sessionStorage.getItem(AGENTS)) : undefined;
+  return hasDevice() ? readList(localStorage.getItem(AGENTS)) : undefined;
 }
 
 let storedAgentsJson: string | undefined;
@@ -377,11 +399,11 @@ export function storeAgents(agents: ReadonlyArray<AgentRow>): void {
     return;
   }
   storedAgentsJson = next;
-  if (!hasSessionStorage()) {
+  if (!hasDevice()) {
     return;
   }
   try {
-    sessionStorage.setItem(AGENTS, next);
+    localStorage.setItem(AGENTS, next);
   } catch {
     // A full store only costs the head start.
   }
@@ -448,15 +470,9 @@ export function forgetAll(): void {
   bootedChatId = undefined;
   chats.clear();
   chatVersions.clear();
-  if (hasSessionStorage()) {
-    for (const key of [AGENTS, APPROVALS, MODELS, WORKSPACE, PLACES, CHAT_INDEX]) {
-      sessionStorage.removeItem(key);
-    }
-    for (const key of namesIn(sessionStorage)) {
-      if (key.startsWith(CHAT_PREFIX)) {
-        sessionStorage.removeItem(key);
-      }
-    }
+  notedAt = 0;
+  if (hasDevice()) {
+    clearDevice();
   }
   forgetSavedDrafts();
 }
