@@ -14,7 +14,7 @@ import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
 import { usePutOff } from "./away.ts";
-import { ChatRow, Clipped, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
+import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
@@ -544,6 +544,36 @@ function Missed({
           {"once" in row.time ? "Skip it" : "Pause it"}
         </Button>
       </div>
+    </>
+  );
+}
+
+/** Its first lines, and all of it on a press. */
+function Clipped({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [isLong, setLong] = useState(false);
+  const [isWhole, setWhole] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || isWhole) {
+      return;
+    }
+    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    return () => resized.disconnect();
+  }, [isWhole]);
+  return (
+    <>
+      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
+        {children}
+      </div>
+      {isLong && (
+        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
+          {isWhole ? "Show less" : "Show all"}
+        </button>
+      )}
     </>
   );
 }
