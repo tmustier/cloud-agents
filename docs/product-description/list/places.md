@@ -6,7 +6,7 @@ The page has four places. **Focus** shows one thing at a time that the owner has
 
 ## The simple case
 
-Open the app while Rain alerts asks “Open a pull request for the rain alerts?”. It opens on Focus with that question on a card. Press “Open it” and the card leaves; the cloud hops and the next card comes. After the last one the cloud sleeps over “All clear”, with who works and what is due next.
+Open the app while Rain alerts asks “Open a pull request for the rain alerts?”. It opens on Focus with that question on a card. Press “Open it” and the card leaves; the cloud hops and the next card comes. After the last one the cloud sleeps over “All clear”, with how many agents work.
 
 ## The interaction, event by event
 

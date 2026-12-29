@@ -26,7 +26,7 @@ import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { go, problemOf, useAction, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { dueWords, nextMorning } from "./later.ts";
+import { nextMorning } from "./later.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -35,7 +35,6 @@ import { Notice } from "./notice.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { Questions } from "./questions.tsx";
 import { hasShown } from "./shown.ts";
-import { nextDue } from "./scheduled.ts";
 import { readSinceAsked, useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes } from "./swipe.ts";
@@ -81,7 +80,6 @@ export function FocusView({
   refresh: Refresh;
   onMenu: () => void;
 }) {
-  const now = useNow();
   const [chosen, setChosen] = useState<string>();
   const [left, setLeft] = useState<string>();
   // A card taken back is the one to see, not the one that came after it.
@@ -110,11 +108,6 @@ export function FocusView({
   useFlight(hero, isShown);
   useMoves(hero, item?.key);
   const mood: Mood = isGlad ? "glad" : !isClear ? "open" : working.length > 0 ? "glad" : "asleep";
-  const next = nextDue(agents, now);
-  const words = [
-    working.length > 0 ? `${working.length} working` : "No agent is working",
-    ...(next === undefined ? [] : [`next at ${dueWords(next, now)}`]),
-  ];
   return (
     <section className="chat focus" aria-label="Focus" data-clear={isClear ? "" : undefined}>
       <header className="bar">
@@ -166,7 +159,9 @@ export function FocusView({
           isReady && (
             <div className="all-clear">
               <h2>All clear</h2>
-              <p className="quiet">{words.join(" · ")}</p>
+              <p className="quiet">
+                {working.length > 0 ? `${working.length} working` : "No agent is working"}
+              </p>
               <Button hierarchy="secondary" className="only-narrow" onClick={() => go("/")}>
                 See threads
               </Button>

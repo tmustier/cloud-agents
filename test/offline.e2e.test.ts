@@ -41,6 +41,11 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** One word that no part of repeats, as a model that repeats itself is stopped. */
+const longWord = (length: number) =>
+  Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
+    .join("")
+    .slice(0, length);
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";
@@ -2488,6 +2493,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(row).toMatchObject({ status: "idle" });
       expect(row).not.toHaveProperty("retry");
     }, WAIT);
+  });
+
+  it("asks a model that got stuck on one word again, and answers with what it says then", async () => {
+    const id = await start('Go on\n/refuse {"times":1,"repeats":true}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "running",
+        retry: { why: "The model got stuck repeating itself, so its stream was interrupted." },
+      });
+    }, WAIT);
+    await says(id, "assistant", "You said: Go on");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
   });
 
   it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
@@ -5902,7 +5919,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("reports a late manual compaction failure across a restart and clears it on success", async () => {
     const id = await start(
-      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${"rain".repeat(30_000)}`,
+      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${longWord(120_000)}`,
     );
     const compact = () => worker.api("POST", `/agents/${id}/compact`);
     const snapshot = async () => (await worker.api("GET", `/agents/${id}/snapshot`)).json;
@@ -5948,7 +5965,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { model: "anthropic/claude-haiku-4-5" },
     );
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
-    await worker.api("POST", `/agents/${id}/messages`, { text: "rain".repeat(190_000) });
+    await worker.api("POST", `/agents/${id}/messages`, { text: longWord(760_000) });
     await vi.waitFor(
       async () =>
         expect(await listing(id)).toMatchObject({
@@ -5966,7 +5983,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
-    const long = "rain".repeat(30_000);
+    const long = longWord(120_000);
     const id = await start(long);
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle" });
