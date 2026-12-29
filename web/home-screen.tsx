@@ -81,7 +81,7 @@ export function AddToHomeScreen() {
   const label = isPhone ? "Add to home screen" : "Install as an app";
   if (offered !== undefined) {
     return (
-      <button type="button" className="menu-item" onClick={() => takeOffer(offered)}>
+      <button type="button" className="menu-item install" onClick={() => takeOffer(offered)}>
         {label}
       </button>
     );
