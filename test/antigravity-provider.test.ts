@@ -219,7 +219,11 @@ async function agent(
   );
   const pi = await Harness.open(
     storage,
-    { models, registry, settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 50 } } },
+    {
+      models,
+      registry,
+      settings: { steeringMode: "all", retry: { enabled: true, maxRetries: 3, baseDelayMs: 50 } },
+    },
     BACKGROUND_CONTEXT,
   );
   const conversation = await pi.root(BACKGROUND_CONTEXT, {
@@ -586,11 +590,15 @@ describe("the Antigravity CLI as an agent's model", () => {
     const first = await submit([call("send", "wait 1"), { text: "First." }]);
     await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
     const second = await submit([{ text: "Second." }], "steer");
+    const third = await submit([{ text: "Third." }], "steer");
     waiting.get("wait 1")?.("here");
     expect((await first.wait(BACKGROUND_CONTEXT)).status).toBe("done");
     expect((await second.wait(BACKGROUND_CONTEXT)).status).toBe("done");
-    expect((await seen()).join("\n")).toMatch(/tool said: here[\s\S]*First\.[\s\S]*Second\./);
-    expect(prompts()).toHaveLength(2);
+    expect((await third.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+    expect((await seen()).join("\n")).toMatch(
+      /tool said: here[\s\S]*First\.[\s\S]*Second\.[\s\S]*Third\./,
+    );
+    expect(prompts()).toHaveLength(3);
   });
 
   it("stops the CLI's turn with the run, and starts the next one apart from it", async () => {

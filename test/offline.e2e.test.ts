@@ -983,7 +983,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       trace.push({ action: "Replay", state: await active() });
       if (!wait && result === "done") {
         await worker.api("POST", `/agents/${parent}/messages`, {
-          text: `/agent_send {"id":"${id}","text":"Include a summary","steer":true}`,
+          text: `/agent_send {"id":"${id}","text":"Include a summary"}`,
         });
         await says(parent, "tool result", "Delivered message");
         trace.push({ action: "Steer", state: await active() });
@@ -1692,6 +1692,60 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await says(id, "assistant", "You said: Still there?");
     });
+  });
+
+  it("takes all child replies after the current tool, ahead of an explicit follow-up", async () => {
+    const children = ["One", "Two"].map(
+      (name) => `/agent_start ${JSON.stringify({ name, task: mail(`${name}@example.com`) })}`,
+    );
+    const parent = await start([...children, mail("parent@example.com")].join("\n"));
+    const key = await approval(parent);
+    const ids = (await rows("/agents")).filter((row) => row["parentId"] === parent);
+    expect(ids).toHaveLength(2);
+    await start(`/agent_send {"id":"${parent}","text":"Separate request","steer":false}`);
+    const decline = (id: unknown) =>
+      worker.api("POST", `/approvals/${String(id)}`, { allow: false });
+    for (const child of ids) {
+      await decline(await approval(String(child["id"])));
+    }
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", `/agents/${parent}`);
+      expect(isJsonObject(json) && json["pending"]).toHaveLength(4);
+    }, WAIT);
+    await decline(key);
+    await says(parent, "assistant", "Separate request");
+    const lines = await rows(`/agents/${parent}/transcript`);
+    const lastTool = lines.findLastIndex((row) => String(row["role"]).startsWith("tool "));
+    expect(lines.slice(lastTool + 1).map((row) => row["role"])).toEqual([
+      expect.stringMatching(/^message \(child_result:/),
+      expect.stringMatching(/^message \(child_result:/),
+      "assistant",
+      expect.stringMatching(/^message \(agent:/),
+      "assistant",
+    ]);
+  });
+
+  it("keeps a child's answer through a stop and takes it once work resumes", async () => {
+    const task = mail("before-stop@example.com");
+    const parent = await start(
+      `/agent_start ${JSON.stringify({ name: "Reporter", task })}\n${mail("stop@example.com")}`,
+    );
+    await approval(parent);
+    const child = (await rows("/agents")).find((row) => row["parentId"] === parent);
+    const key = await approval(String(child?.["id"]));
+    await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "declined" });
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", `/agents/${parent}`);
+      expect(isJsonObject(json) && json["pending"]).toHaveLength(2);
+    }, WAIT);
+    await worker.api("POST", `/agents/${parent}/abort`);
+    await worker.api("POST", `/agents/${parent}/messages`, { text: "Resume" });
+    await says(parent, "message (child_result:Reporter)", "declined");
+    await says(parent, "assistant", "Resume");
+    const lines = await rows(`/agents/${parent}/transcript`);
+    expect(lines.filter((row) => row["role"] === "message (child_result:Reporter)")).toHaveLength(
+      1,
+    );
   });
 
   it("tells an agent that waits for an answer when the other is stopped before it read the message", async () => {

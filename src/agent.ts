@@ -378,7 +378,7 @@ Other agents and files:
 - When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
 - agent_settings changes the model, effort or speed of an agent, yourself included.
-- agent_send messages an existing agent (with optional steer=true or wait=true). When one answer settles several of your asynchronous requests, you get one message listing their operation IDs.
+- agent_send messages an existing agent. Messages and replies reach a busy agent together after its current tool round. Use steer=false to queue a request for later, or wait=true to get the answer inline. One answer to several of your asynchronous requests lists all their operation IDs.
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
@@ -937,6 +937,8 @@ export class Agent extends DurableObject<Env> {
           env: () => this.#executionEnv(),
           settings: () => ({
             compaction,
+            // agent-default (not a user rule): 2026-12-29 — take all waiting steers together at each model step.
+            steeringMode: "all",
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
@@ -2268,7 +2270,7 @@ export class Agent extends DurableObject<Env> {
             steer: {
               type: "boolean",
               description:
-                "If true, join a running agent after its current tool round. Requests answered together share one asynchronous reply.",
+                "Defaults to true: join a running agent after its current tool round. False queues the request until the run ends. Requests answered together share one asynchronous reply.",
             },
             wait: {
               type: "boolean",
@@ -2320,7 +2322,7 @@ export class Agent extends DurableObject<Env> {
             author: selfRecord?.name ?? self,
             source: "agent",
             text,
-            steer: args["steer"] === true,
+            ...(typeof args["steer"] === "boolean" && { steer: args["steer"] }),
             keepOnAbort: !wait,
             replyTo,
           });
@@ -3437,8 +3439,11 @@ export class Agent extends DurableObject<Env> {
         size: f.size,
       }));
     }
+    // agent-default (not a user rule): 2026-12-29 — messages between agents join work in progress like a message from the owner.
+    const steer =
+      envelope.steer ?? (envelope.source === "agent" || envelope.source === "child_result");
     const baseSubmitOptions: PiSubmitOptions = {
-      whenBusy: envelope.steer ? "steer" : "followUp",
+      whenBusy: steer ? "steer" : "followUp",
       onAbort: envelope.keepOnAbort ? "keep" : "withdraw",
       entry: { kind: "cloud.message", data: entryData },
     };

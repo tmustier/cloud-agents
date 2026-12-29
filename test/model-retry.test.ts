@@ -146,6 +146,7 @@ describe("after a failed run", () => {
         registry,
         settings: () => ({
           retry: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
+          steeringMode: "all",
           compaction: {
             enabled: true,
             reserveTokens: 200,
@@ -191,7 +192,7 @@ describe("after a failed run", () => {
       BACKGROUND_CONTEXT,
     );
     const third = await conversation.submit(
-      { type: "input", content: "third", whenBusy: "followUp" },
+      { type: "input", content: "third", whenBusy: "steer", onAbort: "keep" },
       BACKGROUND_CONTEXT,
     );
     const fourth = await conversation.submit(
