@@ -56,11 +56,14 @@ const hasFiles = (mail: JsonObject) =>
 
 const isSaved = (args: JsonObject) => DRAFT_IDS.some((key) => args[key] !== undefined);
 
-/** Whether this is a saved draft whose files an edit would lose: neither service hands them out, or keeps them. */
+/** Whether this is a saved draft whose files an edit would lose: neither service hands them out, and there is no copy. */
 export const losesFiles = (args: JsonObject, draft: JsonObject | undefined): boolean =>
   draft?.["mail"] !== undefined &&
   isSaved(args) &&
-  (hasItems(draft["attachments"]) || hasItems(draft["attachmentIds"]));
+  draft["keptFiles"] !== true &&
+  (draft["hasUnnamedFiles"] === true ||
+    hasItems(draft["attachments"]) ||
+    hasItems(draft["attachmentIds"]));
 
 const filled = (value: JsonValue | undefined): value is string =>
   typeof value === "string" && value !== "";
@@ -280,11 +283,15 @@ export function editedCall(
   };
 }
 
-/** The call that writes its owner's changes into the saved draft that `args` name, or none for an email that is no draft. */
+/**
+ * The call that writes its owner's changes into the saved draft that `args` name, or none for an email that is no draft.
+ * `files` are the ones the draft has.
+ */
 export function draftUpdate(
   args: JsonObject,
   draft: JsonObject,
   changes: MailEdit,
+  files?: Array<JsonObject>,
 ): MailCall | undefined {
   const { html, body, ...others } = changes;
   if (typeof args["draftId"] === "string") {
@@ -293,6 +300,8 @@ export function draftUpdate(
       args: {
         ...others,
         ...(html !== undefined ? { htmlBody: html } : body !== undefined && { body }),
+        // Gmail drops the files that an update doesn't bring along.
+        ...(files !== undefined && { attachments: files }),
         draftId: args["draftId"],
       },
     };

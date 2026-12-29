@@ -7,6 +7,8 @@ import { isJsonObject, parseJsonObject } from "./parse";
 
 type JsonValue = JsonObject[string];
 
+type MailSource = Pick<ConnectorProxyPool, "call"> & Partial<Pick<ConnectorProxyPool, "drafts">>;
+
 const textOf = (result: CallResult) =>
   result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
@@ -151,9 +153,45 @@ async function attachmentsOf(attachments: Array<JsonValue>): Promise<Array<JsonV
   );
 }
 
+/** Whether two versions of a draft have the same files, by content where that is known. */
+export const hasSameFiles = (one: JsonObject, other: JsonObject): boolean =>
+  JSON.stringify(ordered(one["attachments"] ?? [])) ===
+  JSON.stringify(ordered(other["attachments"] ?? []));
+
+/** Whether a draft has files. Gmail gives them no place in a draft, but only one without any can be read as it stands. */
+async function hasUnnamedFiles(
+  pool: MailSource,
+  connector: string,
+  draftId: string,
+): Promise<boolean> {
+  const { isError } = await pool.call(
+    connector,
+    "get_draft",
+    { draftId, messageFormat: "RAW" },
+    { retryable: true },
+  );
+  return isError;
+}
+
+/** The files of a saved Gmail draft: from the copy kept when an agent put them there, or that there are some. */
+async function draftFiles(
+  pool: MailSource,
+  connector: string,
+  draftId: string,
+  draft: JsonObject,
+): Promise<JsonObject> {
+  const files = await pool.drafts?.of(connector, draftId, draft["messageId"]);
+  if (files !== undefined) {
+    return { attachments: await attachmentsOf(files), keptFiles: true };
+  }
+  return draft["attachments"] === undefined && (await hasUnnamedFiles(pool, connector, draftId))
+    ? { hasUnnamedFiles: true }
+    : {};
+}
+
 /** The data the server resolves by reference. Read once for the card and again before using the decision. */
 export async function mailSnapshot(
-  pool: Pick<ConnectorProxyPool, "call">,
+  pool: MailSource,
   tool: CatalogTool,
   args: JsonObject,
 ): Promise<JsonObject> {
@@ -213,7 +251,10 @@ export async function mailSnapshot(
     ) {
       throw new Error("The draft is in another account. Nothing sent.");
     }
-    letter = draft;
+    letter =
+      mail === "gmail"
+        ? { ...draft, ...(await draftFiles(pool, connector, draftId, draft)) }
+        : draft;
   } else if (mail === "gmail" && (name === "reply" || name === "forward")) {
     const messageId = args["messageId"];
     if (typeof messageId !== "string" || !messageId) {
@@ -314,7 +355,7 @@ export async function signedGmail(
   catalog: ReadonlyArray<CatalogTool>,
   api: Pick<HookApi, "memo">,
   context: Parameters<HookApi["memo"]>[2],
-  prepare?: Pick<ConnectorProxyPool, "call">,
+  prepare?: MailSource,
 ): Promise<{ tool: CatalogTool; args: JsonObject }> {
   if (tool.mail !== "gmail" || args["includeSignature"] !== true || args["draftId"] !== undefined) {
     return { tool, args };

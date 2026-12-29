@@ -113,7 +113,7 @@ export function keep(
 }
 
 /** When a family last did something, or came back into sight. */
-const lastNews = (node: AgentNode): number =>
+export const lastNews = (node: AgentNode): number =>
   Math.max(lastActive(node), node.agent.later?.until ?? 0);
 
 const lastAsked = ({ agent }: AgentNode) => agent.askedAt ?? agent.createdAt;

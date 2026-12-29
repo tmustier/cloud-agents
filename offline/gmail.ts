@@ -32,14 +32,26 @@ let renewed = 0;
 /** The questions whether to send that still wait for their answer; each takes one, as Google's do. */
 const asked = new Map<string, string>();
 export const gmailCalls: Array<JsonObject> = [];
-const signed = new Map<string, JsonObject>();
-let draft: JsonObject = {
-  id: "r-1",
-  sender: "ada@example.com",
-  toRecipients: ["venue@example.com"],
-  subject: "Saturday",
-  plaintextBody: "See you there",
-};
+/** Each version of a draft is another message, as with Google's. */
+let versions = 0;
+let signed = 0;
+const DRAFT = "r-1";
+const drafts = new Map<string, JsonObject>([
+  [
+    DRAFT,
+    {
+      id: DRAFT,
+      messageId: "version-0",
+      sender: "ada@example.com",
+      toRecipients: ["venue@example.com"],
+      subject: "Saturday",
+      plaintextBody: "See you there",
+    },
+  ],
+]);
+
+const laidOut = (text: string) =>
+  `<html><body><div dir="auto">${text.replaceAll("\n", "<br>")}</div></body></html>`;
 
 const addresses = (value: JsonObject[string] | undefined) =>
   Array.isArray(value)
@@ -166,7 +178,7 @@ export async function answerGmail(request: Request): Promise<Response> {
     );
   }
   if (name === "create_draft" && args["includeSignature"] === true) {
-    const draftId = `signed-${signed.size + 1}`;
+    const draftId = `signed-${++signed}`;
     const saved = {
       id: draftId,
       sender: "ada@example.com",
@@ -177,24 +189,47 @@ export async function answerGmail(request: Request): Promise<Response> {
       plaintextBody: `${String(args["body"])}\n\nAda\nEvents`,
       ...(args["replyToMessageId"] !== undefined && { threadId: "t-1" }),
     };
-    signed.set(draftId, saved);
+    drafts.set(draftId, saved);
     gmailCalls.push({ action: "draft", name, args, draftId });
     return Response.json(completed(id, JSON.stringify({ id: draftId })));
   }
-  if (name === "update_draft") {
-    const { draftId: _id, body, to, cc, bcc, ...rest } = args;
-    draft = {
-      ...draft,
+  if (name === "create_draft" || name === "update_draft") {
+    const { draftId, body, htmlBody, to, cc, bcc, attachments, ...rest } = args;
+    versions += 1;
+    const isNew = name === "create_draft";
+    const own = isNew ? `r-new-${versions}` : String(draftId);
+    const { files: _dropped, ...before } = drafts.get(own) ?? { sender: "ada@example.com" };
+    drafts.set(own, {
+      ...before,
       ...rest,
-      ...(body !== undefined && { plaintextBody: body }),
+      id: own,
+      messageId: `version-${versions}`,
+      ...(attachments !== undefined && { files: attachments }),
+      ...(body !== undefined && { plaintextBody: body, htmlBody: laidOut(String(body)) }),
+      ...(htmlBody !== undefined && {
+        htmlBody,
+        plaintextBody: String(htmlBody).replaceAll(/<[^>]*>/g, ""),
+      }),
       ...(to !== undefined && { toRecipients: to }),
       ...(cc !== undefined && { ccRecipients: cc }),
       ...(bcc !== undefined && { bccRecipients: bcc }),
-    };
+    });
+    return Response.json(
+      completed(id, JSON.stringify({ id: own, messageId: `version-${versions}` })),
+    );
   }
-  const saved = signed.get(String(args["draftId"])) ?? draft;
+  const saved = drafts.get(String(args["draftId"] ?? DRAFT)) ?? {};
   if (name === "get_draft") {
-    return Response.json(completed(id, JSON.stringify(saved)));
+    const { files, ...said } = saved;
+    if (args["messageFormat"] !== "RAW" || files === undefined) {
+      return Response.json(completed(id, JSON.stringify(said)));
+    }
+    // Google's names no files of a draft; that this one has some shows in this refusal alone.
+    const refusal = completed(
+      id,
+      "RAW format is not supported for drafts with attachments or non-body parts. Use PLAIN_TEXT or FULL_CONTENT format instead.",
+    );
+    return Response.json({ ...refusal, result: { ...refusal.result, isError: true } });
   }
   const mail = args["draftId"] ? saved : args;
   const warning = args["subject"] === "Visitors";

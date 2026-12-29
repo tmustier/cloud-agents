@@ -81,6 +81,9 @@ function mailFields(draft: JsonObject | undefined, args: JsonObject) {
   if (args["acting_email"] === undefined && draft["from"] !== draft["acting_email"]) {
     add("Account", draft["acting_email"]);
   }
+  if (draft["hasUnnamedFiles"] === true) {
+    add("Attached", "Files that Gmail doesn’t name here");
+  }
   if (draft["attachmentIds"] !== undefined) {
     add("Attachment IDs", attachmentList(draft["attachmentIds"]));
   }
@@ -231,6 +234,12 @@ const same = (preview: string, original: string) =>
 /** Gmail lays an HTML letter out its own way, with Markdown's marks: only the characters that say something are left. */
 const said = (value: string) => shown(value).replaceAll(/[\s*_#>|[\]()•\\]/g, "");
 
+const fileNames = (files: JsonObject[string] | undefined): string =>
+  (Array.isArray(files) ? files : [])
+    .map((file) => words((isJsonObject(file) ? file["filename"] : file) ?? ""))
+    .toSorted()
+    .join("\n");
+
 /** Whether the confirmation shows the same letter, not just a substring of it. */
 export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObject): boolean {
   const letter = { ...draft, ...args };
@@ -263,7 +272,7 @@ export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObje
   }
   if (
     seen.has("Attachments") &&
-    !same(seen.get("Attachments") ?? "", words(letter["attachments"] ?? ""))
+    listed(shown(seen.get("Attachments") ?? "")).join("\n") !== fileNames(letter["attachments"])
   ) {
     return false;
   }
