@@ -84,7 +84,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
     <Item
       key={row.provider}
       {...namesOf(row)}
-      {...(row === radius && { detail: "Many models, one account" })}
+      {...(row === radius && { detail: "Many makers’ models" })}
       icon={icon}
       value={stateOf(row)}
       isToDo={row.signedIn === undefined}
