@@ -1,4 +1,6 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { fake, nodeState } from "./node-worker.ts";
+import { Sessions } from "../src/sessions-db.ts";
 import { SessionQueries, queryDuringRollout } from "../src/session-queries";
 
 const result = { columns: ["n"], rows: [[1]], truncated: false };
@@ -123,4 +125,13 @@ it.each([
       throw new Error("unexpected retry");
     }),
   ).rejects.toBe(error);
+});
+
+it("accepts the RPC sent by an agent still running the pre-queue Worker", async () => {
+  const sessions = new Sessions(nodeState("ada"), fake<Env>({}));
+  const copy = vi.spyOn(sessions, "copy").mockResolvedValue(["busy"]);
+  const read = vi.spyOn(sessions, "read").mockReturnValue(result);
+  expect(await sessions.query("ada", "select 1")).toEqual({ ...result, notCopied: ["busy"] });
+  expect(copy).toHaveBeenCalledWith("ada");
+  expect(read).toHaveBeenCalledWith("select 1");
 });
