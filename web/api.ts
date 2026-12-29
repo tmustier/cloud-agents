@@ -26,6 +26,7 @@ import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
+import type { SinceAsked } from "../src/since-asked.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
@@ -303,6 +304,7 @@ export const api = {
     });
     return answerOf<Extract<TimelineEvent, { type: "snapshot" }>>(response);
   },
+  sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {

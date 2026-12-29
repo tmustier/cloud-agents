@@ -1,5 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
-// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { sinceAsked } from "../src/since-asked.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -89,6 +90,7 @@ const FORECAST = {
 };
 const drawn = (id, name) => ({ id, name, contentType: "image/svg+xml", size: 900 });
 
+const only = process.env.PREVIEW_ONLY?.split(",");
 const agents = [
   agent("3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f", "Mobile UI design critique", 40 * MINUTE, {
     parentId: "devloop",
@@ -443,7 +445,7 @@ const agents = [
     access: "prompt",
     activity: "Two of three venues answered",
   }),
-];
+].filter(({ id }) => only === undefined || only.includes(id));
 
 const workspace = {
   me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
@@ -576,6 +578,21 @@ const answered = (id, text, at) => ({
   cached: 0.93,
 });
 
+const calls = (id, callId, name, args, at) => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "tool_call", callId, name, arguments: args }],
+  at,
+});
+const results = (id, callId, name, text, at) => ({
+  id,
+  role: "tool",
+  parts: [{ type: "tool_result", callId, name, text, isError: false }],
+  at,
+});
+const sentAs = (id, name, type = "image/svg+xml") =>
+  `Uploaded file "${name}" (900 bytes, ${type}). fileId=${id}`;
+
 const REPORT = `All lanes are merged and the checks pass. Here is where things stand.
 
 **What changed**
@@ -642,7 +659,31 @@ const drawing = (width, height, marks) => ({
   body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#1d3557"/><g fill="#f6d9c8" stroke="#f6d9c8">${marks}</g></svg>`,
 });
 
+const chart = (paper, ink, bar) => ({
+  type: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 700" width="390" height="700"><rect width="100%" height="100%" fill="${paper}"/><text x="28" y="80" fill="${ink}" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Rain this week</text><g fill="${bar}">${[
+    220, 90, 160, 300, 260, 120, 60,
+  ]
+    .map(
+      (high, day) =>
+        `<rect x="${30 + day * 48}" y="${560 - high}" width="32" height="${high}" rx="8"/>`,
+    )
+    .join("")}</g><g fill="${ink}" font-family="system-ui,sans-serif" font-size="18">${[
+    "M",
+    "T",
+    "W",
+    "T",
+    "F",
+    "S",
+    "S",
+  ]
+    .map((letter, day) => `<text x="${38 + day * 48}" y="596">${letter}</text>`)
+    .join("")}</g></svg>`,
+});
+
 const PREVIEW_FILES = new Map([
+  ["charts-light", chart("#ffffff", "#c4c8d4", "#4d7cff")],
+  ["charts-dark", chart("#181a30", "#f3e9e2", "#8fb0ff")],
   [
     "forecast-bars",
     drawing(
@@ -1119,7 +1160,52 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
     ];
   }
   if (id === "merged") {
-    return [...chatOf({ task, updatedAt, activity }).slice(0, 3), answered(4, HANDED, updatedAt)];
+    const steps = Array.from({ length: 30 }, (_, step) => [
+      calls(8 + step * 2, `look-${step}`, "bash", { command: "npm test" }, start + 3 * MINUTE),
+      results(9 + step * 2, `look-${step}`, "bash", "212 passed", start + 3 * MINUTE),
+    ]).flat();
+    return [
+      said(
+        1,
+        "the charts are blinding at night, can they follow the phone’s dark mode like the rest of the app? also the legend is hard to read",
+        start,
+        { files: [drawn("charts-light", "IMG_1852.jpg")] },
+      ),
+      answered(2, "I’ll look at where the charts take their colours from.", start + 1000),
+      calls(3, "sent", "send_file", { path: "after.png" }, start + 2 * MINUTE),
+      results(
+        4,
+        "sent",
+        "send_file",
+        `${sentAs("charts-dark", "after.svg")}\nBefore it: ${sentAs("charts-light", "before.svg")}\nShown before and after: The week’s rain, at night`,
+        start + 2 * MINUTE,
+      ),
+      ...steps,
+      answered(70, HANDED, updatedAt - 2 * MINUTE),
+      said(
+        71,
+        "[source=agent author=Faster start-up requester=ada]\n\nIs main free? I’d like to release next.",
+        updatedAt - MINUTE,
+        { source: "agent", author: "Faster start-up" },
+      ),
+      answered(72, "Yes, main is free: my release is out. Nothing of mine is waiting.", updatedAt),
+    ];
+  }
+  if (id === "pushed") {
+    return [
+      said(
+        1,
+        "Which way shall the week be drawn?\n→ Bars, but make the days easier to tell apart",
+        start,
+      ),
+      calls(2, "page", "send_file", { path: "week.html" }, start + MINUTE),
+      results(3, "page", "send_file", sentAs("forecast-page", "week.html", "text/html"), start),
+      answered(
+        4,
+        "The bars are in the page above, with more room between the days. The new tiles load in half the time.",
+        updatedAt,
+      ),
+    ];
   }
   if (id === "devloop") {
     return [
@@ -2233,6 +2319,18 @@ const serve = async (request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify({ type: "snapshot", entries: entriesOf(readOne), live: live(readOne.id) }),
+      );
+      return;
+    }
+    const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];
+    const askedOne = agents.find((one) => one.id === asked);
+    if (askedOne !== undefined) {
+      const newestFirst = async function* () {
+        yield* entriesOf(askedOne).toReversed();
+      };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify(await sinceAsked(newestFirst(), askedOne.parentId !== undefined)),
       );
       return;
     }

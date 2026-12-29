@@ -4076,6 +4076,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows on Focus what its owner asked and what was sent, however much work came after", async () => {
+    await onRunner("focuses", async (cwd) => {
+      writeFileSync(join(cwd, "before.png"), DOT);
+      writeFileSync(join(cwd, "after.png"), DOT);
+      const id = await start(
+        [
+          "Make the dot rounder.",
+          `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: "The dot" })}`,
+          ...Array.from({ length: 30 }, () => `/bash ${JSON.stringify({ command: "true" })}`),
+          ask({ question: "Release the dot?", options: [{ label: "Yes" }, { label: "No" }] }),
+          `/reply ${JSON.stringify("It is round now.\n\nThe corners went first.")}`,
+        ].join("\n"),
+        { target: "runner:focuses", cwd },
+      );
+      await says(id, "assistant", "It is round now.");
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+      const { json: newest } = await worker.api("GET", `/agents/${id}/snapshot`);
+      expect(JSON.stringify(newest)).not.toContain("Make the dot rounder");
+
+      const { until, press, during } = await openPage("/focus", { width: 390, height: 844 });
+      await during(async () => {
+        await until(
+          `(() => {
+            const card = document.querySelector(".focus-card");
+            const parts = [".asked .said", ".change img", ".last-said", ".questions", ".context ~ .last-said"];
+            const tops = parts.map((part) => card?.querySelector(part)?.getBoundingClientRect().top);
+            return (
+              tops.every((top, index) => top !== undefined && (index === 0 || top > tops[index - 1])) &&
+              card.querySelector(".asked").innerText.includes("Make the dot rounder.") &&
+              card.querySelector(".last-said").innerText === "It is round now." &&
+              card.querySelector(".change img").naturalWidth === 1
+            );
+          })()`,
+        );
+        await press(".focus-card .option");
+        await says(id, "user", "Release the dot?\n→ Yes");
+      });
+    });
+  });
+
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
     await onRunner("shows", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);

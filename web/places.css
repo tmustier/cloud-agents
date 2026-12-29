@@ -561,6 +561,19 @@ main > .place {
   padding-inline: 20px;
 }
 
+.focus-card .what > h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.context:empty {
+  display: none;
+}
+
+.context,
+.sent,
 .last-said {
   display: flex;
   flex-direction: column;
@@ -568,21 +581,106 @@ main > .place {
   min-inline-size: 0;
 }
 
+.asked {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.asked > .clipped {
+  display: flex;
+  justify-content: flex-end;
+  inline-size: 100%;
+}
+
+/* agent-default (not a user rule): 2026-12-29 — enough to recall what was asked. */
+.asked > .clipped:not([data-state="whole"]) {
+  max-block-size: 6lh;
+}
+
+.asked .said {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  padding: 8px 14px;
+  font-size: var(--text-body);
+}
+
+.asked .said > .acts {
+  display: none;
+}
+
+/* What was sent with it stands beside the words, so that they stay in the first lines. */
+.asked .said:has(> :first-child img) {
+  display: grid;
+  grid-template-columns: 1fr 48px;
+  align-items: start;
+  column-gap: 12px;
+  padding-inline-end: 8px;
+}
+
+.asked .said:has(> :first-child img) > * {
+  grid-column: 1;
+}
+
+.asked .said:has(> :first-child img) > :first-child {
+  display: grid;
+  grid-row: 1 / span 9;
+  grid-column: 2;
+  gap: 4px;
+  margin: 0;
+}
+
+.asked .said > :first-child img {
+  inline-size: 48px;
+  block-size: 64px;
+  border-radius: var(--round-small);
+  object-fit: cover;
+  object-position: top;
+}
+
+.focus-card .sent {
+  flex: none;
+}
+
+/* agent-default (not a user rule): 2026-12-29 — the answer begins on the same screen; a press shows a picture whole. */
+.sent :is(.side, .image-grid) img {
+  max-block-size: 30dvh;
+}
+
+.sent .change[data-shape="tall"] .sides {
+  grid-template-columns: repeat(2, fit-content(50%));
+}
+
+.sent .views {
+  --high: 260px;
+  margin-block-start: 0;
+}
+
 .focus-card > footer {
   display: flex;
   flex: none;
+  align-items: center;
   justify-content: space-between;
-  padding: 2px 8px 4px;
+  padding: 6px 8px;
 }
 
 .focus-card > footer button {
   min-block-size: 44px;
+}
+
+.focus-card > footer > button:not([class]) {
   padding-inline: 10px;
   color: var(--quiet);
   font-size: var(--text-dense);
 }
 
-.focus-card > footer button:active {
+.focus-card > footer > [class] {
+  padding-inline: 20px;
+  margin-inline-end: 4px;
+}
+
+.focus-card > footer > button:not([class]):active {
   color: var(--semantic-color-text-primary);
 }
 

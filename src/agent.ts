@@ -236,6 +236,8 @@ import type {
   RunFailure,
 } from "./protocol";
 import { lastSaid } from "./last-said";
+import { sinceAsked } from "./since-asked";
+import type { SinceAsked } from "./since-asked";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry, toTimelinePage } from "./timeline-view";
 import type {
   LiveTool,
@@ -4551,6 +4553,18 @@ export class Agent extends DurableObject<Env> {
     } finally {
       await watch.stop();
     }
+  }
+
+  /** What was last asked of this agent, however long ago, and what came of it. */
+  async sinceAsked(): Promise<SinceAsked> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const entries = this.#entriesBack();
+    const newestFirst = async function* () {
+      for await (const entry of entries) {
+        yield* toTimelineEntries([entry]);
+      }
+    };
+    return await sinceAsked(newestFirst(), record?.parentId !== undefined);
   }
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */

@@ -187,7 +187,7 @@ function useRoom(row: RefObject<HTMLElement | null>): void {
       const others =
         inFocus === null || what === null || what === undefined
           ? card.offsetHeight + aboveOf(card)
-          : inFocus.offsetHeight - what.clientHeight + what.scrollHeight + CLOUD;
+          : inFocus.offsetHeight - what.clientHeight + endOf(card, what) + CLOUD;
       const high = free - others + element.offsetHeight;
       const px = `${Math.round(Math.min(Math.max(high, HIGH.least), HIGH.most))}px`;
       if (element.style.getPropertyValue("--high") !== px) {
@@ -197,9 +197,17 @@ function useRoom(row: RefObject<HTMLElement | null>): void {
     fit();
     const resized = new ResizeObserver(fit);
     resized.observe(frame);
+    const context = card.closest(".what")?.querySelector(".context");
+    if (context !== null && context !== undefined) {
+      resized.observe(context);
+    }
     return () => resized.disconnect();
   }, [row]);
 }
+
+/** How far down `what` the `card` ends: the rest of the answer is under it. */
+const endOf = (card: Element, what: Element) =>
+  card.getBoundingClientRect().bottom - what.getBoundingClientRect().top + what.scrollTop;
 
 /** What a card in Focus leaves for the cloud that sits on it. */
 const CLOUD = 84;

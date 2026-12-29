@@ -642,7 +642,7 @@ export function Said({
 }
 
 /** Its first lines, and all of it on a press. */
-function Clipped({ children }: { children: ReactNode }) {
+export function Clipped({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [isLong, setLong] = useState(false);
   const [isWhole, setWhole] = useState(false);

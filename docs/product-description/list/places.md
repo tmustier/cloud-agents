@@ -24,16 +24,18 @@ From 860 px there is no menu. Focus, Scheduled and Archive are links above the l
 
 ### Focus
 
-| Card | When | What can be pressed |
-| --- | --- | --- |
-| Tool call | An approval waits | Approve, Don’t, or what to change |
-| Questions | Explicit questions are open | The same answers as in chat, and Skip |
-| Said | Its answer asks something without options | Reply, Got it |
-| Failure | A run failed | Try again |
-| Missed run | A schedule did not start | Run it now, Pause it |
-| Result | Something unread, after all of the above | Got it, Reply, Archive |
+| Card | When | What it shows | What can be pressed |
+| --- | --- | --- | --- |
+| Tool call | An approval waits | The owner’s message, the call | Approve, Don’t, or what to change |
+| Questions | Explicit questions are open | The owner’s message, what was sent, the answer’s first paragraph, the questions, the rest of the answer | The same answers as in chat, and Skip |
+| Said | Its answer asks something without options | The owner’s message, what was sent, the answer | Reply, Got it, Archive |
+| Failure | A run failed | The owner’s message, the error | Try again |
+| Missed run | A schedule did not start | The job, when it was due | Run it now, Pause it |
+| Result | Something unread, after all of the above | The owner’s message, what was sent, the answer | Got it, Archive |
 
-Every card has “Open thread” and “Later”. Sliding a card left puts its family off until the next morning at 08:00. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
+A card can be judged without its thread. The owner’s message is their last one, however much work came after it, with its pictures beside it and cut to a few lines. What was sent is every picture, before and after, page, map and file of the last run that sent something since then; a press shows it whole, and a page can be tried there. What is picked in such a page waits in the thread’s message box, behind “Reply with your pick”. Questions that bring pictures of their own show only those. The answer is the last one to a person: what the agent told another agent after it is left out. A helper’s card has the message of the agent that asked it.
+
+Every card has “Later”, and “Open thread” or “Reply”, which opens it too. Sliding a card left puts its family off until the next morning at 08:00. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
 
 ### Scheduled
 
@@ -55,11 +57,11 @@ stateDiagram-v2
     Chat --> Focus: swipe right
 ```
 
-Source: `web/places.ts`, `web/menu.tsx`, `web/focus.ts`, `web/focus-view.tsx`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
+Source: `web/places.ts`, `web/menu.tsx`, `web/focus.ts`, `web/focus-view.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
 
 ## Edge cases
 
-Every live thread is in Threads or Scheduled; `test/sections.test.ts` checks that over the combinations of states, schedules, watches and deferrals. An hourly check on its own work can be both Working and absent from Scheduled. Families shared by others are only in Threads. With reduced motion the clouds, cards and flights stand still.
+Without a connection a card shows what of its thread is on the device. Every live thread is in Threads or Scheduled; `test/sections.test.ts` checks that over the combinations of states, schedules, watches and deferrals. An hourly check on its own work can be both Working and absent from Scheduled. Families shared by others are only in Threads. With reduced motion the clouds, cards and flights stand still.
 
 ## Verification
 
