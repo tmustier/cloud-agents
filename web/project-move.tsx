@@ -1,6 +1,7 @@
 import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import type { Sharing } from "../src/sharing.ts";
 import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
@@ -28,7 +29,7 @@ function sharedAs(
   return !hasOthers(workspace) || sharing === undefined ? undefined : THERE[sharing];
 }
 
-/** Asks which project an agent goes to, and makes one for it when asked. */
+/** Asks which project an agent goes to. */
 export function MoveDialog({
   agent,
   current,
@@ -41,6 +42,46 @@ export function MoveDialog({
   current: string | undefined;
   workspace: Workspace | undefined;
   onMoved: () => Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <ProjectDialog
+      title="Move to a project"
+      act="Move"
+      current={current}
+      save={async (project) => {
+        await api.move(agent, project);
+        await onMoved();
+      }}
+      onClose={onClose}
+      note={(target, isChanged) => (
+        <>
+          The whole family moves together, including parents and children. Each keeps its
+          repository.{" "}
+          {isChanged && hasOthers(workspace) && (
+            <>This replaces their sharing settings. {sharedAs(workspace, target)}</>
+          )}
+        </>
+      )}
+    />
+  );
+}
+
+/** Asks for a project, and makes one when asked. */
+export function ProjectDialog({
+  title,
+  act,
+  current,
+  save,
+  note,
+  onClose,
+}: {
+  title: string;
+  act: string;
+  /** The id of the project it is in. */
+  current: string | undefined;
+  save: (project: string | null) => Promise<void>;
+  note: (target: ProjectRow | undefined, isChanged: boolean) => ReactNode;
   onClose: () => void;
 }) {
   const { value: projects, problem } = useRead(api.projects);
@@ -56,7 +97,7 @@ export function MoveDialog({
         }
       }}
       className="share"
-      aria-label="Move to a project"
+      aria-label={title}
       onClose={onClose}
     >
       <form
@@ -64,15 +105,14 @@ export function MoveDialog({
           event.preventDefault();
           void action
             .run(async () => {
-              const to =
-                chosen === NEW ? (await api.addProject({ name })).id : (target?.id ?? null);
-              await api.move(agent, to);
-              await onMoved();
+              await save(
+                chosen === NEW ? (await api.addProject({ name })).id : (target?.id ?? null),
+              );
             })
-            .then((moved) => moved && onClose());
+            .then((saved) => saved && onClose());
         }}
       >
-        <h2>Move to a project</h2>
+        <h2>{title}</h2>
         <Notice problem={problem} />
         {projects === undefined && problem === undefined && <Loading />}
         {projects !== undefined && (
@@ -101,13 +141,7 @@ export function MoveDialog({
             autoFocus
           />
         )}
-        <p className="quiet">
-          The whole family moves together, including parents and children. Each keeps its
-          repository.{" "}
-          {chosen !== (current ?? NONE) && hasOthers(workspace) && (
-            <>This replaces their sharing settings. {sharedAs(workspace, target)}</>
-          )}
-        </p>
+        <p className="quiet">{note(target, chosen !== (current ?? NONE))}</p>
         <Notice problem={action.problem} />
         <div className="share-acts">
           <Button
@@ -119,7 +153,7 @@ export function MoveDialog({
               (chosen === NEW && name.trim() === "")
             }
           >
-            Move
+            {act}
           </Button>
           <button type="button" className="plain" onClick={onClose}>
             Cancel

@@ -2,7 +2,7 @@ import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { choiceRequest } from "./choices/route";
 import { controlNameForOwner } from "./auth";
-import { cloudflareRequest } from "./cloudflare-deploy";
+import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { connectorById } from "./connectors";
 import {
   connectEntry,
@@ -273,6 +273,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       const pushes = credential === undefined ? undefined : pushesIn(forwarded);
       const token = forwarded.headers.get("authorization");
       const response = await this.#forward(forwarded, route, runners, credential);
+      const copy = deployedTestCopy(forwarded);
+      if (credential === "cloudflare-deploy" && copy !== undefined && response.ok) {
+        this.ctx.waitUntil(this.#recordTestCopy(agentId, copy));
+      }
       if (pushes !== undefined && response.ok) {
         this.ctx.waitUntil(this.#recordPushes(agentId, pushes(response), token ?? ""));
       }
@@ -344,6 +348,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(JSON.stringify({ event: "pushes_unrecorded", error: formatError(error) }));
+    }
+  }
+
+  /** Tells Control who deployed a test copy, so that what it costs counts as that agent's. */
+  async #recordTestCopy(agentId: string, worker: string): Promise<void> {
+    try {
+      await this.#control().recordTestCopy(agentId, worker);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "test_copy_unrecorded", error: formatError(error) }));
     }
   }
 

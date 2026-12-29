@@ -571,6 +571,15 @@ async function checkedRequest(request: Request, account: string, token: string):
   throw new Refused("Not a change agents may make");
 }
 
+/** The test copy that `request` uploads. */
+export function deployedTestCopy({ method, url }: Request): string | undefined {
+  const [, worker, rest] =
+    /\/workers\/scripts\/([^/]+)(\/versions)?$/.exec(new URL(url).pathname) ?? [];
+  return isTestCopyName(worker) && method === (rest === undefined ? "PUT" : "POST")
+    ? worker
+    : undefined;
+}
+
 /** Validate a placeholder request before attaching the deploy credential. */
 export async function cloudflareRequest(
   request: Request,

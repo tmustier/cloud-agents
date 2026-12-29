@@ -4,13 +4,13 @@
 
 Both are in the menu on a phone and below the list on a wide screen, above “Settings”, and in the palette. They keep two kinds of figure apart and never add them up. **Models** (`/settings/models`) has the providers to sign in to, what is left of each subscription, and what the agents used, weighed at the prices of the providers’ APIs, which a subscription doesn’t charge. **Cost** (`/cost`) is what the reader is charged for a calendar month, and the place to have an agent look into it. The old `/usage` opens Cost.
 
-Source: `web/menu.tsx`, `web/models-page.tsx`, `web/usage-models.tsx`, `web/cost.tsx`, `web/usage-bills.tsx`, `web/cost-ask.tsx`, `src/control.ts`.
+Source: `web/menu.tsx`, `web/models-page.tsx`, `web/usage-models.tsx`, `web/cost.tsx`, `web/usage-bills.tsx`, `web/usage-projects.tsx`, `web/cost-ask.tsx`, `src/cost-sources.ts`, `src/control.ts`.
 
 ## The simple case
 
 On Models, the row of a provider you signed in to says “76% left” with a bar, when that resets, and what is left of its other windows. Open the row to change the sign-in. Below the providers, “Used by your agents” starts on “7d”.
 
-Cost starts on this month. It shows the figures last seen on this device at once, then those the Worker has, and says “Updating…” at the top while Cloudflare and GitHub are asked for newer ones. The first time, “Adding up December…” and an outline of the page stand there. Then come a total, a column for each day and tables by service, agent, scheduled job and project. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
+Cost starts on this month. It shows the figures last seen on this device at once, then those the Worker has, and says “Updating…” at the top while Cloudflare and GitHub are asked for newer ones. The first time, “Adding up December…” and an outline of the page stand there. Then come a total, a column for each day and tables by project, service, agent, and what no agent had. The project table has what is billed, and beside it what the models would have cost without the subscriptions that cover them. Below the projects, “Not in a project” lists what has none yet by its name, such as the Worker “kb-view”: “Choose project” puts all its cost, past months too, in one. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
 
 - **Alerts**, once a “Cloudflare costs” key is stored. After each day, when a Cloudflare service cost a multiple of its usual day and at least so much, or the whole account cost more than an amount, an agent looks into it. The choice is whether it fixes what is safe to fix, only reports, or does not start.
 - **Idle sandboxes**: how many minutes after an agent’s last command its sandbox stops, how long while a program still waits there, and how long after its owner used it or wrote to its agent. An agent that runs follows a change from its next step, one that rests from its next message. “Test on past days” opens New agent with the task to work out what other times would have cost.
@@ -61,11 +61,11 @@ Source: `web/usage-bills.tsx`, `web/usage-models.tsx`, `web/hooks.ts`, `src/cont
 
 **Cost: service.** Cloudflare by product, GitHub by product, each provider whose models are paid by key, and the fixed plans. GitHub Actions has its minutes too, and a line says how much of the plan’s allowance is gone.
 
-**Cost: agent.** An agent answers for its sandbox, its Durable Object, and the Workers Builds and GitHub Actions of the commits it pushed. “No agent” is the rest: databases, storage, jobs, scheduled workflows, and pushes made elsewhere or before pushes were noted.
+**Cost: agent.** An agent answers for its sandbox, its Durable Object, and the Workers Builds and GitHub Actions of the commits it pushed. It also answers for the test copies of cloud-agents it deployed, from 29 December 2026 on. “No agent” is the rest, which “Not by an agent” lists one by one: Workers with the databases, buckets and objects they use, buckets and databases no Worker uses, scheduled jobs, scheduled workflows, builds of pushes made elsewhere or before pushes were noted, and “Deleted Workers”, whose names Cloudflare no longer says.
 
 **Models.** Tokens, and what they would cost at the providers’ API prices. Each table gives a row’s share of that and, on a wide page, its tokens and how much came from the cache.
 
-**Project.** An agent's spend goes to the project the agent is in *now*, or its top parent's; "No project" for agents in none; “Account-wide” for Cloudflare costs no agent of the reader's had (the Worker's own requests, jobs, storage, and other members' sandboxes). Moving an agent to another project moves all its past spend with it. Shown only while no project is selected.
+**Project.** An agent's spend goes to the project the agent is in *now*, or its top parent's; “Agents in no project” for agents in none. An agent that another one started in the repository of another project counts for that project, with those it started itself, wherever the list keeps it. What no agent had counts for the project its owner chose, else for the one with its repository or whose name or repository it is named after (“cloud-agents-files” for “cloud-agents”), else it stands by itself. All jobs without a project of their own are put in one together. Moving an agent to another project moves all its past spend with it. “API price” leaves out models paid by key, which are billed. The table is shown only while no project is selected.
 
 **Model.** One row per model that answered, by its display name. This includes models the owner never chose: the judge's small model has its own row (seen in the offline Worker: one message to one agent produced "Claude Opus 5.5 20" and "Claude Haiku 5.5 20").
 
@@ -135,7 +135,7 @@ Source: `web/figures.tsx`, `web/agent-usage.tsx`, `web/usage-model.ts`.
 
 ## Edge cases
 
-Moving an agent can reassign earlier spend to today’s project. A 90-day view does not guarantee 90 days of history: “Recorded since” identifies the model ledger’s start and a newly connected Cloudflare account has a limited backfill. A judge model can appear even if the reader never picked it.
+Moving an agent, or choosing another project for a Worker, can reassign earlier spend to today’s project. A 90-day view does not guarantee 90 days of history: “Recorded since” identifies the model ledger’s start and a newly connected Cloudflare account has a limited backfill. A judge model can appear even if the reader never picked it. Without the “Cloudflare deploys” key, databases show by the start of their id and Durable Objects under “Deleted Workers”, as only that login can list what belongs to which Worker.
 
 ## Open questions and verification
 

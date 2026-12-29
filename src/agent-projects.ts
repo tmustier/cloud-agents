@@ -1,3 +1,5 @@
+import { projectNamed, unitOf } from "./cost-sources.ts";
+import type { CostSource, SourceHome } from "./cost-sources.ts";
 import { parseSharing } from "./sharing.ts";
 import type { Sharing } from "./sharing.ts";
 import type { Sql } from "./sql.ts";
@@ -52,6 +54,9 @@ export class AgentProjects {
     sql.exec(`CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, repo TEXT COLLATE NOCASE, sharing TEXT,
       created_at INTEGER NOT NULL)`);
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS cost_projects (source TEXT PRIMARY KEY, project TEXT NOT NULL) WITHOUT ROWID",
+    );
   }
 
   /** By name, each with how many agents no other agent started are in it. */
@@ -142,6 +147,7 @@ export class AgentProjects {
       return false;
     }
     this.#sql.exec("UPDATE agents SET project = NULL WHERE project = ?", id);
+    this.#sql.exec("DELETE FROM cost_projects WHERE project = ?", id);
     this.#sql.exec("DELETE FROM projects WHERE id = ?", id);
     return true;
   }
@@ -173,6 +179,39 @@ export class AgentProjects {
     for (const agent of agents) {
       this.#sql.exec("UPDATE agents SET project = ? WHERE id = ?", id ?? null, agent);
     }
+  }
+
+  /** Where the cost of each of `sources` counts: where its owner said, or in the project it is named after. */
+  homesOf(sources: Iterable<CostSource>): Array<SourceHome> {
+    const projects = this.all();
+    const chosen = new Map(
+      this.#sql
+        .exec<{ source: string; project: string }>("SELECT source, project FROM cost_projects")
+        .toArray()
+        .map((row) => [row.source, row.project]),
+    );
+    return [...new Set(sources)].map((source) => {
+      const picked = chosen.get(source) ?? chosen.get(unitOf(source));
+      const project = picked ?? projectNamed(source, projects);
+      return { source, isChosen: picked !== undefined, ...(project !== undefined && { project }) };
+    });
+  }
+
+  /** Counts `source` for a project from now on, its past cost too; undefined takes the choice back. */
+  chooseHome(source: CostSource, project: string | undefined): boolean {
+    if (project === undefined) {
+      this.#sql.exec("DELETE FROM cost_projects WHERE source = ?", source);
+      return true;
+    }
+    if (this.get(project) === undefined) {
+      return false;
+    }
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO cost_projects (source, project) VALUES (?, ?)",
+      source,
+      project,
+    );
+    return true;
   }
 
   /**

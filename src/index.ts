@@ -80,6 +80,7 @@ import type { SlackAnswer, SlackCommand } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
+import { isCostSource } from "./cost-sources";
 import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
@@ -1018,6 +1019,15 @@ async function answerApi(
       }
       await control.setCostSettings(settings);
       return json({ ok: true });
+    }
+    if (parts[0] === "cost-projects" && request.method === "PUT" && parts.length === 1) {
+      const { source, project } = await readOptionalJsonObject(request);
+      if (!isCostSource(source) || (project !== null && typeof project !== "string")) {
+        return json({ error: "source must be one of a bill, project an id or null" }, 400);
+      }
+      return (await control.setCostProject(source, project ?? undefined))
+        ? json({ ok: true })
+        : json({ error: "no such project" }, 404);
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
       const monthly = parsePrice((await readOptionalJsonObject(request))["monthly"]);

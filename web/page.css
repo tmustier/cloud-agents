@@ -727,9 +727,15 @@ p.under {
   text-align: start;
 }
 
-.used th > a + button.link {
+.used th > :is(a + button.link, .choose) {
   display: block;
   font-size: var(--text-label);
+}
+
+.used .part > th {
+  padding-block-start: 18px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
 }
 
 .used .within > :is(th, td) {
@@ -9205,6 +9211,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     position: absolute;
     inset: -12px 0;
     content: "";
+  }
+
+  .used th > button + .choose::after {
+    inset: 0 0 -12px;
   }
 
   .track a::after {

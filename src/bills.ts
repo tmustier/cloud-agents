@@ -1,5 +1,6 @@
 import type { CloudflareBill, CloudflareRow } from "./cloudflare-costs";
 import type { CostSettings } from "./cost-settings";
+import type { SourceHome } from "./cost-sources";
 import type { GitHubBill, GitHubRow } from "./github-costs";
 
 /** What a provider with a key of its own, not a subscription, charges for a model on a day, at its list price. */
@@ -31,12 +32,23 @@ export type Bills = {
   /** Absent until the owner gives Control a key to read it. */
   github?: GitHubBill;
   keys: Array<KeyRow>;
+  /**
+   * What the agents used of models that a subscription covers, at the prices of the providers' APIs. This and the next
+   * two are absent from bills that a device kept before 29 December 2026.
+   */
+  covered?: Array<{ day: string; agentId: string; cost: number }>;
+  /** Every source in the rows above, and the project it counts for. */
+  sources?: Array<SourceHome>;
+  projects?: Array<CostProject>;
   plans: Array<PlanPrice>;
   /** Absent from a Worker of before 29 December 2026. */
   settings?: CostSettings;
   /** Whether Cloudflare or GitHub has to be asked for newer figures, which only an answer with `&kept` leaves out. */
   isOld?: true;
 };
+
+/** A project as costs are told apart by it. */
+export type CostProject = { id: string; name: string; repo?: string };
 
 /** What an agent has added to bills: `own` its own part, `below` that of the agents it started. */
 export type Billed = {

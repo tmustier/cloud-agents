@@ -462,6 +462,57 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("GET", "/bills?month=2026-13")).rejects.toThrow("YYYY-MM");
   });
 
+  it("puts what no agent had in a project from the Cost page, and takes that back", async () => {
+    const { json: made } = await worker.api("POST", "/projects", { name: "Costly" });
+    const project = isJsonObject(made) ? String(made["id"]) : "";
+    await expect(
+      worker.api("PUT", "/cost-projects", { source: "worker:kb", project: "none-such" }),
+    ).rejects.toThrow("no such project");
+    await expect(
+      worker.api("PUT", "/cost-projects", { source: "anything", project }),
+    ).rejects.toThrow("one of a bill");
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        const day = new Date().toISOString().slice(0, 10);
+        const month = day.slice(0, 7);
+        window.homes = {};
+        window.fetch = (input, init) => {
+          const path = String(input);
+          if (path.startsWith("/api/cost-projects")) {
+            const { source, project } = JSON.parse(init.body);
+            window.homes[source] = project ?? undefined;
+          }
+          return path.startsWith("/api/bills")
+            ? Promise.resolve(Response.json({
+                month, months: [month], days: [day], plans: [], keys: [], covered: [],
+                projects: [{ id: ${JSON.stringify(project)}, name: "Costly" }],
+                sources: [{ source: "worker:kb", isChosen: false, project: window.homes["worker:kb"] }],
+                cloudflare: { plan: 5, readAt: 1, rows: [{ day, product: "d1", source: "worker:kb", cost: 24 }] },
+              }))
+            : real(input, init);
+        };
+        window.dispatchEvent(new Event("online"));
+      })()`);
+      const press = (within: string, label: string) =>
+        until(
+          `(() => { const one = [...document.querySelectorAll(${JSON.stringify(within)})].find((one) => one.textContent.trim() === ${JSON.stringify(label)}); one?.click(); return one !== undefined; })()`,
+        );
+      await press(".used button", "Choose project");
+      await press("dialog label", "Costly");
+      await press("dialog button", "Save");
+      await until(
+        `document.querySelector('dialog[open]') === null && !document.querySelector('.used').innerText.includes("Choose project")`,
+      );
+      await press(".used button", "Costly");
+      await until(`document.querySelector('.total').innerText.includes("$24.00 in")`);
+      await until(`document.querySelector('.total').innerText.includes("in Costly")`);
+    });
+    await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
+    await worker.api("DELETE", `/projects/${project}`);
+  });
+
   it("answers with the bills it has, and says when Cloudflare is to be asked for newer ones", async () => {
     await worker.api("PUT", "/credentials/cloudflare-analytics", { type: "api_key", key: "none" });
     try {

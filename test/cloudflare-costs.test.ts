@@ -103,11 +103,21 @@ it("bills each day's containers and objects to the owner's agent, the job or the
         agentId: "a1",
         cost: Number((hour + 600 * 0.00002).toFixed(6)),
       },
-      { day: "2026-12-25", product: "sandboxes", cost: Number(hour.toFixed(6)) },
-      { day: "2026-12-26", product: "jobs", job: "nightly", cost: Number((2 * hour).toFixed(6)) },
+      {
+        day: "2026-12-25",
+        product: "sandboxes",
+        source: "members",
+        cost: Number(hour.toFixed(6)),
+      },
+      {
+        day: "2026-12-26",
+        product: "jobs",
+        source: "job:nightly",
+        cost: Number((2 * hour).toFixed(6)),
+      },
       { day: "2026-12-26", product: "containers", cost: Number(hour.toFixed(6)) },
       { day: "2026-12-25", product: "durableObjects", agentId: "a1", cost: 1 },
-      { day: "2026-12-25", product: "durableObjects", cost: 0.5 },
+      { day: "2026-12-25", product: "durableObjects", source: "members", cost: 0.5 },
       { day: "2026-12-25", product: "workers", cost: 0.6 },
     ]),
   );
@@ -182,10 +192,11 @@ it("gives build minutes to the agents whose pushes were built, never more than C
     book
       .bill("ada", "2026-12", builds)
       .rows.filter((row) => row.day === day)
-      .map(({ agentId, cost }) => [agentId, Number(cost.toFixed(4))]);
+      .map(({ agentId, source, cost }) => [agentId ?? source, Number(cost.toFixed(4))]);
   expect(costs("2026-12-24")).toEqual([
     ["a1", 0.2],
-    [undefined, 0.3],
+    ["members", 0.05],
+    ["builds", 0.25],
   ]);
   expect(costs("2026-12-25")).toEqual([
     ["a1", 0.0375],
@@ -358,9 +369,9 @@ it("names the dearest agents and jobs of a day, and briefs the agent that looks 
     ],
   });
   await book.read(ask, "acct", AGENTS, NOW);
-  expect(book.dearest("2026-12-25", 5).map(({ subject }) => subject)).toEqual([
-    "agent:a1",
-    "job:nightly",
+  expect(book.dearest("2026-12-25", 5).map(({ payer }) => payer)).toEqual([
+    { agentId: "a1" },
+    { source: "job:nightly" },
   ]);
   const of = {
     jump: { text: "Cloudflare cost $9.00 on 2026-12-25 at list price.", jumped: true },
@@ -419,4 +430,118 @@ it("writes on a reread only the figures that changed, once each however many row
   expect(
     sql.exec("SELECT day, subject, quantity FROM cloudflare_usage ORDER BY day").toArray(),
   ).toEqual([{ day: "2026-12-25", subject: "agent:a1", quantity: 40 }]);
+});
+
+const COPY = "cloud-agents-test-my1";
+
+/** Cloudflare's list of namespaces, and its Workers with what each is bound to, in pages of one namespace. */
+function account(workers: Record<string, Array<JsonObject>>, modified = "1") {
+  const asked: Array<string> = [];
+  const namespaces = [
+    { id: "napp", script: "app" },
+    { id: "ncopy", script: COPY },
+  ];
+  const read = async (path: string) => {
+    asked.push(path);
+    const page = /namespaces\?.*page=(\d+)$/.exec(path)?.[1];
+    if (page !== undefined) {
+      return { result: namespaces.slice(Number(page) - 1, Number(page)), total: 2 };
+    }
+    const worker = /^workers\/scripts\/(.+)\/settings$/.exec(path)?.[1];
+    return worker === undefined
+      ? {
+          result: [COPY, ...Object.keys(workers)].map((id) => ({ id, modified_on: modified })),
+          total: undefined,
+        }
+      : { result: { bindings: workers[worker] ?? [] }, total: undefined };
+  };
+  return { read, asked };
+}
+
+const d1 = (id: string) => ({ type: "d1", name: "DB", id });
+const bucket = (name: string) => ({ type: "r2_bucket", name: "FILES", bucket_name: name });
+
+it("counts databases, buckets and objects for the Worker that uses them, and a test copy for its agent", async () => {
+  const book = ledger();
+  const { read, asked } = account({
+    app: [d1("db"), d1("db-2"), bucket("files")],
+    search: [d1("db"), { type: "plain_text", name: "X" }],
+  });
+  await book.resources.readNamespaces(read);
+  await book.resources.readWorkers(read);
+  book.resources.noteDeploy("a1", COPY);
+  const day = "2026-12-25";
+  const rowsWritten = (databaseId: string, millions: number) => ({
+    dimensions: { date: day, databaseId },
+    sum: { rowsRead: 0, rowsWritten: millions * 1e6 },
+  });
+  const { ask } = cloudflare({
+    containersUsageAdaptiveGroups: [
+      ...spentAllowance.containersUsageAdaptiveGroups,
+      ...["ncopy", "napp", "ndeleted"].map((applicationId) => {
+        const one = container(day, `o-${applicationId}`, 1, 0);
+        return { ...one, dimensions: { ...one.dimensions, applicationId } };
+      }),
+    ],
+    durableObjectsPeriodicGroups: [
+      {
+        dimensions: { date: day, name: "ada:retry", objectId: "o-ncopy", namespaceId: "ncopy" },
+        sum: { duration: 0 },
+      },
+    ],
+    d1AnalyticsAdaptiveGroups: [
+      rowsWritten("db", 60),
+      rowsWritten("db-2", 30),
+      rowsWritten("db-alone", 10),
+    ],
+    r2StorageAdaptiveGroups: [
+      { dimensions: { date: day, bucketName: "files" }, max: { payloadSize: 1e13 } },
+      { dimensions: { date: day, bucketName: "backup" }, max: { payloadSize: 1e13 } },
+    ],
+  });
+  await book.read(ask, "acct", AGENTS, NOW);
+  const rows = book
+    .bill("ada", "2026-12", NO_BUILDS)
+    .rows.filter((row) => row.day === day)
+    .map(({ product, agentId, source = "", cost }) =>
+      [product, agentId ?? source, cost.toFixed(2)].join(" "),
+    );
+  const hour = "0.06";
+  expect(new Set(rows)).toEqual(
+    new Set([
+      `testCopies a1 ${hour}`,
+      `containers worker:app ${hour}`,
+      // Its application's id is all Cloudflare still says of it.
+      `containers gone ${hour}`,
+      "d1 worker:app 45.00",
+      "d1 d1:db-alone 5.00",
+      "r2 worker:app 4.78",
+      "r2 r2:backup 4.78",
+    ]),
+  );
+  expect(book.spentByAgent(() => NO_BUILDS).get("a1")).toBeCloseTo(Number(hour), 2);
+
+  const settings = () => asked.filter((path) => path.endsWith("/settings")).length;
+  expect(settings()).toBe(2);
+  await book.resources.readWorkers(read);
+  expect(settings()).toBe(2);
+  const changed = account({ app: [], search: [d1("db")] }, "2");
+  await book.resources.readWorkers(changed.read);
+  expect(book.resources.workerOf()("d1:db")).toBe("search");
+});
+
+it("reads again what it had kept before it told databases, buckets and Workers apart", async () => {
+  const sql = nodeSql();
+  sql.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, owner TEXT)");
+  const { ask, asked } = cloudflare({});
+  await new CloudflareLedger(sql).read(ask, "acct", AGENTS, NOW);
+  expect(new CloudflareLedger(sql).readAt()).toBe(NOW);
+  sql.exec("DROP TABLE cloudflare_owned");
+  const book = new CloudflareLedger(sql);
+  expect(book.readAt()).toBeUndefined();
+  asked.length = 0;
+  await book.read(ask, "acct", AGENTS, NOW);
+  expect(
+    asked.every(({ variables }) => "from" in variables || variables["start"] === "2026-11-26"),
+  ).toBe(true);
 });

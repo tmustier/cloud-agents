@@ -56,7 +56,7 @@ const COLUMNS = [
 function Report({ report, agents }: { report: UsageReport; agents: ReadonlyArray<AgentRow> }) {
   const [span, setSpan] = useState<Span>();
   const [project, setProject] = useState<string>();
-  const places = useMemo(() => placesOf(agents), [agents]);
+  const places = useMemo(() => placesOf(agents, report.projects), [agents, report.projects]);
   const inProject = useMemo(
     () =>
       project === undefined

@@ -99,11 +99,47 @@ it("puts each agent with the one its owner started, and in its project or its st
   expect(places.projectOf({ agentId: "alone" })).toBe(NO_PROJECT);
   expect(["p-site", NO_PROJECT, ACCOUNT, "p-gone"].map(places.projectName)).toEqual([
     "Site",
-    "No project",
+    "Agents in no project",
     "Account-wide",
     "p-gone",
   ]);
   expect(places.projectOf({})).toBe(ACCOUNT);
+});
+
+it("counts an agent for the project whose repository it works in, when another agent started it", () => {
+  const trip = { id: "p-trip", name: "Trip" };
+  const app = { id: "p-app", name: "App", repo: "ada/app" };
+  const places = placesOf(
+    [
+      { id: "top", project: trip, repo: "Ada/App" },
+      { id: "lead", parentId: "top", project: trip, repo: "Ada/App" },
+      { id: "helper", parentId: "lead", project: trip },
+      { id: "guide", parentId: "top", project: trip },
+      { id: "elsewhere", parentId: "top", project: trip, repo: "ada/other" },
+    ],
+    [trip, app],
+  );
+  const payers = ["top", "lead", "helper", "guide", "elsewhere"].map((agentId) =>
+    places.projectOf({ agentId }),
+  );
+  expect(payers).toEqual(["p-trip", "p-app", "p-app", "p-trip", "p-trip"]);
+});
+
+it("counts what no agent had for its project, or by its own name while it has none", () => {
+  const places = placesOf(
+    [],
+    [{ id: "p-app", name: "App" }],
+    [
+      { source: "worker:app-view", project: "p-app", isChosen: false },
+      { source: "worker:kb", isChosen: false },
+      { source: "job:nightly", isChosen: false },
+    ],
+  );
+  const keys = ["worker:app-view", "worker:kb", "job:nightly"].map((source) =>
+    places.projectOf({ source }),
+  );
+  expect(keys).toEqual(["p-app", "worker:kb", "jobs"]);
+  expect(keys.map(places.projectName)).toEqual(["App", "kb", "Scheduled jobs"]);
 });
 
 it("shows a pressed day, then the days to the next one pressed, then all", () => {
@@ -117,9 +153,6 @@ it("shows a pressed day, then the days to the next one pressed, then all", () =>
 
 it("lists what is billed by service, without the fixed plans", () => {
   const charges = chargesOf({
-    month: "2026-12",
-    months: ["2026-12"],
-    days: ["2026-12-26"],
     cloudflare: {
       plan: 5,
       rows: [
@@ -133,7 +166,6 @@ it("lists what is billed by service, without the fixed plans", () => {
       ],
     },
     keys: [{ day: "2026-12-26", model: "openrouter/x/big-1", agentId: "b", cost: 2 }],
-    plans: [{ provider: "anthropic", monthly: 200 }],
   });
   expect(chargedBy(charges, ({ service }) => service)).toEqual([
     { key: "openrouter", cost: 2, minutes: 0 },

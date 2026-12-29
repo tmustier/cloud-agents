@@ -1,14 +1,19 @@
+import { CloudflareResources } from "./cloudflare-resources";
+import type { Payer } from "./cloudflare-resources";
+import type { CostSource } from "./cost-sources";
 import { FIX_COSTS, REPORT_COSTS } from "./agent-rules";
 import { USUAL_ALERTS } from "./cost-settings";
 import type { CostAlerts } from "./cost-settings";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { formatError, isJsonObject } from "./parse";
 import type { Sql } from "./sql";
+import { isTestCopyName } from "./test-copy";
 
 /** What Cloudflare bills for, as the Cost page names it. Containers are split by what they ran for. */
 export type CloudflareProduct =
   | "sandboxes"
   | "jobs"
+  | "testCopies"
   | "containers"
   | "durableObjects"
   | "workers"
@@ -20,10 +25,10 @@ export type CloudflareProduct =
 export type CloudflareRow = {
   day: string;
   product: CloudflareProduct;
-  /** The owner's agent it was for: its sandbox, its Durable Object, and the builds of the commits it pushed. */
+  /** The owner's agent it was for: its sandbox, its Durable Object, its test copies, and the builds of its pushes. */
   agentId?: string;
-  /** The scheduled job whose container it was. */
-  job?: string;
+  /** What it was for when no agent's. */
+  source?: CostSource;
   cost: number;
 };
 
@@ -131,7 +136,10 @@ const R2_CLASS_A = new Set([
   "PutBucketLifecycleConfiguration",
 ]);
 
-/** One meter's amount on a day, for whom: `agent:<id>`, `job:<name>` or "" for the account. */
+/**
+ * One meter's amount on a day, for what: `agent:<id>`, `job:<name>`, `worker:<name>`, `namespace:<id>`, `d1:<id>`,
+ * `r2:<bucket>`, or "" for the account.
+ */
 export type Reading = { day: string; meter: MeterName; subject: string; quantity: number };
 
 /** What one reading added to a month's bill. */
@@ -150,19 +158,31 @@ type Dataset = {
 };
 
 /** The agents an object's name may be, and the name of each Durable Object seen, by its id. */
-type Known = { agents: ReadonlySet<string>; names: ReadonlyMap<string, string> };
+type Known = {
+  agents: ReadonlySet<string>;
+  names: ReadonlyMap<string, string>;
+  /** Of a namespace, as `namespace:<id>`. */
+  workerOf: (resource: string) => string | undefined;
+};
 
 /**
- * Who a Durable Object, or the container it runs, is for: an agent by its id, or a job by the name `<owner>:<job>` of
- * the object that runs it.
+ * Who a container is for: an agent by the id that names the Durable Object that runs it, a job by that object's name
+ * `<owner>:<job>`, or the namespace, whose id is that of the container's application without its hyphens.
  */
-function subjectOf(name: string, agents: ReadonlySet<string>): string {
+function containerSubject(name: string, namespace: string, { agents, workerOf }: Known): string {
   if (agents.has(name)) {
     return `agent:${name}`;
   }
   const job = /^[^:]+:([a-z0-9][a-z0-9-]*)$/.exec(name)?.[1];
-  return job === undefined ? "" : `job:${job}`;
+  return job !== undefined && !isTestCopyName(workerOf(namespace))
+    ? `job:${job}`
+    : named(namespace);
 }
+
+/** A subject whose id Cloudflare gave; "" for one it didn't. */
+const named = (subject: string): string => (/:(?:__unknown__)?$/.test(subject) ? "" : subject);
+
+const namespaceOf = (id: unknown): string => `namespace:${text(id).replaceAll("-", "")}`;
 
 const DATASETS: ReadonlyArray<Dataset> = [
   {
@@ -171,12 +191,15 @@ const DATASETS: ReadonlyArray<Dataset> = [
     meters: ["objectDuration", "objectRowsRead", "objectRowsWritten"],
     body: (filter) =>
       `durableObjectsPeriodicGroups(${filter}) {
-        dimensions { date name objectId } sum { duration rowsRead rowsWritten } }`,
+        dimensions { date name objectId namespaceId } sum { duration rowsRead rowsWritten } }`,
     read: (row, { agents }) => {
       const dimensions = part(row, "dimensions");
       const sum = part(row, "sum");
-      const subject = subjectOf(text(dimensions["name"]), agents);
-      return readings(text(dimensions["date"]), subject.startsWith("agent:") ? subject : "", {
+      const name = text(dimensions["name"]);
+      const subject = agents.has(name)
+        ? `agent:${name}`
+        : named(namespaceOf(dimensions["namespaceId"]));
+      return readings(text(dimensions["date"]), subject, {
         objectDuration: amount(sum["duration"]),
         objectRowsRead: amount(sum["rowsRead"]),
         objectRowsWritten: amount(sum["rowsWritten"]),
@@ -190,12 +213,13 @@ const DATASETS: ReadonlyArray<Dataset> = [
     // A container's instance has the id of the Durable Object that runs it.
     body: (filter) =>
       `containersUsageAdaptiveGroups(${filter}) {
-        dimensions { date instanceId } sum { cpuTimeSec allocatedMemory allocatedDisk txBytes } }`,
-    read: (row, { agents, names }) => {
+        dimensions { date instanceId applicationId } sum { cpuTimeSec allocatedMemory allocatedDisk txBytes } }`,
+    read: (row, known) => {
       const dimensions = part(row, "dimensions");
       const sum = part(row, "sum");
-      const name = names.get(text(dimensions["instanceId"])) ?? "";
-      return readings(text(dimensions["date"]), subjectOf(name, agents), {
+      const name = known.names.get(text(dimensions["instanceId"])) ?? "";
+      const subject = containerSubject(name, namespaceOf(dimensions["applicationId"]), known);
+      return readings(text(dimensions["date"]), subject, {
         containerCpu: amount(sum["cpuTimeSec"]),
         containerMemory: amount(sum["allocatedMemory"]) / GIB,
         containerDisk: amount(sum["allocatedDisk"]) / GB,
@@ -208,11 +232,14 @@ const DATASETS: ReadonlyArray<Dataset> = [
     field: "durableObjectsInvocationsAdaptiveGroups",
     meters: ["objectRequests"],
     body: (filter) =>
-      `durableObjectsInvocationsAdaptiveGroups(${filter}) { dimensions { date } sum { requests } }`,
-    read: (row) =>
-      readings(text(part(row, "dimensions")["date"]), "", {
+      `durableObjectsInvocationsAdaptiveGroups(${filter}) {
+        dimensions { date namespaceId } sum { requests } }`,
+    read: (row) => {
+      const dimensions = part(row, "dimensions");
+      return readings(text(dimensions["date"]), named(namespaceOf(dimensions["namespaceId"])), {
         objectRequests: amount(part(row, "sum")["requests"]),
-      }),
+      });
+    },
   },
   {
     name: "Durable Object storage",
@@ -220,10 +247,12 @@ const DATASETS: ReadonlyArray<Dataset> = [
     meters: ["objectStorage"],
     body: (filter) =>
       `durableObjectsSqlStorageGroups(${filter}) { dimensions { date namespaceId } max { storedBytes } }`,
-    read: (row) =>
-      readings(text(part(row, "dimensions")["date"]), "", {
+    read: (row) => {
+      const dimensions = part(row, "dimensions");
+      return readings(text(dimensions["date"]), named(namespaceOf(dimensions["namespaceId"])), {
         objectStorage: amount(part(row, "max")["storedBytes"]) / GB,
-      }),
+      });
+    },
   },
   {
     name: "Workers",
@@ -231,11 +260,11 @@ const DATASETS: ReadonlyArray<Dataset> = [
     meters: ["workerRequests", "workerCpu"],
     body: (filter) =>
       `workersInvocationsAdaptive(${filter}) {
-        dimensions { date eventType } sum { requests cpuTimeUs } }`,
+        dimensions { date eventType scriptName } sum { requests cpuTimeUs } }`,
     read: (row) => {
       const dimensions = part(row, "dimensions");
       const sum = part(row, "sum");
-      return readings(text(dimensions["date"]), "", {
+      return readings(text(dimensions["date"]), named(`worker:${text(dimensions["scriptName"])}`), {
         // Tail Workers' invocations are not billed as requests; their CPU time is.
         workerRequests: dimensions["eventType"] === "tail" ? 0 : amount(sum["requests"]),
         workerCpu: amount(sum["cpuTimeUs"]) / 1000,
@@ -248,12 +277,13 @@ const DATASETS: ReadonlyArray<Dataset> = [
     meters: ["r2ClassA", "r2ClassB"],
     byTime: true,
     body: (filter) =>
-      `r2OperationsAdaptiveGroups(${filter}) { dimensions { date actionType } sum { requests } }`,
+      `r2OperationsAdaptiveGroups(${filter}) {
+        dimensions { date actionType bucketName } sum { requests } }`,
     read: (row) => {
       const dimensions = part(row, "dimensions");
       const action = text(dimensions["actionType"]);
       const requests = R2_FREE.has(action) ? 0 : amount(part(row, "sum")["requests"]);
-      return readings(text(dimensions["date"]), "", {
+      return readings(text(dimensions["date"]), named(`r2:${text(dimensions["bucketName"])}`), {
         r2ClassA: R2_CLASS_A.has(action) ? requests : 0,
         r2ClassB: R2_CLASS_A.has(action) ? 0 : requests,
       });
@@ -267,8 +297,9 @@ const DATASETS: ReadonlyArray<Dataset> = [
       `r2StorageAdaptiveGroups(${filter}) {
         dimensions { date bucketName } max { payloadSize metadataSize } }`,
     read: (row) => {
+      const dimensions = part(row, "dimensions");
       const max = part(row, "max");
-      return readings(text(part(row, "dimensions")["date"]), "", {
+      return readings(text(dimensions["date"]), named(`r2:${text(dimensions["bucketName"])}`), {
         r2Storage: (amount(max["payloadSize"]) + amount(max["metadataSize"])) / GB,
       });
     },
@@ -278,10 +309,12 @@ const DATASETS: ReadonlyArray<Dataset> = [
     field: "d1AnalyticsAdaptiveGroups",
     meters: ["d1RowsRead", "d1RowsWritten"],
     body: (filter) =>
-      `d1AnalyticsAdaptiveGroups(${filter}) { dimensions { date } sum { rowsRead rowsWritten } }`,
+      `d1AnalyticsAdaptiveGroups(${filter}) {
+        dimensions { date databaseId } sum { rowsRead rowsWritten } }`,
     read: (row) => {
+      const dimensions = part(row, "dimensions");
       const sum = part(row, "sum");
-      return readings(text(part(row, "dimensions")["date"]), "", {
+      return readings(text(dimensions["date"]), named(`d1:${text(dimensions["databaseId"])}`), {
         d1RowsRead: amount(sum["rowsRead"]),
         d1RowsWritten: amount(sum["rowsWritten"]),
       });
@@ -294,10 +327,12 @@ const DATASETS: ReadonlyArray<Dataset> = [
     body: (filter) =>
       `d1StorageAdaptiveGroups(${filter}) {
         dimensions { date databaseId } max { databaseSizeBytes } }`,
-    read: (row) =>
-      readings(text(part(row, "dimensions")["date"]), "", {
+    read: (row) => {
+      const dimensions = part(row, "dimensions");
+      return readings(text(dimensions["date"]), named(`d1:${text(dimensions["databaseId"])}`), {
         d1Storage: amount(part(row, "max")["databaseSizeBytes"]) / GB,
-      }),
+      });
+    },
   },
   {
     name: "Workers Builds",
@@ -423,12 +458,17 @@ type ReadRow = {
 const usageKey = ({ day, meter, subject }: { day: string; meter: string; subject: string }) =>
   JSON.stringify([day, meter, subject]);
 
-/** Control's copy of what Cloudflare's analytics counted, by day, meter and agent or job. */
+/** Control's copy of what Cloudflare's analytics counted, by day, meter and what it was for. */
 export class CloudflareLedger {
+  readonly resources: CloudflareResources;
   readonly #sql: Sql;
 
   constructor(sql: Sql) {
     this.#sql = sql;
+    const namedResources =
+      sql.exec("SELECT name FROM sqlite_master WHERE name = 'cloudflare_owned'").toArray().length >
+      0;
+    this.resources = new CloudflareResources(sql);
     sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_usage (
       day TEXT NOT NULL, meter TEXT NOT NULL, subject TEXT NOT NULL, quantity REAL NOT NULL,
       PRIMARY KEY (day, meter, subject)) WITHOUT ROWID`);
@@ -436,6 +476,10 @@ export class CloudflareLedger {
       object_id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_reads (
       dataset TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT)`);
+    if (!namedResources) {
+      // What was read before 29 December 2026 doesn't say which database, bucket or Worker it was for.
+      sql.exec("UPDATE cloudflare_reads SET read_at = NULL, good_at = NULL");
+    }
   }
 
   invalidate(): void {
@@ -473,7 +517,7 @@ export class CloudflareLedger {
         if (dataset.field === OBJECTS) {
           this.#name(rows);
         }
-        const known = { agents, names: this.#names() };
+        const known = { agents, names: this.#names(), workerOf: this.resources.workerOf() };
         this.#keep(
           dataset.meters,
           start,
@@ -518,12 +562,13 @@ export class CloudflareLedger {
       this.#sql
         .exec<{ id: string }>("SELECT id FROM agents WHERE owner = ?", owner)
         .toArray()
-        .map(({ id }) => `agent:${id}`),
+        .map(({ id }) => id),
     );
+    const payerOf = this.resources.payers();
     const rows = new Map<string, CloudflareRow>();
     for (const { day, meter, subject, cost } of this.#shares(month, builds)) {
-      const row = rowOf(day, METERS[meter].product, subject, mine.has(subject));
-      const key = [row.day, row.product, row.agentId ?? "", row.job ?? ""].join("\n");
+      const row = rowOf(day, METERS[meter].product, payerOf(subject), mine);
+      const key = [row.day, row.product, row.agentId ?? "", row.source ?? ""].join("\n");
       const sum = rows.get(key) ?? row;
       sum.cost += cost;
       rows.set(key, sum);
@@ -608,9 +653,10 @@ export class CloudflareLedger {
     return jumpOf(day, costs, alerts);
   }
 
-  /** The agents and jobs that cost the most on `day`, dearest first, by subject: `agent:<id>` or `job:<name>`. */
-  dearest(day: string, count: number): Array<{ subject: string; cost: number }> {
-    const costs = new Map<string, number>();
+  /** The agents and sources that cost the most on `day`, dearest first. */
+  dearest(day: string, count: number): Array<{ payer: Payer; cost: number }> {
+    const payerOf = this.resources.payers();
+    const costs = new Map<string, { payer: Payer; cost: number }>();
     for (const { meter, subject, quantity } of this.#sql
       .exec<{ meter: string; subject: string; quantity: number }>(
         "SELECT meter, subject, quantity FROM cloudflare_usage WHERE day = ? AND subject != ''",
@@ -618,23 +664,24 @@ export class CloudflareLedger {
       )
       .toArray()) {
       if (isMeterName(meter)) {
-        costs.set(subject, (costs.get(subject) ?? 0) + dayCost(METERS[meter], quantity, day));
+        const payer = payerOf(subject);
+        const key = payer.agentId ?? payer.source ?? "";
+        const { cost } = costs.get(key) ?? { cost: 0 };
+        costs.set(key, { payer, cost: cost + dayCost(METERS[meter], quantity, day) });
       }
     }
-    return [...costs]
-      .map(([subject, cost]) => ({ subject, cost }))
-      .toSorted((a, b) => b.cost - a.cost)
-      .slice(0, count);
+    return [...costs.values()].toSorted((a, b) => b.cost - a.cost).slice(0, count);
   }
 
   /** What each agent has added to the account's bills in every month kept, by its id. */
   spentByAgent(buildsIn: (month: string) => BuildMinutes): Map<string, number> {
+    const payerOf = this.resources.payers();
     const spent = new Map<string, number>();
     for (const month of this.months().months) {
       for (const { subject, cost } of this.#shares(month, buildsIn(month))) {
-        if (subject.startsWith("agent:")) {
-          const id = subject.slice("agent:".length);
-          spent.set(id, (spent.get(id) ?? 0) + cost);
+        const { agentId } = payerOf(subject);
+        if (agentId !== undefined) {
+          spent.set(agentId, (spent.get(agentId) ?? 0) + cost);
         }
       }
     }
@@ -748,20 +795,25 @@ async function readWindow(
 function rowOf(
   day: string,
   product: Meter["product"],
-  subject: string,
-  isMine: boolean,
+  { agentId, source, isCopy }: Payer,
+  mine: ReadonlySet<string>,
 ): CloudflareRow {
-  const isAgent = subject.startsWith("agent:");
-  const row: CloudflareRow = { day, product, cost: 0 };
-  if (product === "containers") {
-    row.product = isAgent ? "sandboxes" : subject.startsWith("job:") ? "jobs" : "containers";
-  }
-  if (isAgent && isMine) {
-    row.agentId = subject.slice("agent:".length);
-  } else if (subject.startsWith("job:")) {
-    row.job = subject.slice("job:".length);
-  }
-  return row;
+  const isMine = agentId !== undefined && mine.has(agentId);
+  const whose =
+    source ?? (agentId === undefined ? (product === "builds" ? "builds" : undefined) : "members");
+  const containers = isCopy
+    ? "testCopies"
+    : agentId !== undefined
+      ? "sandboxes"
+      : source?.startsWith("job:")
+        ? "jobs"
+        : "containers";
+  return {
+    day,
+    product: product === "containers" ? containers : product,
+    ...(isMine ? { agentId } : whose !== undefined && { source: whose }),
+    cost: 0,
+  };
 }
 
 // agent-default (not a user rule): 2026-12-26 — days a product's usual cost is the median of.
@@ -832,8 +884,8 @@ export function investigationTask(of: {
 }): string {
   const dearest =
     of.dearest.length === 0
-      ? "No agent or job of yours stands out that day."
-      : `The agents and jobs that cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
+      ? "Nothing stands out that day."
+      : `What cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
   return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.jump.text}
 
 ${dearest} The Cost page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.

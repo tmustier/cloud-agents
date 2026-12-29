@@ -1726,10 +1726,12 @@ function usageReport(count) {
       }
     }
   }
-  return { since: Date.now() - 40 * DAY_MS, days, rows, byKey: [] };
+  return { since: Date.now() - 40 * DAY_MS, days, rows, byKey: [], projects };
 }
 
 const planPrices = { anthropic: 200 };
+/** The project that each cost no agent had was put in. */
+const costProjects = new Map();
 
 const costSettings = {
   alerts: { then: "fix", times: 3, least: 3, day: 10 },
@@ -1769,9 +1771,10 @@ function bills(asked) {
       }
     }
     cloudflare.push(
-      { day, product: "d1", cost: index === 22 ? 24 : 0.4 },
-      { day, product: "r2", cost: 0.04 },
-      ...(index % 2 === 0 ? [{ day, product: "jobs", job: "nightly", cost: 0.12 }] : []),
+      { day, product: "d1", source: "worker:kb-view", cost: index === 22 ? 24 : 0.4 },
+      { day, product: "r2", source: "r2:files", cost: 0.04 },
+      { day, product: "containers", source: "gone", cost: 0.2 },
+      ...(index % 2 === 0 ? [{ day, product: "jobs", source: "job:nightly", cost: 0.12 }] : []),
     );
     github.push({ day, product: "Actions", cost: 0, minutes: 60, worth: 0.36 });
   }
@@ -1786,6 +1789,17 @@ function bills(asked) {
       github: { readAt: Date.now() - 6 * 60_000, included: 18, rows: github },
     }),
     keys: [],
+    covered: usageReport(days.length).rows.map(({ day, agentId, cost }) => ({
+      day,
+      agentId,
+      cost,
+    })),
+    projects,
+    sources: ["worker:kb-view", "r2:files", "job:nightly", "gone"].map((source) => ({
+      source,
+      isChosen: costProjects.has(source),
+      ...(costProjects.has(source) && { project: costProjects.get(source) }),
+    })),
     settings: costSettings,
     plans: ["anthropic", "openai-codex", "github"].map((provider) => ({
       provider,
@@ -2327,6 +2341,14 @@ async function answer(method, path, body, query) {
       delete planPrices[id];
     } else {
       planPrices[id] = body.monthly;
+    }
+    return { ok: true };
+  }
+  if (kind === "cost-projects") {
+    if (body.project === null) {
+      costProjects.delete(body.source);
+    } else {
+      costProjects.set(body.source, body.project);
     }
     return { ok: true };
   }

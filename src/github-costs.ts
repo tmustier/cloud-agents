@@ -13,6 +13,8 @@ export type GitHubRow = {
   product: string;
   /** The owner's agent whose push started it. */
   agentId?: string;
+  /** Whose it was, `owner/name`, as far as GitHub says. */
+  repo?: string;
   /** After what the plan includes. */
   cost: number;
   /** Of Actions, included ones too. */
@@ -297,13 +299,14 @@ export class GitHubLedger {
       )
       .toArray();
     return used.flatMap(({ day, product, repo, unit, quantity, worth, cost }): Array<GitHubRow> => {
+      const ofRepo = repo === "" ? {} : { repo };
       if (product.toLowerCase() !== ACTIONS || !unit.toLowerCase().startsWith("minute")) {
-        return [{ day, product, cost }];
+        return [{ day, product, ...ofRepo, cost }];
       }
       const { parts, rest } = splitBy(quantity, minutesByAgent(jobs.get(`${day} ${repo}`) ?? []));
       const rowOf = (minutes: number) => {
         const share = quantity === 0 ? 0 : minutes / quantity;
-        return { day, product, cost: cost * share, worth: worth * share, minutes };
+        return { day, product, ...ofRepo, cost: cost * share, worth: worth * share, minutes };
       };
       return [
         ...parts.map((part) => ({ ...rowOf(part.quantity), agentId: part.agentId })),

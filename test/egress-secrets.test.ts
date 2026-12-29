@@ -22,6 +22,7 @@ const secrets = [
 const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
+  recordTestCopy: vi.fn<(agentId: string, worker: string) => Promise<void>>(async () => {}),
   recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
@@ -351,6 +352,8 @@ describe("a sandbox's requests", () => {
     expect(control.recordEgress.mock.calls[1]?.[0]).toMatchObject({
       credential: "cloudflare-deploy",
     });
+    await vi.waitFor(() => expect(control.recordTestCopy).toHaveBeenCalledTimes(1));
+    expect(control.recordTestCopy.mock.calls[0]?.[1]).toBe("cloud-agents-test-example");
   });
 
   it("fail when Control can't say which secrets there are", async () => {

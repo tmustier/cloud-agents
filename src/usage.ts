@@ -1,6 +1,6 @@
 import type { EntryRecord, UsageState } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { Billed } from "./bills";
+import type { Billed, CostProject } from "./bills";
 import type { Sql } from "./sql";
 
 export type ModelUsage = {
@@ -26,6 +26,7 @@ export type UsageReport = {
   rows: Array<UsageRow>;
   /** The providers that charge for it, as the owner signed in with a key and not to a subscription. */
   byKey: Array<string>;
+  projects: Array<CostProject>;
 };
 
 /** `GET /agents/:id/usage`: all an agent has used. */
@@ -58,6 +59,13 @@ export function sumOf(usages: Iterable<ModelUsage>): ModelUsage {
     }
   }
   return sum;
+}
+
+/** What each agent used on each day, whatever the model. */
+export function costByDay(rows: ReadonlyArray<UsageRow>) {
+  return [...Map.groupBy(rows, ({ day, agentId }) => `${day} ${agentId}`).values()].flatMap((own) =>
+    own.slice(0, 1).map(({ day, agentId }) => ({ day, agentId, cost: sumOf(own).cost })),
+  );
 }
 
 export function usageByModel(models: UsageState["models"]): UsageByModel {
@@ -135,7 +143,7 @@ export class UsageLedger {
   }
 
   /** What `owner`'s agents used in the last `count` days. One Control may hold the agents of an earlier owner too. */
-  report(owner: string, count: number, now: number): Omit<UsageReport, "byKey"> {
+  report(owner: string, count: number, now: number): Omit<UsageReport, "byKey" | "projects"> {
     const today = Date.parse(this.#date.format(now));
     const days = Array.from({ length: count }, (_, index) =>
       new Date(today - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),

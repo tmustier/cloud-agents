@@ -150,4 +150,42 @@ describe("the repositories that agents started in before projects had names", ()
     expect(where()).toEqual({ a: "Mine" });
     expect(projects.all().map((project) => project.name)).toEqual(["Mine"]);
   });
+
+  it("have costs that no agent had: those named after them, and those their owner puts there", () => {
+    const { projects } = setUp();
+    const app = projects.add({ name: "App", repo: "ada/app-site" });
+    const media = projects.add({ name: "app-media" });
+    const homes = (...sources: Array<string>) =>
+      projects.homesOf(sources).map(({ project, isChosen }) => [project, isChosen]);
+    expect(
+      homes(
+        "worker:app",
+        "r2:app-media-backup",
+        "repo:ada/app-site",
+        "worker:apple",
+        "job:nightly",
+      ),
+    ).toEqual([
+      [app.id, false],
+      [media.id, false],
+      [app.id, false],
+      [undefined, false],
+      [undefined, false],
+    ]);
+    expect(projects.chooseHome("jobs", media.id)).toBe(true);
+    expect(projects.chooseHome("job:nightly", app.id)).toBe(true);
+    expect(projects.chooseHome("worker:app", media.id)).toBe(true);
+    expect(projects.chooseHome("worker:app", "gone")).toBe(false);
+    expect(homes("job:weekly", "job:nightly", "worker:app")).toEqual([
+      [media.id, true],
+      [app.id, true],
+      [media.id, true],
+    ]);
+    projects.chooseHome("worker:app", undefined);
+    projects.remove(media.id);
+    expect(homes("worker:app", "job:weekly")).toEqual([
+      [app.id, false],
+      [undefined, false],
+    ]);
+  });
 });

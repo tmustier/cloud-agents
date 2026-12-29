@@ -1,5 +1,7 @@
-import type { Bills } from "../src/bills.ts";
+import type { Bills, CostProject } from "../src/bills.ts";
 import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
+import { isCostSource, sourceName, unitOf } from "../src/cost-sources.ts";
+import type { CostSource, SourceHome } from "../src/cost-sources.ts";
 import type { ModelUsage } from "../src/usage.ts";
 import { sumOf } from "../src/usage.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
@@ -54,6 +56,7 @@ const PRODUCTS: Record<CloudflareProduct, string> = {
   durableObjects: "Durable Objects",
   workers: "Workers",
   jobs: "Jobs' containers",
+  testCopies: "Test copies' containers",
   containers: "Other containers",
   r2: "R2 storage",
   d1: "D1 databases",
@@ -68,29 +71,35 @@ export type Charge = {
   /** What of it, in words. */
   part: string;
   agentId?: string | undefined;
-  job?: string | undefined;
+  /** What it was for when no agent's. */
+  source?: CostSource | undefined;
   cost: number;
   /** Of GitHub Actions. */
   minutes: number;
 };
 
 /** Every charge of `bills` that grows with use, whoever sends it. */
-export function chargesOf({ cloudflare, github, keys }: Bills): Array<Charge> {
+export function chargesOf({
+  cloudflare,
+  github,
+  keys,
+}: Pick<Bills, "cloudflare" | "github" | "keys">): Array<Charge> {
   return [
-    ...(cloudflare?.rows ?? []).map(({ day, product, agentId, job, cost }) => ({
+    ...(cloudflare?.rows ?? []).map(({ day, product, agentId, source, cost }) => ({
       day,
       service: "cloudflare",
       part: PRODUCTS[product],
       agentId,
-      job,
+      source,
       cost,
       minutes: 0,
     })),
-    ...(github?.rows ?? []).map(({ day, product, agentId, cost, minutes = 0 }) => ({
+    ...(github?.rows ?? []).map(({ day, product, agentId, repo, cost, minutes = 0 }) => ({
       day,
       service: "github",
       part: product,
       agentId,
+      source: agentId === undefined && repo !== undefined ? `repo:${repo}` : undefined,
       cost,
       minutes,
     })),
@@ -117,10 +126,12 @@ function merged<Row extends { cost: number }>(
   return [...Map.groupBy(rows, keyOf).values()].map((own) => own.reduce(merge));
 }
 
-/** `bills` without the agents and jobs behind its charges, which are most of it. */
+/** `bills` without the agents and other sources of its charges, which are most of it. */
 export function withoutAgents({ cloudflare, github, keys, ...rest }: Bills): Bills {
   return {
     ...rest,
+    covered: [],
+    sources: [],
     ...(cloudflare !== undefined && {
       cloudflare: {
         ...cloudflare,
@@ -179,7 +190,7 @@ export function chargedBy(
     .toSorted((a, b) => b.cost - a.cost || b.minutes - a.minutes);
 }
 
-/** The key of the project of a cost no agent had, such as the Worker's requests. */
+/** The key of the project of a cost that nothing says whose it is. */
 export const ACCOUNT = "";
 /** The key of agents kept in no project. */
 export const NO_PROJECT = "-";
@@ -187,15 +198,47 @@ export const NO_PROJECT = "-";
 type Placed = {
   readonly id: string;
   readonly parentId?: string | undefined;
+  readonly repo?: string | undefined;
   readonly project?: { readonly id: string; readonly name: string } | undefined;
 };
 
-/** Who each agent belongs to: the agent its owner started, at the top of those that started it, and its project. */
-export function placesOf(agents: ReadonlyArray<Placed>) {
+/**
+ * Who each cost belongs to: the agent its owner started, at the top of those that started it, and a project. An agent
+ * that another one started in the repository of another project works for that one, wherever the list keeps it.
+ */
+export function placesOf(
+  agents: ReadonlyArray<Placed>,
+  projects: ReadonlyArray<CostProject> = [],
+  sources: ReadonlyArray<SourceHome> = [],
+) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  const names = new Map(
-    agents.flatMap(({ project }) => (project ? [[project.id, project.name]] : [])),
-  );
+  const names = new Map([
+    ...agents.flatMap(({ project }) => (project ? [[project.id, project.name] as const] : [])),
+    ...projects.map(({ id, name }) => [id, name] as const),
+  ]);
+  const homes = new Map(sources.map((home) => [home.source, home]));
+  const repoOf = new Map(projects.map(({ id, repo }) => [id, repo?.toLowerCase()]));
+  const paidBy = new Map<string, string | undefined>();
+  const payerOf = (id: string): string | undefined => {
+    if (paidBy.has(id)) {
+      return paidBy.get(id);
+    }
+    const { parentId, repo, project } = byId.get(id) ?? {};
+    // Agents that started each other in a circle end here.
+    paidBy.set(id, project?.id);
+    if (parentId === undefined) {
+      return project?.id;
+    }
+    const worksIn = repo?.toLowerCase();
+    const elsewhere =
+      worksIn === undefined || (project && repoOf.get(project.id) === worksIn)
+        ? undefined
+        : projects.find((one) => repoOf.get(one.id) === worksIn)?.id;
+    const isWithParent = project === undefined || project.id === byId.get(parentId)?.project?.id;
+    const payer = elsewhere ?? (isWithParent ? payerOf(parentId) : project.id);
+    paidBy.set(id, payer);
+    return payer;
+  };
   const topOf = (id: string): string => {
     const seen = new Set<string>();
     let at = id;
@@ -208,17 +251,24 @@ export function placesOf(agents: ReadonlyArray<Placed>) {
   };
   return {
     topOf,
-    /** The id of its project, or of its starter's when it is in none; `ACCOUNT` for a cost no agent had. */
-    projectOf: ({ agentId }: { agentId?: string | undefined }): string =>
-      agentId === undefined
-        ? ACCOUNT
-        : ((byId.get(agentId)?.project ?? byId.get(topOf(agentId))?.project)?.id ?? NO_PROJECT),
+    homeOf: (source: CostSource): SourceHome | undefined => homes.get(source),
+    /** The id of a project, `NO_PROJECT` for an agent in none, or the source itself while it has no project. */
+    projectOf: ({
+      agentId,
+      source,
+    }: {
+      agentId?: string | undefined;
+      source?: string | undefined;
+    }) =>
+      agentId !== undefined
+        ? (payerOf(agentId) ?? NO_PROJECT)
+        : source === undefined
+          ? ACCOUNT
+          : (homes.get(source)?.project ?? unitOf(source)),
     projectName: (key: string): string =>
-      key === ACCOUNT
-        ? "Account-wide"
-        : key === NO_PROJECT
-          ? "No project"
-          : (names.get(key) ?? key),
+      key === NO_PROJECT
+        ? "Agents in no project"
+        : (names.get(key) ?? (key === ACCOUNT || isCostSource(key) ? sourceName(key) : key)),
   };
 }
 

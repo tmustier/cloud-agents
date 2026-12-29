@@ -32,6 +32,7 @@ import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import type { CostSettings } from "../src/cost-settings.ts";
+import type { CostSource } from "../src/cost-sources.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
@@ -368,6 +369,9 @@ export const api = {
   billsKept: (month?: string) =>
     read<Bills>(`/bills?kept${month === undefined ? "" : `&month=${month}`}`),
   /** What a subscription costs a month, in dollars; null takes the price away. */
+  /** Counts a cost that no agent had for a project; null takes that back. */
+  setCostProject: (source: CostSource, project: string | null) =>
+    change("/cost-projects", { source, project }, "PUT"),
   setCostSettings: (settings: Partial<CostSettings>) => change("/cost-settings", settings, "PUT"),
   setPlanPrice: (provider: string, monthly: number | null) =>
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),

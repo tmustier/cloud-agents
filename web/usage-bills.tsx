@@ -13,8 +13,9 @@ import { BillsCover, TableCover } from "./usage-cover.tsx";
 import { Choices } from "./usage-choices.tsx";
 import { Days, spanText } from "./usage-days.tsx";
 import { chargedBy, chargesOf, isIn, placesOf, pressed, totalOf } from "./usage-model.ts";
-import type { Charge, Charged, Span } from "./usage-model.ts";
+import type { Charge, Charged, Places, Span } from "./usage-model.ts";
 import { ReadAgain } from "./usage-read.tsx";
+import { ProjectTable, SourceTable } from "./usage-projects.tsx";
 import { AgentTable } from "./usage-table.tsx";
 import type { BillsRead } from "./use-bills.ts";
 
@@ -99,7 +100,20 @@ function Report({
   const [asksMore] = useState(
     () => bills.github === undefined || bills.plans.some(({ monthly }) => monthly === undefined),
   );
-  const places = useMemo(() => placesOf(agents), [agents]);
+  const places = useMemo(
+    () => placesOf(agents, bills.projects, bills.sources),
+    [agents, bills.projects, bills.sources],
+  );
+  const covered = useMemo(
+    () =>
+      part !== undefined
+        ? undefined
+        : (bills.covered ?? []).filter(
+            (row) =>
+              isIn(span, row.day) && (project === undefined || places.projectOf(row) === project),
+          ),
+    [bills.covered, places, project, part, span],
+  );
   const all = useMemo(() => chargesOf(bills), [bills]);
   const inProject = useMemo(
     () => (project === undefined ? all : all.filter((row) => places.projectOf(row) === project)),
@@ -114,6 +128,7 @@ function Report({
   const plans = bills.plans.reduce((sum, { monthly = 0 }) => sum + monthly, 0);
   const fixed = isMonth ? plans + (bills.cloudflare?.plan ?? 0) : 0;
   const total = totalOf(charges).cost + fixed;
+  const worth = (covered ?? []).reduce((sum, { cost }) => sum + cost, 0);
   const isPast = bills.month !== bills.months.at(-1);
   const name = monthName.format(firstOf(bills.month));
   const period = span === undefined ? `in ${name}${isPast ? "" : " so far"}` : spanText(span);
@@ -126,6 +141,9 @@ function Report({
         <span className="quiet">
           Estimate, after what your plans include.
           {isMonth && plans > 0 && ` ${costText(plans)} of it is fixed.`}
+          {project !== undefined &&
+            worth > 0 &&
+            ` Its models would have cost ${costText(worth)} without your subscriptions.`}
         </span>
       </p>
       <Days
@@ -143,6 +161,16 @@ function Report({
         <button type="button" className="plain" onClick={() => setPart(undefined)}>
           Show every service
         </button>
+      )}
+      {byAgent === "loading" && <TableCover title="Project" />}
+      {byAgent === "read" && project === undefined && (
+        <ProjectTable
+          charges={charges}
+          covered={covered}
+          places={places}
+          onPick={setProject}
+          refresh={refresh}
+        />
       )}
       {total > 0 && (
         <CostAsk
@@ -171,31 +199,8 @@ function Report({
       )}
       {asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       {byAgent === "loading" && <TableCover title="Agent" />}
-      {byAgent === "read" && <ByAgent charges={charges} agents={agents} />}
-      {byAgent === "read" && project === undefined && charges.length > 0 && (
-        <table className="used">
-          <thead>
-            <tr>
-              <th scope="col">Project</th>
-              <th scope="col">Billed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {chargedBy(charges, places.projectOf)
-              .filter(isSpent)
-              .map(({ key, cost }) => (
-                <tr key={key}>
-                  <th scope="row">
-                    <button type="button" className="link" onClick={() => setProject(key)}>
-                      {places.projectName(key)}
-                    </button>
-                  </th>
-                  <td>{costText(cost)}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      )}
+      {byAgent === "read" && <ByAgent charges={charges} agents={agents} places={places} />}
+      {byAgent === "read" && <SourceTable charges={charges} places={places} refresh={refresh} />}
       {!asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       <Sources bills={bills} />
     </>
@@ -301,16 +306,15 @@ function Allowance({ bills: { month, months, github } }: { bills: Bills }) {
   );
 }
 
-const JOB = "job:";
-
 function ByAgent({
   charges,
   agents,
+  places,
 }: {
   charges: ReadonlyArray<Charge>;
   agents: ReadonlyArray<AgentRow>;
+  places: Places;
 }) {
-  const places = useMemo(() => placesOf(agents), [agents]);
   const own = charges.filter(({ agentId }) => agentId !== undefined);
   const others = charges.filter(({ agentId }) => agentId === undefined);
   const hasMinutes = charges.some(({ minutes }) => minutes > 0);
@@ -319,46 +323,18 @@ function ByAgent({
     return null;
   }
   return (
-    <>
-      <AgentTable
-        columns={[...(hasMinutes ? [{ name: "Actions" }] : []), { name: "Billed" }]}
-        agents={agents}
-        topOf={places.topOf}
-        byTop={chargedBy(own, ({ agentId = "" }) => places.topOf(agentId)).filter(isSpent)}
-        byAgent={chargedBy(own, ({ agentId = "" }) => agentId).filter(isSpent)}
-        cells={({ cost, minutes }: Charged) => [
-          ...(hasMinutes ? [minutes === 0 ? "–" : `${countText(Math.round(minutes))} min`] : []),
-          costText(cost),
-        ]}
-        rest={{ name: "No agent", row: { key: "", ...rest } }}
-      />
-      <Jobs charges={others} />
-    </>
-  );
-}
-
-function Jobs({ charges }: { charges: ReadonlyArray<Charge> }) {
-  const jobs = chargedBy(
-    charges.filter(({ job }) => job !== undefined),
-    ({ job = "" }) => `${JOB}${job}`,
-  ).filter(isSpent);
-  return jobs.length === 0 ? null : (
-    <table className="used">
-      <thead>
-        <tr>
-          <th scope="col">Scheduled job</th>
-          <th scope="col">Billed</th>
-        </tr>
-      </thead>
-      <tbody>
-        {jobs.map(({ key, cost }) => (
-          <tr key={key}>
-            <th scope="row">{key.slice(JOB.length)}</th>
-            <td>{costText(cost)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <AgentTable
+      columns={[...(hasMinutes ? [{ name: "Actions" }] : []), { name: "Billed" }]}
+      agents={agents}
+      topOf={places.topOf}
+      byTop={chargedBy(own, ({ agentId = "" }) => places.topOf(agentId)).filter(isSpent)}
+      byAgent={chargedBy(own, ({ agentId = "" }) => agentId).filter(isSpent)}
+      cells={({ cost, minutes }: Charged) => [
+        ...(hasMinutes ? [minutes === 0 ? "–" : `${countText(Math.round(minutes))} min`] : []),
+        costText(cost),
+      ]}
+      rest={{ name: "No agent", row: { key: "", ...rest } }}
+    />
   );
 }
 
