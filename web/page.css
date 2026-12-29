@@ -7223,6 +7223,38 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   border-block-start: var(--line);
 }
 
+/* Radius's card as Pi draws it on its Home: its logo's colours across the border, and faint over the card. */
+.radius {
+  --wash: 14%;
+  --radius-symbol-inset: 0;
+  --provider-mark-size: 28px;
+  --rainbow:
+    var(--semantic-color-logo-symbol-3), var(--semantic-color-logo-symbol-2) 35%,
+    var(--semantic-color-logo-symbol-1) 70%, var(--semantic-color-logo-symbol-4);
+}
+
+.radius .settings-card {
+  position: relative;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(
+        color-mix(
+            in oklab,
+            var(--semantic-color-background-canvas) calc(100% - var(--wash)),
+            transparent
+          )
+          0 0
+      )
+      padding-box,
+    linear-gradient(100deg, var(--rainbow)) border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  .radius {
+    --wash: 9%;
+  }
+}
+
 .settings-card button[data-hierarchy="secondary"]:not([data-icon-button]),
 .settings-card a[data-hierarchy="secondary"]:not([data-icon-button]) {
   --button-fill: var(--semantic-color-background-canvas);

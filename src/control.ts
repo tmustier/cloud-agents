@@ -15,6 +15,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
@@ -127,6 +128,7 @@ import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns 
 import type { SignInRow } from "./models";
 import { customProvider, withOwn } from "./own-providers";
 import type { CustomProvider, OwnProviders } from "./own-providers";
+import { namedToMeta } from "./meta-fetch";
 import type {
   CredentialSummary,
   FileRef,
@@ -156,6 +158,7 @@ import type { SlackCall } from "./slack-card-store";
 import { objectName } from "./object-name.ts";
 
 registerLazyOAuthFlows();
+globalThis.fetch = namedToMeta(globalThis.fetch);
 
 const jobThread = (channel: string, ts: string) => `slack-job:${JSON.stringify([channel, ts])}`;
 
@@ -1743,6 +1746,7 @@ export class Control extends DurableObject<Env> {
       title: "Notifications are on",
       body: "This device is told when an agent asks you something, fails or waits for your approval.",
       url: "/",
+      needing: this.#needing(),
     });
     if (first.kind !== "delivered") {
       this.removePushDevice(device.endpoint);
@@ -1791,15 +1795,21 @@ export class Control extends DurableObject<Env> {
         body: words,
         url: `/a/${agentId}`,
         tag: agentId,
+        needing: this.#needing(),
       },
       active,
     );
   }
 
+  /** The number that the app's icon shows. */
+  #needing(): number {
+    return countNeeding(this.listAgents(this.#owner()), Date.now());
+  }
+
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
   async #pushTo(
     devices: ReadonlyArray<PushDevice & { until: number | null }>,
-    message: { title: string; body: string; url: string; tag?: string },
+    message: { title: string; body: string; url: string; tag?: string; needing: number },
     active?: () => boolean,
   ): Promise<Notified> {
     if (devices.length === 0) {

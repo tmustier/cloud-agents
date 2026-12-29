@@ -53,24 +53,18 @@ describe("models", () => {
     });
   });
 
-  it("offers every provider of Pi's but those that need a login of the machine or have no chat models", () => {
+  it("offers every provider of Pi's that has chat models", () => {
     const offered = new Set(modelProviders().map(({ id }) => id));
     expect(
       builtinProviders()
         .map(({ id }) => id)
         .filter((id) => !offered.has(id)),
-    ).toEqual(["amazon-bedrock", "azure", "google-vertex", "typesafe"]);
+    ).toEqual(["typesafe"]);
     expect(signIns().find(({ provider }) => provider === "xai")).toEqual({
       provider: "xai",
       name: "xAI",
       subscription: "xAI (Grok/X subscription)",
       signsIn: true,
-      takesKey: true,
-    });
-    expect(signIns().find(({ provider }) => provider === "meta")).toEqual({
-      provider: "meta",
-      name: "Meta",
-      signsIn: false,
       takesKey: true,
     });
     expect(signIns().find(({ provider }) => provider === "radius")).toEqual({

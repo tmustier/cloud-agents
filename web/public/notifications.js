@@ -87,15 +87,26 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+/** Puts how many agents need their owner on the app's icon, where the system has room for a number. */
+async function badge(needing) {
+  if (typeof needing === "number" && "setAppBadge" in self.navigator) {
+    // Refused while the app is not installed or may not notify.
+    await self.navigator.setAppBadge(needing).catch(() => {});
+  }
+}
+
 self.addEventListener("push", (event) => {
   const said = event.data === null ? {} : event.data.json();
   event.waitUntil(
-    self.registration.showNotification(said.title ?? "Agents", {
-      body: said.body ?? "",
-      tag: said.tag,
-      icon: "/icon.png",
-      data: { url: said.url ?? "/" },
-    }),
+    Promise.all([
+      self.registration.showNotification(said.title ?? "Agents", {
+        body: said.body ?? "",
+        tag: said.tag,
+        icon: "/icon.png",
+        data: { url: said.url ?? "/" },
+      }),
+      badge(said.needing),
+    ]),
   );
 });
 

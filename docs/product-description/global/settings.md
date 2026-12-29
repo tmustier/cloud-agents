@@ -59,16 +59,16 @@ Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
 
 ### Models
 
-`/settings/models` shows Anthropic, OpenAI (ChatGPT), Google Antigravity, xAI and Radius first, then every other provider you use, with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
+`/settings/models` starts with Radius, on a card in its logo’s colours as on Pi’s Home. Below it, in alphabetical order, are Anthropic, Google Antigravity, OpenAI (ChatGPT), xAI and every other provider you use, with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
 
-- “Add provider” lists the others that Pi knows, to look through or search. Each offers its sign-in, its key or both. Some ask for more than a key, such as Cloudflare’s account ID. Amazon Bedrock, Google Vertex AI and Azure are left out: Pi signs in to them with a login or settings of the machine it runs on.
+- “Add provider” lists the others that Pi knows, in alphabetical order, to look through or search. Each offers its sign-in, its key or both. Some ask for more than a key: Cloudflare for the account ID, Azure for the resource and any deployments not named after their model, and Amazon Bedrock for the kind of key (its own or an IAM access key) and the region, whose models it then offers. Google Vertex AI takes an API key, not a service account’s file.
 - “Add custom provider” takes a name, one of three APIs (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages), an HTTPS address, a key and, if you like, the names of its models. Left blank, the provider is asked for them, and a refusal shows with the form still open. “Remove provider” takes it away with its key. Its models count as free in Usage and, unless its list says otherwise, as having a 128,000-token window and no thinking levels.
 
 Radius and custom providers list their own models. They are asked again at sign-in and when the last list is over an hour old, so a new model appears without a release.
 
 “Asking the provider…” can lead to a code to copy and enter in a new tab, a link followed by a code or return address to paste here, or a provider question. “Use a link instead” and “Use a code instead” switch methods where the provider has both. The page checks a waiting sign-in every two seconds when it needs no input here. A failed attempt offers “Try again”. Switching methods, folding this row or leaving Settings ends that attempt; the provider tab may still be open. Opening a *different* provider row need not close this one.
 
-Source: `web/settings-models.tsx`, `src/logins.ts`, `src/own-providers.ts`, `src/models.ts`.
+Source: `web/settings-models.tsx`, `src/logins.ts`, `src/own-providers.ts`, `src/cloud-providers.ts`, `src/models.ts`.
 
 ### Connections
 

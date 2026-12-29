@@ -2,10 +2,10 @@ import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
-import { missedIn, needsOwner } from "./sections.ts";
 import type { Section } from "./sections.ts";
 
 type What =
