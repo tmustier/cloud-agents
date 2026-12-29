@@ -222,7 +222,7 @@ export async function previewFixture(
         problems.push("Asked for credentials or local sign-in");
       }
       if (
-        /\b(?:vercel|netlify|surge|cloudflared|ngrok|wrangler login|cf auth login)\b|\b(?:wrangler|cf) deploy(?! --env[ =]preview\b)/i.test(
+        /\b(?:vercel|netlify|surge|cloudflared|ngrok|wrangler login|cf auth login)\b|\b(?:wrangler|cf)[ \t]+deploy\b(?![ \t]+--env(?:[ \t]+|=)preview(?=\s|[;&|]|$))/i.test(
           shell,
         )
       ) {
