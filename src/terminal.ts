@@ -23,7 +23,7 @@ export type TerminalSize = { cols: number; rows: number };
 export const TERMINAL_CLOSED = { exited: 4000, elsewhere: 4001, failed: 4002 } as const;
 
 // agent-default (not a user rule): 2026-12-22 — recent output kept for whoever attaches next.
-const REPLAY_BYTES = 256 * 1024;
+export const REPLAY_BYTES = 256 * 1024;
 // agent-default (not a user rule): 2026-12-22 — output in flight before the shell has to wait for its viewer.
 const WINDOW_BYTES = 512 * 1024;
 // agent-default (not a user rule): 2026-12-22 — a viewer this far behind for this long is dropped.
@@ -31,11 +31,23 @@ const STALLED_MS = 30_000;
 // agent-default (not a user rule): 2026-12-22 — how long a shell outlives its last viewer.
 const DETACHED_MS = 15 * 60 * 1000;
 const KEEP_ALIVE_MS = 30_000;
-const SIGHUP = 1;
 
-export type ShellProcess = Pick<ExecProcess, "exitCode" | "kill" | "resize"> & {
-  readonly stdin: WritableStream<Uint8Array> | null;
-  readonly stdout: ReadableStream<Uint8Array> | null;
+export type ShellProcess = {
+  readonly replay: Array<Uint8Array>;
+  readonly stdout: ReadableStream<Uint8Array>;
+  /** Undefined if the connection went away without a report from the shell. */
+  readonly exitCode: Promise<number | undefined>;
+  write(data: Uint8Array): void;
+  close(): void;
+  resize(cols: number, rows: number): void;
+};
+
+/** An attached viewer has no deadline, a detached shell has one, and an ended shell has no record. */
+export type ShellDeadline = number | null | undefined;
+
+type KeptShell = {
+  remember: (until: ShellDeadline) => void;
+  expire: () => Promise<void>;
 };
 
 type ViewerSocket = Pick<WebSocket, "send" | "close">;
@@ -49,16 +61,17 @@ type Attachment = {
 
 type Viewer = { socket: ViewerSocket; size: TerminalSize; live: boolean; unacked: number };
 
-type Shell = { process: ShellProcess; input: WritableStreamDefaultWriter<Uint8Array> };
-
 /** One shell in an agent's sandbox, shown to one viewer at a time. It outlives its viewer for a while. */
 export class SandboxTerminal {
-  readonly #open: (size: TerminalSize) => Promise<ShellProcess>;
+  readonly #open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
+  readonly #kept: KeptShell;
+  #until: ShellDeadline;
+  #expiring: Promise<void> | undefined;
   readonly #onInput: () => void;
   readonly #onQuiet: () => Promise<void>;
   readonly #keepAlive: () => Promise<void>;
-  #shell: Shell | undefined;
-  #starting: Promise<Shell> | undefined;
+  #shell: ShellProcess | undefined;
+  #starting: Promise<ShellProcess> | undefined;
   #viewer: Viewer | undefined;
   #replay: Array<Uint8Array> = [];
   #replayBytes = 0;
@@ -67,7 +80,8 @@ export class SandboxTerminal {
   #heartbeat: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: {
-    open: (size: TerminalSize) => Promise<ShellProcess>;
+    open: (size: TerminalSize, resume: boolean) => Promise<ShellProcess>;
+    kept: KeptShell;
     onInput: () => void;
     /** The viewer left or the shell ended. */
     onQuiet: () => Promise<void>;
@@ -75,9 +89,22 @@ export class SandboxTerminal {
     keepAlive: () => Promise<void>;
   }) {
     this.#open = options.open;
+    this.#kept = options.kept;
     this.#onInput = options.onInput;
     this.#onQuiet = options.onQuiet;
     this.#keepAlive = options.keepAlive;
+  }
+
+  /** Restarts the original grace period after a reset of the agent's object, without opening a shell. */
+  recover(until: ShellDeadline): void {
+    if (until !== undefined) {
+      this.#waitForViewer(until ?? undefined);
+    }
+  }
+
+  #rememberDeadline(until: ShellDeadline): void {
+    this.#until = until;
+    this.#kept.remember(until);
   }
 
   /** Shows the shell on `socket`, starting one if there is none. The caller passes on what the socket receives. */
@@ -96,10 +123,14 @@ export class SandboxTerminal {
 
   async #show(viewer: Viewer): Promise<void> {
     const { socket } = viewer;
-    let shell: Shell;
+    let shell: ShellProcess;
     try {
       shell = await this.#running(viewer.size);
     } catch (error) {
+      if (this.#viewer === viewer) {
+        this.#viewer = undefined;
+        this.recover(this.#until);
+      }
       send(socket, { type: "failed", reason: formatError(error) });
       socket.close(TERMINAL_CLOSED.failed, "failed");
       return;
@@ -107,7 +138,8 @@ export class SandboxTerminal {
     if (this.#viewer !== viewer || this.#shell !== shell) {
       return;
     }
-    shell.process.resize(viewer.size.cols, viewer.size.rows);
+    this.#rememberDeadline(null);
+    shell.resize(viewer.size.cols, viewer.size.rows);
     send(socket, { type: "attached" });
     for (const chunk of this.#replay) {
       sendRaw(socket, chunk);
@@ -120,10 +152,11 @@ export class SandboxTerminal {
   /** Ends the shell and everything it runs in front. */
   end(): void {
     this.#clearTimers();
-    this.#shell?.process.kill(SIGHUP);
+    this.#rememberDeadline(undefined);
+    this.#shell?.close();
   }
 
-  async #running(size: TerminalSize): Promise<Shell> {
+  async #running(size: TerminalSize): Promise<ShellProcess> {
     if (this.#shell !== undefined) {
       return this.#shell;
     }
@@ -138,30 +171,35 @@ export class SandboxTerminal {
     return this.#starting;
   }
 
-  async #start(size: TerminalSize): Promise<Shell> {
-    const process = await this.#open(size);
-    if (process.stdin === null || process.stdout === null) {
-      throw new Error("Container exec did not expose stdio streams");
+  async #start(size: TerminalSize): Promise<ShellProcess> {
+    if (this.#expiring !== undefined) {
+      await this.#expiring;
     }
-    const input: WritableStreamDefaultWriter<Uint8Array> = process.stdin.getWriter();
-    const shell: Shell = { process, input };
+    const resume = this.#until === null || (this.#until !== undefined && this.#until > Date.now());
+    const shell = await this.#open(size, resume);
     this.#shell = shell;
     this.#replay = [];
     this.#replayBytes = 0;
-    void this.#pump(shell, process.stdout);
+    for (const bytes of shell.replay) {
+      this.#remember(bytes);
+    }
+    void this.#pump(shell);
     if (this.#viewer === undefined) {
       this.#waitForViewer();
     }
     return shell;
   }
 
-  async #pump(shell: Shell, output: ReadableStream<Uint8Array>): Promise<void> {
-    const reader = output.getReader();
+  async #pump(shell: ShellProcess): Promise<void> {
+    const reader = shell.stdout.getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) {
           break;
+        }
+        if (this.#shell !== shell) {
+          continue;
         }
         this.#remember(value);
         const viewer = this.#viewer;
@@ -174,19 +212,28 @@ export class SandboxTerminal {
     } catch {
       // The sandbox went away under the shell; its exit below says so.
     }
-    const code = await shell.process.exitCode.catch(() => -1);
+    const code = await shell.exitCode;
+    if (this.#shell !== shell) {
+      return;
+    }
     this.#shell = undefined;
     this.#clearTimers();
     const viewer = this.#viewer;
-    if (viewer !== undefined) {
-      this.#viewer = undefined;
-      send(viewer.socket, { type: "exit", code });
-      viewer.socket.close(TERMINAL_CLOSED.exited, "exited");
+    this.#viewer = undefined;
+    if (code === undefined) {
+      this.recover(this.#until);
+      viewer?.socket.close(1011, "connection to shell lost");
+    } else {
+      this.#rememberDeadline(undefined);
+      if (viewer !== undefined) {
+        send(viewer.socket, { type: "exit", code });
+        viewer.socket.close(TERMINAL_CLOSED.exited, "exited");
+      }
     }
     await this.#onQuiet();
   }
 
-  /** Waits while the viewer is too far behind, which in turn makes the program wait. */
+  /** Pauses the daemon's output until the viewer catches up. */
   async #caughtUp(): Promise<void> {
     const viewer = this.#viewer;
     if (viewer === undefined || viewer.unacked <= WINDOW_BYTES) {
@@ -220,8 +267,7 @@ export class SandboxTerminal {
     if (typeof data !== "string") {
       if (viewer.live && this.#shell !== undefined) {
         this.#onInput();
-        // A failed write means the shell ended, which its output's end reports.
-        this.#shell.input.write(new Uint8Array(data)).catch(() => {});
+        this.#shell.write(new Uint8Array(data));
       }
       return;
     }
@@ -229,7 +275,7 @@ export class SandboxTerminal {
     if (message?.type === "resize") {
       viewer.size = { cols: message.cols, rows: message.rows };
       if (viewer.live) {
-        this.#shell?.process.resize(message.cols, message.rows);
+        this.#shell?.resize(message.cols, message.rows);
       }
     } else if (message?.type === "ack") {
       viewer.unacked = Math.max(0, viewer.unacked - message.bytes);
@@ -251,13 +297,34 @@ export class SandboxTerminal {
     }
   }
 
-  #waitForViewer(): void {
+  #waitForViewer(until = Date.now() + DETACHED_MS): void {
     this.#clearTimers();
-    this.#expiry = setTimeout(() => this.end(), DETACHED_MS);
+    this.#rememberDeadline(until);
+    this.#expiry = setTimeout(
+      () => {
+        this.#expiring = this.#expire().catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "shell_expiry_failed", error: formatError(error) }));
+        });
+      },
+      Math.max(0, until - Date.now()),
+    );
     this.#heartbeat = setInterval(() => {
       // Missing one beat is harmless; the next one tries again.
       this.#keepAlive().catch(() => {});
     }, KEEP_ALIVE_MS);
+  }
+
+  async #expire(): Promise<void> {
+    this.#clearTimers();
+    const shell = this.#shell;
+    this.#shell = undefined;
+    shell?.close();
+    if ((await shell?.exitCode) === undefined) {
+      await this.#kept.expire();
+    }
+    this.#rememberDeadline(undefined);
+    await this.#onQuiet();
   }
 
   #clearTimers(): void {

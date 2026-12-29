@@ -356,7 +356,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   // agent-default (not a user rule): 2026-12-26
   const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
-  async function runningToken(id: string) {
+  async function runningToken(id: string, keepShell: boolean) {
     const shell = terminal(id, expect);
     try {
       // agent-default (not a user rule): 2026-12-28 — the same wait as a terminal in the other end-to-end cases.
@@ -365,7 +365,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         interval: 200,
       });
       shell.type(
-        "until [ -s /tmp/started ]; do sleep 0.2; done; echo started:$(cat /tmp/started); exit\r",
+        `until [ -s /tmp/started ]; do sleep 0.2; done; token=$(cat /tmp/started); echo started:$token${keepShell ? "" : "; exit"}\r`,
       );
       return await vi.waitUntil(() => shell.output().match(/started:([a-f0-9-]{36})/)?.[1], {
         timeout: 120_000,
@@ -407,8 +407,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
     );
     expect((await api("POST", path, { run })).status).toBe(200);
     const [commandToken, scriptToken] = await Promise.all([
-      runningToken(command),
-      runningToken(script),
+      runningToken(command, false),
+      runningToken(script, true),
     ]);
     deploy(resolveCloudflareToken(), {
       E2E_TIME_ZONE:
@@ -515,8 +515,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const shell = terminal(script, expect);
     try {
       await shell.see('{"type":"live"}');
-      shell.type("touch /tmp/resumed && echo script-''released; exit\r");
-      await shell.see("script-released");
+      shell.type("touch /tmp/resumed && echo script-''released:$token; exit\r");
+      await shell.see("script-released:");
+      expect(shell.output()).toContain(`started:${scriptToken}`);
+      expect(shell.output()).toContain(`script-released:${scriptToken}`);
     } finally {
       shell.close();
     }
