@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cloudflareRequest } from "../src/cloudflare-deploy";
 import { CLOUDFLARE_PLACEHOLDER } from "../src/egress-policy";
@@ -147,6 +148,15 @@ async function refused(
   expect(result.status).toBe(403);
   expect(await result.text()).toContain(reason);
 }
+
+function liveBindings(bindings: Array<JsonObject>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async () => Response.json({ result: { bindings } })),
+  );
+}
+
+const withBinding = (binding: JsonObject) => JSON.stringify({ bindings: [binding] });
 
 describe("Cloudflare test copy deployments", () => {
   afterEach(() => {
@@ -438,6 +448,26 @@ describe("Cloudflare test copy deployments", () => {
     ]) {
       await refused("PUT", other, upload(metadata));
     }
+  });
+
+  it("lets a Worker keep the email binding it has, but not get one or change to whom it writes", async () => {
+    const path = "workers/scripts/family-site/settings";
+    const mail = { name: "MAIL", type: "send_email", destination_address: "owner@example.com" };
+    liveBindings([mail]);
+    await allowed("PATCH", path, withBinding(mail));
+    await allowed("POST", "workers/scripts/family-site/versions", upload({ bindings: [mail] }));
+    for (const changed of [
+      { name: "MAIL", type: "send_email" },
+      { ...mail, destination_address: "someone@example.com" },
+      { ...mail, name: "OTHER" },
+      { ...mail, allowed_sender_addresses: ["ceo@example.com"] },
+    ]) {
+      await refused("PATCH", path, withBinding(changed));
+    }
+    liveBindings([]);
+    await refused("PATCH", path, withBinding(mail));
+    liveBindings([mail]);
+    await refused("PATCH", `${script}/settings`, withBinding(mail));
   });
 
   it("resolves Durable Object namespace IDs and requires a matching, unprotected owner", async () => {

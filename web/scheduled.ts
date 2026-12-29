@@ -3,7 +3,7 @@ import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import { isPutOff } from "../clients/pi-roam/later.ts";
 import { isMissed } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import { isWorkerWatch } from "../clients/pi-roam/watch-label.ts";
+import { isWorkerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { dueWords } from "./later.ts";
 
 export type Job = { agent: AgentRow; row: ScheduleRow };
@@ -12,7 +12,12 @@ export type Entry =
   | ({ kind: "job" } & Job)
   | { kind: "later"; agent: AgentRow; at: number | undefined }
   | { kind: "watch"; agent: AgentRow; url: string };
-export type Part = { heading: string; entries: ReadonlyArray<Entry> };
+export type Part = {
+  heading: string;
+  entries: ReadonlyArray<Entry>;
+  /** Shown only when asked for: agents' checks on work of their own. */
+  isFolded: boolean;
+};
 
 const DAY_MINUTES = 24 * 60;
 // agent-default (not a user rule): 2026-12-28 — an unnamed job that runs this often, and for less than a day so far, is an agent's own check.
@@ -61,34 +66,150 @@ function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
   ];
 }
 
-const PARTS = ["Today", "Tomorrow", "Later", "Paused", "Always on"] as const;
+const PARTS = [
+  "Through the day",
+  "Every day",
+  "Some days",
+  "Coming up",
+  "When something fails",
+  "Agents’ own checks",
+] as const;
 
-const atOf = (entry: Entry): number =>
-  entry.kind === "job"
-    ? entry.row.nextAt
-    : ((entry.kind === "later" ? entry.at : undefined) ?? Number.POSITIVE_INFINITY);
+/** Whether a helper set a job for work of its own: it gave it no name, and it runs once or many times a day. */
+const isOwnCheck = ({ agent, row: { name, time } }: Job): boolean =>
+  name === undefined &&
+  agent.parentId !== undefined &&
+  ("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES));
 
-function partOf(entry: Entry, now: number): (typeof PARTS)[number] {
+function partOf(entry: Entry): (typeof PARTS)[number] {
+  if (entry.kind !== "job") {
+    return entry.kind === "watch" ? "When something fails" : "Coming up";
+  }
+  const { time } = entry.row;
+  if (isOwnCheck(entry)) {
+    return "Agents’ own checks";
+  }
+  if ("once" in time) {
+    return "Coming up";
+  }
+  if ("everyMinutes" in time) {
+    return time.everyMinutes < DAY_MINUTES
+      ? "Through the day"
+      : time.everyMinutes === DAY_MINUTES
+        ? "Every day"
+        : "Some days";
+  }
+  return time.days === undefined || time.days.length === 7 ? "Every day" : "Some days";
+}
+
+/** What puts entries in order: jobs that repeat keep their place whichever of them is next. */
+function orderOf(entry: Entry): number {
+  if (entry.kind !== "job") {
+    return (entry.kind === "later" ? entry.at : undefined) ?? Number.POSITIVE_INFINITY;
+  }
+  const { time, nextAt } = entry.row;
+  if ("once" in time) {
+    return nextAt;
+  }
+  if ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES) {
+    return time.everyMinutes;
+  }
+  const next = new Date(nextAt);
+  return next.getHours() * 60 + next.getMinutes();
+}
+
+/** All that starts by itself: first what repeats, then what comes once. A thread at work on its own checks is in the list instead. */
+export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Part> {
+  const parts = Map.groupBy(entriesOf(agents, now), partOf);
+  return PARTS.flatMap((heading) => {
+    const entries = parts
+      .get(heading)
+      ?.toSorted(
+        (a, b) =>
+          Math.sign(orderOf(a) - orderOf(b)) || titleOf(a).title.localeCompare(titleOf(b).title),
+      );
+    return entries === undefined
+      ? []
+      : [{ heading, entries, isFolded: heading === "Agents’ own checks" }];
+  });
+}
+
+// agent-default (not a user rule): 2026-12-29 — a comma sooner than this is part of what comes first, as in "Now, look".
+const COMMA_FROM = 20;
+
+/** What instructions begin with, up to the first pause. */
+export function gistOf(message: string): string {
+  const first = /^.*?(?=[.;:](?:\s|$)| \(|\n|$)/.exec(message.trim())?.[0] ?? message;
+  const comma = first.indexOf(", ", COMMA_FROM);
+  return comma === -1 ? first : first.slice(0, comma);
+}
+
+type Called = { title: string; detail: string | undefined };
+
+/** What an entry is called. A thread that repeats is about what it repeats; what a thread does once is not what it is about. */
+export function titleOf(entry: Entry): Called {
+  const { agent } = entry;
+  switch (entry.kind) {
+    case "later":
+      return {
+        title: agent.name,
+        detail:
+          entry.at === undefined ? "You put it off until it has news" : "You put it off until then",
+      };
+    case "watch":
+      return { title: watchLabel(entry.url), detail: `Wakes ${agent.name}` };
+    case "job": {
+      const { name, message, time } = entry.row;
+      if ("once" in time) {
+        return { title: name ?? gistOf(message), detail: agent.name };
+      }
+      return name === undefined
+        ? { title: agent.name, detail: gistOf(message) }
+        : { title: name, detail: undefined };
+    }
+  }
+}
+
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** When an entry starts, on the reader's clock, and the days that is true of where its heading doesn't say. */
+export function whenOf(entry: Entry, now: number): { time: string; days?: string } | undefined {
   if (entry.kind === "watch") {
-    return "Always on";
+    return undefined;
   }
-  if (entry.kind === "job" && entry.row.isPaused === true) {
-    return "Paused";
+  if (entry.kind === "later") {
+    return entry.at === undefined
+      ? { time: "Later" }
+      : { time: clock.format(entry.at), days: dayName(entry.at, now) };
   }
+  const { row } = entry;
+  if ("once" in row.time) {
+    return { time: clock.format(row.nextAt), days: dayName(row.nextAt, now) };
+  }
+  if ("everyMinutes" in row.time && row.time.everyMinutes < DAY_MINUTES) {
+    return { time: spanOf(row.time.everyMinutes).join(" ") };
+  }
+  const often = oftenWords(row);
+  return {
+    time: clock.format(row.nextAt),
+    ...(often !== undefined && often !== "Every day" && { days: often }),
+  };
+}
+
+const shortDay = new Intl.DateTimeFormat("en-GB", { weekday: "short" });
+const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+
+function dayName(at: number, now: number): string {
   const today = new Date(now);
   const startOf = (days: number) =>
     new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime();
-  const at = atOf(entry);
-  return at < startOf(1) ? "Today" : at < startOf(2) ? "Tomorrow" : "Later";
-}
-
-/** All that starts by itself, by the day it is due. A thread at work on its own checks is in the list instead. */
-export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Part> {
-  const entries = entriesOf(agents, now).toSorted((a, b) => (atOf(a) < atOf(b) ? -1 : 1));
-  return PARTS.flatMap((heading) => {
-    const found = entries.filter((entry) => partOf(entry, now) === heading);
-    return found.length === 0 ? [] : [{ heading, entries: found }];
-  });
+  return at < startOf(1)
+    ? "Today"
+    : at < startOf(2)
+      ? "Tomorrow"
+      : at < startOf(7)
+        ? shortDay.format(at)
+        : date.format(at);
 }
 
 /** When the next job is due by itself, if one is. */
@@ -106,7 +227,7 @@ const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "
 const SUNDAY = Date.UTC(2026, 0, 4);
 const WEEKDAYS = "1,2,3,4,5";
 
-/** How often a job runs again; the time itself stands beside it, on the reader's clock. */
+/** How often a job runs again. */
 export function oftenWords({ time }: Pick<ScheduleRow, "time">): string | undefined {
   if ("once" in time) {
     return undefined;
@@ -119,16 +240,18 @@ export function oftenWords({ time }: Pick<ScheduleRow, "time">): string | undefi
         ? "Weekdays"
         : days.map((day) => weekday.format(SUNDAY + day * DAY_MINUTES * 60_000)).join(", ");
   }
-  const { everyMinutes: minutes } = time;
+  const [count, unit] = spanOf(time.everyMinutes);
+  return count === 1 ? `Every ${unit === "min" ? "minute" : unit}` : `Every ${count} ${unit}`;
+}
+
+function spanOf(minutes: number): [count: number, unit: string] {
   const [count, unit] =
     minutes % DAY_MINUTES === 0
       ? [minutes / DAY_MINUTES, "day"]
       : minutes % 60 === 0
         ? [minutes / 60, "hour"]
         : [minutes, "min"];
-  return count === 1
-    ? `Every ${unit === "min" ? "minute" : unit}`
-    : `Every ${count} ${unit === "min" ? "min" : `${unit}s`}`;
+  return [count, count === 1 || unit === "min" ? unit : `${unit}s`];
 }
 
 /** When a job runs next, on the reader's clock. */
@@ -156,29 +279,12 @@ function dayWords(at: number, now: number): string {
     : `on ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at)}`;
 }
 
-/** What a job's last run came to; `isAmiss` when it did not happen or went wrong. */
-export function lastWords(
-  row: ScheduleRow,
-  now: number,
-): { text: string; isAmiss: boolean } | undefined {
-  const { last, script } = row;
+/** What went wrong with a job's last run, if anything did. */
+export function amissWords(row: ScheduleRow, now: number): string | undefined {
   if (isMissed(row, now)) {
-    return { text: `did not run ${dayWords(row.nextAt, now)}`, isAmiss: true };
+    return `Did not run ${dayWords(row.nextAt, now)}`;
   }
-  if (last === undefined) {
-    return undefined;
-  }
-  const day = dayWords(last.at, now);
-  if (last.result === "failed") {
-    return { text: `failed ${day}, its agent was told`, isAmiss: true };
-  }
-  const text =
-    last.result === "quiet"
-      ? "nothing new"
-      : last.result === "skipped"
-        ? `skipped ${day}, its agent was busy`
-        : script === undefined
-          ? `ran ${day}`
-          : `found something ${day}`;
-  return { text, isAmiss: false };
+  return row.isPaused !== true && row.last?.result === "failed"
+    ? `Failed ${dayWords(row.last.at, now)}`
+    : undefined;
 }
