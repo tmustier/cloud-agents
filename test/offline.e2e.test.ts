@@ -3722,6 +3722,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await page.close();
   });
 
+  it("sends a change to an email back at once, and keeps the words when that fails", async () => {
+    const task = [
+      '/tool_search {"query":"superhuman draft email"}',
+      '/superhuman__create_or_update_draft {"to":"venue@example.com","subject":"Saturday","body":"<p>40 of us &amp; a dog</p>"}',
+      '/superhuman__send_draft {"draft_id":"draft1"}',
+    ];
+    const id = await start(task.join("\n"));
+    await approval(id);
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const field = `document.querySelector(".chat .to-change")`;
+    /** How many decisions have left the page one frame after the press. */
+    const sendBack = async () =>
+      (
+        await page.run(`new Promise((resolve) => {
+          [...document.querySelectorAll(".chat .approval button")].find((one) => one.innerText.startsWith("Send back")).click();
+          requestAnimationFrame(() => resolve(window.decisions));
+        })`)
+      ).value;
+    await during(async () => {
+      await until(`${field} !== null && (${field}.focus(), document.activeElement === ${field})`);
+      await page.type("Say 50 of us");
+      await page.run(`{
+        const real = window.fetch;
+        window.decisions = 0;
+        window.fetch = (...of) => {
+          if (!String(of[0]?.url ?? of[0]).includes("/approvals/")) return real(...of);
+          window.decisions += 1;
+          return window.decisions === 1 ? Promise.reject(new TypeError("Failed to fetch")) : real(...of);
+        };
+      }`);
+      expect(await sendBack()).toBe(1);
+      await until(`${field}?.value === "Say 50 of us" && ${field}.disabled === false`);
+      expect(await approval(id)).toBeTypeOf("string");
+      expect(await sendBack()).toBe(2);
+      await says(id, "tool error", "They said: Say 50 of us");
+      await until(`document.querySelector(".chat .approval") === null`);
+    });
+  });
+
   it("answers an agent's questions one by one or together, each tied to what it asked", async () => {
     const options = [{ label: "Yes", effect: "It goes out." }, { label: "No" }];
     const id = await start(

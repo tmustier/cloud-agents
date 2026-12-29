@@ -1,5 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
-// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -2379,6 +2379,9 @@ async function answer(method, path, body, query) {
     return { agents: agents.map(withEnd), approvals };
   }
   if (kind === "approvals") {
+    if (method === "POST" && body.reason?.includes("fail")) {
+      return undefined;
+    }
     return method === "GET" ? approvals : decide(id, body);
   }
   if (kind === "drafts") {

@@ -44,6 +44,8 @@ type Held = {
   problems: ReadonlyMap<string, Problem>;
   /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
+  /** Sends what is as final as any message, with no time to take it back. */
+  sendAtOnce: (key: string, work: () => Promise<void>) => Promise<void>;
   undo: (key: string) => void;
   /** Sends it now, without the rest of the time in which it could be taken back. */
   sendNow: (key: string) => Promise<void>;
@@ -238,16 +240,11 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     const key = `${REPORT}${crypto.randomUUID()}`;
     setProblems((before) => new Map([...before, [key, problem]]));
   }, []);
-  const send = useCallback(
-    async (key: string) => {
-      const one = timed.current.get(key);
-      if (one === undefined) {
-        return;
-      }
+  const deliver = useCallback(
+    async (key: string, work: () => Promise<void>, answering?: PendingAnswer) => {
       setSent((before) => new Set([...before, key]));
-      if (one.answers !== undefined) {
-        const pending = one.answers;
-        setSentAnswers((before) => new Map([...before, [key, pending]]));
+      if (answering !== undefined) {
+        setSentAnswers((before) => new Map([...before, [key, answering]]));
       }
       undo(key);
       const forget = () => {
@@ -255,7 +252,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         setSentAnswers((before) => (before.has(key) ? without(before, key) : before));
       };
       try {
-        await one.send();
+        await work();
         if (isAboutList(key)) {
           // The list has been read again by now, and the agent may come back later.
           forget();
@@ -266,6 +263,15 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       }
     },
     [undo],
+  );
+  const send = useCallback(
+    async (key: string) => {
+      const one = timed.current.get(key);
+      if (one !== undefined) {
+        await deliver(key, one.send, one.answers);
+      }
+    },
+    [deliver],
   );
   const press = useCallback<Held["press"]>(
     (key, { said, about, ms, answers, send: work }) => {
@@ -304,8 +310,18 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     [presses, sentAnswers],
   );
   const held = useMemo(
-    () => ({ presses, sent, answers, problems, press, undo, sendNow: send, report }),
-    [presses, sent, answers, problems, press, undo, send, report],
+    () => ({
+      presses,
+      sent,
+      answers,
+      problems,
+      press,
+      sendAtOnce: deliver,
+      undo,
+      sendNow: send,
+      report,
+    }),
+    [presses, sent, answers, problems, press, deliver, undo, send, report],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(

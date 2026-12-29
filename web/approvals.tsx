@@ -33,6 +33,9 @@ const EXIT_MS = 200;
 const SHORT_BODY = 400;
 const SHORT_LINES = 8;
 
+/** What was to change, by call, when it could not be sent: its card comes back with the words in it. */
+const unsentChanges = new Map<string, string>();
+
 type LeavingApproval = { key: string; said: string; about: string };
 
 /** Calls that wait for a yes; with `agents`, each says who asks. */
@@ -122,7 +125,7 @@ export function ApprovalCard({
   const [isOpen, setOpen] = useState(asker === undefined);
   const isLong = (body ?? "").length > SHORT_BODY || (body ?? "").split("\n").length > SHORT_LINES;
   const key = callOf(approval);
-  const { presses, problems, press, undo } = useHeld();
+  const { presses, problems, press, sendAtOnce, undo } = useHeld();
   const held = presses.get(key);
   const shell = useRef<HTMLDivElement>(null);
   const isHeld = held !== undefined;
@@ -133,7 +136,7 @@ export function ApprovalCard({
     setSwapped(true);
   }
   useHeightMorph(shell, isHeld);
-  const [change, setChange] = useState("");
+  const [change, setChange] = useState(() => unsentChanges.get(key) ?? "");
   const wanted = change.trim();
   const editable = editableMail(approval.arguments, approval.draft);
   /** The email as its owner made it, once they changed something. */
@@ -153,16 +156,17 @@ export function ApprovalCard({
     }
     setRefused(undefined);
     press(key, {
-      said: allow
-        ? edit === undefined
-          ? "Approved"
-          : "Approved as you edited it"
-        : wanted === ""
-          ? "Refused"
-          : "Sent back",
+      said: allow ? (edit === undefined ? "Approved" : "Approved as you edited it") : "Refused",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
       ...(leaves && { about: title.replace(/\?$/, "") }),
-      send: () => api.decide(approval, allow, { reason: wanted === "" ? undefined : wanted, edit }),
+      send: () => api.decide(approval, allow, { edit }),
+    });
+  };
+  const sendBack = () => {
+    unsentChanges.set(key, change);
+    void sendAtOnce(key, async () => {
+      await api.decide(approval, false, { reason: wanted });
+      unsentChanges.delete(key);
     });
   };
   const hasKeys =
@@ -308,7 +312,7 @@ export function ApprovalCard({
                 </Button>
               </>
             ) : (
-              <Button ref={ticks} onClick={() => decide(false)}>
+              <Button ref={ticks} onClick={sendBack}>
                 Send back with this change
               </Button>
             )}

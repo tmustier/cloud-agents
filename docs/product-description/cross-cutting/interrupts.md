@@ -37,7 +37,7 @@ An approval is not an email recall. Once the service has acted, neither Stop nor
 
 1. Let an agent propose sending a draft. Type a correction in the ordinary box. The card goes and the agent answers it.
 2. Let it propose again and hold Send to queue something behind it, then stop the run. The waiting card disappears; the queued words are back in the box, and remain as a withdrawal. A stale press from another tab must not send the draft.
-3. Ask again with the same arguments. The new call is distinct. Type the change **on this card**. It replaces Approve and Don’t with “Send back with this change”. Undo returns the card; letting it go through refuses the original call.
+3. Ask again with the same arguments. The new call is distinct. Type the change **on this card**. It replaces Approve and Don’t with “Send back with this change”. It refuses the original call at once, with no Undo.
 4. If this agent is also watching a pull request, the square did not end that watch. Archive now names the consequence. Hide until news keeps the subscription.
 
 These steps combine offline Worker cases rather than claiming one real email was sent or one real webhook arrived. The client, Worker and protocol tests in [verification](../verification/README.md) distinguish what was observed from what follows from code.
