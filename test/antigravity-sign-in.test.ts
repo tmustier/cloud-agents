@@ -157,9 +157,16 @@ describe("which sign-in may store its files", () => {
   });
 });
 
-/** Stands in for the CLI: gives a link, takes the code "good" and keeps it under its home. */
+/**
+ * Stands in for the CLI: gives a link, takes the code "good" and keeps it under its home. In the attempt "slow" it still
+ * writes when it is told to end, and in "stubborn" it doesn't end.
+ */
 const CLI = `#!/bin/bash
 kept="$HOME/.gemini/antigravity-cli/token"
+case "$*$AGY_ATTEMPT" in
+  "login --no-browserslow") trap 'sleep 0.5; mkdir -p "$HOME"; echo late >"$HOME/late"; exit' TERM ;;
+  "login --no-browserstubborn") trap '' TERM; echo "${LINK}"; while :; do sleep 1; done ;;
+esac
 case "$*" in
   "login --no-browser") echo "${LINK}"; read -r code
     [ "$code" = good ] || { echo "Error: invalid_grant"; exit 1; }
@@ -176,6 +183,15 @@ case "$*" in
   *PUT*) while [ "$1" != -H ]; do shift; done; cat >"$ROOT/put-\${2#*: }" ;;
 esac
 `;
+
+/** The states of the live processes in `group`; ended ones may stay as zombies. */
+async function runningIn(group: string): Promise<Array<string>> {
+  const { stdout } = await promisify(execFile)("ps", ["-eo", "pgid=,stat="]);
+  return stdout.split("\n").flatMap((line) => {
+    const [pgid, stat = ""] = line.trim().split(/\s+/);
+    return pgid === group && !stat.startsWith("Z") ? [stat] : [];
+  });
+}
 
 // flock and setsid are Linux's, as the machine is.
 describe.skipIf(process.platform !== "linux")("two sign-ins on one machine", () => {
@@ -202,6 +218,9 @@ describe.skipIf(process.platform !== "linux")("two sign-ins on one machine", () 
     return stdout;
   };
 
+  const groupOf = (attempt: string): string =>
+    readFileSync(join(root, "antigravity-sign-in", attempt, "group"), "utf8").trim();
+
   it("go on side by side, and the end of one leaves the other", async () => {
     const started = await Promise.all([run("a", START_SIGN_IN), run("b", START_SIGN_IN)]);
     expect(started.map(linkIn)).toEqual([{ url: LINK }, { url: LINK }]);
@@ -218,15 +237,26 @@ describe.skipIf(process.platform !== "linux")("two sign-ins on one machine", () 
 
   it("say why Google refused a code, and leave nothing running", async () => {
     await run("c", START_SIGN_IN);
-    const group = readFileSync(join(root, "antigravity-sign-in", "c", "group"), "utf8").trim();
+    const group = groupOf("c");
     expect(failureIn(await run("c", finishSignIn("/ca", "own.host"), "bad"))).toContain(
       "Google did not take that code",
     );
     await run("c", END_SIGN_IN);
-    const { stdout } = await promisify(execFile)("ps", ["-eo", "pgid=,stat="]);
-    const running = stdout.split("\n").map((line) => line.trim().split(/\s+/));
-    expect(running.filter(([pgid, stat]) => pgid === group && stat?.[0] !== "Z")).toEqual([]);
+    expect(await runningIn(group)).toEqual([]);
   });
+
+  it.each(["slow", "stubborn"])(
+    "are over once ended, also when the CLI is %s to end",
+    async (attempt) => {
+      await run(attempt, START_SIGN_IN);
+      const group = groupOf(attempt);
+      expect(await runningIn(group)).not.toEqual([]);
+      await run(attempt, END_SIGN_IN);
+      expect(await runningIn(group)).toEqual([]);
+      expect(readdirSync(join(root, "antigravity-sign-in"))).toEqual([]);
+    },
+    20_000,
+  );
 });
 
 describe("Antigravity sign-in delivery", () => {
