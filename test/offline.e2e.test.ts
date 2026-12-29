@@ -3053,8 +3053,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await mobile.page.run('document.querySelector(".topics-line")')).value).toBe(null);
       await mobile.press('button[aria-label="More"]');
       await mobile.until(
-        `document.querySelector(".sheet .topics-here")?.checkVisibility() === true`,
+        `document.querySelector('.sheet [aria-label="Where it stands"]')?.checkVisibility() === true`,
       );
+      await mobile.press('.sheet [aria-label="Dinner tonight"] > button');
+      await mobile.press('[aria-label="Go on with Dinner tonight"]');
+      await mobile.until(`document.querySelector(".sheet") === null`);
+      await mobile.until(`${BOX}.innerText.includes("Back to Dinner tonight:")`);
     });
     const { json } = await worker.api("POST", `/agents/${id}/messages`, {
       text: '/where_it_stands {"topics":[]}',
@@ -4439,7 +4443,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await press('button[aria-label="More"]');
       await until(`(() => {
-        const act = [...document.querySelectorAll(".act")].find((one) => one.innerText.startsWith("Compact"));
+        const act = [...document.querySelectorAll(".sheet .item-head")].find((one) => one.innerText.startsWith("Compact"));
         act?.click();
         return act !== undefined;
       })()`);

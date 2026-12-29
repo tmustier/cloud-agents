@@ -72,7 +72,7 @@ import type { MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
 import { PlanRing } from "./plan-limits.tsx";
-import { FigureCard, Figures } from "./figures.tsx";
+import { FigureRow, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
 
@@ -86,7 +86,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
-import { TopicList, Topics } from "./topics.tsx";
+import { TopicCard, Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
@@ -765,7 +765,12 @@ export function Chat({
   const pickers = models !== undefined && (
     <>
       {isMine && (
-        <ModelPicker models={models.models} value={choice} onChange={configure} inCard={narrow} />
+        <ModelPicker
+          models={models.models}
+          value={choice}
+          onChange={configure}
+          shape={narrow ? "rows" : "line"}
+        />
       )}
       {!narrow && !isMine && <span className="quiet">{modelName(choice.model)}</span>}
       {!narrow && <Figures {...figures} />}
@@ -1245,10 +1250,8 @@ export function Chat({
                         Started by <AgentLink agent={parent.id}>{parent.name}</AgentLink>
                       </p>
                     )}
-                    {(agent?.project ?? agent?.repo) !== undefined && (
-                      <p className="quiet">
-                        {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
-                      </p>
+                    {agent !== undefined && placeOf(agent) !== "" && (
+                      <p className="quiet">{placeOf(agent)}</p>
                     )}
                     {!isMine && agent !== undefined && (
                       <p className="quiet">
@@ -1281,20 +1284,20 @@ export function Chat({
                       </Drawer.Close>
                     </div>
                     {models !== undefined && live !== undefined && (
-                      <>
-                        {isMine && <div className="setup">{pickers}</div>}
-                        <FigureCard {...figures} />
-                      </>
+                      <div className="settings-card">
+                        {pickers}
+                        <FigureRow {...figures} />
+                      </div>
                     )}
-                    <TopicList topics={agent?.topics} onGoOn={goOn} />
-                    <div className="acts-list">
+                    <TopicCard topics={agent?.topics} onGoOn={goOn} />
+                    <div className="settings-card">
                       {sheetItems.map(
                         (item) =>
                           !IN_DOORS.has(item.name) &&
                           (item.name !== "usage" || models === undefined || live === undefined) && (
                             <Drawer.Close
                               key={item.name}
-                              className="act"
+                              className="item-head"
                               data-kind={item.name}
                               disabled={action.pending || item.disabled}
                               onClick={() => act(item.run)}
@@ -1312,7 +1315,12 @@ export function Chat({
         )}
         {showUsage && (
           <Suspense fallback={null}>
-            <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
+            <AgentUsageDialog
+              id={id}
+              agents={agents}
+              measures={figures}
+              onClose={() => setShowUsage(false)}
+            />
           </Suspense>
         )}
         {sharing && agent !== undefined && (
@@ -1462,6 +1470,12 @@ function Rename({
       </form>
     </dialog>
   );
+}
+
+/** The project it is in and its repository, unless the project is named after it. */
+function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">): string {
+  const isNamedAfter = project !== undefined && repo?.split("/").at(-1) === project.name;
+  return [project?.name, isNamedAfter ? undefined : repo].filter(Boolean).join(" · ");
 }
 
 type MenuItem = { name: string; label: string; run: () => Promise<void> };

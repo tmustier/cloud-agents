@@ -1,6 +1,7 @@
 import { Button, Meter, Popover } from "@earendil-works/elanor-react";
-import { contextText, costText, countText, percentText, shareOf } from "./figure-text.ts";
+import { contextText, contextWords, costText, percentText, shareOf } from "./figure-text.ts";
 import type { Measures } from "./figure-text.ts";
+import { ChevronIcon } from "./icons.tsx";
 
 export type FigureValues = Measures & { onUsage: () => void };
 
@@ -11,11 +12,7 @@ function FigureList({ context, size, cached, spent }: FigureValues) {
   return (
     <dl className="detail">
       <dt>Context</dt>
-      <dd>
-        {context === undefined ? "–" : countText(context)}
-        {size !== undefined &&
-          ` of ${countText(size)} tokens (${percentText(shareOf({ context, size }))})`}
-      </dd>
+      <dd>{contextWords({ context, size })}</dd>
       <dt>Last request cached</dt>
       <dd>{percentText(cached)}</dd>
       <dt>At API prices</dt>
@@ -24,36 +21,14 @@ function FigureList({ context, size, cached, spent }: FigureValues) {
   );
 }
 
-/** The figures in words, as one button to all of them. */
-export function FigureCard(values: FigureValues) {
-  const { context, size, cached, spent, onUsage } = values;
-  const share = shareOf(values);
-  const facts = [
-    [
-      "Context",
-      `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : ` of ${countText(size)} tokens (${percentText(share)})`}`,
-    ],
-    ["Last request cached", percentText(cached)],
-    ["At API prices", costText(spent)],
-  ];
+/** How full the context is, as a row of a card that opens all of the figures. */
+export function FigureRow(values: FigureValues) {
+  const share = percentText(shareOf(values));
   return (
-    <button
-      type="button"
-      className="gauge"
-      aria-label={`Tokens and cost by model and tool. ${facts.map((fact) => fact.join(": ")).join(", ")}`}
-      onClick={onUsage}
-    >
-      <Meter.Root aria-hidden className="meter" semantic={semanticOf(share)} value={share * 100}>
-        <Meter.Track>
-          <Meter.Indicator />
-        </Meter.Track>
-      </Meter.Root>
-      {facts.map(([name, text]) => (
-        <span key={name} className="fact">
-          <span className="quiet">{name}</span>
-          <span>{text}</span>
-        </span>
-      ))}
+    <button type="button" className="item-head" onClick={values.onUsage}>
+      <span className="what">Context and cost</span>
+      <span className="value quiet">{share} full</span>
+      <ChevronIcon />
     </button>
   );
 }

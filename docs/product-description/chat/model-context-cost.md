@@ -2,13 +2,13 @@
 
 ## Summary
 
-Three percentages can appear in a chat. The ring in the bar is the **subscription left** in its tightest active window. The context meter is the **space used** in the measured request. “Last request cached” is the share of input read from cache. The ring is not a context dial. More room on one measure does not imply more on either of the others.
+Three percentages can appear in a chat. The ring in the bar is the **subscription left** in its tightest active window. The context meter is the **space used** in the measured request. “Last request cached”, or “From cache” under “Latest request”, is the share of input read from cache. The ring is not a context dial. More room on one measure does not imply more on either of the others.
 
 Source: `web/plan-limits.tsx`, `web/figures.tsx`, `web/chat.tsx`.
 
 ## The simple case
 
-On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts are the model button, “Off”, “Low”, “Med”, “High”, then the card reporting “Context: 84K of 1M tokens (8%)”, “Last request cached: 93%” and “At API prices: $1.27”. Press a level to change it. Press the card itself to open “Tokens and cost”. These numbers are invented, not a bill.
+On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts is one card of rows: “Model” with “Claude Opus 5.5”, “Thinking level” with “Medium”, and “Context and cost” with “17% full”. Press “Thinking level” for the others. Press “Context and cost” to open “Tokens and cost”, where “Latest request” has “84K of 500K tokens (17%)” and “From cache” 93%, and “Models” has the cost at API prices. These numbers are invented, not a bill.
 
 On a desktop the owner uses the controls under the message box. Pressing the figures opens a panel first; choose “By model and tool”. When present, the subscription ring also offers “Tokens and cost”.
 
@@ -29,7 +29,7 @@ stateDiagram-v2
 
 ### Starting
 
-“Model” opens “Search models”, recent choices when available, and provider groups with newer models first. There is a path into a provider’s older models. Known subscriptions show what is left. “Thinking level” and “Speed” appear when the model offers a choice. On desktop these are dropdowns; in the phone sheet rows of buttons can scroll horizontally. “Persistent” can use more quota.
+“Model” opens “Search models”, recent choices when available, and provider groups with newer models first. There is a path into a provider’s older models. Known subscriptions show what is left. “Thinking level” and “Speed” appear when the model offers a choice. Both are dropdowns, in the phone sheet too, where each is a row that says what is picked. A model names its provider there only when another offers one of the same name. New agent on a phone has every level as a button. “Persistent” can use more quota.
 
 ### Ending at once
 
@@ -109,7 +109,7 @@ After a failed change the owner is left in the chat with the old value showing a
 
 **Phone and desktop.** See the simple case. The phone header no longer has a model subtitle.
 
-**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context. The sheet card’s accessible name begins “Tokens and cost by model and tool”.
+**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context. In the sheet each row’s name says what is picked, such as “Context and cost 17% full”.
 
 ## Edge cases
 

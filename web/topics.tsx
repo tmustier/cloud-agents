@@ -1,8 +1,10 @@
+import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { clockOf } from "../clients/pi-roam/schedule-label.ts";
 import { usePresence } from "./held.tsx";
 import { ChevronIcon, DoneIcon } from "./icons.tsx";
+import { Group, Item } from "./settings-part.tsx";
 import { GROUPS, topicsLine } from "./topics-line.ts";
 
 // agent-default (not a user rule): 2026-12-27 — a conversation about one thing says where it stands by itself.
@@ -107,11 +109,54 @@ function Groups({ list, onGoOn }: { list: ReadonlyArray<AgentTopic>; onGoOn: GoO
   });
 }
 
-/** The same, where there is room for all of it. */
-export function TopicList({ topics, onGoOn }: { topics: AgentRow["topics"]; onGoOn: GoOn }) {
-  return topics === undefined || topics.list.length < FROM ? null : (
-    <section className="topics-here" aria-label="Where it stands">
-      <Groups list={topics.list} onGoOn={onGoOn} />
-    </section>
+/** The same as rows of a card, each of which opens to the whole of its note. */
+export function TopicCard({ topics, onGoOn }: { topics: AgentRow["topics"]; onGoOn: GoOn }) {
+  if (topics === undefined || topics.list.length < FROM) {
+    return null;
+  }
+  const done = topics.list.filter(({ state }) => state === "done");
+  return (
+    <Group title="Where it stands">
+      {GROUPS.flatMap(({ state, heading }) =>
+        state === "done"
+          ? []
+          : topics.list
+              .filter((topic) => topic.state === state)
+              .map((topic) => (
+                <Item
+                  key={topic.title}
+                  name={topic.title}
+                  detail={topic.note}
+                  value={state === "open" ? undefined : heading}
+                  isToDo={state === "yours"}
+                >
+                  {topic.note === undefined && onGoOn === undefined
+                    ? undefined
+                    : () =>
+                        onGoOn !== undefined && (
+                          <Button
+                            hierarchy="secondary"
+                            aria-label={`Go on with ${topic.title}`}
+                            onClick={() => onGoOn(topic)}
+                          >
+                            Go on
+                          </Button>
+                        )}
+                </Item>
+              )),
+      )}
+      {done.length > 0 && (
+        <Item name="Done" value={String(done.length)}>
+          {() =>
+            done.map(({ title, note }) => (
+              <div key={title} className="topic-done">
+                <p>{title}</p>
+                {note !== undefined && <p className="quiet">{note}</p>}
+              </div>
+            ))
+          }
+        </Item>
+      )}
+    </Group>
   );
 }

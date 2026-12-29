@@ -41,6 +41,10 @@ export const shareOf = ({ context, size }: Fill): number =>
 export const contextText = ({ context, size }: Fill): string =>
   `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : `/${countText(size)}`}`;
 
+/** `84K of 1M tokens (8%)` */
+export const contextWords = ({ context, size }: Fill): string =>
+  `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : ` of ${countText(size)} tokens (${percentText(shareOf({ context, size }))})`}`;
+
 /** How full the context is, the agent's model and thinking level, on one line that may be cut short. */
 export function figureLine(
   model: string,
