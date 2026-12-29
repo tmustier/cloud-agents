@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { logoOf, makerOf } from "../web/maker-logos";
+import { logoOf, makerOf, providerLogoOf } from "../web/maker-logos";
 
 it("knows who made a model, whoever offers it", () => {
   const makers = [
@@ -30,4 +30,11 @@ it("knows who made a model, whoever offers it", () => {
   ]);
   expect(logoOf("openrouter/openrouter/auto")).toBeUndefined();
   expect(logoOf("xai/grok-5")).toMatch(/^M/);
+});
+
+it("has a logo for a provider that sells others' models too", () => {
+  expect(providerLogoOf("anthropic")).toBe(logoOf("anthropic/claude-opus-5-5"));
+  expect(providerLogoOf("xai")).toBe(logoOf("xai/grok-5"));
+  expect(providerLogoOf("opencode-go")).toMatch(/^M/);
+  expect(providerLogoOf("custom-house")).toBeUndefined();
 });

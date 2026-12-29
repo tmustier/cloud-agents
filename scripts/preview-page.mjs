@@ -1684,6 +1684,18 @@ const LIMITS = {
   at: 0,
   windows: [],
   plans: {
+    radius: {
+      at: Date.now(),
+      plan: "Pro",
+      windows: [
+        {
+          hours: 744,
+          used: 0.21,
+          resetsAt: Date.now() + 12 * DAY_MS,
+          dollars: { used: 8.82, of: 42 },
+        },
+      ],
+    },
     anthropic: {
       at: Date.now() - 4 * 60_000,
       windows: [
@@ -2001,6 +2013,7 @@ const settings = {
       subscription: "OpenAI (ChatGPT Plus/Pro)",
       signsIn: true,
       takesKey: false,
+      signedIn: stored("openai-codex", "oauth", 9),
     },
     {
       provider: "xai",
@@ -2009,9 +2022,21 @@ const settings = {
       signsIn: true,
       takesKey: true,
     },
-    { provider: "radius", name: "Radius", signsIn: true, takesKey: true },
+    {
+      provider: "radius",
+      name: "Radius",
+      signsIn: true,
+      takesKey: true,
+      signedIn: stored("radius", "oauth", 0),
+    },
     { provider: "openrouter", name: "OpenRouter", signsIn: true, takesKey: true },
-    { provider: "opencode-go", name: "OpenCode Go", signsIn: false, takesKey: true },
+    {
+      provider: "opencode-go",
+      name: "OpenCode Go",
+      signsIn: false,
+      takesKey: true,
+      signedIn: stored("opencode-go", "api_key", 2),
+    },
     { provider: "mistral", name: "Mistral", signsIn: false, takesKey: true },
   ],
   keys: [stored("github", "api_key", 40), stored("slack-bot", "api_key", 40)],

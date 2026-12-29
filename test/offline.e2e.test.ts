@@ -2857,6 +2857,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
     await signsIn("radius");
     expect(await offered("radius")).toEqual(["radius/only-on-the-list"]);
+    expect((await worker.api("GET", "/limits")).json).toMatchObject({
+      plans: { radius: { plan: "Pro", windows: [{ used: 0.25, dollars: { of: 42 } }] } },
+    });
     const agent = await start("Hello", { model: "radius/only-on-the-list" });
     await says(agent, "assistant", "Radius says hello as only-on-the-list");
 

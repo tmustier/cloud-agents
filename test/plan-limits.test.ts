@@ -2,6 +2,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
 import { usageIn } from "../src/chatgpt-usage.ts";
+import { membershipIn } from "../src/radius-usage.ts";
 import {
   agyLimits,
   limitsIn,
@@ -144,4 +145,31 @@ it("reads what ChatGPT says of its plan when asked", () => {
   });
   expect(usageIn({ plan_type: "free", rate_limit: null }, 5)).toBeUndefined();
   expect(usageIn("no", 5)).toBeUndefined();
+});
+
+it("reads the owner's seat in a Radius membership", () => {
+  const seat = { principal_id: "me", tier: "tier_2", allowance: 42, used: 10.5 };
+  const answer = {
+    ok: true,
+    tiers: [
+      { id: "tier_1", label: "Light" },
+      { id: "tier_2", label: "Pro" },
+    ],
+    membership: {
+      status: "active",
+      current_period_start: "2026-12-10T09:00:00Z",
+      current_period_end: "2027-01-10T09:00:00Z",
+    },
+    seats: [{ ...seat, principal_id: "other", used: 42 }, seat],
+  };
+  const resetsAt = Date.parse("2027-01-10T09:00:00Z");
+  expect(membershipIn(answer, "me", 5)).toEqual({
+    at: 5,
+    plan: "Pro",
+    windows: [{ hours: 744, used: 0.25, resetsAt, dollars: { used: 10.5, of: 42 } }],
+  });
+  expect(limitsLeft(membershipIn(answer, "me", 5), 6)?.plan).toBe("Pro");
+  expect(membershipIn(answer, "nobody", 5)).toEqual({ at: 5, windows: [] });
+  expect(membershipIn({ ...answer, membership: null, seats: [] }, "me", 5)?.windows).toEqual([]);
+  expect(membershipIn({ ok: false }, "me", 5)).toBeUndefined();
 });

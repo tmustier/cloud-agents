@@ -8,6 +8,7 @@ import type { CustomApi } from "../src/own-providers.ts";
 import { api } from "./api.ts";
 import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
 import { leftText, PlanBar, usePlansLeft } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
@@ -82,13 +83,16 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
   const planOf = usePlansLeft();
-  const rowOf = (row: SignInRow, icon?: ReactNode) => {
+  const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
     const plan = row.signedIn?.type === "oauth" ? planOf(row.provider) : undefined;
     return (
       <Item
         key={row.provider}
         {...namesOf(row)}
-        {...(row === radius && { detail: "Many makers’ models" })}
+        {...(row === radius && {
+          detail:
+            plan?.limits.plan === undefined ? "Many makers’ models" : `${plan.limits.plan} plan`,
+        })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
         below={plan !== undefined && <PlanBar {...plan} />}

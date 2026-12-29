@@ -8659,6 +8659,14 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex: none;
 }
 
+/* As wide as Radius's symbol, so that the names of both cards begin in one line. */
+.models-page .item:not([data-add]) > .item-head > svg:first-child {
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 2px;
+}
+
 .item-head > .what {
   display: flex;
   flex: 1;

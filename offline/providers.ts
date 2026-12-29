@@ -143,6 +143,20 @@ export async function answerProviders(request: Request): Promise<Response> {
     };
     return Response.json({ baseUrl: "https://radius.pi.dev/v1", models: [model] });
   }
+  if (at === "radius.pi.dev/v1/context") {
+    return Response.json({ actor: { principal_id: "ada" }, organization: { id: "house" } });
+  }
+  if (at === "radius.pi.dev/v1/organizations/house/billing/membership") {
+    const DAY = 86_400_000;
+    return Response.json({
+      tiers: [{ id: "tier_2", label: "Pro" }],
+      membership: {
+        current_period_start: new Date(Date.now() - 10 * DAY).toISOString(),
+        current_period_end: new Date(Date.now() + 20 * DAY).toISOString(),
+      },
+      seats: [{ principal_id: "ada", tier: "tier_2", allowance: 42, used: 10.5 }],
+    });
+  }
   if (at === "models.example.test/v1/models") {
     return Response.json({ data: [{ id: "house/model-1", context_length: 64_000 }] });
   }

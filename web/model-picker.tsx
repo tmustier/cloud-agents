@@ -4,9 +4,9 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { ChevronIcon, ModelsIcon } from "./icons.tsx";
+import { ChevronIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
-import { logoOf } from "./maker-logos.ts";
+import { MakerLogo } from "./maker-logo.tsx";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { Picker, PickList, useClosePicker } from "./picker.tsx";
@@ -85,18 +85,6 @@ export function ModelPicker({
       </Picker>
       <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />
     </>
-  );
-}
-
-/** The logo of whoever made a model, or a plain sign for one without. */
-function MakerLogo({ model }: { model: string }) {
-  const logo = logoOf(model);
-  return logo === undefined ? (
-    <ModelsIcon />
-  ) : (
-    <svg viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true">
-      <path d={logo} />
-    </svg>
   );
 }
 

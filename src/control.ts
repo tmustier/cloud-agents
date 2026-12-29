@@ -92,6 +92,7 @@ import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { chatGptUsage } from "./chatgpt-usage";
+import { radiusUsage } from "./radius-usage";
 import { limitsLeft } from "./plan-limits";
 import type { Limits, PlanLimits } from "./plan-limits";
 import { costByDay, UsageLedger } from "./usage";
@@ -317,8 +318,11 @@ const PUSH_TIMEOUT_MS = 10_000;
 // agent-default (not a user rule): 2026-12-27 — how often listing agents checks for multi-day quiet agents to archive.
 const QUIET_CHECK_MS = 60_000;
 
-const CHATGPT = "openai-codex";
-// agent-default (not a user rule): 2026-12-28 — how old what ChatGPT said of its plan may get.
+/** The providers that say what is left of a subscription when asked. The others only say it with an agent's answers. */
+const USAGE_READERS = { "openai-codex": chatGptUsage, radius: radiusUsage };
+type Asked = keyof typeof USAGE_READERS;
+const ASKED: ReadonlyArray<Asked> = ["openai-codex", "radius"];
+// agent-default (not a user rule): 2026-12-28 — how old what a provider said of its plan may get.
 const PLAN_LIMITS_MS = 5 * 60_000;
 
 /**
@@ -326,7 +330,7 @@ const PLAN_LIMITS_MS = 5 * 60_000;
  * R2 file index, Slack thread bindings, and sandbox egress logs.
  */
 export class Control extends DurableObject<Env> {
-  readonly #askedChatGpt = new Map<string, number>();
+  readonly #askedLimits = new Map<string, number>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
@@ -2718,15 +2722,19 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** What is known to be left of each of `owner`'s subscriptions, asking ChatGPT when what it said is old. */
+  /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */
   async planLimits(owner: string): Promise<Limits> {
     const now = Date.now();
-    const asked = this.#askChatGptLimits(owner, now);
-    if ((this.#keptPlans(owner)[CHATGPT]?.windows.length ?? 0) > 0) {
-      this.ctx.waitUntil(asked);
-    } else {
-      await asked;
-    }
+    await Promise.all(
+      ASKED.map((provider) => {
+        const asked = this.#askLimits(owner, provider, now);
+        if ((this.#keptPlans(owner)[provider]?.windows.length ?? 0) === 0) {
+          return asked;
+        }
+        this.ctx.waitUntil(asked);
+        return undefined;
+      }),
+    );
     const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {
       const left = limitsLeft(limits, now);
       return left === undefined ? [] : [[provider, left] as const];
@@ -2735,22 +2743,25 @@ export class Control extends DurableObject<Env> {
     return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
   }
 
-  async #askChatGptLimits(owner: string, now: number): Promise<void> {
-    const { at = 0, windows = [] } = this.#keptPlans(owner)[CHATGPT] ?? {};
-    const last = Math.max(windows.length > 0 ? at : 0, this.#askedChatGpt.get(owner) ?? 0);
-    if (now - last < PLAN_LIMITS_MS || this.#read(owner, CHATGPT)?.type !== "oauth") {
+  async #askLimits(owner: string, provider: Asked, now: number): Promise<void> {
+    const key = `${provider}:${owner}`;
+    const { at = 0, windows = [] } = this.#keptPlans(owner)[provider] ?? {};
+    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
+    if (now - last < PLAN_LIMITS_MS || this.#read(owner, provider)?.type !== "oauth") {
       return;
     }
-    this.#askedChatGpt.set(owner, now);
+    this.#askedLimits.set(key, now);
     try {
-      const access = await this.renewedSecret(owner, CHATGPT);
-      const heard = access === undefined ? undefined : await chatGptUsage(access, now);
+      const access = await this.renewedSecret(owner, provider);
+      const heard = access === undefined ? undefined : await USAGE_READERS[provider](access, now);
       if (heard !== undefined) {
-        this.keepPlanLimits(owner, { [CHATGPT]: heard });
+        this.keepPlanLimits(owner, { [provider]: heard });
       }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.error(JSON.stringify({ event: "chatgpt_usage_unread", error: formatError(error) }));
+      console.error(
+        JSON.stringify({ event: "plan_usage_unread", provider, error: formatError(error) }),
+      );
     }
   }
 
@@ -2771,9 +2782,7 @@ export class Control extends DurableObject<Env> {
   /** What an agent heard before now was about another sign-in. */
   #forgetLimits(owner: string, provider: string): void {
     this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
-    if (provider === CHATGPT) {
-      this.#askedChatGpt.delete(owner);
-    }
+    this.#askedLimits.delete(`${provider}:${owner}`);
   }
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {

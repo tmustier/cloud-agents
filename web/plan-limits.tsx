@@ -5,7 +5,7 @@ import { limitsLeft } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { percentText } from "./figure-text.ts";
+import { costText, percentText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
 import { FAMILIES } from "./model-families.ts";
 
@@ -15,6 +15,7 @@ const dayAndTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   minute: "2-digit",
 });
+const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 const shareLeft = ({ used }: LimitWindow): number => Math.max(0, Math.min(1, 1 - used));
 
@@ -23,16 +24,23 @@ const scarcest = ({ windows }: PlanLimits): number => Math.min(...windows.map(sh
 const NO_PLANS: Limits["plans"] = {};
 const DAY = 24;
 const WEEK = 7 * DAY;
+const SHORTEST_MONTH = 28 * DAY;
 
 const windowName = (hours: number): string =>
   hours === WEEK
     ? "This week"
-    : hours < DAY
-      ? `${Math.round(hours)} hours`
-      : `${Math.round(hours / DAY)} days`;
+    : hours >= SHORTEST_MONTH
+      ? "This month"
+      : hours < DAY
+        ? `${Math.round(hours)} hours`
+        : `${Math.round(hours / DAY)} days`;
 
 const resetText = ({ hours, resetsAt }: LimitWindow): string =>
-  `resets ${(hours < DAY ? time : dayAndTime).format(resetsAt)}`;
+  `resets ${(hours < DAY ? time : hours > WEEK ? date : dayAndTime).format(resetsAt)}`;
+
+const dollarsText = ({ dollars }: LimitWindow): string | undefined =>
+  dollars &&
+  `${costText(Math.max(0, dollars.of - dollars.used))} of ${costText(dollars.of).replace(/\.00$/, "")} left`;
 
 // agent-default (not a user rule): 2026-12-26 — how often an open screen checks what has ended.
 const TICK_MS = 60_000;
@@ -54,7 +62,7 @@ function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
         <div key={window.hours}>
           <dt>{windowName(window.hours)}</dt>
           <dd>
-            {percentText(shareLeft(window))} left
+            {dollarsText(window) ?? `${percentText(shareLeft(window))} left`}
             {window.used > 0 && <span className="quiet">, {resetText(window)}</span>}
           </dd>
         </div>
@@ -112,8 +120,10 @@ export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
   }
   const left = shareLeft(first);
   const asOf = ago(limits.at, now);
+  const dollars = dollarsText(first);
   const more = [
     first.used > 0 ? `${windowName(first.hours)}, ${resetText(first)}` : windowName(first.hours),
+    ...(dollars === undefined ? [] : [dollars]),
     ...others.map((one) => `${windowName(one.hours)}: ${percentText(shareLeft(one))} left`),
     ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
   ];

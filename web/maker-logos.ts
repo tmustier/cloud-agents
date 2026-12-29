@@ -23,9 +23,15 @@ const LOGOS = {
   zai: "M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z",
   minimax:
     "M16.278 2c1.156 0 2.093.927 2.093 2.07v12.501a.74.74 0 00.744.709.74.74 0 00.743-.709V9.099a2.06 2.06 0 012.071-2.049A2.06 2.06 0 0124 9.1v6.561a.649.649 0 01-.652.645.649.649 0 01-.653-.645V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v7.472a2.037 2.037 0 01-2.048 2.026 2.037 2.037 0 01-2.048-2.026v-12.5a.785.785 0 00-.788-.753.785.785 0 00-.789.752l-.001 15.904A2.037 2.037 0 0113.441 22a2.037 2.037 0 01-2.048-2.026V18.04c0-.356.292-.645.652-.645.36 0 .652.289.652.645v1.934c0 .263.142.506.372.638.23.131.514.131.744 0a.734.734 0 00.372-.638V4.07c0-1.143.937-2.07 2.093-2.07zm-5.674 0c1.156 0 2.093.927 2.093 2.07v11.523a.648.648 0 01-.652.645.648.648 0 01-.652-.645V4.07a.785.785 0 00-.789-.78.785.785 0 00-.789.78v14.013a2.06 2.06 0 01-2.07 2.048 2.06 2.06 0 01-2.071-2.048V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v3.8a2.06 2.06 0 01-2.071 2.049A2.06 2.06 0 010 12.9v-1.378c0-.357.292-.646.652-.646.36 0 .653.29.653.646V12.9c0 .418.343.757.766.757s.766-.339.766-.757V9.099a2.06 2.06 0 012.07-2.048 2.06 2.06 0 012.071 2.048v8.984c0 .419.343.758.767.758.423 0 .766-.339.766-.758V4.07c0-1.143.937-2.07 2.093-2.07z",
+  opencode: "M16 6H8v12h8V6zm4 16H4V2h16v20z",
+  openrouter:
+    "M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z",
 } as const;
 
-type Maker = keyof typeof LOGOS;
+type Logo = keyof typeof LOGOS;
+/** Those that offer the models of others. */
+type Shop = "opencode" | "openrouter";
+type Maker = Exclude<Logo, Shop>;
 
 /** In this order, as a model made from another's has both names: DeepSeek R1 Distill Llama, Llama Nemotron. */
 const NAMES: ReadonlyArray<readonly [RegExp, Maker]> = [
@@ -53,6 +59,22 @@ const PROVIDERS: ReadonlyMap<string, Maker> = new Map([
   ["antigravity", "antigravity"],
   ["xai", "grok"],
   ["kimi-coding", "kimi"],
+  ["moonshotai", "kimi"],
+  ["moonshotai-cn", "kimi"],
+  ["deepseek", "deepseek"],
+  ["meta", "meta"],
+  ["minimax", "minimax"],
+  ["minimax-cn", "minimax"],
+  ["mistral", "mistral"],
+  ["nvidia", "nvidia"],
+  ["zai", "zai"],
+  ["zai-coding-cn", "zai"],
+]);
+
+const SHOPS: ReadonlyMap<string, Shop> = new Map([
+  ["opencode", "opencode"],
+  ["opencode-go", "opencode"],
+  ["openrouter", "openrouter"],
 ]);
 
 /** Who made the model `id`, such as `anthropic/claude-opus-5-5`; undefined for one without a logo here. */
@@ -66,4 +88,10 @@ export function makerOf(id: string): Maker | undefined {
 export function logoOf(id: string): string | undefined {
   const maker = makerOf(id);
   return maker === undefined ? undefined : LOGOS[maker];
+}
+
+/** The logo of `provider`, such as `openai-codex`, by whose models it has. */
+export function providerLogoOf(provider: string): string | undefined {
+  const logo = SHOPS.get(provider) ?? PROVIDERS.get(provider);
+  return logo === undefined ? undefined : LOGOS[logo];
 }

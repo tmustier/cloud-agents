@@ -6,10 +6,17 @@ export type LimitWindow = {
   /** How much of it is used, 0 to 1. */
   used: number;
   resetsAt: number;
+  /** The same in dollars, for a plan that counts in them. */
+  dollars?: { used: number; of: number };
 };
 
 /** How much of a subscription was used when its provider last said. */
-export type PlanLimits = { at: number; windows: Array<LimitWindow> };
+export type PlanLimits = {
+  at: number;
+  windows: Array<LimitWindow>;
+  /** Which of its plans it is, such as "Pro". */
+  plan?: string;
+};
 
 /** `GET /limits`: every subscription's by its provider. Beside them the Claude subscription's, as pages from before `plans` read it. */
 export type Limits = PlanLimits & { plans: { [provider: string]: PlanLimits } };
@@ -104,7 +111,7 @@ export function agyLimits(printed: string, now: number): PlanLimits | undefined 
 /** `limits` without the windows that have ended since, of which only the next answer can tell. */
 export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLimits | undefined {
   const windows = limits?.windows.filter(({ resetsAt }) => resetsAt > now) ?? [];
-  return limits === undefined || windows.length === 0 ? undefined : { at: limits.at, windows };
+  return limits === undefined || windows.length === 0 ? undefined : { ...limits, windows };
 }
 
 /** What is left of each subscription, in a line for an agent. */
