@@ -59,6 +59,10 @@ const LIVE = ":not([inert] *)";
 const rowNamed = (text: string) =>
   `[...document.querySelectorAll(".list .row")].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(text)})`;
 
+/** A row of Just sent, by its name. */
+const sentRow = (name: string) =>
+  `[...document.querySelectorAll('.group[data-section="sent"] .row')].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(name)})`;
+
 /**
  * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
  * depending on when the Worker hears that it was read.
@@ -4383,10 +4387,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
             : ask(input, init);
       })()`);
       await send("Start from the page");
+      await until(`location.pathname.startsWith("/a/")`);
       await shows("You said: Start from the page");
       const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
-      await newAgentHas("", "No project");
+      await newAgentHas("", "Choose for me");
 
       await pick("ada/engine");
       await write("Half written");
@@ -4452,6 +4457,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
       );
       await newAgentHas("", "No project");
+    });
+  });
+
+  it("sends each thing that is said to its thread or a new one, answers what is asked, and lets each be moved", async () => {
+    const beans = await start("Water the beans");
+    await says(beans, "assistant", "You said: Water the beans");
+    const { page, until, send, press, shows, during } = await openThreads();
+    const pressed = (on: string, text: string) =>
+      until(
+        `[...document.querySelectorAll(${JSON.stringify(on)})].some((one) => one.textContent.includes(${JSON.stringify(text)}) && (one.click(), true))`,
+      );
+    await during(async () => {
+      await press(".hold-new .new");
+      await until(
+        `document.querySelector('.start [aria-label="Project"]')?.textContent === "Choose for me"`,
+      );
+      await send("Things: Water the beans twice. Mend the kite. Who is on it?");
+      await until(`location.pathname === "/"`);
+      await until(`${sentRow("Water the beans")} !== undefined`);
+      await until(`${sentRow("Mend the kite")} !== undefined`);
+      await shows("The first one is on it.");
+      await says(beans, "assistant", "You said: Things: Water the beans twice.");
+      await until(`document.querySelector(".group h2")?.innerText === "Just sent"`);
+
+      await press('.answer-card button[aria-label="Close"]');
+      await until(`document.querySelector(".answer-card") === null`);
+
+      const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
+      expect(kite).toBeTypeOf("string");
+      await press('[aria-label="Change where it went"]');
+      await pressed(".said-parts button", "Mend the kite");
+      await pressed("[role=option]", "Water the beans");
+      await says(beans, "assistant", "You said: Mend the kite.");
+      await until(`${sentRow("Mend the kite")} === undefined`);
+      await vi.waitFor(async () => {
+        expect(await listed()).not.toContain(kite);
+      }, WAIT);
+      await until(`document.querySelector(".picker") === null`);
+
+      await press('[aria-label="Change where it went"]');
+      await pressed(".said-parts button", "Mend the kite");
+      await pressed("[role=option]", "Take it back");
+      await says(beans, "assistant", "leave it out: “Mend the kite.”");
+      expect(
+        (await page.run(`document.querySelector(".problem")?.textContent`)).value,
+      ).toBeUndefined();
     });
   });
 
@@ -4633,9 +4684,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("starts a new agent with what is said while a phone's + is pulled to the left and held", async () => {
-    const { json: shed } = await worker.api("POST", "/projects", { name: "Shed" });
-    const project = isJsonObject(shed) ? shed["id"] : undefined;
-    await start("Paint the door", project === undefined ? {} : { project });
+    await start("Paint the door");
     const { page, until, shows, during } = await openThreads();
     const touch = (kind: string, left = 0) =>
       page.run(`(() => {
@@ -4668,7 +4717,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           if (String(input).endsWith("/voice/transcribe")) {
             return window.says === "" ? new Response("", { status: 422 }) : new Response(window.says);
           }
-          if (String(input) === "/api/agents" && init?.method === "POST") {
+          if (String(input) === "/api/said" && init?.method === "POST") {
             window.asked.push(JSON.parse(init.body));
             if (window.refuses) return Response.json({ error: "No room." }, { status: 503 });
           }
@@ -4702,8 +4751,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${rowNamed("Oil the hinges slowly")}?.querySelector(".sign .busy") !== null`);
       await until("window.asked.length === 1");
       expect((await page.run("window.asked[0]")).value).toMatchObject({
-        task: "Oil the hinges slowly",
-        project,
+        text: "Oil the hinges slowly",
       });
       await isGone();
       expect((await page.run("location.pathname")).value).toBe("/");
@@ -4719,7 +4767,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
-      await shows("The new agent didn’t start: No room. What you said is in New agent.");
+      await shows("That wasn’t sent: No room. What you said is in New agent.");
       await until(`${rowNamed("Mend the roof")} === undefined`);
       await isGone();
       await page.run(`document.querySelector(".hold-new .new").click()`);
@@ -4767,6 +4815,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await open();
+      await press('.start [aria-label="Project"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.textContent === "No project" && (one.click(), true))`,
+      );
+      await until(`document.querySelector(".picker") === null`);
       await send("Left behind slowly");
       await until(isList);
       await rowSays("Left behind slowly", true);
@@ -5719,7 +5772,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await says(missing, "assistant", `Available profiles: ${profile}`);
 
-      const fresh = await openPage("/new", { width: 375, height: 812 });
+      const fresh = await openPage("/new?project=none", { width: 375, height: 812 });
       await fresh.during(async () => {
         await fresh.until(
           `document.querySelector('.start [aria-label="Chrome profile"]') !== null`,

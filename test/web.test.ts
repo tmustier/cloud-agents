@@ -249,6 +249,10 @@ describe("what the page may ask for", () => {
     const key = "0f".repeat(32);
     expect(ask("GET", "/api/approvals")).toBeUndefined();
     expect(ask("POST", `/api/approvals/${key}`, own)).toBeUndefined();
+    for (const path of ["/api/said", "/api/said/a-key/0"]) {
+      expect(ask("POST", path, own)).toBeUndefined();
+      expect(ask("GET", path, own)).toBe("not available here");
+    }
     expect(ask("POST", `/api/approvals/${key}`)).toBe("sent from another site");
     expect(ask("POST", `/api/approvals/${key}`, { origin: "https://evil.example" })).toBe(
       "sent from another site",

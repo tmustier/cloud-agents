@@ -1,3 +1,4 @@
+import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -385,6 +386,24 @@ export const api = {
       draftRevision?: string;
     },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
+  /** Sends each thing in `text` to the thread it is about, or to a new one, which starts with this model. */
+  say: (of: {
+    /** The same for each try. */
+    key: string;
+    text: string;
+    files: Array<string>;
+    model: string;
+    thinking: string;
+    speed: Speed;
+    sendsDraft: boolean;
+    draftRevision?: string;
+  }): Promise<Array<SentPart>> => write("/said", of, PROVIDER_TIMEOUT_MS),
+  /** Sends the part at `at` of what was said to a thread, or `new`, or `none`, from where it went. */
+  sendElsewhere: (
+    key: string,
+    at: number,
+    of: { to: string; from: string | undefined },
+  ): Promise<Array<SentPart>> => write(`/said/${key}/${at}`, of, PROVIDER_TIMEOUT_MS),
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),

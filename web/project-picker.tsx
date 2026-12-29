@@ -1,5 +1,6 @@
 import { Button, Input } from "@earendil-works/elanor-react";
 import { AddIcon } from "@earendil-works/elanor-icons-react/add";
+import { AltRouteIcon } from "@earendil-works/elanor-icons-react/alt-route";
 import { CodeIcon } from "@earendil-works/elanor-icons-react/code";
 import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FolderOffIcon } from "@earendil-works/elanor-icons-react/folder-off";
@@ -13,19 +14,28 @@ import { Notice } from "./notice.tsx";
 import { matches, Picker, PickList, useClosePicker } from "./picker.tsx";
 import type { PickRow } from "./picker.tsx";
 
-/** Where a new agent starts: in a project, in a repository that becomes one, or in neither. */
+/** Where a new agent starts: wherever what it is asked belongs, in a project, in a repository that becomes one, or in neither. */
 export type Place =
+  | { kind: "any" }
   | { kind: "none" }
   | { kind: "project"; id: string; name: string; repo?: string | undefined }
   | { kind: "repository"; repo: string };
 
 export const NOWHERE: Place = { kind: "none" };
+/** The app sorts what is said into threads there are and new ones. */
+export const ANYWHERE: Place = { kind: "any" };
 
 /** What tells one place from another, for remembering which was picked. */
 export const placeKey = (place: Place): string =>
-  place.kind === "none" ? "" : place.kind === "project" ? place.id : place.repo;
+  place.kind === "none"
+    ? ""
+    : place.kind === "any"
+      ? "any"
+      : place.kind === "project"
+        ? place.id
+        : place.repo;
 
-/** The places to offer: none, the projects, then the repositories that no project starts in. */
+/** The places to offer: any, none, the projects, then the repositories that no project starts in. */
 export function placesOf(
   projects: ReadonlyArray<ProjectRow>,
   repositories: ReadonlyArray<string>,
@@ -34,6 +44,7 @@ export function placesOf(
     projects.flatMap(({ repo }) => (repo === undefined ? [] : [repo.toLowerCase()])),
   );
   return [
+    ANYWHERE,
     NOWHERE,
     ...projects.map(({ id, name, repo }) => ({ kind: "project" as const, id, name, repo })),
     ...repositories.flatMap((repo) =>
@@ -43,16 +54,20 @@ export function placesOf(
 }
 
 export const nameOf = (place: Place): string =>
-  place.kind === "none"
-    ? "No project"
-    : place.kind === "project"
-      ? place.name
-      : (place.repo.split("/").at(-1) ?? place.repo);
+  place.kind === "any"
+    ? "Choose for me"
+    : place.kind === "none"
+      ? "No project"
+      : place.kind === "project"
+        ? place.name
+        : (place.repo.split("/").at(-1) ?? place.repo);
 
 type PlaceRow = PickRow & { place: Place };
 
 function rowOf(place: Place): PlaceRow {
   switch (place.kind) {
+    case "any":
+      return { key: "any", label: nameOf(place), icon: <AltRouteIcon />, place };
     case "none":
       return { key: "none", label: nameOf(place), icon: <FolderOffIcon />, place };
     case "project":
@@ -99,7 +114,7 @@ export function ProjectPicker({
         className={className}
         opener={
           <>
-            {value.kind === "none" ? <FolderOffIcon /> : <FolderIcon />}
+            {isFinding ? <FolderIcon /> : rowOf(value).icon}
             <span className="gist">{isFinding ? "…" : nameOf(value)}</span>
             <UnfoldMoreIcon />
           </>
@@ -154,7 +169,7 @@ function Places({
 }) {
   const close = useClosePicker();
   const [query, setQuery] = useState("");
-  const rows = (places ?? [NOWHERE])
+  const rows = (places ?? [ANYWHERE, NOWHERE])
     .map(rowOf)
     .filter(({ label, note }) => matches(query, `${label} ${note ?? ""}`));
   const repositories = rows.filter(({ place }) => place.kind === "repository");

@@ -4,6 +4,7 @@ import { fileChipsOf, keepWhileSent, returnToDraft } from "./draft.ts";
 import type { Message } from "./draft.ts";
 import { problemOf, untilVisible } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { sendSaying } from "./just-sent.ts";
 import { storedWorkspace } from "./kept.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";
 import { beginStart } from "./starting.ts";
@@ -15,6 +16,11 @@ export type Posted = { key: string; written: Message } & (
       kind: "start";
       body: Parameters<typeof api.start>[0];
       row: Pick<AgentRow, "task" | "model" | "project" | "repo">;
+    }
+  | {
+      kind: "say";
+      body: Parameters<typeof api.say>[0];
+      row: Pick<AgentRow, "task" | "model">;
     }
 );
 type Kept = Posted & { at: number; owner?: string };
@@ -176,9 +182,32 @@ async function sendAgain(kept: Kept): Promise<void> {
     }
     return;
   }
-  const { body, row } = kept;
+  const { row } = kept;
   const settle = keepWhileSent("new", written, key);
   const shown = beginStart(row);
+  if (kept.kind === "say") {
+    const { body } = kept;
+    try {
+      await sendSaying(
+        key,
+        shown,
+        () =>
+          sendHeld(
+            key,
+            async () => ((await isOwn(kept)) ? api.say(body) : undefined),
+            (why) => shown.waits(why, key),
+          ),
+        async () => {},
+      );
+      settle();
+    } catch (error) {
+      settle();
+      returnToDraft("new", written);
+      throw error;
+    }
+    return;
+  }
+  const { body } = kept;
   shown.asked(body.requestId);
   try {
     const started = await sendHeld(
@@ -214,13 +243,13 @@ export function sendWhatWaits(): void {
     // A file goes with the page it was picked in.
     if (filesOf(kept).length < fileChipsOf(kept.written).length) {
       letGo(kept.key);
-      returnToDraft(kept.kind === "start" ? "new" : kept.agent, kept.written);
+      returnToDraft(kept.kind === "message" ? kept.agent : "new", kept.written);
       continue;
     }
     sendAgain(kept).catch((error: unknown) => {
       if (!wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);
-        const where = kept.kind === "start" ? "New agent" : "its chat";
+        const where = kept.kind === "message" ? "its chat" : "New agent";
         refused({ text: `A message wasn’t sent: ${text} It is back in ${where}.`, signedOut });
       }
     });

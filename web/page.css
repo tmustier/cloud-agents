@@ -817,6 +817,110 @@ p.under {
   font-size: var(--text-label);
 }
 
+.group[data-section="sent"] .line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+.answer-card {
+  position: relative;
+  margin: 12px 12px 0;
+  padding: 14px 0 0;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.answer-card > p {
+  margin: 0;
+  padding: 0 18px 12px;
+}
+
+.answer-card > p.quiet {
+  padding: 0 52px 4px 18px;
+  font-size: var(--text-dense);
+}
+
+.answer-card > .icon {
+  position: absolute;
+  inset: 2px 4px auto auto;
+}
+
+.answer-card li {
+  border-block-start: var(--line);
+}
+
+.answer-card li button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 0 12px;
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding: 8px 18px;
+  text-align: start;
+}
+
+.answer-card li button:active {
+  background: var(--pressed);
+}
+
+.answer-card li .line {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.answer-card li svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--quiet);
+}
+
+.said-parts {
+  overflow-y: auto;
+  padding-block-end: 12px;
+}
+
+.said-parts button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 0 12px;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 10px 0;
+  text-align: start;
+}
+
+.said-parts button:active {
+  opacity: 0.6;
+}
+
+.said-parts .quiet {
+  grid-row: 2;
+  font-size: var(--text-dense);
+}
+
+.said-parts svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--quiet);
+}
+
+.said-part {
+  margin: 0;
+  padding: 0 0 10px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
 .group .sweep:is(:hover, :active) {
   color: var(--semantic-color-text-primary);
 }

@@ -28,6 +28,7 @@ const PAST_PX = 72;
 type Project = { readonly id: string | undefined; readonly name: string };
 
 const NO_PROJECT: Project = { id: undefined, name: "No project" };
+const ANY_PROJECT = { id: undefined, name: "Choose for me", isAny: true };
 
 /** Where a new agent can start, from the thumb up: `recent`, the other projects this device knows, then none. */
 function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
@@ -85,7 +86,7 @@ export function HoldNew({
 
   const haptics = useRef<HeldTicks>(undefined);
   const { begin, view } = usePullToTalk({
-    project: project ?? recent[0] ?? NO_PROJECT,
+    project: project ?? ANY_PROJECT,
     models,
     tick: () => haptics.current?.tick(),
     onStarted,
