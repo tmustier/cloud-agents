@@ -274,8 +274,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(10_000),
       }).catch(() => undefined);
-      return response?.status ?? 0;
+      const status = response?.status ?? 0;
+      if (response !== undefined && status !== 200) {
+        said.set(`${method} ${path} ${status}`, (await response.text()).slice(0, 200));
+      }
+      return status;
     };
+    const said = new Map<string, string>();
     const job = {
       command: "true",
       schedule: { everyMinutes: 10_000 },
@@ -295,13 +300,14 @@ describe.concurrent("ephemeral deployment e2e", () => {
     // agent-default (not a user rule): 2026-12-29 — a new address took 2 to 90 s to answer in six runs.
     const deadline = Date.now() + START_MS;
     let inARow = 0;
-    let said = "";
+    let last = "";
     while (Date.now() < deadline) {
       const answers = (await Promise.all(probes.map((probe) => probe()))).join(" ");
-      if (answers !== said) {
-        said = answers;
-        phase(`it answers ${answers}`);
+      if (answers !== last) {
+        last = answers;
+        phase(`it answers ${answers} ${JSON.stringify(Object.fromEntries(said))}`);
       }
+      said.clear();
       inARow = answers.split(" ").every((status) => status === "200") ? inARow + 1 : 0;
       if (inARow >= streak) {
         return;

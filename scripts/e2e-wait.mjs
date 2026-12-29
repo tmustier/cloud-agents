@@ -23,10 +23,14 @@ for (;;) {
     const ended = read();
     const failed = ended.lastIndexOf("Failed Tests");
     console.log(ended.slice(failed === -1 ? ended.lastIndexOf(" Test Files ") : failed - 8).trim());
-    process.exit(/Tests\s+.*\bfailed\b/.test(ended.slice(ended.lastIndexOf(" Test Files "))) ? 1 : 0);
+    process.exit(
+      /Tests\s+.*\bfailed\b/.test(ended.slice(ended.lastIndexOf(" Test Files "))) ? 1 : 0,
+    );
   }
   if (existsSync(log) && Date.now() - statSync(log).mtimeMs > STALL_MS) {
-    console.log(`${log} has not changed for ${STALL_MS / 60_000} minutes. Its end:\n${text.slice(-3000)}`);
+    console.log(
+      `${log} has not changed for ${STALL_MS / 60_000} minutes. Its end:\n${text.slice(-3000)}`,
+    );
     process.exit(1);
   }
   await sleep(500);
