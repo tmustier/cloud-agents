@@ -73,6 +73,30 @@ export function writeAsked(
   );
 }
 
+/** What a report sets of an agent's row. A report that changes none of them writes nothing, as Cloudflare bills each row written. */
+const REPORTED = [
+  "activity",
+  "status",
+  "sandbox",
+  "pending_approvals",
+  "usage_input",
+  "usage_output",
+  "usage_cost",
+  "updated_at",
+  "seen_through",
+  "needs_at",
+  "said_at",
+  "said_through",
+  "owed",
+  "needs_answer",
+  "replies",
+  "asks",
+  "topics",
+  "plan",
+  "retry",
+  "archived_at",
+] as const;
+
 /** A step of the same run and a later time of activity outlast the report, which knows neither. */
 export function writeReport(
   sql: Sql,
@@ -86,20 +110,24 @@ export function writeReport(
   const needs = report.needsAnswer === true || report.status === "failed";
   const askedAt = Math.max(0, ...(report.asks ?? []).map(({ at }) => at));
   sql.exec(
-    `UPDATE agents
-     SET activity = CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END,
-         status = ?, sandbox = ?, pending_approvals = ?,
-         usage_input = ?, usage_output = ?, usage_cost = ?,
-         updated_at = MAX(COALESCE(updated_at, 0), ?),
-         seen_through = CASE WHEN seen_through >= ? THEN MAX(seen_through, ?) ELSE seen_through END,
-         needs_at = MAX(COALESCE(needs_at, 0), ?, CASE
+    `UPDATE agents SET ${REPORTED.map((column) => `${column} = next.${column}`).join(", ")}
+     FROM (SELECT
+         CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END AS activity,
+         ? AS status, ? AS sandbox, ? AS pending_approvals,
+         ? AS usage_input, ? AS usage_output, ? AS usage_cost,
+         MAX(COALESCE(updated_at, 0), ?) AS updated_at,
+         CASE WHEN seen_through >= ? THEN MAX(seen_through, ?) ELSE seen_through END AS seen_through,
+         MAX(COALESCE(needs_at, 0), ?, CASE
            WHEN ? > COALESCE(pending_approvals, 0) THEN ?
            WHEN ? AND (said_through IS NOT ? OR COALESCE(needs_answer, 0) = 0 AND status IS NOT 'failed') THEN ?
-           ELSE 0 END),
-         said_at = CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END,
-         said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, topics = ?, plan = ?, retry = ?,
-         archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
-     WHERE owner = ? AND id = ?`,
+           ELSE 0 END) AS needs_at,
+         CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END AS said_at,
+         ? AS said_through, ? AS owed, ? AS needs_answer, ? AS replies, ? AS asks, ? AS topics, ? AS plan,
+         ? AS retry,
+         CASE WHEN ? THEN NULL ELSE archived_at END AS archived_at
+       FROM agents WHERE owner = ? AND id = ?) AS next
+     WHERE agents.owner = ? AND agents.id = ?
+       AND (${REPORTED.map((column) => `agents.${column}`).join(", ")}) IS NOT (${REPORTED.map((column) => `next.${column}`).join(", ")})`,
     busy,
     report.activity ?? null,
     report.status,
@@ -129,6 +157,8 @@ export function writeReport(
     report.plan === undefined ? null : JSON.stringify(report.plan),
     report.retry === undefined ? null : JSON.stringify(report.retry),
     busy,
+    owner,
+    id,
     owner,
     id,
   );

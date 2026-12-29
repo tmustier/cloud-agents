@@ -19,6 +19,7 @@ const sql = {
     database.prepare(query).run(...bindings),
 };
 const row = () => ({ ...database.prepare("SELECT * FROM agents").get() });
+const changed = () => Number(database.prepare("SELECT changes() AS n").get()?.["n"]);
 const REPORT = {
   status: "running",
   sandbox: false,
@@ -226,4 +227,22 @@ it("deletes the backups of agents archived over a week ago, once each time one i
     stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?)", id, owner, archived, deleted);
   }
   expect(withOldBackups(stored, "ada", now)).toEqual(["again", "old"]);
+});
+
+it("writes nothing for a report that changes nothing, and the next change still", () => {
+  report({ status: "idle", activity: "Merged", saidThrough: 7, owed: true, needsAnswer: true });
+  expect(changed()).toBe(1);
+  const before = row();
+  report(
+    { status: "idle", activity: "Merged", saidThrough: 7, owed: true, needsAnswer: true },
+    2000,
+  );
+  expect(changed()).toBe(0);
+  expect(row()).toEqual(before);
+  report(
+    { status: "idle", activity: "Merged", saidThrough: 8, owed: true, needsAnswer: true },
+    3000,
+  );
+  expect(changed()).toBe(1);
+  expect(row()).toMatchObject({ said_through: 8, said_at: 3000 });
 });
