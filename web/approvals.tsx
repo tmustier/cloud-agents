@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
+import { editableMail, mailChanges, splitPeople } from "../src/mail-edit.ts";
+import type { MailEdit } from "../src/mail-edit.ts";
 import { PromptLinks } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
@@ -10,6 +12,7 @@ import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
+import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
@@ -29,6 +32,75 @@ const SHORT_BODY = 400;
 const SHORT_LINES = 8;
 
 type LeavingApproval = { key: string; said: string; about: string };
+
+/** An email as it stands in the fields of its card while its owner writes in them. */
+type Letter = Partial<Record<keyof MailEdit, string>>;
+
+const LETTER_FIELDS = [
+  ["to", "To"],
+  ["cc", "Cc"],
+  ["bcc", "Bcc"],
+  ["subject", "Subject"],
+] as const;
+
+const letterOf = ({ to, cc, bcc, subject, body }: MailEdit): Letter => ({
+  to: (to ?? []).join(", "),
+  cc: (cc ?? []).join(", "),
+  ...(bcc !== undefined && { bcc: bcc.join(", ") }),
+  ...(subject !== undefined && { subject }),
+  body: body ?? "",
+});
+
+const editOf = ({ to, cc, bcc, subject, body }: Letter): MailEdit => ({
+  ...(to !== undefined && { to: splitPeople(to) }),
+  ...(cc !== undefined && { cc: splitPeople(cc) }),
+  ...(bcc !== undefined && { bcc: splitPeople(bcc) }),
+  ...(subject !== undefined && { subject }),
+  ...(body !== undefined && { body }),
+});
+
+// Browsers without `field-sizing` take the height from the number of rows; a phone fits about 36 letters in one.
+const rowsOf = (text: string): number =>
+  text.split("\n").reduce((rows, line) => rows + Math.max(1, Math.ceil(line.length / 36)), 1);
+
+/** The words of an email to write over, where the card showed them. */
+function LetterFields({
+  letter,
+  onChange,
+}: {
+  letter: Letter;
+  onChange: (letter: Letter) => void;
+}) {
+  return (
+    <div className="letter-fields">
+      {LETTER_FIELDS.map(([key, label]) =>
+        letter[key] === undefined ? null : (
+          <label key={key}>
+            <span className="quiet">{label}</span>
+            <input
+              type="text"
+              {...(key !== "subject" && {
+                inputMode: "email" as const,
+                autoCapitalize: "none",
+                autoCorrect: "off",
+                spellCheck: false,
+              })}
+              value={letter[key]}
+              onChange={(event) => onChange({ ...letter, [key]: event.target.value })}
+            />
+          </label>
+        ),
+      )}
+      <textarea
+        aria-label="Text"
+        autoFocus
+        rows={rowsOf(letter.body ?? "")}
+        value={letter.body}
+        onChange={(event) => onChange({ ...letter, body: event.target.value })}
+      />
+    </div>
+  );
+}
 
 /** Calls that wait for a yes; with `agents`, each says who asks. */
 export function ApprovalCards({
@@ -130,14 +202,42 @@ export function ApprovalCard({
   useHeightMorph(shell, isHeld);
   const [change, setChange] = useState("");
   const wanted = change.trim();
-  const decide = (allow: boolean) =>
+  const editable = editableMail(approval.tool, approval.arguments, approval.draft);
+  const [letter, setLetter] = useState<Letter>();
+  const [refused, setRefused] = useState<Problem>();
+  const decide = (allow: boolean) => {
+    let edit: MailEdit | undefined;
+    if (allow && letter !== undefined) {
+      try {
+        edit = mailChanges(approval.tool, approval.arguments, approval.draft, editOf(letter));
+      } catch (error) {
+        setRefused(problemOf(error));
+        return;
+      }
+    }
+    setRefused(undefined);
     press(key, {
-      said: allow ? "Approved" : wanted === "" ? "Refused" : "Sent back",
+      said: allow
+        ? edit === undefined
+          ? "Approved"
+          : "Approved as you edited it"
+        : wanted === ""
+          ? "Refused"
+          : "Sent back",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
       ...(leaves && { about: title.replace(/\?$/, "") }),
-      send: () => api.decide(approval, allow, wanted === "" ? undefined : wanted),
+      send: () => api.decide(approval, allow, { reason: wanted === "" ? undefined : wanted, edit }),
     });
-  const hasKeys = asker === undefined && isFirst && held === undefined && wanted === "";
+  };
+  const hasKeys =
+    asker === undefined && isFirst && held === undefined && wanted === "" && letter === undefined;
+  const shownFields =
+    letter === undefined
+      ? fields
+      : fields.filter(
+          ({ name }) =>
+            !LETTER_FIELDS.some(([field, label]) => label === name && letter[field] !== undefined),
+        );
   useOffered(
     hasKeys
       ? [
@@ -159,7 +259,7 @@ export function ApprovalCard({
             </p>
           )}
           <h3>{title}</h3>
-          {(fields.length > 0 || approval.prompts !== undefined) && (
+          {(shownFields.length > 0 || approval.prompts !== undefined) && (
             <dl>
               {approval.prompts !== undefined && (
                 <div>
@@ -169,7 +269,7 @@ export function ApprovalCard({
                   </dd>
                 </div>
               )}
-              {fields.map(({ name, value }) => (
+              {shownFields.map(({ name, value }) => (
                 <div key={name}>
                   <dt>{name}</dt>
                   <dd>{value}</dd>
@@ -177,12 +277,21 @@ export function ApprovalCard({
               ))}
             </dl>
           )}
-          {body !== undefined && (
+          {letter !== undefined && (
+            <LetterFields
+              letter={letter}
+              onChange={(next) => {
+                setLetter(next);
+                setRefused(undefined);
+              }}
+            />
+          )}
+          {letter === undefined && body !== undefined && (
             <div className="letter" data-cut={isLong && !isOpen ? "" : undefined}>
               {body}
             </div>
           )}
-          {isLong && asker !== undefined && (
+          {isLong && asker !== undefined && letter === undefined && (
             <button
               type="button"
               className="plain"
@@ -198,17 +307,34 @@ export function ApprovalCard({
               Open the draft
             </a>
           )}
-          <Notice problem={problems.get(key)} />
-          <textarea
-            className="to-change"
-            rows={1}
-            aria-label={`What to change: ${title}`}
-            placeholder="Or say what to change"
-            value={change}
-            onChange={(event) => setChange(event.target.value)}
-          />
+          <Notice problem={refused ?? problems.get(key)} />
+          {letter === undefined && (
+            <textarea
+              className="to-change"
+              rows={1}
+              aria-label={`What to change: ${title}`}
+              placeholder="Or say what to change"
+              value={change}
+              onChange={(event) => setChange(event.target.value)}
+            />
+          )}
           <div className="buttons">
-            {wanted === "" ? (
+            {letter !== undefined ? (
+              <>
+                <Button ref={ticks} onClick={() => decide(true)}>
+                  Approve edits
+                </Button>
+                <Button
+                  hierarchy="secondary"
+                  onClick={() => {
+                    setLetter(undefined);
+                    setRefused(undefined);
+                  }}
+                >
+                  Discard edits
+                </Button>
+              </>
+            ) : wanted === "" ? (
               <>
                 <Button ref={ticks} onClick={() => decide(true)}>
                   Approve {hasKeys && <KeyHint name="approve" />}
@@ -216,6 +342,11 @@ export function ApprovalCard({
                 <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
                   Don’t {hasKeys && <KeyHint name="refuse" />}
                 </Button>
+                {editable !== undefined && (
+                  <Button hierarchy="secondary" onClick={() => setLetter(letterOf(editable))}>
+                    Edit
+                  </Button>
+                )}
               </>
             ) : (
               <Button ref={ticks} onClick={() => decide(false)}>

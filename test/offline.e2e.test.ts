@@ -319,6 +319,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(row?.["withdrawnAt"]).toBeUndefined();
   });
 
+  it("reads what its owner writes while an email waits for them, after a yes they had just pressed", async () => {
+    const id = await start(mail("aside@example.com"));
+    const { taskId, key } = await asked(id);
+    const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await chat.during(async () => {
+      await chat.until(`document.querySelector(".chat .approval") !== null`);
+      await chat.send("Had we emailed them before?");
+      await chat.shows("You said: Had we emailed them before?");
+      await chat.until(`document.querySelector(".chat .approval") === null`);
+      expect(await rows("/offline/superhuman")).toEqual([]);
+      await says(id, "tool error", "wrote to you instead of deciding");
+      const row = (await rows("/approvals?all=1")).find((one) => one["taskId"] === taskId);
+      expect(row).toMatchObject({ key, decision: { allow: false, wrote: true } });
+
+      await worker.api("POST", `/agents/${id}/messages`, { text: mail("held@example.com") });
+      await chat.press(".chat .approval .buttons button");
+      await chat.shows("Approved");
+      await chat.send("And thank them");
+      await chat.shows("You said: And thank them");
+      expect(await rows("/offline/superhuman")).toMatchObject([{ to: "held@example.com" }]);
+    });
+  });
+
   it("does not abort a newer turn when catching up with an earlier send", async () => {
     const id = await start("First turn");
     await says(id, "assistant", "You said: First turn");
@@ -342,7 +365,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const startOnce = () => start(task, { requestId });
     const id = await startOnce();
     await approval(id);
-    const queued = { id: randomUUID(), text: "Check this too", steer: true };
+    const queued = { id: randomUUID(), text: "Check this too", steer: false };
     const sendOnce = async () => (await worker.api("POST", `/agents/${id}/messages`, queued)).json;
     expect(await sendOnce()).toMatchObject({ accepted: true });
     await worker.api("POST", `/agents/${id}/archive`, { stops: true, ends: [] });
@@ -696,6 +719,106 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(tools).not.toContain("gmail.create_draft");
     await worker.api("DELETE", "/connectors/gmail");
     await worker.api("DELETE", "/connectors/gmail-work");
+  });
+
+  it("sends an email as its owner edited it on the card, and tells the agent", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "gmail", state: "ready" }),
+      );
+    }, WAIT);
+    const sent = async () =>
+      (await gmailCalls()).filter((row) => row["action"] === "sent").map((row) => row["args"]);
+    const table = {
+      to: ["info@example.com"],
+      subject: "Our table tonight",
+      body: "Hi,\n\nWe can’t make our table at 8:15pm.\n\nThomas",
+    };
+    const id = await gmailCall("send_message", table);
+    await asked(id);
+    const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    const field = (label: string, text: string) =>
+      chat.until(`(() => {
+        const field = [...document.querySelectorAll(".letter-fields :is(input, textarea)")].find(
+          (one) => (one.ariaLabel ?? one.closest("label").innerText.trim()) === ${JSON.stringify(label)});
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, ${JSON.stringify(text)});
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        return field.value === ${JSON.stringify(text)};
+      })()`);
+    const button = (name: string) =>
+      chat.until(`(() => {
+        const button = [...document.querySelectorAll(".chat .approval button")].find((one) => one.innerText.trim() === ${JSON.stringify(name)});
+        return button !== undefined && (button.click(), true);
+      })()`);
+    const picture = async (name: string) => {
+      if (PICTURES !== undefined) {
+        await chat.page.run(
+          "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+        );
+        writeFileSync(join(PICTURES, name), await chat.page.picture());
+      }
+    };
+    await chat.during(async () => {
+      await chat.until(`document.querySelector(".chat .approval") !== null`);
+      await picture("edit-card.png");
+      await button("Edit");
+      await field("Cc", "masha@example.com, nobody");
+      await button("Approve edits");
+      await chat.shows("“nobody” is not an email address.");
+      await field("Cc", "masha@example.com");
+      await field("Text", "Sorry, we overslept.\n\nThomas");
+      await chat.until(`!document.body.innerText.includes("is not an email address")`);
+      await picture("edit-fields.png");
+      await button("Approve edits");
+      await chat.shows("Approved as you edited it");
+      await picture("edit-held.png");
+      await says(id, "assistant", "Gmail did send_message");
+    });
+    const body = "Sorry, we overslept.\n\nThomas";
+    expect(await sent()).toEqual([{ ...table, cc: ["masha@example.com"], body }]);
+    const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
+    expect(JSON.stringify(json)).toContain("Your owner edited this email on the card");
+
+    const edits = async (tool: string, args: JsonObject, edit: JsonObject) => {
+      const agent = await gmailCall(tool, args);
+      await decideGmail(agent, { allow: true, edit });
+      await says(agent, "assistant", `Gmail did ${tool}`);
+      return (await sent()).at(-1);
+    };
+    const all = { messageId: "m-2", body: "I will", replyAll: true };
+    expect(await edits("reply", all, { cc: ["guest@example.com"], body: "We will" })).toEqual({
+      messageId: "m-2",
+      to: ["host@example.com"],
+      cc: ["guest@example.com"],
+      body: "We will",
+      replyAll: false,
+    });
+    const html = { to: table.to, subject: table.subject, htmlBody: "<p>See <b>you</b></p>" };
+    expect(await edits("send_message", html, { subject: "Tonight" })).toEqual({
+      to: table.to,
+      subject: "Tonight",
+      htmlBody: html.htmlBody,
+    });
+    expect(await edits("send_message", html, { body: "See us" })).toEqual({
+      to: table.to,
+      subject: table.subject,
+      body: "See us",
+    });
+    expect(await edits("send_message", { draftId: "r-1" }, { body: "See you at 9" })).toEqual({
+      draftId: "r-1",
+    });
+    expect((await gmailCalls()).at(-1)).toMatchObject({
+      mail: { plaintextBody: "See you at 9", subject: "Saturday" },
+    });
+
+    const kept = await gmailCall("send_message", table);
+    await asked(kept);
+    await expect(decideGmail(kept, { allow: true, edit: { to: ["here"] } })).rejects.toThrow(
+      "not an email address",
+    );
+    expect(await rows("/approvals")).toContainEqual(expect.objectContaining({ agentId: kept }));
+    await decideGmail(kept, { allow: false });
   });
 
   it("needs one approval for Gmail's own prompt on a plain send, reply, reply-all and draft, including signed mail", async () => {
@@ -1391,7 +1514,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       if (result === "aborted") {
         await worker.api("POST", `/agents/${id}/stop`);
-      } else {
+      } else if (result === "done") {
         await worker.api("POST", `/approvals/${String(key)}`, {
           allow: false,
           reason: "not today",
@@ -5532,15 +5655,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }));
       })()`);
       await until("window.speak !== undefined");
-      await page.run('speak("first"); speak("second")');
-      await shows("Waiting for agent");
-      await until(
-        `document.body.innerText.split("Queued until you approve or decline").length === 3`,
-      );
-      await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
-      await until("window.answers.length >= 1");
+      // It puts the email aside instead of waiting for a decision on it.
+      await page.run('speak("first")');
+      await until("window.answers.length === 1");
+      expect((await rows("/approvals")).map((row) => row["key"])).not.toContain(key);
+      expect(await rows("/offline/superhuman")).toEqual([]);
+      const long = `Slowly ${"and on ".repeat(20)}to the end`;
+      await page.run(`speak(${JSON.stringify(long)})`);
+      await shows("You said: Slowly and on");
+      await page.run('speak("second"); speak("third")');
+      await until("window.answers.length === 3");
       expect((await page.run("window.answers")).value).toEqual([
-        ["second", "You said: first\nYou said: second"],
+        ["first", "You said: first"],
+        [long, `You said: ${long}`],
+        ["third", "You said: second\nYou said: third"],
       ]);
     });
   });
@@ -6096,7 +6224,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await chat.press(".field .stop");
         await chat.shows("Run: Stopped");
         await chat.until(`document.body.innerText.split("Withdrawn").length === 4`);
-        await chat.shows("Leave my draft alone");
+        await chat.until(
+          `["Queue this by hold", "Steer right now", "Queue with alt enter", "Leave my draft alone"].every((text) => ${BOX}.innerText.includes(text))`,
+        );
         const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
         expect(json).toMatchObject({
           entries: expect.arrayContaining([

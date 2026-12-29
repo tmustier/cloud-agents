@@ -1,5 +1,7 @@
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
+import type { MailEdit } from "../src/mail-edit.ts";
+import type { UnreadMessage } from "../src/timeline-view.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -199,6 +201,9 @@ const change = async (path: string, body: unknown = {}, method = "POST"): Promis
   await write<object>(path, body, TIMEOUT_MS, method);
 };
 
+// Browsers refuse a request that outlives its page when it holds more than 64 KiB, of which a letter can take 4 bytes.
+const KEEPALIVE_CHARS = 16_000;
+
 /** A change that goes on when the page is closed. */
 const changeForSure = async (path: string, body: unknown = {}): Promise<void> => {
   await write<object>(path, body, TIMEOUT_MS, "POST", true);
@@ -342,13 +347,21 @@ export const api = {
     draft: { message: Message; base: string; revision: string },
     outlivesPage: boolean,
   ) => write<{ count: number }>(`/drafts/${key}`, draft, TIMEOUT_MS, "POST", outlivesPage),
-  decide: ({ key, agentId, taskId }: Approval, allow: boolean, reason?: string) =>
-    changeForSure(`/approvals/${key}`, {
+  decide: async (
+    { key, agentId, taskId }: Approval,
+    allow: boolean,
+    { reason, edit }: { reason?: string | undefined; edit?: MailEdit | undefined } = {},
+  ): Promise<void> => {
+    const body = {
       allow,
       agentId,
       taskId,
       ...(reason !== undefined && { reason }),
-    }),
+      ...(edit !== undefined && { edit }),
+    };
+    const isSmall = JSON.stringify(body).length < KEEPALIVE_CHARS;
+    await write<object>(`/approvals/${key}`, body, TIMEOUT_MS, "POST", isSmall);
+  },
   changes: (id: string) => read<AgentFiles>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
@@ -443,8 +456,17 @@ export const api = {
       changes -= 1;
     }
   },
-  abort: (id: string, onlyPending?: ReadonlyArray<string>) =>
-    changeForSure(`/agents/${id}/abort`, { onlyPending }),
+  /** Ends the run. Answers with what the reader had written that the agent had not read. */
+  abort: async (id: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> => {
+    const { withdrawn } = await write<{ withdrawn?: Array<UnreadMessage> }>(
+      `/agents/${id}/abort`,
+      { onlyPending },
+      TIMEOUT_MS,
+      "POST",
+      true,
+    );
+    return withdrawn ?? [];
+  },
   /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
   stopTree: (id: string) =>

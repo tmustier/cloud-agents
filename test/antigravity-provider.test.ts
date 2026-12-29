@@ -659,6 +659,24 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await seen()).at(-1)).toContain("You said:");
   });
 
+  it("tells the CLI the result of a call that took longer than it waits for one, and has it ask nothing twice", async () => {
+    for (const after of [[], [{ hold: true }]]) {
+      const { submit, seen, prompts, waiting, ran } = await agent(folder(), {
+        BRIDGE_HOLD_MS: "100",
+      });
+      const submitted = await submit([call("send", "wait 1"), ...after]);
+      const ending = submitted.wait(BACKGROUND_CONTEXT);
+      await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
+      await scheduler.wait(400);
+      waiting.get("wait 1")?.("Sent");
+      expect((await ending).status).toBe("done");
+      expect(ran).toEqual(["send wait 1"]);
+      expect(prompts()).toHaveLength(2);
+      expect(prompts()[1]?.[0]).toContain("Your call of send is over now. Its result:\nSent");
+      expect((await seen()).at(-1)).toMatch(/still waiting[\s\S]*You said:/);
+    }
+  });
+
   it("goes on by itself when the bridge was started again in a step", async () => {
     const { submit, seen, prompts, bridge } = await agent();
     const submitted = await submit([{ text: "Working. " }, { hold: true }]);
