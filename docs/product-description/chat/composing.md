@@ -18,7 +18,7 @@ Once the words no longer fit on one line beside the buttons, the text takes the 
 
 The owner opens "Rain alerts". The box is empty and says "Message this agent"; on a desktop the Send button is greyed; on touch the phone button occupies its place. They press in the box and type "Use the hourly forecast instead". The Send button turns solid. After 0.7 s without typing the draft is on the Worker (nothing shows this).
 
-They press "+" and pick `forecast.png`. A chip "📎 forecast.png" appears at the caret with a thin line running under it; Send greys again. A second or so later the line goes and Send is solid.
+They press "+" and pick `forecast.png`. A chip with a small picture, "Photo" and a × appears at the caret, with a thin line under it that fills as the upload goes. Send stays solid: pressed now, the message goes once the picture is there.
 
 They close the tab, open the page on their phone and open "Rain alerts": the box holds the same text and the same chip.
 
@@ -35,7 +35,7 @@ stateDiagram-v2
     written --> written : edit (kept in the tab at once)
     written --> uploading : a file is attached
     uploading --> written : every file has arrived (chip loses its line)
-    uploading --> written : a file fails (its chip is removed, "name: why" above the box)
+    uploading --> written : a file fails (its chip offers Retry, "name: why" above the box)
     uploading --> written : the chip is deleted (its upload is abandoned)
     written --> saved : 0.7 s without a change, or the page is hidden
     saved --> written : edit
@@ -58,7 +58,7 @@ Things that put content in the box without typing:
 | --- | --- | --- |
 | "+" ("Attach files"), the system file picker, several files at once | one file chip per file, at the caret | stays |
 | Pasting files or pictures while the caret is in the box | the same | stays |
-| Dropping files on the box (the rounded field only) | the same | stays |
+| Dropping files anywhere on the page | the same | stays |
 | `@` at the start of a word, then picking a file | a chip with the file's name | after the chip |
 | "Quote answer" (the ↩ under an answer) | a chip in quotation marks with the first 80 characters of the answer | moved into the box |
 | "Add to message" on a line in Changes | a chip "*file*:*line* *comment*", cut at 80 characters | not moved |
@@ -131,29 +131,30 @@ Source: `web/voice.tsx`, `web/voice/speech-session.ts`, `web/voice-replies.ts`, 
 
 ### Attaching files
 
-Three ways in: the "+" button (label "Attach files"; the system picker, any type, several at once; on a phone the system offers camera and photo library), pasting, and dropping onto the box. A file dropped anywhere else in the chat is not taken by the page (seen: the drop event on the conversation is not handled; in a real browser that means the browser opens the file in place of the page; inferred, not seen).
+Three ways in: the "+" button (label "Attach files"; the system picker, any type, several at once; on a phone the system offers camera and photo library), pasting, and dropping anywhere on the page. While files are over it, "Drop to attach" covers the chat they are for.
 
-Each file becomes a chip at once, labelled with its name, with a paperclip and an indeterminate line under the label ("Uploading *name*" for a screen reader). Upload starts immediately, all files in parallel, with no time limit ("a phone's connection may be slow"). While any chip is uploading, Send is greyed and Enter does nothing.
+Each file becomes a chip at once, where the caret is. A picture's has a thumbnail that opens it in the viewer, and the word "Photo"; any other file's, and a picture the browser can't open, has a paperclip and its name. All have a ×, and a line that fills as the upload goes ("Uploading *name*" for a screen reader). Upload starts immediately, all files in parallel, with no time limit ("a phone's connection may be slow"). A message can be sent meanwhile: it shows with its pictures and "Uploading…", and leaves once they have arrived, before any message sent after it. Only a voice recording holds Send back until it is uploaded.
 
 Before upload, a picture is made acceptable to a model in the browser: any picture other than GIF or SVG that is wider or taller than 2,000 px, larger than 3.7 MB, or not PNG, JPEG or WebP is redrawn as a JPEG at quality 0.85, at most 2,000 px on its longer side, and renamed to end in `.jpg`. The chip's label changes to the new name when the upload finishes (seen: `wide.png`, 3000×1000, became `wide.jpg`). A picture the browser cannot open goes as it is.
 
 Limits and failures:
 
-- Larger than 25 MB (after any shrinking): refused by the Worker. The chip disappears and a red notice above the box reads "*name* is larger than 25 MB" (once).
-- Network lost: chip removed, "*name*: Can't reach the server."
-- Signed out: chip removed, "*name*: You're signed out." with a "Sign in" button.
-- The notice is one line for the box; a second failure replaces the first, and any edit to the box removes it.
+- Larger than 25 MB (after any shrinking): refused by the Worker. A red notice above the box reads "*name* is larger than 25 MB" (once).
+- Network lost: "*name*: Can't reach the server."
+- Signed out: "*name*: You're signed out." with a "Sign in" button.
+- The chip of a file that failed turns red and offers "Retry". It stays, and holds Send back, until the file is uploaded or the chip removed. The notice is one line for the box, about the first such file.
+- A message sent before its file failed comes back to the box, with "Retry" on that chip. If its chat was left, a notice says so.
 - There is no limit on the number of files.
 
-Removing an attachment: put the caret after the chip and press Backspace twice (or select it and delete). **A chip has no ✕**; on a phone the on-screen keyboard's backspace is the only way. Deleting a chip that is still uploading abandons the upload and re-enables Send. Deleting an uploaded chip leaves the file on the Worker; nothing removes it (read: no call is made).
+Removing an attachment: press its ×, or put the caret after the chip and press Backspace twice. Deleting a chip that is still uploading abandons the upload; after an undo it offers "Retry". Deleting an uploaded chip leaves the file on the Worker; nothing removes it (read: no call is made).
 
-An uploading chip is not part of the draft: the draft is stored "without files still on their way". Reload during an upload and the chip is gone, with no notice.
+An upload goes on when its chat is left, and its file is in the draft on return. It ends with the page: after a reload, or on another device, the chip says "Not uploaded", to remove or add again.
 
 On an agent shared to prompt, files are stored with the agent's owner, not with the member who attached them.
 
-Seen in the offline Worker at 1440×900: picking three files at once, a pasted file, a dropped file, a 26 MB file refused, a slow upload with Send greyed, deleting an uploading chip. See [the uploading chip](../pictures/composing/wide-uploading-chip-send-disabled.png).
+Seen in the offline Worker at 1440×900: picking three files at once, a pasted file, a dropped file, a 26 MB file refused, deleting an uploading chip. Seen there at 402×874: a slow upload, a send during it, a failure before and after sending, and leaving the chat meanwhile.
 
-Source: `web/message-box.tsx` (`attach`, `onAttach`), `web/uploads.ts`, `web/api.ts` (`upload`), `src/index.ts` (`uploadFile`, `MAX_UPLOAD_BYTES`), `src/message-images.ts`.
+Source: `web/message-box.tsx` (`attach`, `onAttach`), `web/file-chip.tsx`, `web/file-drop.ts`, `web/uploads.ts`, `web/api.ts` (`upload`), `src/index.ts` (`uploadFile`, `MAX_UPLOAD_BYTES`), `src/message-images.ts`.
 
 ### `@` for the agent's files
 
@@ -212,12 +213,12 @@ At the press the content is flattened to one text and a list of file ids:
 | Chip | In the sent text | Elsewhere in the message |
 | --- | --- | --- |
 | Live answer | full text picked, not the chip’s 60-character summary | the state for restoring the page stays in the draft, not in the message |
-| Attached file | its name, where the chip stood (`see small.png notes.txt`) | its id in the message's files; the agent is given "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):" and one line per file; pictures also go to the model directly |
+| Attached file | a mark where the chip stood: `[Image 1]` for the first picture, `[notes.txt]` for another file | its id in the message's files; the agent is given "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):" and one line per file; pictures also go to the model directly |
 | `@` path | the full path in backticks: `` `src/alerts.test.ts` `` | — |
 | Quote | a paragraph of its own: every line of the answer prefixed with `> ` | — |
 | Line comment | a paragraph of its own: ``On `src/alerts.ts` line 2 before the change:``, then `> ` and the line's code, a blank line, then the comment. The middle words are "line *N*" for an added or unchanged line, "line *N* before the change" for a removed one, "line *N*, which has changed since" when the file changed after the line was picked | — |
 
-Runs of blank lines are collapsed to one and the whole is trimmed. A message that is only chips is sendable (a quote alone, a non-voice file alone: its name is the text).
+Runs of blank lines are collapsed to one and the whole is trimmed. A message that is only chips is sendable (a quote alone, a non-voice file alone: its mark is the text).
 
 In the owner's own bubble afterwards, quotes and commented code are drawn as quotations, but everything else is the raw text: `**42 tests**` inside a quoted answer shows its asterisks, a path shows its backticks ([picture](../pictures/composing/wide-sent-quote-and-path-show-raw-markdown-in-own-bubble.png)). The file names in the text stay as words; the files show as cards on the bubble ([transcript.md](transcript.md)).
 
@@ -240,7 +241,7 @@ A separate set of drafts per agent, plus one set named `new` for the new-agent s
 
 What the owner experiences:
 
-- **Reload:** the draft is back, chips and uploaded files included (seen). A file still uploading is not.
+- **Reload:** the draft is back, chips and uploaded files included (seen). A file still uploading then says "Not uploaded".
 - **Another device, or a new tab:** the draft is there on opening the agent, if 0.7 s had passed or the first page had been hidden (seen in the preview with two tabs: "from first tab" appeared in the new tab).
 - **Two boxes open:** on focus, on opening and when the latest message receipt changes, an untouched box can adopt a newer draft, including an empty one. An edited box is not overwritten. If two devices change the same revision, the Worker keeps both new versions. Neither device’s clock decides which one wins. “2 drafts saved” and “Switch drafts” appear above the box. Switching saves the current draft first and cycles through the copies. Sending or clearing one leaves the other available with “1 draft saved” and “Open draft”. No automatic merge.
 - **Signed out while typing:** the list shows "You're signed out." with "Sign in"; the page does not reload itself while the caret is in a field; the box keeps its text. Sending fails and writes the text back with the same notice inside the box ([picture](../pictures/composing/wide-signed-out-send-text-back-with-sign-in-notice.png)). "Sign in" reloads; the text is back afterwards (seen with a stand-in for the sign-out).
@@ -278,19 +279,19 @@ Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/hooks.ts` (`g
 | --- | --- | --- |
 | Stop | Not offered at rest. | The square stops this run. Family Stop also ends background work. Neither changes the box. Withdrawn messages stay in the chat with files. |
 | Sending another message meanwhile | Sending is the end of composing. What is typed after the press belongs to the next draft. | The same; the message steers. |
-| Going elsewhere in the page | The draft stays in the tab and is saved to the Worker within 0.7 s; coming back shows it. An upload in progress is abandoned without notice and its chip is gone on return. The undo history is lost. | The same. |
+| Going elsewhere in the page | The draft stays in the tab and is saved to the Worker within 0.7 s; coming back shows it. An upload in progress goes on. The undo history is lost. | The same. |
 | The agent finishes, asks or fails meanwhile | Not applicable (at rest). | The box and caret are untouched. The dock grows by the next-steps row only if the box is empty. A message sent after the end starts a new run instead of steering; nothing marks the change. |
 | An approval or another agent's question arrives | A card appears in the conversation or above the list; the box is untouched; the caret stays. | The same; an approval makes the chat busy, so Stop shows. |
 | The agent is woken by something else | The agent becomes busy: Stop appears alongside the other controls, and the message will steer. Next steps vanish. The draft is untouched. | No effect. |
-| Reload | The draft returns, with chips and uploaded files; uploading files and the undo history do not. | The same. |
+| Reload | The draft returns, with chips and uploaded files; an uploading file's chip says "Not uploaded", and the undo history is gone. | The same. |
 | The page is hidden or closed and shown again | On hiding, unsaved drafts go to the Worker at once. On focus, an untouched box checks for a newer draft. A closed tab's draft is on the Worker and is adopted by the next tab. | The same. |
-| The network is lost | Typing works; saving fails silently and is retried on the next change and when the browser reports the network back. An upload fails: chip removed, "*name*: Can't reach the server." `@` shows "Can't reach the server." in its list. | The same. |
+| The network is lost | Typing works; saving fails silently and is retried on the next change and when the browser reports the network back. An upload fails: its chip offers "Retry", "*name*: Can't reach the server." `@` shows "Can't reach the server." in its list. | The same. |
 | The sign-in runs out | The list shows "You're signed out. Sign in". The page does not reload while the caret is in the box. Saved drafts are dropped from the tab (the Worker has them); unsaved ones stay. The open box keeps its text. Uploads fail with "*name*: You're signed out." | The same. |
 | Second device or tab, or another member | An untouched box can adopt another device’s changes. Edits do not merge. Another member has their own drafts for the same agent (drafts are per person). | The same. |
 | The target changes underneath | Archived: the box is unchanged; the draft stays; sending restores the agent. Renamed, moved: no effect. Sandbox replaced: `@` lists the restored files. Shared to read: the box is replaced by the read-only words. | Stopped by its parent or from elsewhere: Stop disappears; the draft stays. |
 | The window changes | Narrow ↔ wide: the footer under the box appears or goes; content and caret stay. Keyboard opens: the page shrinks to the visible area and the box's maximum height shrinks with it. | The same. |
 
-After any of these the owner is left in the same chat with the box as it was, except: an emptied box (to reach Stop), an abandoned upload, and a box replaced by read-only words.
+After any of these the owner is left in the same chat with the box as it was, except: an emptied box (to reach Stop), and a box replaced by read-only words.
 
 ## Interactions with other systems
 
@@ -310,7 +311,7 @@ After any of these the owner is left in the same chat with the box as it was, ex
 
 **Slack, the command line and Pi.** None of them reads or writes these drafts. Slack and the CLI have no chips: a quote or a path has to be typed. Pi has its own editor and mentions ([interfaces/pi-plugin.md](../interfaces/pi-plugin.md)).
 
-**Phone and desktop.** Differences: Enter (new line with touch, send with a pointer); the footer under the box (wide only); line comments landing out of sight (narrow); chips removable only by backspace (worse without a hardware keyboard); the 12-line maximum effectively halves with the on-screen keyboard open.
+**Phone and desktop.** Differences: Enter (new line with touch, send with a pointer); the footer under the box (wide only); line comments landing out of sight (narrow); chips other than files removable only by backspace (worse without a hardware keyboard); the 12-line maximum effectively halves with the on-screen keyboard open.
 
 **Keyboard and assistive technology.** The box is a `textbox`, multiline, labelled with the placeholder's words. "Attach files", "Send" and "Stop" are labelled buttons. An uploading chip announces "Uploading *name*". The `@` and `/` lists are listboxes named "Files" and "Commands" with a live status. Removing a chip is announced ("Removed *label*"). The failure notice is an alert.
 

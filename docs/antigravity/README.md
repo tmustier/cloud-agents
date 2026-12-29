@@ -93,6 +93,10 @@ In `BRIDGE_DIR`: `events.jsonl` (the events, one per line), `state.json` (the se
 events, and ends a turn that was running with `stop: "error"`. It takes the ACP session up again when `agy` still
 has it. When `agy` itself dies in a turn, the turn ends with `stop: "error"` and the next one starts `agy` again.
 
+If `agy` continues a `NO_REPLY` with a generated `user` turn (`<USER_REQUEST>` and a sender header),
+the bridge saves that output in `quarantined.jsonl` beside the logs, emits just `NO_REPLY` and starts a new
+ACP session from Pi's history next time. The extra text is not a message from that sender.
+
 Toward `agy`: `agy acp --dangerously-skip-permissions --log-file …` (the documented flag for a sandbox) and nothing
 else. ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission requests
 answered with the allowing option, the model and thinking level by `session/set_config_option`, our tools as an

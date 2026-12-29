@@ -72,11 +72,19 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
 
 async function call(path: string, init: RequestInit = {}, emptyStatus?: number): Promise<Response> {
   const response = await ask(path, init);
-  if (response.type === "opaqueredirect" || response.status === 401) {
+  if (response.type === "opaqueredirect") {
     throw new SignedOut();
   }
   if (response.status === emptyStatus) {
     return new Response("");
+  }
+  return accepted(response);
+}
+
+/** `response`, unless it is a refusal. */
+async function accepted(response: Response): Promise<Response> {
+  if (response.status === 401) {
+    throw new SignedOut();
   }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);
@@ -91,6 +99,48 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
     throw new Error(typeof why === "string" ? why : `The server answered ${response.status}`);
   }
   return response;
+}
+
+/** Posts `file` with an `XMLHttpRequest`, as `fetch` doesn't say how much of a body has left. */
+async function sendFile(
+  path: string,
+  file: File,
+  signal: AbortSignal,
+  onSent: (share: number) => void,
+): Promise<Response> {
+  signal.throwIfAborted();
+  const request = new XMLHttpRequest();
+  const answer = await new Promise<Response | undefined>((resolve, reject) => {
+    signal.addEventListener(
+      "abort",
+      () => {
+        request.abort();
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+    request.upload.addEventListener("progress", ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total > 0) {
+        onSent(loaded / total);
+      }
+    });
+    request.addEventListener("load", () =>
+      resolve(new Response(request.responseText, { status: request.status })),
+    );
+    request.addEventListener("error", () => resolve(undefined));
+    request.open("POST", `/api${path}`);
+    request.setRequestHeader(
+      "content-type",
+      file.type === "" ? "application/octet-stream" : file.type,
+    );
+    request.send(file);
+  });
+  if (answer !== undefined) {
+    return answer;
+  }
+  // It fails the same way when Cloudflare Access redirects to a sign-in, which `call` can tell.
+  await call("/whoami", { signal });
+  throw new TypeError("The upload was cut off");
 }
 
 /** One Worker serves this page and these answers, so their types are the Worker's own. */
@@ -351,17 +401,23 @@ export const api = {
   compact: (id: string) => change(`/agents/${id}/compact`),
   /**
    * Keeps `file` for a message to bring; one for another member's agent `to` is kept with that agent's owner.
-   * No time limit: a phone's connection may be slow.
+   * No time limit: a phone's connection may be slow. `onSent` hears how much of it has left, 0 to 1.
    */
-  upload: async (file: File, signal: AbortSignal, to?: string): Promise<TimelineFile> => {
+  upload: async (
+    file: File,
+    signal: AbortSignal,
+    onSent: (share: number) => void,
+    to?: string,
+  ): Promise<TimelineFile> => {
     const agent = to === undefined ? "" : `&agent=${to}`;
-    const response = await call(`/files?name=${encodeURIComponent(file.name)}${agent}`, {
-      method: "POST",
-      headers: { "content-type": file.type === "" ? "application/octet-stream" : file.type },
-      body: file,
-      signal,
-    });
-    return answerOf<TimelineFile>(response);
+    const path = `/files?name=${encodeURIComponent(file.name)}${agent}`;
+    changes += 1;
+    try {
+      const response = await sendFile(path, file, signal, onSent);
+      return await answerOf<TimelineFile>(await accepted(response));
+    } finally {
+      changes -= 1;
+    }
   },
   abort: (id: string, onlyPending?: ReadonlyArray<string>) =>
     changeForSure(`/agents/${id}/abort`, { onlyPending }),
