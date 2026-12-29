@@ -27,7 +27,6 @@ export function needsOwner(node: AgentNode, now: number): boolean {
 /** How many of a person's own agents need them, each counted once with those below it, as the page lists them. */
 export function countNeeding(agents: readonly AgentRow[], now: number): number {
 	return treeOf(agents.filter(({ archivedAt }) => archivedAt === undefined)).filter(
-		(node) =>
-			node.agent.access === undefined && !isPutOff(node.agent, familyOf(node), now) && needsOwner(node, now),
+		(node) => node.agent.access === undefined && !isPutOff(node.agent, familyOf(node), now) && needsOwner(node, now),
 	).length;
 }
