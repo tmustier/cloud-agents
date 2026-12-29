@@ -2,7 +2,7 @@
 
 ## Summary
 
-An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. Sending a correction in the chat does **not** change it. To change a recipient, for example, type the change **[on the card](../pictures/current/email-change.png)** and send it back instead. The owner of the agent decides, even if another person wrote to it.
+An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. To change an email, press Edit on its card and write over the recipients, subject or text: what is approved then is that version. Or say what to change, [on the card](../pictures/current/email-change.png) or in the message box, and the agent makes a new one. The owner of the agent decides, even if another person wrote to it.
 
 Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector`), `web/approvals.tsx`.
 
@@ -50,7 +50,9 @@ Source: `src/ask-view.ts`, `src/mail.ts` (`mailSnapshot`), `src/agent.ts` (`#cal
 
 ### Ending at once
 
-Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. The field “Or say what to change” belongs to the card. Typing there replaces both decision buttons with “Send back with this change”. That refuses this version and sends the reason with it. It does not edit the recipient or grant permission for a replacement. Clear the field to get the original buttons back. Typing “yes” as a chat message is not a decision.
+Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. The field “Or say what to change” belongs to the card. Typing there replaces both decision buttons with “Send back with this change”. That refuses this version and sends the reason with it. It does not edit the recipient or grant permission for a replacement. Clear the field to get the original buttons back. Typing “yes” as a chat message is not a decision: like any message of the owner’s, it puts the card aside.
+
+“Edit” is there for an email whose words the card holds: a send, reply or forward in Gmail, a saved Gmail draft without attachments (an update would drop them), and a Superhuman send that is not a draft. To, Cc, Bcc if there is one, Subject (not of a reply or forward) and the text become fields. An address that is none is refused on the card. The Worker keeps what differs with the decision, checks that the email underneath is still the one shown, applies the edit and only then asks the service. An HTML email whose text was edited goes out as plain text. The agent gets the changed parts with the result. Source: `src/mail-edit.ts`.
 
 ### Becoming a run
 
@@ -60,7 +62,7 @@ Source: `src/index.ts` (`deliverDecision`, approvals route, Slack interaction), 
 
 ### While the agent works
 
-The tool stays parked until a decision, a stop or the deadline. Another tool can be working or waiting too. The message box says “After you decide…”; a message sent meanwhile says “Queued until you approve or decline”. The agent can act on the message at its next opportunity, **after** this call. A shared chat says which owner is being waited on instead. A decision is not a new message and does not itself settle an open question.
+The tool stays parked until a decision, a stop or the deadline. Another tool can be working or waiting too. A message that its owner sends meanwhile puts the call aside: it is not run, its card goes, and the agent reads the message at once and can call again, which shows a new card. A yes that could still be taken back is sent first. A message queued on purpose, an answer to a question and what anyone else writes wait for the decision, as “Queued until you approve or decline”. A shared chat says which owner is being waited on instead. A decision is not a new message and does not itself settle an open question.
 
 ### When it ends
 
@@ -87,7 +89,7 @@ Source: `web/shortcuts.ts`, `web/approvals.tsx`, `web/held.tsx`, `src/sharing.ts
 | Interrupt | Before the decision reaches the Worker | Once the decision is recorded |
 |---|---|---|
 | Stop | The call is withdrawn when its tool stops. A delayed press can’t revive it. | Can interrupt a run, not recall an email. A decision not yet taken by the tool can miss it. |
-| Another message | Queued behind the decision. A correction in the **card** instead refuses this call and tells the agent why. | The agent sees it as a steer or follow-up, not a change to the call. |
+| Another message | The owner’s own puts the call aside and is read at once. Any other is queued behind the decision. A correction in the **card** refuses this call and tells the agent why. | The agent sees it as a steer or follow-up, not a change to the call. |
 | Change chat, list, palette or Back | Same page: the countdown continues; a different card may now have the shortcut. | No need to keep the page open. |
 | Agent finishes, asks, fails | A question may coexist with the card. Ended tasks lose their cards when reported. | The outcome follows the run, not the decision alone. |
 | Another call or question | Independent cards, even for the same arguments. | A new call needs its own answer. |
@@ -134,4 +136,4 @@ Source: `src/owner-message.ts`, `src/control.ts`, `src/approvals.ts`, `web/appro
 
 ## Open questions and verification
 
-Exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone. Unconsumed messages now stay in the conversation as withdrawals, not in the composer. The earlier pictures show the lifetime of the card; they predate the change field. The integrated regressions also exercise Gmail’s matching and differing requests, the correction reason and simultaneous presses. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `test/approval-delivery.test.ts` checks cancellation and a lost acknowledgement, not delivery by the outside service. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).
+Exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone. Unconsumed messages stay in the conversation as withdrawals, and those of the person who pressed Stop come back to their message box. The earlier pictures show the lifetime of the card; they predate the change field. The integrated regressions also exercise Gmail’s matching and differing requests, the correction reason and simultaneous presses. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `test/approval-delivery.test.ts` checks cancellation and a lost acknowledgement, not delivery by the outside service. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).

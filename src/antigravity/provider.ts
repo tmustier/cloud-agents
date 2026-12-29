@@ -31,6 +31,8 @@ import {
   formatCallId,
   formatPlace,
   historyText,
+  roomBefore,
+  wordsOf,
   idOf,
   isOwnAccount,
   offeredTools,
@@ -345,16 +347,17 @@ async function post(
       here === undefined ||
       !(await bridge.postResult(`call-${call.seq}`, text, result.isError, content))
     ) {
-      lead.push(`Your call of ${result.toolName} ended after your turn did. Its result:\n${text}`);
+      lead.push(`Your call of ${result.toolName} is over now. Its result:\n${text}`);
     }
   }
   const level = options?.reasoning ?? "off";
   const effort = model.thinkingLevelMap?.[level];
+  const room = roomBefore([...lead, ...asked.map(wordsOf)]);
   const common = {
     tools: offeredTools(tools),
     instructions: instructionsOf(getCurrentSystemPrompt(context.messages)),
-    history: historyText(earlier),
-    missed: historyText(missed),
+    history: historyText(earlier, room),
+    missed: historyText(missed, room),
     ...(model.id !== DEFAULT_CHOICE && { model: model.id }),
     ...(typeof effort === "string" && { effort }),
   };

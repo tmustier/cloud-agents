@@ -355,19 +355,26 @@ type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) =>
  */
 export const WAIT_FOREVER = `exec bash -c 'exec 3<> <(:); while :; do read -r -u 3; done'`;
 
+/** Processes of the browser and the desktop, by the name `ps` gives them, which never count as the agent's work. */
+const DESKTOP_PROGRAMS =
+  "^(chrome|chrome_crashpad|agent-browser|labwc|waymote|cua-driver|at-spi|dbus-daemon|dconf-service|Xvfb|Xwayland)";
 /**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
- * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
+ * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds, less what
+ * the browser and the desktop used: Chrome with a page open uses a fifth to a third of a vCPU all by itself.
  */
 const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
   `for d in /run/schedules/*; do ${scriptRunning("$d")} && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
-  `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
+  `ps -eo times=,comm= | awk -v used="$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat)" '$2 ~ /${DESKTOP_PROGRAMS}/ { s += $1 } END { if (used != "") printf "cpu %.0f\\n", used - s * 1000000 }'`,
 ].join("\n");
 // agent-default (not a user rule): 2026-12-28 — programs that use a tenth of a vCPU, such as a test run left in the
-// background, are work; Chrome or a server waiting uses far less.
+// background, are work; a server waiting uses far less.
 const WORKING_CPU_SHARE = 0.1;
+// agent-default (not a user rule): 2026-12-29 — the longest a machine stays up for busy programs alone after the
+// agent's last command, so that one spinning by itself does not run all night.
+const BUSY_HOLD_MS = 2 * 60 * 60 * 1000;
 
 /** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
 export function cpuOf(left: string): number | undefined {
@@ -1671,8 +1678,12 @@ export class Sandbox {
       before !== undefined &&
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
-    if (left?.includes("working") || isBusyByItself) {
+    if (left?.includes("working")) {
       this.noteActivity();
+      return Date.now() + BUSY_LOOK_MS;
+    }
+    if (isBusyByItself && Date.now() < this.#workedAt + BUSY_HOLD_MS) {
+      this.#profile.active(this.#inactivityMs);
       return Date.now() + BUSY_LOOK_MS;
     }
     const worked = this.#workedAt;

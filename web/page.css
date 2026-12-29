@@ -3384,6 +3384,42 @@ button.view-head:active,
   resize: none;
 }
 
+.letter-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.letter-fields label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.letter-fields label > span {
+  flex: none;
+  min-inline-size: 4em;
+}
+
+.letter-fields :is(input, textarea) {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 10px 12px;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-body);
+}
+
+.letter-fields textarea {
+  field-sizing: content;
+  line-height: inherit;
+  resize: none;
+}
+
 .approval dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

@@ -1,6 +1,7 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileMark, imageMark } from "../src/image-marks.ts";
+import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
 import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./unsent.ts";
 
@@ -107,6 +108,27 @@ export function toSend(message: Message): Written {
     .replaceAll(/[ \u00a0]*\n{2,}[ \u00a0]*/g, "\n\n")
     .trim();
   return { text: voice && !text ? "Listen to the attached voice message." : text, files };
+}
+
+/** A message that was sent, to write on: its files stand as chips where its text has their marks. */
+export function toWrite({ text, files }: UnreadMessage): Message {
+  const loose: Array<MessageChip> = [];
+  const message: Array<string | MessageChip> = [text];
+  let pictures = 0;
+  for (const file of files) {
+    const { id, name: label, contentType: type } = file;
+    const chip: FileChip = { kind: "file", id, label, type, file };
+    const mark = isPicture(chip) ? imageMark((pictures += 1)) : fileMark(label);
+    const at = message.findIndex((part) => typeof part === "string" && part.includes(mark));
+    const part = message[at];
+    if (typeof part === "string") {
+      const from = part.indexOf(mark);
+      message.splice(at, 1, part.slice(0, from), chip, part.slice(from + mark.length));
+    } else {
+      loose.push(chip);
+    }
+  }
+  return [...loose, ...message].filter((part) => part !== "");
 }
 
 export const AUDIO_MODEL = "openai-codex/gpt-6.3-astra";
