@@ -4054,7 +4054,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
       await until("window.answers.length >= 1");
       expect((await page.run("window.answers")).value).toEqual([
-        ["second", "You said: first\nsecond"],
+        ["second", "You said: first\nYou said: second"],
       ]);
     });
   });

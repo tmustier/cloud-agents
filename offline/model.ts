@@ -162,7 +162,10 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
     return { text: "NO_REPLY" };
   }
   return {
-    text: returned === undefined ? `You said: ${together.join("\n")}` : `It returned: ${returned}`,
+    text:
+      returned === undefined
+        ? `You said: ${together.join("\nYou said: ")}`
+        : `It returned: ${returned}`,
   };
 }
 
