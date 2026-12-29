@@ -55,6 +55,7 @@ describe("signing in to Antigravity", () => {
       provider: "antigravity",
       name: "Google Antigravity",
       subscription: "Google AI plan, in Antigravity",
+      signsIn: true,
       takesKey: false,
     });
   });

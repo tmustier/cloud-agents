@@ -1,6 +1,7 @@
 import { zstdDecompressSync } from "node:zlib";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, normalizeContext } from "@earendil-works/pi-ai";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -37,6 +38,7 @@ describe("models", () => {
       provider: "openai-codex",
       name: "OpenAI Codex",
       subscription: "OpenAI (ChatGPT Plus/Pro)",
+      signsIn: true,
       takesKey: false,
     });
     expect(signIns().find(({ provider }) => provider === "anthropic")).toMatchObject({
@@ -46,6 +48,35 @@ describe("models", () => {
     expect(signIns().find(({ provider }) => provider === "opencode-go")).toEqual({
       provider: "opencode-go",
       name: "OpenCode Go",
+      signsIn: false,
+      takesKey: true,
+    });
+  });
+
+  it("offers every provider of Pi's but those that need a login of the machine or have no chat models", () => {
+    const offered = new Set(modelProviders().map(({ id }) => id));
+    expect(
+      builtinProviders()
+        .map(({ id }) => id)
+        .filter((id) => !offered.has(id)),
+    ).toEqual(["amazon-bedrock", "azure", "google-vertex", "typesafe"]);
+    expect(signIns().find(({ provider }) => provider === "xai")).toEqual({
+      provider: "xai",
+      name: "xAI",
+      subscription: "xAI (Grok/X subscription)",
+      signsIn: true,
+      takesKey: true,
+    });
+    expect(signIns().find(({ provider }) => provider === "meta")).toEqual({
+      provider: "meta",
+      name: "Meta",
+      signsIn: false,
+      takesKey: true,
+    });
+    expect(signIns().find(({ provider }) => provider === "radius")).toEqual({
+      provider: "radius",
+      name: "Radius",
+      signsIn: true,
       takesKey: true,
     });
   });

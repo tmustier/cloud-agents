@@ -2,6 +2,7 @@ import { answerGmail } from "./gmail.ts";
 import { answerSlack } from "./slack.ts";
 import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
+import { answerProviders } from "./providers.ts";
 import { answerSuperhuman } from "./superhuman.ts";
 
 // Valid 1x1 PNG used by offline photo mirroring and Google Places photo stand-ins.
@@ -38,6 +39,11 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerCodex(request);
     case "api.anthropic.com":
       return answerModel(request);
+    case "auth.x.ai":
+    case "api.x.ai":
+    case "radius.pi.dev":
+    case "models.example.test":
+      return answerProviders(request);
     case "gmailmcp.googleapis.com":
     case "accounts.google.com":
     case "oauth2.googleapis.com":

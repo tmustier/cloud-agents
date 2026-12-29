@@ -10,7 +10,7 @@ import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseModes, readSettings } from "./models";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelsOf, parseModes, readSettings } from "./models";
 import {
   controlNameForOwner,
   extractBearerToken,
@@ -41,6 +41,7 @@ import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
+import { readCustomProvider } from "./own-providers";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
@@ -602,6 +603,26 @@ async function answerApi(
         return json({ ok: true });
       }
     }
+    if (parts[0] === "providers") {
+      const id = parts[1];
+      if (request.method === "POST" && parts.length === 1) {
+        const body = await readOptionalJsonObject(request);
+        const provider = readCustomProvider(body);
+        if ("error" in provider) {
+          return json(provider, 400);
+        }
+        const { key } = body;
+        if (typeof key !== "string" || key.trim() === "") {
+          return json({ error: "key is required" }, 400);
+        }
+        const added = await control.addProvider(owner, provider, key.trim());
+        return "error" in added ? json(added, 400) : json(added, 201);
+      }
+      if (request.method === "DELETE" && parts.length === 2 && id !== undefined) {
+        await control.removeProvider(owner, id);
+        return json({ ok: true });
+      }
+    }
     if (parts[0] === "logins") {
       const loginId = parts[1];
       if (parts.length === 1 && request.method === "GET") {
@@ -855,10 +876,9 @@ async function answerApi(
       }
     }
     if (parts[0] === "models" && request.method === "GET" && parts.length === 1) {
-      const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
       return json({
         default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
-        models: modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
+        models: await modelsOf(control, owner),
       });
     }
     if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
@@ -1525,11 +1545,10 @@ async function answerApi(
         }
       }
       if (request.method === "POST" && action === "settings") {
-        const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
         const change = readSettings(
           await readOptionalJsonObject(request),
           agentRecord.model,
-          modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
+          await modelsOf(control, owner),
         );
         if ("error" in change) {
           return json(change, 400);

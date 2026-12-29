@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
+import type { CustomApi } from "../src/own-providers.ts";
 import { api } from "./api.ts";
 import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Act, dayOf, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
+import { Act, dayOf, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
@@ -15,12 +16,30 @@ const POLL_MS = 2000;
 
 /** pi-ai's name for signing in with a link whose last page is pasted here, for when a code can't be used. */
 const BY_LINK = "browser";
+/** Asks for the provider's key, and whatever else it needs with one. */
+const BY_KEY = "api_key";
 
-function stateOf({ signedIn, subscription }: SignInRow): string {
-  if (signedIn === undefined) {
-    return subscription === undefined ? "Add key" : "Sign in";
-  }
-  return signedIn.type === "oauth" ? "Signed in" : "API key";
+/** Shown before you add one. The others are found under "Add provider". */
+// agent-default (not a user rule): 2026-12-27
+const FIRST: ReadonlyArray<string> = ["anthropic", "openai-codex", "antigravity", "xai", "radius"];
+
+const isListed = ({ provider, signedIn, isCustom }: SignInRow): boolean =>
+  signedIn !== undefined || isCustom === true || FIRST.includes(provider);
+
+const placeOf = ({ provider }: SignInRow): number =>
+  FIRST.includes(provider) ? FIRST.indexOf(provider) : FIRST.length;
+
+/** Where a sign-in made for a program on your computer ends, which a browser elsewhere can't load. */
+const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)\b/;
+
+const firstStep = ({ signsIn }: SignInRow): string => (signsIn ? "Sign in" : "Add key");
+
+function stateOf(row: SignInRow): string {
+  return row.signedIn === undefined
+    ? firstStep(row)
+    : row.signedIn.type === "oauth"
+      ? "Signed in"
+      : "API key";
 }
 
 /** A provider's name and its plan, which come as "OpenAI (ChatGPT Plus/Pro)". */
@@ -28,34 +47,226 @@ function namesOf({ name, subscription }: SignInRow): { name: string; detail?: st
   const [, company, plan] = /^(.+) \((.+)\)$/.exec(subscription ?? "") ?? [];
   return company !== undefined && plan !== undefined
     ? { name: company, detail: plan }
-    : { name, ...(subscription !== undefined && { detail: subscription }) };
+    : {
+        name,
+        ...(subscription !== undefined && subscription !== name && { detail: subscription }),
+      };
 }
 
-/** The model providers, and signing in to or out of each. */
+/** What can be used of a provider that you sign in to. */
+function waysOf(row: SignInRow): string {
+  const { detail = "subscription" } = namesOf(row);
+  const account =
+    row.subscription === undefined ? "Account" : detail.slice(0, 1).toUpperCase() + detail.slice(1);
+  return row.takesKey ? `${account} or API key` : account;
+}
+
+/** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
 export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const { value: rows, refresh: read } = signIns;
+  const [adding, setAdding] = useState<"known" | "custom">();
   const refresh = useCallback(async () => {
     await read();
     signInsChanged();
   }, [read]);
+  const toggle = (one: "known" | "custom") => () =>
+    setAdding((open) => (open === one ? undefined : one));
   return (
     <>
       <Unread of={signIns} />
       {rows !== undefined && (
-        <Group label="Models">
-          {rows.map((row) => (
-            <Item
-              key={row.provider}
-              {...namesOf(row)}
-              value={stateOf(row)}
-              isToDo={row.signedIn === undefined}
-            >
-              {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+        <>
+          <Group label="Models">
+            {rows
+              .filter(isListed)
+              .toSorted((a, b) => placeOf(a) - placeOf(b))
+              .map((row) => (
+                <Item
+                  key={row.provider}
+                  {...namesOf(row)}
+                  value={stateOf(row)}
+                  isToDo={row.signedIn === undefined}
+                >
+                  {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+                </Item>
+              ))}
+          </Group>
+          <Group label="New provider">
+            <Item name="Add provider" isAdd isOpen={adding === "known"} onToggle={toggle("known")}>
+              {(close) => (
+                <OtherProviders
+                  rows={rows.filter((row) => !isListed(row))}
+                  refresh={refresh}
+                  onAdded={close}
+                />
+              )}
             </Item>
-          ))}
-        </Group>
+            <Item
+              name="Add custom provider"
+              isAdd
+              isOpen={adding === "custom"}
+              onToggle={toggle("custom")}
+            >
+              {(close) => <NewProvider refresh={refresh} onAdded={close} />}
+            </Item>
+          </Group>
+        </>
       )}
     </>
+  );
+}
+
+/** The providers Pi knows that you don't use yet, to look through or search. */
+function OtherProviders({
+  rows,
+  refresh,
+  onAdded,
+}: {
+  rows: ReadonlyArray<SignInRow>;
+  refresh: () => Promise<void>;
+  onAdded: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string>();
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = rows
+    .filter(({ provider, name, subscription = "" }) => {
+      const text = `${provider} ${name} ${subscription}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  return (
+    <div className="fields directory">
+      <Input
+        inputMode="search"
+        aria-label="Search providers"
+        placeholder="Search providers"
+        autoComplete="off"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <ul>
+        {found.map((row) => (
+          <li key={row.provider}>
+            <div className="service">
+              <span className="what">
+                <strong>{row.name}</strong>
+                {row.signsIn && <span className="quiet">{waysOf(row)}</span>}
+              </span>
+              <Button
+                hierarchy="secondary"
+                aria-label={`${firstStep(row)}: ${row.name}`}
+                aria-expanded={picked === row.provider}
+                onClick={() => setPicked(picked === row.provider ? undefined : row.provider)}
+              >
+                {firstStep(row)}
+              </Button>
+            </div>
+            {picked === row.provider && <Provider row={row} refresh={refresh} onClose={onAdded} />}
+          </li>
+        ))}
+      </ul>
+      {found.length === 0 && (
+        <p className="quiet">Nothing by that name. Add it as a custom provider instead.</p>
+      )}
+    </div>
+  );
+}
+
+const APIS: ReadonlyArray<{ api: CustomApi; label: string; example: string }> = [
+  {
+    api: "openai-completions",
+    label: "OpenAI Chat Completions",
+    example: "https://api.example.com/v1",
+  },
+  { api: "openai-responses", label: "OpenAI Responses", example: "https://api.example.com/v1" },
+  { api: "anthropic-messages", label: "Anthropic Messages", example: "https://api.example.com" },
+];
+const PLAIN = {
+  autoComplete: "off",
+  autoCapitalize: "off",
+  autoCorrect: "off",
+  spellCheck: false,
+} as const;
+
+/** A provider that Pi doesn't know, reached by an API it does. */
+function NewProvider({ refresh, onAdded }: { refresh: () => Promise<void>; onAdded: () => void }) {
+  const [name, setName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [kind, setKind] = useState(APIS[0]);
+  const [key, setKey] = useState("");
+  const [models, setModels] = useState("");
+  const named = models.split(/[\s,]+/).filter(Boolean);
+  return (
+    <SaveForm
+      label="Add"
+      isReady={
+        name.trim() !== "" && /^https:\/\/\S+\.\S+/.test(baseUrl.trim()) && key.trim() !== ""
+      }
+      save={async () => {
+        await api.addProvider({
+          name: name.trim(),
+          baseUrl: baseUrl.trim(),
+          api: kind?.api ?? "openai-completions",
+          key: key.trim(),
+          ...(named.length > 0 && { models: named }),
+        });
+        await refresh();
+      }}
+      onSaved={onAdded}
+    >
+      <label>
+        <span>Name</span>
+        <Input
+          {...PLAIN}
+          placeholder="Our gateway"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+      <label>
+        <span>API</span>
+        <select
+          value={kind?.api}
+          onChange={(event) => setKind(APIS.find(({ api: one }) => one === event.target.value))}
+        >
+          {APIS.map(({ api: one, label }) => (
+            <option key={one} value={one}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>Address</span>
+        <Input
+          {...PLAIN}
+          type="url"
+          inputMode="url"
+          placeholder={kind?.example}
+          value={baseUrl}
+          onChange={(event) => setBaseUrl(event.target.value)}
+        />
+      </label>
+      <label>
+        <span>API key</span>
+        <Input
+          {...PLAIN}
+          type="password"
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+        />
+      </label>
+      <label>
+        <span>Models (blank to ask the provider)</span>
+        <Input
+          {...PLAIN}
+          placeholder="model-a, model-b"
+          value={models}
+          onChange={(event) => setModels(event.target.value)}
+        />
+      </label>
+    </SaveForm>
   );
 }
 
@@ -69,61 +280,57 @@ function Provider({
   refresh: () => Promise<void>;
   onClose: () => void;
 }) {
-  const { provider, name, subscription, takesKey, signedIn } = row;
+  const { provider, subscription, signsIn, takesKey, signedIn, isCustom } = row;
   const [form, setForm] = useState<"sign-in" | "key" | undefined>(() =>
-    signedIn !== undefined ? undefined : subscription === undefined ? "key" : "sign-in",
+    signedIn !== undefined ? undefined : signsIn ? "sign-in" : "key",
   );
   const toKey = takesKey && (
     <button type="button" className="plain" onClick={() => setForm("key")}>
       {signedIn?.type === "api_key" ? "Replace key" : "Use an API key"}
     </button>
   );
-  const toSignIn = subscription !== undefined && (
+  const toSignIn = signsIn && (
     <button type="button" className="plain" onClick={() => setForm("sign-in")}>
       {signedIn?.type === "oauth" ? "Sign in again" : "Sign in"}
     </button>
   );
-  if (form === "sign-in") {
+  if (form !== undefined) {
+    const isKey = form === "key";
     return (
-      <SignIn
-        provider={provider}
-        beside={toKey}
-        onDone={() => {
-          onClose();
-          void refresh();
-        }}
-      />
-    );
-  }
-  if (form === "key") {
-    return (
-      <ValueForm
-        label={`${name} API key, paid by use`}
-        save={async (key) => {
-          await api.setKey(provider, key);
-          await refresh();
-        }}
-        onSaved={onClose}
-        beside={toSignIn}
-      />
+      <>
+        {isKey && subscription !== undefined && (
+          <p className="quiet">A key is paid by use, apart from your subscription.</p>
+        )}
+        <SignIn
+          key={form}
+          provider={provider}
+          {...(isKey && { by: BY_KEY })}
+          beside={isKey ? toSignIn : toKey}
+          onDone={() => {
+            onClose();
+            void refresh();
+          }}
+        />
+      </>
     );
   }
   return (
     <>
       {signedIn !== undefined && (
         <p className="quiet">
-          {signedIn.type === "oauth" ? "Signed in" : "Paid by use. Key added"}{" "}
-          {dayOf(signedIn.updatedAt)}.
+          {signedIn.type === "oauth" ? "Signed in" : "Key added"} {dayOf(signedIn.updatedAt)}.
         </p>
       )}
       <div className="does">
         {toSignIn}
         {toKey}
         <Act
-          label={signedIn?.type === "api_key" ? "Remove key" : "Sign out"}
+          label={
+            isCustom ? "Remove provider" : signedIn?.type === "api_key" ? "Remove key" : "Sign out"
+          }
           isRisky
           run={async () => {
-            await api.removeCredential(provider);
+            await (isCustom ? api.removeProvider(provider) : api.removeCredential(provider));
             await refresh();
             onClose();
           }}
@@ -136,15 +343,18 @@ function Provider({
 /** One sign-in from its start to its end: what the provider's flow shows and asks, step by step. */
 function SignIn({
   provider,
+  by,
   beside,
   onDone,
 }: {
   provider: string;
+  /** The way to begin with, when not the provider's usual one. */
+  by?: string;
   /** Another way to use the provider. */
   beside: ReactNode;
   onDone: () => void;
 }) {
-  const [method, setMethod] = useState<string>();
+  const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
   const [step, setStep] = useState<LoginStep>();
   const [problem, setProblem] = useState<Problem>();
@@ -219,7 +429,7 @@ function SignIn({
         />
         <div className="does">
           <Button onClick={() => again(method)}>Try again</Button>
-          <OtherWay method={method} hasCode={step?.code !== undefined} onPick={again} />
+          <OtherWay method={method} takesLink={step?.takesLink === true} onPick={again} />
           {beside}
         </div>
       </div>
@@ -243,7 +453,7 @@ function SignIn({
       {step.open !== undefined && (
         <>
           <Opens url={step.open.url} />
-          {method === BY_LINK && (
+          {(method === BY_LINK || LOOPBACK.test(step.ask?.placeholder ?? "")) && (
             <p className="quiet">The last page won’t load. Copy its address and paste it below.</p>
           )}
         </>
@@ -253,7 +463,11 @@ function SignIn({
       )}
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
       <div className="does">
-        <OtherWay method={method} hasCode={step.code !== undefined} onPick={again} />
+        <OtherWay
+          method={method}
+          takesLink={step.code !== undefined && step.takesLink === true}
+          onPick={again}
+        />
         {beside}
       </div>
     </div>
@@ -271,11 +485,11 @@ function Opens({ url }: { url: string }) {
 /** A provider with a code to type also takes a link, for accounts on which codes are switched off. */
 function OtherWay({
   method,
-  hasCode,
+  takesLink,
   onPick,
 }: {
   method: string | undefined;
-  hasCode: boolean;
+  takesLink: boolean;
   onPick: (method: string | undefined) => void;
 }) {
   if (method === BY_LINK) {
@@ -286,7 +500,7 @@ function OtherWay({
     );
   }
   return (
-    hasCode && (
+    takesLink && (
       <button type="button" className="plain" onClick={() => onPick(BY_LINK)}>
         Use a link instead
       </button>
@@ -352,7 +566,10 @@ function Answer({
       </label>
       <Notice problem={action.problem} />
       <div className="does">
-        <Button type="submit" disabled={action.pending || text.trim() === ""}>
+        <Button
+          type="submit"
+          disabled={action.pending || (text.trim() === "" && ask.isOptional !== true)}
+        >
           Continue
         </Button>
       </div>
