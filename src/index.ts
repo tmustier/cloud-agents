@@ -497,9 +497,10 @@ async function answerApi(
     if (parts[0] === "revision" && request.method === "GET" && parts.length === 1) {
       // A new object can still start on the code from before a deploy, up to a minute after the others have the new code,
       // and is reset when the new code reaches it. Objects made for this answer show whether new ones start on it yet.
-      // agent-default (not a user rule): 2026-12-29 — three of them.
-      const fresh = Array.from({ length: 3 }, () =>
-        revisionOf(exports.Speech.get(exports.Speech.newUniqueId())),
+      // They are named as agents are: ones from newUniqueId reported the new code while agents still got the old.
+      // agent-default (not a user rule): 2026-12-29 — four of them.
+      const fresh = Array.from({ length: 4 }, () =>
+        revisionOf(exports.Speech.getByName(`revision-${crypto.randomUUID()}`)),
       );
       const [owners, people, sessions, speech, ...made] = await Promise.all([
         revisionOf(control),
