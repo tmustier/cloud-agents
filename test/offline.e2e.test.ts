@@ -3773,13 +3773,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".chat .bar .only-narrow");
       await press('button[aria-label="New agent"]');
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await until(`localStorage.getItem("kept/places/1") !== null`);
       await press('button[aria-label="Back"]');
       await until(`${rowNamed("Remember the milk")} !== undefined`);
       await until(
         `caches.open("page").then((cache) => cache.match("/")).then((found) => found !== undefined)`,
       );
       await until(`Object.keys(localStorage).some((name) => name === "kept/chat/${id}")`);
-      await until(`localStorage.getItem("kept/places/1") !== null`);
       try {
         await worker.stop();
         await openAgain();
