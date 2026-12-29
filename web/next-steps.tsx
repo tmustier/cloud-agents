@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { usePresence, useRetained } from "./held.tsx";
+import { usePresence } from "./held.tsx";
+import { useRetained } from "./retained.ts";
 import { useAction } from "./hooks.ts";
 import { SendIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";

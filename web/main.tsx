@@ -44,7 +44,7 @@ import {
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
 import { BackIcon } from "./icons.tsx";
-import { followKeyboard } from "./keyboard.ts";
+import { followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuContext, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
@@ -529,6 +529,7 @@ tidyDevice();
 sendWhatWaits();
 keepShell();
 
+resizeAboveKeyboard();
 if (window.visualViewport !== null) {
   followKeyboard(window.visualViewport);
 }

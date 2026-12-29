@@ -765,11 +765,30 @@ describe("workspace backups", () => {
     expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
     vi.advanceTimersByTime(60_000);
     state.left = "programs\ncpu 122000000";
-    expect(await (await restart()).rest()).toBe(worked + 10 * 60_000);
-    vi.setSystemTime(worked + 10 * 60_000);
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
+  });
+
+  it("stops a machine kept busy by its programs alone two hours after the agent's last command", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    const worked = Date.now();
+    let used = 1_000_000;
+    state.left = `programs\ncpu ${used}`;
+    vi.setSystemTime(worked + 5 * 60_000);
+    expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    while (Date.now() < worked + 2 * 60 * 60_000 - 60_000) {
+      vi.advanceTimersByTime(60_000);
+      used += 30_000_000;
+      state.left = `programs\ncpu ${used}`;
+      expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    }
+    vi.advanceTimersByTime(60_000);
+    used += 30_000_000;
+    state.left = `programs\ncpu ${used}`;
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
   });
 
   it("keeps the owner's deadline, not the restart time, across deploys", async () => {

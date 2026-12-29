@@ -251,9 +251,10 @@ Source: `web/draft.ts`, `web/message-box.tsx`, `web/kept.ts`, `src/drafts.ts`, `
 
 ### The on-screen keyboard on a phone
 
-Read from code; the emulated phone has no on-screen keyboard, so none of this was seen.
+Read from code, except the stuck keyboard below, which a recording from an iPhone shows; the emulated phone has no on-screen keyboard.
 
 - The page's height follows the visible area (the visual viewport), so when the keyboard opens the dock with the box sits just above it and the conversation shrinks. The box's 40 % limit is of that shrunken height: with a keyboard open on a phone the box reaches roughly 5 or 6 lines, not 12.
+- An iPhone can go on taking a keyboard that is gone for one as high as the screen ([WebKit 323322](https://bugs.webkit.org/show_bug.cgi?id=323322) is a like fault). The visible area is then less than nothing, and the page takes the whole screen instead. Only other browsers are asked to lay the page out above their keyboard (`interactive-widget`): on an iPhone that left a page of no height, which heard no touch.
 - Pressing anything inside the rounded field that is not the text (the "+", Send, Stop, the padding) does not take the caret out of the text, so the keyboard stays up after a send (seen in emulation: the caret was still in the box after pressing Send).
 - Opening the new-agent screen from a press focuses a hidden stand-in field during the press so that the keyboard opens, and the real box takes the caret over when the screen has slid in; the stand-in gives up after 2 s. Opening a chat does not open the keyboard.
 - Enter on the on-screen keyboard is a new line. The only way to send is the Send button.
@@ -277,7 +278,7 @@ Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/hooks.ts` (`g
 
 | Event | Before it becomes a run | While the agent works |
 | --- | --- | --- |
-| Stop | Not offered at rest. | The square stops this run. Family Stop also ends background work. Neither changes the box. Withdrawn messages stay in the chat with files. |
+| Stop | Not offered at rest. | The square stops this run. Family Stop also ends background work. The square puts what you had sent and the agent had not read back in front of the draft, with its files. Withdrawn messages also stay in the chat. |
 | Sending another message meanwhile | Sending is the end of composing. What is typed after the press belongs to the next draft. | The same; the message steers. |
 | Going elsewhere in the page | The draft stays in the tab and is saved to the Worker within 0.7 s; coming back shows it. An upload in progress goes on. The undo history is lost. | The same. |
 | The agent finishes, asks or fails meanwhile | Not applicable (at rest). | The box and caret are untouched. The dock grows by the next-steps row only if the box is empty. A message sent after the end starts a new run instead of steering; nothing marks the change. |

@@ -55,29 +55,42 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       screen?.style.removeProperty("translate");
       delete element.dataset["peek"];
     };
-    let settling: { timer: ReturnType<typeof setTimeout>; leaves: boolean } | undefined;
+    let settling:
+      | { screen: HTMLElement; timer: ReturnType<typeof setTimeout>; leaves: boolean }
+      | undefined;
     const settle = (screen: HTMLElement, leaves: boolean, ms: number) => {
       screen.style.transition = `translate ${ms}ms ease-out`;
       screen.style.translate = leaves ? "100% 0" : "0 0";
-      settling = { timer: setTimeout(() => finish(screen), ms), leaves };
+      settling = { screen, timer: setTimeout(finish, ms), leaves };
     };
-    const finish = (screen: HTMLElement | null) => {
+    const pressed = new AbortController();
+    const finish = () => {
       if (settling === undefined) {
         return;
       }
-      const { timer, leaves } = settling;
+      const { screen, timer, leaves } = settling;
       clearTimeout(timer);
       settling = undefined;
       if (leaves) {
+        window.addEventListener("popstate", () => requestAnimationFrame(() => arrive(screen)), {
+          once: true,
+          signal: pressed.signal,
+        });
         back(to, false);
       } else {
         rest(screen);
         settled();
       }
     };
+    /** Has what shows be in its place, where going back led to the same chat or to another one over the same place. */
+    const arrive = (left: HTMLElement) => {
+      if (moving === left) {
+        rest(shown());
+        settled();
+      }
+    };
     let hasTicked = false;
-    const pressed = new AbortController();
-    element.addEventListener("pointerdown", () => settling?.leaves === true && finish(null), {
+    element.addEventListener("pointerdown", () => settling?.leaves === true && finish(), {
       capture: true,
       signal: pressed.signal,
     });

@@ -1,3 +1,5 @@
+import { isIPhoneOrIPad } from "./home-screen.tsx";
+
 // agent-default (not a user rule): 2026-12-26 — how long the stand-in keeps the keyboard for the next screen's box.
 const HOLD_MS = 2000;
 
@@ -7,6 +9,18 @@ const MEASURE_MS = 250;
 const CLOSING_MS = 1500;
 
 const TOUCH = window.matchMedia("(pointer: coarse)");
+
+/**
+ * Has a browser lay all of the page out above its keyboard. Not on iOS, which since 27.3 can do so too: it now and then
+ * takes a keyboard that is gone for one as high as the screen, and a page laid out in no height hears no touch at all.
+ * https://bugs.webkit.org/show_bug.cgi?id=323322
+ */
+export function resizeAboveKeyboard(): void {
+  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (viewport !== null && !isIPhoneOrIPad) {
+    viewport.content += ", interactive-widget=resizes-content";
+  }
+}
 
 /**
  * A phone opens its keyboard only for a field focused during a press, and the next screen focuses its box after the
@@ -37,7 +51,13 @@ export function followKeyboard(viewport: VisualViewport): void {
     const next = viewport.height * viewport.scale;
     if (next !== height) {
       height = next;
-      document.documentElement.style.setProperty("--page-height", `${next}px`);
+      const { style } = document.documentElement;
+      // The height iOS gives is below zero while it takes a keyboard that is gone for one as high as the screen.
+      if (next > 0) {
+        style.setProperty("--page-height", `${next}px`);
+      } else {
+        style.removeProperty("--page-height");
+      }
     }
     if (viewport.scale === 1) {
       window.scrollTo(0, 0);

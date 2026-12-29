@@ -2,7 +2,7 @@
 
 ## Summary
 
-**Send** means “give this to the agent at the next opportunity”. **Queue after this run** means “finish the present run first”. **Stop** (the square) ends this run. The family action in the menu ends the agent’s other work too. Neither Stop takes over the draft. A message withdrawn from the queue remains in the conversation with its sender and files.
+**Send** means “give this to the agent at the next opportunity”. **Queue after this run** means “finish the present run first”. **Stop** (the square) ends this run. The family action in the menu ends the agent’s other work too. Neither Stop loses the draft. A message withdrawn from the queue remains in the conversation with its sender and files, and after the square one’s own comes back to the message box, in front of the draft.
 
 ## The simple case
 
@@ -49,9 +49,9 @@ Source: `web/sending.ts`, `web/message-box.tsx`, `web/draft.ts`, `web/chat.tsx`,
 
 ### While the agent works
 
-A steer says “Sending to the running agent”; a follow-up says “Queued”. A waiting approval changes both to “Queued until you approve or decline” (“Queued until the owner decides” for a member); see [approvals](approvals.md). The queued bubble includes attachments and the other sender’s name. Once read, it is an ordinary message. A message can split the visible work into two [turns](transcript.md#folding) even when there was only one run.
+A steer says “Sending to the running agent”; a follow-up says “Queued”. While a call waits for approval, a steer by the agent’s owner puts that call aside, so the agent reads it at once. A follow-up and what others write say “Queued until you approve or decline” (“Queued until the owner decides” for a member); see [approvals](approvals.md). The queued bubble includes attachments and the other sender’s name. Once read, it is an ordinary message. A message can split the visible work into two [turns](transcript.md#folding) even when there was only one run.
 
-The microphone’s dictation and recording paths still require Send. In live voice mode a completed utterance is posted as a follow-up. Tasks handed off by Codex Live use steering and have their own IDs so replies can be read back to the call. Voice mode’s stop request uses the run-only path. “Hang up”, “End” and “Stop reading” are not family Stop.
+The microphone’s dictation and recording paths still require Send. In live voice mode a completed utterance is posted as a follow-up, or as a steer while a call waits for its owner. Tasks handed off by Codex Live use steering and have their own IDs so replies can be read back to the call. Voice mode’s stop request uses the run-only path. “Hang up”, “End” and “Stop reading” are not family Stop.
 
 Source: `web/chat.tsx` (`post`, `speech`, `onTask`), `web/voice.tsx`, `web/voice-replies.ts`, `web/voice/speech-session.ts`.
 
@@ -69,7 +69,7 @@ Send and Stop are separate. While the agent works, the square sits before the vo
 
 ### The Stop button (stopping the run)
 
-The square asks the Worker to abort this run. It does not stop child agents, remove schedules or close the workspace. Work already performed is not undone. A stopped tool can say “stopped”; text already committed stays. For each withdrawn human submission the Worker appends a “Withdrawn · *sender*” bubble containing its text and files. This is a record, not an input for a later run. Nothing is pasted into the stopping person’s editor. There is no one-press resend of a withdrawn bubble.
+The square asks the Worker to abort this run. It does not stop child agents, remove schedules or close the workspace. Work already performed is not undone. A stopped tool can say “stopped”; text already committed stays. For each withdrawn human submission the Worker appends a “Withdrawn · *sender*” bubble containing its text and files. This is a record, not an input for a later run. What the stopping person had sent themselves also returns to their message box, in front of the draft, with its files, so that sending it again is one press.
 
 > Technical note: the agent uses the harness’s actual withdrawal receipt, not a browser’s snapshot. Inputs deliberately marked to survive abort remain queued. A message already taken by the agent is not withdrawn. Passive records have no model content.
 
@@ -79,7 +79,7 @@ Stop goes to the Worker immediately, even if this page still has a slow send out
 
 ### Stop while an approval waits
 
-The steer has not bypassed the approval. Stop ends the run. Unconsumed messages from the owner, another member or Slack are withdrawn and recorded with their author. Kept wakes are distinct. [A stopped run](../pictures/current/run-stopped.png) can show who stopped it. [Approvals](approvals.md) describes what happens to the card and late decisions.
+A steer by the owner has already put the call aside. Otherwise Stop ends the run and withdraws the call. Unconsumed messages from the owner, another member or Slack are withdrawn and recorded with their author. Kept wakes are distinct. [A stopped run](../pictures/current/run-stopped.png) can show who stopped it. [Approvals](approvals.md) describes what happens to the card and late decisions.
 
 ### "Stop it and its agents" (stopping the agent)
 
@@ -109,7 +109,7 @@ Read access gives no box. Prompt access allows writing to the shared agent. A me
 
 | Event | Before it becomes a run | While the agent works |
 | --- | --- | --- |
-| Stop | No recall of an HTTP request. | Withdraws unread human submissions; family Stop also ends background work. |
+| Stop | No recall of an HTTP request. | Withdraws unread human submissions, and gives the reader’s own back to the box; family Stop also ends background work. |
 | Another message | In this page it follows the first. | Steer by default or explicitly queue. |
 | Leave the chat | A send goes on. Coming back can show it. | The Worker continues. |
 | Agent finishes, asks or fails | Delivery can land at rest instead. | A follow-up may start. See [turn model](../foundations/turn-model.md). |
