@@ -6,7 +6,7 @@ The bar on a phone floats over the conversation. Back is at the left. A group at
 
 ## The simple case
 
-Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It can offer Later, Desktop and Changes, then the model and level, context and cost, topics, and ordinary actions. Press “Changes” to see the files. Back goes to this conversation. On a wide screen More is a menu anchored to the button; “Show changed files” is in it. The Desktop button alongside it toggles the desktop.
+Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It can offer Later, Desktop and Changes, then a card with the model, level, speed, context and cost; a card with “Where it stands”; and a card with ordinary actions. A topic shows the first line of its note; press it for the rest and “Go on”. What is done is counted in one row, which opens to the list. A project named after its repository is not followed by the repository. Press “Changes” to see the files. Back goes to this conversation. On a wide screen More is a menu anchored to the button; “Show changed files” is in it. The Desktop button alongside it toggles the desktop.
 
 ## The interaction, event by event
 

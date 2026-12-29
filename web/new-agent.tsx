@@ -305,7 +305,7 @@ export function NewAgent({
               </span>
             ) : (
               <ModelPicker
-                inCard
+                shape="card"
                 models={models.models}
                 value={choice}
                 onChange={(next) => pickChoice(models, next)}

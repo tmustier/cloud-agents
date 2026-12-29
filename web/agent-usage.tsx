@@ -7,7 +7,8 @@ import type { AgentUsage } from "../src/usage.ts";
 import type { Billed } from "../src/bills.ts";
 import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
-import { costText, countText, percentText } from "./figure-text.ts";
+import { contextWords, costText, countText, percentText } from "./figure-text.ts";
+import type { Measures } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { cachedShare, costBelow, sharesOf, tokensOf } from "./usage-model.ts";
@@ -20,10 +21,12 @@ const CHARACTERS_PER_TOKEN = 4;
 export function AgentUsageDialog({
   id,
   agents,
+  measures,
   onClose,
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
+  measures: Omit<Measures, "spent">;
   onClose: () => void;
 }) {
   const { value, problem } = useRead(useCallback(() => api.usageOf(id), [id]));
@@ -44,6 +47,7 @@ export function AgentUsageDialog({
             <Modal.Title>Tokens and cost</Modal.Title>
             <Modal.Body>
               <Notice problem={problem} />
+              <FactList title="Latest request" facts={measuredFacts(measures)} />
               {value === undefined && problem === undefined && <Loading />}
               {value !== undefined && <Used usage={value} family={family} />}
             </Modal.Body>
@@ -58,6 +62,11 @@ export function AgentUsageDialog({
 }
 
 type Facts = ReadonlyArray<readonly [name: string, text: string]>;
+
+const measuredFacts = ({ context, size, cached }: Omit<Measures, "spent">): Facts => [
+  ["Context", contextWords({ context, size })],
+  ["From cache", percentText(cached)],
+];
 
 /** What GitHub and Cloudflare charge for it, which its models' prices are not part of. */
 function billedFacts({ cloudflare, github }: Billed): Facts {

@@ -3362,17 +3362,6 @@ a.sub:active {
   rotate: -90deg;
 }
 
-.topics-here {
-  margin-block-start: 8px;
-}
-
-.topics-here h2 {
-  padding-block: 12px 2px;
-  color: var(--quiet);
-  font-size: var(--text-dense);
-  font-weight: 400;
-}
-
 .topics-list {
   position: absolute;
   inset-block-start: 100%;
@@ -6237,6 +6226,52 @@ button.number {
   box-shadow: var(--semantic-shadow-popup);
 }
 
+.sheet :is(.settings-card, .settings-group) {
+  margin-block-start: 16px;
+}
+
+.sheet .settings-group > .settings-card {
+  margin: 0;
+}
+
+.modes-below [role="option"] {
+  min-block-size: 44px;
+}
+
+.modes-below [role="option"] > :last-child {
+  align-self: center;
+}
+
+/* A dropdown's trigger brings a border and corners of its own. */
+.settings-card > button.item-head[data-variant] {
+  block-size: auto;
+  border-width: 0;
+  border-radius: 0;
+  outline-offset: -3px;
+}
+
+.settings-card > button.item-head[data-variant]:not(:first-child) {
+  border-block-start: var(--line);
+}
+
+.settings-card > .item-head > .what + .value {
+  max-inline-size: 70%;
+}
+
+.sheet .item-head[aria-expanded="false"] > .what > .quiet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet .item-body:empty {
+  display: none;
+}
+
+.topic-done > .quiet {
+  font-size: var(--text-dense);
+}
+
 .grab {
   inline-size: 36px;
   block-size: 4px;
@@ -6264,10 +6299,6 @@ button.number {
   line-height: 20px;
 }
 
-.sheet .setup {
-  margin-block: 12px 8px;
-}
-
 .pick > svg {
   flex: none;
   inline-size: 14px;
@@ -6275,43 +6306,6 @@ button.number {
   margin-inline: 2px -2px;
   color: var(--quiet);
   rotate: 90deg;
-}
-
-.gauge .fact {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.gauge {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  inline-size: 100%;
-  padding: 12px 14px;
-  border-radius: var(--round-card);
-  background: var(--fill);
-  font-size: var(--text-dense);
-  text-align: start;
-  transition: var(--press);
-}
-
-.gauge:active {
-  scale: 0.98;
-}
-
-.gauge .meter {
-  inline-size: 100%;
-}
-
-.gauge .meter > :first-child {
-  block-size: 4px;
-  border-radius: 2px;
-  background: var(--semantic-color-background-fill-ghost-neutral-active);
-}
-
-.gauge .meter > :first-child > * {
-  border-radius: 2px;
 }
 
 .doors {
@@ -6323,6 +6317,7 @@ button.number {
 
 .door {
   display: flex;
+  white-space: nowrap;
   flex: 1;
   align-items: center;
   justify-content: center;
@@ -6342,35 +6337,13 @@ button.number {
   block-size: 20px;
 }
 
-.acts-list {
-  display: flex;
-  flex-direction: column;
-  margin: 8px -12px 0;
-}
-
-.act {
-  min-block-size: 46px;
-  padding-inline: 12px;
-  border-radius: var(--round-card);
-  text-align: start;
-}
-
-.act:is([data-kind="archive"], [data-kind="restore"]) {
-  margin-block-start: 4px;
-  border-block-start: var(--line);
-  border-radius: 0 0 var(--round-card) var(--round-card);
-}
-
-.act:active {
-  background: var(--pressed);
-}
-
 .menu button[data-kind="stop"],
-.act[data-kind="stop"] {
+.sheet .item-head[data-kind="stop"] {
   color: var(--semantic-color-text-negative);
 }
 
 .chat button[data-hierarchy]:not([data-icon-button]),
+.sheet button[data-hierarchy]:not([data-icon-button]),
 .chat a[data-hierarchy],
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
@@ -6381,6 +6354,7 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 }
 
 .chat :is(a, button)[data-hierarchy="secondary"]:not([data-icon-button]),
+.sheet button[data-hierarchy="secondary"]:not([data-icon-button]),
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
@@ -6893,7 +6867,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   transition: rotate var(--semantic-transition-movement-press);
 }
 
-.item-head[aria-expanded="true"] > svg:last-child {
+.item-head[aria-expanded="true"]:not([aria-haspopup]) > svg:last-child {
   rotate: 90deg;
 }
 
@@ -7730,27 +7704,6 @@ img.logo {
   .watches .watch-address::after {
     z-index: 1;
     inset: -10px -2px -10px -8px;
-  }
-
-  .sheet .setup > .levels {
-    margin-block: 0 6px;
-    padding-block: 5px;
-    background: none;
-    position: relative;
-    isolation: isolate;
-  }
-
-  .sheet .setup > .levels::before {
-    content: "";
-    position: absolute;
-    inset: 2px 0;
-    border-radius: inherit;
-    background: var(--fill);
-    z-index: -1;
-  }
-
-  .sheet .setup > .levels ~ .levels {
-    margin-block-start: -4px;
   }
 }
 

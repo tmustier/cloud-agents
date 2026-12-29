@@ -26,6 +26,7 @@ const SHORT = new Map([
   ["medium", "med"],
   ["xhigh", "x-high"],
 ]);
+const fullWordOf = (mode: string) => (mode === "xhigh" ? "Extra high" : capital(mode));
 const wordOf = (mode: string) => SHORT.get(mode) ?? mode;
 const modeOf = ({ thinking, speed }: Choice) =>
   [thinking, ...(speed === "standard" ? [] : [speed])]
@@ -50,14 +51,42 @@ type Picks = {
 
 /** Picks a model, its thinking level and, where it has several, its speed. */
 export function ModelPicker({
-  inCard = false,
+  shape = "line",
   ...picks
 }: Picks & {
-  /** Fills lines of a card (`.setup`), with every level and speed one press away. */
-  inCard?: boolean;
+  /** `card` fills lines of a `.setup`, with every level and speed one press away; `rows` fills a `.settings-card`. */
+  shape?: "line" | "card" | "rows";
 }) {
   const { models, value } = picks;
   const chosen = models.find((model) => model.id === value.model);
+  if (shape === "rows") {
+    const name = chosen?.name ?? modelName(value.model);
+    const isOfferedTwice = models.filter((model) => model.name === name).length > 1;
+    return (
+      <>
+        <Picker
+          label={`Model: ${name}`}
+          title="Model"
+          className="item-head"
+          opener={
+            <>
+              <span className="what">Model</span>
+              <span className="value quiet">
+                {isOfferedTwice ? `${name} · ${chosen?.provider}` : name}
+              </span>
+              <UnfoldMoreIcon />
+            </>
+          }
+        >
+          <PlansRead>
+            <Models {...picks} />
+          </PlansRead>
+        </Picker>
+        <Modes {...picks} chosen={chosen} as={SettingRow} />
+      </>
+    );
+  }
+  const inCard = shape === "card";
   return (
     <>
       <Picker
@@ -205,7 +234,7 @@ function Modes({
   value,
   onChange,
   as: Pick,
-}: Picks & { chosen: ModelOption | undefined; as: typeof Row | typeof Menu }) {
+}: Picks & { chosen: ModelOption | undefined; as: typeof Row | typeof Menu | typeof SettingRow }) {
   const levels = chosen?.thinking ?? [];
   const speeds = chosen?.speeds ?? [];
   return (
@@ -278,22 +307,60 @@ function Menu<T extends string>({ label, options, value, choose }: Mode<T>) {
         {capital(wordOf(value))}
         <ChevronIcon />
       </Dropdown.Trigger>
-      <Dropdown.Portal>
-        <Dropdown.Positioner>
-          <Dropdown.Popup>
-            <Dropdown.List aria-label={label}>
-              {options.map((option) => (
-                <Dropdown.Item key={option} value={option}>
-                  <Dropdown.ItemText>{capital(option)}</Dropdown.ItemText>
-                  {option === "persistent" && <span className="quiet">Uses more quota</span>}
-                  <Dropdown.ItemIndicator />
-                </Dropdown.Item>
-              ))}
-            </Dropdown.List>
-          </Dropdown.Popup>
-        </Dropdown.Positioner>
-      </Dropdown.Portal>
+      <ModeList label={label} options={options} />
     </Dropdown.Root>
+  );
+}
+
+/** A row that names the mode and says what is picked; the whole row opens the rest. */
+function SettingRow<T extends string>({ label, options, value, choose }: Mode<T>) {
+  return (
+    <Dropdown.Root
+      value={value}
+      onValueChange={(next) => {
+        const found = options.find((option) => option === next);
+        if (found !== undefined && found !== value) {
+          choose(found);
+        }
+      }}
+    >
+      <Dropdown.Trigger aria-label={label} variant="ghost" className="item-head">
+        <span className="what" aria-hidden="true">
+          {label}
+        </span>
+        <span className="value quiet">{fullWordOf(value)}</span>
+        <UnfoldMoreIcon />
+      </Dropdown.Trigger>
+      <ModeList label={label} options={options} className="modes-below" />
+    </Dropdown.Root>
+  );
+}
+
+function ModeList({
+  label,
+  options,
+  className,
+}: {
+  label: string;
+  options: ReadonlyArray<string>;
+  className?: string;
+}) {
+  return (
+    <Dropdown.Portal>
+      <Dropdown.Positioner>
+        <Dropdown.Popup className={className}>
+          <Dropdown.List aria-label={label}>
+            {options.map((option) => (
+              <Dropdown.Item key={option} value={option}>
+                <Dropdown.ItemText>{fullWordOf(option)}</Dropdown.ItemText>
+                {option === "persistent" && <span className="quiet">Uses more quota</span>}
+                <Dropdown.ItemIndicator />
+              </Dropdown.Item>
+            ))}
+          </Dropdown.List>
+        </Dropdown.Popup>
+      </Dropdown.Positioner>
+    </Dropdown.Portal>
   );
 }
 
