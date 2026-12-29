@@ -13,9 +13,9 @@ const TOUCH_MODE_KEY = "cloud-agents.desktop-touch-mode";
 
 function loadTouchMode(): TouchMode {
   try {
-    return localStorage.getItem(TOUCH_MODE_KEY) === "direct" ? "direct" : "trackpad";
+    return localStorage.getItem(TOUCH_MODE_KEY) === "trackpad" ? "trackpad" : "direct";
   } catch {
-    return "trackpad";
+    return "direct";
   }
 }
 
@@ -135,7 +135,15 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
           {note}
         </p>
       )}
-      <div className="desktop-keys only-touch" role="toolbar" aria-label="Desktop keys">
+      <div
+        className="desktop-keys only-touch"
+        role="toolbar"
+        aria-label="Desktop keys"
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        <button type="button" disabled={disabled} onClick={() => session.current?.paste()}>
+          Paste
+        </button>
         <button
           type="button"
           aria-label={touchMode === "trackpad" ? "Switch to direct tap" : "Switch to trackpad mode"}

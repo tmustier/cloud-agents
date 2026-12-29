@@ -10,6 +10,7 @@
 }
 
 .frame {
+	position: relative;
 	flex: 1;
 	min-block-size: 0;
 	overflow: hidden;
@@ -44,6 +45,7 @@
 
 .keys {
 	display: none;
+	gap: 8px;
 	padding: 6px 8px;
 	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }

@@ -38,11 +38,11 @@ The portal requests an entrance address and opens it in a frame. The app gets it
 
 | Input | With a pointer and keyboard | With touch |
 | --- | --- | --- |
-| Taking control | Pressing or focusing the picture gives it the mouse and keyboard. There is no button, banner or border that says control is taken | A tap is a click where it landed |
-| Pointer | moves, clicks, drags as on the sandbox's screen, scaled to the picture | one finger dragged more than 10 px scrolls the sandbox's page (it does not move the pointer or drag); there is no way to drag, right-click, hover or select text by touch |
-| Wheel | scrolls the sandbox, not the page | two fingers pinch to zoom the picture, 1× to 5×, and move it; the zoom is of the picture only and is forgotten on leaving |
-| Keys | every key goes to the sandbox while the picture has focus. On a Mac, ⌘ is sent as Ctrl, so ⌘C, ⌘V, ⌘A, ⌘T do there what they do at home | the bar has a keyboard button ("Keyboard", shown only on devices with a coarse pointer, disabled until the picture is live). Pressing it opens the on-screen keyboard and what is typed goes to the sandbox |
-| Clipboard | synchronised with the sandbox's automatically in both directions, where the browser allows it | the same |
+| Taking control | Pressing or focusing the picture gives it the mouse and keyboard. There is no button, banner or border that says control is taken | By default a tap clicks where it landed in the picture, even after zooming. A tap in the empty margin does not click the desktop |
+| Pointer | moves, clicks, drags as on the sandbox's screen, scaled to the picture | the pointer follows the finger; sliding scrolls. Switch to Trackpad to move the pointer relatively, use Hold to drag, or tap with two fingers to right-click. The page remembers the mode |
+| Wheel | scrolls the sandbox, not the page | two fingers pinch to zoom the picture, 1× to 6×, and move it; the zoom is of the picture only and is forgotten on leaving |
+| Keys | every key goes to the sandbox while the picture has focus. On a Mac, ⌘ is sent as Ctrl, so ⌘C, ⌘V, ⌘A, ⌘T do there what they do at home | tapping a recognised text field in maximised Chrome asks the phone to open its keyboard. Use the keyboard button for other apps, smaller windows or embedded forms the viewer can’t identify |
+| Clipboard | the browser can synchronise copied text and pass a paste to the sandbox | tap Paste to insert text directly, without copying it onto the sandbox clipboard. If the browser denies access, hold in the box that appears and choose Paste |
 | Sound | none | none |
 
 **Shortcuts while the Desktop has focus.** None of the page's. While the focused element is inside the Desktop's screen the page's key handler stands down entirely: ⌘K / Ctrl+K does not open the palette, ⌘⇧E does not archive, the next-agent and previous-agent keys do nothing, Escape goes to the sandbox. There is no key that gives the keyboard back; the owner clicks somewhere outside the picture (the message box, the list). Read from `web/palette.tsx` (`toRun`: `focus === "desktop"` returns nothing) and `web/shortcuts.ts` (`focusOf`); not exercised, because no real desktop was available.

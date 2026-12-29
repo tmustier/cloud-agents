@@ -1,3 +1,4 @@
+import { DesktopKeyboard } from "./desktop-keyboard.ts";
 import { HOLD_MS, type MouseButton, type PadAct, Trackpad } from "./desktop-trackpad.ts";
 import type { Point } from "./desktop-two-fingers.ts";
 import { followed, pinched, type Room, resting, UNZOOMED, type Zoom } from "./desktop-zoom.ts";
@@ -20,6 +21,7 @@ export type DesktopState =
 	| { readonly kind: "failed"; readonly reason: string };
 
 export type DesktopCallbacks = {
+	readonly pasteHint?: string;
 	readonly onPointer?: (pointer: TrackpadPointer) => void;
 	readonly onModifiers?: (keys: readonly number[]) => void;
 };
@@ -46,6 +48,7 @@ export const DESKTOP_KEYS = {
 export class DesktopSession {
 	readonly #session: WaymoteSession;
 	readonly #surface: ReturnType<WaymoteSession["attachSurface"]>;
+	readonly #keyboard: DesktopKeyboard | undefined;
 	readonly #stops: (() => void)[] = [];
 	readonly #touch: TouchController;
 	#sticky: readonly number[] = [];
@@ -66,6 +69,7 @@ export class DesktopSession {
 				try {
 					const socket = await connect(path === "/control" ? "control" : "stream");
 					problem = undefined;
+					if (path === "/control") this.#keyboard?.watch(socket);
 					return socket;
 				} catch (error) {
 					problem = error instanceof Error ? error.message : String(error);
@@ -73,10 +77,17 @@ export class DesktopSession {
 				}
 			},
 		});
-		this.#surface = this.#session.attachSurface({ canvas, controlOnFocus: true, clipboardAutoSync: true });
+		if (canvas.tabIndex >= 0) this.#keyboard = new DesktopKeyboard(canvas, this.#session.input, callbacks.pasteHint);
+		this.#surface = this.#session.attachSurface({
+			canvas,
+			textInputElement: this.#keyboard?.element ?? document.createElement("input"),
+			controlOnFocus: this.#keyboard !== undefined,
+			clipboardAutoSync: this.#keyboard !== undefined,
+		});
 		this.#session.input.setSwapCommandControl(/Mac/.test(navigator.platform));
 		const tell = ({ video, input }: WaymoteSessionState) => {
 			if (this.#stopped) return;
+			this.#keyboard?.state(input);
 			const nextSticky = input.stickyModifiers ?? [];
 			if (
 				nextSticky.length !== this.#sticky.length ||
@@ -90,7 +101,12 @@ export class DesktopSession {
 			else if (problem !== undefined) onState({ kind: "failed", reason: problem });
 			else onState({ kind: this.#shown ? "reconnecting" : "starting" });
 		};
-		this.#touch = createTouchController(canvas, () => this.#session.input.acquire(), callbacks.onPointer);
+		this.#touch = createTouchController(
+			canvas,
+			() => this.#session.input.acquire(),
+			(point) => this.#keyboard?.tapped(point),
+			callbacks.onPointer,
+		);
 		this.#stops.push(this.#session.on("state", tell), () => this.#touch.dispose(), wheel(canvas));
 		if (!("VideoDecoder" in globalThis)) {
 			onState({ kind: "unsupported" });
@@ -110,6 +126,10 @@ export class DesktopSession {
 		this.#surface.focusTextInput();
 	}
 
+	paste(): void {
+		void this.#keyboard?.paste();
+	}
+
 	setTouchMode(mode: TouchMode): void {
 		this.#touch.setMode(mode);
 	}
@@ -119,6 +139,7 @@ export class DesktopSession {
 	}
 
 	tapKey(linuxCode: number): void {
+		this.#keyboard?.cancel();
 		this.#session.input.acquire();
 		this.#session.input.tapKey(linuxCode);
 	}
@@ -139,6 +160,7 @@ export class DesktopSession {
 		this.#stopped = true;
 		for (const stop of this.#stops) stop();
 		void this.#session.dispose();
+		this.#keyboard?.dispose();
 	}
 }
 
@@ -190,9 +212,10 @@ function videoRect(canvas: HTMLCanvasElement): { left: number; top: number; widt
 function createTouchController(
 	canvas: HTMLCanvasElement,
 	acquire: () => void,
+	tapped: (point: Point) => void,
 	onPointer?: (pointer: TrackpadPointer) => void,
 ): TouchController {
-	let mode: TouchMode = "trackpad";
+	let mode: TouchMode = "direct";
 	let zoom: Zoom = UNZOOMED;
 	let pinchBase: Zoom = UNZOOMED;
 	let cursor: Point = { x: 0.5, y: 0.5 };
@@ -204,6 +227,7 @@ function createTouchController(
 
 	const directFingers = new Map<number, Point>();
 	let directStart: Point | undefined;
+	let pinching = false;
 
 	const room = (): Room => {
 		const rect = videoRect(canvas);
@@ -247,6 +271,14 @@ function createTouchController(
 			x: box.left + (localX / pw) * box.width,
 			y: box.top + (localY / ph) * box.height,
 		};
+	};
+
+	const videoPoint = (client: Point): Point | undefined => {
+		const box = canvas.getBoundingClientRect();
+		const rect = videoRect(canvas);
+		const x = (((client.x - box.left) / box.width) * canvas.clientWidth - rect.left) / rect.width;
+		const y = (((client.y - box.top) / box.height) * canvas.clientHeight - rect.top) / rect.height;
+		return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : undefined;
 	};
 
 	const mouse = (type: string, at: Point, button: MouseButton = 0) => {
@@ -316,6 +348,7 @@ function createTouchController(
 					mouse("pointerdown", at, act.button);
 					mouse("pointerup", at, act.button);
 				}
+				if (act.button === 0) tapped(cursor);
 				notifyPointer();
 				return;
 			}
@@ -376,14 +409,22 @@ function createTouchController(
 
 	const down = (event: PointerEvent) => {
 		if (event.pointerType !== "touch") return;
+		// Compatibility mouse events would focus the canvas again after the keyboard opened on pointerup.
+		event.preventDefault();
 		event.stopImmediatePropagation();
 		if (mode === "trackpad") {
 			trackpad.down(event.pointerId, { x: event.clientX, y: event.clientY }, event.timeStamp);
 			scheduleHold();
 			return;
 		}
-		directFingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-		directStart = directFingers.size === 1 ? { x: event.clientX, y: event.clientY } : undefined;
+		const at = { x: event.clientX, y: event.clientY };
+		directFingers.set(event.pointerId, at);
+		pinching = directFingers.size > 1;
+		directStart = pinching ? undefined : at;
+		if (!pinching && videoPoint(at)) {
+			acquire();
+			mouse("pointermove", at);
+		}
 	};
 
 	const move = (event: PointerEvent) => {
@@ -406,9 +447,11 @@ function createTouchController(
 			applyZoom(pinched(zoom, paneCenter(before), paneCenter(after), factor, room()));
 			return;
 		}
+		if (pinching) return;
 		if (directStart !== undefined && Math.hypot(to.x - directStart.x, to.y - directStart.y) < TAP_PX) return;
 		directStart = undefined;
 		directFingers.set(event.pointerId, to);
+		if (videoPoint(to)) mouse("pointermove", to);
 		const perPixel = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
 		scroll(canvas, (from.x - to.x) * perPixel, (from.y - to.y) * perPixel);
 	};
@@ -427,9 +470,12 @@ function createTouchController(
 		const at = directStart;
 		directStart = undefined;
 		if (event.type !== "pointerup" || at === undefined) return;
-		acquire();
+		const point = videoPoint(at);
+		if (!point) return;
+		cursor = point;
 		mouse("pointerdown", at, 0);
 		mouse("pointerup", at, 0);
+		tapped(point);
 	};
 
 	// Waymote captures the pointer that pressed, and a synthetic mouse tap's pointerId is 0.
@@ -437,6 +483,11 @@ function createTouchController(
 	canvas.setPointerCapture = (id) => {
 		if (id !== 0) capture.call(canvas, id);
 	};
+	const size = new ResizeObserver(() => {
+		if (zoom.scale > 1) applyZoom(followed(zoom, cursor, room()));
+		if (cursorVisible) notifyPointer();
+	});
+	size.observe(canvas);
 	const listeners = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: up };
 	const types = ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const;
 	for (const type of types) canvas.addEventListener(type, listeners[type], { capture: true });
@@ -466,6 +517,8 @@ function createTouchController(
 			notifyPointer();
 		},
 		dispose() {
+			size.disconnect();
+			canvas.setPointerCapture = capture;
 			clearHold();
 			cancelAnimationFrame(rafId);
 			trackpad.cancel();

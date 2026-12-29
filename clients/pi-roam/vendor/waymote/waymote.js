@@ -672,6 +672,21 @@ function pasteClipboardText(text, modifiers) {
   return true;
 }
 
+function commitText(text) {
+  if (!inputAccepted() || controlSocket?.readyState !== WebSocket.OPEN || text.includes("\0")) return false;
+  const encoder = new TextEncoder();
+  // Waymote protocol v2 limits each text record to 4000 UTF-8 bytes.
+  const buffer = new Uint8Array(4000);
+  while (text.length) {
+    const { read } = encoder.encodeInto(text, buffer);
+    controlSocket.send(JSON.stringify({
+      type: "text", action: "commit", text: text.slice(0, read), sequence: nextInputSequence(),
+    }));
+    text = text.slice(read);
+  }
+  return true;
+}
+
 function pasteText(text) {
   if (!controlActive) return false;
   return pasteClipboardText(text, [remotePasteModifier()]);
@@ -2481,6 +2496,7 @@ return {
   getRemoteClipboard: () => remoteClipboard,
   getDisplayState: () => displayState,
   pasteText,
+  commitText,
   remoteDisplayPolicyChanged,
   requestControl,
   releaseControl,
@@ -2641,6 +2657,10 @@ export class WaymoteSession {
       setStickyModifiers: (keys) => {
         this.#assertActive();
         this.#runtime.setStickyModifiers([...keys].map(linuxKeyCode));
+      },
+      commitText: (text) => {
+        this.#assertActive();
+        return this.#runtime.commitText(String(text));
       },
       pasteText: (text) => {
         this.#assertActive();

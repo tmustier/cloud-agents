@@ -225,6 +225,8 @@ export interface InputController {
    * exceeds the clipboard limit.
    */
   pasteText(text: string): boolean;
+  /** Commits through the remote input method without changing either clipboard. */
+  commitText(text: string): boolean;
 }
 
 export interface ClipboardController {
