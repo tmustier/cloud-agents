@@ -355,7 +355,7 @@ function buildPreamble(
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
-      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
@@ -1916,7 +1916,10 @@ export class Agent extends DurableObject<Env> {
         parameters: {
           type: "object",
           properties: {
-            id: { type: "string", description: "Agent id from agents_list; omit for your own." },
+            id: {
+              type: "string",
+              description: "Full agent id from agents_list; omit for your own.",
+            },
             from: {
               type: "integer",
               description: "First line number (0-based); negative counts from the end. Default 0.",
@@ -2028,7 +2031,7 @@ export class Agent extends DurableObject<Env> {
             target: {
               type: "string",
               description:
-                "Execution target: 'sandbox' (default Cloudflare container) or 'runner:<id>' (one of your owner's paired runners).",
+                "Execution target: 'sandbox' (default Cloudflare container) or 'runner:<id>' (one of your owner's paired runners). Antigravity models require a sandbox.",
             },
             repo: {
               type: "string",
@@ -2089,6 +2092,12 @@ export class Agent extends DurableObject<Env> {
             try {
               const parsedTarget = parseAgentTarget(args["target"]);
               if (parsedTarget.kind === "runner") {
+                if (parseModel(model).provider === ANTIGRAVITY) {
+                  return toolSays(
+                    "Antigravity runs in a cloud sandbox. Choose a different model for this runner. Nothing was started.",
+                    true,
+                  );
+                }
                 const runner = await ctrl.getRunner(owner, parsedTarget.runnerId);
                 if (runner === undefined || runner.revokedAt !== undefined) {
                   return {
@@ -2265,7 +2274,7 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           required: ["id", "text"],
           properties: {
-            id: { type: "string", description: "Target agent id from agents_list." },
+            id: { type: "string", description: "Full target agent id from agents_list." },
             text: { type: "string", description: "Message to deliver." },
             steer: {
               type: "boolean",

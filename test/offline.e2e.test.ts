@@ -1632,7 +1632,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   };
 
   const offered = async (where: JsonObject) => {
-    const id = await start("/offered schedule network_route", where);
+    const id = await start("/offered schedule network_route read", where);
     await says(id, "assistant", "Offered: ");
     const entries = await rows(`/agents/${id}/transcript`);
     return String(entries.find(({ role }) => role === "assistant")?.["text"]);
@@ -1643,12 +1643,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(sandbox).toContain('"name":"schedule"');
     expect(sandbox).toContain('"name":"network_route"');
     expect(sandbox).toContain('"script_minutes"');
+    expect(sandbox).toContain("2000×2000 pixels");
     await onRunner("tools", async (cwd) => {
       const runner = await offered({ target: "runner:tools", cwd });
       expect(runner).toContain('"name":"schedule"');
+      expect(runner).toContain("2000×2000 pixels");
       expect(runner).not.toContain('"name":"network_route"');
       expect(runner).not.toMatch(/"script(_minutes)?"|your sandbox/);
     });
+  });
+
+  it("explains incompatible runner models before starting a child", async () => {
+    const id = await start(
+      '/agent_start {"model":"antigravity/default","target":"runner:mac","task":"Read the files"}',
+    );
+    await says(id, "tool error", "Antigravity runs in a cloud sandbox");
+    expect((await rows("/agents")).some((row) => row["parentId"] === id)).toBe(false);
   });
 
   it("works on this machine through a runner", async () => {
