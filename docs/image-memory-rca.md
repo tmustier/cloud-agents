@@ -61,6 +61,12 @@ Two related problems in the workspace backup are fixed as well. The backup held 
 
 An earlier version of this fix kept only 8 to 16 MB of images in each request. It stayed alive, but the model lost sight of images too soon and disowned correct readings, so it was replaced by streaming.
 
+### Update, 29 December 2026: previews and regions
+
+`read` now fits oversized images on the machine holding the file, not in the Worker. It returns a single preview with the original and displayed dimensions, the factors mapping x and y back to the source, and a warning about small details. The `region` argument asks for original pixels instead. A region that goes outside the image or cannot fit as a lossless PNG gives an error rather than a smaller image. Animated files use their first frame for these operations. Ordinary reads that already fit are unchanged; `view_image` reopens the image as originally shown.
+
+`src/read-image.py` runs in the sandbox or on the paired runner through the execution environment. It uses Pillow (installed in the sandbox, or available on a runner directly or from the local `uv` cache). The helper bounds encoded bytes using the model's base64 limit, and `src/images.ts` serialises preparation and bounds what it collects from the helper. No new sandbox image is needed.
+
 ## Alert
 
 A Cloudflare monitor, "cloud-agents: agent out of memory", checks the Worker's logs every 5 minutes and sends an email. `scripts/alerts.sh <email>...` creates or updates it. It counts two things:

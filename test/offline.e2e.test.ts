@@ -30,6 +30,7 @@ import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
+import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { closeChrome, openInChrome } from "./chrome.ts";
 import { SLACK_SECRET, slackMention } from "./slack-event.ts";
@@ -2117,6 +2118,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
           transcript.filter((line) => line["role"] === "message (webhook:Runner)"),
         ).toHaveLength(id === first ? 1 : 0);
       }
+    });
+  });
+
+  it("reads a preview and an exact region over the paired runner WebSocket", async () => {
+    await onRunner("scan", async (cwd) => {
+      writeFileSync(join(cwd, "scan.png"), markedPng(2040, 510));
+      const id = await start(
+        '/read {"path":"scan.png"}\n/read {"path":"scan.png","region":{"x":2038,"y":509,"width":1,"height":1}}',
+        { target: "runner:scan", cwd },
+      );
+      await says(id, "tool result", "Original 2040x510; preview 2000x500");
+      await says(id, "tool result", "Full-resolution 1x1 region");
     });
   });
 
