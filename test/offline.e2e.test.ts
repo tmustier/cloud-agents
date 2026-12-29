@@ -2070,6 +2070,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await rows("/agents")).some((row) => row["parentId"] === id)).toBe(false);
   });
 
+  it("wakes once on runner reconnect, including when the runner came back before registration", async () => {
+    await worker.api("POST", "/runners", { id: "mac" });
+    const where = { target: "runner:mac" };
+    const offline = await start('/bash {"command":"pwd"}', where);
+    await says(offline, "tool error", 'runner_watch({"action":"watch","runner":"mac"})');
+    const watch = '/runner_watch {"action":"watch","runner":"mac","message":"Finish the report"}';
+    const waiting = async () => {
+      const id = await start(watch, where);
+      await says(id, "tool result", "Waiting for");
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ status: "idle", watches: ["runner:mac"] });
+      }, WAIT);
+      return id;
+    };
+    const wake = async (id: string) => {
+      await says(id, "message (webhook:Runner)", "Finish the report");
+      await vi.waitFor(async () => expect(await rows(`/agents/${id}/watches`)).toEqual([]), WAIT);
+    };
+    const unknown = await start('/runner_watch {"action":"watch","runner":"other-owner-mac"}');
+    await says(unknown, "tool error", "No paired runner");
+    const first = await waiting();
+    const archived = await waiting();
+    await worker.api("POST", `/agents/${archived}/archive`);
+    const stopped = await waiting();
+    await worker.api("POST", `/agents/${stopped}/watches`, { stop: "runner:mac" });
+    await onRunner("mac", async () => {
+      await wake(first);
+      await wake(await start(watch, where));
+    });
+    await onRunner("mac", async () => {
+      await wake(await start(watch, where));
+      for (const id of [first, archived, stopped]) {
+        const transcript = await rows(`/agents/${id}/transcript`);
+        expect(
+          transcript.filter((line) => line["role"] === "message (webhook:Runner)"),
+        ).toHaveLength(id === first ? 1 : 0);
+      }
+    });
+  });
+
   it("works on this machine through a runner", async () => {
     await onRunner("here", async (cwd) => {
       writeFileSync(join(cwd, "seed.txt"), "from the runner\n");

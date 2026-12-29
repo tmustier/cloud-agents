@@ -205,7 +205,7 @@ import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
-import { queryDuringRollout } from "./session-queries";
+import { missingMethod, queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -258,7 +258,13 @@ import type {
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { resetConnections } from "./network-reset";
-import { formatAgentTarget, parseAgentTarget, networkRoute, runnerDoName } from "./runner-protocol";
+import {
+  formatAgentTarget,
+  normalizeRunnerId,
+  parseAgentTarget,
+  networkRoute,
+  runnerDoName,
+} from "./runner-protocol";
 import { saidIn } from "./said";
 import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
@@ -2688,6 +2694,74 @@ export class Agent extends DurableObject<Env> {
         },
       },
       {
+        name: "runner_watch",
+        description:
+          "Wake once when a paired runner connects, instead of polling on a schedule. A message arrives when it connects, or straight away if already online. The watch ends then, or when stopped or archived.",
+        parameters: {
+          type: "object",
+          required: ["action"],
+          properties: {
+            action: { type: "string", enum: ["watch", "list", "stop"] },
+            runner: {
+              type: "string",
+              description: "Runner id, such as mac. For stop, omit to stop all runner watches.",
+            },
+            message: { type: "string", description: "What to resume when the runner is online." },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const control = this.#controlFor(await this.#owner());
+          try {
+            const runner =
+              typeof args["runner"] === "string" ? normalizeRunnerId(args["runner"]) : undefined;
+            if (args["action"] === "watch") {
+              if (runner === undefined) {
+                return notRun("Give the id of the runner to wait for.");
+              }
+              const message = typeof args["message"] === "string" ? args["message"].trim() : "";
+              await control.runnerWatches(self, {
+                action: "watch",
+                runner,
+                message,
+                id: `runner:${self}:${api.callId}`,
+              });
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: `Waiting for runner ${runner}. Once this turn ends, a message will wake you when it is online.`,
+                  },
+                ],
+              };
+            }
+            const stop = args["action"] === "stop";
+            const watches = await control.runnerWatches(
+              self,
+              stop ? { action: "stop", ...(runner !== undefined && { runner }) } : undefined,
+            );
+            const names = watches.map((watch) => watch.runner).join(", ");
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: names
+                    ? `${stop ? "Stopped waiting for" : "Waiting for"}: ${names}`
+                    : "No runner watches.",
+                },
+              ],
+            };
+          } catch (error) {
+            return notRun(
+              missingMethod(error, "runnerWatches")
+                ? "Runner watches are still rolling out. No watch was set. Try again after the update."
+                : formatError(error),
+            );
+          }
+        },
+      },
+      {
         name: "worker_watch",
         description:
           "Be woken when a Cloudflare Worker of your owner's fails: on an exception, a 5xx answer or a logged error, once when Cloudflare first sees that failure and again if it returns after a pause. End your turn after starting a watch; the failure arrives as a message, with the error and where in the code it was. It lasts until you, or your owner, stop it, or until you are stopped or archived. Only Workers that have Issues turned on at Cloudflare report failures, and you can't see whether one has, so mention that to your owner.",
@@ -3993,7 +4067,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** News of something it watches. The same `id` counts once. */
-  async hear(author: "GitHub" | "Cloudflare", id: string, text: string): Promise<void> {
+  async hear(author: "GitHub" | "Cloudflare" | "Runner", id: string, text: string): Promise<void> {
     await this.#hear({ id, text, author, source: "webhook" });
   }
 
