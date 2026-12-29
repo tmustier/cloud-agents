@@ -4820,6 +4820,11 @@ export class Agent extends DurableObject<Env> {
     return lastSaid(items);
   }
 
+  /** What it last told its owner, for what answers their questions about their threads. */
+  async lastAnswer(): Promise<string | undefined> {
+    return (await this.#lastSaid()).answer?.text;
+  }
+
   /** Keeps which inputs' answers reached the Slack thread that asked. */
   #noteThreadReply(inputs: ReadonlyArray<SubmissionId>): void {
     const { kv } = this.ctx.storage;

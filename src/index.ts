@@ -3,7 +3,10 @@ import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
 import { PROFILES_DISABLED } from "./profile-archive";
-import { exports } from "cloudflare:workers";
+import { exports, waitUntil } from "cloudflare:workers";
+import { askSorter } from "./ask-sorter";
+import { say, sendElsewhere } from "./say";
+import type { Goal, Threads } from "./say";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
 import type { ProjectChange } from "./agent-projects";
@@ -115,6 +118,85 @@ async function keepNew(defaultOwner: string, input: SpawnAgentInput): Promise<Sp
     await directory.addSharer(input.owner);
   }
   return kept;
+}
+
+/** Has `work` finish also when who asked for it is gone, as when a phone is locked. */
+function toTheEnd<T>(work: Promise<T>): Promise<T> {
+  waitUntil(work.catch(() => {}));
+  return work;
+}
+
+/** What `say.ts` needs to reach `owner`'s threads. */
+function threadsOf(owner: string, defaultOwner: string): Threads {
+  const control = controlForOwner(owner, defaultOwner);
+  return {
+    mine: async () => control.listAgents(owner, false),
+    projects: async () => control.projects(),
+    ask: (context, picked) =>
+      askSorter(context, picked, async (provider) => control.credential(owner, provider)),
+    lastAnswer: async (id) => exports.Agent.getByName(id).lastAnswer(),
+    start: async ({ requestId, task, name, project, files, said }) => {
+      const into = project === undefined ? undefined : await control.project(project);
+      const opened = into?.repo === undefined ? undefined : await control.openProject(into.repo);
+      if (opened !== undefined && "error" in opened) {
+        throw new Error(opened.error);
+      }
+      const { record, usesSandboxSettings } = await keepNew(defaultOwner, {
+        owner,
+        requester: owner,
+        requestId,
+        name: name ?? automaticName(task),
+        task,
+        model: said.model,
+        ...(into !== undefined && { project: into.id }),
+        ...(opened !== undefined && { repo: opened.project.repo }),
+      });
+      await control.bindFiles(
+        owner,
+        files.map(({ id }) => id),
+        record.id,
+      );
+      await exports.Agent.getByName(record.id).start(record, undefined, {
+        ...said.modes,
+        ...(opened !== undefined && { project: opened.project }),
+        ...(files.length > 0 && { files }),
+        usesSandboxSettings,
+      });
+      return { id: record.id, name: record.name };
+    },
+    send: async (agentId, { id, text, files }) => {
+      await control.bindFiles(
+        owner,
+        files.map((file) => file.id),
+        agentId,
+      );
+      await exports.Agent.getByName(agentId).deliver({
+        id,
+        owner,
+        requester: owner,
+        author: owner,
+        source: "user",
+        text,
+        steer: true,
+        ...(files.length > 0 && { files }),
+      });
+    },
+    putAway: async (id) => {
+      await exports.Agent.getByName(id).stop(owner);
+      await control.archive(owner, id);
+    },
+    kept: async (key) => control.saying(key),
+    keep: async (saying) => control.keepSaying(saying),
+    change: async (saying) => control.changeSaying(saying),
+  };
+}
+
+function parseGoal(value: unknown): Goal | undefined {
+  return typeof value !== "string" || value === ""
+    ? undefined
+    : value === "new" || value === "none"
+      ? { kind: value }
+      : { kind: "thread", id: value };
 }
 
 type ReachedAgent = {
@@ -1087,6 +1169,55 @@ async function answerApi(
           headers: { upgrade: "websocket" },
         }),
       );
+    }
+    if (parts[0] === "said" && request.method === "POST") {
+      const threads = threadsOf(owner, env.OWNER);
+      const [, key, at] = parts;
+      const body = await readJsonObject(request);
+      if (key !== undefined && at !== undefined && parts.length === 3) {
+        const goal = parseGoal(body?.["to"]);
+        const from = body?.["from"];
+        if (goal === undefined) {
+          return json({ error: "to is required: a thread's id, or new, or none" }, 400);
+        }
+        const moved = await toTheEnd(
+          sendElsewhere(
+            key,
+            Number(at),
+            goal,
+            typeof from === "string" ? from : undefined,
+            threads,
+          ),
+        );
+        return moved === undefined
+          ? json({ error: "That was too long ago to change here." }, 404)
+          : json(moved);
+      }
+      const text = body?.["text"];
+      const said = body?.["key"];
+      if (body === undefined || typeof text !== "string" || typeof said !== "string") {
+        return json({ error: "key and text are required" }, 400);
+      }
+      const files = await filesOf(body, control, owner);
+      if (files === undefined) {
+        return json({ error: "no such file" }, 400);
+      }
+      if (text.trim() === "" && files.length === 0) {
+        return json({ error: "text is required" }, 400);
+      }
+      const model = typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL;
+      const modes = parseModes(model, body["thinking"], body["speed"]);
+      if ("error" in modes) {
+        return json(modes, 400);
+      }
+      const sent = await toTheEnd(say({ key: said, text, files, model, modes }, threads));
+      if (body["sendsDraft"] === true) {
+        const revision = body["draftRevision"];
+        if (revision === undefined || isRevision(revision)) {
+          await control.dropDraft("new", revision);
+        }
+      }
+      return json(sent);
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {

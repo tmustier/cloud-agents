@@ -313,7 +313,7 @@ function Page() {
     problem?.signedOut === true,
     agents !== undefined && problem === undefined,
   );
-  const { sections, now } = useSections(agents, undefined);
+  const { sections, now } = useSections(agents);
   const needing = agents === undefined ? undefined : countNeeding(agents, now);
   useBadge(problem?.signedOut === true ? 0 : needing);
   const [dismissed, setDismissed] = useState(NOTHING);
