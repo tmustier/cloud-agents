@@ -10,24 +10,24 @@ An agent can be at rest **because it is waiting**, not because the job is over. 
 | One-off schedule | Working when due within the hour; otherwise Scheduled | Once due, it can send a message to the agent and be over. |
 | Repeating schedule | Scheduled and its chat | At the scheduled time the agent gets a message, or a script runs first. |
 | Worker watch | Scheduled and a link to the Worker’s issues | The first failure, or its return after a pause, can wake the agent. |
-| Portal | A named chip under the conversation, and a panel tab on a roomy screen | Opening the app can restart the server, without a model request. |
+| Portal | A named line under the conversation, and a panel tab on a roomy screen | Opening the app can restart the server, without a model request. |
 
 These are not exclusive sections. A running or unread job can appear in the ordinary list as well as Scheduled. A question or failure can take precedence over a wait. The family’s place can be the result of a child’s work. A paused repeating schedule is still listed in Scheduled.
 
 ## The simple case
 
-The agent opens a pull request, sets a watch and ends its turn. It is not spending the whole interval asking a model about the checks. In the chat, press the linked pull request to inspect it. Press the cross instead to stop waiting. A small [notice with Undo](../pictures/current/undo-watch.png) appears; the row and chip can change immediately. If the owner undoes it, the agent is still subscribed. If a check has already failed and sent a message, ending the watch does not withdraw that message.
+The agent opens a pull request, sets a watch and ends its turn. It is not spending the whole interval asking a model about the checks. In the chat, press the linked pull request to inspect it. Press the cross instead to stop waiting. A small [notice with Undo](../pictures/current/undo-watch.png) appears; the row and line can change immediately. If the owner undoes it, the agent is still subscribed. If a check has already failed and sent a message, ending the watch does not withdraw that message.
 
 ## The interaction, event by event
 
 ### Starting
 
-A task or a reply can lead the agent to set up a watch, schedule or portal. The owner sees the tool step and, once the list has caught up, the result. The controls for the work of this particular agent are near the end of the chat, not a list of its children’s controls. An owner can ask for a change in words. There is no general schedule editor here.
+A task or a reply can lead the agent to set up a watch, schedule or portal. The owner sees the tool step and, once the list has caught up, the result. The controls for the work of this particular agent are near the end of the chat, not a list of its children’s controls: a line each for what it waits for, its open apps, its repeating schedules and, last, the agents it started. An icon says which it is. A schedule that repeats shows its name and when it runs, on a phone only once it is open; one that failed or missed a run says so in amber below. It opens to its message, last and next run, and the buttons. An owner can ask for a change in words. There is no general schedule editor here.
 
 - **GitHub.** Issue and pull request watches cover checks, comments, reviews and merging or closing. A commit or the head selected by a branch can report failures and completion; if there are no checks the watch can still end. A link opens GitHub, not an editor for the watch.
 - **Worker.** The link is to the Worker’s issues. It needs reporting enabled upstream. Absence of a wake is not evidence the failing path was visited again.
 - **Schedule.** Press the time to see the message, any script, next time and latest result. “Every minute”, “Every 90 min”, “Every 2 h”, “Weekdays at 09:00” and “Mon, Thu at 09:00” are different schedules. Named-clock repetitions show the place when the reader’s time zone differs. A one-off uses the reader’s clock. A time that occurs twice runs at the first occurrence. A time skipped by the clock moves forward by the gap. A date is not necessarily a deadline for a response.
-- **Portal.** A named chip opens [the live app](portal-and-desktop.md); its cross closes the portal. An app is not an attachment saved in the conversation.
+- **Portal.** Its name opens [the live app](portal-and-desktop.md); its cross closes the portal. An app is not an attachment saved in the conversation.
 
 ### Ending at once
 
@@ -59,7 +59,7 @@ In a chat, tap the short GitHub watch name to read the full address. Tap the add
 
 A named job shows its name. An unnamed one shows its thread’s name and what its instructions begin with. The time is on the reader’s clock. The row says “Paused”, and in amber “Failed” or “Did not run” with the day; what any other run came to is inside. Open the job for its message and timing, script if any, counts where recorded, “Run now” and “End”. A repeating schedule can also be paused and resumed. “Running…” after a manual request waits for a newer result. There is no per-occurrence history in the page. Failure or a missed run can mark the job; a missed run can move a family into Needs you.
 
-Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/scheduled-view.tsx`, `web/scheduled.ts`, `web/standing.tsx`, `web/endings.ts`, `web/watch-chips.tsx`, `web/chat.tsx`.
+Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/scheduled-view.tsx`, `web/scheduled.ts`, `web/standing.tsx`, `web/endings.ts`, `web/waits.tsx`, `web/chat.tsx`.
 
 ## Landings and watches
 
