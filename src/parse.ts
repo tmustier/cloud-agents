@@ -45,7 +45,14 @@ export function parseCredential(value: unknown): Credential | undefined {
     return undefined;
   }
   if (value["type"] === "api_key" && typeof value["key"] === "string") {
-    return { type: "api_key", key: value["key"] };
+    const env = Object.entries(isJsonObject(value["env"]) ? value["env"] : {}).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    );
+    return {
+      type: "api_key",
+      key: value["key"],
+      ...(env.length > 0 && { env: Object.fromEntries(env) }),
+    };
   }
   if (
     value["type"] === "oauth" &&

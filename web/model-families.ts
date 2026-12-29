@@ -6,6 +6,7 @@ export const FAMILIES: ReadonlyMap<string, string> = new Map([
   ["anthropic", "Claude"],
   ["openai-codex", "GPT"],
   ["antigravity", "Gemini"],
+  ["xai", "Grok"],
 ]);
 
 const lettersOf = (text: string) => text.toLowerCase().replaceAll(/[^a-z\d]/g, "");

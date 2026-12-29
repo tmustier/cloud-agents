@@ -36,6 +36,7 @@ describe("a sign-in on the page", () => {
       state: "waiting",
       open: { url: "https://provider.example/copy_code" },
       ask: { message: "Paste the code", placeholder: "c#s", secret: false },
+      takesLink: true,
     });
     expect(logins.step(first.id)).toEqual(first);
     const last = await logins.answer(first.id, "right");
@@ -52,6 +53,41 @@ describe("a sign-in on the page", () => {
       state: "failed",
       error: "The provider refused the code",
     });
+  });
+
+  it("says that a code is the only way where the provider offers no other", async () => {
+    const logins = new Logins(async (_provider, { notify }) => {
+      notify({
+        type: "device_code",
+        userCode: "AB-12",
+        verificationUri: "https://p.example/d",
+        verificationUriComplete: "https://p.example/d?code=AB-12",
+      });
+      await new Promise(() => {});
+    });
+    const first = await logins.start("xai");
+    expect(first.code).toEqual({ url: "https://p.example/d?code=AB-12", text: "AB-12" });
+    expect(first.takesLink).toBeUndefined();
+    logins.cancel(first.id);
+  });
+
+  it("asks for a key and what goes with it, when asked to", async () => {
+    const kept: Array<unknown> = [];
+    const logins = new Logins(async (_provider, { prompt }, type) => {
+      const key = await prompt({ type: "secret", message: "Enter the key" });
+      const where = await prompt({ type: "text", message: "Domain (blank for example.com)" });
+      kept.push({ type, key, where });
+    });
+    const first = await logins.start("gateway", "api_key");
+    expect(first.ask).toEqual({ message: "Enter the key", secret: true });
+    const second = await logins.answer(first.id, "k-1");
+    expect(second?.ask).toEqual({
+      message: "Domain (blank for example.com)",
+      secret: false,
+      isOptional: true,
+    });
+    expect(await logins.answer(first.id, "")).toMatchObject({ state: "done" });
+    expect(kept).toEqual([{ type: "api_key", key: "k-1", where: "" }]);
   });
 
   it("says in a line what the provider refused", () => {

@@ -21,7 +21,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|profiles|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|profiles|providers|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [
@@ -33,7 +33,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "DELETE",
     new RegExp(
-      String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects|profiles)\/${NAMED}$`,
+      String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects|profiles|providers)\/${NAMED}$`,
     ),
   ],
 ]);

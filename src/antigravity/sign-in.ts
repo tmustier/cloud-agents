@@ -8,6 +8,7 @@ export const ANTIGRAVITY_SIGN_IN: SignIn = {
   provider: ANTIGRAVITY,
   name: "Google Antigravity",
   subscription: "Google AI plan, in Antigravity",
+  signsIn: true,
   takesKey: false,
 };
 

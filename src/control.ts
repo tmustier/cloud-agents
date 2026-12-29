@@ -4,8 +4,15 @@ import { archiveSize, profileArchive, profilesEnabled, PROFILES_DISABLED } from 
 import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
-import { createModels } from "@earendil-works/pi-ai";
-import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { createModels, InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import type {
+  AuthInteraction,
+  Credential,
+  CredentialStore,
+  ModelsStore,
+  ModelsStoreEntry,
+  Provider,
+} from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { parseSharing } from "./sharing";
@@ -116,6 +123,8 @@ import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
 import type { SignInRow } from "./models";
+import { customProvider, withOwn } from "./own-providers";
+import type { CustomProvider, OwnProviders } from "./own-providers";
 import type {
   CredentialSummary,
   FileRef,
@@ -227,7 +236,31 @@ async function askCloudflare(key: string, query: AnalyticsQuery): Promise<JsonOb
 }
 
 /** Providers whose key belongs to a subscription. */
-const PLANS_BY_KEY = new Set(["opencode-go"]);
+const PLANS_BY_KEY = new Set([
+  "opencode-go",
+  "kimi-coding",
+  "qwen-token-plan",
+  "qwen-token-plan-cn",
+  "qwen-token-plan-individual",
+  "qwen-token-plan-individual-cn",
+  "xiaomi-token-plan-ams",
+  "xiaomi-token-plan-cn",
+  "xiaomi-token-plan-sgp",
+  "zai",
+  "zai-coding-cn",
+]);
+
+/** Whether what is used of the provider belongs to a subscription, rather than being billed by use. */
+const isPlan = ({ provider, subscription, signedIn }: SignInRow): boolean =>
+  signedIn !== undefined &&
+  (signedIn.type === "oauth" ? subscription !== undefined : PLANS_BY_KEY.has(provider));
+
+/** Where the models that a provider listed are kept, by its id. */
+const CATALOGUE = "catalogue:";
+// agent-default (not a user rule): 2026-12-27 — how old a provider's list of models may get before it is asked again.
+const CATALOGUE_STALE_MS = 60 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-27 — how long a provider may take to list its models.
+const CATALOGUE_MS = 15_000;
 
 export type SpawnAgentResult = {
   record: AgentRecord;
@@ -258,6 +291,8 @@ const PLAN_LIMITS_MS = 5 * 60_000;
  */
 export class Control extends DurableObject<Env> {
   readonly #askedChatGpt = new Map<string, number>();
+  /** When each provider was last asked to list its models. */
+  readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
   readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
@@ -516,6 +551,7 @@ export class Control extends DurableObject<Env> {
       this.#github.invalidate();
     }
     this.#forgetLimits(owner, provider);
+    this.ctx.waitUntil(this.#listModels(owner, provider));
   }
 
   putInstructions(owner: string, source: keyof Instructions, text: string): void {
@@ -586,7 +622,7 @@ export class Control extends DurableObject<Env> {
     const stored = new Map(
       this.credentialInfo(owner).map((summary) => [summary.provider, summary]),
     );
-    return signIns().map((signIn) => {
+    return signIns(this.#customProviders()).map((signIn) => {
       const signedIn = stored.get(signIn.provider);
       if (signedIn === undefined) {
         return signIn;
@@ -602,19 +638,20 @@ export class Control extends DurableObject<Env> {
   #loginsOf(owner: string): Logins {
     let logins = this.#logins.get(owner);
     if (logins === undefined) {
-      logins = new Logins(async (provider, interaction) => {
+      logins = new Logins(async (provider, interaction, type) => {
         if (provider === ANTIGRAVITY) {
           await this.#signInToAntigravity(owner, interaction);
           return;
         }
-        const known = modelProviders().find(({ id }) => id === provider);
-        if (known?.auth.oauth === undefined) {
-          throw new Error(`${provider} has no sign-in`);
+        const known = this.#provider(provider);
+        if (known === undefined) {
+          throw new Error(`There is no model provider ${provider}`);
         }
         const models = createModels({ credentials: this.#store(owner) });
         models.setProvider(known);
-        await models.login(provider, "oauth", interaction, { getDeviceId: () => this.#deviceId() });
+        await models.login(provider, type, interaction, { getDeviceId: () => this.#deviceId() });
         this.#forgetLimits(owner, provider);
+        await this.#listModels(owner, provider);
       });
       this.#logins.set(owner, logins);
     }
@@ -677,6 +714,115 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.kv.put("antigravityPlan", plan);
   }
 
+  #customProviders(): Array<CustomProvider> {
+    return this.ctx.storage.kv.get<Array<CustomProvider>>("customProviders") ?? [];
+  }
+
+  #provider(id: string): Provider | undefined {
+    const custom = this.#customProviders().find((one) => one.id === id);
+    return custom === undefined
+      ? modelProviders().find((one) => one.id === id)
+      : customProvider(custom);
+  }
+
+  #catalogues(): ModelsStore {
+    const { kv } = this.ctx.storage;
+    return {
+      read: async (id) => kv.get<ModelsStoreEntry>(`${CATALOGUE}${id}`),
+      write: async (id, entry) => kv.put(`${CATALOGUE}${id}`, entry),
+      delete: async (id) => void kv.delete(`${CATALOGUE}${id}`),
+    };
+  }
+
+  /** Has `provider` list its models again, if it does. What it listed before stays when it can't. */
+  async #listModels(owner: string, provider: string): Promise<void> {
+    const known = this.#provider(provider);
+    if (known?.refreshModels === undefined) {
+      return;
+    }
+    this.#askedForModels.set(provider, Date.now());
+    const models = createModels({
+      credentials: this.#store(owner),
+      modelsStore: this.#catalogues(),
+    });
+    models.setProvider(known);
+    const { errors } = await models.refresh({ signal: AbortSignal.timeout(CATALOGUE_MS) });
+    for (const error of errors.values()) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(
+        JSON.stringify({ event: "models_unlisted", provider, error: formatError(error) }),
+      );
+    }
+  }
+
+  /** What `owner`'s sign-ins say of the model providers, asking those again that listed their models a while ago. */
+  ownProviders(owner: string): OwnProviders {
+    const own: OwnProviders = { custom: this.#customProviders(), catalogues: {}, allowed: {} };
+    const signedIn = new Set(this.credentialInfo(owner).map(({ provider }) => provider));
+    for (const known of [...modelProviders(), ...own.custom.map(customProvider)]) {
+      const { id } = known;
+      if (!signedIn.has(id)) {
+        continue;
+      }
+      if (known.refreshModels !== undefined) {
+        const kept = this.ctx.storage.kv.get<ModelsStoreEntry>(`${CATALOGUE}${id}`);
+        if (kept !== undefined) {
+          own.catalogues[id] = kept;
+        }
+        const last = Math.max(kept?.checkedAt ?? 0, this.#askedForModels.get(id) ?? 0);
+        if (Date.now() - last > CATALOGUE_STALE_MS) {
+          this.ctx.waitUntil(this.#listModels(owner, id));
+        }
+      }
+      if (known.filterModels !== undefined) {
+        const models = known.filterModels(known.getModels(), this.#read(owner, id));
+        own.allowed[id] = models.map((model) => model.id);
+      }
+    }
+    return own;
+  }
+
+  /** Adds a model provider of the owner's own once it has listed its models with `key`, unless they named them. */
+  async addProvider(
+    owner: string,
+    of: CustomProvider,
+    key: string,
+  ): Promise<CustomProvider | { error: string }> {
+    const credential: Credential = { type: "api_key", key };
+    const modelsStore = new InMemoryModelsStore();
+    if (of.models === undefined) {
+      const credentials = new InMemoryCredentialStore();
+      await credentials.modify(of.id, async () => credential);
+      const models = createModels({ credentials, modelsStore });
+      models.setProvider(customProvider(of));
+      const { errors } = await models.refresh({ signal: AbortSignal.timeout(CATALOGUE_MS) });
+      if (models.getModels().length === 0) {
+        const why = errors.get(of.id)?.message ?? `${of.name} lists no models.`;
+        return { error: `${why} If the address and key are right, name its models below.` };
+      }
+    }
+    const others = this.#customProviders();
+    if (others.some(({ id }) => id === of.id)) {
+      return { error: `There is already a provider called ${of.name}.` };
+    }
+    const listed = await modelsStore.read(of.id);
+    if (listed !== undefined) {
+      await this.#catalogues().write(of.id, listed);
+    }
+    this.ctx.storage.kv.put("customProviders", [...others, of]);
+    this.#write(owner, of.id, credential);
+    return of;
+  }
+
+  /** Removes a model provider of the owner's own, with its key. */
+  removeProvider(owner: string, id: string): void {
+    const kept = this.#customProviders().filter((one) => one.id !== id);
+    if (kept.length < this.#customProviders().length) {
+      this.ctx.storage.kv.put("customProviders", kept);
+      this.deleteCredential(owner, id);
+    }
+  }
+
   /** What a provider's sign-in knows this installation by, the same at every sign-in. */
   #deviceId(): string {
     const { kv } = this.ctx.storage;
@@ -709,7 +855,7 @@ export class Control extends DurableObject<Env> {
       return undefined;
     }
     const models = createModels({ credentials: this.#store(owner) });
-    const known = modelProviders().find(({ id }) => id === provider);
+    const known = this.#provider(provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -1099,6 +1245,8 @@ export class Control extends DurableObject<Env> {
       provider,
     );
     this.#forgetLimits(owner, provider);
+    this.ctx.storage.kv.delete(`${CATALOGUE}${provider}`);
+    this.#askedForModels.delete(provider);
   }
 
   async connectorStatus() {
@@ -2176,21 +2324,19 @@ export class Control extends DurableObject<Env> {
     return this.ctx.storage.kv.get(`planPrices:${owner}`) ?? {};
   }
 
-  /** The model providers whose bill grows with use, as `owner` signed in with a key and not to a subscription. */
+  /** The model providers whose bill grows with use, as `owner` is not signed in to a subscription there. */
   #providersByKey(owner: string): Set<string> {
     return new Set(
-      this.signIns(owner).flatMap(({ provider, signedIn }) =>
-        signedIn?.type === "api_key" && !PLANS_BY_KEY.has(provider) ? [provider] : [],
+      this.signIns(owner).flatMap((signIn) =>
+        signIn.signedIn !== undefined && !isPlan(signIn) ? [signIn.provider] : [],
       ),
     );
   }
 
   #plans(owner: string): Array<PlanPrice> {
     const prices = this.#planPrices(owner);
-    const providers = this.signIns(owner).flatMap(({ provider, signedIn }) =>
-      signedIn?.type === "oauth" || (signedIn !== undefined && PLANS_BY_KEY.has(provider))
-        ? [provider]
-        : [],
+    const providers = this.signIns(owner).flatMap((signIn) =>
+      isPlan(signIn) ? [signIn.provider] : [],
     );
     return [
       ...new Set([
@@ -2559,7 +2705,11 @@ export class Control extends DurableObject<Env> {
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const models = {
       default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
-      models: modelOptions(new Set(signedIn), this.antigravityPlan(owner)),
+      models: modelOptions(
+        new Set(signedIn),
+        this.antigravityPlan(owner),
+        await withOwn(modelProviders(), this.ownProviders(owner)),
+      ),
     };
     return { agents, approvals, models };
   }
