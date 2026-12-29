@@ -202,7 +202,7 @@ const agents = [
     status: "failed",
     unread: true,
     needsYou: "failure",
-    activity: "The model's provider is overloaded",
+    activity: "Your credit balance is too low",
   }),
   agent("approval", "Reply to the venue", 50 * MINUTE, {
     status: "waiting_approval",
