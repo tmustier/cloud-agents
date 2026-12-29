@@ -7,21 +7,12 @@ import type { FileView } from "../src/work-views.ts";
 import { answerComponents } from "./agent-mentions.tsx";
 import { desktopSocket, fileUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
+import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
 import { go, useRead } from "./hooks.ts";
 import { ChevronIcon, DesktopIcon, FilesIcon } from "./icons.tsx";
 import { LiveDesktopContext } from "./live-desktop.ts";
 import { Notice } from "./notice.tsx";
-
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const dayAndClock = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const timeOf = (at: number): string =>
-  (new Date(at).toDateString() === new Date().toDateString() ? clock : dayAndClock).format(at);
 
 type Shown = {
   id: string;

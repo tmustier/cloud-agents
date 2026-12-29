@@ -36,6 +36,20 @@ export const SearchIcon = icon(
   </>,
 );
 export const SendIcon = icon(<path d="M12 19V5M6 11l6-6 6 6" />);
+export const AlertIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.75v5" />
+    <path d="M12 16h.01" strokeWidth="2.5" />
+  </>,
+);
+export const WeakSignalIcon = icon(
+  <>
+    <path d="M3.5 9.5a12.5 12.5 0 0 1 17 0M6.5 13a8 8 0 0 1 11 0" opacity="0.4" />
+    <path d="M9.4 16.3a4 4 0 0 1 5.2 0" />
+    <path d="M12 19.5h.01" strokeWidth="2.5" />
+  </>,
+);
 export const StopIcon = icon(
   <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
 );

@@ -3420,7 +3420,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`(refreshList(), typeof window.releaseOld === "function")`);
       await page.run(`window.hold = false; window.fail = true`);
       await until(
-        `(refreshList(), document.querySelector(".list .notice")?.innerText.includes("List last updated"))`,
+        `(refreshList(), document.querySelector(".list .notice")?.innerText.includes("Last updated"))`,
       );
       await page.run(`releaseOld()`);
       const visible = `(() => {
@@ -5267,7 +5267,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       // Other tests' agents may need their owner, which opens it on Focus until something is pressed.
       await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
       if ((await page.run("location.pathname")).value === "/focus") {
-        await shows("Showing the saved list.");
+        await shows("Showing the saved list");
         await press('.place [aria-label="Menu"]');
         await press('.place-menu a[href="/"]');
       }
@@ -5295,7 +5295,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await worker.stop();
         await openAgain();
         await until(`${rowNamed("Remember the milk")} !== undefined`);
-        await shows("Showing the saved list.");
+        await shows("Showing the saved list");
 
         await openRow(id);
         await shows("You said: Remember the milk");
@@ -5426,10 +5426,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await send("Start in the background");
-      await shows("Can't reach the server.");
+      await shows("Can’t reach the server.");
       await press('button[aria-label="Send"]');
       await until("window.starts.length === 2");
-      await shows("Can't reach the server.");
+      await shows("Can’t reach the server.");
       expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
       await until(
         `[...document.querySelectorAll('.levels button')].some(one => one.textContent === (starts[1].thinking === 'low' ? 'High' : 'Low') && (one.click(), true))`,

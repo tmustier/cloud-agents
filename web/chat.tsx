@@ -65,6 +65,7 @@ import {
   newIn,
   problemOf,
   showInstead,
+  stillShowing,
   toPlace,
   useAction,
   useEndSeen,
@@ -1359,7 +1360,7 @@ export function Chat({
         <Notice
           problem={
             stale && problem !== undefined && !problem.signedOut
-              ? { ...problem, text: `${problem.text} Showing the last saved conversation.` }
+              ? stillShowing(problem, "Showing the saved chat")
               : problem
           }
         />

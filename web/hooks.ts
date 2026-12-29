@@ -6,6 +6,7 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
+import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
 import { arriveAt, placeAt, placePath } from "./places.ts";
@@ -307,19 +308,32 @@ export function useShown(onShown: () => void): void {
   }, []);
 }
 
-export type Problem = { text: string; signedOut: boolean };
+export type Problem = {
+  text: string;
+  signedOut: boolean;
+  /** The way to the server failed or is slow, rather than what was asked of it. */
+  isConnection?: true;
+  /** What the page still shows in spite of it. */
+  showing?: string;
+};
+
+/** A problem with reading again what the page already shows. */
+export function stillShowing(problem: Problem, showing: string): Problem {
+  return { ...problem, text: problem.text.replace(/\.$/, ""), showing };
+}
 
 export function problemOf(error: unknown): Problem {
   if (error instanceof Error && error.name === "SignedOut") {
     return { text: error.message, signedOut: true };
   }
   if (error instanceof Error && error.name === "TimeoutError") {
-    return { text: "The server didn’t answer in time.", signedOut: false };
+    return { text: "The server didn’t answer in time.", signedOut: false, isConnection: true };
   }
   if (error instanceof TypeError) {
     return {
-      text: navigator.onLine === false ? "You’re offline." : "Can't reach the server.",
+      text: navigator.onLine === false ? "You’re offline." : "Can’t reach the server.",
       signedOut: false,
+      isConnection: true,
     };
   }
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
@@ -397,17 +411,19 @@ export function useAgents() {
       if (problem.signedOut || agentsJson.current === undefined) {
         return problem;
       }
-      const when =
+      return stillShowing(
+        problem,
         lastRead.current === 0
-          ? "Showing the saved list."
-          : `List last updated ${new Date(lastRead.current).toLocaleString()}.`;
-      return { ...problem, text: `${problem.text} ${when}` };
+          ? "Showing the saved list"
+          : `Last updated ${timeOf(lastRead.current)}`,
+      );
     };
     isAsking.current = true;
     const slow = setTimeout(() => {
       if (request === latest.current) {
         setProblem(
-          (previous) => previous ?? withAge({ text: "The connection is slow.", signedOut: false }),
+          (previous) =>
+            previous ?? withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
         );
       }
     }, SLOW_MS);

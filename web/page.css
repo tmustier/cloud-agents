@@ -485,12 +485,12 @@ p.under {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
+  padding-block-end: 8px;
   background: var(--semantic-color-background-canvas);
 }
 
 .list-problem > .notice {
-  margin: 0;
-  padding-inline: 16px;
+  margin-block: 0;
 }
 
 .notifications-offer {
@@ -1647,14 +1647,16 @@ p.under {
 }
 
 .notice {
+  --tone: var(--cloud-failed);
+  --wash: color-mix(in srgb, var(--tone) 14%, transparent);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 8px 16px;
-  padding: 8px 12px;
-  border-radius: var(--round-small);
-  background: var(--semantic-color-background-fill-ghost-negative-active);
+  gap: 10px;
+  margin: 8px 12px;
+  padding: 10px 14px;
+  border-radius: var(--round-card);
+  background: var(--wash);
+  font-size: var(--text-dense);
   overflow-wrap: anywhere;
   transition:
     opacity var(--semantic-transition-fade),
@@ -1668,10 +1670,44 @@ p.under {
   }
 }
 
-.notice button {
+.notice[data-connection] {
+  --tone: var(--quiet);
+  --wash: var(--fill);
+}
+
+.notice > svg {
   flex: none;
-  min-block-size: 36px;
+  align-self: flex-start;
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--tone);
+}
+
+.notice > p {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  min-inline-size: 0;
+}
+
+.notice button {
+  position: relative;
+  flex: none;
+  min-block-size: 32px;
+  margin-block: -4px;
+  margin-inline-end: -6px;
+  padding-inline: 12px;
+  border-radius: var(--round-full);
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
   font-weight: 600;
+}
+
+/* Reaches as far as a finger needs. */
+.notice button::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
 .rows,
