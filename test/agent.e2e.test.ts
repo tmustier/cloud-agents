@@ -9,6 +9,7 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
+import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import testStorage from "../src/test-storage.json";
@@ -1551,7 +1552,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const started = await api("POST", "/agents", {
       name: "desktop-e2e",
       ...QUICK,
-      task: "Reply with ok. Use no tools.",
+      task: `Write "seen" to note.txt, then call ui with kind "file" and data {"path":"note.txt","changes":true}, then ui with kind "desktop" and data {"note":"Look"}, then send_file with path note.txt. Reply with ok.`,
     });
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
@@ -1571,6 +1572,22 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     });
     await expect.poll(() => frames, { timeout: 60_000, interval: 200 }).toBeGreaterThan(0);
     socket.close();
+
+    // What the views are made of is no file it sent.
+    await expect
+      .poll(async () => (await api("GET", `/agents/${agentId}/changes`)).json, {
+        timeout: 120_000,
+        interval: 1000,
+      })
+      .toMatchObject({ sent: [{ name: "note.txt" }] });
+    const { json: files } = await api("GET", `/files?agentId=${agentId}`);
+    const kept = Array.isArray(files) ? files.filter(isJsonObject) : [];
+    const types = kept.map((file) => file["contentType"]);
+    expect(types).toContain(FILE_VIEW_TYPE);
+    expect(types).toContain(DESKTOP_VIEW_TYPE);
+    const picture = kept.find((file) => file["contentType"] === "image/png");
+    expect(picture).toMatchObject({ partOf: expect.any(String) });
+    expect(Number(picture?.["size"])).toBeGreaterThan(1000);
   });
 
   it("synthesizes speech and bridges a live voice room through the speech container", async ({

@@ -68,14 +68,13 @@ function Earlier({ icon, name, updatedBy }: { icon: ReactNode; name: string; upd
 export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
   const { view, problem } = useKept(shown, parseDesktopView);
   const isLatest = useContext(LiveDesktopContext) === shown.id;
-  const [last, setLast] = useState<string>();
   if (shown.updatedBy !== undefined) {
     return <Earlier icon={<DesktopIcon />} name="Desktop" updatedBy={shown.updatedBy} />;
   }
   if (view === undefined) {
     return problem === undefined ? <Loading what="desktop" /> : <Notice problem={problem} />;
   }
-  const picture = <img src={last ?? fileUrl(view.picture, shown.shared)} alt="The desktop" />;
+  const picture = <img src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
   return (
     <figure id={`view-${shown.id}`} className="view">
       {shown.shared === undefined ? (
@@ -95,7 +94,7 @@ export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
           <ChevronIcon />
           <span className="view-screen">
             {picture}
-            {isLatest && <LiveScreen agent={agent} onLast={setLast} />}
+            {isLatest && <LiveScreen agent={agent} />}
           </span>
         </button>
       ) : (
@@ -111,8 +110,8 @@ export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
   );
 }
 
-/** Draws the screen over its picture while it is in sight, and hands over what it showed last. */
-function LiveScreen({ agent, onLast }: { agent: string; onLast: (picture: string) => void }) {
+/** Draws the screen over its picture while it is in sight. */
+function LiveScreen({ agent }: { agent: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [isInSight, setInSight] = useState(false);
   const [isLive, setLive] = useState(false);
@@ -129,23 +128,16 @@ function LiveScreen({ agent, onLast }: { agent: string; onLast: (picture: string
     if (element === null || !isInSight) {
       return undefined;
     }
-    let wasLive = false;
     const session = new DesktopSession(
       element,
       (channel) => desktopSocket(agent, channel),
-      ({ kind }) => {
-        wasLive ||= kind === "live";
-        setLive(kind === "live");
-      },
+      ({ kind }) => setLive(kind === "live"),
     );
     return () => {
-      if (wasLive && element.width > 0) {
-        onLast(element.toDataURL("image/jpeg"));
-      }
       setLive(false);
       session.stop();
     };
-  }, [agent, isInSight, onLast]);
+  }, [agent, isInSight]);
   return <canvas ref={canvas} data-live={isLive ? "" : undefined} aria-hidden="true" />;
 }
 

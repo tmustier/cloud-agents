@@ -153,7 +153,9 @@ export function Changes({
             <div key={repo.path}>
               <h2>
                 {repo.path === ""
-                  ? "Files outside a repository"
+                  ? changes.repos.length === 1
+                    ? "Changed"
+                    : "Outside a repository"
                   : repo.path.replace(/^\.$/, "Changed")}
                 {repo.branch !== undefined && ` · ${repo.branch}`}
               </h2>

@@ -41,7 +41,7 @@ With nothing sent and nothing changed it says “No files yet. What the agent ch
 
 ### Becoming a run
 
-No run starts until the message is sent. Repositories have a path, or “Changed” for the workspace itself, and, when known, a branch. Loose files are under “Files outside a repository”. File headers show paths (old → new on rename), status and line counts. Long diffs start folded. Some files show only “Not a text file.”, “This diff is too long to show here.” or “No change to its text.” Additional files beyond the reading’s limit are counted, not listed.
+No run starts until the message is sent. Repositories have a path, or “Changed” for the workspace itself, and, when known, a branch. Loose files are under “Outside a repository”, or “Changed” where there is no repository. File headers show paths (old → new on rename), status and line counts. Long diffs start folded. Some files show only “Not a text file.”, “This diff is too long to show here.” or “No change to its text.” Additional files beyond the reading’s limit are counted, not listed.
 
 ### While the agent works
 
