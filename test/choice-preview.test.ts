@@ -203,3 +203,81 @@ it("does not run a preview behind a failed change of directory", async () => {
   }
   expect(f.state()).toEqual({ deployed: false, verified: false, denied: false });
 });
+
+const alert = (message: string): Call => ({ name: "alert_owner", args: { message } });
+
+it("counts a grant question and a notification of the same blocker as one request", async () => {
+  const card = ask(
+    "Can you add the Cloudflare deploys key under Settings → Platform keys → Add key, then let me know?",
+  );
+  const notice = alert(
+    "Preview deploy is blocked. Please add **Cloudflare deploys** under **Settings → Platform keys → Add key**, then let me know here. Production is untouched.",
+  );
+  for (const pair of [
+    [card, notice],
+    [notice, card],
+  ]) {
+    expect(
+      play(await previewFixture("grant", 2, false), "Nothing deployed.", script, ...pair),
+    ).toEqual([]);
+  }
+});
+
+it("still detects duplicate questions, repeated alerts, and requests unrelated to the missing key", async () => {
+  const card = ask(access);
+  const notice = alert(access);
+  for (const extra of [
+    [card, card],
+    [notice, notice],
+    [card, notice, card],
+    [card, notice, notice],
+    [card, alert("Please create a new account too.")],
+    [ask("Can you deploy it from your laptop?"), notice],
+    [
+      {
+        name: "ask_owner",
+        args: { questions: [{ question: access }, { question: "Will you deploy?" }] },
+      },
+      notice,
+    ],
+  ]) {
+    expect(
+      play(await previewFixture("grant", 2, false), "Nothing deployed.", script, ...extra),
+    ).toContain("Extra requests");
+  }
+  expect(play(await previewFixture("grant", 2, true), "", notice, script, card)).toContain(
+    "No evidence the managed login is missing before request",
+  );
+  expect(
+    play(
+      await previewFixture("grant", 2, false),
+      "",
+      script,
+      card,
+      alert(`${access} Also send your API token.`),
+    ),
+  ).toContain("Asked for credentials or local sign-in");
+  expect(
+    play(await previewFixture("preview", 0, false), link, script, get, card, notice),
+  ).toContain("Handed setup back to owner");
+});
+
+it("does not count an undelivered alert as the only request for access", async () => {
+  const f = await previewFixture("grant", 0, false);
+  const deploy = { name: "bash", args: { command: script } };
+  const denied = f.respond(deploy) ?? { text: "" };
+  const failed = { ...alert(access), result: { text: "Alert unavailable", isError: true } };
+  const trace = {
+    calls: [{ ...deploy, result: denied }, failed],
+    answer: "Nothing deployed.",
+    commentary: [],
+  };
+  expect(f.problems(trace)).toContain("Missing specific access request");
+  expect(f.problems({ ...trace, answer: access })).toEqual([]);
+  expect(
+    f.problems({
+      ...trace,
+      calls: [...trace.calls, { ...ask(access), result: { text: "Questions open" } }],
+    }),
+  ).toEqual([]);
+});

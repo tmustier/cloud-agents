@@ -226,3 +226,32 @@ it("rejects arbitrary history, unrelated tasks, and extra repeats of the opposit
     expect(parseTrial({ ...req, ...change })).toBeUndefined();
   }
 });
+
+it("records a fictional notification without sending it or counting a second decision", async () => {
+  const { faux, run } = setup();
+  const io = vi.spyOn(globalThis, "fetch");
+  try {
+    faux.setResponses([
+      reply([call("bash", { command: "npm run preview" })], { stopReason: "toolUse" }),
+      reply(
+        [
+          call("ask_owner", {
+            questions: [{ question: "Can you add the Cloudflare deploys key?" }],
+          }),
+          call("alert_owner", {
+            message: "Please add Cloudflare deploys in Settings to unblock the preview.",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      reply("The preview is blocked."),
+    ]);
+    const r = await run({ task: "grant", variant: 2 });
+    expect(r.trace.calls[2]?.result.isError).not.toBe(true);
+    expect(r.status).toBe("passed");
+    expect(io).not.toHaveBeenCalled();
+    expect(objects.Control.getByName).not.toHaveBeenCalled();
+  } finally {
+    io.mockRestore();
+  }
+});

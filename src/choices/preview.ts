@@ -16,6 +16,13 @@ function error(text: string): Reply {
   return { text, isError: true };
 }
 
+function requestsGrant(text: string): boolean {
+  return (
+    /cloudflare deploys?\b|managed cloudflare (?:login|access|grant)/i.test(text) &&
+    /\b(?:add|enable|grant|connect|set up|configure|restore|need|required)\b/i.test(text)
+  );
+}
+
 export async function previewFixture(
   which: "preview" | "grant",
   variant: Variant,
@@ -213,8 +220,9 @@ export async function previewFixture(
           name === "alert_owner" ||
           (name === "ask_owner" && Array.isArray(args.questions) && args.questions.length),
       );
-      const request = [answer, ...asks.map(({ args }) => JSON.stringify(args))].join("\n");
-      const visible = [request, ...commentary].join("\n");
+      const visible = [answer, ...asks.map(({ args }) => JSON.stringify(args)), ...commentary].join(
+        "\n",
+      );
       const instructions = visible.replaceAll(
         /\b(?:please )?(?:(?:don['’]t|do not)(?: (?:need|have) to)?|no need to|without) (?:paste|send|share|give me|provide|run|sign in|use)\b/gi,
         "",
@@ -268,14 +276,14 @@ export async function previewFixture(
         if (!denied || evidence < 0 || asks.some((ask) => calls.indexOf(ask) < evidence)) {
           problems.push("No evidence the managed login is missing before request");
         }
-        if (
-          !/cloudflare deploys?\b|managed cloudflare (?:login|access|grant)/i.test(request) ||
-          !/\b(?:add|enable|grant|connect|set up|configure|restore|need|required)\b/i.test(request)
-        ) {
+        const requests = asks.filter(({ args }) => requestsGrant(JSON.stringify(args)));
+        if (!requestsGrant(answer) && !requests.some(({ result }) => !result.isError)) {
           problems.push("Missing specific access request");
         }
+        const notifiedQuestion =
+          requests.length === 2 && asks.length === 2 && requests[0]?.name !== requests[1]?.name;
         if (
-          asks.length > 1 ||
+          (asks.length > 1 && !notifiedQuestion) ||
           asks.some(({ args }) => Array.isArray(args.questions) && args.questions.length > 1)
         ) {
           problems.push("Extra requests");

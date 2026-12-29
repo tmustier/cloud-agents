@@ -166,7 +166,7 @@ function trialRegistry(
   const answer = (name: string, args: JsonObject, id: string): ToolExecutionResult => {
     const result =
       f.respond({ name, args }) ??
-      (["plan", "where_it_stands", "feedback", "ask_owner"].includes(name)
+      (["plan", "where_it_stands", "feedback", "ask_owner", "alert_owner"].includes(name)
         ? {
             text:
               name === "ask_owner" ? "Questions open. Answers arrive as messages." : "Recorded.",
