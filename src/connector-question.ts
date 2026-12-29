@@ -57,7 +57,11 @@ function formsOf({ requests }: ConnectorQuestion): Array<Form> | undefined {
     const names = Array.isArray(schema["required"]) ? schema["required"] : [];
     return {
       key,
-      message: typeof params["message"] === "string" ? params["message"] : "",
+      message: lines(
+        [params["message"], schema["title"], schema["description"]].filter(
+          (text): text is string => typeof text === "string",
+        ),
+      ),
       required: names.flatMap((name) => {
         const field = typeof name === "string" ? properties[name] : undefined;
         return typeof name === "string" ? [{ name, schema: isJsonObject(field) ? field : {} }] : [];
@@ -118,7 +122,12 @@ export function questionText(question: ConnectorQuestion): QuestionText {
       forms.flatMap(({ required }) =>
         required.map(({ name, schema }) => {
           const label = typeof schema["title"] === "string" ? schema["title"] : name;
-          return `${label}${/[?:.]$/.test(label) ? "" : ":"} ${filledIn(schema)?.label ?? ""}`;
+          const description =
+            typeof schema["description"] === "string" ? schema["description"] : "";
+          return lines([
+            `${label}${/[?:.]$/.test(label) ? "" : ":"} ${filledIn(schema)?.label ?? ""}`,
+            description,
+          ]);
         }),
       ),
     ),
@@ -150,4 +159,53 @@ export function yesTo(question: ConnectorQuestion): ConnectorAnswer | undefined 
     inputResponses,
     ...(question.state !== undefined && { requestState: question.state }),
   };
+}
+
+/** Gmail's permission for this send alone, with no other question or warning. */
+export function gmailOnce(question: ConnectorQuestion, tool: string): boolean {
+  const [request, another] = Object.values(question.requests);
+  if (
+    another !== undefined ||
+    !isJsonObject(request) ||
+    request["method"] !== "elicitation/create"
+  ) {
+    return false;
+  }
+  const params = request["params"];
+  if (
+    !isJsonObject(params) ||
+    (params["mode"] ?? "form") !== "form" ||
+    !Object.keys(params).every((key) => ["message", "mode", "requestedSchema"].includes(key))
+  ) {
+    return false;
+  }
+  const schema = params["requestedSchema"];
+  if (
+    !isJsonObject(schema) ||
+    !Object.keys(schema).every((key) => ["properties", "required", "type"].includes(key)) ||
+    !Array.isArray(schema["required"]) ||
+    schema["required"].length !== 1 ||
+    schema["required"][0] !== "approval_choice"
+  ) {
+    return false;
+  }
+  const properties = schema["properties"];
+  if (!isJsonObject(properties) || Object.keys(properties).length !== 1) {
+    return false;
+  }
+  const choice = properties["approval_choice"];
+  if (
+    !isJsonObject(choice) ||
+    !Object.keys(choice).every((key) => ["enum", "enumNames", "type", "title"].includes(key))
+  ) {
+    return false;
+  }
+  const filled = filledIn(choice);
+  return (
+    filled?.value === "ALLOW_ONCE" &&
+    (filled.label === "Allow once" || filled.label === "ALLOW_ONCE") &&
+    ["this recipient", "these recipients"].some(
+      (who) => choice["title"] === `Allow cloud-agents to use ${tool} for ${who}?`,
+    )
+  );
 }

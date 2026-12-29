@@ -217,10 +217,12 @@ it.each(["withdrawn", "expired"])(
 it("withdraws a decision when the task stops between commit and delivery", async () => {
   const { call, send, receipts } = await parked();
   control.decide(call.key, true, undefined, call);
+  expect(control.approvedCard(agentId, call.taskId, call.key)).toEqual({});
   await (await pi.root(context)).abort(context);
   expect((await post(call, true)).status).toBe(409);
   const [ended] = control.approvals(false);
   expect(ended?.withdrawnAt).toBeDefined();
+  expect(control.approvedCard(agentId, call.taskId, call.key)).toBeUndefined();
   expect(ended?.deliveredAt).toBeUndefined();
   expect(send).not.toHaveBeenCalled();
   expect(receipts.pending()).toEqual([]);

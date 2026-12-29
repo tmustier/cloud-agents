@@ -42,11 +42,11 @@ The call itself is the request for permission; a preliminary Yes/No question is 
 
 When a workspace member has written to the shared agent, [Asked by](../pictures/current/approval-writer.png) links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task, another agent or a schedule alone adds no such line. The owner’s Slack notification and the `!approvals` copy use the same “Asked by” attribution.
 
-For a Gmail confirmation that means the same thing as the exact call already approved, one yes is enough. A server asking for a new decision can require a new card. An “allow once” choice is not permission to allow the tool always. A further question after the connector has been answered can mean the action did not run.
+Gmail sends, replies and forwards and Superhuman sends wait for local approval even with Full access, before the service has a chance to send. For a Gmail confirmation that means the same thing as the exact call already approved, one yes is enough. A server asking for a new decision can require a new card. An “allow once” choice is not permission to allow the tool always. A further question after the connector has been answered can mean the action did not run.
 
-For a letter the card can show From, To, Cc, Bcc, Subject, Attached, other arguments and body. It renders text, not an email client’s layout. A saved draft can be shown from what the service last returned. If its text is unavailable a warning says so; “Open the draft” is possible when there is a suitable link. This is not a lock on a draft someone else can edit. A request to type a secret shows the intended use, not the secret. A list card shortens a body over 400 characters or eight lines. “Read all of it” expands it; “Show less” folds it. The deadline stays visible. In chat the whole body starts open.
+For a letter the card can show From, To, Cc, Bcc, Subject, Attached, other arguments and body. It renders text, not an email client’s layout. For a Gmail or Superhuman draft the agent reads the current version for the card, then again before sending. A changed version opens a new card. A missing draft or missing text stops the send. “Open the draft” is possible when there is a suitable link. A Gmail reply can take its address from the original message; that address is shown on the card and sent explicitly. A reply-all needs explicit recipient lists. An automatic signature can be included by saving a draft with it first. A request to type a secret shows the intended use, not the secret. A list card shortens a body over 400 characters or eight lines. “Read all of it” expands it; “Show less” folds it. The deadline stays visible. In chat the whole body starts open.
 
-Source: `src/ask-view.ts`, `src/agent.ts` (`#draftOf`, `#callConnector`), `src/control.ts` (`requestApproval`, `#notify`), `web/hooks.ts` (`useAgents`), `web/chat.tsx`, `web/approvals.tsx`.
+Source: `src/ask-view.ts`, `src/mail.ts` (`mailSnapshot`), `src/agent.ts` (`#callConnector`), `src/control.ts` (`requestApproval`, `#notify`), `web/hooks.ts` (`useAgents`), `web/chat.tsx`, `web/approvals.tsx`.
 
 ### Ending at once
 
@@ -128,7 +128,7 @@ Source: `src/owner-message.ts`, `src/control.ts`, `src/approvals.ts`, `web/appro
 
 ## Edge cases
 
-- Approval of a saved draft approves the call referring to that draft, not a promise that a mutable draft will stay unchanged.
+- A draft can change between the final check and the service sending it. Neither connector offers an atomic send of a specific revision. The check covers the data the service returns, including attachment metadata, not unseen bytes.
 - A 24-hour expiry is not a scheduled reminder. The card can outlive the notification or vice versa.
 - A decision recorded but not delivered is not the same as a tool result. A tool may take the decision on recovery, before the original signal arrives.
 

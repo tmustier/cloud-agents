@@ -283,6 +283,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
     }
     await says(id, "assistant", "simultaneous@example.com");
+    expect(
+      (await rows("/offline/superhuman")).filter((row) => row["to"] === "simultaneous@example.com"),
+    ).toHaveLength(1);
     const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
     expect(row?.["deliveredAt"]).toBeTypeOf("number");
     expect(row?.["withdrawnAt"]).toBeUndefined();
@@ -445,7 +448,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
-  it("signs in to Gmail through an app of its owner's, once for each account", async () => {
+  const gmailCalls = () => rows("/offline/gmail");
+
+  it("signs in to Gmail for each account and sends only the version approved in open and write mode", async () => {
     const setUp = async (id: string, body: JsonObject, of: JsonObject) => {
       await worker.api("PUT", `/connectors/${id}`, { service: "gmail", ...body });
       const { json } = await worker.api("POST", `/connectors/${id}`, of);
@@ -478,7 +483,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: "gmail", state: "ready", service: "gmail", approval: 1 }),
+          expect.objectContaining({ id: "gmail", state: "ready", service: "gmail", approval: 3 }),
           expect.objectContaining({ id: "gmail-work", state: "ready", account: "Work" }),
         ]),
       );
@@ -501,18 +506,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await asked(sent)).toMatchObject({
       tool: "gmail__send_message",
       arguments: { draftId: "r-1" },
-      draft: {
-        subject: "Saturday",
-        question: {
-          answers: "Allow cloud-agents to use send_message for this recipient? Allow once",
-        },
-      },
+      draft: { subject: "Saturday", body: "See you there", connection: "gmail" },
     });
     if (PICTURES !== undefined) {
       const { page, until } = await openPage(`/a/${sent}`);
       await until(`document.querySelector(".chat .approval") !== null`);
+      await page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
       writeFileSync(join(PICTURES, "gmail-asks.png"), await page.picture());
       await page.close();
+      const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+      await settings.press(`${connection("Gmail")} .item-head`);
+      await settings.until(
+        `document.querySelector('[aria-label="What agents may do there"]') !== null`,
+      );
+      await settings.page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
+      writeFileSync(join(PICTURES, "gmail-setting.png"), await settings.page.picture());
+      await settings.page.close();
     }
     await decide(sent, { allow: true });
     await says(sent, "assistant", "Gmail did send_message");
@@ -522,12 +535,159 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await decide(once, { allow: true });
     await says(once, "assistant", "Gmail did send_message");
 
+    expect((await gmailCalls()).map((row) => row["action"])).toEqual([
+      "ask",
+      "sent",
+      "ask",
+      "sent",
+    ]);
+    const call = (tool: string, args: JsonObject) =>
+      start(`/tool_search {"query":"gmail ${tool}"}\n/gmail__${tool} ${JSON.stringify(args)}`);
+    const original = {
+      to: ["venue@example.com"],
+      subject: "Meet",
+      body: "Come Friday",
+      attachments: [{ filename: "details.txt", content: "YWJj" }],
+    };
+    const keptBack = await call("send_message", original);
+    expect((await asked(keptBack))["arguments"]).toEqual(original);
+    expect(await gmailCalls()).toHaveLength(4);
+    await decide(keptBack, { allow: false, reason: "Make it Sunday" });
+    await says(keptBack, "assistant", "Make it Sunday");
+    const corrected = { ...original, body: "Come Sunday" };
+    const changed = await call("send_message", corrected);
+    expect((await asked(changed))["arguments"]).toEqual(corrected);
+    expect(await gmailCalls()).toHaveLength(4);
+    await decide(changed, { allow: true });
+    await says(changed, "assistant", "Gmail did send_message");
+    expect((await gmailCalls()).slice(4)).toMatchObject([{ action: "sent", mail: corrected }]);
+
+    const reply = await call("reply", { messageId: "m-1", body: "I will" });
+    expect((await asked(reply))["draft"]).toMatchObject({
+      to: ["host@example.com"],
+      subject: "Re: Food",
+    });
+    await decide(reply, { allow: true });
+    await says(reply, "assistant", "Gmail did reply");
+    expect((await gmailCalls()).at(-1)).toMatchObject({
+      name: "reply",
+      mail: { messageId: "m-1", body: "I will", to: ["host@example.com"] },
+    });
+    const forward = await call("forward", {
+      messageId: "m-1",
+      to: ["team@example.com"],
+      forwardText: "Message from the host",
+    });
+    expect((await asked(forward))["draft"]).toMatchObject({
+      subject: "Fwd: Food",
+      forwarded: { plaintextBody: "Bring biscuits", attachments: [{ filename: "menu.txt" }] },
+    });
+    await decide(forward, { allow: false });
+    await says(forward, "assistant", "refused");
+    expect(await gmailCalls()).toHaveLength(6);
+
+    const visitors = { to: ["venue@example.com"], subject: "Visitors", body: "See you there" };
+    for (const allow of [false, true]) {
+      const visitor = await call("send_message", visitors);
+      const first = await asked(visitor);
+      await decide(visitor, { allow: true });
+      const extra = await asked(visitor);
+      expect(extra["key"]).not.toBe(first["key"]);
+      expect(extra["draft"]).toMatchObject({
+        question: { message: expect.stringContaining("External recipient!") },
+      });
+      const prompt = (await gmailCalls()).at(-1);
+      expect(prompt).toMatchObject({ action: "ask", mail: visitors });
+      await decide(visitor, { allow });
+      await says(visitor, "assistant", allow ? "Gmail did send_message" : "refused");
+      expect((await gmailCalls()).at(-1)).toMatchObject({
+        action: allow ? "sent" : "ask",
+        requestState: prompt?.["requestState"],
+      });
+    }
+    expect((await gmailCalls()).slice(6).map((row) => row["action"])).toEqual([
+      "ask",
+      "ask",
+      "sent",
+    ]);
+
+    const editing = await start(send);
+    const initial = await asked(editing);
+    const edit = async (fileId: string) => {
+      const update = await call("update_draft", {
+        draftId: "r-1",
+        attachments: [{ filename: "plan.txt", id: fileId }],
+      });
+      await says(update, "assistant", "Gmail did update_draft");
+      await decide(editing, { allow: true });
+      const fresh = await asked(editing);
+      expect(fresh["draft"]).toMatchObject({ attachments: [{ filename: "plan.txt", id: fileId }] });
+      expect(await gmailCalls()).toHaveLength(9);
+      return fresh["key"];
+    };
+    const versions = [
+      initial["key"],
+      await edit("file-1"),
+      await edit("file-2"),
+      await edit("file-1"),
+    ];
+    expect(new Set(versions).size).toBe(4);
+    await expect(
+      worker.api("POST", `/approvals/${String(initial["key"])}`, {
+        agentId: editing,
+        taskId: initial["taskId"],
+        allow: true,
+      }),
+    ).rejects.toThrow("No pending approval");
+    await decide(editing, { allow: true });
+    await says(editing, "assistant", "Gmail did send_message");
+    expect((await gmailCalls()).slice(9)).toMatchObject([
+      { action: "ask" },
+      { action: "sent", mail: { attachments: [{ id: "file-1" }] } },
+    ]);
+
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
     expect(tools).toContain("gmail.list_labels");
     expect(tools).not.toContain("gmail.create_draft");
     await worker.api("DELETE", "/connectors/gmail");
     await worker.api("DELETE", "/connectors/gmail-work");
+  });
+
+  it("checks a Superhuman draft in the mailbox again before sending it", async () => {
+    const draft = {
+      draft_id: "party",
+      to: "venue@example.com",
+      subject: "Party",
+      body: "Saturday",
+    };
+    const update = (body: string) =>
+      `/superhuman__create_or_update_draft ${JSON.stringify({ ...draft, body })}`;
+    const search = '/tool_search {"query":"superhuman email draft"}';
+    const id = await start(
+      [search, update(draft.body), '/superhuman__send_draft {"draft_id":"party"}'].join("\n"),
+    );
+    const first = await asked(id);
+    expect(first["draft"]).toMatchObject(draft);
+    const edited = await start([search, update("Sunday")].join("\n"));
+    await says(edited, "assistant", "Sunday");
+    const consent = (card: JsonObject) =>
+      worker.api("POST", `/approvals/${String(card["key"])}`, {
+        agentId: id,
+        taskId: card["taskId"],
+        allow: true,
+      });
+    await consent(first);
+    const next = await asked(id);
+    expect(next["draft"]).toMatchObject({ ...draft, body: "Sunday", question: { revised: true } });
+    expect(first["key"]).not.toBe(next["key"]);
+    const sent = async () =>
+      (await rows("/offline/superhuman")).filter((row) => row["draft_id"] === draft.draft_id);
+    expect(await sent()).toEqual([]);
+    await expect(consent(first)).rejects.toThrow("No pending approval");
+    await consent(next);
+    await says(id, "assistant", "Sent party");
+    expect(await sent()).toEqual([{ ...draft, body: "Sunday" }]);
   });
 
   it("adds an account to Superhuman", async () => {

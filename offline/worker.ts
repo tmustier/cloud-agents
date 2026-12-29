@@ -1,6 +1,8 @@
 import worker, { Agent as LiveAgent } from "../src/index.ts";
 import { NoContainer } from "./no-container.ts";
 import { outside } from "./outside.ts";
+import { gmailCalls } from "./gmail.ts";
+import { superhumanOutbox } from "./superhuman.ts";
 import { slackCalls } from "./slack.ts";
 import { answerOffline } from "./sign-in.ts";
 
@@ -34,11 +36,15 @@ export class Agent extends LiveAgent {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    if (
-      new URL(request.url).pathname === "/offline/slack" &&
-      request.headers.get("authorization") === `Bearer ${env.API_TOKEN}`
-    ) {
-      return Response.json(slackCalls);
+    if (request.headers.get("authorization") === `Bearer ${env.API_TOKEN}`) {
+      switch (new URL(request.url).pathname) {
+        case "/offline/slack":
+          return Response.json(slackCalls);
+        case "/offline/gmail":
+          return Response.json(gmailCalls);
+        case "/offline/superhuman":
+          return Response.json(superhumanOutbox);
+      }
     }
     return answerOffline(request, env, (signedIn) => worker.fetch(signedIn, env, ctx));
   },
