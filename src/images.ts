@@ -23,6 +23,7 @@ import type {
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
 import { obj, str } from "@earendil-works/pi-schema";
 
 import { codexAudio, takesAudio } from "./audio";
@@ -537,7 +538,12 @@ export function readImagesSafely<Tool extends ToolRegistration>(
       last = result.catch(() => {});
       return result;
     };
-    return { ...tool, execute };
+    const { maxWidth, maxHeight } = DEFAULT_IMAGE_LIMITS;
+    return {
+      ...tool,
+      description: `${tool.description} Images fit up to ${maxWidth}×${maxHeight} pixels by default. Overlapping crops preserve small details in larger images.`,
+      execute,
+    };
   });
   return tools === undefined ? extension : { ...extension, tools };
 }

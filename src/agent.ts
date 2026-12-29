@@ -112,10 +112,10 @@ import {
 import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
-import { papercutTool } from "./papercut";
 import { portalTool } from "./portal-tool";
 import { insidePort, portalOrigin } from "./portals";
 import { projectText, repoRefusal } from "./project";
@@ -355,7 +355,7 @@ function buildPreamble(
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
-      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
@@ -370,7 +370,7 @@ Connectors: you can access any MCP connectors your owner has connected (such as 
 
 Approvals: ${CARD_IS_THE_APPROVAL}
 
-When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. Handle blockers normally instead.
+When something gets in your way, report it once with feedback and carry on: a snag you worked past, a blocker that stopped part of the work, or something missing that you would have used, and what for. A blocker goes in your answer too, as nobody replies to feedback.
 
 Other agents and files:
 - agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
@@ -378,7 +378,7 @@ Other agents and files:
 - When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
 - agent_settings changes the model, effort or speed of an agent, yourself included.
-- agent_send messages an existing agent (with optional steer=true or wait=true). When one answer settles several of your asynchronous requests, you get one message listing their operation IDs.
+- agent_send messages an existing agent. Messages and replies reach a busy agent together after its current tool round. Use steer=false to queue a request for later, or wait=true to get the answer inline. One answer to several of your asynchronous requests lists all their operation IDs.
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
@@ -889,7 +889,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId, target.kind === "sandbox"),
-              papercutTool(target.kind),
+              feedbackTool(target.kind),
               readAudio((path, ctx) => this.#fileAt(path, ctx)),
               ...(target.kind === "sandbox"
                 ? [this.#typeSecretTool(agentId), this.#networkTool(agentId)]
@@ -937,6 +937,8 @@ export class Agent extends DurableObject<Env> {
           env: () => this.#executionEnv(),
           settings: () => ({
             compaction,
+            // agent-default (not a user rule): 2026-12-29 — take all waiting steers together at each model step.
+            steeringMode: "all",
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
@@ -1914,7 +1916,10 @@ export class Agent extends DurableObject<Env> {
         parameters: {
           type: "object",
           properties: {
-            id: { type: "string", description: "Agent id from agents_list; omit for your own." },
+            id: {
+              type: "string",
+              description: "Full agent id from agents_list; omit for your own.",
+            },
             from: {
               type: "integer",
               description: "First line number (0-based); negative counts from the end. Default 0.",
@@ -1977,12 +1982,8 @@ export class Agent extends DurableObject<Env> {
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }
-          const owner = await this.#owner();
           try {
-            const { notCopied, ...result } = await exports.Sessions.getByName(owner).query(
-              owner,
-              query,
-            );
+            const { notCopied, ...result } = await (await this.#control()).querySessions(query);
             const note =
               notCopied.length === 0
                 ? ""
@@ -2026,7 +2027,7 @@ export class Agent extends DurableObject<Env> {
             target: {
               type: "string",
               description:
-                "Execution target: 'sandbox' (default Cloudflare container) or 'runner:<id>' (one of your owner's paired runners).",
+                "Execution target: 'sandbox' (default Cloudflare container) or 'runner:<id>' (one of your owner's paired runners). Antigravity models require a sandbox.",
             },
             repo: {
               type: "string",
@@ -2087,6 +2088,12 @@ export class Agent extends DurableObject<Env> {
             try {
               const parsedTarget = parseAgentTarget(args["target"]);
               if (parsedTarget.kind === "runner") {
+                if (parseModel(model).provider === ANTIGRAVITY) {
+                  return toolSays(
+                    "Antigravity runs in a cloud sandbox. Choose a different model for this runner. Nothing was started.",
+                    true,
+                  );
+                }
                 const runner = await ctrl.getRunner(owner, parsedTarget.runnerId);
                 if (runner === undefined || runner.revokedAt !== undefined) {
                   return {
@@ -2263,12 +2270,12 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           required: ["id", "text"],
           properties: {
-            id: { type: "string", description: "Target agent id from agents_list." },
+            id: { type: "string", description: "Full target agent id from agents_list." },
             text: { type: "string", description: "Message to deliver." },
             steer: {
               type: "boolean",
               description:
-                "If true, join a running agent after its current tool round. Requests answered together share one asynchronous reply.",
+                "Defaults to true: join a running agent after its current tool round. False queues the request until the run ends. Requests answered together share one asynchronous reply.",
             },
             wait: {
               type: "boolean",
@@ -2320,7 +2327,7 @@ export class Agent extends DurableObject<Env> {
             author: selfRecord?.name ?? self,
             source: "agent",
             text,
-            steer: args["steer"] === true,
+            ...(typeof args["steer"] === "boolean" && { steer: args["steer"] }),
             keepOnAbort: !wait,
             replyTo,
           });
@@ -3437,8 +3444,11 @@ export class Agent extends DurableObject<Env> {
         size: f.size,
       }));
     }
+    // agent-default (not a user rule): 2026-12-29 — messages between agents join work in progress like a message from the owner.
+    const steer =
+      envelope.steer ?? (envelope.source === "agent" || envelope.source === "child_result");
     const baseSubmitOptions: PiSubmitOptions = {
-      whenBusy: envelope.steer ? "steer" : "followUp",
+      whenBusy: steer ? "steer" : "followUp",
       onAbort: envelope.keepOnAbort ? "keep" : "withdraw",
       entry: { kind: "cloud.message", data: entryData },
     };
@@ -3885,7 +3895,7 @@ export class Agent extends DurableObject<Env> {
       await this.#runnerTarget?.stop();
       await this.schedules.remove();
       await this.portals.close();
-      const stopped = await this.sandbox.stop();
+      const stopped = await this.sandbox.stop({ force: true });
       await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
       return stopped;
     });

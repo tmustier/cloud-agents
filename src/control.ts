@@ -34,6 +34,7 @@ import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
+import { SessionQueries } from "./session-queries";
 import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
@@ -128,6 +129,7 @@ import type {
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { putTestLogin } from "./test-copy";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -257,6 +259,7 @@ const PLAN_LIMITS_MS = 5 * 60_000;
 export class Control extends DurableObject<Env> {
   readonly #askedChatGpt = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
+  readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
   readonly connectors: Connectors;
@@ -740,16 +743,16 @@ export class Control extends DurableObject<Env> {
     }
     const origin = new URL(this.env.WORKER_ORIGIN);
     origin.hostname = [copy.worker, ...origin.hostname.split(".").slice(1)].join(".");
-    const response = await fetch(new URL("/credentials/anthropic", origin), {
-      method: "PUT",
-      headers: { authorization: `Bearer ${copy.token}`, "content-type": "application/json" },
-      body: JSON.stringify({
+    const response = await putTestLogin(
+      new URL("/credentials/anthropic", origin),
+      copy.token,
+      JSON.stringify({
         type: "oauth",
         access: credential.access,
         refresh: "kept-by-the-live-service",
         expires: credential.expires,
       }),
-    });
+    );
     return response.ok
       ? { ok: true, expires: credential.expires }
       : { ok: false, error: `${copy.worker} answered ${response.status}` };
@@ -2453,6 +2456,11 @@ export class Control extends DurableObject<Env> {
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
     writeLater(this.ctx.storage.sql, owner, id, later);
+  }
+
+  querySessions(query: string) {
+    const owner = this.#owner();
+    return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
   /** Newest first; archived agents only when asked for. */

@@ -188,6 +188,9 @@ run() {
   echo "== $1 ended with code $code"
   [ $code = 0 ] || problem="$1 failed with code $code"
 }
+rate_limited() {
+  grep -qF 'The requested URL returned error: 429' ${LOG}
+}
 stale=
 if [ -e ${FROM} ]; then
   echo "== started from $(cat ${FROM})"
@@ -196,10 +199,13 @@ if [ -e ${FROM} ]; then
     # What the setup changed in the code belongs to it, so only a new commit replaces that.
     [ "$(cat ${SET_UP})" = "$(git rev-parse "origin/$PROJECT_BRANCH")" ] || git checkout --force -B "$PROJECT_BRANCH" "origin/$PROJECT_BRANCH"
   }
-  if ! update; then
+  git_clone_fresh() {
     echo "== could not update it, so cloning afresh"
     rm -rf ${FRESH}
-    if git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" ${FRESH}; then
+    git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" ${FRESH}
+  }
+  if ! update; then
+    if ! rate_limited && git_clone_fresh; then
       find /workspace/ -mindepth 1 -delete
       cp -a ${FRESH}/. . && rm -rf ${FRESH}
       rm -f ${SET_UP}
@@ -210,6 +216,10 @@ if [ -e ${FROM} ]; then
 fi
 if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
   problem="cloning $PROJECT_REPO failed, so you have only the secrets every agent gets"
+fi
+if [ -n "$problem$stale" ] && rate_limited; then
+  reason="GitHub rate-limited Git (HTTP 429). Its REST API may still work"
+  if [ -n "$problem" ]; then problem="$problem. $reason"; else stale="$stale. $reason"; fi
 fi
 printf %s "$problem" > ${FOLDER}/cloned.tmp
 mv ${FOLDER}/cloned.tmp ${FOLDER}/cloned
@@ -256,7 +266,7 @@ export function projectText(
   problem: string | undefined,
 ): string {
   return [
-    `You were started in the GitHub repository ${repo}. Its branch ${branch} was cloned into your working directory. If the repository has .agents/setup, that script has run on this machine, and .agents/resume runs each time the machine starts; their output is in ${LOG}. Commits are by your owner unless you set another author.`,
+    `Your project is the GitHub repository ${repo}, branch ${branch}. The sandbox prepares your working directory before your first command: it checks out the project, runs .agents/setup on a fresh checkout and .agents/resume on each start if present. The log is in ${LOG}. Commits are by your owner unless you set another author.`,
     problem === undefined
       ? ""
       : `Preparing the machine went wrong: ${problem}. Read the log, and mention it to your owner if it matters to the task.`,

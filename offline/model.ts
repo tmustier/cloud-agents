@@ -115,11 +115,16 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */
 export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Turn {
+  const together: Array<string> = [];
+  let fresh = true;
   let asked = "";
   let called = 0;
   let returned: string | undefined;
   for (const message of messages) {
     const isUser = isJsonObject(message) && message["role"] === "user";
+    if (isJsonObject(message) && message["role"] === "assistant") {
+      fresh = true;
+    }
     for (const block of blocks(message)) {
       if (block["type"] === "tool_use") {
         called++;
@@ -127,6 +132,11 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
         returned = blocks(block).map(textOf).join("\n");
       } else if (isUser && textOf(block) !== "") {
         asked = textOf(block);
+        if (fresh) {
+          together.length = 0;
+          fresh = false;
+        }
+        together.push(asked);
         called = 0;
         returned = undefined;
       }
@@ -151,7 +161,12 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };
   }
-  return { text: returned === undefined ? `You said: ${asked}` : `It returned: ${returned}` };
+  return {
+    text:
+      returned === undefined
+        ? `You said: ${together.join("\nYou said: ")}`
+        : `It returned: ${returned}`,
+  };
 }
 
 function blocks(of: unknown): Array<JsonObject> {

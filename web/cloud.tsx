@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { useReducedMotion } from "./hooks.ts";
 
 type Mood = "open" | "glad" | "asleep";
 
@@ -91,12 +92,89 @@ function caret(): { x: number; y: number } | undefined {
 // agent-default (not a user rule): 2026-12-29 — how much of the way to what it looks at the cloud goes along the card.
 const FOLLOWS = 0.25;
 
+// agent-default (not a user rule): 2026-12-29 — how long the card takes to rise when the message box grows, and how high that throws the cloud: a share of the way, and at most what the card hides of it.
+const RISE_MS = 280;
+const THROW_MS = 560;
+const THROWN = 0.7;
+const THROWN_PX = 24;
+
+/** Moves an element up or down from where it is now, also in the middle of such a move. */
+function slide(
+  element: Element,
+  from: number,
+  frames: ReadonlyArray<Keyframe>,
+  duration: number,
+): void {
+  const now = new DOMMatrix(getComputedStyle(element).transform).m42;
+  for (const running of element.getAnimations()) {
+    if (running.id === "slide") {
+      running.cancel();
+    }
+  }
+  element.animate(
+    [
+      { transform: `translateY(${now + from}px)`, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" },
+      ...frames,
+    ],
+    { id: "slide", duration },
+  );
+}
+
+/** Lets the card before the cloud glide when lines come to the message box or go, and throw the cloud a little. */
+function useThrow(cloud: RefObject<HTMLElement | null>): void {
+  const isStill = useReducedMotion();
+  useEffect(() => {
+    const place = cloud.current?.parentElement;
+    const card = place?.querySelector<HTMLElement>(".setup");
+    const room = place?.closest(".start");
+    const box = room?.parentElement?.querySelector(".box");
+    if (isStill || !place || !card || !room || !box) {
+      return undefined;
+    }
+    const topOfCard = () => place.offsetTop + card.offsetTop;
+    let top = topOfCard();
+    let size = box.clientHeight;
+    const follow = () => {
+      const now = topOfCard();
+      const moved = top - now;
+      const isByBox = size !== box.clientHeight;
+      top = now;
+      size = box.clientHeight;
+      const drawn = cloud.current?.firstElementChild;
+      if (!isByBox || moved === 0 || !drawn) {
+        return;
+      }
+      if (place.offsetHeight < room.clientHeight) {
+        // A card drawn lower counts as something to scroll to, which would flash a scrollbar.
+        room.animate({ overflow: ["hidden", "hidden"] }, RISE_MS);
+      }
+      slide(place, moved, [{ transform: "none" }], RISE_MS);
+      const thrown = Math.min(THROWN_PX, Math.abs(moved) * THROWN);
+      slide(
+        drawn,
+        0,
+        [
+          { offset: 0.4, transform: `translateY(${-thrown}px)`, easing: "ease-in" },
+          { offset: 0.75, transform: "translateY(3px)", easing: "ease-out" },
+          { transform: "none" },
+        ],
+        THROW_MS,
+      );
+    };
+    const resized = new ResizeObserver(follow);
+    resized.observe(room);
+    resized.observe(box);
+    return () => resized.disconnect();
+  }, [cloud, isStill]);
+}
+
 /**
  * The cloud, looking over the edge of the card it stands before. It leans, moves and looks towards what is typed and
  * the mouse; with `isOff`, it hops up, glad.
  */
 export function PeekingCloud({ isOff }: { isOff: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  useThrow(ref);
   useEffect(() => {
     const lookAt = (at: { x: number; y: number } | undefined) => {
       const cloud = ref.current;

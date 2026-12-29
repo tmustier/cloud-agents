@@ -131,7 +131,7 @@ for (const { variable, name, context } of IMAGES) {
       execFileSync("docker", ["version"], { stdio: "ignore" });
     } catch {
       throw new Error(
-        `${name}:${tag} is not built yet and there is no Docker here to build it. Push the branch and let Cloudflare build it: see README "Deploy".`,
+        `${name}:${tag} is not built yet and there is no Docker here to build it. Run scripts/test-copy.sh <name> on a machine with Docker and a Cloudflare login to publish the image, then retry here.`,
       );
     }
     for (let attempt = 1; ; attempt++) {

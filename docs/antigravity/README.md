@@ -187,7 +187,7 @@ sign-in, until a session's `options` replace them for all of the owner's agents.
 
 **Usage.** Each assistant message carries its stretch's token delta (`input`, `output`, `cacheRead`, `cacheWrite`, at no
 cost) with `totalTokens` set to `agy`'s reported `used` context occupancy, so `pi.usage`, the UI context/cache meters,
-`sessions_sql`, and `papercuts` all work identically to Pi durable models without triggering premature compaction.
+`sessions_sql`, and `feedback` all work identically to Pi durable models without triggering premature compaction.
 The reported `size` updates the model's `contextWindow` in `antigravityPlan`.
 
 Known gaps: rewinding the conversation in Pi does not rewind `agy`'s memory of it. `agy`'s shell commands inherit

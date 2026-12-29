@@ -59,6 +59,7 @@ describe("opening a project", () => {
       skills: ["pricing"],
     });
     expect(projectText(project, undefined)).toContain("Use pnpm.");
+    expect(projectText(project, "cloning me/shop failed")).not.toContain("was cloned");
     expect(projectText(project, ".agents/setup failed with code 1")).toContain(
       "failed with code 1. Read the log",
     );
@@ -196,6 +197,7 @@ function machine() {
     );
     run(startProject("/run/ready"), {
       ...projectEnv(project),
+      PATH: `${root}/bin:${process.env["PATH"]}`,
       PROJECT_HOLD: more["PROJECT_HOLD"] ?? "0",
     });
   };
@@ -278,6 +280,34 @@ describe.runIf(isLinux)("setting up a machine", () => {
     start({ FROM: "a snapshot" });
     expect(run(AWAIT_PROJECT)).toBe("");
     expect(readFileSync(join(root, "workspace/installed"), "utf8")).toBe("one\n");
+  });
+
+  it("explains GitHub throttling and avoids a second request for a throttled snapshot", () => {
+    const { root, run, commit, start } = machine();
+    commit("true");
+    run("mkdir bin");
+    const throttle = () =>
+      writeFileSync(
+        join(root, "bin/git"),
+        `#!/bin/bash
+case "$1" in
+  clone|fetch) echo "$1" >> "$HOME/requests"; echo 'fatal: The requested URL returned error: 429' >&2; exit 128;;
+  *) exec ${run("command -v git").trim()} "$@";;
+esac`,
+        { mode: 0o755 },
+      );
+    throttle();
+    start({});
+    expect(run(AWAIT_PROJECT)).toContain("cloning me/shop failed");
+    expect(run("cat run/project/cloned")).toContain("HTTP 429");
+    run("rm bin/git");
+    start({});
+    expect(run(AWAIT_PROJECT)).toBe("");
+    throttle();
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toContain("out of date. GitHub rate-limited Git");
+    expect(run("cat run/project/cloned")).toBe("");
+    expect(run("cat requests")).toBe("clone\nfetch\n");
   });
 
   it("keeps a snapshot's code when GitHub can't be reached, and says so", () => {

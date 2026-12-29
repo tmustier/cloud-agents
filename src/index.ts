@@ -903,7 +903,7 @@ async function answerApi(
         return json({ error: `query must be SQL of at most ${MAX_QUERY_CHARS} characters` }, 400);
       }
       try {
-        return json(await exports.Sessions.getByName(owner).query(owner, query));
+        return json(await control.querySessions(query));
       } catch (error) {
         return json({ error: formatError(error) }, 400);
       }
