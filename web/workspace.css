@@ -83,7 +83,7 @@ dialog.share .quiet {
   color: var(--semantic-color-text-primary);
 }
 
-.settings select {
+:is(.settings, .usage) select {
   color: inherit;
   font: inherit;
   font-size: var(--text-body);

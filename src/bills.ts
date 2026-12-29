@@ -1,4 +1,5 @@
 import type { CloudflareBill, CloudflareRow } from "./cloudflare-costs";
+import type { CostSettings } from "./cost-settings";
 import type { GitHubBill, GitHubRow } from "./github-costs";
 
 /** What a provider with a key of its own, not a subscription, charges for a model on a day, at its list price. */
@@ -28,6 +29,8 @@ export type Bills = {
   github?: GitHubBill;
   keys: Array<KeyRow>;
   plans: Array<PlanPrice>;
+  /** Absent from a Worker of before 29 December 2026. */
+  settings?: CostSettings;
 };
 
 /** What an agent has added to bills: `own` its own part, `below` that of the agents it started. */

@@ -4,6 +4,8 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Bills, PlanPrice } from "../src/bills.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
+import { CostAsk } from "./cost-ask.tsx";
+import { CostControls } from "./cost-settings.tsx";
 import { costText, countText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
 import { GITHUB_BILLING, NEW_BILLING_TOKEN } from "./settings-keys.tsx";
@@ -75,6 +77,7 @@ function Report({
 }) {
   const [span, setSpan] = useState<Span>();
   const [project, setProject] = useState<string>();
+  const [part, setPart] = useState<Part>();
   const [asksMore] = useState(
     () => bills.github === undefined || bills.plans.some(({ monthly }) => monthly === undefined),
   );
@@ -84,8 +87,12 @@ function Report({
     () => (project === undefined ? all : all.filter((row) => places.projectOf(row) === project)),
     [all, places, project],
   );
-  const charges = useMemo(() => inProject.filter(({ day }) => isIn(span, day)), [inProject, span]);
-  const isMonth = span === undefined && project === undefined;
+  const inPart = useMemo(
+    () => (part === undefined ? inProject : inProject.filter((row) => isOf(part, row))),
+    [inProject, part],
+  );
+  const charges = useMemo(() => inPart.filter(({ day }) => isIn(span, day)), [inPart, span]);
+  const isMonth = span === undefined && project === undefined && part === undefined;
   const plans = bills.plans.reduce((sum, { monthly = 0 }) => sum + monthly, 0);
   const fixed = isMonth ? plans + (bills.cloudflare?.plan ?? 0) : 0;
   const total = totalOf(charges).cost + fixed;
@@ -97,6 +104,7 @@ function Report({
       <p className="total">
         <strong>{costText(total)}</strong> {period}
         {project !== undefined && ` in ${places.projectName(project)}`}
+        {part !== undefined && ` for ${part.part}`}
         <span className="quiet">
           Estimate, after what your plans include.
           {isMonth && plans > 0 && ` ${costText(plans)} of it is fixed.`}
@@ -104,7 +112,7 @@ function Report({
       </p>
       <Days
         days={bills.days}
-        rows={inProject}
+        rows={inPart}
         span={span}
         onPress={(day) => setSpan(pressed(span, day))}
       />
@@ -113,12 +121,36 @@ function Report({
           Show every project
         </button>
       )}
+      {part !== undefined && (
+        <button type="button" className="plain" onClick={() => setPart(undefined)}>
+          Show every service
+        </button>
+      )}
+      {total > 0 && (
+        <CostAsk
+          what={
+            [part?.part, project === undefined ? undefined : places.projectName(project)]
+              .filter((one) => one !== undefined)
+              .join(" in ") || undefined
+          }
+          when={period}
+          cost={isMonth ? total - plans : total}
+        />
+      )}
       <ServiceTable
         charges={charges}
         workersPlan={isMonth ? bills.cloudflare?.plan : undefined}
         plans={isMonth ? plans : 0}
+        onPick={setPart}
       />
       {isMonth && <Allowance bills={bills} />}
+      {isMonth && bills.settings !== undefined && (
+        <CostControls
+          settings={bills.settings}
+          hasCloudflare={bills.cloudflare !== undefined}
+          refresh={refresh}
+        />
+      )}
       {asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       <ByAgent charges={charges} agents={agents} />
       {project === undefined && charges.length > 0 && (
@@ -151,15 +183,22 @@ function Report({
   );
 }
 
+type Part = { service: string; part: string };
+
+const isOf = (one: Part, { service, part }: Charge): boolean =>
+  service === one.service && part === one.part;
+
 /** What each service charged, and for what. */
 function ServiceTable({
   charges,
   workersPlan,
   plans,
+  onPick,
 }: {
   charges: ReadonlyArray<Charge>;
   workersPlan: number | undefined;
   plans: number;
+  onPick: (part: Part) => void;
 }) {
   const base = workersPlan ?? 0;
   const services = Map.groupBy(charges, ({ service }) => service);
@@ -191,7 +230,13 @@ function ServiceTable({
           {parts.map((part) => (
             <tr key={part.key} className="within">
               <th scope="row">
-                {part.key}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => onPick({ service, part: part.key })}
+                >
+                  {part.key}
+                </button>
                 {part.minutes > 0 && `, ${countText(Math.round(part.minutes))} minutes`}
               </th>
               <td>{costText(part.cost)}</td>
@@ -406,7 +451,7 @@ function Sources({ bills: { cloudflare, github, since, pushesSince, month } }: {
       <p className="quiet">
         {cloudflare === undefined
           ? "Cloudflare is not included. In Settings → Platform keys → Add key, choose Cloudflare costs and enter an Account Analytics Read token."
-          : `Cloudflare is the whole account, by day in UTC.${checked(cloudflare.readAt)} A cost jump can start an agent to investigate and fix waste.`}
+          : `Cloudflare is the whole account, by day in UTC.${checked(cloudflare.readAt)}`}
         {isPart && ` Counted since ${date.format(Date.parse(since))}.`}
       </p>
       <p className="quiet">

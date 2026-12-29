@@ -7,7 +7,6 @@ import { api } from "./api.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
-import { PlansLeft } from "./plan-limits.tsx";
 import { Choices } from "./usage-choices.tsx";
 import { Days, spanText } from "./usage-days.tsx";
 import { cachedShare, isIn, placesOf, pressed, sharesOf, tokensOf } from "./usage-model.ts";
@@ -20,12 +19,12 @@ const RANGES = ["7", "14", "30", "90"];
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 
-/** What is left of each subscription, and what the agents used, weighed at the prices of the providers' APIs. */
-export function UsageModels({ agents }: { agents: ReadonlyArray<AgentRow> }) {
+/** What the agents used of models, weighed at the prices of the providers' APIs. */
+export function ModelUse({ agents }: { agents: ReadonlyArray<AgentRow> }) {
   const [range, setRange] = useState("7");
   return (
     <>
-      <PlansLeft />
+      <h2>Used by your agents</h2>
       <Choices
         label="Days"
         options={RANGES.map((days) => ({ value: days, label: `${days}d` }))}

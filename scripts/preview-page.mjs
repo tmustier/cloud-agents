@@ -1729,6 +1729,11 @@ function usageReport(count) {
 
 const planPrices = { anthropic: 200 };
 
+const costSettings = {
+  alerts: { then: "fix", times: 3, least: 3, day: 10 },
+  sleep: { quiet: 1, programs: 5, used: 20 },
+};
+
 function bills(asked) {
   const today = new Date().toISOString().slice(0, 10);
   const month = asked ?? today.slice(0, 7);
@@ -1779,6 +1784,7 @@ function bills(asked) {
       github: { readAt: Date.now() - 6 * 60_000, included: 18, rows: github },
     }),
     keys: [],
+    settings: costSettings,
     plans: ["anthropic", "openai-codex", "github"].map((provider) => ({
       provider,
       ...(planPrices[provider] !== undefined && { monthly: planPrices[provider] }),
@@ -1964,6 +1970,14 @@ const settings = {
       signsIn: true,
       takesKey: true,
       signedIn: stored("anthropic", "oauth", 12),
+    },
+    {
+      provider: "antigravity",
+      name: "Google Antigravity",
+      subscription: "Google Antigravity (Google AI plan, in Antigravity)",
+      signsIn: true,
+      takesKey: false,
+      signedIn: stored("antigravity", "oauth", 3),
     },
     {
       provider: "openai-codex",
@@ -2312,6 +2326,10 @@ async function answer(method, path, body, query) {
     } else {
       planPrices[id] = body.monthly;
     }
+    return { ok: true };
+  }
+  if (kind === "cost-settings") {
+    Object.assign(costSettings, body);
     return { ok: true };
   }
   if (kind === "bills") {

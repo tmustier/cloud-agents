@@ -8,7 +8,7 @@
 | `/new`, `/new?project=<id or none>` | New agent with the requested project or no project. An unavailable explicit choice is not silently replaced by another. |
 | `/a/<id>` | The conversation. Adding `#m<entry>` or `#m<entry>-<part>` can load earlier history to find a message. |
 | `/a/<id>/changes`, `/a/<id>/desktop`, `/a/<id>/portal/<port>` | A work panel. The panel can explain that an old link is unavailable. |
-| `/scheduled`, `/usage`, `/settings` | Scheduled, Usage and the scrolling Settings page. The old `/standing` link still opens Scheduled. |
+| `/scheduled`, `/settings/models`, `/cost`, `/settings` | Scheduled, Models, Cost and the scrolling Settings page. The old `/standing` link still opens Scheduled, and `/usage` opens Cost. |
 | `/settings/<part>` | Models, Connections, Secrets, Your details, Projects, Members, Voice or Platform keys. An ordinary index press scrolls within Settings without changing the address. On a phone the back arrow is “All agents”. |
 
 A route identifies an agent, not a name or a project. A rename does not break a message link. A portal address on its own host requires a separate session. The list filter, a fold, an open sheet, a picture viewer and a draft are not part of a shared chat address.

@@ -152,7 +152,12 @@ export const ArchivePlaceIcon = icon(
     <path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5M10 12.5h4" />
   </>,
 );
-export const UsageIcon = icon(<path d="M5 19V11M12 19V5M19 19v-6" />);
+export const CostIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M14.6 9.4c-.4-.8-1.4-1.3-2.6-1.3-1.5 0-2.6.7-2.6 1.9s1.1 1.7 2.6 2 2.6.8 2.6 2-1.1 1.9-2.6 1.9c-1.2 0-2.2-.5-2.6-1.3M12 6.4v11.2" />
+  </>,
+);
 export const SettingsIcon = icon(
   <>
     <path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9" />

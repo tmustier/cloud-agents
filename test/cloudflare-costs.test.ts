@@ -1,3 +1,4 @@
+import { USUAL_ALERTS } from "../src/cost-settings";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
 import {
@@ -324,6 +325,16 @@ it("tells of a product that costs three times its usual, or a dear day", () => {
     `2026-12-1${index}`,
     { builds: 8, d1: 4 },
   ]);
+  const alerts = { ...USUAL_ALERTS, times: 5, least: 0, day: 13 };
+  expect(jumpOf("2026-12-17", days(dear), alerts)).toBeUndefined();
+  expect(
+    jumpOf("2026-12-20", days([...usual, ["2026-12-20", { builds: 2.4 }]]), alerts),
+  ).toBeUndefined();
+  expect(
+    jumpOf("2026-12-20", days([...usual, ["2026-12-20", { builds: 2.5, r2: 0 }]]), alerts)?.text,
+  ).toBe(
+    "Cloudflare cost $2.50 on 2026-12-20 at list price: Workers Builds $2.50 (usually $0.50 a day).",
+  );
   expect(jumpOf("2026-12-17", days(dear))).toEqual({
     text: "Cloudflare cost $12.00 on 2026-12-17 at list price, as much as on the days before.",
     jumped: false,
@@ -351,15 +362,20 @@ it("names the dearest agents and jobs of a day, and briefs the agent that looks 
     "agent:a1",
     "job:nightly",
   ]);
-  const task = investigationTask({
+  const of = {
     jump: { text: "Cloudflare cost $9.00 on 2026-12-25 at list price.", jumped: true },
     day: "2026-12-25",
     account: "acct",
     usage: "https://agents.example/usage",
     dearest: [{ name: "Build things (agent a1)", cost: 0.12 }],
-  });
+    mayFix: true,
+  };
+  const task = investigationTask(of);
   expect(task).toContain("Cloudflare cost $9.00 on 2026-12-25");
   expect(task).toContain("Build things (agent a1) $0.12");
   expect(task).toContain("account acct");
   expect(task).toContain('"I would like it to trigger an agent actually');
+  const report = investigationTask({ ...of, mayFix: false });
+  expect(report).toContain("report only");
+  expect(report).not.toMatch(/merge and release|changed and released/);
 });

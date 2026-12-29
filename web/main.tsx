@@ -33,6 +33,7 @@ import { liveCall } from "./live-call.ts";
 import {
   back,
   go,
+  MODELS_PATH,
   showInstead,
   useAgents,
   useModels,
@@ -73,14 +74,16 @@ const loadFocus = () => import("./focus-view.tsx");
 const loadArchive = () => import("./archive-view.tsx");
 const loadScheduled = () => import("./scheduled-view.tsx");
 const loadSettings = () => import("./settings.tsx");
-const loadUsage = () => import("./usage.tsx");
+const loadModels = () => import("./models-page.tsx");
+const loadCost = () => import("./cost.tsx");
 const LazyChat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
 const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
 const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
 const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
 const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
 const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
-const Usage = lazy(() => loadUsage().then((m) => ({ default: m.Usage })));
+const ModelsPage = lazy(() => loadModels().then((m) => ({ default: m.ModelsPage })));
+const Cost = lazy(() => loadCost().then((m) => ({ default: m.Cost })));
 
 /** A chat, drawn at once when its code is there: a lazy component shows its fallback first even then. */
 function Chat(props: ComponentProps<typeof LazyChat>) {
@@ -98,10 +101,12 @@ if (location.pathname.startsWith("/a/")) {
   void loadScheduled();
 } else if (location.pathname === "/archive") {
   void loadArchive();
+} else if (location.pathname === MODELS_PATH) {
+  void loadModels();
 } else if (location.pathname.startsWith("/settings")) {
   void loadSettings();
-} else if (location.pathname === "/usage") {
-  void loadUsage();
+} else if (location.pathname === "/cost" || location.pathname === "/usage") {
+  void loadCost();
 }
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
@@ -298,13 +303,15 @@ function Page() {
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   const title =
     name ??
-    (route.usage
-      ? "Usage"
-      : route.settings
-        ? "Settings"
-        : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Agents" }[
-            route.place ?? "threads"
-          ]);
+    (route.models
+      ? "Models"
+      : route.cost
+        ? "Cost"
+        : route.settings
+          ? "Settings"
+          : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Agents" }[
+              route.place ?? "threads"
+            ]);
   useEffect(() => {
     document.title = title;
   }, [title]);
@@ -489,9 +496,13 @@ function Page() {
               onLiveBusy={onLiveBusy}
             />
           </Suspense>
-        ) : route.usage ? (
-          <Suspense fallback={<LoadingView title="Usage" />}>
-            <Usage agents={agents ?? []} />
+        ) : route.models ? (
+          <Suspense fallback={<LoadingView title="Models" />}>
+            <ModelsPage agents={agents ?? []} />
+          </Suspense>
+        ) : route.cost ? (
+          <Suspense fallback={<LoadingView title="Cost" />}>
+            <Cost agents={agents ?? []} />
           </Suspense>
         ) : route.settings ? (
           <Suspense fallback={<LoadingView title="Settings" />}>

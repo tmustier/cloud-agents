@@ -55,7 +55,7 @@ Source: `web/chat.tsx`, `web/settled.ts`, `web/last-choice.ts`, `src/agent.ts`, 
 
 ### Reading the cost breakdown
 
-“At API prices” is what this agent’s tokens would cost through the provider’s API, which a subscription doesn’t charge. The line under the message box leaves it out. In the dialog, “Models” has it, and “Billed” has what Cloudflare and GitHub charge for the agent, when known; the two are never added up. The agents it started have a row of their own in each. “Cached over all requests” can differ from the latest request. The model table includes request counts. The tool table estimates returned tokens from characters, not a separate provider bill. [Usage](../global/usage.md) instead selects a period and groups descendants under their family head.
+“At API prices” is what this agent’s tokens would cost through the provider’s API, which a subscription doesn’t charge. The line under the message box leaves it out. In the dialog, “Models” has it, and “Billed” has what Cloudflare and GitHub charge for the agent, when known; the two are never added up. The agents it started have a row of their own in each. “Cached over all requests” can differ from the latest request. The model table includes request counts. The tool table estimates returned tokens from characters, not a separate provider bill. [Models and Cost](../global/models-and-cost.md) instead select a period and group descendants under their family head.
 
 Source: `web/agent-usage.tsx`, `web/usage-model.ts`, `src/usage.ts`.
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-The ten parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
+The nine parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
 Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 
@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Settings requests the lists for the index together. On the wide index counts appear as each is known, only when positive. The phone strip has names, not counts. Models counts signed-in providers. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects and Platform keys count their entries. Voice and Your details have no counts. A missing number can therefore mean zero or not yet known.
+Settings requests the lists for the index together. On the wide index counts appear as each is known, only when positive. The phone strip has names, not counts. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects and Platform keys count their entries. Voice and Your details have no counts. A missing number can therefore mean zero or not yet known.
 
 ### Ending at once
 
@@ -59,10 +59,10 @@ Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
 
 ### Models
 
-`/settings/models` starts with Radius, on a card in its logo’s colours as on Pi’s Home. Below it, in alphabetical order, are Anthropic, Google Antigravity, OpenAI (ChatGPT), xAI and every other provider you use, with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
+[Models](models-and-cost.md) is a screen of its own in the menu, which keeps the address `/settings/models`. It starts with Radius, on a card in its logo’s colours as on Pi’s Home. Below it, in alphabetical order, are Anthropic, Google Antigravity, OpenAI (ChatGPT), xAI and every other provider you use, with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
 
 - “Add provider” lists the others that Pi knows, in alphabetical order, to look through or search. Each offers its sign-in, its key or both. Some ask for more than a key: Cloudflare for the account ID, Azure for the resource and any deployments not named after their model, and Amazon Bedrock for the kind of key (its own or an IAM access key) and the region, whose models it then offers. Google Vertex AI takes an API key, not a service account’s file.
-- “Add custom provider” takes a name, one of three APIs (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages), an HTTPS address, a key and, if you like, the names of its models. Left blank, the provider is asked for them, and a refusal shows with the form still open. “Remove provider” takes it away with its key. Its models count as free in Usage and, unless its list says otherwise, as having a 128,000-token window and no thinking levels.
+- “Add custom provider” takes a name, one of three APIs (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages), an HTTPS address, a key and, if you like, the names of its models. Left blank, the provider is asked for them, and a refusal shows with the form still open. “Remove provider” takes it away with its key. Its models count as free on Models and, unless its list says otherwise, as having a 128,000-token window and no thinking levels.
 
 Radius and custom providers list their own models. They are asked again at sign-in and when the last list is over an hour old, so a new model appears without a release.
 
@@ -129,7 +129,7 @@ Source: `web/settings-voice.tsx`, `web/voice/prefs.ts`.
 
 ### Platform keys
 
-`/settings/platform` is for cloud-agents and named jobs. “Add key” offers unused known keys, including “Slack bot token”, “Slack signing secret”, “Cloudflare costs”, “Cloudflare errors”, “Cloudflare alerts” and “Cloudflare deploys”. Pick one to see its purpose, or choose “Other” to type a name. For example, “Cloudflare costs” stores the `cloudflare-analytics` key used by [Usage](usage.md).
+`/settings/platform` is for cloud-agents and named jobs. “Add key” offers unused known keys, including “Slack bot token”, “Slack signing secret”, “Cloudflare costs”, “Cloudflare errors”, “Cloudflare alerts” and “Cloudflare deploys”. Pick one to see its purpose, or choose “Other” to type a name. For example, “Cloudflare costs” stores the `cloudflare-analytics` key used by [Cost](models-and-cost.md).
 
 An existing key opens to its description where known, date added, “New value” and “Remove”. Model providers, GitHub, connector credentials and the internally generated `web-push` key are not listed as platform keys. Their names cannot be reused in this form.
 

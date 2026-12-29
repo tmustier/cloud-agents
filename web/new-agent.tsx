@@ -9,7 +9,7 @@ import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
+import { back, go, MODELS_PATH, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
@@ -342,8 +342,8 @@ export function NewAgent({
         {models?.models.length === 0 && (
           <p>
             You aren’t signed in to a model provider yet.{" "}
-            <button type="button" className="link" onClick={() => go("/settings")}>
-              Sign in to one in Settings.
+            <button type="button" className="link" onClick={() => go(MODELS_PATH)}>
+              Sign in to one under Models.
             </button>
           </p>
         )}

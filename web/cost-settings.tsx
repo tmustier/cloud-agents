@@ -1,0 +1,227 @@
+import { Input } from "@earendil-works/elanor-react";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import type { AfterJump, CostAlerts, CostSettings, SandboxSleep } from "../src/cost-settings.ts";
+import { api } from "./api.ts";
+import { askInNew } from "./cost-ask.tsx";
+import { Group, Item, SaveForm } from "./settings-part.tsx";
+
+const AFTER: ReadonlyArray<{ value: AfterJump; label: string }> = [
+  { value: "fix", label: "Have an agent fix it" },
+  { value: "report", label: "Have an agent only report" },
+  { value: "nothing", label: "Do nothing" },
+];
+
+// agent-default (not a user rule): 2026-12-29 — what each choice offers.
+const TIMES = [2, 3, 5, 10];
+const QUIET = [1, 2, 5, 10, 20];
+const PROGRAMS = [2, 5, 10, 20, 30, 60];
+const USED = [5, 10, 20, 30, 60];
+
+const minutesText = (minutes: number): string =>
+  minutes === 1 ? "1 minute" : `${minutes} minutes`;
+
+/** `offered` with `kept`, which may have been set elsewhere. */
+const withKept = (offered: ReadonlyArray<number>, kept: number): Array<number> =>
+  [...new Set([...offered, kept])].toSorted((a, b) => a - b);
+
+function Pick({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string | number;
+  options: ReadonlyArray<{ value: string | number; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label>
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Dollars({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label>
+      <span>{label}</span>
+      <Input
+        inputMode="decimal"
+        autoComplete="off"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+const amountOf = (typed: string): number | undefined => {
+  const amount = Number(typed.replace(/^\$/, "").replace(",", "."));
+  return typed.trim() !== "" && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+};
+
+/** What happens by itself about costs: who looks into a jump, and when idle sandboxes stop. */
+export function CostControls({
+  settings: { alerts, sleep },
+  hasCloudflare,
+  refresh,
+}: {
+  settings: CostSettings;
+  hasCloudflare: boolean;
+  refresh: () => Promise<void>;
+}) {
+  const save = async (next: Partial<CostSettings>) => {
+    await api.setCostSettings(next);
+    await refresh();
+  };
+  return (
+    <Group title="Settings">
+      {hasCloudflare && (
+        <Item
+          name="Alerts"
+          value={alerts.then === "nothing" ? "Off" : `${alerts.times}× usual, or $${alerts.day}`}
+        >
+          {(close): ReactNode => (
+            <AlertsForm kept={alerts} save={(next) => save({ alerts: next })} onSaved={close} />
+          )}
+        </Item>
+      )}
+      <Item name="Idle sandboxes" value={`Stop after ${minutesText(sleep.quiet)}`}>
+        {(close): ReactNode => (
+          <SleepForm kept={sleep} save={(next) => save({ sleep: next })} onSaved={close} />
+        )}
+      </Item>
+    </Group>
+  );
+}
+
+function AlertsForm({
+  kept,
+  save,
+  onSaved,
+}: {
+  kept: CostAlerts;
+  save: (next: CostAlerts) => Promise<void>;
+  onSaved: () => void;
+}) {
+  const [after, setAfter] = useState(kept.then);
+  const [times, setTimes] = useState(kept.times);
+  const [typedLeast, setLeast] = useState(String(kept.least));
+  const [typedDay, setDay] = useState(String(kept.day));
+  const least = amountOf(typedLeast);
+  const day = amountOf(typedDay);
+  return (
+    <SaveForm
+      isReady={least !== undefined && day !== undefined}
+      save={() => save({ then: after, times, least: least ?? kept.least, day: day ?? kept.day })}
+      onSaved={onSaved}
+    >
+      <p className="quiet">
+        Cloudflare’s costs of each day are checked once it is over, at list price.
+      </p>
+      <Pick
+        label="When they jump"
+        value={after}
+        options={AFTER}
+        onChange={(next) => setAfter(AFTER.find(({ value }) => value === next)?.value ?? after)}
+      />
+      {after !== "nothing" && (
+        <>
+          <Pick
+            label="A service jumps at"
+            value={times}
+            options={withKept(TIMES, kept.times).map((value) => ({
+              value,
+              label: `${value} times its usual day`,
+            }))}
+            onChange={(next) => setTimes(Number(next))}
+          />
+          <Dollars
+            label="and at least, in US dollars a day"
+            value={typedLeast}
+            onChange={setLeast}
+          />
+          <Dollars
+            label="Or all of Cloudflare, in US dollars a day"
+            value={typedDay}
+            onChange={setDay}
+          />
+        </>
+      )}
+    </SaveForm>
+  );
+}
+
+const timesText = ({ quiet, programs, used }: SandboxSleep): string =>
+  `${minutesText(quiet)} after the last command, ${minutesText(programs)} after it while a program still waits there, and ${minutesText(used)} after I last used one or wrote to its agent`;
+
+/** The task to find out what other times would have done, `next` when that is chosen and not what holds now. */
+function backTest(kept: SandboxSleep, next: SandboxSleep): string {
+  const isChanged =
+    kept.quiet !== next.quiet || kept.programs !== next.programs || kept.used !== next.used;
+  const asked = isChanged
+    ? `Test on what already happened what it would do to stop my agents’ idle sandboxes ${timesText(next)}. Now it is ${timesText(kept)}.`
+    : `Find the best times to stop my agents’ idle sandboxes, by testing several on what already happened. Now it is ${timesText(kept)}.`;
+  return `${asked} sandbox_events in sessions_sql has the starts and stops, with how long each start took, and messages has when each command ran. Show me what each would have cost, how many more or fewer starts there would have been, and how long agents and I would have waited for them. Say which times you would pick. I set them myself, on my Cost page: ${location.origin}/cost.`;
+}
+
+function SleepForm({
+  kept,
+  save,
+  onSaved,
+}: {
+  kept: SandboxSleep;
+  save: (next: SandboxSleep) => Promise<void>;
+  onSaved: () => void;
+}) {
+  const [sleep, setSleep] = useState(kept);
+  const pick = (label: string, key: keyof SandboxSleep, offered: ReadonlyArray<number>) => (
+    <Pick
+      label={label}
+      value={sleep[key]}
+      options={withKept(offered, kept[key]).map((value) => ({ value, label: minutesText(value) }))}
+      onChange={(next) => setSleep({ ...sleep, [key]: Number(next) })}
+    />
+  );
+  return (
+    <SaveForm
+      isReady
+      save={() => save(sleep)}
+      onSaved={onSaved}
+      beside={
+        <button
+          type="button"
+          className="plain"
+          onClick={() => void askInNew(backTest(kept, sleep))}
+        >
+          Test on past days
+        </button>
+      }
+    >
+      <p className="quiet">
+        Sooner costs less. A stopped sandbox keeps its files, but the next command waits for it to
+        start again, and programs that ran in it have ended.
+      </p>
+      {pick("After an agent’s last command", "quiet", QUIET)}
+      {pick("While a program still waits there", "programs", PROGRAMS)}
+      {pick("After you used it or wrote to its agent", "used", USED)}
+    </SaveForm>
+  );
+}

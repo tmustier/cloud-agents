@@ -29,7 +29,7 @@ An agent is a conversation that can keep working when nobody has it open. Its ru
 | Acting on the result | [Approvals](chat/approvals.md) · [Questions and next steps](chat/next-steps.md) · [Changed files and line comments](chat/changes.md) |
 | Managing work | [Header and menu](chat/header-and-menu.md) · [Archive](chat/archiving.md) · [Sharing](chat/sharing.md) · [Model, context and cost](chat/model-context-cost.md) |
 | Beyond the conversation | [Watches, schedules and ports](chat/watches-schedules-portals.md) · [Desktop and portals](chat/portal-and-desktop.md) |
-| Whole app | [Search, actions and shortcuts](global/palette-and-shortcuts.md) · [Settings](global/settings.md) · [Usage](global/usage.md) · [Notifications](global/notifications.md) |
+| Whole app | [Search, actions and shortcuts](global/palette-and-shortcuts.md) · [Settings](global/settings.md) · [Models and Cost](global/models-and-cost.md) · [Notifications](global/notifications.md) |
 | Other ways in | [Command line](interfaces/cli.md) · [Slack](interfaces/slack.md) · [Pi plugin](interfaces/pi-plugin.md) · [What the agent knows](interfaces/agent-instructions.md) |
 | Across features | [Interrupts](cross-cutting/interrupts.md) · [Phone and desktop](cross-cutting/phone-and-desktop.md) |
 

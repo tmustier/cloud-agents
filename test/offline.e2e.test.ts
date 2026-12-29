@@ -2375,7 +2375,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("signs in, stores a key and sets a secret on the page", async () => {
-    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const shows = (text: string) =>
@@ -2401,7 +2401,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
         until(
           `(() => { const row = ${item}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
         );
-      await part("Models");
       await shows("API key");
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
@@ -2419,6 +2418,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(claude, "Continue");
       await shows("OAuth state mismatch");
 
+      await page.run(`location.assign("/settings")`);
       await part("Connections");
       await open(within("Connections", "GitHub"));
       await fill("GitHub token", "ghp_offline");
@@ -2548,7 +2548,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
-    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const shows = (text: string) =>
@@ -2850,7 +2850,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("previews daily amounts while a finger crosses the chart without selecting a range", async () => {
-    const { page, until, during } = await openPage("/usage", { width: 390, height: 844 });
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
     await during(async () => {
       await page.enableTouch();
       await until(`document.querySelector('.days button') !== null`);
@@ -2877,6 +2877,86 @@ describe("the Worker and its page, without containers and with a stand-in model"
         (await page.run(`document.querySelectorAll('.days [aria-pressed=true]').length`)).value,
       ).toBe(1);
     });
+  });
+
+  it("writes a new thread about the cost on screen, and starts it only once sent", async () => {
+    const before = (await rows("/agents")).length;
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        const day = new Date().toISOString().slice(0, 10);
+        const month = day.slice(0, 7);
+        window.fetch = (input, init) => String(input).startsWith("/api/bills")
+          ? Promise.resolve(Response.json({ month, months: [month], days: [day], plans: [], keys: [], cloudflare: { plan: 5, rows: [{ day, product: "d1", cost: 24 }, { day, product: "r2", cost: 1 }] } }))
+          : real(input, init);
+        window.dispatchEvent(new Event("online"));
+      })()`);
+      const press = (label: string) =>
+        until(
+          `(() => { const button = [...document.querySelectorAll('.usage button')].find((one) => one.textContent === ${JSON.stringify(label)}); button?.click(); return button !== undefined; })()`,
+        );
+      await press("D1 databases");
+      await until(`document.querySelector('.total strong').textContent === '$24.00'`);
+      await press("Explain");
+      await until(
+        `location.pathname === "/new" && document.body.innerText.includes("what made D1 databases cost $24.00")`,
+      );
+      expect((await rows("/agents")).length).toBe(before);
+      const draft = async () => {
+        const { json } = await worker.api("GET", "/drafts/new?revision=");
+        return isJsonObject(json) ? json : {};
+      };
+      await vi.waitFor(
+        async () => expect(JSON.stringify(await draft())).toContain("D1 databases"),
+        WAIT,
+      );
+      const { revision } = await draft();
+      const sentElsewhere = { message: [], base: revision, revision: crypto.randomUUID() };
+      await worker.api("POST", "/drafts/new", sentElsewhere);
+      await page.run("history.back()");
+      await press("D1 databases");
+      await until(`document.querySelector('.total strong').textContent === '$24.00'`);
+      await press("Explain");
+      const box = `document.querySelector('[contenteditable=true]')?.innerText ?? ""`;
+      await until(`location.pathname === "/new" && (${box}).includes("D1 databases")`);
+      await page.run(`new Promise((resolve) => { setTimeout(resolve, 1500); })`);
+      expect(String((await page.run(box)).value).split("what made D1 databases").length).toBe(2);
+    });
+  });
+
+  it("has sandboxes stop when the owner sets it on the Cost page, and tells an agent of it, also of a change", async () => {
+    const settings = async () => {
+      const { json } = await worker.api("GET", "/bills");
+      return isJsonObject(json) ? json["settings"] : undefined;
+    };
+    expect(await settings()).toMatchObject({ sleep: { quiet: 1, programs: 5, used: 20 } });
+    await expect(
+      worker.api("PUT", "/cost-settings", { sleep: { quiet: 0, programs: 5, used: 20 } }),
+    ).rejects.toThrow("not as expected");
+    const { until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      const row = `document.querySelector('[role="group"][aria-label="Idle sandboxes"]')`;
+      await until(
+        `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
+      );
+      await until(
+        `(() => { const select = ${row}.querySelector('select'); if (select === null) return false; select.value = '5'; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+      );
+      await until(
+        `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
+      );
+      await until(`${row}.innerText.includes('Stop after 5 minutes')`);
+    });
+    expect(await settings()).toMatchObject({
+      alerts: { then: "fix" },
+      sleep: { quiet: 5, programs: 5, used: 20 },
+    });
+    const id = await start("/told It also stops");
+    await says(id, "assistant", "Told: It also stops while nothing happens there: 5 minutes after");
+    await worker.api("PUT", "/cost-settings", { sleep: { quiet: 1, programs: 5, used: 20 } });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "/told It also stops" });
+    await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
   });
 
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {

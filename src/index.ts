@@ -79,6 +79,7 @@ import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
+import { parseCostSettings } from "./cost-settings";
 import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
@@ -994,6 +995,14 @@ async function answerApi(
       return month === undefined || isMonth(month)
         ? json(await control.bills(owner, month))
         : json({ error: "month must be YYYY-MM" }, 400);
+    }
+    if (parts[0] === "cost-settings" && request.method === "PUT" && parts.length === 1) {
+      const settings = parseCostSettings(await readOptionalJsonObject(request));
+      if (settings === undefined) {
+        return json({ error: "alerts or sleep is missing or not as expected" }, 400);
+      }
+      await control.setCostSettings(settings);
+      return json({ ok: true });
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
       const monthly = parsePrice((await readOptionalJsonObject(request))["monthly"]);

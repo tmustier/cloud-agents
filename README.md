@@ -58,9 +58,9 @@ Press and hold the phone button in a chat (or tap it on **New agent**) to start 
 
 ### Credentials
 
-Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings → Models, or with `cloud-agents login anthropic` / `login openai-codex`. Settings also has every other provider Pi knows that works here, such as xAI (Grok) and Radius, and takes custom ones that speak OpenAI’s or Anthropic’s API. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
+Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Models, or with `cloud-agents login anthropic` / `login openai-codex`. Models also has every other provider Pi knows that works here, such as xAI (Grok) and Radius, and takes custom ones that speak OpenAI’s or Anthropic’s API. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
 
-A Google AI plan works through Antigravity: sign in under Settings → Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
+A Google AI plan works through Antigravity: sign in under Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
 
 ### Your details
 

@@ -90,33 +90,22 @@ export function PlanLeft({ provider }: { provider: string }) {
 const LOW = 0.25;
 const NEARLY_OUT = 0.05;
 
-/** What is left of each subscription; nothing until a model has answered on one, or once its windows have ended. */
-export function PlansLeft() {
+/** What is left of each subscription by its provider, without those whose windows have ended. */
+export function usePlansLeft(): (
+  provider: string,
+) => { limits: PlanLimits; now: number } | undefined {
   const { value } = useRead(api.limits);
   const now = useMinute();
-  const plans = Object.entries(value?.plans ?? {}).flatMap(([provider, kept]) => {
-    const limits = limitsLeft(kept, now);
-    return limits === undefined ? [] : [{ provider, limits }];
-  });
-  if (plans.length === 0) {
-    return null;
-  }
-  return (
-    <section className="plans-left" aria-label="Left of your subscriptions">
-      {plans.map(({ provider, limits }) => (
-        <PlanBar
-          key={provider}
-          name={FAMILIES.get(provider) ?? provider}
-          limits={limits}
-          now={now}
-        />
-      ))}
-    </section>
-  );
+  return (provider) => {
+    const limits = limitsLeft(value?.plans[provider], now);
+    return limits === undefined ? undefined : { limits, now };
+  };
 }
 
+export const leftText = (limits: PlanLimits): string => `${percentText(scarcest(limits))} left`;
+
 /** The scarcest window of a subscription as a bar, and the others in words. */
-function PlanBar({ name, limits, now }: { name: string; limits: PlanLimits; now: number }) {
+export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
   const [first, ...others] = limits.windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
   if (first === undefined) {
     return null;
@@ -124,19 +113,16 @@ function PlanBar({ name, limits, now }: { name: string; limits: PlanLimits; now:
   const left = shareLeft(first);
   const asOf = ago(limits.at, now);
   const more = [
+    first.used > 0 ? `${windowName(first.hours)}, ${resetText(first)}` : windowName(first.hours),
     ...others.map((one) => `${windowName(one.hours)}: ${percentText(shareLeft(one))} left`),
     ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
   ];
   return (
-    <div data-low={left < LOW ? "" : undefined}>
-      <span>{name}</span>
-      <span className="left">
-        {percentText(left)} left{first.used > 0 && `, ${resetText(first)}`}
-      </span>
+    <div className="plan-bar" data-low={left < LOW ? "" : undefined}>
       <span className="bar-left" aria-hidden="true">
         <span style={{ inlineSize: `${left * 100}%` }} />
       </span>
-      {more.length > 0 && <span className="quiet">{more.join(". ")}</span>}
+      <span className="quiet">{more.join(". ")}</span>
     </div>
   );
 }

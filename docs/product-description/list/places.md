@@ -2,7 +2,7 @@
 
 ## Summary
 
-The page has four places. **Focus** shows one thing at a time that the owner has to look at. **Threads** is [the list](list.md). **Scheduled** has what starts by itself. **Archive** has what was put away. Chats, Usage, Settings and New agent open over the last place and go back to it.
+The page has four places. **Focus** shows one thing at a time that the owner has to look at. **Threads** is [the list](list.md). **Scheduled** has what starts by itself. **Archive** has what was put away. Chats, Models, Cost, Settings and New agent open over the last place and go back to it.
 
 ## The simple case
 
@@ -20,7 +20,7 @@ Below 860 px the menu lies under the place on screen. Press the cloud, or swipe 
 
 In a browser that can put the page on a home screen or among a computer’s apps, the menu and Settings → Notifications have “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page can’t ask for it.
 
-From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, Usage and Settings below it.
+From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, Models, Cost and Settings below it.
 
 ### Focus
 

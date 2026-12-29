@@ -53,7 +53,7 @@ The agent, its current run and its machine have different lifetimes. A conversat
 
 ## When the machine goes away
 
-The sandbox can stop while the conversation stays open. The ordinary idle check is a minute after the last work, or five minutes if a program such as a server was left waiting. A recent interaction with the machine or a message to the agent keeps it around for at least 20 minutes under this idle policy. Work in progress and CPU use can postpone the check. A deliberate Stop or the platform replacing a machine is different.
+The sandbox can stop while the conversation stays open. The ordinary idle check is a minute after the last work, or five minutes if a program such as a server was left waiting. [Cost](../global/models-and-cost.md) has settings for both. A recent interaction with the machine or a message to the agent keeps it around for at least 20 minutes under this idle policy. Work in progress and CPU use can postpone the check. A deliberate Stop or the platform replacing a machine is different.
 
 The usual sandbox has four virtual CPUs, 2 GiB memory and 9 GB disk. If the agent or its repository needed more in the past week, the next sandbox can start with 3 GiB and 10 GB or 6 GiB and 12 GB instead. The owner does not pick that size in New agent.
 

@@ -28,7 +28,7 @@ pass `--agent`, never strip its default components. We add to it only by MCP ser
    Durable Object a small HTTP interface. Contract below.
 3. **Shadow loop** (Worker, `src/antigravity/provider.ts` and what it imports). A model provider `antigravity` whose
    "model call" is the next stretch of `agy`'s turn. How it works is below.
-4. **Sign-in** (Worker and page). Settings → Models, with the existing `Logins` flow: a link to open, then the code.
+4. **Sign-in** (Worker and page). Models, with the existing `Logins` flow: a link to open, then the code.
    `agy login --no-browser` runs in a container through the tunnel. Its token files go from that sandbox to `Control`
    and from `Control` into sandboxes by the internal host `Egress` answers, as `--env` secrets do; never through an
    `Agent` or a transcript. `agy` gives up on a code after 5 minutes. Attempts share the machine but not a folder, a home

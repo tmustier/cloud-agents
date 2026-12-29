@@ -27,3 +27,10 @@ export const INVESTIGATE_FAILED_CHECK =
 // user-rule: 2026-12-29 — "wherever theg can show pics/video they should", of a question, a result and a fix that came without: "its relaly ahed for me to reorient myself but would be super simple with a visual"
 export const SHOW_IT =
   "Wherever a picture or a recording can show it, show it: with every result and every question.";
+
+// user-rule: 2026-12-26 — "if there are no regrets fixes that agent can run through merge and release"
+export const FIX_COSTS = `Your owner's words: "I would like it to trigger an agent actually if these are breached to investigate what is going on. if there are no regrets fixes that agent can run through merge and release". So when a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, merge and release it. Anything with a cost to your owner beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.`;
+
+// agent-rule (not a user rule): 2026-12-29 — told only once the owner sets the alerts on the Cost page to report; he picked these settings, "whether the thread it starts may fix things or only report".
+export const REPORT_COSTS =
+  "Your owner has set these alerts to report only. So leave everything as it is, and put what you would change in your report, with what each change saves a month and what it takes.";

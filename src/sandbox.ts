@@ -42,6 +42,8 @@ import { SandboxTerminal } from "./terminal";
 import type { ShellDeadline } from "./terminal";
 import { expireShell, openShell } from "./kept-shell";
 import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import { longestSleep, USUAL_SLEEP } from "./cost-settings";
+import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, WakeReason } from "./sandbox-usage";
 import { larger, needs, SIZES } from "./sandbox-size";
 import type { Size, Upgrade } from "./sandbox-size";
@@ -56,16 +58,9 @@ export function parseDesktopChannel(value: string | undefined): DesktopChannel |
   return value === "stream" || value === "control" ? value : undefined;
 }
 
-// agent-default (not a user rule): 2026-12-28 — Thomas chose these: a machine stops 60 seconds after its last command
-// when nothing the agent started still runs there, otherwise 5 minutes after it, and never sooner than 20 minutes after
-// he last used it.
-const WORK_IDLE_MS = 60 * 1000;
-const PROGRAMS_IDLE_MS = 5 * 60 * 1000;
-const SEEN_IDLE_MS = 20 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 // agent-default (not a user rule): 2026-12-28 — how often a busy machine is looked at, so it stops soon after the work.
 export const BUSY_LOOK_MS = 60 * 1000;
-// Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too.
-const INACTIVITY_TIMEOUT_MS = SEEN_IDLE_MS;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 type InstanceSize = NonNullable<Parameters<Container["start"]>[0]>["instance"];
@@ -447,6 +442,7 @@ export class Sandbox {
   readonly #keepActivity: (activity: SandboxActivity) => void;
   readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
+  readonly #sleep: () => SandboxSleep;
   /** The size of the machine that runs, or last ran. */
   #running: SandboxInstance;
   #startedAt: number | undefined;
@@ -490,6 +486,8 @@ export class Sandbox {
     activity: { get: () => SandboxActivity | undefined; put: (activity: SandboxActivity) => void };
     /** What this agent or its project needed over the past week. */
     size?: SizeMemory;
+    /** When its owner has it stop. */
+    sleep?: () => SandboxSleep;
   }) {
     this.#awake = options.awake;
     this.#keepActivity = options.activity.put;
@@ -501,6 +499,7 @@ export class Sandbox {
       this.#cpu = activity.cpu;
       this.#shellUntil = activity.shellUntil;
     }
+    this.#sleep = options.sleep ?? (() => USUAL_SLEEP);
     this.#record = options.record ?? (() => {});
     this.#size = options.size ?? { preferred: async () => INSTANCE, remember: async () => {} };
     this.#running = options.container.running && activity ? activity.instance : options.instance;
@@ -577,14 +576,14 @@ export class Sandbox {
   /** A container outlives its object's restart, for example after a deploy, but the timeout it was given does not. */
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
-      await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      await this.#container.setInactivityTimeout(this.#inactivityMs);
       this.#watch();
       if (!this.#restoring.get()) {
         this.terminal.recover(this.#shellUntil);
         if (!this.#workedAt) {
           this.noteActivity();
         } else {
-          this.#profile.active(INACTIVITY_TIMEOUT_MS);
+          this.#profile.active(this.#inactivityMs);
         }
       }
     }
@@ -1562,7 +1561,7 @@ export class Sandbox {
     if (!this.#isLaunched) {
       await this.#launch();
     }
-    await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    await this.#container.setInactivityTimeout(this.#inactivityMs);
     this.noteActivity();
   }
 
@@ -1602,7 +1601,7 @@ export class Sandbox {
   noteActivity(): void {
     this.#workedAt = Date.now();
     this.#rememberActivity();
-    this.#profile.active(INACTIVITY_TIMEOUT_MS);
+    this.#profile.active(this.#inactivityMs);
   }
 
   /** Its owner uses the machine, or talks to its agent. */
@@ -1611,9 +1610,22 @@ export class Sandbox {
     this.noteActivity();
   }
 
+  /** Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too. */
+  get #inactivityMs(): number {
+    return longestSleep(this.#sleep()) * MINUTE_MS;
+  }
+
+  /** Has a machine that runs follow what `sleep` says now. */
+  async followSleep(): Promise<void> {
+    if (this.#container.running) {
+      await this.#container.setInactivityTimeout(this.#inactivityMs);
+    }
+  }
+
   /** When the machine may stop if nothing happens before then. */
   get restsAt(): number {
-    return Math.max(this.#workedAt + WORK_IDLE_MS, this.#seenAt + SEEN_IDLE_MS);
+    const { quiet, used } = this.#sleep();
+    return Math.max(this.#workedAt + quiet * MINUTE_MS, this.#seenAt + used * MINUTE_MS);
   }
 
   /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
@@ -1646,7 +1658,7 @@ export class Sandbox {
       return undefined;
     });
     // agent-default (not a user rule): 2026-12-28 — retry an unavailable probe until the platform inactivity deadline.
-    if (left === undefined && Date.now() < this.#workedAt + INACTIVITY_TIMEOUT_MS) {
+    if (left === undefined && Date.now() < this.#workedAt + this.#inactivityMs) {
       return Date.now() + BUSY_LOOK_MS;
     }
     const used = cpuOf(left ?? "");
@@ -1667,7 +1679,7 @@ export class Sandbox {
     const seen = this.#seenAt;
     const marks = this.#marks;
     const due = left?.includes("programs")
-      ? Math.max(this.#workedAt + PROGRAMS_IDLE_MS, this.restsAt)
+      ? Math.max(this.#workedAt + this.#sleep().programs * MINUTE_MS, this.restsAt)
       : this.restsAt;
     if (Date.now() < due) {
       return due;
