@@ -2,13 +2,13 @@
 
 ## Summary
 
-Three percentages can appear in a chat. The ring in the bar is the **subscription left** in its tightest active window. The context meter is the **space used** in the measured request. “Last request cached”, or “From cache” under “Latest request”, is the share of input read from cache. The ring is not a context dial. More room on one measure does not imply more on either of the others.
+Three percentages can appear in a chat. The ring in the bar, on a phone around More’s dots, is the **subscription left** in its tightest active window. The context meter is the **space used** in the measured request. “Last request cached”, or “From cache” under “Latest request”, is the share of input read from cache. The ring is not a context dial. More room on one measure does not imply more on either of the others.
 
 Source: `web/plan-limits.tsx`, `web/figures.tsx`, `web/chat.tsx`.
 
 ## The simple case
 
-On a phone press More. In the preview’s “Rain alerts” sheet, “Model” has “Claude Opus 5.5” and “Thinking” has “Medium”. Press either for the others. A press on the ring in the bar shows the subscription and how full the context is. There, or under “More” in the sheet, “Tokens and cost” has “Latest request” with “84K of 500K tokens (17%)” and “From cache” 93%, and “Models” with the cost at API prices. These numbers are invented, not a bill.
+On a phone press More. In the preview’s “Rain alerts” sheet the first card has “Claude Opus 5.5” over “Off”, “Low”, “Med” and “High”: press the name for another model, a level for another one. The second card says “17% full, 84K/500K context”, “$1.27 at API prices” and “76% left of Claude”. The cost opens “Tokens and cost”: “Latest request” with “84K of 500K tokens (17%)” and “From cache” 93%, and “Models” with the cost at API prices. On a wide screen a press on the ring in the bar shows the subscription and how full the context is. These numbers are invented, not a bill.
 
 On a desktop the owner uses the controls under the message box. Pressing the figures opens a panel first; choose “By model and tool”. When present, the subscription ring also offers “Tokens and cost”.
 

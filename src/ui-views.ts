@@ -6,10 +6,14 @@
 
 import { MAP_PHOTOS_DEFAULT } from "./agent-rules.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
+import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "./work-views.ts";
 
-export const UI_VIEW_KINDS = ["map"] as const;
+export const UI_VIEW_KINDS = ["map", "desktop", "file"] as const;
 
 export type UiViewKind = (typeof UI_VIEW_KINDS)[number];
+
+/** What the MIME types of all native views start with. */
+export const UI_VIEW_TYPES = "application/vnd.cloud-agents.";
 
 const KIND_SET: ReadonlySet<string> = new Set(UI_VIEW_KINDS);
 
@@ -20,6 +24,10 @@ export function uiViewType(kind: UiViewKind): string {
   switch (kind) {
     case "map":
       return MAP_VIEW_TYPE;
+    case "desktop":
+      return DESKTOP_VIEW_TYPE;
+    case "file":
+      return FILE_VIEW_TYPE;
   }
 }
 
@@ -49,6 +57,8 @@ export function uiMenuText(): string {
   return [
     "Showing something to use: call the `ui` tool for native mobile-first views — omit `data` first to read a kind's schema and guidelines, then pass `data` to render (reuse `id` to update an earlier view in place). Available kinds:",
     "- `map`: places, restaurants, hotels, routes, and day-by-day itineraries (interactive tiles, pins, photos by default, filters, Google Maps links, full-screen mobile sheet, pick-to-reply).",
+    "- `desktop`: your screen as it is now, which your owner can watch live in the conversation or open to use, such as to sign in for you.",
+    "- `file`: a file of your workspace, or what changed in it, readable in the conversation.",
     "For bespoke one-off interactive pages outside these kinds (such as a calculator, diagram, or walkthrough), write a single HTML file and send it with `send_file`. For plain decisions, use `ask_owner`.",
   ].join("\n");
 }
@@ -116,11 +126,40 @@ Call \`ui({ kind: "map", id: "<optional-slug>", data: { ... } })\`. Reuse the sa
 }
 \`\`\``;
 
+const DESKTOP_GUIDE = `# UI view: desktop
+
+Shows your sandbox's screen in the conversation as it is at the time of the call. Your owner can press the picture to watch it live there, or open the desktop to use it.
+
+Call \`ui({ kind: "desktop", data: { note: "…" } })\`, with the page or program already in view.
+
+## Payload (\`data\`)
+- \`note\` (string, optional): what to look at or do there, in a sentence, such as "Sign in to the archive here, then tell me.".
+
+An agent on a runner has no such desktop.`;
+
+const FILE_GUIDE = `# UI view: file
+
+Shows a text file of your workspace in the conversation, as it is at the time of the call: the first lines, with the rest a press away.
+
+Call \`ui({ kind: "file", data: { path: "src/app.ts" } })\`.
+
+## Payload (\`data\`)
+- \`path\` (string, required): from your working directory, or absolute.
+- \`changes\` (boolean, optional): show what you changed in it instead of what it says: in a repository, since your work began; elsewhere, a new file whole. Not on a runner.
+- \`lines\` (string, optional): only these lines, such as "40-80".
+- \`note\` (string, optional): why it is worth looking at, in a sentence.
+
+A picture, a recording or a page goes with \`send_file\`, which also sends a file to download.`;
+
 /** Returns the on-demand schema and mobile design guide for a registered UI view kind. */
 export function uiGuide(kind: UiViewKind): string {
   switch (kind) {
     case "map":
       return MAP_GUIDE;
+    case "desktop":
+      return DESKTOP_GUIDE;
+    case "file":
+      return FILE_GUIDE;
   }
 }
 

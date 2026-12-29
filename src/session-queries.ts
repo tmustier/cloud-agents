@@ -8,7 +8,7 @@ type Database = {
 
 type SessionAnswer = QueryResult & { notCopied: Array<string> };
 
-function missingMethod(error: unknown, method: string): boolean {
+export function missingMethod(error: unknown, method: string): boolean {
   return formatError(error) === `The RPC receiver does not implement the method "${method}".`;
 }
 

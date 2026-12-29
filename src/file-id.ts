@@ -1,5 +1,5 @@
 /** An id that the same file of the same agent always has, in the form of a random one. */
-export async function fileIdOf(
+export async function sameFileId(
   agent: string,
   { name, bytes }: { name: string; bytes: Uint8Array },
 ): Promise<string> {

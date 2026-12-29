@@ -186,33 +186,16 @@ function nearest(row: Element): number {
 
 /** Gives the pictures the height that the rest of their card leaves, so that the question and its buttons are on one screen. */
 function useRoom(row: RefObject<HTMLElement | null>): void {
+  // After each change of the page too: the result over a question can arrive after it.
+  useLayoutEffect(() => fit(row.current));
   useLayoutEffect(() => {
     const element = row.current;
-    const card = element?.closest<HTMLElement>(".questions") ?? null;
-    const frame = card?.closest<HTMLElement>(".deck, .scroll") ?? null;
-    if (element === null || card === null || frame === null) {
+    const card = element?.closest(".questions");
+    const frame = card?.closest(".deck, .scroll");
+    if (card === null || card === undefined || frame === null || frame === undefined) {
       return undefined;
     }
-    const fit = () => {
-      const { paddingBlockStart, paddingBlockEnd } = getComputedStyle(frame);
-      const free =
-        frame.clientHeight -
-        Number.parseFloat(paddingBlockStart) -
-        Number.parseFloat(paddingBlockEnd);
-      const inFocus = element.closest<HTMLElement>(".focus-card");
-      const what = inFocus?.querySelector(".what");
-      const others =
-        inFocus === null || what === null || what === undefined
-          ? card.offsetHeight + aboveOf(card)
-          : inFocus.offsetHeight - what.clientHeight + endOf(card, what) + CLOUD;
-      const high = free - others + element.offsetHeight;
-      const px = `${Math.round(Math.min(Math.max(high, HIGH.least), HIGH.most))}px`;
-      if (element.style.getPropertyValue("--high") !== px) {
-        element.style.setProperty("--high", px);
-      }
-    };
-    fit();
-    const resized = new ResizeObserver(fit);
+    const resized = new ResizeObserver(() => fit(element));
     resized.observe(frame);
     const context = card.closest(".what")?.querySelector(".context");
     if (context !== null && context !== undefined) {
@@ -220,6 +203,28 @@ function useRoom(row: RefObject<HTMLElement | null>): void {
     }
     return () => resized.disconnect();
   }, [row]);
+}
+
+function fit(element: HTMLElement | null): void {
+  const card = element?.closest<HTMLElement>(".questions") ?? null;
+  const frame = card?.closest<HTMLElement>(".deck, .scroll") ?? null;
+  if (element === null || card === null || frame === null) {
+    return;
+  }
+  const { paddingBlockStart, paddingBlockEnd } = getComputedStyle(frame);
+  const free =
+    frame.clientHeight - Number.parseFloat(paddingBlockStart) - Number.parseFloat(paddingBlockEnd);
+  const inFocus = element.closest<HTMLElement>(".focus-card");
+  const what = inFocus?.querySelector(".what");
+  const others =
+    inFocus === null || what === null || what === undefined
+      ? card.offsetHeight + aboveOf(card)
+      : inFocus.offsetHeight - what.clientHeight + endOf(card, what) + CLOUD;
+  const high = free - others + element.offsetHeight;
+  const px = `${Math.round(Math.min(Math.max(high, HIGH.least), HIGH.most))}px`;
+  if (element.style.getPropertyValue("--high") !== px) {
+    element.style.setProperty("--high", px);
+  }
 }
 
 /** How far down `what` the `card` ends: the rest of the answer is under it. */

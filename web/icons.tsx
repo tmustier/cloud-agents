@@ -64,6 +64,12 @@ export const ChangesIcon = icon(
     <rect x="4" y="2.5" width="16" height="19" rx="2.5" />
   </>,
 );
+export const FilesIcon = icon(
+  <>
+    <path d="M13.5 3H7a1.5 1.5 0 0 0-1.5 1.5v15A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V8z" />
+    <path d="M13.5 3v5h5" />
+  </>,
+);
 export const KeyboardIcon = icon(
   <>
     <rect x="3" y="6.5" width="18" height="11" rx="2" />

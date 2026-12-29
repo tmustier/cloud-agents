@@ -2,11 +2,11 @@
 
 ## Summary
 
-The bar on a phone floats over the conversation. Back is at the left. A group at the right can hold the plan ring, Archive or Restore, and More. **More** is where the phone shows the full name, current state, setup and actions. A wide chat has room to show its title, a parent link where applicable, and a short line below the title. There is no diff count.
+The bar on a phone floats over the conversation. Back is at the left, then the views of the agent: “Chat”, “Files” and “Desktop”, with the one that shows marked. A group at the right holds Archive or Restore, and More. The ring around More’s dots is what is left of the subscription. The views keep their place as one gives way to another, and none is in More. A wide chat has room to show its title, a parent link where applicable, and a short line below the title, with buttons for Files and Desktop. There is no diff count.
 
 ## The simple case
 
-Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It has the name and project, then rows in three groups: “Model”, “Thinking” and “Topics”; “Pin”, “Later” and, while something runs, Stop; and “More”. “Topics” opens the list of what the conversation is about, each with its note; press one to write about it. “More” has “Speed” where there is a choice, “Changed files”, “Desktop”, “Rename”, sharing, project, “Chrome profile”, “Mark as unread”, “Tokens and cost” and “Compact the conversation”. The state is not repeated here, as the chat says it, nor are Archive and what is left of the subscription, which the bar has. A project named after its repository is not followed by the repository. Steps that edited files end with “Changed files” when opened, and steps that worked in Chrome or the desktop with “Desktop”. Press “Changed files” to see them. Back goes to this conversation. On a wide screen More is a menu anchored to the button; “Show changed files” is in it. The Desktop button alongside it toggles the desktop.
+Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It is about what the agent runs on and what it used, in the look of the card on [New agent](../start/new-agent.md). Press the name to rename the agent. The first card has its project, sharing where there are others to share with, the model, and every thinking level and speed one press away. The second says how full the context is, with “Compact” beside it at rest; the cost, which opens “Tokens and cost”; and what is left of the subscription. A third has “Topics” and a Stop for the family, when there are any. Pin, Later and unread are swipes on the agent’s row in the list; the Chrome profile is on the Desktop. On a wide screen More is a menu anchored to the button.
 
 ## The interaction, event by event
 
@@ -16,7 +16,7 @@ The address chooses the chat. The name and actions can arrive after the last con
 
 ### Ending at once
 
-Opening and dismissing More does not change the agent. The menu’s current action labels keep their places while it is open. An action that has become unavailable is disabled rather than replaced under a finger. Reopen for the current choices. Pin and Unpin change a list position and menu label. A topic can put words into the box; this does not send them.
+Opening and dismissing More does not change the agent. The wide menu’s current action labels keep their places while it is open. An action that has become unavailable is disabled rather than replaced under a finger. Reopen for the current choices. Pin and Unpin change a list position and menu label. A topic can put words into the box; this does not send them. Going from one view to another replaces the address, so Back leaves the agent. From a view that a link in the conversation opened, Back returns to the conversation.
 
 ### Becoming a change
 
@@ -27,7 +27,7 @@ Opening and dismissing More does not change the agent. The menu’s current acti
 | “Mark as unread” | At rest with an answer, resets reading and leaves the chat. If the owner has moved elsewhere, a late response does not move them back. |
 | Later or “Hide until later…” | Postpone the whole head. “Show again” reverses it. Not a control on an individual child. |
 | “Compact the conversation” | At rest, requests a shorter context. The old conversation remains readable. A short conversation can be refused immediately. A [later failure](model-context-cost.md) shows its reason in chat, including after reopening. |
-| Stop | “Stop this agent”, “Stop it and its agent” or a count such as “Stop it and its 5 agents”. One press stops the family, including its active children and future work. No countdown. |
+| Stop | On a phone only while an agent below works. “Stop this agent”, “Stop it and its agent” or a count such as “Stop it and its 5 agents”. One press stops the family, including its active children and future work. No countdown. |
 | Archive or Restore | Put away, or bring back, this conversation and descendants. See [Archive](archiving.md) for the sheet and Undo. |
 
 ### While the agent works
@@ -44,10 +44,10 @@ Source: `web/chat.tsx` (`Chat`, `useMenuItems`, `Menu`, `Rename`), `web/archive.
 
 | | Before | During |
 | --- | --- | --- |
-| Device | A phone shows a sheet, a wide window a menu. | Widening dismisses the phone sheet. Between 860 and 1199 px a panel replaces the chat but the list stays. |
+| Device | A phone shows a sheet and the views in the bar, a wide window a menu and two buttons. | Widening dismisses the phone sheet. Between 860 and 1199 px a panel replaces the chat but the list stays. |
 | State | Busy hides Compact and Mark as unread. Archive remains available. | Archiving replaces Archive with Restore, removes Pin and suppresses an active Desktop. |
-| Access | A member can inspect figures and Changes, not the owner’s setup, Desktop or family controls. | A reader cannot insert a line comment. The Worker checks current access. |
-| Kind | A runner has no cloud Desktop. A child can link to a parent. | A new descendant can change the scope of the next family action. |
+| Access | A member can inspect figures and Files, not the owner’s setup, Desktop or family controls. | A reader cannot insert a line comment. The Worker checks current access. |
+| Kind | A runner has no cloud Desktop and no Files, so its bar shows no views. A child can link to a parent. | A new descendant can change the scope of the next family action. |
 | Keys | Palette commands follow available actions. | Escape dismisses an open layer; a text field owns its typing keys. |
 
 ## Cancel and interrupt

@@ -106,6 +106,8 @@ import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
+import type { SentFile } from "./changes";
+import { UI_VIEW_TYPES } from "./ui-views";
 import {
   ANTIGRAVITY,
   END_SIGN_IN,
@@ -511,6 +513,7 @@ export class Control extends DurableObject<Env> {
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
 				r2_key TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL)`);
+      ensureColumn(this.ctx.storage.sql, "files", "part_of", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS slack_threads (
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
@@ -3028,8 +3031,8 @@ export class Control extends DurableObject<Env> {
   registerFile(record: FileRecord): void {
     this.ctx.storage.sql.exec(
       `INSERT OR IGNORE INTO files (
-				id, owner, requester, agent_id, target_agent_id, name, content_type, size, r2_key, note, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, owner, requester, agent_id, target_agent_id, name, content_type, size, r2_key, note, part_of, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       record.id,
       record.owner,
       record.requester,
@@ -3040,6 +3043,7 @@ export class Control extends DurableObject<Env> {
       record.size,
       record.r2Key,
       record.note ?? null,
+      record.partOf ?? null,
       record.createdAt,
     );
   }
@@ -3069,6 +3073,26 @@ export class Control extends DurableObject<Env> {
             )
             .toArray();
     return rows.map(toFileRecord);
+  }
+
+  /** What the agent sent its owner to keep: not what its views of the conversation are made of. */
+  sentFiles(owner: string, agentId: string): Array<SentFile> {
+    return this.ctx.storage.sql
+      .exec<FileSqlRow>(
+        `SELECT * FROM files WHERE owner = ? AND agent_id = ? AND target_agent_id IS NULL AND part_of IS NULL
+         AND content_type NOT LIKE '${UI_VIEW_TYPES}%' ORDER BY created_at DESC LIMIT 100`,
+        owner,
+        agentId,
+      )
+      .toArray()
+      .map(({ id, name, content_type, size, note, created_at }) => ({
+        id,
+        name,
+        contentType: content_type,
+        size,
+        createdAt: created_at,
+        ...(note !== null && { note }),
+      }));
   }
 
   deleteFile(owner: string, id: string): FileRecord | undefined {
@@ -3602,6 +3626,7 @@ type FileSqlRow = {
   size: number;
   r2_key: string;
   note: string | null;
+  part_of: string | null;
   created_at: number;
 };
 
@@ -3837,6 +3862,9 @@ function toFileRecord(row: FileSqlRow): FileRecord {
   }
   if (row.note !== null) {
     record.note = row.note;
+  }
+  if (row.part_of !== null) {
+    record.partOf = row.part_of;
   }
   return record;
 }
