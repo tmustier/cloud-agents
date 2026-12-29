@@ -828,6 +828,18 @@ p.under {
   rotate: 90deg;
 }
 
+.group h3 {
+  margin: 0;
+  padding: 16px 20px 2px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.group .head + h3 {
+  padding-block-start: 10px;
+}
+
 .group .marks {
   display: flex;
   gap: 6px;
@@ -8685,6 +8697,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   white-space: normal;
+}
+
+.list .group[data-section="done"] .line {
+  display: block;
+  white-space: nowrap;
 }
 
 .list .line[data-kind="question"] {

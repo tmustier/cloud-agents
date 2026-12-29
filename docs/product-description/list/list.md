@@ -24,7 +24,7 @@ An app opened from a home screen shows the cloud while it loads. It floats off a
 
 ### Ending at once
 
-Pressing a heading folds it. Only non-empty sections appear; Done starts closed. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
+Pressing a heading folds it. Only non-empty sections appear; Done starts closed. Open, it is laid out like the Archive: Today, Yesterday, Last 7 days, then months, by the family’s last news, and under each name its project and what came of it. A picked project is not named again. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
 
 ### Becoming a run
 

@@ -5,6 +5,7 @@ import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat
 import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -53,6 +54,7 @@ import { HoldNew } from "./hold-new.tsx";
 import { useJustSent, useWordsSent } from "./just-sent.ts";
 import type { Saying } from "./just-sent.ts";
 import { Answers, ChangeSent } from "./just-sent-view.tsx";
+import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -75,6 +77,7 @@ import {
   isInMiddle,
   keep,
   keepsSection,
+  lastNews,
   projectsIn,
   SECTIONS,
   sectionsOf,
@@ -121,6 +124,9 @@ const SwipedContext = createContext<{
   act: () => {},
   justClosed: () => false,
 });
+
+/** Whether the list shows one project only, which its rows then needn't name. */
+const OneProjectContext = createContext(false);
 
 /** The first call each agent asks its owner to allow, as a question. */
 const CallsContext = createContext<ReadonlyMap<string, string>>(new Map());
@@ -384,27 +390,29 @@ export function AgentList({
           layoutVersion={layoutVersion}
         >
           <CallsContext value={calls}>
-            <WordsContext value={words}>
-              <SwipedContext value={swipes.context}>
-                {shown.map(({ name, heading, nodes, resting }) => (
-                  <Group
-                    key={name}
-                    id={name}
-                    heading={heading}
-                    saying={saying}
-                    agents={agents ?? []}
-                    nodes={nodes}
-                    resting={resting}
-                    selected={selected}
-                    now={now}
-                    folded={folds.has(name)}
-                    onToggle={() => toggleFold(name)}
-                    onLayoutChange={bumpLayout}
-                    refresh={refresh}
-                  />
-                ))}
-              </SwipedContext>
-            </WordsContext>
+            <OneProjectContext value={project !== undefined}>
+              <WordsContext value={words}>
+                <SwipedContext value={swipes.context}>
+                  {shown.map(({ name, heading, nodes, resting }) => (
+                    <Group
+                      key={name}
+                      id={name}
+                      heading={heading}
+                      saying={saying}
+                      agents={agents ?? []}
+                      nodes={nodes}
+                      resting={resting}
+                      selected={selected}
+                      now={now}
+                      folded={folds.has(name)}
+                      onToggle={() => toggleFold(name)}
+                      onLayoutChange={bumpLayout}
+                      refresh={refresh}
+                    />
+                  ))}
+                </SwipedContext>
+              </WordsContext>
+            </OneProjectContext>
           </CallsContext>
         </FlipScope>
         {isAnyWorking !== undefined && !isAllClear && <NappingCloud isAsleep={!isAnyWorking} />}
@@ -804,6 +812,8 @@ function Group({
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
+  const Listed = id === "done" ? RowsByDay : Rows;
+  const last = nodes.at(-1);
   return (
     <div className="group" data-section={id}>
       <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
@@ -832,7 +842,7 @@ function Group({
         )}
       </div>
       {!folded && (
-        <Rows
+        <Listed
           section={id}
           nodes={nodes}
           selected={selected}
@@ -845,6 +855,7 @@ function Group({
         <Resting
           id={id}
           nodes={resting}
+          under={last && dayOf(lastNews(last), new Date(now))}
           selected={selected}
           now={now}
           onLayoutChange={onLayoutChange}
@@ -901,6 +912,7 @@ function useExpansion(key: string, selected: string | undefined, inside: Readonl
 function Resting({
   id,
   nodes,
+  under,
   selected,
   now,
   onLayoutChange,
@@ -908,6 +920,7 @@ function Resting({
 }: {
   id: SectionName;
   nodes: ReadonlyArray<AgentNode>;
+  under: string | undefined;
   selected: string | undefined;
   now: number;
   onLayoutChange: () => void;
@@ -931,9 +944,10 @@ function Resting({
         </button>
       </div>
       {shows && (
-        <Rows
+        <RowsByDay
           section={id}
           nodes={nodes}
+          under={under}
           selected={selected}
           now={now}
           onLayoutChange={onLayoutChange}
@@ -1119,6 +1133,25 @@ function Rows({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
   );
 }
 
+/** Rows under the day of each one's last news, as in the Archive. `under` is the heading they follow already. */
+function RowsByDay({
+  nodes,
+  under,
+  ...of
+}: RowsOf & { nodes: ReadonlyArray<AgentNode>; under?: string | undefined }) {
+  const days = Map.groupBy(nodes, (node) => dayOf(lastNews(node), new Date(of.now)));
+  return [...days].map(([day, inIt]) => (
+    <Fragment key={day}>
+      {day !== under && (
+        <h3 data-flip-id={`day:${day}`} data-flip-section={of.section}>
+          {day}
+        </h3>
+      )}
+      <Rows {...of} nodes={inIt} />
+    </Fragment>
+  ));
+}
+
 /** An agent's row, and those of the agents it started once they are asked for or one of them is open. */
 function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
   const { agent, children } = node;
@@ -1161,7 +1194,12 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
             }
           }}
         >
-          <Row node={node} now={now} isSent={section === "sent"} />
+          <Row
+            node={node}
+            now={now}
+            isSent={section === "sent"}
+            isDone={section === "done" && !isBelow}
+          />
         </a>
         {inPlay.length > 0 && (
           <Started
@@ -1214,9 +1252,20 @@ function Finished({
 }
 
 /** One agent in a line, and below it what it needs its owner for. */
-function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: boolean }) {
+function Row({
+  node,
+  now,
+  isSent,
+  isDone,
+}: {
+  node: AgentNode;
+  now: number;
+  isSent: boolean;
+  isDone: boolean;
+}) {
   const { agent } = node;
   const calls = useContext(CallsContext);
+  const isOneProject = useContext(OneProjectContext);
   const got = useContext(WordsContext).get(agent.id);
   const waits = useStartWaits(agent.id);
   const workspace = useWorkspace();
@@ -1260,6 +1309,11 @@ function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: bool
     news !== undefined ||
     goesOn !== undefined ||
     waits !== undefined;
+  const line = says
+    ? (news === undefined ? parts : parts.slice(0, 1)).join(" · ")
+    : isDone
+      ? [isOneProject ? undefined : agent.project?.name, ...parts].filter(Boolean).join(" · ")
+      : "";
   const title = [agent.name, agent.project?.name, whose, landed?.label, ...parts]
     .filter(Boolean)
     .join(" · ");
@@ -1280,9 +1334,9 @@ function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: bool
       ) : (
         <NodeSign node={node} now={now} />
       )}
-      {says && (
+      {line !== "" && (
         <span className="line" data-kind={kind}>
-          {(news === undefined ? parts : parts.slice(0, 1)).join(" · ")}
+          {line}
         </span>
       )}
     </>

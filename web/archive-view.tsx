@@ -6,6 +6,7 @@ import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useBringBack } from "./away.ts";
+import { dayOf } from "./days.ts";
 import { ticks } from "./haptics.ts";
 import { useAction } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
@@ -15,20 +16,6 @@ import { archivedAtOf, archivedIn } from "./sections.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how many show before one asks for the rest.
 const FIRST = 60;
-
-const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
-
-function dayOf(at: number, now: Date): string {
-  const startOf = (days: number) =>
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).getTime();
-  return at >= startOf(0)
-    ? "Today"
-    : at >= startOf(-1)
-      ? "Yesterday"
-      : at >= startOf(-7)
-        ? "Last 7 days"
-        : month.format(at);
-}
 
 /** Every thread that was put away, the last one first, to look up or bring back. */
 export function ArchiveView({
