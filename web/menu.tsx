@@ -287,7 +287,11 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       delete element.dataset["menuPeek"];
     };
   }, [main, isOn]);
-  const open = useCallback(() => setWants({ isOpen: true, isAtOnce: false }), []);
+  /** A press on a button for the menu, which can come while the menu still shows. */
+  const toggle = useCallback(
+    () => setWants((now) => ({ isOpen: !now.isOpen, isAtOnce: false })),
+    [],
+  );
   const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);
   useEffect(() => {
     if (!isOpen) {
@@ -301,5 +305,5 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, close]);
-  return { isOpen, isAtOnce: wants.isAtOnce, open, close };
+  return { isOpen, isAtOnce: wants.isAtOnce, toggle, close };
 }

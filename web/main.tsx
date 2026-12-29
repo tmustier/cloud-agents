@@ -380,7 +380,7 @@ function Page() {
             isReady={agents !== undefined}
             dismiss={dismiss}
             refresh={refresh}
-            onMenu={menu.open}
+            onMenu={menu.toggle}
           />
         );
       case "scheduled":
@@ -390,7 +390,7 @@ function Page() {
             refresh={refresh}
             needs={items.length}
             isShown={!isOver}
-            onMenu={menu.open}
+            onMenu={menu.toggle}
           />
         );
       case "archive":
@@ -400,7 +400,7 @@ function Page() {
             refresh={refresh}
             needs={items.length}
             isShown={!isOver}
-            onMenu={menu.open}
+            onMenu={menu.toggle}
           />
         );
     }
@@ -426,7 +426,7 @@ function Page() {
           selected={route.id}
           isInSight={!narrow || !isInside}
           counts={counts}
-          onMenu={menu.open}
+          onMenu={menu.toggle}
           refresh={refresh}
         />
         {under !== "threads" && (
