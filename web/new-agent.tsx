@@ -1,6 +1,6 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
@@ -10,7 +10,7 @@ import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, namesIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { back, go, problemOf } from "./hooks.ts";
+import { back, go, problemOf, toList, untilVisible, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { BackIcon } from "./icons.tsx";
@@ -24,6 +24,8 @@ import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { sendInOrder } from "./sending.ts";
+import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
@@ -51,6 +53,10 @@ function rememberPlace(place: Place): void {
     localStorage.setItem(lastMark(placeKey(place)), "");
   }
 }
+
+/** Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer. */
+const isLost = (error: unknown): boolean =>
+  error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
 
 /** `places` with the projects of the newest agents first. */
 function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): Array<Place> {
@@ -154,6 +160,8 @@ export function NewAgent({
   }, [attempt]);
   // A call that began in the list goes on here, where the keyboard would hide half the page.
   const [isCalling] = useState(() => liveCall.view() !== undefined);
+  const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
+  const leaves = useNarrow() && !inCall;
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
@@ -204,7 +212,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, key }: Sent,
+    { text, files, key, ready }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -225,7 +233,18 @@ export function NewAgent({
       ...(place.kind === "repository" && { repo: place.repo }),
       ...(profile !== undefined && { profile }),
     };
+    const shown = beginStart({
+      task: text,
+      model: choice.model,
+      ...(place.kind === "project" && { project: { id: place.id, name: place.name } }),
+      ...(place.kind === "repository" && { repo: place.repo }),
+    });
+    const isLeft = sendsDraft && leaves;
+    if (isLeft) {
+      toList();
+    }
     const request = async () => {
+      await ready;
       let requestId = key;
       if (sendsDraft) {
         const bytes = new TextEncoder().encode(JSON.stringify(input));
@@ -234,21 +253,36 @@ export function NewAgent({
         ).join(".");
         requestId = `new:${key}:${signature}`;
       }
-      const { id } = await api.start({
+      shown.asked(requestId);
+      const of = {
         ...input,
         requestId,
         ...(sendsDraft && { draftRevision: draftRevision("new") }),
+      };
+      const { id } = await api.start(of).catch(async (error: unknown) => {
+        if (!isLeft || !isLost(error)) {
+          throw error;
+        }
+        await untilVisible();
+        return api.start(of);
       });
       return id;
     };
     starting.current = request();
     try {
       const id = await starting.current;
+      shown.confirm(id);
       started?.(id);
-      await onStarted();
+      void sendInOrder(id, { key: taskMessageId(id), text }, () => Promise.resolve());
+      void onStarted();
       return id;
     } catch (error) {
       starting.current = undefined;
+      const listed = shown.agent();
+      if (listed !== undefined) {
+        return listed;
+      }
+      shown.fail();
       throw error;
     }
   };
@@ -333,12 +367,16 @@ export function NewAgent({
         model={choice?.model}
         placeholder="Describe a task"
         focused={!isCalling}
+        sendsAtOnce={leaves}
         actionsRef={actions}
         send={async (message) => {
           const from = location.href;
-          setSending(true);
+          setSending(!leaves);
           try {
-            show(await start(message, true), from);
+            const id = await start(message, true);
+            if (!leaves) {
+              show(id, from);
+            }
           } catch (error) {
             if (screen.current === null || location.href !== from) {
               const { text, signedOut } = problemOf(error);

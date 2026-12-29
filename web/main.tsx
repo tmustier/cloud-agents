@@ -25,12 +25,21 @@ import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
-import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
+import {
+  back,
+  showInstead,
+  useAgents,
+  useModels,
+  useNarrow,
+  useRoute,
+  useSignInAgain,
+} from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { followKeyboard } from "./keyboard.ts";
 import { Newer } from "./newer.tsx";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
+import { isStarting, useStartedPath, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
 const loadChat = () => import("./chat.tsx");
@@ -91,7 +100,13 @@ function Page() {
     beginReply,
     listVersion,
   } = useAgents();
-  const withoutAway = useWithoutAway(listed);
+  const startedPath = useStartedPath(route.id);
+  useEffect(() => {
+    if (startedPath !== undefined) {
+      showInstead(startedPath);
+    }
+  }, [startedPath]);
+  const withoutAway = useWithoutAway(useWithStarting(listed));
   const { sent, answers: pendingAnswers } = useHeld();
   const withAnswered = useMemo(
     () =>
@@ -202,7 +217,9 @@ function Page() {
         onPrefetchUsage={() => void loadUsage()}
         onPrefetchSettings={() => void loadSettings()}
       />
-      {route.id !== undefined ? (
+      {route.id !== undefined && isStarting(route.id) ? (
+        <LoadingView title={name ?? "Starting agent…"} />
+      ) : route.id !== undefined ? (
         <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
           <Chat
             key={route.id}

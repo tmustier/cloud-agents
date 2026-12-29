@@ -981,7 +981,7 @@ export function Chat({
                 Show earlier messages
               </button>
             )}
-            {live === undefined && problem === undefined && <Loading />}
+            {live === undefined && problem === undefined && onTheirWay.length === 0 && <Loading />}
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
                 <NodesContext value={nodes}>

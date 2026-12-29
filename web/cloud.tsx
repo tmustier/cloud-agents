@@ -80,27 +80,38 @@ function caret(): { x: number; y: number } | undefined {
     return undefined;
   }
   const { left, top, height } = selection.getRangeAt(0).getBoundingClientRect();
-  return height === 0 ? undefined : { x: left, y: top };
+  if (height > 0) {
+    return { x: left, y: top };
+  }
+  // Browsers give no place for a cursor on an empty line: it is at the start of one.
+  const box = document.activeElement?.closest("[contenteditable]")?.getBoundingClientRect();
+  return box && { x: box.left, y: box.bottom };
 }
 
+// agent-default (not a user rule): 2026-12-29 — how much of the way to what it looks at the cloud goes along the card.
+const FOLLOWS = 0.25;
+
 /**
- * The cloud, looking over the edge of the card it stands before. Its eyes follow what is typed and the mouse; with
- * `isOff`, it hops up, glad.
+ * The cloud, looking over the edge of the card it stands before. It leans, moves and looks towards what is typed and
+ * the mouse; with `isOff`, it hops up, glad.
  */
 export function PeekingCloud({ isOff }: { isOff: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const lookAt = (at: { x: number; y: number } | undefined) => {
       const cloud = ref.current;
-      if (cloud === null || at === undefined) {
+      const card = cloud?.parentElement?.getBoundingClientRect();
+      if (cloud === null || card === undefined || at === undefined) {
         return;
       }
       const { left, top, width, height } = cloud.getBoundingClientRect();
-      const x = at.x - (left + width / 2);
+      const middle = left + width / 2;
+      const x = Math.min(card.right, Math.max(card.left, at.x)) - middle;
       const y = at.y - (top + height / 2);
-      const far = Math.hypot(x, y) || 1;
-      cloud.style.setProperty("--look-x", String(x / far));
-      cloud.style.setProperty("--look-y", String(y / far));
+      const room = x < 0 ? middle - card.left : card.right - middle;
+      cloud.style.setProperty("--look-x", String(x / room));
+      cloud.style.setProperty("--look-y", String(y / (Math.hypot(at.x - middle, y) || 1)));
+      cloud.style.setProperty("--moved", `${x * FOLLOWS}px`);
     };
     const atCaret = () => lookAt(caret());
     const atMouse = ({ pointerType, clientX, clientY }: PointerEvent) => {

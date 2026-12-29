@@ -195,6 +195,10 @@ const SCRIPT_OUTPUT_BYTES = 16_000;
 
 const scriptFolder = (id: string) => `/run/schedules/${id}`;
 
+// Linux can keep the session leader as a zombie after it exits, or its children can outlive it.
+const scriptRunning = (folder: string) =>
+  `[ -s "${folder}/pid" ] && [ ! -e "${folder}/exit" ] && ps -o stat= -s "$(cat "${folder}/pid")" | grep -q '^[^Z]'`;
+
 function inPattern(path: string): string {
   return path.replaceAll("/", String.raw`\/`);
 }
@@ -352,7 +356,7 @@ type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) =>
  */
 const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
-  `for d in /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ps -o stat= -p "$(cat "$d/pid")" | grep -q '^[^Z]' && { echo working; exit 0; }; done`,
+  `for d in /run/schedules/*; do ${scriptRunning("$d")} && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
   `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
 ].join("\n");
@@ -806,7 +810,8 @@ export class Sandbox {
     const schedule = scriptFolder(id.split(".", 1)[0] ?? id);
     const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ]; then rm -rf "$old"; fi; done`;
     const run = [
-      `echo $$ > ${folder}/pid`,
+      `echo $$ > ${folder}/pid.tmp && mv ${folder}/pid.tmp ${folder}/pid && echo ready || exit 1`,
+      "exec > /dev/null",
       AWAIT_READY,
       `${AWAIT_PROJECT} > /dev/null`,
       `touch ${folder}/started`,
@@ -818,7 +823,7 @@ export class Sandbox {
       [
         "sh",
         "-c",
-        `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null > /dev/null 2>&1 & }`,
+        `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
       ],
       { cwd: this.#folder(), env: { ...SHELL_ENV, SCHEDULED_SCRIPT: script } },
     );
@@ -833,17 +838,22 @@ export class Sandbox {
     }
     const folder = scriptFolder(id);
     const state = await this.#read(
-      `if [ -e ${folder}/exit ]; then cat ${folder}/exit; find ${SANDBOX_CWD}/ -newer ${folder}/started -print -quit; elif [ -e ${folder}/pid ]; then echo running; else echo gone; fi`,
+      [
+        `if ${scriptRunning(folder)}; then echo running; exit 0; fi`,
+        `if [ -e ${folder}/exit ]; then cat ${folder}/exit; else echo gone; fi`,
+        `if [ -e ${folder}/started ]; then find ${SANDBOX_CWD}/ -newer ${folder}/started -print -quit; fi`,
+      ].join("\n"),
     );
     const [first = "", changed = ""] = state.split("\n");
     if (first === "running") {
       this.noteActivity();
-    }
-    if (first === "running" || first === "gone") {
       return first;
     }
     if (changed !== "") {
       this.#markUnsaved();
+    }
+    if (first === "gone") {
+      return first;
     }
     const size = Number(await this.#read(`stat -c %s ${folder}/out`));
     const output = await this.#read(`head -c ${SCRIPT_OUTPUT_BYTES} ${folder}/out`);
