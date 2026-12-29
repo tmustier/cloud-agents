@@ -4420,6 +4420,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("says in the list that an agent waits for its summary, not the step before it", async () => {
+    // The smallest window, which one long message fills.
+    const id = await start(
+      'Weather\n/refuse {"summary":true,"times":1,"status":429,"delay":3000}\n/bash {"command":"true","doing":"Looking at the sky"}',
+      { model: "anthropic/claude-haiku-4-5" },
+    );
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "rain".repeat(190_000) });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "running",
+          activity: "Compacting the conversation",
+        }),
+      WAIT,
+    );
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(row).toMatchObject({ status: "idle" });
+      expect(row?.["activity"]).not.toBe("Compacting the conversation");
+    }, WAIT);
+  });
+
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
     const long = "rain".repeat(30_000);

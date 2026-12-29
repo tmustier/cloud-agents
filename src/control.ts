@@ -2429,7 +2429,7 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  setAgentStep(owner: string, id: string, step: string): void {
+  setAgentStep(owner: string, id: string, step: string | undefined): void {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
