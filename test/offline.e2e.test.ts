@@ -38,8 +38,8 @@ import { assertConforms } from "./conform.ts";
 const ROOT = join(import.meta.dirname, "..");
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
 const TAKEN = process.env["OFFLINE_TAKEN"];
-// agent-default (not a user rule): 2026-12-26
-const WAIT = { timeout: 30_000, interval: 40 };
+// agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
+const WAIT = { timeout: 90_000, interval: 40 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";

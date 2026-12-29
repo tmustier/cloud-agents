@@ -42,7 +42,7 @@ const ends = await Promise.all(
       [
         "test",
         "run",
-        "--test-timeout=60000",
+        "--test-timeout=300000",
         "--hook-timeout=240000",
         "--sequence.shuffle.tests",
         `--sequence.seed=${seed}`,

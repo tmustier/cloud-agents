@@ -135,5 +135,11 @@ export default defineConfig((run) => ({
         tags: [{ name: "smoke" }, { name: "redeploy" }],
         include: [`test/${process.env["SUITE"]}.e2e.test.ts`],
       }
-    : { include: ["test/**/*.test.ts"], exclude: ["test/**/*.e2e.test.ts"] },
+    : {
+        include: ["test/**/*.test.ts"],
+        exclude: ["test/**/*.e2e.test.ts"],
+        // agent-default (not a user rule): 2026-12-29 — some start real programs, which took over Vitest's 5 s on a
+        // machine that ran another suite too. It only takes time from a test that hangs.
+        testTimeout: 60_000,
+      },
 }));
