@@ -6,7 +6,7 @@ Words in quotes are labels a person can see. The same state has different names 
 
 - **Page**: the browser interface, including an installed copy. **Phone** or **narrow**: below 860 px. **Wide**: from 860 px, list beside the main view. **Roomy**: from 1200 px, room for a work panel as well as the chat. Touch, width and keyboard availability are not the same test.
 - **List**: the owner’s families plus shared work, organised by whose move it is. **Row**: a link and summary for a head or expanded child. **Section**: a named group that can often be folded. **Filter**: a project choice, not an agent search.
-- **Chat**: an agent’s conversation and controls. **Bar**: buttons along its top. **More**: a sheet on a phone, a menu on a wide screen. **Dock**: the message area and actions near it. **Panel**: Changes, Desktop or a portal. **Palette**: search and available commands.
+- **Chat**: an agent’s conversation and controls. **Bar**: buttons along its top. **More**: a sheet on a phone, a menu on a wide screen. **Dock**: the message area and actions near it. **Panel**: Files, Desktop or a portal. **Palette**: search and available commands.
 
 ## The objects
 

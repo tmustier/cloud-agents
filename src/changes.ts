@@ -1,5 +1,6 @@
 import type { BranchHead } from "./landing.ts";
 import { isJsonObject } from "./parse.ts";
+import type { FileRecord } from "./protocol.ts";
 
 export type ChangedFile = {
   path: string;
@@ -27,10 +28,19 @@ export type WorkspaceChanges = {
   branches?: Array<BranchHead>;
 };
 
-/** `GET /agents/:id/changes`. `live` was read from the running sandbox, `saved` after its last run. */
+/** `live` was read from the running sandbox, `saved` after its last run. */
 export type AgentChanges =
   | ({ state: "live" | "saved" } & WorkspaceChanges)
   | { state: "none" | "runner" };
+
+/** A file the agent sent its owner. */
+export type SentFile = Pick<
+  FileRecord,
+  "id" | "name" | "contentType" | "size" | "note" | "createdAt"
+>;
+
+/** `GET /agents/:id/changes`: what it changed, and what it sent, the newest first. */
+export type AgentFiles = AgentChanges & { sent: ReadonlyArray<SentFile> };
 
 /** Reads the output of `src/changes.py`, which a sandbox could have tampered with. */
 export function parseWorkspaceChanges(text: string, capturedAt: number): WorkspaceChanges {

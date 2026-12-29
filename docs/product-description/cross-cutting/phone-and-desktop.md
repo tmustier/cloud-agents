@@ -6,7 +6,7 @@ Width determines which screens fit. The primary pointer determines what Enter do
 
 ## The simple case
 
-At 390 px, tap a row to open chat. More opens a sheet with the full name and, where applicable, its parent, project, repository or sharing. Use Back to see the list again. At 1440 px the list stays on the left. More now opens a menu; Changes can share the rest of the screen with the conversation.
+At 390 px, tap a row to open chat. “Files” and “Desktop” in the bar are other views of it. More opens a sheet with the full name and, where applicable, its parent, project or sharing, the model and what was used. Use Back to see the list again. At 1440 px the list stays on the left. More now opens a menu; Files can share the rest of the screen with the conversation.
 
 ## The interaction, event by event
 
@@ -15,7 +15,7 @@ At 390 px, tap a row to open chat. More opens a sheet with the full name and, wh
 | Width | What fits |
 | --- | --- |
 | Below 860 px | One main screen. At `/`, Search and the menu share the header. The + floats at bottom right. Back in a chat has a dot for other agents with news. No fixed descriptive banner is needed to reach More. |
-| 860–1199 px | A 300 px list and a right-hand screen. Changes, Desktop or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
+| 860–1199 px | A 300 px list and a right-hand screen. Files, Desktop or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 
 The list + opens New agent. On a phone, hold or slide up from the bottom-right + for [projects, or pull it left to talk](../start/new-agent.md). A row swipe hides it, and the last row scrolls clear of it. On a wide screen the header + can be dragged onto a project filter. On wide screens Search is a trigger above the filters. On a phone the sheet has the model, thinking and topics, then Pin, Later and Stop, and the rest under its own More, with Changed files and Desktop. Opened steps that edited files or worked on the screen link to those too. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.

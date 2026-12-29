@@ -86,7 +86,7 @@ import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
-import { fileIdOf } from "./file-id";
+import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { parseMapView } from "./map-view";
 import type { PlaceEnrichQuery } from "./map-media";
@@ -98,6 +98,8 @@ import {
   uiMenuText,
   uiViewType,
 } from "./ui-views";
+import { changedAt, excerptOf, noteIn, readFileRequest, shownPath } from "./work-views";
+import type { DesktopView, FileView } from "./work-views";
 import {
   alertReceipt,
   alreadyAlerted,
@@ -386,7 +388,7 @@ function buildPreamble(
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
       : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
-Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
+Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
 Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait some seconds; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
@@ -527,6 +529,17 @@ class ShortCallChain extends LifecycleCapability {
     return (await this.#isBusy()) ? { rescheduleAt: Date.now() + NEW_CALL_CHAIN_MS } : undefined;
   }
 }
+
+/** The id of the file that a tool call makes, the same when the call runs again. */
+const fileIdOf = (
+  api: Parameters<ToolRegistration["execute"]>[1],
+  context: Parameters<ToolRegistration["execute"]>[2],
+): Promise<string> => api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+
+const failed = (text: string) => ({
+  output: [{ type: "text" as const, text }],
+  isError: true,
+});
 
 /**
  * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
@@ -1398,7 +1411,7 @@ export class Agent extends DurableObject<Env> {
   async #keepFile(
     self: string,
     id: string,
-    file: Pick<FileRecord, "name" | "contentType" | "note" | "targetAgentId"> & {
+    file: Pick<FileRecord, "name" | "contentType" | "note" | "partOf" | "targetAgentId"> & {
       bytes: Uint8Array;
     },
   ): Promise<FileRecord> {
@@ -1454,7 +1467,7 @@ export class Agent extends DurableObject<Env> {
       }
       const { id, name, size } =
         sent ??
-        (await this.#keepFile(self, await fileIdOf(self, read), {
+        (await this.#keepFile(self, await sameFileId(self, read), {
           bytes: read.bytes,
           name: read.name,
           contentType,
@@ -1467,6 +1480,116 @@ export class Agent extends DurableObject<Env> {
   async #bytesOf({ r2Key }: FileRecord): Promise<Uint8Array> {
     const kept = await this.env.FILES.get(r2Key);
     return kept === null ? new Uint8Array() : new Uint8Array(await kept.arrayBuffer());
+  }
+
+  async #keepView(
+    kind: "desktop" | "file",
+    view: DesktopView | FileView,
+    viewId: string | undefined,
+    self: string,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const id = await fileIdOf(api, context);
+    const record = await this.#keepFile(self, id, {
+      bytes: new TextEncoder().encode(JSON.stringify(view)),
+      name: `${viewId ?? id}.${kind}.json`,
+      contentType: uiViewType(kind),
+      ...(view.note !== undefined && { note: view.note }),
+    });
+    return formatSentFile(record);
+  }
+
+  /** Shows the owner this agent's screen in the conversation. */
+  async #showDesktop(
+    data: JsonObject,
+    viewId: string | undefined,
+    self: string,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ReturnType<ToolRegistration["execute"]>> {
+    if (this.#runnerTarget !== undefined) {
+      return failed("You work on a runner, which has no desktop to show.");
+    }
+    const note = noteIn(data);
+    let bytes: Uint8Array;
+    try {
+      bytes = await this.sandbox.desktopPicture();
+    } catch (error) {
+      return failed(`Could not show the desktop: ${formatError(error)}`);
+    }
+    const picture = await api.memo(`desktop.${api.callId}`, crypto.randomUUID(), context);
+    await this.#keepFile(self, picture, {
+      bytes,
+      name: "Desktop.png",
+      contentType: "image/png",
+      partOf: await fileIdOf(api, context),
+    });
+    const view = { picture, at: Date.now(), ...(note !== undefined && { note }) };
+    const kept = await this.#keepView("desktop", view, viewId, self, api, context);
+    return {
+      output: [
+        {
+          type: "text",
+          text: `${kept}\nYour owner sees the screen in the conversation, and can watch it live there or open it to use it.`,
+        },
+      ],
+    };
+  }
+
+  /** Shows the owner a file of this agent's workspace in the conversation, or what changed in it. */
+  async #showFile(
+    data: JsonObject,
+    viewId: string | undefined,
+    self: string,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ReturnType<ToolRegistration["execute"]>> {
+    const asked = readFileRequest(data);
+    if ("error" in asked) {
+      return failed(`${asked.error}\nCall ui({ kind: "file" }) without data to read the schema.`);
+    }
+    const about = {
+      path: shownPath(this.#folder(), asked.path),
+      at: Date.now(),
+      ...(asked.note !== undefined && { note: asked.note }),
+    };
+    let view: FileView;
+    let isCut = false;
+    if (asked.changes) {
+      await this.#sandboxReady();
+      const changes = await this.changes();
+      if (!("repos" in changes)) {
+        return failed("What changed can only be read in a sandbox. Leave out changes.");
+      }
+      const file = changedAt(changes, this.#folder(), asked.path);
+      if ("error" in file) {
+        return failed(file.error);
+      }
+      const { status, additions, deletions, patch } = file;
+      view = { ...about, kind: "changes", status, additions, deletions, patch };
+    } else {
+      const read = await this.#fileAt(asked.path, context);
+      if ("error" in read) {
+        return failed(read.error);
+      }
+      const excerpt = excerptOf(read.bytes, asked.lines);
+      if ("error" in excerpt) {
+        return failed(`Could not show ${asked.path}. ${excerpt.error}`);
+      }
+      const { text, from, lines } = excerpt;
+      isCut = excerpt.isCut;
+      view = { ...about, kind: "text", text, from, lines };
+    }
+    const kept = await this.#keepView("file", view, viewId, self, api, context);
+    return {
+      output: [
+        {
+          type: "text",
+          text: `${kept}\nYour owner can read it in the conversation.${isCut ? " It is too long to show whole; lines shows a later part." : ""}`,
+        },
+      ],
+    };
   }
 
   /**
@@ -1626,6 +1749,7 @@ export class Agent extends DurableObject<Env> {
               bytes: read.bytes,
               name: read.name,
               contentType: mime,
+              partOf: await fileIdOf(api, context),
             });
             uploaded.push(
               slot.caption === undefined
@@ -1670,6 +1794,7 @@ export class Agent extends DurableObject<Env> {
           bytes: result.bytes,
           name: result.name,
           contentType: result.contentType,
+          partOf: await fileIdOf(api, context),
         });
         const list = perPlaceUploaded[job.placeIndex];
         if (list !== undefined) {
@@ -1750,6 +1875,7 @@ export class Agent extends DurableObject<Env> {
             bytes: result.photo.bytes,
             name: result.photo.name,
             contentType: result.photo.contentType,
+            partOf: await fileIdOf(api, context),
           });
           perPlaceUploaded[placeIndex]?.push({ fileId: photoId });
           enrichedPhotos++;
@@ -1807,6 +1933,7 @@ export class Agent extends DurableObject<Env> {
           bytes: photo.bytes,
           name: photo.name,
           contentType: photo.contentType,
+          partOf: await fileIdOf(api, context),
         });
         perPlaceUploaded[job.placeIndex]?.push({ fileId: photoId });
         pagePhotos++;
@@ -1839,7 +1966,7 @@ export class Agent extends DurableObject<Env> {
     }
 
     const bytes = new TextEncoder().encode(JSON.stringify(parsed.spec));
-    const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+    const fileId = await fileIdOf(api, context);
     const slug = normalizeViewId(
       explicitViewId ?? parsed.spec.viewId,
       normalizeViewId(parsed.spec.title, "map"),
@@ -3195,10 +3322,11 @@ export class Agent extends DurableObject<Env> {
               name: read.name,
               contentType: asked.contentType,
               note: `Before: ${asked.what}`,
+              partOf: await fileIdOf(api, context),
             });
             shownBefore = `\n${formatSentBefore(asked.what, before)}`;
           }
-          const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+          const fileId = await fileIdOf(api, context);
           const record = await this.#keepFile(self, fileId, {
             bytes,
             name,
@@ -3246,7 +3374,7 @@ export class Agent extends DurableObject<Env> {
               type: "string",
               enum: [...UI_VIEW_KINDS],
               description:
-                "View kind to inspect or render: 'map' (interactive places explorer or day-by-day itinerary).",
+                "View kind to inspect or render: 'map' (interactive places explorer or day-by-day itinerary), 'desktop' (your screen, to watch or use) or 'file' (a file of your workspace, or what changed in it).",
             },
             id: {
               type: "string",
@@ -3291,7 +3419,14 @@ export class Agent extends DurableObject<Env> {
           }
           const rawId = typeof args["id"] === "string" ? args["id"].trim() : "";
           const explicitViewId = rawId === "" ? undefined : normalizeViewId(rawId, "view");
-          return this.#renderMapView(args["data"], explicitViewId, self, api, context);
+          switch (rawKind) {
+            case "map":
+              return this.#renderMapView(args["data"], explicitViewId, self, api, context);
+            case "desktop":
+              return this.#showDesktop(args["data"], explicitViewId, self, api, context);
+            case "file":
+              return this.#showFile(args["data"], explicitViewId, self, api, context);
+          }
         },
       },
       {
