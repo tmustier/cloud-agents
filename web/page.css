@@ -8673,9 +8673,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 @media (prefers-color-scheme: dark) {
-  .radius {
+  :root:not([data-color-scheme]) .radius {
     --wash: 9%;
   }
+}
+
+:root[data-color-scheme="dark"] .radius {
+  --wash: 9%;
 }
 
 .settings-card button[data-hierarchy="secondary"]:not([data-icon-button]),

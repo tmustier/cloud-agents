@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
 import type { MapAnchor, MapCategory, MapPlace } from "../src/map-view.ts";
+import { useColorScheme } from "./color-scheme.ts";
 
 const TILE = 256;
 // agent-default (not a user rule): 2026-12-27
@@ -169,20 +170,6 @@ export function pinColor(
   return CATEGORY_COLORS[place.category];
 }
 
-function useMapTheme(): "light" | "dark" {
-  const [dark, setDark] = useState(
-    () =>
-      typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => setDark(media.matches);
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
-  return dark ? "dark" : "light";
-}
-
 export type MapPinItem = {
   place: MapPlace;
   number: number;
@@ -256,7 +243,7 @@ export function SlippyMap({
   onLocate?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const theme = useMapTheme();
+  const theme = useColorScheme();
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 360, height: 184 });
   const allPoints = useMemo(() => {
     const pts = pins.map(({ place }) => ({ lat: place.lat, lng: place.lng }));

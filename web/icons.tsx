@@ -137,6 +137,12 @@ export const MembersIcon = icon(
     <path d="M3 19c.4-3.6 2.6-5 6-5s5.6 1.4 6 5M15.5 5.6a3.25 3.25 0 0 1 0 5.8M17.5 14.4c2 .5 3.2 2 3.5 4.6" />
   </>,
 );
+export const AppearanceIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none" />
+  </>,
+);
 export const VoiceIcon = icon(<path d="M4 10.5v3M8 7.5v9M12 4.5v15M16 8.5v7M20 10.5v3" />);
 export const PlatformIcon = icon(
   <>

@@ -3,8 +3,26 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#fff7ee" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#171930" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="theme-color"
+      content="#fff7ee"
+      data-scheme="light"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#171930"
+      data-scheme="dark"
+      media="(prefers-color-scheme: dark)"
+    />
+    <script>
+      try {
+        const kept = localStorage.getItem("appearance");
+        if (kept === "light" || kept === "dark") {
+          document.documentElement.dataset.colorScheme = kept;
+        }
+      } catch {}
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="agents" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />

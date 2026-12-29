@@ -1,15 +1,15 @@
 import { SegmentedControl } from "@earendil-works/elanor-react";
 
-export function Choices({
+export function Choices<Value extends string>({
   label,
   options,
   value,
   onChange,
 }: {
   label: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
-  value: string;
-  onChange: (value: string) => void;
+  options: ReadonlyArray<{ value: Value; label: string }>;
+  value: Value;
+  onChange: (value: Value) => void;
 }) {
   return (
     <SegmentedControl.Root
