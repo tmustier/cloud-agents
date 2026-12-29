@@ -7129,11 +7129,11 @@ img.logo {
 }
 
 .filters button:first-child {
-  margin-inline-start: var(--past-start, 0);
+  margin-inline-start: var(--room-start, 0);
 }
 
 .filters button:last-child {
-  margin-inline-end: var(--past-end, 0);
+  margin-inline-end: var(--room-end, 0);
 }
 
 .filters button[data-drop] {
