@@ -128,6 +128,7 @@ import type {
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { putTestLogin } from "./test-copy";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -740,16 +741,16 @@ export class Control extends DurableObject<Env> {
     }
     const origin = new URL(this.env.WORKER_ORIGIN);
     origin.hostname = [copy.worker, ...origin.hostname.split(".").slice(1)].join(".");
-    const response = await fetch(new URL("/credentials/anthropic", origin), {
-      method: "PUT",
-      headers: { authorization: `Bearer ${copy.token}`, "content-type": "application/json" },
-      body: JSON.stringify({
+    const response = await putTestLogin(
+      new URL("/credentials/anthropic", origin),
+      copy.token,
+      JSON.stringify({
         type: "oauth",
         access: credential.access,
         refresh: "kept-by-the-live-service",
         expires: credential.expires,
       }),
-    });
+    );
     return response.ok
       ? { ok: true, expires: credential.expires }
       : { ok: false, error: `${copy.worker} answered ${response.status}` };
