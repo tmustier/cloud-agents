@@ -3785,7 +3785,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("presses a project a finger lands on while a phone's row of them still moves", async () => {
+  it("presses a project a finger lands on while a phone's row of them still moves, and brings it to the start", async () => {
     for (const name of [
       "Orchard",
       "Greenhouse",
@@ -3801,6 +3801,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage("/", { width: 390, height: 844 });
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
+    const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - 20) <= 1`;
     const flick = async (from: number, to: number, y: number) => {
       await page.touch("touchStart", from, y);
       for (let part = 1; part <= 5; part += 1) {
@@ -3825,7 +3826,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const at = row.scrollLeft;
           window.landings.push({ at, x: clientX });
         }, { capture: true });
-        row.addEventListener("click", () => (window.presses += 1));
+        row.addEventListener("click", ({ target }) => {
+          window.presses += 1;
+          const { left, right } = target.getBoundingClientRect();
+          Object.assign(window.landings.at(-1) ?? {}, { still: row.scrollLeft, left, right });
+        }, { capture: true });
       })()`);
 
       await flick(220, 60, y);
@@ -3835,23 +3840,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`${chosen} !== null`);
       const { value: landed } = await page.run(`(() => {
-        const { left, right } = ${chosen}.getBoundingClientRect();
-        const { at, x } = window.landings.at(-1);
-        return { at, still: ${row}.scrollLeft, near: left - 5 <= x && x <= right + 5, presses: window.presses };
+        const { at, x, still, left, right } = window.landings.at(-1);
+        return { at, still, near: left - 5 <= x && x <= right + 5, presses: window.presses };
       })()`);
       expect(landed).toMatchObject({ near: true, presses: 1 });
       expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
       expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+      await until(atStart);
 
       await flick(150, 330, y);
       await flick(60, 330, y);
       await until(
-        `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--past-start") === "0px"`,
+        `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--room-start") === "0px"`,
       );
       expect((await page.run("window.presses")).value).toBe(1);
       await page.touch("touchStart", 150, y);
       await page.touch("touchEnd");
       await until("window.presses === 2");
+      await until(atStart);
+
+      const last = `[...${row}.querySelectorAll("button")].at(-1)`;
+      await page.run(`${last}.click()`);
+      await until(`${last}.ariaPressed === "true" && ${atStart}`);
+      await page.touch("touchStart", 40, y);
+      await page.touch("touchEnd");
+      await until(
+        `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
+      );
     });
   });
 

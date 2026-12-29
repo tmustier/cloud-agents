@@ -15,20 +15,23 @@ function buttonAt(row: HTMLElement, x: number): HTMLElement | undefined {
   return nearest !== undefined && away(nearest) < SLOP ? nearest : undefined;
 }
 
+export type RowGlide = {
+  /** Brings `button` to where the row starts, also the last one, until it is told of another or of none. */
+  keepAtStart: (button: HTMLElement | undefined) => void;
+  stop: () => void;
+};
+
 /**
- * A `ref` for a row of buttons that a finger pushes sideways, which can be pressed while the row still moves.
+ * Lets a finger push a row of buttons sideways, and press them while the row still moves.
  *
  * WebKit tells a page nothing of a finger that lands on what it scrolls, only stops it, and Chrome drops a quick tap
  * on one (`_shouldIgnoreTouchEvent` in
  * https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKContentViewInteraction.mm). So the row's
  * `touch-action` leaves sideways to this, which moves it as iOS does and makes its own click of each tap: Chrome makes
- * none of the first after a flick that `touch-action` kept from it. The row's CSS gives way at the ends by `--past-start`
- * and `--past-end`.
+ * none of the first after a flick that `touch-action` kept from it. The row's CSS leaves
+ * `--room-start` before the first button and `--room-end` after the last.
  */
-export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undefined {
-  if (row === null) {
-    return undefined;
-  }
+export function glidesUnderFinger(row: HTMLElement): RowGlide {
   const ended = new AbortController();
   const { signal } = ended;
   let finger:
@@ -44,21 +47,25 @@ export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undef
   let trail: Array<{ x: number; at: number }> = [];
   let at = 0;
   let past = 0;
+  let room = 0;
+  let goal: number | undefined;
   let gliding = 0;
   let isClickSpent = false;
 
-  const end = () => Math.max(row.scrollWidth - row.clientWidth - Math.abs(past), 0);
+  const endOfButtons = () => Math.max(row.scrollWidth - row.clientWidth - Math.abs(past) - room, 0);
+  const end = () => endOfButtons() + room;
   const put = (to: number) => {
     const most = end();
     at = to;
     past = Math.min(to, 0) + Math.max(to - most, 0);
-    row.style.setProperty("--past-start", `${Math.max(-past, 0)}px`);
-    row.style.setProperty("--past-end", `${Math.max(past, 0)}px`);
+    row.style.setProperty("--room-start", `${Math.max(-past, 0)}px`);
+    row.style.setProperty("--room-end", `${room + Math.max(past, 0)}px`);
     row.scrollLeft = Math.max(to, 0);
   };
   const halt = () => {
     cancelAnimationFrame(gliding);
     gliding = 0;
+    goal = undefined;
   };
   const glide = (from: number) => {
     let speed = from;
@@ -66,8 +73,9 @@ export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undef
     const step = (now: number) => {
       const ms = Math.max(now - last, 0);
       last = now;
-      const bound = Math.min(Math.max(at, 0), end());
+      const bound = Math.min(Math.max(goal ?? at, 0), end());
       if (at === bound) {
+        goal = undefined;
         const kept = KEPT ** ms;
         put(at + (speed * (1 - kept)) / -Math.log(KEPT));
         speed *= kept;
@@ -81,7 +89,8 @@ export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undef
           put(bound);
         }
       }
-      gliding = past !== 0 || Math.abs(speed) > STILL ? requestAnimationFrame(step) : 0;
+      const isMoving = goal !== undefined || past !== 0 || Math.abs(speed) > STILL;
+      gliding = isMoving ? requestAnimationFrame(step) : 0;
     };
     gliding = requestAnimationFrame(step);
   };
@@ -164,8 +173,33 @@ export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undef
     { capture: true, signal },
   );
   row.addEventListener("wheel", () => past === 0 && halt(), { passive: true, signal });
-  return () => {
-    halt();
-    ended.abort();
+  return {
+    keepAtStart: (button) => {
+      halt();
+      if (past === 0) {
+        at = row.scrollLeft;
+      }
+      const most = endOfButtons();
+      const first = row.querySelector("button");
+      const start =
+        button === undefined || first === null || most === 0
+          ? undefined
+          : button.getBoundingClientRect().left - first.getBoundingClientRect().left;
+      room = start === undefined ? 0 : Math.max(Math.ceil(start - most), 0);
+      put(at);
+      if (finger !== undefined) {
+        return;
+      }
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        put(Math.min(Math.max(start ?? at, 0), end()));
+        return;
+      }
+      goal = start;
+      glide(0);
+    },
+    stop: () => {
+      halt();
+      ended.abort();
+    },
   };
 }
