@@ -368,9 +368,11 @@ it("opens a fold for each new link into it, and leaves it as the reader put it o
 const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });
 
 it("never lets a browser keep the page in place of a missing file", () => {
-  const missing = assetAnswer(page(), "file", true);
+  const missing = assetAnswer(page(), "file", "/assets/index-1.js");
   expect([missing.status, missing.headers.get("cache-control")]).toEqual([404, "no-store"]);
   expect(assetAnswer(page(), "page").headers.get("cache-control")).toBe("no-store");
   const script = new Response("1", { headers: { "content-type": "text/javascript" } });
-  expect(assetAnswer(script, "file", true).headers.get("cache-control")).toContain("immutable");
+  expect(assetAnswer(script, "file", "/assets/index-1.js").headers.get("cache-control")).toContain(
+    "immutable",
+  );
 });
