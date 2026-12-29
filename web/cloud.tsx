@@ -31,21 +31,60 @@ function Fluff() {
   );
 }
 
-/** The same cloud as small as a letter, for what is at work: it bobs, looks about and blinks. Its eyes are larger, to be seen at that size. */
-export function BusyCloud() {
+/** Eyes for a cloud as small as a letter: larger, to be seen at that size. */
+function SmallEyes() {
   return (
-    <svg className="busy" viewBox="15 19 71 60" aria-hidden="true">
-      <Fluff />
-      <g className="look">
-        <g className="blink" fill="var(--cloud-eyes)">
-          <ellipse cx="39" cy="49" rx="7" ry="8.6" />
-          <ellipse cx="61" cy="49" rx="7" ry="8.6" />
-          <g fill="var(--cloud)">
-            <circle cx="41.4" cy="45.8" r="2.7" />
-            <circle cx="63.4" cy="45.8" r="2.7" />
-          </g>
+    <g className="look">
+      <g className="blink" fill="var(--cloud-eyes)">
+        <ellipse cx="39" cy="49" rx="7" ry="8.6" />
+        <ellipse cx="61" cy="49" rx="7" ry="8.6" />
+        <g fill="var(--cloud)">
+          <circle cx="41.4" cy="45.8" r="2.7" />
+          <circle cx="63.4" cy="45.8" r="2.7" />
         </g>
       </g>
+    </g>
+  );
+}
+
+/** The same cloud as small as a letter, for an agent at work: it juggles, and its eyes follow the balls over its head. */
+export function BusyCloud() {
+  return (
+    <svg className="small-cloud busy" viewBox="15 19 71 60" aria-hidden="true">
+      <Fluff />
+      <SmallEyes />
+      <g className="paws">
+        <circle cx="20" cy="38" r="8" />
+        <circle cx="80" cy="38" r="8" />
+      </g>
+      <g className="balls">
+        <circle cx="50" cy="22" r="6.5" />
+        <circle cx="50" cy="22" r="6.5" />
+        <circle cx="50" cy="22" r="6.5" />
+      </g>
+    </svg>
+  );
+}
+
+/** What an agent that isn't at work shows of itself: it waves for its owner, is down, has good news, holds its breath or sleeps. */
+export type Pose = "asks" | "failed" | "news" | "retrying" | "waiting";
+
+const FACES: Record<Exclude<Pose, "asks">, string> = {
+  failed: "M34 43l10 11M44 43l-10 11M56 43l10 11M66 43l-10 11",
+  news: "M32 52q7-12 14 0M54 52q7-12 14 0",
+  retrying: "M33 49h12M55 49h12",
+  waiting: "M32 47q7 9 14 0M54 47q7 9 14 0",
+};
+/** The edge of HEART and PUFFS together. */
+const OUTLINE =
+  "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
+
+export function PosingCloud({ pose }: { pose: Pose }) {
+  return (
+    <svg className="small-cloud" data-pose={pose} viewBox="15 19 71 60" aria-hidden="true">
+      {pose === "asks" && <path className="arm" d="M74 46L84 24" />}
+      {pose === "retrying" ? <path className="outline" d={OUTLINE} /> : <Fluff />}
+      {pose === "asks" ? <SmallEyes /> : <path className="face" d={FACES[pose]} />}
     </svg>
   );
 }
@@ -53,7 +92,10 @@ export function BusyCloud() {
 export function Loading({ what }: { what?: string }) {
   return (
     <p className="quiet loading">
-      <BusyCloud />
+      <svg className="small-cloud" viewBox="15 19 71 60" aria-hidden="true">
+        <Fluff />
+        <SmallEyes />
+      </svg>
       {what === undefined ? "Loading…" : `Loading ${what}…`}
     </p>
   );
