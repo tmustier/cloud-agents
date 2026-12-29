@@ -42,7 +42,7 @@ Source: `src/outcome.ts` (`attentionOf`, `unsureVerdict`, `quietOutcome`), `src/
 
 A live family and its archived relatives are formed separately. Inside each tree an approval or question wins over failure, then active work or retry, then unread news, then a finite wait. A missed schedule can require the owner’s attention independently. An open branch is not itself a question. The responsible descendant can be named where a line about the head would be misleading.
 
-**Where the row goes** is a further choice. Archived and Shared with you have their own places. A deferral can take precedence over Pin. Pinned takes precedence over the ordinary Needs you, Ready, Working, Waiting and Done sections. A distant one-off can be in Later. A quiet repeating job can live only in Scheduled. Done does not require a branch or even code. A family opened from Ready or Working can keep its place while it is being read, without a lasting need being invented. Leaving settles placement. [Precise ordering and folds](../list/list.md).
+**Where the row goes** is a further choice. Archived and Shared with you have their own places. A deferral can take precedence over Pin. Pinned takes precedence over the ordinary Needs you, Ready, Working and Done sections. A distant one-off, a deferred family and a quiet repeating job live only in Scheduled. Done does not require a branch or even code. A family opened from Ready or Working can keep its place while it is being read, without a lasting need being invented. Leaving settles placement. [Precise ordering and folds](../list/list.md).
 
 ## The same states, place by place
 

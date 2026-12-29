@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import { jobsOf, jobsSummary, lastWords, nextWords, oftenWords } from "../web/scheduled.ts";
+import { lastWords, nextDue, nextWords, oftenWords, timelineOf } from "../web/scheduled.ts";
 
 const NOW = new Date(2026, 11, 28, 12).getTime();
 const HOUR = 3_600_000;
@@ -29,28 +29,43 @@ const agent = (id: string, more: Partial<AgentRow>): AgentRow => ({
 const often = (all: number) => ({ time: { everyMinutes: 30 }, runs: { all, woke: 0 } });
 
 describe("what runs by itself", () => {
-  it("puts jobs by what is next, and folds away an agent's checks on its own work", () => {
-    const jobs = jobsOf([
+  it("puts what starts by itself under the day it is due, without an agent's checks on its own work", () => {
+    const agents = [
       agent("a", {
+        updatedAt: NOW,
         schedules: [
-          row("later", { nextAt: NOW + 9 * HOUR }),
+          row("tonight", { nextAt: NOW + 9 * HOUR }),
           row("soon"),
           row("check", often(3)),
+          row("again", { time: { once: NOW + HOUR } }),
           row("kept", { ...often(60), nextAt: NOW + 2 * HOUR }),
-          row("named", { ...often(3), name: "Watch fares", nextAt: NOW + 3 * HOUR }),
-          row("one", { time: { once: NOW + HOUR } }),
+          row("named", { ...often(3), name: "Watch fares", nextAt: NOW + 20 * HOUR }),
+          row("one", { time: { once: NOW + 72 * HOUR }, nextAt: NOW + 72 * HOUR }),
+          row("off", { isPaused: true }),
         ],
         watches: ["https://github.com/o/r/pull/1"],
       }),
+      agent("putOff", { later: { at: NOW, until: NOW + 3 * HOUR } }),
+      agent("someDay", { later: { at: NOW } }),
+      agent("keeper", {
+        watches: ["https://dash.cloudflare.com/x/workers/services/view/api/production"],
+      }),
       agent("gone", { schedules: [row("archived")], archivedAt: 1 }),
+      agent("theirs", { schedules: [row("shared")], access: "view" }),
+    ];
+    const parts = timelineOf(agents, NOW).map(({ heading, entries }) => [
+      heading,
+      entries.map((entry) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
     ]);
-    const ids = (list: typeof jobs.repeating) => list.map((job) => job.row.id);
-    expect(ids(jobs.repeating)).toEqual(["soon", "kept", "named", "later"]);
-    expect(ids(jobs.once)).toEqual(["one"]);
-    expect(ids(jobs.checks)).toEqual(["check"]);
-    expect(jobs.watching).toEqual([]);
-    expect(jobsSummary(jobs, NOW)).toEqual({ count: 5, isMissing: false });
-    expect(jobsSummary(jobs, NOW + 48 * HOUR).isMissing).toBe(true);
+    expect(parts).toEqual([
+      ["Today", ["soon", "kept", "putOff", "tonight"]],
+      ["Tomorrow", ["named"]],
+      ["Later", ["one", "someDay"]],
+      ["Paused", ["off"]],
+      ["Always on", ["keeper"]],
+    ]);
+    expect(nextDue(agents, NOW)).toBe(NOW + HOUR);
+    expect(nextDue([], NOW)).toBeUndefined();
   });
 
   it("says how often, when next and what came of it", () => {

@@ -32,3 +32,4 @@
 | L30 | kept | A start with no matching list record remains plain text in AgentLines; there is no known agent ID to link yet. |
 | L31 | fixed | New: filtering away Pinned after closing Needs you hid the rows and the only way to expand them. Group now stays open without a visible heading. Reproduced the sequence in preview. |
 | L32 | fixed | New: a single remaining project could keep a hidden filter applied. Clear the selection when the strip vanishes (AgentList). |
+| L33 | fixed | Archived, Later, Waiting and Scheduled overlapped in one list. Each thread now has one place: `sectionOf` in web/sections.ts and `timelineOf` in web/scheduled.ts. test/sections.test.ts checks that none is in neither. |

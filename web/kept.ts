@@ -45,7 +45,7 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
-const ahead = new Set<string>();
+const ahead = new Map<string, Promise<void>>();
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
@@ -276,23 +276,21 @@ export function keep(
   }
 }
 
-/** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`. */
-export function fetchAhead(id: string, updatedAt?: number): void {
-  if (ahead.has(id) || warm?.id === id) {
-    return;
+/** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
+export async function fetchAhead(id: string, updatedAt?: number): Promise<void> {
+  const underway = ahead.get(id);
+  if (underway !== undefined || warm?.id === id) {
+    return underway;
   }
   const existing = kept(id);
   if (existing !== undefined) {
     if (updatedAt === undefined || (chatVersions.get(id) ?? 0) >= updatedAt) {
-      return;
+      return undefined;
     }
   }
-  ahead.add(id);
-  const ended = new AbortController();
-  const signal = AbortSignal.any([ended.signal, AbortSignal.timeout(AHEAD_MS)]);
-  void (async () => {
+  const read = (async () => {
     try {
-      const snapshot = await api.snapshot(id, signal);
+      const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
         const { entries, earlier } = timeline;
@@ -302,9 +300,10 @@ export function fetchAhead(id: string, updatedAt?: number): void {
       // Opening the chat reads it again and shows what is wrong.
     } finally {
       ahead.delete(id);
-      ended.abort();
     }
   })();
+  ahead.set(id, read);
+  return read;
 }
 
 /** A live timeline stream started early on touch-down/hover so opening the chat claims it without a second round trip. */

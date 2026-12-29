@@ -1,0 +1,305 @@
+import { createContext, use, useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { Cloud } from "./cloud.tsx";
+import { useFlight } from "./flight.ts";
+import { AddToHomeScreen } from "./home-screen.tsx";
+import { go, showInstead } from "./hooks.ts";
+import {
+  ArchivePlaceIcon,
+  ClockIcon,
+  FocusIcon,
+  MenuIcon,
+  ThreadsIcon,
+  UsageIcon,
+  SettingsIcon,
+} from "./icons.tsx";
+import { PLACE_PATHS } from "./places.ts";
+import type { Place } from "./places.ts";
+import { followSwipes, rowClosed, scrollsBack } from "./swipe.ts";
+
+/** Whether the menu is open, for the buttons that open it. */
+export const MenuContext = createContext(false);
+
+/** How much there is in each place. */
+export type MenuCounts = { focus: number; threads: number; scheduled: number };
+
+const LINKS: ReadonlyArray<{ place: Place; name: string; Icon: () => ReactNode }> = [
+  { place: "focus", name: "Focus", Icon: FocusIcon },
+  { place: "threads", name: "Threads", Icon: ThreadsIcon },
+  { place: "scheduled", name: "Scheduled", Icon: ClockIcon },
+  { place: "archive", name: "Archive", Icon: ArchivePlaceIcon },
+];
+
+const OTHERS = [
+  { path: "/usage", name: "Usage", Icon: UsageIcon },
+  { path: "/settings", name: "Settings", Icon: SettingsIcon },
+];
+
+const countOf = (counts: MenuCounts, place: Place): number =>
+  place === "archive" ? 0 : counts[place];
+
+function PlaceLink({
+  path,
+  name,
+  Icon,
+  count = 0,
+  isHere,
+  onGo,
+}: {
+  path: string;
+  name: string;
+  Icon: () => ReactNode;
+  count?: number;
+  isHere: boolean;
+  onGo: (path: string) => void;
+}) {
+  return (
+    <a
+      href={path}
+      className="place-link"
+      aria-current={isHere ? "page" : undefined}
+      onClick={(event) => {
+        if (!event.metaKey && !event.ctrlKey) {
+          event.preventDefault();
+          onGo(path);
+        }
+      }}
+    >
+      <Icon />
+      {name}
+      {count > 0 && (
+        <span className="count" data-asks={path === PLACE_PATHS.focus ? "" : undefined}>
+          {count}
+        </span>
+      )}
+    </a>
+  );
+}
+
+/** On a computer, the places besides the list, above it. */
+export function PlaceLinks({ counts }: { counts: MenuCounts }) {
+  const here = location.pathname;
+  return (
+    <nav className="place-links" aria-label="Places">
+      {LINKS.map(
+        ({ place, ...link }) =>
+          place !== "threads" && (
+            <PlaceLink
+              key={place}
+              {...link}
+              path={PLACE_PATHS[place]}
+              count={countOf(counts, place)}
+              isHere={here === PLACE_PATHS[place]}
+              onGo={go}
+            />
+          ),
+      )}
+    </nav>
+  );
+}
+
+/** On a computer, what is about the whole app, below the list. */
+export function AppLinks() {
+  const here = location.pathname;
+  return (
+    <nav className="app-links" aria-label="App">
+      {OTHERS.map((link) => (
+        <PlaceLink key={link.path} {...link} isHere={here.startsWith(link.path)} onGo={go} />
+      ))}
+    </nav>
+  );
+}
+
+/** On a phone, the menu that lies under the place on screen. */
+export function Menu({
+  counts,
+  place,
+  isOpen,
+  onClose,
+}: {
+  counts: MenuCounts;
+  place: Place;
+  isOpen: boolean;
+  onClose: (isAtOnce?: boolean) => void;
+}) {
+  return (
+    <nav className="place-menu" aria-label="Menu" inert={!isOpen}>
+      <Cloud mood={counts.focus > 0 ? "open" : "glad"} />
+      {LINKS.map(({ place: to, ...link }) => (
+        <PlaceLink
+          key={to}
+          {...link}
+          path={PLACE_PATHS[to]}
+          count={countOf(counts, to)}
+          isHere={to === place}
+          onGo={(path) => {
+            if (to !== place) {
+              showInstead(path);
+            }
+            onClose();
+          }}
+        />
+      ))}
+      <div>
+        <AddToHomeScreen isInMenu />
+        {OTHERS.map((link) => (
+          <PlaceLink
+            key={link.path}
+            {...link}
+            isHere={false}
+            onGo={(path) => {
+              onClose(true);
+              go(path);
+            }}
+          />
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+/** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
+export function CloudButton({
+  needs,
+  isShown = true,
+  onPress,
+}: {
+  needs: number;
+  isShown?: boolean;
+  onPress: () => void;
+}) {
+  const cloud = useRef<HTMLSpanElement>(null);
+  useFlight(cloud, isShown);
+  return (
+    <button
+      type="button"
+      className="cloud-button only-narrow"
+      aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
+      aria-expanded={use(MenuContext)}
+      onClick={onPress}
+    >
+      <span ref={cloud}>
+        <Cloud mood={needs === 0 ? "glad" : "open"} />
+      </span>
+      {needs > 0 && <i />}
+    </button>
+  );
+}
+
+/** The bar of a place besides the list and Focus. */
+export function PlaceBar({
+  title,
+  needs,
+  isShown,
+  onMenu,
+}: {
+  title: string;
+  needs: number;
+  isShown: boolean;
+  onMenu: () => void;
+}) {
+  return (
+    <header className="bar place-bar">
+      <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      <h1 className="shown">{title}</h1>
+    </header>
+  );
+}
+
+/** The same button where the cloud is elsewhere on screen. */
+export function PlainMenuButton({ onPress }: { onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      className="icon only-narrow"
+      aria-label="Menu"
+      aria-expanded={use(MenuContext)}
+      onClick={onPress}
+    >
+      <MenuIcon />
+    </button>
+  );
+}
+
+// agent-default (not a user rule): 2026-12-29 — the share of the menu's width from which a swipe opens or shuts it.
+const FAR = 0.35;
+// agent-default (not a user rule): 2026-12-29 — how much further a finger's speed carries the screen it lets go of.
+const CARRY_MS = 200;
+// agent-default (not a user rule): 2026-12-29 — how soon after a press put a row back a swipe is still about that row.
+const CLOSED_MS = 400;
+
+const NOT_FROM =
+  "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, dialog, [role='dialog']";
+
+/**
+ * Lets a swipe to the right push the place on screen aside, which shows the menu under it, as a chat pushed aside shows
+ * the place under that. `isOn` while a place is on top on a phone.
+ */
+export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
+  const [wants, setWants] = useState({ isOpen: false, isAtOnce: false });
+  const isOpen = wants.isOpen && isOn;
+  if (wants.isOpen && !isOn) {
+    setWants({ isOpen: false, isAtOnce: true });
+  }
+  const latest = useRef(isOpen);
+  useEffect(() => {
+    latest.current = isOpen;
+  }, [isOpen]);
+  useEffect(() => {
+    const element = main.current;
+    if (element === null || !isOn) {
+      return undefined;
+    }
+    const width = () =>
+      element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
+    const stop = followSwipes<{ screen: HTMLElement; target: Element }>(element, {
+      start: (target) => {
+        const screen = element.querySelector<HTMLElement>(
+          ":scope > .place, :scope:not([data-inside]) > .list",
+        );
+        const isIn =
+          latest.current ||
+          (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
+        const isAboutRow = Date.now() - rowClosed.at < CLOSED_MS;
+        return screen !== null && isIn && !isAboutRow ? { screen, target } : undefined;
+      },
+      goes: ({ screen, target }, by) =>
+        latest.current ? by < 0 : by > 0 && !scrollsBack(target, screen),
+      move: ({ screen }, by) => {
+        element.dataset["menuPeek"] = "";
+        const from = latest.current ? width() : 0;
+        screen.style.transition = "none";
+        screen.style.translate = `${Math.min(Math.max(from + by, 0), width())}px 0`;
+      },
+      end: ({ screen }, by, speed) => {
+        const to = by + speed * CARRY_MS;
+        delete element.dataset["menuPeek"];
+        screen.style.removeProperty("transition");
+        screen.style.removeProperty("translate");
+        setWants({
+          isOpen: latest.current ? to > -width() * FAR : to > width() * FAR,
+          isAtOnce: false,
+        });
+      },
+    });
+    return () => {
+      stop();
+      delete element.dataset["menuPeek"];
+    };
+  }, [main, isOn]);
+  const open = useCallback(() => setWants({ isOpen: true, isAtOnce: false }), []);
+  const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, close]);
+  return { isOpen, isAtOnce: wants.isAtOnce, open, close };
+}

@@ -9,7 +9,7 @@ const isNamed = (value: string) =>
   value === "inherit" || value === "0" || value.startsWith("var(--");
 
 it("takes its text sizes and corners from those named at the top of page.css", () => {
-  const styles = ["page", "workspace"]
+  const styles = ["page", "places", "workspace"]
     .map((name) => readFileSync(join(import.meta.dirname, "..", "web", `${name}.css`), "utf8"))
     .join("\n");
   const valuesOf = (property: string) =>

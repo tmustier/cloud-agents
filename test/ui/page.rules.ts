@@ -200,7 +200,8 @@ export const aPressIsHeard = always(
 /** The buttons that float over what scrolls, and what scrolls itself, where something else would take their presses. */
 const covered = extract(({ document, window }) => {
   const FLOATING = ".bar button, .dock button, button.new, .chat > .scroll";
-  const OVER = "dialog[open], [role=dialog], [role=listbox], [role=menu], .sheet, :popover-open";
+  const OVER =
+    "dialog[open], [role=dialog], [role=listbox], [role=menu], .sheet, :popover-open, main[data-menu]";
   if (document.querySelector(OVER) !== null) {
     return [];
   }

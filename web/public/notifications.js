@@ -2,7 +2,7 @@
 
 const CACHE = "page";
 /** What the Worker answers with the page (`src/web.ts`). */
-const PAGE = /^\/(?:$|new$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/)/;
+const PAGE = /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/)/;
 
 const kept = async (path) =>
   (await caches.open(CACHE)).match(path, { ignoreSearch: true, ignoreVary: true });
