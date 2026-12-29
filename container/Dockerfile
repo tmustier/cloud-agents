@@ -80,7 +80,7 @@ RUN curl -fsSL -o /tmp/waymote.tar.gz \
 COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
 RUN ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd | grep 'not found'
 COPY desktop/labwc /etc/xdg/labwc
-COPY desktop/desktop desktop/agent-browser desktop/cua-driver desktop/browser-proxy.ts /usr/local/sbin/
+COPY desktop/desktop desktop/desktop-chrome.py desktop/agent-browser desktop/cua-driver desktop/browser-proxy.ts /usr/local/sbin/
 COPY skills /opt/skills
 COPY pi-env /usr/local/bin/pi-env
 COPY kb /usr/local/bin/kb

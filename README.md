@@ -204,6 +204,17 @@ openssl rand -hex 32 | ./node_modules/.bin/wrangler secret put PROFILE_KEY --nam
 
 From a checkout, a production deploy refuses to run when it lacks commits from `origin/main`; `ALLOW_OUTDATED_DEPLOY=1` rolls back on purpose. With Colima on Apple silicon, start it with `--vz-rosetta` and set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml`; the containerd store doesn't retry a dropped layer upload ([moby/moby#48214](https://github.com/moby/moby/issues/48214)).
 
+### Building an image before testing
+
+`cloud-agents-images` is a separate Workers Builds project. It watches `build-images` and runs the container, skills and image scripts, not `cf deploy`. It publishes the images for the full live test without moving `main` or `release`. The branch runs code with a registry login. Review its inputs as you would a release.
+
+```sh
+git fetch origin build-images
+git push --force-with-lease=refs/heads/build-images:$(git rev-parse origin/build-images) origin HEAD:build-images
+```
+
+Check **Workers Builds: cloud-agents-images** on that commit. After it succeeds, `npm run test:e2e` uses the published images. An image is named after the contents of its build directory, including the prepared files. A new Chrome version or another change to those inputs needs a new build. The regular release reuses the same images.
+
 ### Releasing while agents work
 
 No need to wait for agents to be idle. Our `code_update_strategy` lets a busy Durable Object keep its old code for up to an hour, then restarts it on the new code ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)). The agent carries on. Its `bash` commands keep running (`src/lasting-commands.ts`), and so do its sandbox, schedules and jobs. A model answer cut off mid-way is asked for again. A tool call that changes something is not repeated; the agent is told it was interrupted.
@@ -214,7 +225,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ### Test copies
 
-`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout. `scripts/test-copy.sh <name> --delete` removes it. If an image changed and is not yet in the registry, the first deployment of a test copy needs Docker and a Cloudflare login; pushing a working branch does not publish images. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Cloudflare's Workers Builds API refuses account tokens such as this login, so agents read and retry builds with a token of your own user that has only "Workers Builds Configuration: Edit", stored as the secret `CLOUDFLARE_BUILDS_TOKEN` for every agent, added to requests to `api.cloudflare.com/client/v4/accounts/<account>/builds`. Deleting a Worker ends its builds.
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout. `scripts/test-copy.sh <name> --delete` removes it. If an image is missing, [build it first](#building-an-image-before-testing) or run the first deployment on a machine with Docker and a Cloudflare login. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Cloudflare's Workers Builds API refuses account tokens such as this login, so agents read and retry builds with a token of your own user that has only "Workers Builds Configuration: Edit", stored as the secret `CLOUDFLARE_BUILDS_TOKEN` for every agent, added to requests to `api.cloudflare.com/client/v4/accounts/<account>/builds`. Deleting a Worker ends its builds.
 
 ## Notes for maintainers
 
