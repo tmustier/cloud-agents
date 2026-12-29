@@ -18,6 +18,7 @@ import {
   withAccess,
 } from "../src/connector-policy.ts";
 import { isJsonObject, parseCredential } from "../src/parse.ts";
+import { webRequest } from "../src/web.ts";
 
 describe("failed connections", () => {
   it("reports the next step without repeating a provider body, URL or key", () => {
@@ -240,9 +241,9 @@ describe("a service of the directory", () => {
     for (const { id } of services) {
       const added = connectorById(id) ?? parseAddedConnector(id, { service: id });
       expect(new URL(added.url).protocol).toBe("https:");
-      expect(existsSync(join(import.meta.dirname, `../web/public/connector-icons/${id}.png`))).toBe(
-        true,
-      );
+      const logo = `/connector-icons/${id}.png`;
+      expect(existsSync(join(import.meta.dirname, "../web/public", logo))).toBe(true);
+      expect(webRequest(new URL(logo, "https://agents.example"))).toEqual({ kind: "file" });
     }
     for (const { id } of CONNECTORS) {
       expect(services.map((one) => one.id)).toContain(id);

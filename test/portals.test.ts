@@ -304,7 +304,7 @@ describe("what passes between the owner and the app", () => {
 });
 
 const policy = (domain?: string) =>
-  assetAnswer(new Response(""), "page", false, domain).headers.get("content-security-policy");
+  assetAnswer(new Response(""), "page", "/", domain).headers.get("content-security-policy");
 
 describe("portals on the page", () => {
   it("opens and closes them from the page alone, and shows only them inside it", () => {
