@@ -44,14 +44,18 @@ import {
 } from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
+import { useChatsAhead } from "./chats-ahead.ts";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
 import { HoldNew } from "./hold-new.tsx";
+import { useJustSent, useWordsSent } from "./just-sent.ts";
+import type { Saying } from "./just-sent.ts";
+import { Answers, ChangeSent } from "./just-sent-view.tsx";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
-import { fetchAhead, warmStream } from "./kept.ts";
+import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
@@ -79,9 +83,6 @@ import { followSwipes, rowClosed } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
 const FOLDED: ReadonlySet<string> = new Set(["done"]);
-
-// agent-default (not a user rule): 2026-12-27 — how many likely-next chats are prefetched in the background.
-const MOST_AHEAD = 6;
 
 // agent-default (not a user rule): 2026-12-26 — how wide each button behind a swiped row is.
 const ACT_WIDTH = 64;
@@ -235,7 +236,9 @@ export function AgentList({
     swipes.scroller,
     isSwiping,
   );
-  const { sections, now } = useSections(agents, useKept(agents, selected));
+  const saying = useJustSent();
+  const words = useWordsSent(saying);
+  const { sections, now } = useSections(agents, useKept(agents, selected), words);
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);
   const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
@@ -292,39 +295,7 @@ export function AgentList({
       row?.scrollIntoView({ block: "nearest", behavior: isStill ? "auto" : "smooth" });
     }
   }, [agents, selected, reducedMotion, isInSight, swipes.scroller]);
-  const aheadTargets = useMemo(() => {
-    const rank = (agent: AgentRow): number => {
-      if (agent.needsYou !== undefined) {
-        return 0;
-      }
-      if (agent.unread === true) {
-        return 1;
-      }
-      if (agent.status === "running") {
-        return 2;
-      }
-      if (agent.pinned === true) {
-        return 3;
-      }
-      return 4;
-    };
-    return (agents ?? [])
-      .filter(
-        (agent) => agent.archivedAt === undefined && agent.id !== selected && !isStarting(agent.id),
-      )
-      .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
-      .slice(0, MOST_AHEAD)
-      .map((agent) => `${agent.id}:${agent.updatedAt}`)
-      .join(" ");
-  }, [agents, selected]);
-  useEffect(() => {
-    for (const pair of aheadTargets === "" ? [] : aheadTargets.split(" ")) {
-      const sep = pair.lastIndexOf(":");
-      const id = pair.slice(0, sep);
-      const updatedAt = Number(pair.slice(sep + 1));
-      void fetchAhead(id, Number.isFinite(updatedAt) ? updatedAt : undefined);
-    }
-  }, [aheadTargets]);
+  useChatsAhead(agents, selected, swipes.scroller);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const alreadyHere = location.pathname + location.search === start;
@@ -395,6 +366,9 @@ export function AgentList({
             <Loading />
           </div>
         )}
+        {saying !== undefined && (
+          <Answers saying={saying} agents={agents ?? []} refresh={refresh} />
+        )}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope
           scroller={swipes.scroller}
@@ -406,24 +380,27 @@ export function AgentList({
           layoutVersion={layoutVersion}
         >
           <CallsContext value={calls}>
-            <SwipedContext value={swipes.context}>
-              {shown.map(({ name, heading, nodes, resting }) => (
-                <Group
-                  key={name}
-                  id={name}
-                  heading={heading}
-                  agents={agents ?? []}
-                  nodes={nodes}
-                  resting={resting}
-                  selected={selected}
-                  now={now}
-                  folded={folds.has(name)}
-                  onToggle={() => toggleFold(name)}
-                  onLayoutChange={bumpLayout}
-                  refresh={refresh}
-                />
-              ))}
-            </SwipedContext>
+            <WordsContext value={words}>
+              <SwipedContext value={swipes.context}>
+                {shown.map(({ name, heading, nodes, resting }) => (
+                  <Group
+                    key={name}
+                    id={name}
+                    heading={heading}
+                    saying={saying}
+                    agents={agents ?? []}
+                    nodes={nodes}
+                    resting={resting}
+                    selected={selected}
+                    now={now}
+                    folded={folds.has(name)}
+                    onToggle={() => toggleFold(name)}
+                    onLayoutChange={bumpLayout}
+                    refresh={refresh}
+                  />
+                ))}
+              </SwipedContext>
+            </WordsContext>
           </CallsContext>
         </FlipScope>
         {isAnyWorking !== undefined && !isAllClear && <NappingCloud isAsleep={!isAnyWorking} />}
@@ -799,6 +776,7 @@ function useFolds(): [ReadonlySet<SectionName>, (id: SectionName) => void] {
 function Group({
   id,
   heading,
+  saying,
   agents,
   nodes,
   resting,
@@ -811,6 +789,7 @@ function Group({
 }: {
   id: SectionName;
   heading: string;
+  saying: Saying | undefined;
   agents: ReadonlyArray<AgentRow>;
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
@@ -827,7 +806,7 @@ function Group({
         <h2>
           <button type="button" aria-expanded={!folded} onClick={onToggle}>
             {heading}
-            <span className="count">{nodes.length + resting.length}</span>
+            {id !== "sent" && <span className="count">{nodes.length + resting.length}</span>}
             <ChevronIcon />
             {folded && (
               <span className="marks">
@@ -836,6 +815,9 @@ function Group({
             )}
           </button>
         </h2>
+        {id === "sent" && saying !== undefined && (
+          <ChangeSent saying={saying} agents={agents} refresh={refresh} />
+        )}
         {id === "needsYou" && !folded && (
           <button type="button" className="sweep to-focus" onClick={() => go("/focus")}>
             Focus
@@ -1053,13 +1035,23 @@ function useKept(
   return kept?.of === selected ? kept?.at : undefined;
 }
 
-export function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | undefined) {
+/** The words that each agent in Just sent got. */
+const WordsContext = createContext<ReturnType<typeof useWordsSent>>(new Map());
+
+export function useSections(
+  agents: ReadonlyArray<AgentRow> | undefined,
+  kept?: Kept,
+  sent?: ReturnType<typeof useWordsSent>,
+) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const sections = useMemo(() => sectionsOf(agents ?? [], now, kept), [agents, now, kept]);
+  const sections = useMemo(
+    () => sectionsOf(agents ?? [], now, kept, sent),
+    [agents, now, kept, sent],
+  );
   return { sections, now };
 }
 
@@ -1151,7 +1143,7 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
             }
           }}
         >
-          <Row node={node} now={now} />
+          <Row node={node} now={now} isSent={section === "sent"} />
         </a>
         {inPlay.length > 0 && (
           <Started
@@ -1204,9 +1196,10 @@ function Finished({
 }
 
 /** One agent in a line, and below it what it needs its owner for. */
-function Row({ node, now }: { node: AgentNode; now: number }) {
+function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: boolean }) {
   const { agent } = node;
   const calls = useContext(CallsContext);
+  const got = useContext(WordsContext).get(agent.id);
   const waits = useStartWaits(agent.id);
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
@@ -1232,13 +1225,18 @@ function Row({ node, now }: { node: AgentNode; now: number }) {
     kind !== undefined || agent.unread === true
       ? undefined
       : familyOf(node).find(({ unread }) => unread === true);
-  const parts = [
-    ...(waits === undefined ? [] : [waits.why]),
-    ...(news === undefined ? [] : [`New from ${news.name}`]),
-    ...(comesBack ? ["Back, as you asked"] : []),
-    ...(goesOn === undefined ? said : [goesOn]),
-  ];
+  const isJustSent = isSent && got !== undefined;
+  const parts =
+    isJustSent && kind === undefined
+      ? [`${got.isNew ? "New: " : ""}“${got.words}”`]
+      : [
+          ...(waits === undefined ? [] : [waits.why]),
+          ...(news === undefined ? [] : [`New from ${news.name}`]),
+          ...(comesBack ? ["Back, as you asked"] : []),
+          ...(goesOn === undefined ? said : [goesOn]),
+        ];
   const says =
+    isJustSent ||
     kind !== undefined ||
     comesBack ||
     news !== undefined ||

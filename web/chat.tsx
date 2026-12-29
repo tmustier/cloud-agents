@@ -20,7 +20,7 @@ import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { errorText, queuedRow, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import { Loading, BusyCloud } from "./cloud.tsx";
+import { ChatCover, Loading, BusyCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
@@ -66,6 +66,7 @@ import {
   toPlace,
   useAction,
   useEndSeen,
+  useLasting,
   useNarrow,
   useSeen,
   useRoomy,
@@ -164,6 +165,8 @@ const underBar = (scroller: Element) =>
 const PANEL_EXIT_MS = 300;
 const WORKING_EXIT_MS = 180;
 const TO_END_EXIT_MS = 160;
+// agent-default (not a user rule): 2026-12-29 — how long a chat may be behind before it says so; most opens and returns catch up sooner.
+const BEHIND_MS = 2000;
 
 type ActivePanel =
   | { kind: "changes" }
@@ -972,9 +975,12 @@ export function Chat({
     (waitsToRetry || (hasFailed && live.failure?.reason !== "nothing_to_answer"));
   const isCompacting = compacting || live?.compacting === true;
   const stale = !fresh && live !== undefined;
+  const isCovered = live === undefined && problem === undefined && onTheirWay.length === 0;
+  const [wasCovered] = useState(isCovered);
+  const isBehind = useLasting(stale, BEHIND_MS);
   const waitsForOwner = waitingForApproval && !isMine;
   const showsWorking =
-    stale ||
+    isBehind ||
     waitsForOwner ||
     isCompacting ||
     (busy &&
@@ -982,7 +988,7 @@ export function Chat({
       (lastKind !== "steps" || (live?.tools.length === 0 && live.partial.length === 0)));
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
-    stale
+    isBehind
       ? "Reconnecting…"
       : showsWorking
         ? isCompacting
@@ -1138,7 +1144,11 @@ export function Chat({
           }}
         >
           {needsDragStrip && <DragStrip />}
-          <div ref={content} className="rows">
+          <div
+            ref={content}
+            className="rows"
+            data-uncovered={wasCovered && !isCovered ? "" : undefined}
+          >
             {known?.earlier !== undefined && (
               <button
                 type="button"
@@ -1149,7 +1159,7 @@ export function Chat({
                 Show earlier messages
               </button>
             )}
-            {live === undefined && problem === undefined && onTheirWay.length === 0 && <Loading />}
+            {isCovered && <ChatCover name={agent?.name} line={move && moveLine(move)} />}
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
                 <AskedContext value={askedContext}>

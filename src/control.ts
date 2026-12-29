@@ -43,6 +43,8 @@ import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
 import { SessionQueries } from "./session-queries";
+import type { KeptSaying } from "./say";
+import { SayingStore } from "./saying-store";
 import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
@@ -312,6 +314,7 @@ export class Control extends DurableObject<Env> {
   readonly #slackCards: SlackCards;
   readonly #secrets: SecretStore;
   readonly #details: DetailsStore;
+  readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
@@ -327,6 +330,7 @@ export class Control extends DurableObject<Env> {
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
+    this.#sayings = new SayingStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
     this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
@@ -950,6 +954,18 @@ export class Control extends DurableObject<Env> {
       isThere ? 0 : 1,
       agentId,
     );
+  }
+
+  saying(key: string): KeptSaying | undefined {
+    return this.#sayings.get(key);
+  }
+
+  keepSaying(saying: KeptSaying): KeptSaying {
+    return this.#sayings.keep(saying, Date.now());
+  }
+
+  changeSaying(saying: KeptSaying): void {
+    this.#sayings.change(saying);
   }
 
   details(): ShownDetails {
