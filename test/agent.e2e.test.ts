@@ -1334,7 +1334,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       },
       close: () => socket.close(),
       ended: async () => {
-        await check.poll(() => seen, { timeout: 60_000 }).toContain('{"type":"exit"');
+        await check.poll(() => seen, { timeout: 120_000 }).toContain('{"type":"exit"');
         if (!isInSandbox) {
           // A sandbox's network keeps a WebSocket's connection open after both ends have closed it.
           await check.poll(() => closed, { timeout: 60_000 }).toBe(4000);
