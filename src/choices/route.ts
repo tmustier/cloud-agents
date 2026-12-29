@@ -60,7 +60,10 @@ export async function choiceRequest(
       return new Response("Historical reference changed", { status: 409 });
     }
     const result = await runTrial(trial, surface, models);
-    return Response.json({ revision, ...result }, { headers });
+    return Response.json(
+      { revision, fingerprint: await fingerprint(surface), ...result },
+      { headers },
+    );
   } catch {
     return new Response("Unable to run this trial", { status: 503 });
   }

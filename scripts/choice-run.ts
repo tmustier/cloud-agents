@@ -109,11 +109,12 @@ function checkRevision(value: unknown, expected?: string): string {
 
 const count = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
-function validate(data: JsonObject, trial: Trial, revision: string): Result {
+function validate(data: JsonObject, trial: Trial, fingerprint: string, revision?: string): Result {
   const invalid = new Error("Invalid choice receipt or trial mismatch.");
   checkRevision(data.revision, revision);
   const { status, problems, usage, trace } = data;
   if (
+    data.fingerprint !== fingerprint ||
     Object.entries(trial).some(([k, v]) => data[k] !== v) ||
     data.thinking !== "medium" ||
     (status !== "passed" && status !== "failed" && status !== "incomplete") ||
@@ -182,6 +183,7 @@ async function run(args: Array<string>) {
       "The deployed prompt or tools no longer match the 2bc6c49 reference. No comparison started.",
     );
   }
+  const fingerprint = info.fingerprint;
   const revision = checkRevision(info.revision, expected);
   const checkpoint = join(ROOT, "checked.json");
   if (scheduled && existsSync(checkpoint)) {
@@ -193,7 +195,7 @@ async function run(args: Array<string>) {
       return 0;
     }
   }
-  const dir = join(ROOT, revision, info.fingerprint, values.compare ? "comparison" : "current");
+  const dir = join(ROOT, info.fingerprint, values.compare ? "comparison" : "current");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   let spent = 0;
   let stopped: Error | undefined;
@@ -223,7 +225,7 @@ async function run(args: Array<string>) {
       if (path !== completedPath && (!raw.endsWith("\n") || existsSync(completedPath))) {
         continue;
       }
-      record(key, validate(decode(raw), trial, revision));
+      record(key, validate(decode(raw), trial, fingerprint));
       if (path !== completedPath) {
         renameSync(path, completedPath);
       }
@@ -243,7 +245,7 @@ async function run(args: Array<string>) {
         }
         try {
           const data = await request(trial);
-          const result = validate(data, trial, revision);
+          const result = validate(data, trial, fingerprint, revision);
           save(join(dir, `${key}.${Date.now()}.${randomUUID()}.json`), data);
           record(key, result);
         } catch (error) {
@@ -285,8 +287,10 @@ async function run(args: Array<string>) {
   if (stopped) {
     throw stopped;
   }
-  if (scheduled && !incomplete) {
-    save(checkpoint, { revision, fingerprint: info.fingerprint, failed });
+  const fullComparison = values.compare && !values.pilot && !values.task && !values.model;
+  if ((scheduled || fullComparison) && !incomplete) {
+    const failures = rows.filter((r) => !r.trial.before && r.result?.status === "failed").length;
+    save(checkpoint, { revision, fingerprint, failed: failures });
   }
   return incomplete ? 2 : failed ? 1 : 0;
 }

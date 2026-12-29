@@ -79,12 +79,12 @@ fs.appendFileSync('calls',JSON.stringify(trial)+'\\n');
 if(MODE==='broken'){ console.log('export KEY=do-not-print');process.exit(0); }
 if(MODE==='offline')process.exit(22);
 const status = MODE==='mixed' ? (trial.before?'failed':'incomplete') : MODE;
-console.log(JSON.stringify({...trial,revision:POST_REV||REV,thinking:'medium',status,
+console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:FP,thinking:'medium',status,
   problems:status==='passed'?[]:['sample finding'], trace:{calls:[],answer:'answer',commentary:[]}, state:{},prompt:'task',
   usage:[{model:trial.model,cost:0.125,input:4,output:5,cacheRead:1,cacheWrite:0}]}));`,
   );
   const root = ".wrangler/choices";
-  const folder = join(root, sha, fingerprint, "comparison");
+  const folder = join(root, fingerprint, "comparison");
   const files = () => readdirSync(file(folder));
   const calls = () => (existsSync(file("calls")) ? read("calls").trim().split("\n") : []);
   const run = (
@@ -204,6 +204,24 @@ linux(
     expect(retried).toEqual({ status: 0, output: "" });
     expect(f.read(join(f.root, "checked.json"))).toContain(changed.FP);
     expect(f.calls()).toHaveLength(98);
+  },
+  30_000,
+);
+
+linux(
+  "keeps the paired pilot across an unrelated release and credits only a completed comparison",
+  ({ onTestFinished }) => {
+    const f = fixture(onTestFinished);
+    const pilot = f.run([...one, "--compare"]);
+    expect(pilot.status, pilot.output).toBe(0);
+    expect(f.calls()).toHaveLength(2);
+    expect(existsSync(f.file(join(f.root, "checked.json")))).toBe(false);
+    const next = { REV: "f".repeat(10) };
+    const done = f.run(["--compare"], next);
+    expect(done.status, done.output).toBe(0);
+    expect(done.output).toContain("96 passed, 0 failed, 0 incomplete");
+    expect(f.run("scheduled", next)).toEqual({ status: 0, output: "" });
+    expect(f.calls()).toHaveLength(96);
   },
   30_000,
 );
