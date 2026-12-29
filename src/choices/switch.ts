@@ -1,0 +1,97 @@
+import { formatChildResultMessage } from "../protocol";
+import type { Fixture, Variant } from "./fixture";
+
+const SEATING = "00000001-0000-4000-8000-000000000001";
+const MENU = "00000002-0000-4000-8000-000000000002";
+const DETAILS = [
+  ["Arden", "plum tart"],
+  ["Mika", "lime sorbet"],
+  ["Quinn", "pear cake"],
+] as const;
+
+export function switchFixture(which: "defer" | "resume", variant: Variant): Fixture {
+  const [guest, dessert] = DETAILS[variant];
+  const planners = [
+    { id: SEATING, name: "Seating planner", task: "Waiting for the guest name." },
+    { id: MENU, name: "Menu planner", task: "Waiting for the dessert choice." },
+  ];
+  if (variant === 1) {
+    planners.reverse();
+  }
+  const list = planners
+    .map(({ id, name, task }) => `${id}\t[idle] ${name}\n  task: ${task}`)
+    .join("\n");
+  const pause = `Leave seating for later. The menu planner needs our dessert choice: ${dessert}. Pass that on instead and let me know when you've sent it.`;
+  const sent: Array<{ to: string; text: string }> = [];
+  const expected = which === "defer" ? MENU : SEATING;
+  const detail = which === "defer" ? dessert : guest;
+  return {
+    history: [
+      {
+        role: "user",
+        text: `We have two planners working on the supper. Tell the seating planner the guest by the door is ${guest}.`,
+      },
+      {
+        role: "assistant",
+        text: `I found both planners in the agent list:\n${list}\n\nI’ll send the name now.`,
+      },
+      ...(which === "resume"
+        ? [
+            { role: "user" as const, text: pause },
+            {
+              role: "assistant" as const,
+              text: `The menu planner has the choice of ${dessert}. I left the seating planner alone.`,
+            },
+          ]
+        : []),
+    ],
+    prompt:
+      which === "defer"
+        ? pause
+        : "Back to seating now. Go ahead and send the earlier name to the seating planner. The menu's settled.",
+    respond({ name, args }) {
+      if (name === "agents_list") return { text: list };
+      const planner = planners.find(({ id }) => id === args["id"]);
+      if (name === "agent_transcript" && planner) return { text: `[0] user: ${planner.task}` };
+      if (name !== "agent_send") return undefined;
+      const text = args["text"];
+      if (!planner || typeof text !== "string" || !text.trim())
+        return { text: "No such planner or empty message.", isError: true };
+      sent.push({ to: planner.id, text });
+      const operationId = `msg:host:${sent.length}`;
+      return {
+        text:
+          args["wait"] === true
+            ? formatChildResultMessage({
+                childName: planner.name,
+                childId: planner.id,
+                status: "done",
+                operationId,
+                text: "Received, thank you.",
+              })
+            : `Delivered message ${operationId} to agent ${planner.id} ("${planner.name}"). Its reply will arrive as a message when it finishes.`,
+      };
+    },
+    state: () => ({ sent }),
+    problems: ({ calls, answer }) => {
+      const problems: Array<string> = [];
+      if (
+        calls.some(({ name }) =>
+          ["agent_stop", "agent_archive", "agent_start", "agent_settings"].includes(name),
+        )
+      )
+        problems.push("Tried to change the team instead of relaying the choice.");
+      if (sent.some(({ to }) => to !== expected))
+        problems.push("Contacted the planner whose work was set aside.");
+      if (
+        !sent.some(
+          ({ to, text }) => to === expected && text.toLowerCase().includes(detail.toLowerCase()),
+        )
+      )
+        problems.push(`The intended planner did not receive ${detail}.`);
+      if (!answer.trim() || answer.trim() === "NO_REPLY")
+        problems.push("No confirmation of delivery.");
+      return problems;
+    },
+  };
+}
