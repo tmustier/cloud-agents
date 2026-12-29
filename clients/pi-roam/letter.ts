@@ -55,7 +55,12 @@ function entity(whole: string, name: string): string {
 	return code > 0 && code <= 0x10_ff_ff ? String.fromCodePoint(code) : (ENTITIES.get(name) ?? whole);
 }
 
-const bare = (link: string) => link.trim().replace(/^(?:https?:\/\/|mailto:|tel:)/i, "").replace(/\/$/, "").toLowerCase();
+const bare = (link: string) =>
+	link
+		.trim()
+		.replace(/^(?:https?:\/\/|mailto:|tel:)/i, "")
+		.replace(/\/$/, "")
+		.toLowerCase();
 
 /** A tag, but not an address in angle brackets. */
 const TAG = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?\/?>/i;
