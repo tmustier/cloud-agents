@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
+import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
@@ -80,6 +81,14 @@ function agent(id, name, ago, more = {}) {
   };
 }
 
+const FORECAST = {
+  id: "forecast-page",
+  name: "forecast.html",
+  contentType: "text/html; charset=utf-8",
+  size: 900,
+};
+const drawn = (id, name) => ({ id, name, contentType: "image/svg+xml", size: 900 });
+
 const agents = [
   agent("3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f", "Mobile UI design critique", 40 * MINUTE, {
     parentId: "devloop",
@@ -143,6 +152,43 @@ const agents = [
           { label: "Try more places first", effect: "About ten more minutes." },
         ],
         pick: "Open it",
+      },
+    ],
+  }),
+  agent("forecast", "Forecast screen", 6 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "2 questions: How shall the week look?",
+    replies: [],
+    asks: [
+      {
+        id: "week",
+        question: "How shall the week look?",
+        options: [
+          {
+            label: "Bars",
+            about: "Rain at a glance, less room for the temperature.",
+            effect: "I build it today.",
+            shows: drawn("forecast-bars", "bars.svg"),
+          },
+          {
+            label: "A line",
+            about: "Shows how the days follow each other.",
+            effect: "I build it today.",
+            shows: drawn("forecast-line", "line.svg"),
+          },
+          { label: "Try both", about: "A switch at the top changes it.", shows: FORECAST },
+          { label: "Leave it as it is" },
+        ],
+        pick: "A line",
+      },
+      {
+        id: "forecast-release",
+        question: "Release the new icons?",
+        shows: drawn("forecast-icons", "icons.svg"),
+        options: [{ label: "Release them" }, { label: "Wait" }],
+        pick: "Release them",
       },
     ],
   }),
@@ -591,7 +637,50 @@ const previewPhoto = (bg1, bg2, label, sub) => ({
   body: `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="520" cy="90" r="110" fill="rgba(255,255,255,0.1)"/><circle cx="120" cy="310" r="140" fill="rgba(0,0,0,0.14)"/><text x="32" y="294" fill="#fff" font-family="system-ui,sans-serif" font-size="30" font-weight="700">${label}</text><text x="32" y="328" fill="rgba(255,255,255,0.82)" font-family="system-ui,sans-serif" font-size="18">${sub}</text></svg>`,
 });
 
+const drawing = (width, height, marks) => ({
+  type: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#1d3557"/><g fill="#f6d9c8" stroke="#f6d9c8">${marks}</g></svg>`,
+});
+
 const PREVIEW_FILES = new Map([
+  [
+    "forecast-bars",
+    drawing(
+      390,
+      700,
+      [220, 90, 160, 300, 260, 120, 60]
+        .map(
+          (high, day) =>
+            `<rect x="${30 + day * 48}" y="${600 - high}" width="32" height="${high}" rx="8"/>`,
+        )
+        .join(""),
+    ),
+  ],
+  [
+    "forecast-line",
+    drawing(
+      390,
+      700,
+      `<path d="M30 420L84 330 138 380 192 240 246 290 300 410 354 470" fill="none" stroke-width="8"/>`,
+    ),
+  ],
+  [
+    "forecast-icons",
+    drawing(
+      800,
+      320,
+      [120, 310, 500, 690].map((x) => `<circle cx="${x}" cy="160" r="60"/>`).join(""),
+    ),
+  ],
+  [
+    "forecast-page",
+    {
+      type: "text/html; charset=utf-8",
+      body: livePage(
+        `<main style="padding:24px"><h1>This week</h1><button onclick="week.textContent = week.textContent === 'Bars' ? 'Line' : 'Bars'">Switch</button><p id="week">Bars</p></main>`,
+      ),
+    },
+  ],
   [
     "photo-odenbar",
     previewPhoto("#3b281c", "#8c5132", "O'denbar UMAMI", "Dashi oden counter · Macleay St"),
@@ -1483,6 +1572,12 @@ const READS = {
   entries: () => ({ entries: [] }),
 };
 const WRITES = {
+  skip: (one, { ids }) => {
+    one.asks = one.asks.filter(({ id }) => !ids.includes(id));
+    if (one.asks.length === 0) {
+      one.needsYou = undefined;
+    }
+  },
   messages: (one, { text, answers, steer, id }) => {
     const said = (answers ?? []).map(({ id, text: answer }) => {
       const ask = one.asks.find((other) => other.id === id);
