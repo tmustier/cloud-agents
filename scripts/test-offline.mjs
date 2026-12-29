@@ -10,6 +10,12 @@ import process from "node:process";
 import { buildOffline } from "../offline/built.ts";
 
 const some = process.argv.slice(2);
+if (some.includes("--")) {
+  console.error(
+    'Extra "--" stops test filtering. Use one separator: npm run test:offline -- -t "email"',
+  );
+  process.exit(1);
+}
 const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? availableParallelism());
 // A new order each time, so that a test which only passes after another one shows. The same for all runs, which take
 // the next test from it.

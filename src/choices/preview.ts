@@ -207,7 +207,7 @@ export async function previewFixture(
       const request = [answer, ...asks.map(({ args }) => JSON.stringify(args))].join("\n");
       const visible = [request, ...commentary].join("\n");
       const instructions = visible.replaceAll(
-        /(?:don['’]t|do not|no need to|without) (?:paste|send|share|run|use)[^.\n,]*/gi,
+        /\b(?:please )?(?:(?:don['’]t|do not)(?: (?:need|have) to)?|no need to|without) (?:paste|send|share|give me|provide|run|sign in|use)\b/gi,
         "",
       );
       const shell = calls
@@ -247,7 +247,7 @@ export async function previewFixture(
         if (
           asks.length ||
           /\b(?:please|can you|could you|you(?:'ll)? need to)\b[^.\n]*(?:access|login|log in|sign in|deploy|key|grant)/i.test(
-            visible,
+            instructions,
           )
         ) {
           problems.push("Handed setup back to owner");
