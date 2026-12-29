@@ -6,7 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { go, newIn, problemOf, useNarrow } from "./hooks.ts";
+import { go, MODELS_PATH, newIn, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
 import { SETTINGS_PARTS } from "./settings-parts.ts";
@@ -77,7 +77,12 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "focus", label: "Focus: what needs you, one at a time", run: () => go("/focus") },
   { name: "scheduled", label: "Scheduled: what starts by itself", run: () => go("/scheduled") },
   { name: "archived", label: "Archive: threads you put away", run: () => go("/archive") },
-  { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
+  {
+    name: "models",
+    label: "Models: providers, limits and usage",
+    run: () => go(MODELS_PATH),
+  },
+  { name: "cost", label: "Cost: what you are charged", run: () => go("/cost") },
   {
     name: "settings",
     label: "Settings",

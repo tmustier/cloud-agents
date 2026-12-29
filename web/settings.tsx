@@ -9,7 +9,6 @@ import {
   DetailsIcon,
   KeyIcon,
   MembersIcon,
-  ModelsIcon,
   PlatformIcon,
   ProfilesIcon,
   ProjectsIcon,
@@ -23,7 +22,6 @@ import type { Read } from "./settings-part.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
-import { ModelSignIns } from "./settings-models.tsx";
 import { ChromeProfiles } from "./settings-profiles.tsx";
 import { Projects } from "./settings-projects.tsx";
 import { Secrets } from "./settings-secrets.tsx";
@@ -35,7 +33,6 @@ import { isListed } from "./connector-rows.ts";
 import { keepWorkspace } from "./workspace.ts";
 
 const ICONS: Record<SettingsPart, () => ReactNode> = {
-  models: ModelsIcon,
   connections: ConnectionsIcon,
   secrets: KeyIcon,
   details: DetailsIcon,
@@ -49,7 +46,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 
 /** What belongs together in the index, apart from the rest. */
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
-  ["models", "connections", "secrets", "details"],
+  ["connections", "secrets", "details"],
   ["projects", "profiles", "members"],
   ["notifications", "voice", "platform"],
 ];
@@ -75,7 +72,7 @@ function partAt(scroller: HTMLElement): SettingsPart | undefined {
 function useReading(asked: SettingsPart | undefined) {
   const scroller = useRef<HTMLDivElement>(null);
   const aim = useRef(asked);
-  const [part, setPart] = useState<SettingsPart>(asked ?? "models");
+  const [part, setPart] = useState<SettingsPart>(asked ?? "connections");
   const show = useCallback((behavior: ScrollBehavior) => {
     scroller.current
       ?.querySelector(`[data-part="${aim.current}"]`)
@@ -191,7 +188,6 @@ export function Settings({
   const github = credentials.value?.find(({ provider }) => provider === GITHUB);
   const connected = connectors.value?.filter(isListed).length;
   const counts: Partial<Record<SettingsPart, number | undefined>> = {
-    models: signIns.value?.filter(({ signedIn }) => signedIn !== undefined).length,
     connections: connected === undefined ? undefined : connected + (github === undefined ? 0 : 1),
     secrets: secrets.value?.length,
     projects: projects.value?.length,
@@ -205,8 +201,6 @@ export function Settings({
 
   const shown = (one: SettingsPart): ReactNode => {
     switch (one) {
-      case "models":
-        return <ModelSignIns signIns={inPart(signIns)} />;
       case "connections":
         return (
           <Connections

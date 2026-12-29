@@ -3,14 +3,15 @@ import type { ReactNode, RefObject } from "react";
 import { Cloud } from "./cloud.tsx";
 import { useFlight } from "./flight.ts";
 import { AddToHomeScreen } from "./home-screen.tsx";
-import { go, showInstead } from "./hooks.ts";
+import { go, MODELS_PATH, showInstead } from "./hooks.ts";
 import {
   ArchivePlaceIcon,
   ClockIcon,
   FocusIcon,
   MenuIcon,
   ThreadsIcon,
-  UsageIcon,
+  CostIcon,
+  ModelsIcon,
   SettingsIcon,
 } from "./icons.tsx";
 import { PLACE_PATHS } from "./places.ts";
@@ -31,7 +32,8 @@ const LINKS: ReadonlyArray<{ place: Place; name: string; Icon: () => ReactNode }
 ];
 
 const OTHERS = [
-  { path: "/usage", name: "Usage", Icon: UsageIcon },
+  { path: MODELS_PATH, name: "Models", Icon: ModelsIcon },
+  { path: "/cost", name: "Cost", Icon: CostIcon },
   { path: "/settings", name: "Settings", Icon: SettingsIcon },
 ];
 
@@ -104,7 +106,12 @@ export function AppLinks() {
   return (
     <nav className="app-links" aria-label="App">
       {OTHERS.map((link) => (
-        <PlaceLink key={link.path} {...link} isHere={here.startsWith(link.path)} onGo={go} />
+        <PlaceLink
+          key={link.path}
+          {...link}
+          isHere={here.startsWith(link.path) && (here !== MODELS_PATH || link.path === MODELS_PATH)}
+          onGo={go}
+        />
       ))}
     </nav>
   );

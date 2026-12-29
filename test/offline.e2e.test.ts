@@ -2187,7 +2187,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("signs in, stores a key and sets a secret on the page", async () => {
-    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const shows = (text: string) =>
@@ -2213,7 +2213,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
         until(
           `(() => { const row = ${item}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
         );
-      await part("Models");
       await shows("API key");
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
@@ -2231,6 +2230,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(claude, "Continue");
       await shows("OAuth state mismatch");
 
+      await page.run(`location.assign("/settings")`);
       await part("Connections");
       await open(within("Connections", "GitHub"));
       await fill("GitHub token", "ghp_offline");
@@ -2360,7 +2360,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
-    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const page = await openInChrome(`${worker.url}/settings/models`, { width: 390, height: 844 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const shows = (text: string) =>
@@ -2607,7 +2607,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("previews daily amounts while a finger crosses the chart without selecting a range", async () => {
-    const { page, until, during } = await openPage("/usage", { width: 390, height: 844 });
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
     await during(async () => {
       await page.enableTouch();
       await until(`document.querySelector('.days button') !== null`);
@@ -2633,6 +2633,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelectorAll('.days [aria-pressed=true]').length`)).value,
       ).toBe(1);
+    });
+  });
+
+  it("writes a new thread about the cost on screen, and starts it only once sent", async () => {
+    const before = (await rows("/agents")).length;
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        const day = new Date().toISOString().slice(0, 10);
+        const month = day.slice(0, 7);
+        window.fetch = (input, init) => String(input).startsWith("/api/bills")
+          ? Promise.resolve(Response.json({ month, months: [month], days: [day], plans: [], keys: [], cloudflare: { plan: 5, rows: [{ day, product: "d1", cost: 24 }, { day, product: "r2", cost: 1 }] } }))
+          : real(input, init);
+        window.dispatchEvent(new Event("online"));
+      })()`);
+      const press = (label: string) =>
+        until(
+          `(() => { const button = [...document.querySelectorAll('.usage button')].find((one) => one.textContent === ${JSON.stringify(label)}); button?.click(); return button !== undefined; })()`,
+        );
+      await press("D1 databases");
+      await until(`document.querySelector('.total strong').textContent === '$24.00'`);
+      await press("Explain");
+      await until(
+        `location.pathname === "/new" && document.body.innerText.includes("what made D1 databases cost $24.00")`,
+      );
+      expect((await rows("/agents")).length).toBe(before);
     });
   });
 

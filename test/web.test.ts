@@ -92,6 +92,7 @@ const kindOf = (path: string) => webRequest(new URL(`https://agents.example${pat
 it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/standing")).toBe("page");
   expect(kindOf("/scheduled")).toBe("page");
+  expect(kindOf("/cost")).toBe("page");
   expect(kindOf("/usage")).toBe("page");
   expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/settings/secrets")).toBe("page");

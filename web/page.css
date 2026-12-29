@@ -4784,25 +4784,25 @@ button.chip-picture {
   margin-block-start: 12px;
 }
 
-.plans-left {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.plans-left > div {
+.cost-ask {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 12px;
+  gap: 8px;
 }
 
-.plans-left .bar-left,
-.plans-left .quiet {
-  grid-column: 1 / -1;
+.plan-bar {
+  inline-size: 100%;
+  display: grid;
+  gap: 8px;
 }
 
-.plans-left .quiet {
+.plan-bar .quiet {
   font-size: var(--text-label);
+}
+
+.models-page > h2 {
+  margin: 16px 0 0;
+  font-size: var(--text-title);
+  font-weight: 600;
 }
 
 .bar-left {
@@ -4819,11 +4819,7 @@ button.chip-picture {
   background: var(--accent);
 }
 
-.plans-left [data-low] .left {
-  color: var(--semantic-color-text-warning);
-}
-
-.plans-left [data-low] .bar-left > span {
+.plan-bar[data-low] .bar-left > span {
   background: var(--semantic-color-text-warning);
 }
 

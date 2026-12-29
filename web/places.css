@@ -82,7 +82,9 @@ main > .place {
 }
 
 .app-links .place-link {
-  flex: 1;
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: 8px;
   color: var(--quiet);
   font-size: var(--text-dense);
 }
@@ -91,6 +93,10 @@ main > .place {
   display: flex;
   min-block-size: 40px;
   padding: 0 12px;
+}
+
+.list .app-links .place-link {
+  padding: 0 4px;
 }
 
 .cloud-button {

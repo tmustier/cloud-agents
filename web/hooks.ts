@@ -51,7 +51,8 @@ export type Route = {
   fresh: boolean;
   /** One of the places the menu leads to; undefined for what opens over them. */
   place?: Place;
-  usage: boolean;
+  models: boolean;
+  cost: boolean;
   settings: boolean;
   /** The part of the settings to open at, by the end of its address. */
   settingsPart?: string;
@@ -201,6 +202,9 @@ function onMove(listener: () => void) {
   };
 }
 
+/** `/models` is a call of the token API. */
+export const MODELS_PATH = "/settings/models";
+
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
@@ -214,8 +218,9 @@ export function useRoute(): Route {
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
     fresh,
-    usage: path === "/usage",
-    settings: settings !== null,
+    models: path === MODELS_PATH,
+    cost: path === "/cost" || path === "/usage",
+    settings: settings !== null && path !== MODELS_PATH,
     ...(place !== undefined && { place }),
     ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),
     ...(project !== null && project !== "" && { project }),

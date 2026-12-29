@@ -9,6 +9,7 @@ import { api } from "./api.ts";
 import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
+import { leftText, PlanBar, usePlansLeft } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
@@ -80,18 +81,23 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
-  const rowOf = (row: SignInRow, icon?: ReactNode) => (
-    <Item
-      key={row.provider}
-      {...namesOf(row)}
-      {...(row === radius && { detail: "Many makers’ models" })}
-      icon={icon}
-      value={stateOf(row)}
-      isToDo={row.signedIn === undefined}
-    >
-      {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
-    </Item>
-  );
+  const planOf = usePlansLeft();
+  const rowOf = (row: SignInRow, icon?: ReactNode) => {
+    const plan = row.signedIn?.type === "oauth" ? planOf(row.provider) : undefined;
+    return (
+      <Item
+        key={row.provider}
+        {...namesOf(row)}
+        {...(row === radius && { detail: "Many makers’ models" })}
+        icon={icon}
+        value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
+        below={plan !== undefined && <PlanBar {...plan} />}
+        isToDo={row.signedIn === undefined}
+      >
+        {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+      </Item>
+    );
+  };
   return (
     <>
       <Unread of={signIns} />

@@ -1,6 +1,5 @@
 /** The parts of the settings by the end of their address, `/settings/<part>`, with what each is called. */
 export const SETTINGS_PARTS = {
-  models: "Models",
   connections: "Connections",
   secrets: "Secrets",
   details: "Your details",

@@ -1740,6 +1740,14 @@ const settings = {
       signedIn: stored("anthropic", "oauth", 12),
     },
     {
+      provider: "antigravity",
+      name: "Google Antigravity",
+      subscription: "Google Antigravity (Google AI plan, in Antigravity)",
+      signsIn: true,
+      takesKey: false,
+      signedIn: stored("antigravity", "oauth", 3),
+    },
+    {
       provider: "openai-codex",
       name: "OpenAI Codex",
       subscription: "OpenAI (ChatGPT Plus/Pro)",

@@ -2499,7 +2499,7 @@ export class Control extends DurableObject<Env> {
       jump,
       day,
       account: this.env.ACCOUNT_ID,
-      usage: `${origin}/usage`,
+      usage: `${origin}/cost`,
       dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ subject, cost }) => ({
         name: names.get(subject) ?? subject.replace(/^job:/, "job "),
         cost,
