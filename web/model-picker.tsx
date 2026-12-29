@@ -1,11 +1,10 @@
 import { Dropdown, SegmentedControl } from "@earendil-works/elanor-react";
-import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { ChevronIcon, ModelsIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
@@ -67,7 +66,7 @@ export function ModelPicker({
         className={inCard ? "setup-line" : undefined}
         opener={
           <>
-            {inCard && <AutoAwesomeIcon />}
+            {inCard && <ModelsIcon />}
             <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
             {chosen !== undefined && (
               <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
