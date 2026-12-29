@@ -941,7 +941,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     expect(resent).toMatchObject({
       args: { draftId: attached },
-      mail: { files, subject: "The menu", plaintextBody: expect.stringContaining("nine") },
+      mail: { files, subject: "The menu", htmlBody: expect.stringContaining("nine") },
     });
 
     // With full access only Gmail itself asks, and its question is on the same card.

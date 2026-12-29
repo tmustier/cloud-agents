@@ -58,7 +58,7 @@ const previewOf = (html: string) =>
   html
     .replaceAll(/<a\b[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g, "[$2]($1)")
     .replaceAll(/<li\b[^>]*>/g, String.raw`\- `)
-    .replaceAll(/<\/(?:p|li|ul)>/g, "\n")
+    .replaceAll(/<br>|<\/(?:p|li|ul|div)>/g, "\n")
     .replaceAll(/<[^>]*>/g, "");
 
 const addresses = (value: JsonObject[string] | undefined) =>
@@ -214,10 +214,8 @@ export async function answerGmail(request: Request): Promise<Response> {
       messageId: `version-${versions}`,
       ...(attachments !== undefined && { files: attachments }),
       ...(body !== undefined && { plaintextBody: body, htmlBody: laidOut(String(body)) }),
-      ...(htmlBody !== undefined && {
-        htmlBody,
-        plaintextBody: String(htmlBody).replaceAll(/<[^>]*>/g, ""),
-      }),
+      // Google's gives a draft written in HTML without a plain text.
+      ...(htmlBody !== undefined && { htmlBody, plaintextBody: undefined }),
       ...(to !== undefined && { toRecipients: to }),
       ...(cc !== undefined && { ccRecipients: cc }),
       ...(bcc !== undefined && { bccRecipients: bcc }),
@@ -275,7 +273,7 @@ export async function answerGmail(request: Request): Promise<Response> {
       const body =
         name === "forward"
           ? `${String(mail["forwardText"])}\n\nForwarded message:\n\nBring biscuits`
-          : typeof mail["htmlBody"] === "string" && !mail["htmlBody"].startsWith("<html>")
+          : typeof mail["htmlBody"] === "string" && mail["plaintextBody"] === undefined
             ? previewOf(mail["htmlBody"])
             : String(mail["plaintextBody"] ?? mail["body"]);
       const preview = [
