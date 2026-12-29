@@ -140,21 +140,22 @@ describe("the sessions database", () => {
     expect(plan[1]).toMatch(/\(agent_id=\? AND (?:tool_)?call_id=\?\)/);
   });
 
-  it("links each papercut to its own model call across pages, repeated copies and reused call IDs", () => {
+  it("links each report to its own model call across pages, repeated copies and reused call IDs", () => {
     const sql = nodeSql();
     const store = new SessionStore(sql);
     store.setAgents([
       { ...agent("a", 1000), repo: "me/files", model: "new/model" },
       agent("b", 1000),
     ]);
-    const first = rowsOf([answer(1, 100, "", "same", "papercut")]);
+    const first = rowsOf([answer(1, 100, "", "same", "feedback")]);
     const report = result(2, 200, "same");
     const details = {
+      kind: "missing",
       surface: "file picker",
       note: "The picker reset to the first page.",
       target: "runner",
     };
-    const model = report.model.map((message) => ({ ...message, toolName: "papercut", details }));
+    const model = report.model.map((message) => ({ ...message, toolName: "feedback", details }));
     const page = { ...rowsOf([{ ...report, model }]), through: 2 };
     store.add("a", { ...first, through: 1 }, 500);
     store.add("a", page, 500);
@@ -162,11 +163,37 @@ describe("the sessions database", () => {
     store.add("b", page, 501);
     expect(
       sql
-        .exec("SELECT agent_id, repo, model, context_tokens FROM papercuts ORDER BY agent_id")
+        .exec("SELECT agent_id, kind, repo, model, context_tokens FROM feedback ORDER BY agent_id")
         .toArray(),
     ).toEqual([
-      { agent_id: "a", repo: "me/files", model: "anthropic/claude", context_tokens: 170 },
-      { agent_id: "b", repo: null, model: null, context_tokens: null },
+      {
+        agent_id: "a",
+        kind: "missing",
+        repo: "me/files",
+        model: "anthropic/claude",
+        context_tokens: 170,
+      },
+      { agent_id: "b", kind: "missing", repo: null, model: null, context_tokens: null },
+    ]);
+  });
+
+  it("keeps the snags reported while the tool was called papercut", () => {
+    const sql = nodeSql();
+    sql.exec(`CREATE TABLE papercut_results (agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL,
+      details TEXT NOT NULL, PRIMARY KEY (agent_id, entry, seq))`);
+    sql.exec(
+      "CREATE VIEW papercuts AS SELECT * FROM papercut_results JOIN messages USING (agent_id)",
+    );
+    sql.exec(
+      `INSERT INTO papercut_results VALUES ('a', 2, 0, '{"surface":"gh","note":"Asked twice."}')`,
+    );
+    const store = new SessionStore(sql);
+    new SessionStore(sql);
+    store.setAgents([agent("a", 1000)]);
+    const page = rowsOf([answer(1, 100, "", "c1", "papercut"), result(2, 200, "c1")]);
+    store.add("a", { ...page, through: 2 }, 500);
+    expect(sql.exec("SELECT kind, surface, note, model FROM feedback").toArray()).toEqual([
+      { kind: "snag", surface: "gh", note: "Asked twice.", model: "anthropic/claude" },
     ]);
   });
 
