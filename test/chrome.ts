@@ -18,7 +18,13 @@ export type ChromePage = {
   /** Presses where `selector` is, `below` pixels under its top left corner: also inside a frame, which `run` can't reach. */
   pressAt: (selector: string, below: number) => Promise<void>;
   enableTouch: () => Promise<void>;
-  touch: (type: "touchStart" | "touchMove" | "touchEnd", x?: number, y?: number) => Promise<void>;
+  /** `at` is when the page takes it to happen, in milliseconds since 1970: now, unless given. */
+  touch: (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    x?: number,
+    y?: number,
+    at?: number,
+  ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
   picture: () => Promise<Buffer>;
   close: () => Promise<void>;
@@ -183,10 +189,11 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     enableTouch: async () => {
       await send("Emulation.setTouchEmulationEnabled", { enabled: true });
     },
-    touch: async (type, x, y) => {
+    touch: async (type, x, y, at) => {
       await send("Input.dispatchTouchEvent", {
         type,
         touchPoints: x === undefined || y === undefined ? [] : [{ x, y }],
+        ...(at !== undefined && { timestamp: at / 1000 }),
       });
     },
     resize,
