@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { formatError, isJsonObject } from "./parse";
 import type { Sql } from "./sql";
 
-/** What Cloudflare bills for, as the Usage page names it. Containers are split by what they ran for. */
+/** What Cloudflare bills for, as the Cost page names it. Containers are split by what they ran for. */
 export type CloudflareProduct =
   | "sandboxes"
   | "jobs"
@@ -806,7 +806,7 @@ export function investigationTask(of: {
       : `The agents and jobs that cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
   return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.jump.text}
 
-${dearest} The Usage page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.
+${dearest} The Cost page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.
 
 Find out what is causing it, using Cloudflare's GraphQL analytics for account ${of.account} at https://api.cloudflare.com/client/v4/graphql. Send them without an Authorization header: your owner's read-only analytics key is added on the way out. Group the product's dataset by whatever pins it down: script, bucket, database, container instance (a container's instance has the id of the Durable Object that runs it, and Durable Objects' names are agent ids or <owner>:<job>), and by hour. Then find the code, job, repository or agent behind it. src/cloudflare-costs.ts in cloud-agents lists the datasets and prices it uses.
 

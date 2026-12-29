@@ -1,3 +1,4 @@
+import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -27,6 +28,7 @@ import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
+import type { SinceAsked } from "../src/since-asked.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
@@ -304,6 +306,7 @@ export const api = {
     });
     return answerOf<Extract<TimelineEvent, { type: "snapshot" }>>(response);
   },
+  sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {
@@ -385,6 +388,24 @@ export const api = {
       draftRevision?: string;
     },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
+  /** Sends each thing in `text` to the thread it is about, or to a new one, which starts with this model. */
+  say: (of: {
+    /** The same for each try. */
+    key: string;
+    text: string;
+    files: Array<string>;
+    model: string;
+    thinking: string;
+    speed: Speed;
+    sendsDraft: boolean;
+    draftRevision?: string;
+  }): Promise<Array<SentPart>> => write("/said", of, PROVIDER_TIMEOUT_MS),
+  /** Sends the part at `at` of what was said to a thread, or `new`, or `none`, from where it went. */
+  sendElsewhere: (
+    key: string,
+    at: number,
+    of: { to: string; from: string | undefined },
+  ): Promise<Array<SentPart>> => write(`/said/${key}/${at}`, of, PROVIDER_TIMEOUT_MS),
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),

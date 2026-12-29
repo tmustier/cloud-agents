@@ -69,14 +69,24 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import { QUESTION_CLOSED, readAsks, settle, skip } from "./asks";
-import type { Ask } from "./asks";
+import {
+  formatShown,
+  namedIn,
+  QUESTION_CLOSED,
+  readAsks,
+  settle,
+  sharedIn,
+  skip,
+  unshowable,
+} from "./asks";
+import type { Ask, Shown } from "./asks";
 import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
+import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { parseMapView } from "./map-view";
 import type { PlaceEnrichQuery } from "./map-media";
@@ -152,12 +162,19 @@ import {
   providerWithImages,
   readImagesSafely,
   SqlImageStore,
+  waitForWriters,
   withImageData,
   withStoredImages,
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { CARD_IS_THE_APPROVAL, OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import {
+  CARD_IS_THE_APPROVAL,
+  OUTSIDE_TEXT,
+  SHOW_IT,
+  WHEN_TO_ALERT,
+  WHEN_TO_ARCHIVE,
+} from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -189,7 +206,7 @@ import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
-import { queryDuringRollout } from "./session-queries";
+import { missingMethod, queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -229,6 +246,8 @@ import type {
   RunFailure,
 } from "./protocol";
 import { lastSaid } from "./last-said";
+import { sinceAsked } from "./since-asked";
+import type { SinceAsked } from "./since-asked";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry, toTimelinePage } from "./timeline-view";
 import type {
   LiveTool,
@@ -240,7 +259,13 @@ import type {
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { resetConnections } from "./network-reset";
-import { formatAgentTarget, parseAgentTarget, networkRoute, runnerDoName } from "./runner-protocol";
+import {
+  formatAgentTarget,
+  normalizeRunnerId,
+  parseAgentTarget,
+  networkRoute,
+  runnerDoName,
+} from "./runner-protocol";
 import { saidIn } from "./said";
 import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
@@ -404,7 +429,12 @@ Other agents and files:
 
 ${uiMenuText()}
 
-Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
+Showing: ${SHOW_IT} Your owner comes to it on a phone, maybe hours later and between a dozen other threads, and one look tells them what it is about, where a paragraph has to be read. Do it before your last message:
+- What changed on screen, such as a page, a layout, a chart or a document: how it was and how it is now, which send_file takes together, with \`before\`; a recording when it moves or takes several steps. Take the one of before as you start, when you can.
+- What has a screen that you didn't change, such as a site you are about to publish: a picture of it.
+- What has no screen, such as a rule, a fix behind the scenes, a plan or numbers: draw it, as a small HTML page, which follows the app's light or dark look, or as a picture. What was stopped and now gets through, what goes where, what each answer would lead to. A few words on it are enough, as the rest is in your message.
+- What a question is about: ask_owner takes it as \`shows\`, for each option when they look different.
+They go through what waits for them in Focus, one card at a time: your question or answer with the last things you showed, even some messages ago, until you show something newer.
 
 GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep the machine busy. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
 
@@ -418,7 +448,7 @@ ${OUTSIDE_TEXT}
 
 What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner can cover the same question. A different question or a later failure can still notify them.
 
-Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
+Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. The page draws it with its buttons, and the pictures you gave it, right under the first paragraph of that message, and the rest below it: let that paragraph say where things stand, and don't repeat the question or its options. If another agent started you, that agent is the one to ask.
 
 Plan: for work of three steps or more, call plan with its steps before you begin, and again as each is done. Your owner watches it to see how far you are.
 
@@ -1386,8 +1416,12 @@ export class Agent extends DurableObject<Env> {
   async #fileAt(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
+    api?: Parameters<ToolRegistration["execute"]>[1],
   ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
     await this.#sandboxReady();
+    if (api !== undefined) {
+      await waitForWriters(path, api, context);
+    }
     const read = await this.#executionEnv().readBinaryFile(path, context);
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
@@ -1422,6 +1456,53 @@ export class Agent extends DurableObject<Env> {
     };
     await this.#controlFor(owner).registerFile(record);
     return record;
+  }
+
+  /** The files that the arguments of `ask_owner` name, by those names; the same file keeps its id when it is asked again. */
+  async #shownFiles(
+    self: string,
+    args: unknown,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ReadonlyMap<string, Shown> | Error> {
+    const owner = await this.#owner();
+    const shared = new Set(sharedIn(args));
+    const files = new Map<string, Shown>();
+    for (const named of namedIn(args)) {
+      const sent = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(named)
+        ? await this.#controlFor(owner).getFile(owner, named)
+        : undefined;
+      const read =
+        sent === undefined
+          ? await this.#fileAt(named, context, api)
+          : {
+              bytes: shared.has(named) ? await this.#bytesOf(sent) : new Uint8Array(),
+              name: sent.name,
+            };
+      if ("error" in read) {
+        return new Error(read.error);
+      }
+      const contentType = sent?.contentType ?? contentTypeOf(read.name) ?? "";
+      const text = shared.has(named) ? new TextDecoder().decode(read.bytes) : undefined;
+      const problem = unshowable({ name: read.name, contentType }, text);
+      if (problem !== undefined) {
+        return new Error(problem);
+      }
+      const { id, name, size } =
+        sent ??
+        (await this.#keepFile(self, await sameFileId(self, read), {
+          bytes: read.bytes,
+          name: read.name,
+          contentType,
+        }));
+      files.set(named, { id, name, contentType, size });
+    }
+    return files;
+  }
+
+  async #bytesOf({ r2Key }: FileRecord): Promise<Uint8Array> {
+    const kept = await this.env.FILES.get(r2Key);
+    return kept === null ? new Uint8Array() : new Uint8Array(await kept.arrayBuffer());
   }
 
   async #keepView(
@@ -1491,6 +1572,7 @@ export class Agent extends DurableObject<Env> {
     if ("error" in asked) {
       return failed(`${asked.error}\nCall ui({ kind: "file" }) without data to read the schema.`);
     }
+    await waitForWriters(asked.path, api, context);
     const about = {
       path: shownPath(this.#folder(), asked.path),
       at: Date.now(),
@@ -1663,7 +1745,7 @@ export class Agent extends DurableObject<Env> {
                 : { fileId: slot.fileId, caption: slot.caption },
             );
           } else if (slot.kind === "path") {
-            const read = await this.#fileAt(slot.path, context);
+            const read = await this.#fileAt(slot.path, context, api);
             if ("error" in read) {
               return {
                 output: [{ type: "text", text: `photo ${slot.path}: ${read.error}` }],
@@ -2619,6 +2701,74 @@ export class Agent extends DurableObject<Env> {
         },
       },
       {
+        name: "runner_watch",
+        description:
+          "Wake once when a paired runner connects, instead of polling on a schedule. A message arrives when it connects, or straight away if already online. The watch ends then, or when stopped or archived.",
+        parameters: {
+          type: "object",
+          required: ["action"],
+          properties: {
+            action: { type: "string", enum: ["watch", "list", "stop"] },
+            runner: {
+              type: "string",
+              description: "Runner id, such as mac. For stop, omit to stop all runner watches.",
+            },
+            message: { type: "string", description: "What to resume when the runner is online." },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const control = this.#controlFor(await this.#owner());
+          try {
+            const runner =
+              typeof args["runner"] === "string" ? normalizeRunnerId(args["runner"]) : undefined;
+            if (args["action"] === "watch") {
+              if (runner === undefined) {
+                return notRun("Give the id of the runner to wait for.");
+              }
+              const message = typeof args["message"] === "string" ? args["message"].trim() : "";
+              await control.runnerWatches(self, {
+                action: "watch",
+                runner,
+                message,
+                id: `runner:${self}:${api.callId}`,
+              });
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: `Waiting for runner ${runner}. Once this turn ends, a message will wake you when it is online.`,
+                  },
+                ],
+              };
+            }
+            const stop = args["action"] === "stop";
+            const watches = await control.runnerWatches(
+              self,
+              stop ? { action: "stop", ...(runner !== undefined && { runner }) } : undefined,
+            );
+            const names = watches.map((watch) => watch.runner).join(", ");
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: names
+                    ? `${stop ? "Stopped waiting for" : "Waiting for"}: ${names}`
+                    : "No runner watches.",
+                },
+              ],
+            };
+          } catch (error) {
+            return notRun(
+              missingMethod(error, "runnerWatches")
+                ? "Runner watches are still rolling out. No watch was set. Try again after the update."
+                : formatError(error),
+            );
+          }
+        },
+      },
+      {
         name: "worker_watch",
         description:
           "Be woken when a Cloudflare Worker of your owner's fails: on an exception, a 5xx answer or a logged error, once when Cloudflare first sees that failure and again if it returns after a pause. End your turn after starting a watch; the failure arrives as a message, with the error and where in the code it was. It lasts until you, or your owner, stop it, or until you are stopped or archived. Only Workers that have Issues turned on at Cloudflare report failures, and you can't see whether one has, so mention that to your owner.",
@@ -2663,7 +2813,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. Give what it is about as `shows`: a screenshot, a page to try, or a drawing you make for it when there is nothing to photograph. They swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],
@@ -2682,7 +2832,12 @@ export class Agent extends DurableObject<Env> {
                   why: {
                     type: "string",
                     description:
-                      "What they need to know to decide, and why you would pick what you would, in a sentence or two.",
+                      "What they need to know to decide, and why you would pick what you would, in a sentence or two. With `about` on the options, only what those leave out.",
+                  },
+                  shows: {
+                    type: "string",
+                    description:
+                      "One picture (png, jpg, webp, gif) or page (html) that the whole question is about: its path, or the fileId of one you sent. Where the options look different, give each its own instead.",
                   },
                   options: {
                     type: "array",
@@ -2693,7 +2848,17 @@ export class Agent extends DurableObject<Env> {
                       required: ["label"],
                       properties: {
                         label: { type: "string", description: "The answer, in 1 to 5 words." },
+                        about: {
+                          type: "string",
+                          description:
+                            "What it is like and what speaks for or against it, in a few words: read on a phone under its picture. At most 160 characters.",
+                        },
                         effect: { type: "string", description: "What it sets off, in a sentence." },
+                        shows: {
+                          type: "string",
+                          description:
+                            "What this option looks like: the path of a picture (png, jpg, webp, gif) or page (html), or the fileId of one you sent. Frame them alike and show one option in each, as on the owner's phone. An option that leaves things as they are can show how they are now. Several options can name the same page, which then draws the one `pi.onShow((label) => …)` tells it. A page opens over the whole screen, about 400px wide, to be tried.",
+                        },
                       },
                     },
                   },
@@ -2707,7 +2872,7 @@ export class Agent extends DurableObject<Env> {
           },
         },
         replay: "unsafe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, api, context) => {
           const { kv } = this.ctx.storage;
           const record = await this.ctx.storage.get<AgentRecord>("record");
           if (record?.parentId !== undefined && kv.get<Asked>("asked")?.owed !== true) {
@@ -2716,7 +2881,14 @@ export class Agent extends DurableObject<Env> {
               true,
             );
           }
-          const asks = readAsks(rawArgs, kv.get<Array<Ask>>("asks") ?? [], Date.now());
+          const before = () => kv.get<Array<Ask>>("asks") ?? [];
+          const checked = readAsks(rawArgs, before(), Date.now());
+          const files =
+            checked instanceof Error
+              ? checked
+              : await this.#shownFiles(self, rawArgs, api, context);
+          const asks =
+            files instanceof Error ? files : readAsks(rawArgs, before(), Date.now(), files);
           if (asks instanceof Error) {
             return toolSays(`${asks.message}. Nothing was asked.`, true);
           }
@@ -2726,7 +2898,10 @@ export class Agent extends DurableObject<Env> {
           return toolSays(
             asks.length === 0
               ? "No question is open now."
-              : `Asked: ${asks.length} open now. The answers come as messages.`,
+              : [
+                  `Asked: ${asks.length} open now. The answers come as messages.`,
+                  ...formatShown(asks),
+                ].join("\n"),
           );
         },
       },
@@ -3133,7 +3308,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "send_file",
         description:
-          "Upload a local file (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
+          "Upload a local file (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. What a question is about goes with the question instead (`shows` in ask_owner), so that they see it where they decide. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went; `pi.onShow((label) => …)` tells a page that a question shows which option is looked at. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
         parameters: {
           type: "object",
           properties: {
@@ -3198,7 +3373,7 @@ export class Agent extends DurableObject<Env> {
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
           if (path !== undefined && path !== "") {
-            const read = await this.#fileAt(path, context);
+            const read = await this.#fileAt(path, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
             }
@@ -3231,7 +3406,7 @@ export class Agent extends DurableObject<Env> {
             if ("error" in asked) {
               return { output: [{ type: "text", text: asked.error }], isError: true };
             }
-            const read = await this.#fileAt(beforePath, context);
+            const read = await this.#fileAt(beforePath, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
             }
@@ -3901,7 +4076,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** News of something it watches. The same `id` counts once. */
-  async hear(author: "GitHub" | "Cloudflare", id: string, text: string): Promise<void> {
+  async hear(author: "GitHub" | "Cloudflare" | "Runner", id: string, text: string): Promise<void> {
     await this.#hear({ id, text, author, source: "webhook" });
   }
 
@@ -4612,6 +4787,18 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  /** What was last asked of this agent, however long ago, and what came of it. */
+  async sinceAsked(): Promise<SinceAsked> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const entries = this.#entriesBack();
+    const newestFirst = async function* () {
+      for await (const entry of entries) {
+        yield* toTimelineEntries([entry]);
+      }
+    };
+    return await sinceAsked(newestFirst(), record?.parentId !== undefined);
+  }
+
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
   async timelineStream(): Promise<ReadableStream<Uint8Array>> {
     const watch = await this.harness.session().watch();
@@ -4818,6 +5005,11 @@ export class Agent extends DurableObject<Env> {
   async #lastSaid() {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     return lastSaid(items);
+  }
+
+  /** What it last told its owner, for what answers their questions about their threads. */
+  async lastAnswer(): Promise<string | undefined> {
+    return (await this.#lastSaid()).answer?.text;
   }
 
   /** Keeps which inputs' answers reached the Slack thread that asked. */

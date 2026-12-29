@@ -1,10 +1,17 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { isLivePage } from "./live-page.ts";
 import { isJsonObject } from "./parse.ts";
+
+/** A picture or a web page that shows what a question or an option is about. */
+export type Shown = { id: string; name: string; contentType: string; size: number };
 
 export type AskOption = {
   label: string;
+  /** What it is like, for one that is weighed against the others. */
+  about?: string;
   /** What picking it sets off. */
   effect?: string;
+  shows?: Shown;
 };
 
 /** A question of an agent's to its owner, open until it is answered, withdrawn or overtaken by what they write. */
@@ -16,6 +23,7 @@ export type Ask = {
   options: Array<AskOption>;
   /** The label of the option the agent would take. */
   pick?: string;
+  shows?: Shown;
   at: number;
 };
 
@@ -24,7 +32,18 @@ export type AskAnswer = { id: string; text: string };
 export const QUESTION_CLOSED = "This question is not open any more.";
 
 // agent-default (not a user rule): 2026-12-27 — sizes that a person takes in on a phone.
-const MOST = { asks: 10, options: 5, question: 200, label: 60, words: 300, answer: 4000 };
+const MOST = {
+  asks: 10,
+  options: 5,
+  question: 200,
+  label: 60,
+  about: 160,
+  words: 300,
+  answer: 4000,
+};
+
+type Files = ReadonlyMap<string, Shown>;
+const NO_FILES: Files = new Map();
 
 function line(value: unknown, most: number, name: string): string | Error {
   if (typeof value !== "string" || value.trim() === "") {
@@ -36,20 +55,51 @@ function line(value: unknown, most: number, name: string): string | Error {
     : said;
 }
 
-function readOption(value: unknown): AskOption | Error {
+const pathOf = (value: unknown): string | undefined => {
+  const shows = isJsonObject(value) ? value["shows"] : undefined;
+  return typeof shows === "string" && shows.trim() !== "" ? shows.trim() : undefined;
+};
+
+const shownIn = (value: unknown, files: Files): { shows?: Shown } => {
+  const shows = files.get(pathOf(value) ?? "");
+  return shows === undefined ? {} : { shows };
+};
+
+function readOption(value: unknown, files: Files): AskOption | Error {
   const given: JsonObject = isJsonObject(value) ? value : { label: "" };
   const label = line(given["label"], MOST.label, "An option's label");
   if (label instanceof Error) {
     return label;
   }
-  if (given["effect"] === undefined) {
-    return { label };
+  const option: AskOption = { label, ...shownIn(value, files) };
+  for (const [name, most] of [
+    ["about", MOST.about],
+    ["effect", MOST.words],
+  ] as const) {
+    if (given[name] !== undefined) {
+      const words = line(given[name], most, `An option's ${name}`);
+      if (words instanceof Error) {
+        return words;
+      }
+      option[name] = words;
+    }
   }
-  const effect = line(given["effect"], MOST.words, "An option's effect");
-  return effect instanceof Error ? effect : { label, effect };
+  return option;
 }
 
-function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask | Error {
+const isSameOption = (one: AskOption | undefined, other: AskOption) =>
+  one !== undefined &&
+  one.label === other.label &&
+  one.about === other.about &&
+  one.effect === other.effect &&
+  one.shows?.id === other.shows?.id;
+
+function readAsk(
+  value: unknown,
+  before: ReadonlyArray<Ask>,
+  now: number,
+  files: Files,
+): Ask | Error {
   const given: JsonObject = isJsonObject(value) ? value : {};
   const question = line(given["question"], MOST.question, "A question");
   if (question instanceof Error) {
@@ -61,7 +111,7 @@ function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask |
   }
   const options: Array<AskOption> = [];
   for (const one of listed) {
-    const option = readOption(one);
+    const option = readOption(one, files);
     if (option instanceof Error) {
       return option;
     }
@@ -70,7 +120,13 @@ function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask |
     }
     options.push(option);
   }
-  const ask: Ask = { id: crypto.randomUUID(), question, options, at: now };
+  const ask: Ask = {
+    id: crypto.randomUUID(),
+    question,
+    options,
+    ...shownIn(value, files),
+    at: now,
+  };
   if (given["why"] !== undefined) {
     const why = line(given["why"], MOST.words, "why");
     if (why instanceof Error) {
@@ -90,20 +146,67 @@ function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask |
       one.question === question &&
       one.why === ask.why &&
       one.pick === ask.pick &&
+      one.shows?.id === ask.shows?.id &&
       one.options.length === options.length &&
-      options.every(
-        ({ label, effect }, index) =>
-          one.options[index]?.label === label && one.options[index]?.effect === effect,
-      ),
+      options.every((option, index) => isSameOption(one.options[index], option)),
   );
   return same === undefined ? ask : { ...ask, id: same.id };
 }
 
-/** Reads the arguments of `ask_owner`: all that is asked from now on, in place of the questions open `before`. */
+const listOf = (args: unknown): ReadonlyArray<unknown> => {
+  const listed = isJsonObject(args) ? args["questions"] : undefined;
+  return Array.isArray(listed) ? listed : [];
+};
+
+const optionsOf = (question: unknown): ReadonlyArray<unknown> => {
+  const listed = isJsonObject(question) ? question["options"] : undefined;
+  return Array.isArray(listed) ? listed : [];
+};
+
+/** What the arguments of `ask_owner` name to show, each a path on the agent's machine or the id of a file it sent. */
+export const namedIn = (args: unknown): Array<string> => [
+  ...new Set(
+    listOf(args).flatMap((question) =>
+      [question, ...optionsOf(question)].flatMap((one) => pathOf(one) ?? []),
+    ),
+  ),
+];
+
+/** Those pages that several options of one question show, which have to be told which option is looked at. */
+export const sharedIn = (args: unknown): Array<string> => [
+  ...new Set(
+    listOf(args).flatMap((question) => {
+      const named = optionsOf(question).flatMap((one) => pathOf(one) ?? []);
+      return named.filter((path, index) => named.indexOf(path) !== index);
+    }),
+  ),
+];
+
+/** Why a file can't be shown with a question; undefined when it can. */
+export function unshowable(
+  { name, contentType }: Pick<Shown, "name" | "contentType">,
+  text: string | undefined,
+): string | undefined {
+  if (/^image\/(?:png|jpeg|gif|webp)$/.test(contentType)) {
+    return undefined;
+  }
+  if (!isLivePage(contentType)) {
+    return `${name} is neither a picture (png, jpg, webp, gif) nor a page (html)`;
+  }
+  return text === undefined || text.includes("onShow")
+    ? undefined
+    : `${name} is shown by several options, so it needs \`pi.onShow((label) => …)\` to draw the one that is looked at`;
+}
+
+/**
+ * Reads the arguments of `ask_owner`: all that is asked from now on, in place of the questions open `before`, with the
+ * `files` they show by what they are named there.
+ */
 export function readAsks(
   args: unknown,
   before: ReadonlyArray<Ask>,
   now: number,
+  files: Files = NO_FILES,
 ): Array<Ask> | Error {
   const listed = isJsonObject(args) ? args["questions"] : undefined;
   if (!Array.isArray(listed)) {
@@ -114,7 +217,7 @@ export function readAsks(
   }
   const asks: Array<Ask> = [];
   for (const value of listed) {
-    const ask = readAsk(value, before, now);
+    const ask = readAsk(value, before, now, files);
     if (ask instanceof Error) {
       return ask;
     }
@@ -183,11 +286,25 @@ export function asksText(asks: ReadonlyArray<Ask>): string {
       [
         `**${asks.length > 1 ? `${index + 1}. ` : ""}${question}**`,
         ...(why === undefined ? [] : [why]),
-        ...options.map(
-          ({ label, effect }) =>
-            `- ${label}${label === pick ? " (my pick)" : ""}${effect === undefined ? "" : `: ${effect}`}`,
-        ),
+        ...options.map(({ label, about, effect }) => {
+          const words = [about, effect].filter((one) => one !== undefined).join(" ");
+          return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;
+        }),
       ].join("\n"),
     )
     .join("\n\n");
 }
+
+/**
+ * What `ask_owner` adds to its answer for each question that shows something. Clients read from it what a question
+ * showed once it is closed, so old transcripts keep this form.
+ */
+export const formatShown = (asks: ReadonlyArray<Ask>): Array<string> =>
+  asks.flatMap(({ question, shows, options }) => {
+    const shown = options.flatMap((one) =>
+      one.shows === undefined ? [] : [{ label: one.label, shows: one.shows }],
+    );
+    return shows === undefined && shown.length === 0
+      ? []
+      : [`Shown: ${JSON.stringify({ question, ...(shows && { shows }), options: shown })}`];
+  });

@@ -52,13 +52,15 @@ With other models, the browser sends short phrases to Whisper on Cloudflare Work
 
 In a chat, tap the phone button to start **live voice** directly with the agent (powered by `pi-speech` in the `Speech` container: Silero VAD + Parakeet STT + Supertonic 3 TTS, running on CPU with barge-in and streaming sentence-by-sentence speech for any model). Saying "stop" cancels speech and stops the agent. Pick your voice, language, speed and pause under Settings → Voice.
 
+With **Choose for me** as its project, **New agent** takes several things at once, written or spoken, and sends each in your own words to the thread it is about, or to a new one when unsure. The list then starts with **Just sent**, where **Change** moves one to another thread, starts a new one with it, or takes it back. A question about your threads is answered there. A small request to Claude Opus 5.6, or GPT-6.3 Astra without a Claude sign-in, does the sorting. Pulling the **+** aside and talking works the same way while the list shows all projects.
+
 Press and hold the phone button in a chat (or tap it on **New agent**) to start a two-way call with **Codex Live** using your OpenAI Codex sign-in instead. This is a separate voice model, not the chat model. The green meter shows local microphone input. Codex is asked to greet you, and captions show what it heard and what it said. If the browser blocks playback, tap **Enable sound**. Codex can answer directly or immediately send tasks, including your words since the last handoff, to the agent. If the agent is busy, it gets the request after its current step instead of waiting for the whole job to finish. Its updates and answers go back to Codex Live while you’re connected. On **New agent**, the first task you speak starts the agent with the project and model picked there, and the call goes on in its chat. **Hang up** ends the call, not work already sent; so does leaving the chat. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
 
 ### Credentials
 
-Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings → Models, or with `cloud-agents login anthropic` / `login openai-codex`. Settings also has every other provider Pi knows that works here, such as xAI (Grok) and Radius, and takes custom ones that speak OpenAI’s or Anthropic’s API. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
+Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Models, or with `cloud-agents login anthropic` / `login openai-codex`. Models also has every other provider Pi knows that works here, such as xAI (Grok) and Radius, and takes custom ones that speak OpenAI’s or Anthropic’s API. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
 
-A Google AI plan works through Antigravity: sign in under Settings → Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
+A Google AI plan works through Antigravity: sign in under Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
 
 ### Your details
 
@@ -117,6 +119,8 @@ The users of a deployment are one workspace; each has their own `Control`. An ag
 ### Runners and browsing from home
 
 `cloud-agents runners add mac --save && cloud-agents runner start mac` pairs a machine; `start --target runner:mac` runs an agent there instead of in a sandbox. `runner start mac --share-network` lets sandboxes browse through that machine (`cloud-agents network <agent> on`). Share only a computer you trust: it sees plain HTTP, cookies included. The agent can switch this itself, so it is not a firewall.
+
+For large pictures, `read` prepares a preview on the machine holding the file. A `region` of `{ "x": 2000, "y": 0, "width": 800, "height": 600 }` reads the original pixels, counted from the top left. Both operations use Python 3 and Pillow. Sandboxes have them. A runner can use an installed Pillow or one already in the local `uv` cache; without it the agent gets a diagnostic rather than a preview.
 
 ### Saved Chrome sign-ins
 
@@ -181,7 +185,7 @@ The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.
 ## Local development
 
 - `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The model repeats your message and calls tools named on lines such as `/schedule {"action":"list"}`. Agents get no sandbox. This is a foreground server; start it in the background to run other commands in the same shell.
-- `npm run test:offline` tests that Worker and page in about a minute: it builds them once and serves that several times, each with data and a Chrome of its own. `-- -t "email"` runs only the tests with that in their name. In them a schedule's minute lasts 2 seconds, and the model takes its time only over a message that says "slowly".
+- `npm run test:offline` tests that Worker and page in about two minutes. It builds them once, and each test gets a Worker with data and an address of its own, so that none depends on what another left. They run several at a time and in a new order each time; the number it prints, as in `OFFLINE_SEED=123`, brings that order back. `-- -t "email"` runs only the tests with that in their name. In them a schedule's minute lasts 2 seconds, and the model takes its time only over a message that says "slowly".
 - `npm run dev:pi` adds a Pi with the plugin in `clients/pi-roam`, signed in to that Worker. It prints what to open and press.
 - `npm run test:ui -- [seconds] [width] [height]` explores that page by itself with [Bombadil](https://github.com/antithesishq/bombadil), pressing as a finger does, and says which rule of `test/ui/page.rules.ts` broke and after which presses. The rules say what always holds, such as that nothing lies over the buttons. A bug on screen is worth a rule there.
 - `node scripts/preview-page.mjs` serves the page with invented agents, which are at the top of the script.

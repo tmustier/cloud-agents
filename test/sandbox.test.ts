@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox, sandboxInstance } from "../src/sandbox";
+import { Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
 import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
@@ -78,6 +79,7 @@ function setUp({
     unsaved: false,
     restoring: false,
     record: undefined as WorkspaceSnapshotRecord | undefined,
+    lose: (_reason: string) => {},
     packFails: false,
     unpackFails: false,
     hasChanged: true,
@@ -194,8 +196,17 @@ function setUp({
       state.running = true;
       state.files = snapshot ? state.snapshotFiles : "";
     },
-    destroy: async () => {
+    monitor: () => {
+      const { promise, reject } = Promise.withResolvers<void>();
+      state.lose = (reason) => {
+        state.running = false;
+        reject(new Error(reason));
+      };
+      return promise;
+    },
+    destroy: async (reason: string) => {
       await state.whileStopping();
+      state.lose(reason);
       state.running = false;
     },
     interceptAllOutboundHttp: async () => {},
@@ -894,6 +905,24 @@ describe("workspace backups", () => {
     expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
   });
 
+  it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
+    const { sandbox, state, restart } = setUp();
+    const ends = () => state.events.filter((event) => event.event === "sandbox_stopped");
+    await sandbox.ready();
+    await sandbox.stop();
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends()).toMatchObject([{ why: "asked" }]);
+    state.lose("the host went away");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends()).toMatchObject([{ why: "asked" }, { why: "lost", reason: "the host went away" }]);
+    await sandbox.ready();
+    await restart();
+    state.lose("again");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends().at(-1)).toMatchObject({ why: "lost", reason: "again" });
+  });
+
   it("starts big directly for a project that already needed it", async () => {
     const { sandbox, state } = setUp({
       instance: "compact",
@@ -1549,3 +1578,31 @@ it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance(undefined)).toBe("compact");
   expect(sandboxInstance("huge")).toBe("compact");
 });
+
+it.runIf(process.platform === "linux" && process.getuid?.() === 0)(
+  "has a first process that clears away what lost its parent, and no child that looks like a program",
+  async () => {
+    const look = `for i in 1 2 3; do (sleep 0.1 &); done; sleep 1; ps -eo ppid=,stat= | awk '$1 == 1 { n++ } END { print n }'`;
+    const machine = spawn(
+      "unshare",
+      [
+        "--kill-child",
+        "-pf",
+        "--mount-proc",
+        "sh",
+        "-c",
+        `bash -c "$1" & ${WAIT_FOREVER}`,
+        "sh",
+        look,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    try {
+      const [printed] = await once(machine.stdout, "data");
+      // The one that looks.
+      expect(String(printed)).toBe("1\n");
+    } finally {
+      machine.kill("SIGKILL");
+    }
+  },
+);

@@ -14,6 +14,7 @@ import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
   claimWarmStream,
+  fetchAhead,
   forgetAll,
   isBootedChat,
   keep,
@@ -84,6 +85,22 @@ export const useCoarsePointer = (): boolean => useMedia(COARSE);
 /** Whether an agent's work fits beside its chat. */
 export const useRoomy = (): boolean => useMedia(ROOMY);
 
+/** Whether `isOn` has lasted for `ms`. */
+export function useLasting(isOn: boolean, ms: number): boolean {
+  const [hasLasted, setLasted] = useState(false);
+  if (hasLasted && !isOn) {
+    setLasted(false);
+  }
+  useEffect(() => {
+    if (!isOn) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setLasted(true), ms);
+    return () => clearTimeout(timer);
+  }, [isOn, ms]);
+  return isOn && hasLasted;
+}
+
 /** Whether the reader asks for reduced motion. */
 export const useReducedMotion = (): boolean => useMedia(STILL);
 
@@ -93,7 +110,6 @@ const told = () => {
 };
 arriveAt(location.pathname);
 
-let slides = 0;
 let slideTimer: ReturnType<typeof setTimeout> | undefined;
 // agent-default (not a user rule): 2026-12-27 — duration of the GPU-only mobile navigation slide.
 const NAV_MS = 180;
@@ -102,6 +118,13 @@ const SHOWN_COALESCE_MS = 150;
 // agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
 const REOPEN_GUARD_MS = 500;
 
+/** Has the screen that slides in be in its place now, as for a finger that takes hold of it. */
+export function endSlide(): void {
+  clearTimeout(slideTimer);
+  delete document.documentElement.dataset["nav"];
+  delete document.documentElement.dataset["fromList"];
+}
+
 /** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
 function tell(towards: "forward" | "back", isShown = false, fromList = false): void {
   if (isShown || !NARROW.matches || STILL.matches) {
@@ -109,7 +132,6 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
     return;
   }
   const root = document.documentElement;
-  const slide = ++slides;
   clearTimeout(slideTimer);
   root.dataset["nav"] = towards;
   if (fromList) {
@@ -118,12 +140,7 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
     delete root.dataset["fromList"];
   }
   told();
-  slideTimer = setTimeout(() => {
-    if (slide === slides) {
-      delete root.dataset["nav"];
-      delete root.dataset["fromList"];
-    }
-  }, NAV_MS);
+  slideTimer = setTimeout(endSlide, NAV_MS);
 }
 
 export function go(path: string, replace = false): void {
@@ -617,6 +634,16 @@ export function useTimeline(id: string) {
       }
     };
 
+    if (current === undefined) {
+      void fetchAhead(id).then(() => {
+        const found = kept(id);
+        if (current === undefined && found !== undefined && !ended.signal.aborted) {
+          current = found.timeline;
+          setFromBefore(true);
+          draw();
+        }
+      });
+    }
     void (async () => {
       let wait = 500;
       while (!ended.signal.aborted) {

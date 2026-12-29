@@ -46,7 +46,7 @@ import { DEFAULT_CHOICE } from "./models";
 import { ANTIGRAVITY, ANTIGRAVITY_SIGN_IN } from "./sign-in";
 
 const NOT_SIGNED_IN =
-  "Not signed in to Antigravity. Sign in under Settings → Models, then send your message again.";
+  "Not signed in to Antigravity. Sign in under Models, then send your message again.";
 // The Agent Client Protocol's `auth_required`.
 const AUTH_REQUIRED = -32_000;
 

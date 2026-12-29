@@ -43,6 +43,8 @@ import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
 import { SessionQueries } from "./session-queries";
+import type { KeptSaying } from "./say";
+import { SayingStore } from "./saying-store";
 import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
@@ -101,6 +103,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
+import { RunnerWatches } from "./runner-watches";
 import { WorkerWatches } from "./worker-watches";
 import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
@@ -211,7 +214,7 @@ const CLOUDFLARE_KEY = "cloudflare-analytics";
 /** A fine-grained GitHub token that can only read the owner's plan ("Plan: Read"). */
 const GITHUB_BILLING_KEY = "github-billing";
 const COSTS_STALE_MS = {
-  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's and GitHub's figures may be when the Usage page opens.
+  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's and GitHub's figures may be when the Cost page opens.
   looked: 15 * 60_000,
   // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
   quiet: 6 * 3_600_000,
@@ -306,12 +309,14 @@ export class Control extends DurableObject<Env> {
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
   readonly #landings: Landings;
+  readonly #runnerWatches: RunnerWatches;
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #approvalAlerts: ApprovalAlertJobs;
   readonly #slackCards: SlackCards;
   readonly #secrets: SecretStore;
   readonly #details: DetailsStore;
+  readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
@@ -327,6 +332,7 @@ export class Control extends DurableObject<Env> {
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
+    this.#sayings = new SayingStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
     this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
@@ -359,6 +365,11 @@ export class Control extends DurableObject<Env> {
             .exec("SELECT 1 FROM agents WHERE id = ? AND archived_at IS NOT NULL", agentId)
             .toArray().length > 0,
       ),
+    );
+    this.#runnerWatches = new RunnerWatches(
+      ctx.storage.sql,
+      (runner) => exports.Runner.getByName(runnerDoName(this.#owner(), runner)).isOnline(),
+      (agentId, id, text) => exports.Agent.getByName(agentId).hear("Runner", id, text),
     );
     this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
       exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
@@ -412,6 +423,7 @@ export class Control extends DurableObject<Env> {
       .use(this.#approvalAlerts)
       .use(this.connectors.mcp)
       .use(this.#watches)
+      .use(this.#runnerWatches)
       .use(this.#landings)
       .use(this.#jobWatches)
       .use(this.#slackCards);
@@ -950,6 +962,18 @@ export class Control extends DurableObject<Env> {
       isThere ? 0 : 1,
       agentId,
     );
+  }
+
+  saying(key: string): KeptSaying | undefined {
+    return this.#sayings.get(key);
+  }
+
+  keepSaying(saying: KeptSaying): KeptSaying {
+    return this.#sayings.keep(saying, Date.now());
+  }
+
+  changeSaying(saying: KeptSaying): void {
+    this.#sayings.change(saying);
   }
 
   details(): ShownDetails {
@@ -2626,7 +2650,7 @@ export class Control extends DurableObject<Env> {
   /** Newest first; archived agents only when asked for. */
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     const watched = this.#watches.addresses();
-    for (const { agentId, url } of this.#workerWatches.all()) {
+    for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
       watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
     }
     const landed = this.#landings.book.all();
@@ -3181,6 +3205,34 @@ export class Control extends DurableObject<Env> {
     return this.#watches.list(agentId);
   }
 
+  async runnerWatches(
+    agentId: string,
+    change?:
+      | { action: "stop"; runner?: string }
+      | { action: "watch"; runner: string; id: string; message: string },
+  ) {
+    if (change?.action === "stop") {
+      return this.#runnerWatches.remove(
+        agentId,
+        change.runner === undefined ? undefined : `runner:${change.runner}`,
+      );
+    }
+    if (change?.action === "watch") {
+      await this.lifecycle.start();
+      const owner = this.#owner();
+      const agent = this.agent(owner, agentId);
+      const runner = this.getRunner(owner, change.runner);
+      if (agent === undefined || agent.archivedAt !== undefined) {
+        throw new Error("Agent is not active.");
+      }
+      if (runner === undefined || runner.revokedAt !== undefined) {
+        throw new Error(`No paired runner named ${change.runner}.`);
+      }
+      await this.#runnerWatches.add(agentId, runner.id, change.id, change.message);
+    }
+    return this.#runnerWatches.all().filter((watch) => watch.agentId === agentId);
+  }
+
   /** Starts a watch of a Worker; false when no alerts can arrive. */
   watchWorker(agentId: string, worker: string): boolean {
     if (this.cloudflareAlertsSecret() === undefined) {
@@ -3306,8 +3358,9 @@ export class Control extends DurableObject<Env> {
 
   /** Ends the agent's watch of `url`, wherever it is, or all of them. */
   async unwatch(agentId: string, url?: string): Promise<number> {
+    const runners = this.#runnerWatches.remove(agentId, url);
     const workers = this.unwatchWorkers(agentId, url);
-    return workers.length + (await this.unwatchGitHub(agentId, url)).length;
+    return runners.length + workers.length + (await this.unwatchGitHub(agentId, url)).length;
   }
 
   gitHubHook(hookId: number): { repo: string; secret: string } | undefined {
@@ -3543,7 +3596,11 @@ export class Control extends DurableObject<Env> {
     return this.getRunner(owner, id) ?? existing;
   }
 
-  updateRunnerPresence(owner: string, id: string, update: RunnerPresenceUpdate): void {
+  async updateRunnerPresence(
+    owner: string,
+    id: string,
+    update: RunnerPresenceUpdate,
+  ): Promise<void> {
     const now = Date.now();
     this.ctx.storage.sql.exec(
       `UPDATE runners
@@ -3563,6 +3620,14 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    if (
+      update.online &&
+      owner === this.#owner() &&
+      this.#runnerWatches.all().some((watch) => watch.runner === id)
+    ) {
+      await this.lifecycle.start();
+      await this.#runnerWatches.check(id);
+    }
   }
 }
 

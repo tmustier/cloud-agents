@@ -81,6 +81,13 @@ export type SandboxEvent =
       event: "sandbox_stopped";
       instance: string;
       why: "idle" | "scripts" | "asked";
+    } & Allocation)
+  | ({
+      /** It ended without being asked to, for the reason that Cloudflare gives. */
+      event: "sandbox_stopped";
+      instance: string;
+      why: "lost";
+      reason: string;
     } & Allocation);
 
 export type SandboxStart = {

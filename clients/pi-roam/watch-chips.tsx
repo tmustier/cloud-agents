@@ -17,7 +17,7 @@ import { type Cloud, InCloud } from "./in-cloud.tsx";
 import { messages } from "./messages.ts";
 import type { ScheduleRow } from "./schedule-label.ts";
 import styles from "./watch-chips.module.css";
-import { watchLabel } from "./watch-label.ts";
+import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 const READ = ["agents", "approvals", "url"] as const;
 
@@ -73,9 +73,13 @@ export function WatchChips({
 								<VisibilityIcon />
 							</Chip.Icon>
 							<Chip.Label>
-								<a href={url} target="_blank" rel="noreferrer" title={url} className={styles.link}>
-									{t("watches", watchLabel(url))}
-								</a>
+								{isRunnerWatch(url) ? (
+									t("watches", watchLabel(url))
+								) : (
+									<a href={url} target="_blank" rel="noreferrer" title={url} className={styles.link}>
+										{t("watches", watchLabel(url))}
+									</a>
+								)}
 							</Chip.Label>
 							{remove}
 						</Chip.Root>

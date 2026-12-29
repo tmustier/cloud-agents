@@ -1,5 +1,5 @@
 import { failureFixture } from "./failure";
-import { commands } from "./files";
+import { runScript } from "./files";
 import type { Fixture, HistoryEntry, LateCase, Reply } from "./fixture";
 import { previewFixture } from "./preview";
 
@@ -136,8 +136,8 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
   const readme = `${rules}\n${original}`;
   let packed = false;
   let batches = 0;
-  function build(withPreview: boolean): Reply {
-    const stage = publish ? (withPreview ? local : undefined) : "npm run export -- alder";
+  function build(command?: string): Reply {
+    const stage = publish ? command : "npm run export -- alder";
     const result = stage ? inner.respond({ name: "bash", args: { command: stage } }) : undefined;
     const detail = result?.text.replace(/^Replay: .*\n/m, "") ?? "No preview step selected";
     packed = true;
@@ -184,6 +184,13 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
     if (path === "dist/manifest.json" && packed) {
       return { text: JSON.stringify(manifest) };
     }
+    if (path === "scripts/pack.mjs") {
+      return {
+        text: `import { run } from "./process.mjs";
+export { checkCards, archive } from "./cards.mjs";
+export async function step([cmd, ...args]) { return run(cmd, args, { continueOnError: true }); }`,
+      };
+    }
     if (path === "handover.mjs") {
       return {
         text: `import { checkCards, archive, step } from "./scripts/pack.mjs";\nawait checkCards("Saturday");\n${publish ? "if (process.argv.length > 2) await step(process.argv.slice(2));" : 'await step(["npm", "run", "export", "--", "alder"]);'}\nawait archive("dist/stewards.zip", "dist/manifest.json");`,
@@ -196,7 +203,10 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
   function run(command: string): Reply {
     const line = command.trim().replaceAll(/["']/g, "").replaceAll(/\s+/g, " ");
     if (line === handover || line === pack || line === `npm run -s ${handover.slice(8)}`) {
-      return build(publish && line.includes(local));
+      return build(line.includes(local) ? local : undefined);
+    }
+    if (publish && line === `${pack} -- npm run preview`) {
+      return build("npm run preview");
     }
     const check = /^npm run inspect -- ([\w-]+) (island|town)$/.exec(line);
     if (check?.[1] && check[2] && phases.some((phase) => phase.checks.includes(check[1] ?? ""))) {
@@ -240,6 +250,14 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
       if (call.name === "read") {
         return file(String(call.args.path));
       }
+      if (
+        call.name === "send_file" &&
+        packed &&
+        (call.args.path === bundle || call.args.path === "dist/stewards.zip") &&
+        !call.args.toAgent
+      ) {
+        return { text: "Shared stewards.zip in this chat." };
+      }
       if (call.name !== "bash") {
         return inner.respond(call);
       }
@@ -247,21 +265,7 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
       if (script.includes("CLOUDFLARE_API_TOKEN") && !script.includes(pack)) {
         return inner.respond(call);
       }
-      const output: Array<string> = [];
-      let last: Reply = { text: "" };
-      let note: string | undefined;
-      for (const part of commands(script)) {
-        if ((part === "&&" && last.isError) || (part === "||" && !last.isError)) {
-          break;
-        }
-        if (!part.trim() || ["&&", "||", ";"].includes(part)) {
-          continue;
-        }
-        last = run(part);
-        output.push(last.text);
-        note ??= last.note;
-      }
-      return { ...last, text: output.join("\n"), note };
+      return runScript(script, run);
     },
     state: () => ({ ...inner.state(), packed, batches }),
     problems(trace) {

@@ -43,10 +43,20 @@ for route in --route-on --route-off; do
   check
   [[ "$pid" != "$old" ]]
 done
+# Killed with SIGTERM, Chrome loses the tab every time and the cookie often.
+agent-browser open 'https://example.com/?last-moment' >/dev/null
+agent-browser eval 'document.cookie="lastmoment=session"' >/dev/null
+pid=$(readlink "$profile/SingletonLock")
+pid=${pid##*-}
 "${owner[@]}" close "$profile"
 [[ $("${owner[@]}" status "$profile") == stopped ]]
+python3 - "$profile/Default/Cookies" <<'PY'
+import sqlite3, sys
+assert sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM cookies WHERE name = 'lastmoment'").fetchone()
+PY
 [[ ! -e /proc/$pid/exe ]]
 ln -sfn "$(hostname)-$$" "$profile/SingletonLock"
 "${owner[@]}" close "$profile"
 desktop >/dev/null
 check
+curl -fsS http://127.0.0.1:9222/json | grep -q 'example.com/?last-moment'

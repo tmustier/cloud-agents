@@ -1,7 +1,7 @@
 import type { AgentAsk, AgentRow } from "./agent-row.ts";
 import { awaitedBy } from "./awaited.ts";
 import { moment, scheduleLabel } from "./schedule-label.ts";
-import { watchLabel } from "./watch-label.ts";
+import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 /**
  * Whose move it is: its owner's, the agent's own, that of something it waits for, or nobody's. `standing` agents keep
@@ -20,9 +20,10 @@ type Moving = Pick<
 	"status" | "asks" | "activity" | "needsYou" | "pendingApprovals" | "retry" | "watches" | "schedules" | "archivedAt"
 >;
 
-/** What a watch on GitHub waits for: a commit's checks, or whatever comes on an issue or a pull request. */
+/** The runner or GitHub news an agent is waiting for. */
 export function awaitedNews(url: string): string {
 	const label = watchLabel(url);
+	if (isRunnerWatch(url)) return label;
 	return `${label.includes("@") ? "the checks of" : "news of"} ${label}`;
 }
 

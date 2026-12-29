@@ -13,6 +13,7 @@ import { isOwnWork } from "./scheduled.ts";
  * What only a time or news brings back is under Scheduled instead (`timelineOf`), and what is over for good in the Archive.
  */
 export const SECTIONS = [
+  { name: "sent", heading: "Just sent" },
   { name: "pinned", heading: "Pinned" },
   { name: "needsYou", heading: "Needs you" },
   { name: "ready", heading: "Ready" },
@@ -34,6 +35,10 @@ export type Section = {
 /** The agent on screen and the section it was in when it was opened, which reading it doesn't take it out of. */
 export type Kept = { readonly id: string; readonly section: SectionName };
 
+/** The agents that what was just said went to. */
+type Sent = Pick<ReadonlyMap<string, unknown>, "has">;
+const NOTHING_SENT: Sent = new Map<string, unknown>();
+
 // The owner's number: "maybe try 3 days".
 const QUIET_MS = 3 * 24 * 3_600_000;
 
@@ -42,7 +47,11 @@ export const isInMiddle = (agent: AgentRow): boolean =>
   awaitedBy(agent).watches.length > 0 ||
   (agent.schedules ?? []).some((row) => isOwnWork(agent, row));
 
-function sectionOf(node: AgentNode, now: number): SectionName | undefined {
+function sectionOf(
+  node: AgentNode,
+  now: number,
+  sent: Sent = NOTHING_SENT,
+): SectionName | undefined {
   const { agent } = node;
   if (agent.archivedAt !== undefined) {
     return undefined;
@@ -51,6 +60,9 @@ function sectionOf(node: AgentNode, now: number): SectionName | undefined {
     return "shared";
   }
   const family = familyOf(node);
+  if (sent.has(agent.id)) {
+    return "sent";
+  }
   if (isPutOff(agent, family, now)) {
     return undefined;
   }
@@ -127,10 +139,12 @@ export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
   now: number,
   kept?: Kept,
+  sent?: Sent,
 ): Array<Section> {
   const placed = treesOf(agents).flatMap((node) => {
-    const section = sectionOf(node, now);
-    const isKept = kept !== undefined && keepsSection(kept, node.agent.id, section);
+    const section = sectionOf(node, now, sent);
+    const isKept =
+      section !== "sent" && kept !== undefined && keepsSection(kept, node.agent.id, section);
     const placedSection = isKept ? kept.section : section;
     return placedSection === undefined ? [] : [{ node, section: placedSection }];
   });

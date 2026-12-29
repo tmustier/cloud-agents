@@ -354,6 +354,13 @@ export type SandboxActivity = {
 type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) => Promise<void> };
 
 /**
+ * The machine's first process, which gets every program whose parent has gone. Bash clears those away when they end, where
+ * `sleep infinity` kept them all: one sandbox had 6,000, and what looks through the processes took minutes. It waits on a
+ * pipe that nobody writes to, as `READ_LEFT` would take a child of it for something the agent started.
+ */
+export const WAIT_FOREVER = `exec bash -c 'exec 3<> <(:); while :; do read -r -u 3; done'`;
+
+/**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
  * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
@@ -417,6 +424,8 @@ export class Sandbox {
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
+  /** The machine whose end would come as a surprise. */
+  #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
@@ -569,6 +578,7 @@ export class Sandbox {
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      this.#watch();
       if (!this.#restoring.get()) {
         this.terminal.recover(this.#shellUntil);
         if (!this.#workedAt) {
@@ -1381,7 +1391,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
+          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
         ];
         this.#running = adaptive(this.#instance)
           ? larger(this.#instance, await this.#size.preferred())
@@ -1507,6 +1517,7 @@ export class Sandbox {
           restoreMs,
           launchMs: Date.now() - launching,
         });
+        this.#watch();
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
@@ -1553,6 +1564,27 @@ export class Sandbox {
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     this.noteActivity();
+  }
+
+  /** Records a machine that ends by itself, which its next user would only notice by what is missing. */
+  #watch(): void {
+    const machine = Symbol();
+    this.#watched = machine;
+    void this.#container
+      .monitor()
+      .then(() => "it exited", formatError)
+      .then((reason) => {
+        if (this.#watched === machine && !this.#container.running) {
+          this.#watched = undefined;
+          this.#record({
+            event: "sandbox_stopped",
+            instance: this.#running,
+            ...this.#allocation(),
+            why: "lost",
+            reason,
+          });
+        }
+      });
   }
 
   #rememberActivity(): void {
@@ -1672,6 +1704,7 @@ export class Sandbox {
         await this.#transition.catch(() => {});
       }
       if (this.#container.running) {
+        this.#watched = undefined;
         await this.#container.destroy(reason);
         this.#record({
           event: "sandbox_stopped",

@@ -8,7 +8,7 @@
 | `/new`, `/new?project=<id or none>` | New agent with the requested project or no project. An unavailable explicit choice is not silently replaced by another. |
 | `/a/<id>` | The conversation. Adding `#m<entry>` or `#m<entry>-<part>` can load earlier history to find a message. |
 | `/a/<id>/changes`, `/a/<id>/desktop`, `/a/<id>/portal/<port>` | A work panel. The panel can explain that an old link is unavailable. |
-| `/scheduled`, `/usage`, `/settings` | Scheduled, Usage and the scrolling Settings page. The old `/standing` link still opens Scheduled. |
+| `/scheduled`, `/settings/models`, `/cost`, `/settings` | Scheduled, Models, Cost and the scrolling Settings page. The old `/standing` link still opens Scheduled, and `/usage` opens Cost. |
 | `/settings/<part>` | Models, Connections, Secrets, Your details, Projects, Members, Voice or Platform keys. An ordinary index press scrolls within Settings without changing the address. On a phone the back arrow is “All agents”. |
 
 A route identifies an agent, not a name or a project. A rename does not break a message link. A portal address on its own host requires a separate session. The list filter, a fold, an open sheet, a picture viewer and a draft are not part of a shared chat address.
@@ -37,7 +37,7 @@ New agent illustrates why navigation and submission are independent: a start can
 
 ## Staying up to date
 
-After the first visit the page opens from the device, without waiting for the network, and draws the last list from there. When a release is out, it first gets all of the newer page and then loads it, unless the owner has begun to do something. A first visit, or one after a sign-in, comes over the network: that document can include a list, workspace, models and an agent snapshot. The visible page normally refreshes list and approvals together every five seconds. The chat has a stream of its own and can open from a recent copy. “Reconnecting…” means the visible chat may be behind. A failed list read, or one that takes over six seconds, can leave the saved list and a notice with its age. The two views can disagree briefly. A fresh stream can report a parked tool or a stopped run before the next list read. Suggested replies require a matching, settled conversation. The end must have come into view on a visible page. [Read and unread](agent-states.md#unread-and-needs-you).
+After the first visit the page opens from the device, without waiting for the network, and draws the last list from there. When a release is out, it first gets all of the newer page and then loads it, unless the owner has begun to do something. A first visit, or one after a sign-in, comes over the network: that document can include a list, workspace, models and an agent snapshot. The visible page normally refreshes list and approvals together every five seconds. The chat has a stream of its own and can open from a recent copy: the page fetches the likeliest next chats and those of the rows on screen ahead, and keeps the end of 12 recent ones on the device. “Reconnecting…” means the visible chat may be behind. A failed list read, or one that takes over six seconds, can leave the saved list and a notice with its age. The two views can disagree briefly. A fresh stream can report a parked tool or a stopped run before the next list read. Suggested replies require a matching, settled conversation. The end must have come into view on a visible page. [Read and unread](agent-states.md#unread-and-needs-you).
 
 ## Sign-in
 

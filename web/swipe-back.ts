@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { RefObject } from "react";
 import { DRAG_SURFACE, tickDrag } from "./haptics.ts";
-import { back, useNarrow } from "./hooks.ts";
+import { back, endSlide, useNarrow } from "./hooks.ts";
 import { placeAt } from "./places.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
 
@@ -95,6 +95,9 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       move: ({ screen, target }, by) => {
         clearTimeout(settling?.timer);
         settling = undefined;
+        if (moving !== screen) {
+          endSlide();
+        }
         moving = screen;
         const under = placeAt(to);
         element.dataset["peek"] = under === undefined ? "" : under === "threads" ? "list" : "place";

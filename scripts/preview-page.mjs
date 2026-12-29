@@ -1,5 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
-// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
+import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { sinceAsked } from "../src/since-asked.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
@@ -81,6 +83,15 @@ function agent(id, name, ago, more = {}) {
   };
 }
 
+const FORECAST = {
+  id: "forecast-page",
+  name: "forecast.html",
+  contentType: "text/html; charset=utf-8",
+  size: 900,
+};
+const drawn = (id, name) => ({ id, name, contentType: "image/svg+xml", size: 900 });
+
+const only = process.env.PREVIEW_ONLY?.split(",");
 const agents = [
   agent("3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f", "Mobile UI design critique", 40 * MINUTE, {
     parentId: "devloop",
@@ -144,6 +155,43 @@ const agents = [
           { label: "Try more places first", effect: "About ten more minutes." },
         ],
         pick: "Open it",
+      },
+    ],
+  }),
+  agent("forecast", "Forecast screen", 6 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "2 questions: How shall the week look?",
+    replies: [],
+    asks: [
+      {
+        id: "week",
+        question: "How shall the week look?",
+        options: [
+          {
+            label: "Bars",
+            about: "Rain at a glance, less room for the temperature.",
+            effect: "I build it today.",
+            shows: drawn("forecast-bars", "bars.svg"),
+          },
+          {
+            label: "A line",
+            about: "Shows how the days follow each other.",
+            effect: "I build it today.",
+            shows: drawn("forecast-line", "line.svg"),
+          },
+          { label: "Try both", about: "A switch at the top changes it.", shows: FORECAST },
+          { label: "Leave it as it is" },
+        ],
+        pick: "A line",
+      },
+      {
+        id: "forecast-release",
+        question: "Release the new icons?",
+        shows: drawn("forecast-icons", "icons.svg"),
+        options: [{ label: "Release them" }, { label: "Wait" }],
+        pick: "Release them",
       },
     ],
   }),
@@ -379,6 +427,32 @@ const agents = [
     ],
     activity: "Mended two links in the footer",
   }),
+  agent("patches", "Security patches", 25 * MINUTE, {
+    repo: APP,
+    schedules: [
+      {
+        id: "s9",
+        name: "Watch for weather-app security patches",
+        time: { everyMinutes: 30 },
+        message:
+          "Read what GitHub says about weather-app's packages, and update those with a hole.",
+        script: "node scripts/patches.mjs",
+        maxMinutes: 10,
+        nextAt: now + 5 * MINUTE,
+        last: { at: now - 25 * MINUTE, result: "quiet" },
+        runs: { all: 96, woke: 2 },
+      },
+    ],
+    activity: "Named the schedule",
+  }),
+  ...["Update the map library", "Read the sign-in code", "Try the new image parser"].map(
+    (name, index) =>
+      agent(`patch-${index}`, name, (index + 1) * HOUR, {
+        repo: APP,
+        parentId: "patches",
+        activity: "Done, nothing left open",
+      }),
+  ),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -404,7 +478,7 @@ const agents = [
     access: "prompt",
     activity: "Two of three venues answered",
   }),
-];
+].filter(({ id }) => only === undefined || only.includes(id));
 
 const workspace = {
   me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
@@ -537,6 +611,21 @@ const answered = (id, text, at) => ({
   cached: 0.93,
 });
 
+const calls = (id, callId, name, args, at) => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "tool_call", callId, name, arguments: args }],
+  at,
+});
+const results = (id, callId, name, text, at) => ({
+  id,
+  role: "tool",
+  parts: [{ type: "tool_result", callId, name, text, isError: false }],
+  at,
+});
+const sentAs = (id, name, type = "image/svg+xml") =>
+  `Uploaded file "${name}" (900 bytes, ${type}). fileId=${id}`;
+
 const REPORT = `All lanes are merged and the checks pass. Here is where things stand.
 
 **What changed**
@@ -598,7 +687,74 @@ const previewPhoto = (bg1, bg2, label, sub) => ({
   body: `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="520" cy="90" r="110" fill="rgba(255,255,255,0.1)"/><circle cx="120" cy="310" r="140" fill="rgba(0,0,0,0.14)"/><text x="32" y="294" fill="#fff" font-family="system-ui,sans-serif" font-size="30" font-weight="700">${label}</text><text x="32" y="328" fill="rgba(255,255,255,0.82)" font-family="system-ui,sans-serif" font-size="18">${sub}</text></svg>`,
 });
 
+const drawing = (width, height, marks) => ({
+  type: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#1d3557"/><g fill="#f6d9c8" stroke="#f6d9c8">${marks}</g></svg>`,
+});
+
+const chart = (paper, ink, bar) => ({
+  type: "image/svg+xml",
+  body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 700" width="390" height="700"><rect width="100%" height="100%" fill="${paper}"/><text x="28" y="80" fill="${ink}" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Rain this week</text><g fill="${bar}">${[
+    220, 90, 160, 300, 260, 120, 60,
+  ]
+    .map(
+      (high, day) =>
+        `<rect x="${30 + day * 48}" y="${560 - high}" width="32" height="${high}" rx="8"/>`,
+    )
+    .join("")}</g><g fill="${ink}" font-family="system-ui,sans-serif" font-size="18">${[
+    "M",
+    "T",
+    "W",
+    "T",
+    "F",
+    "S",
+    "S",
+  ]
+    .map((letter, day) => `<text x="${38 + day * 48}" y="596">${letter}</text>`)
+    .join("")}</g></svg>`,
+});
+
 const PREVIEW_FILES = new Map([
+  ["charts-light", chart("#ffffff", "#c4c8d4", "#4d7cff")],
+  ["charts-dark", chart("#181a30", "#f3e9e2", "#8fb0ff")],
+  [
+    "forecast-bars",
+    drawing(
+      390,
+      700,
+      [220, 90, 160, 300, 260, 120, 60]
+        .map(
+          (high, day) =>
+            `<rect x="${30 + day * 48}" y="${600 - high}" width="32" height="${high}" rx="8"/>`,
+        )
+        .join(""),
+    ),
+  ],
+  [
+    "forecast-line",
+    drawing(
+      390,
+      700,
+      `<path d="M30 420L84 330 138 380 192 240 246 290 300 410 354 470" fill="none" stroke-width="8"/>`,
+    ),
+  ],
+  [
+    "forecast-icons",
+    drawing(
+      800,
+      320,
+      [120, 310, 500, 690].map((x) => `<circle cx="${x}" cy="160" r="60"/>`).join(""),
+    ),
+  ],
+  [
+    "forecast-page",
+    {
+      type: "text/html; charset=utf-8",
+      body: livePage(
+        `<main style="padding:24px"><h1>This week</h1><button onclick="week.textContent = week.textContent === 'Bars' ? 'Line' : 'Bars'">Switch</button><p id="week">Bars</p></main>`,
+      ),
+    },
+  ],
   [
     "photo-odenbar",
     previewPhoto("#3b281c", "#8c5132", "O'denbar UMAMI", "Dashi oden counter · Macleay St"),
@@ -1062,6 +1218,25 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       answered(8, "👍", start + 6 * MINUTE),
     ];
   }
+  if (id === "patches") {
+    return [
+      ...chatOf({ task, updatedAt: updatedAt - HOUR, activity }),
+      said(
+        5,
+        `[source=agent author=Scheduled page requester=works]\n\nAda agreed that repeating jobs without a name should get one, so that her Scheduled page says what they are. Yours is the one every 30 minutes with a script ("Read what GitHub says about weather-app…"). A schedule can't be renamed, so add it again with the same interval, script, \`script_minutes\` and message, and a name.\n\nThen stop the old one, and tell me the name and the new id.`,
+        updatedAt - 2 * MINUTE,
+        { source: "agent", author: "Scheduled page" },
+      ),
+      ...chatOf({ task, updatedAt: updatedAt - MINUTE, activity })
+        .slice(1, 3)
+        .map((entry, index) => ({ ...entry, id: 6 + index })),
+      answered(
+        8,
+        "**Watch for weather-app security patches** — `05f8ffce`. Verified the replacement and stopped the old schedule. The script, instructions and 30-minute interval are unchanged.",
+        updatedAt,
+      ),
+    ];
+  }
   if (id === "theirs-prompt") {
     const envelope = "[source=user author=ada requester=ada]\n\n";
     return [
@@ -1074,7 +1249,52 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
     ];
   }
   if (id === "merged") {
-    return [...chatOf({ task, updatedAt, activity }).slice(0, 3), answered(4, HANDED, updatedAt)];
+    const steps = Array.from({ length: 30 }, (_, step) => [
+      calls(8 + step * 2, `look-${step}`, "bash", { command: "npm test" }, start + 3 * MINUTE),
+      results(9 + step * 2, `look-${step}`, "bash", "212 passed", start + 3 * MINUTE),
+    ]).flat();
+    return [
+      said(
+        1,
+        "the charts are blinding at night, can they follow the phone’s dark mode like the rest of the app? also the legend is hard to read",
+        start,
+        { files: [drawn("charts-light", "IMG_1852.jpg")] },
+      ),
+      answered(2, "I’ll look at where the charts take their colours from.", start + 1000),
+      calls(3, "sent", "send_file", { path: "after.png" }, start + 2 * MINUTE),
+      results(
+        4,
+        "sent",
+        "send_file",
+        `${sentAs("charts-dark", "after.svg")}\nBefore it: ${sentAs("charts-light", "before.svg")}\nShown before and after: The week’s rain, at night`,
+        start + 2 * MINUTE,
+      ),
+      ...steps,
+      answered(70, HANDED, updatedAt - 2 * MINUTE),
+      said(
+        71,
+        "[source=agent author=Faster start-up requester=ada]\n\nIs main free? I’d like to release next.",
+        updatedAt - MINUTE,
+        { source: "agent", author: "Faster start-up" },
+      ),
+      answered(72, "Yes, main is free: my release is out. Nothing of mine is waiting.", updatedAt),
+    ];
+  }
+  if (id === "pushed") {
+    return [
+      said(
+        1,
+        "Which way shall the week be drawn?\n→ Bars, but make the days easier to tell apart",
+        start,
+      ),
+      calls(2, "page", "send_file", { path: "week.html" }, start + MINUTE),
+      results(3, "page", "send_file", sentAs("forecast-page", "week.html", "text/html"), start),
+      answered(
+        4,
+        "The bars are in the page above, with more room between the days. The new tiles load in half the time.",
+        updatedAt,
+      ),
+    ];
   }
   if (id === "devloop") {
     return [
@@ -1610,6 +1830,12 @@ const READS = {
   entries: () => ({ entries: [] }),
 };
 const WRITES = {
+  skip: (one, { ids }) => {
+    one.asks = one.asks.filter(({ id }) => !ids.includes(id));
+    if (one.asks.length === 0) {
+      one.needsYou = undefined;
+    }
+  },
   messages: (one, { text, answers, steer, id }) => {
     const said = (answers ?? []).map(({ id, text: answer }) => {
       const ask = one.asks.find((other) => other.id === id);
@@ -2169,6 +2395,9 @@ async function answer(method, path, body, query) {
     notified = method === "GET" ? notified : id !== "remove";
     return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
   }
+  if (kind === "said") {
+    return id === undefined ? sayOf(body) : sendOne(id, Number(action), body.to);
+  }
   if (kind !== "agents") {
     return undefined;
   }
@@ -2213,6 +2442,63 @@ async function answer(method, path, body, query) {
     drafts.get(id)?.delete(body.draftRevision);
   }
   return answer ?? { ok: true };
+}
+
+const sayings = new Map();
+const FILLERS = new Set(["about", "should", "there", "their", "would", "which", "please"]);
+
+/** The preview's way of sorting: a sentence goes to the thread that has one of its longer words in its name. */
+function sayOf({ key, text }) {
+  const parts = text.split(/(?<=[.?!]) /).map((words) => {
+    const long = (words.toLowerCase().match(/[a-z]{5,}/g) ?? []).filter((one) => !FILLERS.has(one));
+    const known = agents.find(
+      ({ name, parentId, archivedAt }) =>
+        parentId === undefined &&
+        archivedAt === undefined &&
+        long.some((word) => name.toLowerCase().includes(word)),
+    );
+    const said = { words, files: 0, isNew: false, isTakenBack: false };
+    if (words.endsWith("?")) {
+      const about = known ?? agents[0];
+      const last = `${about.name} is the one to look at: ${about.activity ?? "it has nothing new"}.`;
+      return { ...said, answer: { text: last, about: [about.id] } };
+    }
+    return { ...said, ...goes(words, known?.id ?? "new") };
+  });
+  sayings.set(key, parts);
+  return parts;
+}
+
+function goes(words, to) {
+  if (to === "none") {
+    return { agent: undefined, isNew: false, isTakenBack: true };
+  }
+  const isNew = to === "new";
+  const made = isNew
+    ? agent(randomUUID(), words.replace(/[.?!]$/, "").slice(0, 60), 0, { task: words })
+    : agents.find(({ id }) => id === to);
+  if (isNew) {
+    agents.unshift(made);
+    chats.set(made.id, []);
+  }
+  hear(made, words);
+  return { agent: { id: made.id, name: made.name }, isNew, isTakenBack: false };
+}
+
+function sendOne(key, at, to) {
+  const parts = sayings.get(key);
+  const part = parts?.[at];
+  if (part === undefined) {
+    return undefined;
+  }
+  if (part.isNew) {
+    agents.splice(
+      agents.findIndex(({ id }) => id === part.agent.id),
+      1,
+    );
+  }
+  Object.assign(part, { answer: undefined }, goes(part.words, to));
+  return parts;
 }
 
 const TYPES = {
@@ -2273,6 +2559,18 @@ const serve = async (request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify({ type: "snapshot", entries: entriesOf(readOne), live: live(readOne.id) }),
+      );
+      return;
+    }
+    const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];
+    const askedOne = agents.find((one) => one.id === asked);
+    if (askedOne !== undefined) {
+      const newestFirst = async function* () {
+        yield* entriesOf(askedOne).toReversed();
+      };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify(await sinceAsked(newestFirst(), askedOne.parentId !== undefined)),
       );
       return;
     }

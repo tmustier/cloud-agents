@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
-import { claimWarmStream, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
+import { chatsAhead } from "../web/chats-ahead.ts";
+import { claimWarmStream, endOf, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
@@ -132,15 +133,15 @@ describe("the line under an agent's name", () => {
 });
 
 describe("chats kept for another visit", () => {
-  it("are the 30 opened last", () => {
+  it("are the 40 opened last", () => {
     const chat = { timeline: { entries: [], live: IDLE }, known: { entries: [] } };
-    for (let index = 0; index <= 30; index++) {
+    for (let index = 0; index <= 40; index++) {
       keep(`a${index}`, chat);
     }
     expect(kept("a0")).toBeUndefined();
     expect(kept("a1")).toEqual(chat);
     keep("a1", chat);
-    keep("a31", chat);
+    keep("a41", chat);
     expect(kept("a1")).toEqual(chat);
     expect(kept("a2")).toBeUndefined();
   });
@@ -198,5 +199,43 @@ describe("the line for the agents one started", () => {
         agent("c"),
       ]),
     ).toBe("3 agents · 1 working · 1 asks you");
+  });
+});
+
+const entry = (id: number, characters: number) => ({
+  id,
+  role: "assistant" as const,
+  parts: [{ type: "text" as const, text: "x".repeat(characters) }],
+});
+
+describe("chats that are ready before they are opened", () => {
+  it("keeps the end of a long chat on the device, and where the rest can be read from", () => {
+    const entries = [entry(1, 60_000), entry(2, 60_000), entry(5, 30_000)];
+    expect(endOf({ entries, earlier: undefined })).toEqual({
+      entries: entries.slice(1),
+      earlier: 1,
+    });
+    expect(endOf({ entries: entries.slice(1), earlier: 1 })).toEqual({
+      entries: entries.slice(1),
+      earlier: 1,
+    });
+  });
+
+  it("fetches the likeliest next ones first, then those on screen, and one at work only once", () => {
+    const likely = [1, 2, 3, 4, 5, 6].map((at) =>
+      agent(`asks-${at}`, { needsYou: "question", updatedAt: 10 - at }),
+    );
+    const agents = [
+      agent("open", { unread: true, updatedAt: 99 }),
+      agent("quiet", { updatedAt: 3 }),
+      agent("working", { status: "running", updatedAt: 4 }),
+      agent("below", { updatedAt: 5 }),
+      ...likely,
+    ];
+    expect(chatsAhead(agents, "open", ["open", "asks-1", "working", "quiet"])).toEqual([
+      ...likely.map(({ id, updatedAt }) => ({ id, updatedAt, isPersisted: true })),
+      { id: "working", updatedAt: undefined, isPersisted: false },
+      { id: "quiet", updatedAt: 3, isPersisted: false },
+    ]);
   });
 });

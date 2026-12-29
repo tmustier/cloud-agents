@@ -3,6 +3,7 @@ import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
+import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -582,6 +583,7 @@ const CHIP_ICONS = {
   path: <AttachFileIcon />,
   comment: <AddCommentIcon />,
   answer: <CheckCircleIcon />,
+  reply: <ReplyIcon />,
 };
 
 function MessageChipView({ chip }: { chip: Exclude<MessageChip, { kind: "file" }> }) {

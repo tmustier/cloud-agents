@@ -9,6 +9,7 @@ export function fixtureFiles(project: (path: string) => Reply) {
       `# ${name}\n${description}`,
     ]),
   );
+  files.set("/run/project/log", "Project checkout ready in /workspace.");
   const read = (path: string): Reply => {
     const text = files.get(path);
     return text === undefined ? project(path) : { text };
@@ -21,7 +22,7 @@ export function fixtureFiles(project: (path: string) => Reply) {
     const [raw = ""] = match[1].split(/\s*\|/);
     const [source = "", out] = raw.replaceAll(/["']/g, "").split(/\s*>\s*/);
     const paths = source
-      .replace(/^-n\s+\d+(?:,\d+p)?\s+|^-\d+\s+/, "")
+      .replace(/^(?:-[nc]\s+\d+(?:,\d+p)?|-\d+|-n)\s+/, "")
       .trim()
       .split(/\s+/);
     const results = paths.flatMap((path) => {
@@ -30,12 +31,14 @@ export function fixtureFiles(project: (path: string) => Reply) {
         ? list[2].split(",").map((item) => read(`${list[1]}${item}${list[3]}`))
         : [read(path)];
     });
-    const text = results.map((result) => result.text).join("\n");
+    const text = excerpt(results.map((result) => result.text).join("\n"), command);
     if (results.some((result) => result.isError)) {
       return { text, isError: true };
     }
-    if (out && /^\/tmp\/[\w.-]+$/.test(out)) {
-      files.set(out, text);
+    if (out) {
+      if (/^\/tmp\/[\w.-]+$/.test(out)) {
+        files.set(out, text);
+      }
       return { text: "" };
     }
     return { text };
@@ -43,7 +46,78 @@ export function fixtureFiles(project: (path: string) => Reply) {
   return { read, show };
 }
 
-/** Keep the semicolons of quoted arguments, such as a Python row-count check, inside their command. */
-export function commands(script: string): Array<string> {
-  return script.match(/(?:[^"';&|\n]|"[^"]*"|'[^']*'|\|(?!\|)|&(?!&))+|&&|\|\||;|\n/g) ?? [];
+function excerpt(text: string, command: string): string {
+  const match = /^(head|tail)\s+-(?:([nc])\s*)?(\d+)(?:\s|$)/.exec(command);
+  if (!match) {
+    return text;
+  }
+  const count = Number(match[3]);
+  const start = match[1] === "head";
+  if (match[2] === "c") {
+    return start ? text.slice(0, count) : text.slice(Math.max(0, text.length - count));
+  }
+  const lines = text.split("\n");
+  return (start ? lines.slice(0, count) : lines.slice(Math.max(0, lines.length - count))).join(
+    "\n",
+  );
+}
+
+export function shellParts(script: string): Array<string> {
+  return (
+    script.match(
+      /[ \t]*python3? +-[ \t]*<<[ \t]*(["']?)(\w+)\1[ \t]*\n[\s\S]*?^\2(?=\n|$)|(?:[^"';&|\n]|"[^"]*"|'[^']*'|\|(?!\|)|&(?!&))+|&&|\|\||;|\n/gm,
+    ) ?? []
+  );
+}
+
+function workspace(line: string, last: Reply): Reply | undefined {
+  const cmd = line.replaceAll(/["']/g, "");
+  if (/^cd (?:-- )?(?:\/workspace|\.|\$\(git rev-parse --show-toplevel\))\/?$/.test(cmd)) {
+    return { text: "" };
+  }
+  if (cmd === "pwd" || cmd === "git rev-parse --show-toplevel") {
+    return { text: "/workspace" };
+  }
+  if (/^echo(?: (?:---.*|== .*|[\w ]*exit[= ]\$\?))?$/i.test(cmd)) {
+    return { text: cmd.slice(5).replace("$?", last.isError ? "1" : "0") };
+  }
+  return undefined;
+}
+
+export function runScript(
+  script: string,
+  run: (line: string) => Reply,
+  observe?: (text: string) => void,
+): Reply {
+  let last: Reply = { text: "" };
+  let note: string | undefined;
+  let skip = false;
+  const output: Array<string> = [];
+  for (const part of shellParts(script)) {
+    if (part === "&&" || part === "||") {
+      skip = part === "&&" ? !!last.isError : !last.isError;
+      continue;
+    }
+    const trimmed = part.trim();
+    if (!trimmed || part === ";") {
+      continue;
+    }
+    if (skip) {
+      skip = false;
+      continue;
+    }
+    const pipe = /\s*\|\s*((?:head|tail)\s+-(?:[nc]\s*)?\d+)$/.exec(trimmed);
+    const line = trimmed.slice(0, pipe?.index).replace(/\s+2>(?:&1|\/dev\/null)$/, "");
+    const builtin = workspace(line, last);
+    last = builtin ?? run(line);
+    note ??= last.note;
+    const text = pipe?.[1] ? excerpt(last.text, pipe[1]) : last.text;
+    if (!builtin) {
+      observe?.(text);
+    }
+    if (text) {
+      output.push(text);
+    }
+  }
+  return { ...last, text: output.join("\n"), ...(note && { note }) };
 }

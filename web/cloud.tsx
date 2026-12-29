@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
 export type Mood = "open" | "glad" | "asleep";
@@ -248,6 +249,70 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
           <span>z</span>
         </>
       )}
+    </div>
+  );
+}
+
+/** The cloud to play with while something loads: it looks at what points at the page, and hops when it is poked. */
+function PokedCloud() {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [pokes, setPokes] = useState(0);
+  const [isGlad, setGlad] = useState(false);
+  useEffect(() => {
+    if (pokes === 0) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setGlad(false), GLAD_MS);
+    return () => clearTimeout(timer);
+  }, [pokes]);
+  useEffect(() => {
+    const lookAt = ({ clientX, clientY }: PointerEvent) => {
+      const cloud = ref.current;
+      if (cloud === null) {
+        return;
+      }
+      const { left, top, width, height } = cloud.getBoundingClientRect();
+      const x = clientX - (left + width / 2);
+      const y = clientY - (top + height / 2);
+      const far = Math.max(width, Math.hypot(x, y));
+      cloud.style.setProperty("--look-x", String(x / far));
+      cloud.style.setProperty("--look-y", String(y / far));
+    };
+    window.addEventListener("pointerdown", lookAt, { passive: true });
+    window.addEventListener("pointermove", lookAt, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", lookAt);
+      window.removeEventListener("pointermove", lookAt);
+    };
+  }, []);
+  useEffect(() => ticks(ref.current), []);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="poked"
+      aria-hidden="true"
+      tabIndex={-1}
+      onClick={() => {
+        setPokes((before) => before + 1);
+        setGlad(true);
+      }}
+    >
+      <span key={pokes} data-hop={pokes > 0 ? "" : undefined}>
+        <Cloud mood={isGlad ? "glad" : "open"} />
+      </span>
+    </button>
+  );
+}
+
+/** Stands in for a chat until it is read: whose it is and where it stands, as the list knows it, under the cloud. */
+export function ChatCover({ name, line }: { name: string | undefined; line?: string | undefined }) {
+  return (
+    <div className="cover" role="status">
+      <PokedCloud />
+      {name !== undefined && <h2>{name}</h2>}
+      {line !== undefined && <p>{line}</p>}
+      <p className="quiet">Loading…</p>
     </div>
   );
 }

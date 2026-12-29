@@ -34,6 +34,7 @@ export async function answerModel(request: Request): Promise<Response> {
   const turn =
     observed(body["messages"]) ??
     judged(body["messages"]) ??
+    sorted(body["messages"]) ??
     nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
   return new Response(events(String(body["model"]), turn, wordMs), {
@@ -101,7 +102,10 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: isStuck ? "STUCK: it makes the same call again and again" : "OK" };
 }
 
-/** What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open. */
+/**
+ * What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open.
+ * It names the agent only when its first message says "This is about …", as a model may leave the name out.
+ */
 function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   const [asked = ""] = messages.flatMap(blocks).map(textOf);
   const answer = /<answer>\n([\s\S]*)\n<\/answer>/.exec(asked)?.[1];
@@ -110,7 +114,43 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
     return undefined;
   }
   const replies = needsAnswer ? ["Yes", "No"] : [];
-  return { text: JSON.stringify({ status: answer, needsAnswer, replies, stillOpen: true }) };
+  const first = /<first_message>\n([\s\S]*)\n<\/first_message>/.exec(asked)?.[1];
+  const title = /^This is about (.+?)\./.exec(first ?? "")?.[1];
+  return { text: JSON.stringify({ title, status: answer, needsAnswer, replies, stillOpen: true }) };
+}
+
+/**
+ * How a model sorts "Things: One. Two. Three?": what has a thread's name in it goes to that thread, a question is about
+ * them all, and the rest starts new ones; and what it answers to a question about threads.
+ */
+function sorted(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  const threads = (/^<threads>\n([\s\S]*?)\n<\/threads>/m.exec(asked)?.[1] ?? "")
+    .split("\n")
+    .map((line) => /^\d+\. (.*?)(?: \(.*?\))? \| /.exec(line)?.[1] ?? "");
+  if (/^<question>$/m.test(asked)) {
+    return { text: JSON.stringify({ answer: "The first one is on it.", threads: ["1"] }) };
+  }
+  const message = /^<message>\n([\s\S]*)\n<\/message>$/m.exec(asked)?.[1];
+  if (message === undefined || !asked.startsWith("<projects>")) {
+    return undefined;
+  }
+  const said = /^Things: ([\s\S]*)$/.exec(message)?.[1];
+  if (said === undefined) {
+    return { text: "Unsorted" };
+  }
+  const parts = said.split(/(?<=[.?]) /).map((words) => {
+    const at = threads.findIndex((name) => name !== "" && words.includes(name));
+    return {
+      begins: [words],
+      to: at !== -1 ? String(at + 1) : words.endsWith("?") ? "ask" : "new",
+      project: "",
+      name: words.replace(/\.$/, ""),
+      files: [],
+      about: [],
+    };
+  });
+  return { text: JSON.stringify({ parts }) };
 }
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */

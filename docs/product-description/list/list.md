@@ -12,7 +12,7 @@ In the preview, the projects stand at the top. “Pinned” has one family. In �
 
 ### Starting
 
-The list has no visible title; “Agents” is there for screen readers. A phone has the cloud that opens [the menu](places.md), the projects and Search in the bar. A wide screen has the search field and + in the bar, the other places below it, then the projects, and Usage and Settings at the foot. The phone’s + stays at bottom right; hold or slide from it to choose a project. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
+The list has no visible title; “Agents” is there for screen readers. A phone has the cloud that opens [the menu](places.md), the projects and Search in the bar. A wide screen has the search field and + in the bar, the other places below it, then the projects, and Models, Cost and Settings at the foot. The phone’s + stays at bottom right; hold or slide from it to choose a project. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
 
 Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families in the list, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list and + follow that choice; Search and the other places do not.
 

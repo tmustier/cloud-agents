@@ -1,6 +1,7 @@
 import { Loading, BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
+import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
@@ -13,9 +14,7 @@ import {
   memo,
   Suspense,
   useContext,
-  useLayoutEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -42,22 +41,25 @@ import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
-import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
+import { ago, lineOf, MarkSign, NodeSign, PressingMark } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
+import { Thumb } from "./decision.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence, useRetained } from "./held.tsx";
 import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
-import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
-import { handBackOf } from "./hand-back.ts";
+import { Fold } from "./fold.tsx";
+import { handBackOf, leadOf } from "./hand-back.ts";
 import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
 import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
+import { NONE_ASKED, shownFor } from "./shown.ts";
+import type { AskedNow } from "./shown.ts";
 import { open, Pictures, PictureStrip, Recording } from "./pictures.tsx";
 
 const DesktopShown = lazy(() =>
@@ -66,7 +68,6 @@ const DesktopShown = lazy(() =>
 const FileShown = lazy(() => import("./work-views.tsx").then((m) => ({ default: m.FileShown })));
 const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
 import type { Shot } from "./pictures.tsx";
-import { revealed } from "./reveal.ts";
 import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
 import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
@@ -91,6 +92,7 @@ export const ChatRow = memo(function ChatRow({
   target,
   waits,
   landings = NONE,
+  part,
 }: {
   row: Shown | Turn;
   agent: string;
@@ -107,9 +109,14 @@ export const ChatRow = memo(function ChatRow({
   waits?: string;
   /** The branches that the chat's last answer shows the way of. */
   landings?: ReadonlyArray<AgentLanding>;
+  /** Of an answer that a question belongs to: what stands above the question, or below it. */
+  part?: AnswerPart | undefined;
 }) {
   switch (row.kind) {
     case "message": {
+      if (row.agent !== undefined) {
+        return <FromAgent agent={agent} from={row.agent} row={row} target={target} waits={waits} />;
+      }
       const { answered, rest } = answeredIn(row.text);
       return (
         <Said
@@ -118,17 +125,7 @@ export const ChatRow = memo(function ChatRow({
           linked={row.key === target}
           text={row.images > 0 ? withoutPictureMarks(rest) : rest}
           files={row.files}
-          isAgents={row.agent !== undefined}
-          note={noteOf(
-            row.agent === undefined ? (
-              row.from === reader ? undefined : (
-                row.from
-              )
-            ) : (
-              <AgentLink agent={row.agent}>{row.from}</AgentLink>
-            ),
-            waits,
-          )}
+          note={noteOf(row.from === reader ? undefined : row.from, waits)}
           at={row.at}
           reactions={row.reactions}
         >
@@ -136,7 +133,10 @@ export const ChatRow = memo(function ChatRow({
           {answered.map((one) => (
             <div key={one.question} className="answered">
               <span className="quiet">{one.question}</span>
-              <b>{one.answer}</b>
+              <span className="chosen">
+                <AnsweredThumb agent={agent} answered={one} />
+                <b>{one.answer}</b>
+              </span>
               {onChange !== undefined && (
                 <button
                   type="button"
@@ -156,7 +156,14 @@ export const ChatRow = memo(function ChatRow({
     }
     case "answer":
       return (
-        <AnswerRow row={row} agent={agent} target={target} landings={landings} onQuote={onQuote} />
+        <AnswerRow
+          row={row}
+          agent={agent}
+          target={target}
+          landings={landings}
+          onQuote={onQuote}
+          part={part}
+        />
       );
     case "steps":
       return <StepsRow agent={agent} steps={row.steps} going={going} whole={whole} />;
@@ -171,7 +178,7 @@ export const ChatRow = memo(function ChatRow({
             </>
           }
         >
-          <Answer text={row.text} writing={false} />
+          <Others text={row.text} />
         </Fold>
       );
     case "marker":
@@ -184,7 +191,7 @@ export const ChatRow = memo(function ChatRow({
           }
           note={row.at !== undefined && <Clock at={row.at} />}
         >
-          <Answer text={row.text} writing={false} />
+          <Others text={row.text} />
         </Fold>
       );
     case "event":
@@ -225,14 +232,77 @@ export const ChatRow = memo(function ChatRow({
 const Waits = ({ children }: { children: string | undefined }) =>
   children === undefined ? null : <span className="waits"> · {children}</span>;
 
-const noteOf = (from: ReactNode, waits: string | undefined): ReactNode =>
-  from === undefined || waits === undefined ? (
-    (from ?? waits)
-  ) : (
-    <>
-      {from} · {waits}
-    </>
+const noteOf = (from: string | undefined, waits: string | undefined): string | undefined =>
+  from === undefined || waits === undefined ? (from ?? waits) : `${from} · ${waits}`;
+
+/** What others wrote to the agent, once its line is open. */
+const Others = ({ text, children }: { text: string; children?: ReactNode }) => (
+  <div className="turn others">
+    <Answer text={text} writing={false} />
+    {children}
+  </div>
+);
+
+/** What another agent wrote to this one. */
+function FromAgent({
+  agent,
+  from,
+  row,
+  target,
+  waits,
+}: {
+  agent: string;
+  from: string;
+  row: Extract<Row, { kind: "message" }>;
+  target: string | undefined;
+  waits: string | undefined;
+}) {
+  const isTarget = row.key === target;
+  const { reactions = NO_REACTIONS } = row;
+  const text = row.images > 0 ? withoutPictureMarks(row.text) : row.text;
+  return (
+    <div className="from-agent" id={`m${row.key}`} data-linked={isTarget ? "" : undefined}>
+      <Fold
+        title={
+          <>
+            Message from <AgentLink agent={from}>{row.from}</AgentLink>
+            <Waits>{waits}</Waits>
+          </>
+        }
+        note={reactions.length > 0 && <Reactions reactions={reactions} />}
+        preview={plainWords(text)}
+        target={isTarget ? row.key : undefined}
+      >
+        <Others text={text}>
+          {row.at !== undefined && (
+            <div className="acts">
+              <LinkButton agent={agent} id={row.key} />
+              <Clock at={row.at} />
+            </div>
+          )}
+        </Others>
+      </Fold>
+      <Brought agent={agent} row={row} />
+    </div>
   );
+}
+
+function Reactions({ reactions }: { reactions: ReadonlyArray<string> }) {
+  const [atFirst] = useState(reactions);
+  return (
+    <span
+      className="reactions"
+      role="img"
+      aria-label={`The agent reacted with ${reactions.join(" ")}`}
+    >
+      {reactions.map((one) => (
+        <span key={one} data-arrived={atFirst.includes(one) ? undefined : ""}>
+          {one}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 /** Red once the run ended with it; the agent goes on by itself otherwise. */
 function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going: boolean }) {
@@ -241,21 +311,23 @@ function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going:
   const span =
     isOver && from !== undefined && to !== undefined ? ` over ${spanWords(to - from)}` : "";
   return (
-    <p className={row.passed ? "quiet" : going ? "retrying" : "failed"}>
-      {row.text}
-      {times > 1 && (
-        <span className="tries">
-          Tried {times} times
-          {span}
-          {row.passed && ", then went on"}
-          {!isOver && from !== undefined && (
-            <>
-              {" since "}
-              <Clock at={from} />
-            </>
-          )}
-        </span>
-      )}
+    <p className={`aside ${row.passed ? "" : going ? "retrying" : "failed"}`}>
+      <span>
+        {row.text}
+        {times > 1 && (
+          <span className="tries">
+            Tried {times} times
+            {span}
+            {row.passed && ", then went on"}
+            {!isOver && from !== undefined && (
+              <>
+                {" since "}
+                <Clock at={from} />
+              </>
+            )}
+          </span>
+        )}
+      </span>
     </p>
   );
 }
@@ -269,10 +341,12 @@ export function Retrying({
   const now = useNow();
   const left = (retry?.at ?? 0) - now;
   return (
-    <p className="quiet retry">
+    <p className="aside">
       <MarkSign mark="retrying" />
-      {retry?.why !== undefined && `${retry.why} `}
-      {left < 1000 ? "Trying again…" : `Trying again in ${spanWords(left)}`}
+      <span>
+        {retry?.why !== undefined && `${retry.why} `}
+        {left < 1000 ? "Trying again…" : `Trying again in ${spanWords(left)}`}
+      </span>
     </p>
   );
 }
@@ -332,13 +406,13 @@ function Event({
   );
   const time = row.at !== undefined && <Clock at={row.at} />;
   return row.more === "" ? (
-    <p className="event">
+    <p className="aside">
       <span className="gist">{line}</span>
       {time}
     </p>
   ) : (
     <Fold title={line} note={time}>
-      <Answer text={row.more} writing={false} />
+      <Others text={row.more} />
     </Fold>
   );
 }
@@ -350,16 +424,45 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 
 export const SupersededViewsContext = createContext<ReadonlyMap<string, string>>(new Map());
 
+type AnswerPart = "lead" | "rest";
+
+/** What the questions of a chat showed. */
+export const AskedContext = createContext<AskedNow>(NONE_ASKED);
+
+function AnsweredThumb({ agent, answered }: { agent: string; answered: Answered }) {
+  const asked = useContext(AskedContext).asked.get(answered.question);
+  const shared = useSharedAgent(agent);
+  const shown = asked === undefined ? undefined : shownFor(asked, answered.answer);
+  if (asked === undefined || shown === undefined) {
+    return null;
+  }
+  const isOfOption = asked.options.some(({ label }) => label === shown.label);
+  return (
+    <Thumb
+      options={isOfOption ? asked.options : [{ label: shown.label, shows: shown.file }]}
+      chosen={shown.label}
+      agent={shared}
+    />
+  );
+}
+
 export function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
   const shared = useSharedAgent(agent);
   const superseded = useContext(SupersededViewsContext);
-  const pages = made.files.filter((file) => isLivePage(file.contentType));
-  const views = made.files.flatMap((file) => {
+  const { elsewhere, files: inQuestions } = useContext(AskedContext);
+  const files = made.files.filter(({ id }) => !inQuestions.has(id));
+  const asked = made.asked.filter(({ question }) => !elsewhere.has(question));
+  const pages = files.filter((file) => isLivePage(file.contentType));
+  const views = files.flatMap((file) => {
     const kind = uiViewKind(file.contentType);
     return kind === undefined ? [] : [{ file, kind }];
   });
   const viewIds = new Set(views.map(({ file }) => file.id));
+  const { changes, pictures, agents } = made;
+  if (changes.length + pictures.length + agents.length + files.length + asked.length === 0) {
+    return null;
+  }
   return (
     <div className="made">
       {made.changes.map((change) => (
@@ -368,7 +471,7 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
       <Files
         agent={agent}
-        files={made.files.filter((file) => !pages.includes(file) && !viewIds.has(file.id))}
+        files={files.filter((file) => !pages.includes(file) && !viewIds.has(file.id))}
       />
       {views.map(({ file: { id, name }, kind }) => {
         const shown = { id, shared, updatedBy: superseded.get(id) };
@@ -389,6 +492,18 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
           <LivePage id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
           <FileNote file={page} />
         </Fragment>
+      ))}
+      {asked.map(({ question, shows, options }) => (
+        <div key={question} className="answered">
+          <span className="quiet">{question}</span>
+          <span className="chosen">
+            {(shows === undefined ? options : [{ label: question, shows }]).map(
+              ({ label }, _, all) => (
+                <Thumb key={label} options={all} chosen={label} agent={shared} />
+              ),
+            )}
+          </span>
+        </div>
       ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
@@ -444,18 +559,20 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
   // As in the list: those that need their owner first, then those at work.
   const children = started.toSorted(childOrder);
   return (
-    <Fold
-      title={
-        <span className="below">
-          <Marks nodes={children} now={now} />
-          {startedWords(children.flatMap(familyOf))}
-        </span>
-      }
-    >
-      <AgentLines
-        lines={children.map((node) => ({ key: node.agent.id, name: node.agent.name, node }))}
-      />
-    </Fold>
+    <li>
+      <Fold
+        sign={
+          <PressingMark nodes={children} now={now}>
+            <AccountTreeIcon />
+          </PressingMark>
+        }
+        title={startedWords(children.flatMap(familyOf))}
+      >
+        <AgentLines
+          lines={children.map((node) => ({ key: node.agent.id, name: node.agent.name, node }))}
+        />
+      </Fold>
+    </li>
   );
 }
 
@@ -496,7 +613,6 @@ export function Said({
   agent,
   linked = false,
   isLeaving = false,
-  isAgents = false,
   text,
   files = NO_FILES,
   note,
@@ -509,8 +625,6 @@ export function Said({
   linked?: boolean;
   /** On its way to the agent. */
   isLeaving?: boolean;
-  /** Another agent wrote it, not a person. */
-  isAgents?: boolean;
   text: string;
   /** What it brought, which `text` has marks for. */
   files?: ReadonlyArray<TimelineFile>;
@@ -521,7 +635,6 @@ export function Said({
   children?: ReactNode;
 }) {
   const [showsActs, setShowsActs] = useState(false);
-  const [atFirst] = useState(reactions);
   const marks = marksOf(files);
   return (
     <div
@@ -529,7 +642,6 @@ export function Said({
       id={id === undefined ? undefined : `m${id}`}
       data-linked={linked ? "" : undefined}
       data-leaving={isLeaving ? "" : undefined}
-      data-agents={isAgents ? "" : undefined}
       data-acts={showsActs || linked ? "" : undefined}
       onClick={({ currentTarget, nativeEvent }) => {
         const path = nativeEvent.composedPath();
@@ -541,20 +653,14 @@ export function Said({
     >
       {note !== undefined && !isLeaving && <span className="quiet">{note}</span>}
       {children}
-      {isAgents ? (
-        <Clipped>
-          <Answer text={text} writing={false} />
-        </Clipped>
-      ) : (
-        quotesOf(withoutLoneMarks(withSpokenQuote(text), marks)).map(({ quoted, words }, index) =>
-          quoted ? (
-            <blockquote key={index}>{words}</blockquote>
-          ) : (
-            <p key={index}>
-              <MarkedWords agent={agent} words={words} marks={marks} />
-            </p>
-          ),
-        )
+      {quotesOf(withoutLoneMarks(withSpokenQuote(text), marks)).map(({ quoted, words }, index) =>
+        quoted ? (
+          <blockquote key={index}>{words}</blockquote>
+        ) : (
+          <p key={index}>
+            <MarkedWords agent={agent} words={words} marks={marks} />
+          </p>
+        ),
       )}
       {(at !== undefined || (isLeaving && note !== undefined)) && (
         <div className="acts">
@@ -568,50 +674,8 @@ export function Said({
           )}
         </div>
       )}
-      {reactions.length > 0 && (
-        <span
-          className="reactions"
-          role="img"
-          aria-label={`The agent reacted with ${reactions.join(" ")}`}
-        >
-          {reactions.map((one) => (
-            <span key={one} data-arrived={atFirst.includes(one) ? undefined : ""}>
-              {one}
-            </span>
-          ))}
-        </span>
-      )}
+      {reactions.length > 0 && <Reactions reactions={reactions} />}
     </div>
-  );
-}
-
-/** Its first lines, and all of it on a press. */
-function Clipped({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [isLong, setLong] = useState(false);
-  const [isWhole, setWhole] = useState(false);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (element === null || isWhole) {
-      return;
-    }
-    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    const resized = new ResizeObserver(measure);
-    resized.observe(element);
-    return () => resized.disconnect();
-  }, [isWhole]);
-  return (
-    <>
-      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
-        {children}
-      </div>
-      {isLong && (
-        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
-          {isWhole ? "Show less" : "Show all"}
-        </button>
-      )}
-    </>
   );
 }
 
@@ -625,6 +689,9 @@ function LinkButton({ agent, id }: { agent: string; id: string }) {
     />
   );
 }
+
+/** `text` on one line, without the signs of its Markdown. */
+export const plainWords = (text: string) => text.replaceAll(/[\s#*`>|]+/g, " ").trim();
 
 /** `text` in turns of what its author quoted and what they wrote. */
 export function quotesOf(text: string): Array<{ quoted: boolean; words: string }> {
@@ -827,7 +894,9 @@ function AnswerRow({
   target,
   landings,
   onQuote,
+  part,
 }: {
+  part: AnswerPart | undefined;
   row: Extract<Row, { kind: "answer" }>;
   agent: string;
   target: string | undefined;
@@ -840,10 +909,15 @@ function AnswerRow({
   }
   const arrived = row.at !== undefined && wasWriting;
   const [showsActs, setShowsActs] = useState(false);
+  const { lead, rest } = useMemo(() => leadOf(row.text), [row.text]);
+  const isLead = part === "lead" && rest !== "";
+  if (part === "rest" && rest === "") {
+    return null;
+  }
   return (
     <div
-      className="spoken"
-      id={`m${row.key}`}
+      className={part === "lead" ? "spoken lead" : "spoken"}
+      id={part === "rest" ? undefined : `m${row.key}`}
       data-linked={row.key === target ? "" : undefined}
       data-acts={showsActs || row.key === target ? "" : undefined}
       onClick={({ currentTarget, nativeEvent }) => {
@@ -854,19 +928,26 @@ function AnswerRow({
         }
       }}
     >
-      {row.to !== undefined && (
-        <p className="reply-to">
-          Reply to{" "}
-          {row.to.map(({ agent: other, name }, index) => (
-            <Fragment key={other}>
-              {index > 0 && ", "}
-              <AgentLink agent={other}>{name}</AgentLink>
-            </Fragment>
-          ))}
+      {row.to !== undefined && part !== "rest" && (
+        <p className="aside reply-to">
+          <span>
+            Reply to{" "}
+            {row.to.map(({ agent: other, name }, index) => (
+              <Fragment key={other}>
+                {index > 0 && ", "}
+                <AgentLink agent={other}>{name}</AgentLink>
+              </Fragment>
+            ))}
+          </span>
         </p>
       )}
-      <HandBackAnswer text={row.text} writing={row.writing} landings={landings} onQuote={onQuote} />
-      {row.at !== undefined && (
+      <HandBackAnswer
+        text={isLead ? lead : part === "rest" ? rest : row.text}
+        writing={row.writing}
+        landings={isLead ? NONE : landings}
+        onQuote={onQuote}
+      />
+      {row.at !== undefined && !isLead && (
         <div className="acts" data-arrived={arrived ? "" : undefined}>
           <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
           <ReadAloud text={row.text} />
@@ -962,44 +1043,6 @@ export function HandBackAnswer({
   );
 }
 
-function Fold({
-  title,
-  note,
-  target,
-  children,
-}: {
-  title: ReactNode;
-  note?: ReactNode;
-  /** The message in it that a link names. */
-  target?: string | undefined;
-  children: ReactNode;
-}) {
-  const [kept, setKept] = useState({ open: target !== undefined, target });
-  const now = revealed(kept, target);
-  if (now !== kept) {
-    setKept(now);
-  }
-  const { open } = now;
-  return (
-    <details
-      className="fold"
-      open={open}
-      onToggle={(event) => {
-        if (event.target === event.currentTarget) {
-          setKept({ open: event.currentTarget.open, target });
-        }
-      }}
-    >
-      <summary>
-        <span className="gist">{title}</span>
-        {note}
-        <ChevronIcon />
-      </summary>
-      {open && <div className="inside">{children}</div>}
-    </details>
-  );
-}
-
 function plural(count: number, one: string, many: string): Array<string> {
   return count === 0 ? [] : [count === 1 ? one : `${many.replace("#", String(count))}`];
 }
@@ -1048,12 +1091,20 @@ function StepsRow({
   return (
     <>
       <Fold
+        sign={
+          going &&
+          now !== undefined &&
+          (running?.kind !== "call" || running.status !== "parked") ? (
+            <BusyCloud />
+          ) : undefined
+        }
         title={
           going && now !== undefined ? (
-            <>
-              {running?.kind !== "call" || running.status !== "parked" ? <BusyCloud /> : null}{" "}
-              {now.kind === "call" ? <CallWords call={now} /> : "Thinking…"}
-            </>
+            now.kind === "call" ? (
+              <CallWords call={now} />
+            ) : (
+              "Thinking…"
+            )
           ) : (
             didWords(steps)
           )
@@ -1111,7 +1162,7 @@ function Silence({ call }: { call: Call }) {
     return null;
   }
   return (
-    <p className="quiet silence">
+    <p className="aside">
       {output === ""
         ? "Still running. Nothing printed yet."
         : `Still running. Nothing new printed for ${spanWords(now - since)}.`}

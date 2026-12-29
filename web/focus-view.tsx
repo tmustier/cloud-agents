@@ -1,8 +1,7 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
 import { clockOf } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
@@ -10,27 +9,35 @@ import { isLivePage } from "../src/live-page.ts";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
+import type { Approval } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
 import { usePutOff } from "./away.ts";
-import { HandBackAnswer, MadeRow } from "./chat-rows.tsx";
+import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
+import { Views } from "./decision.tsx";
+import { storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import type { Item } from "./focus.ts";
+import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { go, problemOf, useAction, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { fetchAhead, kept } from "./kept.ts";
 import { dueWords, nextMorning } from "./later.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
+import { LiveAnswers } from "./live-answers.ts";
+import { LiveAnswersContext } from "./live-page.tsx";
 import { PlainMenuButton } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { Questions } from "./questions.tsx";
+import { hasShown } from "./shown.ts";
 import { nextDue } from "./scheduled.ts";
+import { readSinceAsked, useBrief } from "./since-asked.ts";
+import type { Brief } from "./since-asked.ts";
 import { followSwipes } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how long the cloud is glad that something was settled.
@@ -91,6 +98,12 @@ export function FocusView({
       settled: last.settled + Number(items.length < last.count),
     });
   }
+  const after = items[items.findIndex(({ key }) => key === item?.key) + 1]?.agent;
+  useEffect(() => {
+    if (after !== undefined) {
+      void readSinceAsked(after);
+    }
+  }, [after]);
   const isGlad = useGlad(last.settled);
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
@@ -235,7 +248,8 @@ function useLeaving(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
-const NOT_FROM = "input, textarea, pre, table, .slippy, .strip, .live-page, .code";
+const NOT_FROM =
+  "input, textarea, pre, table, .slippy, .strip, .views, .map-view, .live-page, .code";
 
 /** Swipes a card to the left. */
 function usePutOffSwipe(ref: RefObject<HTMLElement | null>, onPutOff: () => void): void {
@@ -299,11 +313,23 @@ function Card({
   useHeroOn(card, hero);
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
-  const canArchive = item.kind === "result" || item.kind === "said";
+  const isTold = item.kind === "result" || item.kind === "said";
+  const { report } = useHeld();
+  const gotIt = () => {
+    const { key } = item;
+    const through = agent.saidThrough;
+    dismiss(key);
+    if (through !== undefined) {
+      api.seen(agent.id, through).then(refresh, (error: unknown) => {
+        dismiss(key, false);
+        report(problemOf(error));
+      });
+    }
+  };
   const putAway = () => archive([archivePlan(agents, head)]);
   useOffered([
     { name: "later", label: `Hide ${head.name} until later`, run: later },
-    ...(canArchive ? [{ name: "archive", label: `Archive ${head.name}`, run: putAway }] : []),
+    ...(isTold ? [{ name: "archive", label: `Archive ${head.name}`, run: putAway }] : []),
     { name: "reply", label: `Open ${agent.name}`, run: open },
   ]);
   return (
@@ -318,13 +344,19 @@ function Card({
           <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
         </p>
         <div className="what">
-          <What item={item} dismiss={dismiss} refresh={refresh} onOpen={open} />
+          <What item={item} dismiss={dismiss} refresh={refresh} />
         </div>
         <footer>
-          <button type="button" onClick={open}>
-            Open thread
-          </button>
-          {canArchive && (
+          {item.kind === "said" ? (
+            <button ref={ticks} type="button" onClick={gotIt}>
+              Got it
+            </button>
+          ) : (
+            <button type="button" onClick={open}>
+              Open thread
+            </button>
+          )}
+          {isTold && (
             <button ref={ticks} type="button" onClick={putAway}>
               Archive
             </button>
@@ -332,6 +364,11 @@ function Card({
           <button type="button" onClick={later}>
             Later
           </button>
+          {isTold && (
+            <Button ref={ticks} onClick={item.kind === "said" ? open : gotIt}>
+              {item.kind === "said" ? "Reply" : "Got it"}
+            </Button>
+          )}
         </footer>
       </article>
     </>
@@ -365,73 +402,71 @@ function What({
   item,
   dismiss,
   refresh,
-  onOpen,
 }: {
   item: Item;
   dismiss: (key: string, isGone?: boolean) => void;
   refresh: Refresh;
-  onOpen: () => void;
 }): ReactNode {
   const { agent, key } = item;
   switch (item.kind) {
     case "approval":
-      return <ApprovalCard approval={item.approval} asker={undefined} isFirst leaves />;
+      return <Approving agent={agent} approval={item.approval} />;
     case "questions":
-      return (
-        <>
-          <Questions agent={agent} onAnswered={refresh} leaves />
-          <LastSaid agent={agent} isFolded />
-        </>
-      );
+      return <Asking agent={agent} refresh={refresh} />;
     case "failure":
       return <Failure agent={agent} done={() => dismiss(key)} refresh={refresh} />;
     case "missed":
       return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
     case "said":
     case "result":
-      return <Told item={item} dismiss={dismiss} refresh={refresh} onOpen={onOpen} />;
+      return <Told agent={agent} />;
   }
 }
 
-/** What an agent said, which reading settles. */
-function Told({
-  item: { agent, key, kind },
-  dismiss,
-  refresh,
-  onOpen,
-}: {
-  item: Item;
-  dismiss: (key: string, isGone?: boolean) => void;
-  refresh: Refresh;
-  onOpen: () => void;
-}) {
-  const { report } = useHeld();
-  const through = agent.saidThrough;
-  const gotIt = () => {
-    dismiss(key);
-    if (through !== undefined) {
-      api.seen(agent.id, through).then(refresh, (error: unknown) => {
-        dismiss(key, false);
-        report(problemOf(error));
-      });
-    }
-  };
-  const reply = (
-    <Button ref={ticks} hierarchy={kind === "said" ? "primary" : "secondary"} onClick={onOpen}>
-      Reply
-    </Button>
-  );
+function Approving({ agent, approval }: { agent: AgentRow; approval: Approval }) {
+  const { brief } = useBrief(agent);
   return (
     <>
-      <h2>{agent.activity ?? "It has something new"}</h2>
-      <LastSaid agent={agent} />
-      <div className="buttons">
-        {kind === "said" && reply}
-        <Button ref={ticks} hierarchy={kind === "said" ? "secondary" : "primary"} onClick={gotIt}>
-          Got it
-        </Button>
-        {kind !== "said" && reply}
+      <Asked agent={agent} asked={brief?.asked} />
+      <ApprovalCard approval={approval} asker={undefined} isFirst leaves />
+    </>
+  );
+}
+
+/** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
+function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
+  const { brief } = useBrief(agent);
+  const { before, asked, made, answer = "" } = brief ?? {};
+  const isShown = (agent.asks ?? []).some(hasShown);
+  const { lead, rest } =
+    isShown || before !== undefined || made !== undefined
+      ? { lead: "", rest: answer }
+      : leadOf(answer);
+  return (
+    <>
+      <div className="context">
+        {!isShown && <Sent agent={agent} made={before} />}
+        <Asked agent={agent} asked={asked} />
+        {!isShown && <Sent agent={agent} made={made} />}
+        <Said agent={agent} text={lead} />
       </div>
+      <Questions agent={agent} onAnswered={refresh} leaves />
+      <Said agent={agent} text={rest} />
+    </>
+  );
+}
+
+/** What an agent said, which reading settles. */
+function Told({ agent }: { agent: AgentRow }) {
+  const { brief, isRead } = useBrief(agent);
+  return brief === undefined && !isRead ? (
+    <Loading />
+  ) : (
+    <>
+      <Sent agent={agent} made={brief?.before} />
+      <Asked agent={agent} asked={brief?.asked} />
+      <Sent agent={agent} made={brief?.made} />
+      <Said agent={agent} text={brief?.answer ?? agent.activity} />
     </>
   );
 }
@@ -446,9 +481,11 @@ function Failure({
   refresh: Refresh;
 }) {
   const { pending, problem, run } = useAction();
+  const { brief } = useBrief(agent);
   return (
     <>
-      <h2>It stopped with an error</h2>
+      <Asked agent={agent} asked={brief?.asked} />
+      <h2>Stopped with an error</h2>
       {agent.activity !== undefined && <p>{agent.activity}</p>}
       <Notice problem={problem} />
       <div className="buttons">
@@ -491,11 +528,8 @@ function Missed({
     });
   return (
     <>
-      <h2>A run didn’t happen</h2>
-      <p>
-        {row.name === undefined ? "It" : `“${row.name}”`} was due at {clockOf(row.nextAt, now)}.
-        Running it now also starts its schedule again.
-      </p>
+      <h2>{row.name ?? row.message}</h2>
+      <p>Didn’t run · {clockOf(row.nextAt, now)}</p>
       <Notice problem={problem} />
       <div className="buttons">
         <Button ref={ticks} disabled={pending} onClick={() => act("run")}>
@@ -514,78 +548,126 @@ function Missed({
   );
 }
 
-const NO_NAMES: ReadonlyMap<string, string> = new Map();
-
-/** The last answer in a chat, with the pictures and changes it came with. */
-function useLastSaid({ id, updatedAt }: AgentRow) {
-  const [chat, setChat] = useState(() => kept(id));
-  const [isRead, setRead] = useState(chat !== undefined);
-  useEffect(() => {
-    let isLeft = false;
-    void fetchAhead(id, updatedAt).then(() => {
-      if (!isLeft) {
-        setChat(kept(id));
-        setRead(true);
-      }
-    });
-    return () => {
-      isLeft = true;
-    };
-  }, [id, updatedAt]);
-  const said = useMemo(() => {
-    if (chat === undefined) {
-      return undefined;
+/** Its first lines, and all of it on a press. */
+function Clipped({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [isLong, setLong] = useState(false);
+  const [isWhole, setWhole] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || isWhole) {
+      return;
     }
-    const rows = withTurns(rowsOf(chat.known.entries, chat.timeline.live, NO_NAMES), false);
-    const from = rows.findLastIndex(({ kind }) => kind === "message");
-    const answer = rows.findLast((row) => row.kind === "answer");
-    const made = rows.slice(from + 1).flatMap((row): Array<Made> => {
-      if (row.kind !== "made") {
-        return [];
-      }
-      const seen = {
-        ...row,
-        agents: [],
-        files: row.files.filter(({ contentType }) => contentType.startsWith("image/")),
-      };
-      return seen.files.length + seen.pictures.length + seen.changes.length === 0 ? [] : [seen];
-    });
-    const pages = rows
-      .slice(from + 1)
-      .flatMap((row) => (row.kind === "made" ? row.files : []))
-      .filter(({ contentType }) => isLivePage(contentType)).length;
-    return { text: answer?.text, made: made.slice(-1), pages };
-  }, [chat]);
-  return { said, isRead };
+    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    return () => resized.disconnect();
+  }, [isWhole]);
+  return (
+    <>
+      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
+        {children}
+      </div>
+      {isLong && (
+        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
+          {isWhole ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
 }
 
-function LastSaid({ agent, isFolded = false }: { agent: AgentRow; isFolded?: boolean }) {
-  const { said, isRead } = useLastSaid(agent);
-  if (said?.text === undefined) {
-    return isRead || isFolded ? null : <Loading />;
+/** The last message to the agent, as it is drawn in the chat, cut to its first lines until it is pressed. */
+function Asked({ agent, asked }: { agent: AgentRow; asked: Brief["asked"] }) {
+  return asked === undefined ? null : (
+    <div className="asked">
+      <Clipped>
+        <ChatRow
+          row={asked}
+          agent={agent.id}
+          reader={undefined}
+          onQuote={undefined}
+          going={false}
+          whole={NOTHING_WHOLE}
+          target={undefined}
+        />
+      </Clipped>
+    </div>
+  );
+}
+const NOTHING_WHOLE = () => Promise.resolve([]);
+
+const isPage = ({ contentType }: Made["files"][number]) => isLivePage(contentType);
+
+/** The pictures, changes, pages and files the agent sent. */
+function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
+  const [look, setLook] = useState(0);
+  if (made === undefined) {
+    return null;
   }
-  const body = (
+  const pages = made.files.filter(
+    (file, index, all) =>
+      isPage(file) && all.findLastIndex(({ name }) => name === file.name) === index,
+  );
+  const others = {
+    ...made,
+    agents: [],
+    asked: [],
+    files: made.files.filter((one) => !isPage(one)),
+  };
+  return (
+    <div className="sent">
+      <MadeRow agent={agent.id} made={others} />
+      {pages.length > 0 && (
+        <Answering id={agent.id}>
+          <Views
+            options={pages.map((file) => ({ label: file.name, shows: file }))}
+            look={Math.min(look, pages.length - 1)}
+            agent={agent.access === undefined ? undefined : agent.id}
+            onLook={setLook}
+          />
+        </Answering>
+      )}
+    </div>
+  );
+}
+
+/** Has what is picked in a page wait in the message box of its chat, as it does there. */
+function Answering({ id, children }: { id: string; children: ReactNode }) {
+  const [answers] = useState(() => new LiveAnswers());
+  const [hasPicked, setPicked] = useState(false);
+  useEffect(() => {
+    let message = storedDraft(id);
+    answers.update(message);
+    return answers.attach((change) => {
+      message = change(message);
+      storeDraft(id, message);
+      answers.update(message);
+      setPicked(message.some((part) => typeof part !== "string" && part.kind === "answer"));
+    });
+  }, [answers, id]);
+  return (
+    <LiveAnswersContext value={answers}>
+      {children}
+      {hasPicked && (
+        <Button ref={ticks} onClick={() => go(`/a/${id}`)}>
+          Reply with your pick
+        </Button>
+      )}
+    </LiveAnswersContext>
+  );
+}
+
+function Said({ agent, text }: { agent: AgentRow; text: string | undefined }) {
+  return text === undefined || text === "" ? null : (
     <div className="last-said">
-      {said.made.map((made) => (
-        <MadeRow key={made.key} agent={agent.id} made={made} />
-      ))}
       <HandBackAnswer
-        text={said.text}
+        text={text}
         writing={false}
         landings={agent.landings ?? []}
         onQuote={undefined}
       />
-      {said.pages > 0 && <p className="quiet">It also sent a page to try, in the thread.</p>}
     </div>
-  );
-  return isFolded ? (
-    <details className="fold">
-      <summary>
-        <span className="gist">What it said</span>
-      </summary>
-      {body}
-    </details>
-  ) : (
-    body
   );
 }
