@@ -74,7 +74,9 @@ const fingerPress = registerCustomAction(
         }),
       );
     const isPlus = button.matches(".list .drags, .hold-new .new[aria-expanded=false]");
-    const isMoot = button.matches(MOOT);
+    const isMoot =
+      button.matches(MOOT) ||
+      button.matches(".diff > [data-asks]:has(+ form.comment) > button.number");
     const before = shown();
     const labelBefore = button.textContent;
     let changed = false;
