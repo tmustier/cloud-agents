@@ -1061,6 +1061,21 @@ describe("workspace backups", () => {
     },
   );
 
+  it("keeps the container when a deploy interrupts saving it on stop-sandbox", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "not saved anywhere yet";
+    state.whileUploading = () => {
+      throw new Error("Durable Object reset because its code was updated.");
+    };
+    await expect(sandbox.stop()).rejects.toThrow("code was updated");
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.stop();
+    expect(sandbox.running).toBe(false);
+    expect(r2.get(FIRST)).toBe("not saved anywhere yet");
+  });
+
   it("takes a fresh backup on stop even if the older upload failed", async () => {
     const machine = setUp();
     const { sandbox, state, restart } = machine;
@@ -1092,7 +1107,10 @@ describe("workspace backups", () => {
       const reopened = await restart();
       expect(reopened.dirty).toBe(true);
       state.packFails = fails;
-      await reopened.stop();
+      const warning = await reopened.stop({ force: true });
+      expect(warning).toBe(
+        fails ? "Workspace not saved: Could not pack /workspace: it broke" : undefined,
+      );
       expect(state.unsaved).toBe(fails);
       await (await restart()).ready();
       expect(state.files).toBe(fails ? "one" : "two");

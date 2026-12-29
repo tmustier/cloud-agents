@@ -176,8 +176,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const smoke = { tags: "smoke" };
 
   /**
-   * Cloudflare can reset an object mid-request as a deploy rolls out. Reads and starts are safe to ask again:
-   * `requestId` makes a repeated start give the same agent.
+   * Cloudflare can reset an object mid-request as a deploy rolls out. Reads, idempotent starts (`requestId`),
+   * and stopping a test sandbox that no other test uses are safe to ask again.
    */
   async function api(
     method: string,
@@ -185,13 +185,14 @@ describe.concurrent("ephemeral deployment e2e", () => {
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
+    const isStop = method === "POST" && path.endsWith("/stop-sandbox");
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
     let answer = await apiOnce(method, path, asked);
     for (const wait of PLATFORM_RETRY_MS) {
       const error = isJsonObject(answer.json) ? answer.json["error"] : undefined;
       if (
         answer.status < 500 ||
-        !(isStart || method === "GET") ||
+        !(isStart || isStop || method === "GET") ||
         !(
           String(error).startsWith("internal error; reference =") ||
           error === "Durable Object reset because its code was updated."

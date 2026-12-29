@@ -3895,7 +3895,7 @@ export class Agent extends DurableObject<Env> {
       await this.#runnerTarget?.stop();
       await this.schedules.remove();
       await this.portals.close();
-      const stopped = await this.sandbox.stop();
+      const stopped = await this.sandbox.stop({ force: true });
       await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
       return stopped;
     });

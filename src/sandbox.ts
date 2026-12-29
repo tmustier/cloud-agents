@@ -1040,9 +1040,16 @@ export class Sandbox {
     return text;
   }
 
-  async stop(): Promise<string | undefined> {
-    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
-    await this.saveWorkspace().catch(() => {});
+  async stop(options?: { force: boolean }): Promise<string | undefined> {
+    let warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
+    try {
+      await this.saveWorkspace();
+    } catch (error) {
+      if (!options?.force) {
+        throw error;
+      }
+      warning = [warning, `Workspace not saved: ${formatError(error)}`].filter(Boolean).join("\n");
+    }
     await this.#destroy("stopped by owner", "asked");
     return warning;
   }
