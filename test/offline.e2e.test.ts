@@ -4212,12 +4212,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         [
           "Make the dot rounder.",
           `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: "The dot" })}`,
-          ...Array.from({ length: 30 }, () => `/bash ${JSON.stringify({ command: "true" })}`),
+          ...Array.from(
+            { length: 30 },
+            (_, step) => `/bash ${JSON.stringify({ command: `echo done-${step + 1}.` })}`,
+          ),
           ask({ question: "Release the dot?", options: [{ label: "Yes" }, { label: "No" }] }),
           `/reply ${JSON.stringify("It is round now.\n\nThe corners went first.")}`,
         ].join("\n"),
         { target: "runner:focuses", cwd },
       );
+      for (const step of [10, 20, 30]) {
+        await says(id, "tool result", `done-${step}.`);
+      }
       await says(id, "assistant", "It is round now.");
       await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
       const { json: newest } = await worker.api("GET", `/agents/${id}/snapshot`);

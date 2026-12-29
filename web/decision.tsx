@@ -642,7 +642,7 @@ function Large({ src, alt }: { src: string; alt: string }) {
       type="button"
       className="large"
       data-fit={fit}
-      disabled={fit === other}
+      aria-disabled={fit === other}
       onClick={() => setFit({ fit: other, other: fit })}
     >
       <img

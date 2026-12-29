@@ -629,6 +629,10 @@ main > .place {
   background: light-dark(#fffaf5, #212440);
 }
 
+.asked:has(.said > :first-child img) > .clipped[data-state="cut"] + .plain {
+  inset-inline-end: 62px;
+}
+
 /* A finger needs more than what is seen of it. */
 .asked > .clipped[data-state="cut"] + .plain::after {
   position: absolute;
