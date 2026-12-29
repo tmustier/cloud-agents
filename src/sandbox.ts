@@ -1704,7 +1704,11 @@ export class Sandbox {
       }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
-        this.#project.prepared(await this.#read(AWAIT_PROJECT));
+        const problem = await this.#read(AWAIT_PROJECT);
+        this.#project.prepared(problem);
+        if (problem && !this.#isPrepared) {
+          this.#tellAgent(`Project preparation: ${problem}. See /run/project/log.`);
+        }
       }
       this.#isPrepared = true;
     } finally {

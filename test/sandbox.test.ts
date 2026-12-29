@@ -142,7 +142,10 @@ function setUp({
       await state.whileSettingUp();
       return state.setUp;
     }
-    if (command.endsWith("cat /run/project/cloned")) {
+    if (
+      command.endsWith("cat /run/project/cloned") ||
+      command.endsWith("cat /run/project/result")
+    ) {
       return state.cloneProblem;
     }
     if (command.includes("/run/commands/*")) {
@@ -1218,6 +1221,10 @@ describe("the sandbox's environment", () => {
     state.secrets = "only everyone's";
     await sandbox.ready();
     expect(state.environments).toHaveLength(2);
+
+    expect(state.notices).toEqual([
+      "Project preparation: cloning me/shop failed. See /run/project/log.",
+    ]);
 
     state.running = false;
     state.cloneProblem = "";
