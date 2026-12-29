@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { CLOUDFLARE_PLACEHOLDER, hasCloudflarePlaceholder } from "../src/egress-policy";
-import { parseTestCopy } from "../src/test-copy";
+import { parseTestCopy, putTestLogin } from "../src/test-copy";
 
 function ask(url: string, method: string, headers: Record<string, string> = {}): boolean {
   return hasCloudflarePlaceholder(
@@ -38,5 +38,34 @@ describe("test copies", () => {
       ),
     ).toBe(false);
     expect(ask("https://api.cloudflare.com.evil.example/client/v4/accounts/a", "GET")).toBe(false);
+  });
+});
+
+describe("test copy sign-in", () => {
+  it.each([
+    { statuses: [404, 500, 200], expected: 200 },
+    { statuses: [401], expected: 401 },
+    { statuses: [404, 404, 404, 404, 503], expected: 503 },
+  ])("returns $expected after $statuses", async ({ statuses, expected }) => {
+    vi.useFakeTimers();
+    const fetchCopy = vi.fn();
+    for (const status of statuses) {
+      fetchCopy.mockResolvedValueOnce(new Response(null, { status }));
+    }
+    vi.stubGlobal("fetch", fetchCopy);
+    try {
+      const url = new URL("https://copy.example/credentials/anthropic");
+      const result = putTestLogin(url, "token", "{}");
+      await vi.runAllTimersAsync();
+      expect((await result).status).toBe(expected);
+      expect(fetchCopy).toHaveBeenCalledTimes(statuses.length);
+      expect(fetchCopy).toHaveBeenLastCalledWith(
+        url,
+        expect.objectContaining({ method: "PUT", body: "{}" }),
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

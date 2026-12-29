@@ -44,6 +44,8 @@ npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
+In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. Run it in the background and call `test_copy_login` when the log asks for it. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account. See [the sandbox walkthrough](docs/overnight/devloop/e2e.md).
+
 Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 ## Releasing
