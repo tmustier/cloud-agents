@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -102,6 +102,7 @@ function setUp({
     whileRestoring: () => {},
     whileSnapshotting: async () => {},
     commands: new Array<string>(),
+    scriptRoot: "",
     problems: new Array<string | undefined>(),
     environments: new Array<string>(),
     environmentFails: false,
@@ -117,7 +118,15 @@ function setUp({
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
   };
-  const run = async (command: string, stdin: ReadableStream | undefined) => {
+  const run = async (command: string, stdin: ReadableStream | undefined, script?: string) => {
+    if (state.scriptRoot && command.includes("/run/schedules/")) {
+      const local = command.replaceAll("/run/", "./").replaceAll("/workspace/", "./workspace/");
+      return execFileSync("sh", ["-c", local], {
+        cwd: state.scriptRoot,
+        encoding: "utf8",
+        env: { ...process.env, SCHEDULED_SCRIPT: script },
+      });
+    }
     if (command.includes("codes=")) {
       return state.packFails ? "" : String(state.files.length);
     }
@@ -202,7 +211,10 @@ function setUp({
       state.snapshotFolder = state.folder;
       return { id: "snapshot", size: 1 };
     },
-    exec: async (args: Array<string>, options?: { stdin?: ReadableStream; cwd?: string }) => {
+    exec: async (
+      args: Array<string>,
+      options?: { stdin?: ReadableStream; cwd?: string; env?: Record<string, string> },
+    ) => {
       const command = args.at(-1) ?? "";
       if (
         state.starts.at(-1) === "snapshot" &&
@@ -227,7 +239,7 @@ function setUp({
         ? "5"
         : args[0] === "cat"
           ? state.files
-          : await run(command, options?.stdin ?? undefined);
+          : await run(command, options?.stdin, options?.env?.["SCHEDULED_SCRIPT"]);
       const exitCode = isFailing ? 1 : 0;
       return {
         stdout: new Blob([text]).stream(),
@@ -950,6 +962,46 @@ describe("workspace backups", () => {
         await Promise.all([shutdown, ...tools]);
         expect(state.starts, `running during destroy: ${stillRunning}`).toEqual(["image", "image"]);
         expect(sandbox.running).toBe(true);
+      }
+    },
+  );
+
+  it.runIf(process.platform === "linux")(
+    "does not keep a sandbox awake on the PID of an interrupted script",
+    async () => {
+      const { sandbox, state, restart } = setUp();
+      await sandbox.ready();
+      await sandbox.checkpoint();
+      expect(sandbox.dirty).toBe(false);
+      const root = mkdtempSync(join(tmpdir(), "schedule-lost-"));
+      state.scriptRoot = root;
+      try {
+        writeFileSync(join(root, "sandbox-ready"), "");
+        mkdirSync(join(root, "project"));
+        mkdirSync(join(root, "workspace"));
+        await sandbox.startScript(
+          "check.run",
+          'touch -t 209901010000 workspace/progress; kill -KILL "$(cat schedules/check.run/pid)"',
+          10,
+        );
+        expect(await sandbox.lookAtScript("check.run")).toBe("running");
+        writeFileSync(join(root, "project", "result"), "");
+        await vi.waitFor(async () => expect(await sandbox.lookAtScript("check.run")).toBe("gone"));
+        expect(sandbox.dirty).toBe(true);
+        vi.setSystemTime(sandbox.restsAt);
+        const after = await restart();
+        expect(await after.lookAtScript("check.run")).toBe("gone");
+        expect(after.restsAt).toBeLessThanOrEqual(Date.now());
+        await after.startScript("check.retry", "printf done", 10);
+        await vi.waitFor(async () =>
+          expect(await after.lookAtScript("check.retry")).toEqual({
+            exitCode: 0,
+            output: "done",
+            errors: "",
+          }),
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
     },
   );
