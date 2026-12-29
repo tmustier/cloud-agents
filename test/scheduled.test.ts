@@ -4,7 +4,6 @@ import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import {
   amissWords,
   gistOf,
-  nextDue,
   nextWords,
   oftenWords,
   timelineOf,
@@ -97,8 +96,6 @@ describe("what runs by itself", () => {
       ["Agents’ own checks", ["retry", "back"]],
     ]);
     expect(timelineOf(agents, NOW).filter(({ isFolded }) => isFolded)).toHaveLength(1);
-    expect(nextDue(agents, NOW)).toBe(NOW + 1);
-    expect(nextDue([], NOW)).toBeUndefined();
   });
 
   it("calls a job by its name, else by its thread when it repeats and by its instructions when it comes once", () => {

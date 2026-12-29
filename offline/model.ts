@@ -14,6 +14,7 @@ const SLOW_WORD_MS = 30;
  * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
  * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"delay"` delays the refusal in milliseconds.
+ * `"repeats":true` has it say one word over and over instead of refusing.
  * After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
@@ -59,7 +60,7 @@ async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | u
   if (line === undefined) {
     return undefined;
   }
-  const { times, status, after, summary, delay } = parseJsonObject(line);
+  const { times, status, after, summary, delay, repeats } = parseJsonObject(line);
   if (summary === true && !asked.includes("<conversation>")) {
     return undefined;
   }
@@ -70,6 +71,11 @@ async function refusalOf(messages: ReadonlyArray<unknown>): Promise<Response | u
   refused.set(asked, before + 1);
   if (typeof delay === "number") {
     await scheduler.wait(delay);
+  }
+  if (repeats === true) {
+    return new Response(events("repeating", { text: "word ".repeat(20_000) }, 0), {
+      headers: { "content-type": "text/event-stream" },
+    });
   }
   const error =
     status === 429
