@@ -3683,14 +3683,45 @@ a.sub:active {
 }
 
 .scheduled {
-  gap: 28px;
+  gap: 24px;
 }
 
 .scheduled h2 {
-  margin-block-end: 6px;
   color: var(--quiet);
   font-size: var(--text-label);
   font-weight: 600;
+}
+
+.scheduled .settings-group > h2 {
+  padding-inline: 16px;
+}
+
+.scheduled h2 .count {
+  margin-inline-start: 2px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.scheduled h2 button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  margin-block: -12px;
+  padding: 0;
+  color: inherit;
+  text-align: start;
+}
+
+.scheduled h2 svg {
+  inline-size: 14px;
+  block-size: 14px;
+  opacity: 0.7;
+}
+
+.scheduled h2 [aria-expanded="true"] svg {
+  rotate: 90deg;
 }
 
 .scheduled ul {
@@ -3699,68 +3730,58 @@ a.sub:active {
   list-style: none;
 }
 
-.job.job-line {
-  border: 0;
-}
-
-.job.job-line > summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.scheduled .item-head {
   align-items: baseline;
-  gap: 1px 12px;
-  padding: 10px 0;
+  gap: 12px;
+  min-block-size: 46px;
+  padding-block: 12px;
 }
 
-.job-line b {
+.scheduled .item-head > svg {
+  display: none;
+}
+
+.scheduled .what > :first-child {
+  display: -webkit-box;
   overflow: hidden;
-  color: var(--semantic-color-text-primary);
-  font-size: var(--text-body);
-  font-weight: 400;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.scheduled .when {
+  flex: none;
+  inline-size: 62px;
+  font-size: var(--text-dense);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+
+.scheduled .when > .quiet {
+  display: block;
+  font-size: var(--text-label);
+  line-height: 20px;
+}
+
+.scheduled .what > .quiet {
+  min-inline-size: 0;
+}
+
+.scheduled .what .line {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.job-line time {
-  color: var(--quiet);
-  font-variant-numeric: tabular-nums;
-}
-
-.job-line > summary > .quiet {
-  display: -webkit-box;
-  grid-column: 1 / -1;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-}
-
-.job-line [data-amiss] {
+.scheduled [data-amiss] {
+  display: block;
   color: var(--semantic-color-text-warning);
 }
 
-.job.job-line[open] {
-  margin-block: 4px 8px;
-  padding: 4px 14px 6px;
-  border-radius: var(--round-card);
-  background: var(--fill);
-}
-
-.job.job-line :is(dl, .script, .buttons) {
-  padding-inline: 0;
-}
-
-.job-line .buttons button {
-  background: var(--pressed);
-  color: inherit;
-}
-
-.job-line .open-chat {
+.scheduled .buttons {
   display: flex;
-  align-items: center;
-  min-block-size: 44px;
-  color: inherit;
-  text-underline-offset: 2px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .standing {
@@ -3812,7 +3833,8 @@ a.sub:active {
   cursor: pointer;
 }
 
-.job summary::-webkit-details-marker {
+.job summary::-webkit-details-marker,
+.job-details summary::-webkit-details-marker {
   display: none;
 }
 
@@ -3828,11 +3850,13 @@ a.sub:active {
   background: var(--semantic-color-text-warning);
 }
 
-.job summary .gist {
+.job summary .gist,
+.job-details summary .gist {
   flex: 1;
 }
 
-.job summary svg {
+.job summary svg,
+.job-details summary svg {
   flex: none;
   inline-size: 16px;
   block-size: 16px;
@@ -3841,57 +3865,65 @@ a.sub:active {
 }
 
 .job[open] > summary svg,
-.job .script[open] > summary svg {
+.job-details .script[open] > summary svg {
   rotate: 90deg;
 }
 
-.job dl {
+.job-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  inline-size: 100%;
+  font-size: var(--text-dense);
+}
+
+.job > .job-details {
+  padding: 2px 14px 14px;
+}
+
+.job-details dl {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin: 0;
-  padding: 2px 14px 12px;
 }
 
-.job dl > div {
+.job-details dl > div {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   gap: 12px;
 }
 
-.job dt {
+.job-details dt {
   color: var(--quiet);
 }
 
-.job dd {
+.job-details dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.job .does {
+.gist-of-job {
   display: -webkit-box;
   overflow: hidden;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
 
-.job .script p {
+.job-details .script p {
   padding-block: 6px;
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
 
-.job .why {
+.job-details .why {
   display: block;
   color: var(--quiet);
   font-size: var(--text-label);
 }
 
-.job .script {
-  padding: 0 14px 12px;
-}
-
-.job .script summary {
+.job-details .script summary {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3900,14 +3932,18 @@ a.sub:active {
   cursor: pointer;
 }
 
-.job .notice {
-  margin: 0 14px 12px;
+.job-details .notice {
+  margin: 0;
 }
 
-.job .buttons {
+.job-details .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 0 14px 14px;
+}
+
+.job-details .buttons button {
+  color: inherit;
 }
 
 .watches {
@@ -7704,7 +7740,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 /* A finger needs 44 pixels: what looks smaller takes presses around it too. */
 @media (pointer: coarse) {
-  :is(.questions, .job) .buttons button,
+  :is(.questions, .job-details) .buttons button,
   .own-words button,
   .settings button[data-hierarchy],
   .resting button,
@@ -7712,7 +7748,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     min-block-size: 44px;
   }
 
-  :is(.questions, .job) .buttons button {
+  :is(.questions, .job-details) .buttons button {
     padding-inline: 18px;
   }
 

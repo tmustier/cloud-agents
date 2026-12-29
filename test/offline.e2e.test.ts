@@ -3234,9 +3234,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
-    const line = `.job-item:has([href="/a/${id}"])`;
-    await until(`document.querySelector(${JSON.stringify(line)}) !== null`);
-    await press(`${line} summary`);
+    const name = String((await listing(id))?.["name"]);
+    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .item-head`);
+    await until(
+      `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
+    );
     await press(`${line} .buttons button`, "Bring back");
     await isIn("needsYou");
 
@@ -3477,19 +3480,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
     const { press, shows, during, until } = await openPage("/scheduled");
-    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
-    const endPlants = () =>
-      until(
-        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+    const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
+    const endPlants = async () => {
+      await until(
+        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
+      await until(
+        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    };
     await during(async () => {
       await shows("Water the plants");
-      await shows("Every 10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      await shows("10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
       await endPlants();
-      await until(`${plants} === undefined`);
+      await until(`${plants} === null`);
       await press(".toast button");
-      await until(`${plants} !== undefined`);
+      await until(`${plants} !== null`);
       await endPlants();
       await vi.waitFor(async () => {
         expect((await listing(id))?.["schedules"]).toHaveLength(1);
@@ -5248,8 +5255,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".plan")?.innerText.includes("12% left") === true`,
       );
       await second.press('.tools [aria-label="Archive"]');
-      await second.until(`location.pathname === "/"`);
+      await second.until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
     });
+  });
+
+  it("goes on to the next chat of the list after archiving one on a phone, past those it started", async () => {
+    const after = await start("Next in line");
+    await says(after, "assistant", "You said: Next in line");
+    const parent = await start(`/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`);
+    const child = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
+      expect(found).toMatchObject({ status: "waiting_approval" });
+      return String(found?.["id"]);
+    }, WAIT);
+    const pin = (pinned: boolean) =>
+      Promise.all([after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })));
+    await pin(true);
+    const { until, press, during } = await openThreads();
+    await during(async () => {
+      const row = `.list a[data-agent="${parent}"]`;
+      await press(`.row:has(> a[data-agent="${parent}"]) .started`);
+      await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
+      await press(row);
+      await until(`location.pathname === "/a/${parent}"`);
+      await press('.tools [aria-label="Archive"]');
+      await press("dialog.later button");
+      await until(`location.pathname === "/a/${after}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/"`);
+      await press(".toast button");
+      await until(`document.querySelector('${row}') !== null`);
+    });
+    await pin(false);
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 
   it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
@@ -5451,7 +5489,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await press('.tools [aria-label="Archive"]');
       await press("dialog.later button");
-      await until(`location.pathname === "/"`);
+      await until(`location.pathname !== "/a/${id}"`);
       await press(".toast button");
     });
     expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
@@ -5473,7 +5511,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await press('.tools [aria-label="Archive"]');
         await shows("is still working");
         await press("dialog.later button");
-        await until(`location.pathname === "/"`);
+        await until(`location.pathname !== "/a/${id}"`);
         await vi.waitFor(async () => {
           expect(await listing(id)).toBeUndefined();
         }, WAIT);
