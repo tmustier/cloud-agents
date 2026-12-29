@@ -2137,6 +2137,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const page = await openInChrome(`${worker.url}${path}`, size);
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const reloaded = (expression: string) =>
+      vi.waitUntil(async () => {
+        try {
+          return (await page.run(expression)).value === true;
+        } catch (error) {
+          // Chrome can destroy the previous execution context while a read-only probe awaits the new page.
+          if (
+            error instanceof Error &&
+            error.message ===
+              'Runtime.evaluate: {"code":-32000,"message":"Inspected target navigated or closed"}'
+          ) {
+            return false;
+          }
+          throw error;
+        }
+      }, WAIT);
     const press = (selector: string) => {
       const button = `document.querySelector(${JSON.stringify(selector + LIVE)})`;
       return until(
@@ -2164,7 +2180,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.close();
       }
     };
-    return { page, until, press, write, send, shows, during };
+    return { page, until, reloaded, press, write, send, shows, during };
   };
 
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
@@ -3742,7 +3758,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "You said: Remember the milk");
     // One whose answer was read would go to Done, which is folded.
     await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
-    const { page, until, press, send, shows, during } = await openPage(`/a/${id}`, {
+    const { page, until, reloaded, press, send, shows, during } = await openPage(`/a/${id}`, {
       width: 390,
       height: 844,
     });
@@ -3750,7 +3766,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     /** As a phone does with an app it has ended: only what is on the device is still there. */
     const openAgain = async () => {
       await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
-      await until("window.isOld === undefined && document.readyState === 'complete'");
+      await reloaded("window.isOld === undefined && document.readyState === 'complete'");
     };
     await during(async () => {
       await shows("You said: Remember the milk");
@@ -3821,7 +3837,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("loads the page of a newer release once all of it is on the device, and never half a one", async () => {
-    const { page, until, shows, during } = await openPage("/new?project=none");
+    const { page, until, reloaded, shows, during } = await openPage("/new?project=none");
     const cache = `const cache = await caches.open("page"); const html = await (await cache.match("/"))?.text();`;
     /** Has the device keep an older page, whose script is there or not, and opens that. */
     const openOlder = async (hasScript: boolean) => {
@@ -3840,11 +3856,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
         window.isOld = true;
         location.reload();
       })()`);
-      await until(
+      await reloaded(
         `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,
       );
-      await shows("Claude Opus");
-      await until(
+      await reloaded(`document.body?.innerText.includes("Claude Opus")`);
+      await reloaded(
         `(async () => { ${cache} return html.includes("older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
       );
     };
@@ -3858,7 +3874,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
-    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    const { page, until, reloaded, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
       await shows("Claude Opus");
       await page.run(`(() => {
@@ -3875,7 +3891,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Accepted during a reload");
       await until("window.hasTask === true");
       await page.run("location.reload()");
-      await until(
+      await reloaded(
         `!window.hasTask && document.querySelector('.start [aria-label="Model"]') !== null`,
       );
       await shows("Accepted during a reload");
