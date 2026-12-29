@@ -39,9 +39,9 @@ describe("where a conversation stands", () => {
   });
 
   it("is counted in one line", () => {
-    expect(topicsLine([topic("later"), topic("open"), topic("open"), topic("yours")])).toBe(
-      "1 for you · 2 open · 1 for later",
-    );
+    const some = [topic("later"), topic("open"), topic("open"), topic("yours")];
+    expect(topicsLine(some)).toBe("1 needs you · 2 open · 1 later");
+    expect(topicsLine(some, 1)).toBe("1 needs you");
     expect(topicsLine([topic("done"), topic("open")])).toBe("1 open");
     expect(topicsLine([topic("done"), topic("done")])).toBe("All done");
   });

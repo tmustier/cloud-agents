@@ -4910,10 +4910,12 @@ dialog.later {
   justify-content: end;
 }
 
-/* It ends at the edge of the card below it, so that it looks over it. */
+/* It ends at the edge of the card below it, so that it looks over it, and takes no room. */
 .peeking {
-  position: absolute;
-  inset: auto 28px 100% auto;
+  position: relative;
+  flex: none;
+  align-self: end;
+  margin: -120px 28px 0 0;
   inline-size: 104px;
   block-size: 120px;
   overflow: visible clip;
@@ -5988,6 +5990,7 @@ button.number {
 
   .list > .scroll {
     padding-block-end: calc(88px + env(safe-area-inset-bottom));
+    scroll-padding-block-end: calc(88px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
@@ -6153,12 +6156,63 @@ button.number {
   box-shadow: var(--semantic-shadow-popup);
 }
 
-.sheet :is(.settings-card, .settings-group) {
-  margin-block-start: 16px;
+.chat-sheet {
+  padding-inline: 24px;
 }
 
-.sheet .settings-group > .settings-card {
-  margin: 0;
+.sheet.chat-sheet .name {
+  margin-block-start: 20px;
+  font-size: var(--text-title);
+  line-height: 28px;
+}
+
+.sheet.chat-sheet .name ~ .quiet {
+  margin-block-start: 2px;
+}
+
+.sheet-rows {
+  margin-block-start: 24px;
+}
+
+.sheet-row,
+.sheet-row[data-variant] {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  inline-size: calc(100% + 24px);
+  max-inline-size: none;
+  block-size: auto;
+  min-block-size: 52px;
+  margin-inline: -12px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--round-card);
+  font: inherit;
+  text-align: start;
+}
+
+.sheet-row:is(:active, [data-popup-open]) {
+  background: var(--pressed);
+}
+
+.sheet-row > svg {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  color: var(--quiet);
+}
+
+.sheet-row > .what {
+  flex: 1;
+}
+
+.sheet-row > .value {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--quiet);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .modes-below [role="option"] {
@@ -6169,34 +6223,58 @@ button.number {
   align-self: center;
 }
 
-/* A dropdown's trigger brings a border and corners of its own. */
-.settings-card > button.item-head[data-variant] {
-  block-size: auto;
-  border-width: 0;
-  border-radius: 0;
-  outline-offset: -3px;
+.topic-group {
+  margin-block-start: 28px;
 }
 
-.settings-card > button.item-head[data-variant]:not(:first-child) {
-  border-block-start: var(--line);
-}
-
-.settings-card > .item-head > .what + .value {
-  max-inline-size: 70%;
-}
-
-.sheet .item-head[aria-expanded="false"] > .what > .quiet {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sheet .item-body:empty {
-  display: none;
-}
-
-.topic-done > .quiet {
+.topic-group > h3 {
+  margin: 0 0 4px;
+  color: var(--quiet);
   font-size: var(--text-dense);
+  font-weight: 400;
+}
+
+.topic-group[data-state="yours"] > h3 {
+  color: var(--semantic-color-text-warning);
+}
+
+.topic-group > :is(button, div) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: calc(100% + 24px);
+  margin-inline: -12px;
+  padding: 10px 12px;
+  border-radius: var(--round-card);
+  text-align: start;
+}
+
+.topic-group > button:active {
+  background: var(--pressed);
+}
+
+.topic-group .quiet {
+  font-size: var(--text-dense);
+  line-height: 20px;
+}
+
+.work-links {
+  display: flex;
+  gap: 24px;
+}
+
+.work-links > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.work-links svg {
+  inline-size: 16px;
+  block-size: 16px;
 }
 
 .grab {
@@ -6235,42 +6313,13 @@ button.number {
   rotate: 90deg;
 }
 
-.doors {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 8px;
-  margin-block-start: 8px;
-}
-
-.door {
-  display: flex;
-  white-space: nowrap;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-block-size: 48px;
-  border-radius: var(--round-card);
-  background: var(--fill);
-  transition: var(--press);
-}
-
-.door:active {
-  scale: 0.97;
-}
-
-.door svg {
-  inline-size: 20px;
-  block-size: 20px;
-}
-
 .menu button[data-kind="stop"],
-.sheet .item-head[data-kind="stop"] {
+.sheet-row[data-kind="stop"],
+.sheet-row[data-kind="stop"] > svg {
   color: var(--semantic-color-text-negative);
 }
 
 .chat button[data-hierarchy]:not([data-icon-button]),
-.sheet button[data-hierarchy]:not([data-icon-button]),
 .chat a[data-hierarchy],
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
@@ -6281,7 +6330,6 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 }
 
 .chat :is(a, button)[data-hierarchy="secondary"]:not([data-icon-button]),
-.sheet button[data-hierarchy="secondary"]:not([data-icon-button]),
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
@@ -6794,7 +6842,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   transition: rotate var(--semantic-transition-movement-press);
 }
 
-.item-head[aria-expanded="true"]:not([aria-haspopup]) > svg:last-child {
+.item-head[aria-expanded="true"] > svg:last-child {
   rotate: 90deg;
 }
 

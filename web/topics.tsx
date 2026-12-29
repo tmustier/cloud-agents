@@ -1,14 +1,10 @@
-import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { clockOf } from "../clients/pi-roam/schedule-label.ts";
 import { usePresence } from "./held.tsx";
 import { ChevronIcon, DoneIcon } from "./icons.tsx";
-import { Group, Item } from "./settings-part.tsx";
-import { GROUPS, topicsLine } from "./topics-line.ts";
+import { GROUPS, hasTopics, topicsLine } from "./topics-line.ts";
 
-// agent-default (not a user rule): 2026-12-27 — a conversation about one thing says where it stands by itself.
-const FROM = 2;
 const POPUP_MS = 160;
 
 /** One line on what a conversation is about, which opens over it to where each thing stands. */
@@ -43,19 +39,19 @@ export function Topics({
       document.removeEventListener("keydown", close);
     };
   }, [isOpen]);
-  if (topics === undefined || topics.list.length < FROM) {
+  if (!hasTopics(topics)) {
     return null;
   }
   const { list, at } = topics;
   return (
-    <section ref={root} className="topics" aria-label="Where it stands">
+    <section ref={root} className="topics" aria-label="Topics">
       <button
         type="button"
         className="topics-line"
         aria-expanded={isOpen}
         onClick={() => setOpen(!isOpen)}
       >
-        <b>Where it stands</b>
+        <b>Topics</b>
         <span className="gist">{topicsLine(list)}</span>
         <ChevronIcon />
       </button>
@@ -96,10 +92,10 @@ function Groups({ list, onGoOn }: { list: ReadonlyArray<AgentTopic>; onGoOn: GoO
             {onGoOn !== undefined && state !== "done" && (
               <button
                 type="button"
-                aria-label={`Go on with ${topic.title}`}
+                aria-label={`Reply about ${topic.title}`}
                 onClick={() => onGoOn(topic)}
               >
-                Go on
+                Reply
               </button>
             )}
           </div>
@@ -109,54 +105,29 @@ function Groups({ list, onGoOn }: { list: ReadonlyArray<AgentTopic>; onGoOn: GoO
   });
 }
 
-/** The same as rows of a card, each of which opens to the whole of its note. */
-export function TopicCard({ topics, onGoOn }: { topics: AgentRow["topics"]; onGoOn: GoOn }) {
-  if (topics === undefined || topics.list.length < FROM) {
-    return null;
-  }
-  const done = topics.list.filter(({ state }) => state === "done");
-  return (
-    <Group title="Where it stands">
-      {GROUPS.flatMap(({ state, heading }) =>
-        state === "done"
-          ? []
-          : topics.list
-              .filter((topic) => topic.state === state)
-              .map((topic) => (
-                <Item
-                  key={topic.title}
-                  name={topic.title}
-                  detail={topic.note}
-                  value={state === "open" ? undefined : heading}
-                  isToDo={state === "yours"}
-                >
-                  {topic.note === undefined && onGoOn === undefined
-                    ? undefined
-                    : () =>
-                        onGoOn !== undefined && (
-                          <Button
-                            hierarchy="secondary"
-                            aria-label={`Go on with ${topic.title}`}
-                            onClick={() => onGoOn(topic)}
-                          >
-                            Go on
-                          </Button>
-                        )}
-                </Item>
-              )),
-      )}
-      {done.length > 0 && (
-        <Item name="Done" value={String(done.length)}>
-          {() =>
-            done.map(({ title, note }) => (
-              <div key={title} className="topic-done">
-                <p>{title}</p>
-                {note !== undefined && <p className="quiet">{note}</p>}
-              </div>
-            ))
-          }
-        </Item>
-      )}
-    </Group>
-  );
+/** All of them with room for each, where a press on one goes on with it. */
+export function TopicPage({ list, onPick }: { list: ReadonlyArray<AgentTopic>; onPick: GoOn }) {
+  return GROUPS.map(({ state, heading }) => {
+    const inIt = list.filter((topic) => topic.state === state);
+    return inIt.length === 0 ? null : (
+      <section key={state} className="topic-group" data-state={state} aria-label={heading}>
+        <h3>{heading}</h3>
+        {inIt.map((topic) => {
+          const words = (
+            <>
+              <span>{topic.title}</span>
+              {topic.note !== undefined && <span className="quiet">{topic.note}</span>}
+            </>
+          );
+          return onPick === undefined ? (
+            <div key={topic.title}>{words}</div>
+          ) : (
+            <button key={topic.title} type="button" onClick={() => onPick(topic)}>
+              {words}
+            </button>
+          );
+        })}
+      </section>
+    );
+  });
 }

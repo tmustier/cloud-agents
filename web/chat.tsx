@@ -1,8 +1,7 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
-import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
-import { Button, Drawer, Input } from "@earendil-works/elanor-react";
+import { Button, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import {
   lazy,
@@ -66,13 +65,13 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import { draftRevision } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
 import { PlanRing } from "./plan-limits.tsx";
-import { FigureRow, Figures } from "./figures.tsx";
+import { Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
 
@@ -86,11 +85,12 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
-import { TopicCard, Topics } from "./topics.tsx";
+import { Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
 import { useBringBack } from "./away.ts";
+import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
@@ -109,8 +109,6 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
-/** What the sheet on a phone shows as buttons above its list. */
-const IN_DOORS: ReadonlySet<string> = new Set(["later"]);
 
 /** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
@@ -658,14 +656,22 @@ export function Chat({
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
-  const sheetItems = useMenuItems(showMore, items);
+  const hasDesktop =
+    agent !== undefined && isMine && !archived && agent.target?.startsWith("runner:") !== true;
+  const sheetItems = useMenuItems(showMore, [
+    { name: "changes", label: "Changed files", run: async () => go(`/a/${id}/changes`) },
+    ...(hasDesktop
+      ? [{ name: "desktop", label: "Desktop", run: async () => go(`/a/${id}/desktop`) }]
+      : []),
+    ...items.map((item) =>
+      item.name === "later" && !isHidden ? { ...item, label: "Later" } : item,
+    ),
+  ]);
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
   const asked = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
   };
-  const hasDesktop =
-    agent !== undefined && isMine && !archived && agent.target?.startsWith("runner:") !== true;
   const project = isMine ? agent?.project : undefined;
   useOffered([
     ...commands,
@@ -762,18 +768,14 @@ export function Chat({
     models === undefined || live === undefined
       ? undefined
       : figureLine(chosen?.name ?? modelName(choice.model), choice.thinking, figures, choice.speed);
-  const pickers = models !== undefined && (
+  const pickers = models !== undefined && !narrow && (
     <>
-      {isMine && (
-        <ModelPicker
-          models={models.models}
-          value={choice}
-          onChange={configure}
-          shape={narrow ? "rows" : "line"}
-        />
+      {isMine ? (
+        <ModelPicker models={models.models} value={choice} onChange={configure} />
+      ) : (
+        <span className="quiet">{modelName(choice.model)}</span>
       )}
-      {!narrow && !isMine && <span className="quiet">{modelName(choice.model)}</span>}
-      {!narrow && <Figures {...figures} />}
+      <Figures {...figures} />
     </>
   );
   const move =
@@ -1227,91 +1229,48 @@ export function Chat({
               }
               sendsAtOnce
               onStop={busy ? stop : undefined}
-              footer={!narrow && models !== undefined && live !== undefined && pickers}
+              footer={live !== undefined && pickers}
             />
           )}
         </div>
         {narrow && (
-          <Drawer.Root open={showMore} onOpenChange={setShowMore}>
-            <Drawer.Portal>
-              <Drawer.Backdrop className="scrim" />
-              <Drawer.Viewport>
-                <Drawer.Popup className="sheet">
-                  <Drawer.Content>
-                    <div className="grab" aria-hidden="true" />
-                    <Drawer.Title className="name">{agent?.name ?? "Agent"}</Drawer.Title>
-                    {move !== undefined && (
-                      <p className="under move" data-state={move.state}>
-                        {moveLine(move)}
-                      </p>
-                    )}
-                    {parent !== undefined && (
-                      <p className="quiet">
-                        Started by <AgentLink agent={parent.id}>{parent.name}</AgentLink>
-                      </p>
-                    )}
-                    {agent !== undefined && placeOf(agent) !== "" && (
-                      <p className="quiet">{placeOf(agent)}</p>
-                    )}
-                    {!isMine && agent !== undefined && (
-                      <p className="quiet">
-                        {ownerName}’s agent, shared with the workspace to{" "}
-                        {access === "prompt"
-                          ? "prompt. It works with their sign-ins and at their cost."
-                          : "read."}
-                      </p>
-                    )}
-                    <div className="doors">
-                      {isMine && isHideable && (
-                        <Drawer.Close
-                          className="door"
-                          disabled={action.pending}
-                          onClick={() => act(laterItem.run)}
-                        >
-                          <SnoozeIcon />
-                          {isHidden ? "Show again" : "Later"}
-                        </Drawer.Close>
-                      )}
-                      {hasDesktop && (
-                        <Drawer.Close className="door" onClick={() => go(`/a/${id}/desktop`)}>
-                          <DesktopIcon />
-                          Desktop
-                        </Drawer.Close>
-                      )}
-                      <Drawer.Close className="door" onClick={() => go(`/a/${id}/changes`)}>
-                        <ChangesIcon />
-                        Changes
-                      </Drawer.Close>
-                    </div>
-                    {models !== undefined && live !== undefined && (
-                      <div className="settings-card">
-                        {pickers}
-                        <FigureRow {...figures} />
-                      </div>
-                    )}
-                    <TopicCard topics={agent?.topics} onGoOn={goOn} />
-                    <div className="settings-card">
-                      {sheetItems.map(
-                        (item) =>
-                          !IN_DOORS.has(item.name) &&
-                          (item.name !== "usage" || models === undefined || live === undefined) && (
-                            <Drawer.Close
-                              key={item.name}
-                              className="item-head"
-                              data-kind={item.name}
-                              disabled={action.pending || item.disabled}
-                              onClick={() => act(item.run)}
-                            >
-                              {item.label}
-                            </Drawer.Close>
-                          ),
-                      )}
-                    </div>
-                  </Drawer.Content>
-                </Drawer.Popup>
-              </Drawer.Viewport>
-            </Drawer.Portal>
-          </Drawer.Root>
+          <ChatSheet
+            isOpen={showMore}
+            onOpenChange={setShowMore}
+            name={agent?.name ?? "Agent"}
+            about={
+              <>
+                {agent !== undefined && placeOf(agent) !== "" && (
+                  <p className="quiet">{placeOf(agent)}</p>
+                )}
+                {parent !== undefined && (
+                  <p className="quiet">
+                    Started by <AgentLink agent={parent.id}>{parent.name}</AgentLink>
+                  </p>
+                )}
+                {!isMine && agent !== undefined && (
+                  <p className="quiet">
+                    {ownerName}’s agent, shared with the workspace to{" "}
+                    {access === "prompt"
+                      ? "prompt. It works with their sign-ins and at their cost."
+                      : "read."}
+                  </p>
+                )}
+              </>
+            }
+            picks={
+              isMine && models !== undefined && live !== undefined
+                ? { models: models.models, value: choice, onChange: configure }
+                : undefined
+            }
+            topics={agent?.topics}
+            onTopic={goOn}
+            items={sheetItems.map((item) => ({
+              ...item,
+              disabled: item.disabled || action.pending,
+            }))}
+            act={act}
+          />
         )}
         {showUsage && (
           <Suspense fallback={null}>
