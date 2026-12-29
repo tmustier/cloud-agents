@@ -4170,7 +4170,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }
         await cache.put("/", new Response(html.replaceAll(script, "/assets/index-older.js"), says("text/html")));
         window.isOld = true;
-        location.reload();
+        setTimeout(() => location.reload());
       })()`);
       await reloaded(
         `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,

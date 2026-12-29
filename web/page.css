@@ -1180,6 +1180,103 @@ p.under {
   margin: 0;
 }
 
+.rows:has(> .cover) {
+  min-block-size: 100%;
+}
+
+.cover {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin-block: auto;
+  padding-block-end: 24px;
+  text-align: center;
+}
+
+.cover h2 {
+  font-size: var(--text-head);
+  font-weight: 650;
+  text-wrap: balance;
+}
+
+.cover p {
+  max-inline-size: 32ch;
+  font-size: var(--text-dense);
+  text-wrap: balance;
+}
+
+.poked {
+  padding: 16px;
+  border: 0;
+  background: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.poked svg {
+  display: block;
+  inline-size: 96px;
+  overflow: visible;
+}
+
+@media (width >= 860px) {
+  /* The bar above has both there. */
+  .cover > :is(h2, p:not(.quiet)) {
+    display: none;
+  }
+}
+
+/* Beside what it asks or plans, which says more, it takes one line. */
+.rows:has(.agent-plan, .questions, .approval) > .cover {
+  grid-template-columns: auto 1fr;
+  justify-items: start;
+  align-items: center;
+  gap: 0 12px;
+  margin-block: 0;
+  padding: 0;
+  text-align: start;
+
+  > p:not(.quiet) {
+    display: none;
+  }
+
+  > .poked {
+    grid-row: span 2;
+    padding: 4px;
+  }
+
+  svg {
+    inline-size: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* agent-default (not a user rule): 2026-12-29 — a chat that is there within this delay shows no cover. */
+  .cover {
+    animation: fade-in 220ms 140ms ease-out backwards;
+  }
+
+  .rows[data-uncovered] {
+    animation: fade-in 180ms ease-out;
+  }
+
+  .poked svg {
+    rotate: calc(var(--look-x, 0) * 9deg);
+    animation: breathe 2.4s ease-in-out infinite;
+    transform-origin: 50% 100%;
+    transition: rotate 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .poked .look {
+    translate: calc(var(--look-x, 0) * 8px) calc(var(--look-y, 0) * 5px);
+    transition: translate 160ms ease-out;
+  }
+
+  .poked > [data-hop] {
+    display: block;
+    animation: hop 620ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+}
+
 .said {
   align-self: flex-end;
   max-inline-size: 85%;
@@ -5179,6 +5276,12 @@ dialog.later {
   28%,
   80% {
     translate: 0 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
   }
 }
 
