@@ -39,6 +39,8 @@ import type { Project } from "./project";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
+import type { ShellDeadline } from "./terminal";
+import { expireShell, openShell } from "./kept-shell";
 import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
 import type { SandboxEvent, WakeReason } from "./sandbox-usage";
 import { larger, needs, SIZES } from "./sandbox-size";
@@ -344,6 +346,7 @@ export type SandboxActivity = {
   startedAt?: number;
   workedAt: number;
   seenAt: number;
+  shellUntil?: ShellDeadline;
   cpu: { at: number; used: number } | undefined;
   instance: SandboxInstance;
 };
@@ -428,6 +431,7 @@ export class Sandbox {
   #lastScript: symbol | undefined;
   #workedAt = 0;
   #seenAt = 0;
+  #shellUntil: ShellDeadline;
   /** The machine's CPU time, in microseconds, when `rest` last looked. */
   #cpu: { at: number; used: number } | undefined;
   readonly #awake: () => Promise<void>;
@@ -486,6 +490,7 @@ export class Sandbox {
       this.#startedAt = activity.startedAt;
       this.#workedAt = activity.workedAt;
       this.#cpu = activity.cpu;
+      this.#shellUntil = activity.shellUntil;
     }
     this.#record = options.record ?? (() => {});
     this.#size = options.size ?? { preferred: async () => INSTANCE, remember: async () => {} };
@@ -514,22 +519,42 @@ export class Sandbox {
     this.#tellAgent = options.tellAgent;
     this.#restored = options.restored;
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
+    const scope = `cloud-agents:shell:${this.#id}`;
+    const connect = (drain?: () => Promise<void>) =>
+      new Connection({
+        transport: (token, events) => this.#daemon(token, events, drain),
+      });
     this.terminal = new SandboxTerminal({
-      open: async (size) => {
+      open: async (size, resume) => {
         await this.#enter("terminal");
         this.#untouched = undefined;
-        return this.#container.exec(
-          [
+        return openShell(connect, scope, resume, {
+          ...size,
+          cwd: this.#folder(),
+          argv: [
             "sh",
             "-c",
             `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`,
           ],
-          {
-            pty: size,
-            cwd: this.#folder(),
-            env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
-          },
-        );
+          env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        });
+      },
+      kept: {
+        remember: (until) => {
+          if (this.#shellUntil !== until) {
+            this.#shellUntil = until;
+            if (until === null) {
+              this.noteInteraction();
+            } else {
+              this.#rememberActivity();
+            }
+          }
+        },
+        expire: async () => {
+          if (this.running) {
+            await expireShell(connect(), scope);
+          }
+        },
       },
       onInput: () => {
         this.noteInteraction();
@@ -545,6 +570,7 @@ export class Sandbox {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       if (!this.#restoring.get()) {
+        this.terminal.recover(this.#shellUntil);
         if (!this.#workedAt) {
           this.noteActivity();
         } else {
@@ -1519,6 +1545,7 @@ export class Sandbox {
       startedAt: this.#startedAt,
       workedAt: this.#workedAt,
       seenAt: this.#seenAt,
+      shellUntil: this.#shellUntil,
       cpu: this.#cpu,
       instance: this.#running,
     });
@@ -1921,6 +1948,14 @@ export class Sandbox {
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch, "tools");
     this.#untouched = undefined;
+    return this.#daemon(token, events);
+  }
+
+  async #daemon(
+    token: string,
+    events: TransportEvents,
+    drain?: () => Promise<void>,
+  ): Promise<Transport> {
     const serve = `${AWAIT_READY}; exec ${PI_ENV} serve --token ${token}`;
     const process = await this.#container.exec(["sh", "-c", serve], {
       stdin: "pipe",
@@ -1932,7 +1967,7 @@ export class Sandbox {
     }
     const writer = process.stdin.getWriter();
     // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stdout as ReadableStream<any>.
-    void pump(process.stdout, (chunk) => events.data(chunk)).finally(() =>
+    void pump(process.stdout, (chunk) => events.data(chunk), drain).finally(() =>
       events.end("pi-env stdout closed"),
     );
     // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stderr as ReadableStream<any>.
@@ -1956,6 +1991,7 @@ export class Sandbox {
 async function pump(
   stream: ReadableStream<Uint8Array>,
   onChunk: (chunk: Uint8Array) => void,
+  drain?: () => Promise<void>,
 ): Promise<void> {
   const reader = stream.getReader();
   for (;;) {
@@ -1964,5 +2000,8 @@ async function pump(
       return;
     }
     onChunk(value);
+    if (drain !== undefined) {
+      await drain();
+    }
   }
 }

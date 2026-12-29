@@ -34,6 +34,12 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addSandboxEvent(agentId, at, event);
   }
 
+  // Busy agents running the pre-queue Worker still call query directly during a rolling deployment.
+  async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {
+    const notCopied = await this.copy(owner);
+    return { ...this.read(query), notCopied };
+  }
+
   // Cloudflare ends a chain of calls between Workers and Durable Objects at 16, and work an object goes on with after
   // answering continues the chain of whichever call reached it last. A copy made for the asking agent would put every
   // busy agent two calls further along that agent's chain, and their queries further again. An alarm starts a new one.

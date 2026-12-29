@@ -1,5 +1,7 @@
-import { expect, it } from "vite-plus/test";
-import { SessionQueries } from "../src/session-queries";
+import { expect, it, vi } from "vite-plus/test";
+import { fake, nodeState } from "./node-worker.ts";
+import { Sessions } from "../src/sessions-db.ts";
+import { SessionQueries, queryDuringRollout } from "../src/session-queries";
 
 const result = { columns: ["n"], rows: [[1]], truncated: false };
 
@@ -68,4 +70,68 @@ it("reports a failed copy to its batch without reading stale rows, then copies a
   expect(reads).toBe(0);
   await expect(run()).resolves.toEqual({ ...result, notCopied: [] });
   expect(copies).toBe(2);
+});
+
+const missing = (method: string) =>
+  new Error(`The RPC receiver does not implement the method "${method}".`);
+
+it.each(["querySessions", "copy", "read"])(
+  "uses the original Sessions RPC if %s is missing",
+  async (method) => {
+    const control = { querySessions: () => Promise.reject(missing(method)) };
+    const answer = { ...result, notCopied: ["busy"] };
+    await expect(
+      queryDuringRollout("ada", "select 1", control, () => ({
+        query(owner, query) {
+          expect([owner, query]).toEqual(["ada", "select 1"]);
+          return Promise.resolve(answer);
+        },
+        copy() {
+          throw new Error("unexpected copy");
+        },
+        read() {
+          throw new Error("unexpected read");
+        },
+      })),
+    ).resolves.toEqual(answer);
+  },
+);
+
+it("reads the split Sessions API directly while Control and Sessions are on different releases", async () => {
+  const control = { querySessions: () => Promise.reject(missing("querySessions")) };
+  const calls: Array<string> = [];
+  const answer = await queryDuringRollout("ada", "select 1", control, () => ({
+    query: () => Promise.reject(missing("query")),
+    copy(owner) {
+      calls.push(owner);
+      return Promise.resolve(["busy"]);
+    },
+    read(query) {
+      calls.push(query);
+      return Promise.resolve(result);
+    },
+  }));
+  expect(calls).toEqual(["ada", "select 1"]);
+  expect(answer).toEqual({ ...result, notCopied: ["busy"] });
+});
+
+it.each([
+  missing("sessionRows"),
+  new Error("SQLITE_ERROR"),
+  new Error("The sessions query exceeded its CPU time limit."),
+])("does not repeat queries after other errors", async (error) => {
+  await expect(
+    queryDuringRollout("ada", "select 1", { querySessions: () => Promise.reject(error) }, () => {
+      throw new Error("unexpected retry");
+    }),
+  ).rejects.toBe(error);
+});
+
+it("accepts the RPC sent by an agent still running the pre-queue Worker", async () => {
+  const sessions = new Sessions(nodeState("ada"), fake<Env>({}));
+  const copy = vi.spyOn(sessions, "copy").mockResolvedValue(["busy"]);
+  const read = vi.spyOn(sessions, "read").mockReturnValue(result);
+  expect(await sessions.query("ada", "select 1")).toEqual({ ...result, notCopied: ["busy"] });
+  expect(copy).toHaveBeenCalledWith("ada");
+  expect(read).toHaveBeenCalledWith("select 1");
 });
