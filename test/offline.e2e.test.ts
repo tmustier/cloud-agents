@@ -2327,6 +2327,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/radius");
   });
 
+  it("has agents run on Azure and on Amazon Bedrock, by key, deployment and region", async () => {
+    const addKey = async (provider: string, ...answers: ReadonlyArray<string>) => {
+      let { json } = await worker.api("POST", "/logins", { provider, method: "api_key" });
+      const id = isJsonObject(json) ? String(json["id"]) : "";
+      for (const answer of answers) {
+        ({ json } = await worker.api("POST", `/logins/${id}`, { answer }));
+      }
+      expect(json).toMatchObject({ state: "done" });
+    };
+    await addKey("azure", "offline-key", "house", "gpt-6.2-sol=our-sol");
+    await says(
+      await start("Hello", { model: "azure/gpt-6.2-sol" }),
+      "assistant",
+      "Azure says hello as our-sol",
+    );
+    await addKey("amazon-bedrock", "iam", "OFFLINE", "secret", "eu-west-2");
+    const model = "amazon-bedrock/eu.anthropic.claude-sonnet-5-5";
+    await says(
+      await start("Hello", { model }),
+      "assistant",
+      "Bedrock says hello from eu-west-2 as eu.anthropic.claude-sonnet-5-5",
+    );
+    const { json } = await worker.api("GET", "/models");
+    expect(JSON.stringify(json)).toContain('"amazon-bedrock/eu.');
+    expect(JSON.stringify(json)).not.toContain('"amazon-bedrock/us.');
+    await worker.api("DELETE", "/credentials/azure");
+    await worker.api("DELETE", "/credentials/amazon-bedrock");
+  });
+
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
     const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
     const until = (expression: string) =>
@@ -3209,6 +3238,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps on the app's icon how many agents need their owner", async () => {
+    const { page, until, during } = await openPage("/");
+    await during(async () => {
+      await until(`document.querySelector('.list a[data-agent], .list .pad') !== null`);
+      await page.run(
+        "window.badges = []; navigator.setAppBadge = async (count) => { badges.push(count); };",
+      );
+      const id = await start(ask({ question: "Tea or coffee?" }));
+      await until("badges.length === 1");
+      await worker.api("POST", `/agents/${id}/archive`);
+      await until("badges.length === 2 && badges[1] === badges[0] - 1");
+    });
+  });
+
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {
     const id = await start(ask({ question: "Tea or coffee?" }));
     await vi.waitFor(async () => {
@@ -3234,9 +3277,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
-    const line = `.job-item:has([href="/a/${id}"])`;
-    await until(`document.querySelector(${JSON.stringify(line)}) !== null`);
-    await press(`${line} summary`);
+    const name = String((await listing(id))?.["name"]);
+    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .item-head`);
+    await until(
+      `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
+    );
     await press(`${line} .buttons button`, "Bring back");
     await isIn("needsYou");
 
@@ -3477,19 +3523,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
     const { press, shows, during, until } = await openPage("/scheduled");
-    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
-    const endPlants = () =>
-      until(
-        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+    const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
+    const endPlants = async () => {
+      await until(
+        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
+      await until(
+        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    };
     await during(async () => {
       await shows("Water the plants");
-      await shows("Every 10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      await shows("10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
       await endPlants();
-      await until(`${plants} === undefined`);
+      await until(`${plants} === null`);
       await press(".toast button");
-      await until(`${plants} !== undefined`);
+      await until(`${plants} !== null`);
       await endPlants();
       await vi.waitFor(async () => {
         expect((await listing(id))?.["schedules"]).toHaveLength(1);
@@ -5418,8 +5468,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".plan")?.innerText.includes("12% left") === true`,
       );
       await second.press('.tools [aria-label="Archive"]');
-      await second.until(`location.pathname === "/"`);
+      await second.until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
     });
+  });
+
+  it("goes on to the next chat of the list after archiving one on a phone, past those it started", async () => {
+    const after = await start("Next in line");
+    await says(after, "assistant", "You said: Next in line");
+    const parent = await start(`/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`);
+    const child = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
+      expect(found).toMatchObject({ status: "waiting_approval" });
+      return String(found?.["id"]);
+    }, WAIT);
+    const pin = (pinned: boolean) =>
+      Promise.all([after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })));
+    await pin(true);
+    const { until, press, during } = await openThreads();
+    await during(async () => {
+      const row = `.list a[data-agent="${parent}"]`;
+      await press(`.row:has(> a[data-agent="${parent}"]) .started`);
+      await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
+      await press(row);
+      await until(`location.pathname === "/a/${parent}"`);
+      await press('.tools [aria-label="Archive"]');
+      await press("dialog.later button");
+      await until(`location.pathname === "/a/${after}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/"`);
+      await press(".toast button");
+      await until(`document.querySelector('${row}') !== null`);
+    });
+    await pin(false);
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 
   it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
@@ -5621,7 +5702,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await press('.tools [aria-label="Archive"]');
       await press("dialog.later button");
-      await until(`location.pathname === "/"`);
+      await until(`location.pathname !== "/a/${id}"`);
       await press(".toast button");
     });
     expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
@@ -5643,7 +5724,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await press('.tools [aria-label="Archive"]');
         await shows("is still working");
         await press("dialog.later button");
-        await until(`location.pathname === "/"`);
+        await until(`location.pathname !== "/a/${id}"`);
         await vi.waitFor(async () => {
           expect(await listing(id)).toBeUndefined();
         }, WAIT);

@@ -32,6 +32,9 @@ import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
 
+/** Its client takes no `fetch` that could put images in as a request is sent, so its transcripts have to hold them. */
+const INLINE_ONLY = "amazon-bedrock";
+
 /** The most images one request may carry: how many, and their base64 characters together. */
 export type ImageLimits = { count: number; size: number };
 
@@ -40,6 +43,11 @@ export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindo
     // Anthropic takes 128 MB, with 600 images, or 100 for models with a 200k context window. Cloudflare limits a
     // request from a Durable Object to 100 MiB, so 90 MB leaves about 15 MB for text.
     return { count: model.contextWindow > 200_000 ? 600 : 100, size: 90_000_000 };
+  }
+  if (model.provider === INLINE_ONLY) {
+    // https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-supported-models-features.html
+    // agent-default (not a user rule): 2026-12-29 — the size, as these are all in memory at once, several times over.
+    return { count: 20, size: 8_000_000 };
   }
   // agent-default (not a user rule): 2026-12-22 — other providers' limits vary; most take at least 20 MB.
   return { count: 100, size: 16_000_000 };
@@ -333,9 +341,9 @@ function leftOutNote(id: string, seen: boolean): string {
     : `[You have not seen image ${id}: too many images arrived in this step to show them all. Call view_image with id "${id}" to look at it, a few images per step.]`;
 }
 
-/** An image reference where a request body holds image data: Anthropic's form, Google's, or a data URL. */
+/** An image reference where a request body holds image data: Anthropic's form, Google's, Pi's own, or a data URL. */
 const BODY_REF =
-  /(?<="type":"base64","media_type":"[a-z0-9/]{1,20}","data":"|"inlineData":\{(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"data:[a-z0-9/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
+  /(?<="type":"base64","media_type":"[a-z0-9/]{1,20}","data":"|"type":"image",(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"inlineData":\{(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"data:[a-z0-9/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
 
 type ExpandedBody = { length: number; chunks: Iterable<Uint8Array> };
 
@@ -443,6 +451,16 @@ export function providerWithImages<TApi extends Api>(
     ...options,
     fetch: fetchWithImages(store, options?.fetch ?? ((input, init) => fetch(input, init))),
   });
+  if (provider.id === INLINE_ONLY) {
+    return {
+      ...provider,
+      streamSimple: (model, context, options) => {
+        const fitted = fitContext(model, context);
+        const messages = fitted.messages.map((message) => withData(message, store));
+        return provider.streamSimple(model, { ...fitted, messages }, options);
+      },
+    };
+  }
   return {
     ...provider,
     streamSimple: (model, context, options) =>
@@ -632,11 +650,8 @@ export function imageData(image: ImageContent, store: ImageStore): string {
   return ref === undefined ? image.data : [...store.read(ref.id)].join("");
 }
 
-/** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */
-export function withImageData<E extends Pick<EntryRecord, "model">>(
-  entry: E,
-  store: ImageStore,
-): E {
+/** `message` with its stored images, each read once it is looked at. */
+function withData<M extends Message>(message: M, store: ImageStore): M {
   const whole = <T extends Content>(block: T): T => {
     const ref = block.type === "image" ? parseRef(block.data) : undefined;
     return ref === undefined
@@ -645,9 +660,15 @@ export function withImageData<E extends Pick<EntryRecord, "model">>(
           get: () => [...store.read(ref.id)].join(""),
         });
   };
-  const model = entry.model?.map((message) =>
-    holdsBlocks(message) ? { ...message, content: message.content.map(whole) } : message,
-  );
+  return holdsBlocks(message) ? { ...message, content: message.content.map(whole) } : message;
+}
+
+/** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */
+export function withImageData<E extends Pick<EntryRecord, "model">>(
+  entry: E,
+  store: ImageStore,
+): E {
+  const model = entry.model?.map((message) => withData(message, store));
   return model === undefined ? entry : { ...entry, model };
 }
 

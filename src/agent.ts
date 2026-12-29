@@ -3,6 +3,7 @@ import type { ChromeProfile } from "./chrome-profile";
 import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
+import { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
 import type {
   AssistantMessage,
   Context as PiContext,
@@ -274,6 +275,8 @@ import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
+
+registerLazyBedrockProvider();
 
 /** The name and task of an agent until its first message in Pi. */
 export const PI_SESSION_NAME = "Pi session";

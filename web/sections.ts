@@ -3,8 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
-import { isMissed } from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isOwnWork } from "./scheduled.ts";
@@ -42,29 +41,6 @@ const QUIET_MS = 3 * 24 * 3_600_000;
 export const isInMiddle = (agent: AgentRow): boolean =>
   awaitedBy(agent).watches.length > 0 ||
   (agent.schedules ?? []).some((row) => isOwnWork(agent, row));
-
-/**
- * The run that a family missed, which nobody but its owner can see to. A script that failed is its agent's to mend:
- * that wakes it, and it asks when it can't.
- */
-export function missedIn(
-  node: AgentNode,
-  now: number,
-): { agent: AgentRow; schedule: ScheduleRow } | undefined {
-  for (const agent of familyOf(node)) {
-    const schedule = agent.schedules?.find((row) => isMissed(row, now));
-    if (schedule !== undefined) {
-      return { agent, schedule };
-    }
-  }
-  return undefined;
-}
-
-/** Whether it is its owner's move. */
-export function needsOwner(node: AgentNode, now: number): boolean {
-  const sign = signOf(node);
-  return sign === "needsYou" || sign === "failed" || missedIn(node, now) !== undefined;
-}
 
 function sectionOf(node: AgentNode, now: number): SectionName | undefined {
   const { agent } = node;

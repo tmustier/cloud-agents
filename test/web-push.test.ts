@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 import { webRefusal, webRequest } from "../src/web.ts";
@@ -158,5 +161,60 @@ describe("the page's login", () => {
     expect(pageAsks("POST", "/push")).toBeUndefined();
     expect(pageAsks("POST", "/push/remove")).toBeUndefined();
     expect(pageAsks("POST", "/push/keys")).toBe("not available here");
+  });
+});
+
+type Said = { title: string; needing?: number };
+type SetBadge = (count: number) => Promise<void>;
+type PushEvent = { data: { json: () => Said }; waitUntil: (work: Promise<unknown>) => void };
+
+const SERVICE_WORKER = readFileSync(
+  join(import.meta.dirname, "../web/public/notifications.js"),
+  "utf8",
+);
+
+/** The titles that a push with `said` shows in a browser with this `setAppBadge`, if it has one. */
+async function pushed(said: Said, setAppBadge?: SetBadge): Promise<Array<string>> {
+  const heard = new Map<string, (event: PushEvent) => void>();
+  const shown: Array<string> = [];
+  runInNewContext(SERVICE_WORKER, {
+    self: {
+      addEventListener: (kind: string, on: (event: PushEvent) => void) => heard.set(kind, on),
+      navigator: setAppBadge === undefined ? {} : { setAppBadge },
+      registration: {
+        showNotification: async (title: string) => {
+          shown.push(title);
+        },
+      },
+    },
+  });
+  let done: Promise<unknown> | undefined;
+  heard.get("push")?.({
+    data: { json: () => said },
+    waitUntil: (work) => {
+      done = work;
+    },
+  });
+  await done;
+  return shown;
+}
+
+const refuseBadge: SetBadge = () => Promise.reject(new Error("not installed"));
+
+describe("the page's service worker", () => {
+  it("puts how many agents need their owner on the icon, and leaves it when a push doesn't say", async () => {
+    const counts: Array<number> = [];
+    const keep: SetBadge = async (count) => {
+      counts.push(count);
+    };
+    await pushed({ title: "Ada", needing: 3 }, keep);
+    await pushed({ title: "Ada", needing: 0 }, keep);
+    await pushed({ title: "Agents" }, keep);
+    expect(counts).toEqual([3, 0]);
+  });
+
+  it("notifies also where the icon takes no number", async () => {
+    expect(await pushed({ title: "Ada", needing: 3 })).toEqual(["Ada"]);
+    expect(await pushed({ title: "Ada", needing: 3 }, refuseBadge)).toEqual(["Ada"]);
   });
 });

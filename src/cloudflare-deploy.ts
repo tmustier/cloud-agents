@@ -48,6 +48,16 @@ async function namespaceOwner(id: unknown, read: ReadResource): Promise<string> 
   return owner;
 }
 
+function isSameBinding(kept: unknown, given: JsonObject): boolean {
+  return (
+    isJsonObject(kept) &&
+    Object.keys(kept).length === Object.keys(given).length &&
+    Object.entries(given).every(
+      ([key, value]) => JSON.stringify(kept[key]) === JSON.stringify(value),
+    )
+  );
+}
+
 // agent-rule (not a user rule): 2026-12-27 — Thomas agreed to isolate production while keeping other Workers manageable.
 async function checkBinding(binding: unknown, worker: string, read: ReadResource): Promise<void> {
   ensureAllowed(isJsonObject(binding) && typeof binding["name"] === "string", "Invalid binding");
@@ -149,6 +159,14 @@ async function checkBinding(binding: unknown, worker: string, read: ReadResource
         case "wasm_module":
           fields.push("part");
           break;
+        case "send_email": {
+          const live = (await read(`workers/scripts/${worker}/settings`))["bindings"];
+          ensureAllowed(
+            Array.isArray(live) && live.some((kept) => isSameBinding(kept, binding)),
+            `${subject}: may only stay as it is on the live Worker`,
+          );
+          return;
+        }
         case "ai":
         case "browser":
         case "images":

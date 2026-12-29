@@ -39,7 +39,20 @@ Every card has “Later”, and “Open thread” or “Reply”, which opens it
 
 ### Scheduled
 
-Today, Tomorrow, Later, Paused and Always on, by when each is due. It holds jobs, families put off with Later, and Worker watches. An agent’s checks on work it is in the middle of are not there: its thread stays under Working in Threads. That covers GitHub watches, one-offs set to within an hour of the last activity, and unnamed jobs more often than hourly that have run for less than a day.
+First what repeats, then what comes once:
+
+| Part | What is in it | On the left |
+| --- | --- | --- |
+| Through the day | Jobs that run more often than daily | How often |
+| Every day | Daily jobs, by time of day | The time |
+| Some days | Weekly jobs, weekdays, every few days | The time and the days |
+| Coming up | Jobs that run once, and families put off with Later | The time, and the day under the first of each |
+| When something fails | Worker watches | Nothing |
+| Agents’ own checks | What helpers set without a name, once or more often than daily. Folded, unless one went wrong | How often, or when |
+
+A job that repeats keeps its place, whichever is next, and also while it is paused. A row has the job’s name. Without one, a job that repeats has its thread’s name and what its instructions begin with; one that runs once has them the other way round. Only a run that failed or did not happen is told in the row, in amber. Press a row for its instructions, its last and next run, its thread, and Run now, Pause and End.
+
+An agent’s checks on work it is in the middle of are not there: its thread stays under Working in Threads. That covers GitHub watches, one-offs set to within an hour of the last activity, and unnamed jobs more often than hourly that have run for less than a day.
 
 ### Archive
 

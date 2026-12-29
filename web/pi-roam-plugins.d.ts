@@ -1,5 +1,5 @@
 // Pi Roam ships its built-in plugins as source and exports only their contracts. vite.config.ts resolves
-// `pi-roam-plugins/*` to those sources; these are the parts of its model picker without ties to Pi.
+// `pi-roam-plugins/*` to those sources; these are the parts without ties to Pi: of its model picker, and Radius's symbol.
 
 declare module "pi-roam-plugins/providers/model-list.ts" {
   export type ModelInfo = {
@@ -30,4 +30,9 @@ declare module "pi-roam-plugins/providers/model-list.ts" {
     groups: ReadonlyArray<ModelGroup>,
     query: string,
   ): ReadonlyArray<ListedModel> | undefined;
+}
+
+declare module "pi-roam-plugins/radius/radius-symbol.tsx" {
+  import type { ReactNode } from "react";
+  export function RadiusSymbol(): ReactNode;
 }

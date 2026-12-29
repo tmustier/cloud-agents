@@ -32,6 +32,8 @@ The Worker tries registered devices. An expired sign-in gets “An agent has som
 
 The full title names the agent. A question’s body generally uses its bold headline or last paragraph. A direct alert starts at the beginning; failure text includes the reason where available. An approval uses its title and available fields. Bodies are shortened to 900 characters. Push has no inline decision buttons. A Slack message can include buttons and a reply thread.
 
+On an iPhone or iPad, and on a computer that shows numbers on icons, the installed app's icon has the number of agents that need the owner: those that ask, failed, wait for approval or missed a run, each counted once with the agents below it, and none that is put off or shared by someone else. The open page keeps the number current, and each notification that tells all brings the number of that moment. Browsers let no notification change it silently, so what the owner settles on another device stays in the number until the app is opened or notified again. A detected sign-out takes the number off.
+
 ### When it ends
 
 A later notification for the same agent uses the same tag. Signed-out hints share one tag. Pressing closes the notification, prefers a window already showing that path, otherwise focuses another page or opens one. It closes Search and avoids adding a duplicate entry for the current path. An ordinary read in chat does not recall a delivered notification. A detected sign-out clears displayed notifications here.
@@ -48,7 +50,7 @@ stateDiagram-v2
     On --> Off: turn off
 ```
 
-Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, `src/control.ts`, `src/approval-alert.ts`, `src/approval-alert-jobs.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`, `test/owner-message.test.ts`, `test/web-push.test.ts`, `test/offline.e2e.test.ts`.
+Source: `web/notifications.tsx`, `web/public/notifications.js`, `clients/pi-roam/needs-owner.ts`, `src/agent.ts`, `src/control.ts`, `src/approval-alert.ts`, `src/approval-alert-jobs.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`, `test/owner-message.test.ts`, `test/web-push.test.ts`, `test/offline.e2e.test.ts`.
 
 ## Variants
 
