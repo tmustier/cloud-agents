@@ -24,6 +24,7 @@ if [[ $(node -v) != "v$(cat .node-version)" ]]; then
   exit 1
 fi
 
+export CHECK_DIR=$state/checks CHECK_REVISION=$sha
 log=$state/latest.log
 run() {
   echo "+ $*"
@@ -33,7 +34,8 @@ timing_sensitive() {
   # agent-default (not a user rule): 2026-12-27 — retry timing-sensitive suites once.
   run "$@" || {
     echo "$sha retry: $*" | tee -a "$state/retries.log"
-    run "$@"
+    run "$@" || return $?
+    echo "Passed on retry: $* at $sha. Both runs in $log; history in $CHECK_DIR." >&3
   }
 }
 suite() {
@@ -48,7 +50,7 @@ suite() {
 }
 
 set +e
-(set -e; suite) > "$log" 2>&1
+(set -e; suite) 3>&1 > "$log" 2>&1
 code=$?
 set -e
 if [[ $code == 0 ]]; then
