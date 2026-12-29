@@ -1,3 +1,4 @@
+import type { ShownFile } from "./agent-row.ts";
 import { reactionOf } from "./reaction.ts";
 import {
 	IDLE,
@@ -122,6 +123,13 @@ export type StartedAgent = { readonly callId: string; readonly name: string };
 /** The same thing before and after the agent's work, as two pictures or two recordings. */
 export type Change = { readonly what: string; readonly before: TimelineFile; readonly after: TimelineFile };
 
+/** What a question showed: one thing for all of it, or one for some of its options. */
+export type AskedWith = {
+	readonly question: string;
+	readonly shows?: ShownFile | undefined;
+	readonly options: readonly { readonly label: string; readonly shows: ShownFile }[];
+};
+
 /** What steps left behind to look at. It stays in view when the steps are folded away. */
 export type Made = {
 	readonly kind: "made";
@@ -131,6 +139,7 @@ export type Made = {
 	/** Pictures its tools returned. */
 	readonly pictures: readonly Picture[];
 	readonly agents: readonly StartedAgent[];
+	readonly asked: readonly AskedWith[];
 };
 
 export type Shown = Exclude<Row, Step> | Steps | Made;
@@ -499,6 +508,7 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 		files: made.flatMap(({ files }) => files),
 		pictures: [...spoken, ...made.flatMap(({ pictures }) => pictures)],
 		agents: made.flatMap(({ agents }) => agents),
+		asked: made.flatMap(({ asked }) => asked),
 	});
 }
 
@@ -509,14 +519,20 @@ function madeBy(steps: readonly Step[], key: string): Made[] {
 		files: calls.flatMap(sentFile),
 		pictures: calls.flatMap(({ pictures = [] }) => pictures),
 		agents: calls.flatMap(startedAgent),
+		asked: calls.flatMap(askedWith),
 	});
 }
 
 function madeRow(key: string, things: Omit<Made, "kind" | "key">): Made[] {
-	const { changes, files, pictures, agents } = things;
-	return changes.length + files.length + pictures.length + agents.length === 0
+	const { changes, pictures, agents } = things;
+	const asked = things.asked.filter(
+		({ question }, index) => things.asked.findLastIndex((one) => one.question === question) === index,
+	);
+	const inQuestions = new Set(asked.flatMap(filesIn).map(({ id }) => id));
+	const files = things.files.filter(({ id }) => !inQuestions.has(id));
+	return changes.length + files.length + pictures.length + agents.length + asked.length === 0
 		? []
-		: [{ kind: "made", key: `made-${key}`, ...things }];
+		: [{ kind: "made", key: `made-${key}`, changes, files, pictures, agents, asked }];
 }
 
 /** A file as the Worker's `formatSentFile` names it. */
@@ -563,6 +579,31 @@ function shownChange(call: Call): Change[] {
 	const [, what, before, after] =
 		/^Showing before and after: (.*)\nBefore: (.*)\nAfter: (.*)$/.exec(call.output) ?? [];
 	return changeOf(what, namedFile(before), namedFile(after));
+}
+
+export const filesIn = ({ shows, options }: AskedWith): ShownFile[] => [
+	...(shows === undefined ? [] : [shows]),
+	...options.map((one) => one.shows),
+];
+
+/** What the questions of a finished `ask_owner` showed, from the Worker's `formatShown`. */
+function askedWith(call: Call): AskedWith[] {
+	if (call.name !== "ask_owner" || call.status !== "done") return [];
+	return call.output.split("\n").flatMap((line) => {
+		const [, json] = /^Shown: (\{.*\})$/.exec(line) ?? [];
+		if (json === undefined) return [];
+		try {
+			const { question, shows, options } = JSON.parse(json);
+			const isWhole =
+				typeof question === "string" &&
+				(shows === undefined || isFile(shows)) &&
+				Array.isArray(options) &&
+				options.every((one) => isRecord(one) && typeof one.label === "string" && isFile(one.shows));
+			return isWhole ? [{ question, shows, options }] : [];
+		} catch {
+			return [];
+		}
+	});
 }
 
 function startedAgent(call: Call): StartedAgent[] {

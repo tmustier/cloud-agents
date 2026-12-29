@@ -1,0 +1,133 @@
+import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import type { Made } from "../clients/pi-roam/chat-model.ts";
+import { isLivePage } from "./live-page.ts";
+import { MAP_VIEW_TYPE } from "./map-view.ts";
+import { DESKTOP_VIEW_TYPE } from "./work-views.ts";
+import { IDLE } from "./timeline.ts";
+import type { TimelineEntry } from "./timeline.ts";
+
+/** What a conversation came to since its agent was last asked for something. */
+export type SinceAsked = {
+  /** What the last run before `asked` that showed something sent, when nothing since shows anything. */
+  before: Array<TimelineEntry>;
+  /** Undefined when nobody ever wrote to it, such as an agent that only a schedule wakes. */
+  asked?: TimelineEntry;
+  /** The calls that sent something in the last run that did, with their results. */
+  sent: Array<TimelineEntry>;
+  /** The last answer to a person, or to an agent when no person got one. */
+  answer?: TimelineEntry;
+};
+
+const SENDS: ReadonlySet<string> = new Set(["send_file", "ui", "show_map", "show_change"]);
+// agent-default (not a user rule): 2026-12-29 — "Release it" and a question or two about a drawing leave it what the talk is about; much older ones rarely are.
+const MOST_MESSAGES_BACK = 3;
+
+const isPerson = ({ role, source }: TimelineEntry) =>
+  role === "user" && (source === undefined || source === "user");
+
+const isRunsEnd = ({ role, parts, error }: TimelineEntry) =>
+  role === "assistant" && error === undefined && !parts.some(({ type }) => type === "tool_call");
+
+/** What the calls among `entries` sent. */
+export const madeIn = (entries: ReadonlyArray<TimelineEntry>): Made | undefined =>
+  withTurns(rowsOf(entries, IDLE), false).findLast((row) => row.kind === "made");
+
+const canBeSeen = ({ contentType }: { contentType: string }) =>
+  /^(?:image|video)\//.test(contentType) ||
+  isLivePage(contentType) ||
+  [MAP_VIEW_TYPE, DESKTOP_VIEW_TYPE].includes(contentType);
+
+function showsAnything(entries: ReadonlyArray<TimelineEntry>): boolean {
+  const made = madeIn(entries);
+  return (
+    made !== undefined &&
+    (made.changes.length > 0 || [...made.files, ...made.asked.flatMap(filesIn)].some(canBeSeen))
+  );
+}
+
+/** The calls that sent something in the last run that did, gathered from the newest entry back. */
+class Sends {
+  readonly entries: Array<TimelineEntry> = [];
+  readonly #shownIn = new Set<string>();
+  #isWhole = false;
+
+  add(entry: TimelineEntry): void {
+    if (isRunsEnd(entry)) {
+      this.#isWhole = this.entries.length > 0;
+    } else if (!this.#isWhole) {
+      const parts = entry.parts.filter((part) => this.#isSend(part));
+      if (parts.length > 0) {
+        this.entries.unshift({ ...entry, parts });
+      }
+    }
+  }
+
+  #isSend(part: TimelineEntry["parts"][number]): boolean {
+    if (part.type === "tool_result" && part.name === "ask_owner" && /^Shown: /m.test(part.text)) {
+      this.#shownIn.add(part.callId);
+    }
+    return (
+      (part.type === "tool_call" || part.type === "tool_result") &&
+      (SENDS.has(part.name) || this.#shownIn.has(part.callId))
+    );
+  }
+}
+
+/** The entry among `entries` that holds the last answer to a person. */
+function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefined {
+  const answers = rowsOf(entries, IDLE).flatMap((row) => (row.kind === "answer" ? [row] : []));
+  const found = answers.findLast(({ to }) => to === undefined) ?? answers.at(-1);
+  return entries.find(({ id }) => found?.key.startsWith(`${id}-`) === true);
+}
+
+/**
+ * Reads a conversation from its newest entry back to the last message from a person, and a few messages further when
+ * nothing since then can be seen. A helper's work is asked for by another agent, so there that agent's message counts
+ * too.
+ */
+export async function sinceAsked(
+  newestFirst: AsyncIterable<TimelineEntry>,
+  isHelper: boolean,
+): Promise<SinceAsked> {
+  const spoken: Array<TimelineEntry> = [];
+  const sent = new Sends();
+  let before = new Sends();
+  let asked: TimelineEntry | undefined;
+  let back = 0;
+  for await (const entry of newestFirst) {
+    const isAsk = isPerson(entry) || (isHelper && entry.source === "agent");
+    if (asked === undefined) {
+      if (entry.role === "user" || isRunsEnd(entry)) {
+        spoken.unshift(entry);
+      }
+      sent.add(entry);
+      if (isAsk) {
+        asked = entry;
+        if (showsAnything(sent.entries)) {
+          break;
+        }
+      }
+      continue;
+    }
+    before.add(entry);
+    if (isRunsEnd(entry) || isAsk) {
+      if (showsAnything(before.entries)) {
+        break;
+      }
+      before = new Sends();
+    }
+    if (isAsk) {
+      back++;
+      if (back === MOST_MESSAGES_BACK) {
+        break;
+      }
+    }
+  }
+  const answer = answerIn(spoken);
+  return {
+    before: showsAnything(before.entries) ? before.entries : [],
+    ...(asked && { asked }),
+    sent: sent.entries,
+    ...(answer && { answer }),
+  };
+}

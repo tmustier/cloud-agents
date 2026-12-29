@@ -158,6 +158,24 @@ function asksIn(parts: ReadonlyArray<Part>): Asked {
 const textOf = (parts: ReadonlyArray<Part>) =>
   parts.flatMap(({ kind, blocks }) => (kind === undefined ? blocks : []));
 
+const isHeading = (block: ReadonlyArray<string>) => /^#{1,6}\s/.test(block[0] ?? "");
+
+const wordsOf = (blocks: ReadonlyArray<ReadonlyArray<string>>) =>
+  blocks.map((lines) => lines.join("\n")).join("\n\n");
+
+/**
+ * An answer cut after its first paragraph, with the headings above that, so that the question it leads to can stand
+ * right under it. The `rest` is empty when there is nothing to cut.
+ */
+export function leadOf(text: string): { lead: string; rest: string } {
+  // A link by reference would lose where it leads.
+  const blocks = /^\[[^\]]+\]:\s/m.test(text) ? [] : blocksOf(text);
+  const said = blocks.findIndex((block) => !isHeading(block));
+  return said === -1
+    ? { lead: text, rest: "" }
+    : { lead: wordsOf(blocks.slice(0, said + 1)), rest: wordsOf(blocks.slice(said + 1)) };
+}
+
 /** The parts of an answer that hands back work; undefined for any other answer, which is shown as it is. */
 export function handBackOf(text: string): HandBack | undefined {
   // The parts are drawn apart, and a link by reference would lose where it leads.

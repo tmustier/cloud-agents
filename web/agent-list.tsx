@@ -44,6 +44,7 @@ import {
 } from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
+import { useChatsAhead } from "./chats-ahead.ts";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
 import { HoldNew } from "./hold-new.tsx";
@@ -54,7 +55,7 @@ import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
-import { fetchAhead, warmStream } from "./kept.ts";
+import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
@@ -82,9 +83,6 @@ import { followSwipes, rowClosed } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
 const FOLDED: ReadonlySet<string> = new Set(["done"]);
-
-// agent-default (not a user rule): 2026-12-27 — how many likely-next chats are prefetched in the background.
-const MOST_AHEAD = 6;
 
 // agent-default (not a user rule): 2026-12-26 — how wide each button behind a swiped row is.
 const ACT_WIDTH = 64;
@@ -297,39 +295,7 @@ export function AgentList({
       row?.scrollIntoView({ block: "nearest", behavior: isStill ? "auto" : "smooth" });
     }
   }, [agents, selected, reducedMotion, isInSight, swipes.scroller]);
-  const aheadTargets = useMemo(() => {
-    const rank = (agent: AgentRow): number => {
-      if (agent.needsYou !== undefined) {
-        return 0;
-      }
-      if (agent.unread === true) {
-        return 1;
-      }
-      if (agent.status === "running") {
-        return 2;
-      }
-      if (agent.pinned === true) {
-        return 3;
-      }
-      return 4;
-    };
-    return (agents ?? [])
-      .filter(
-        (agent) => agent.archivedAt === undefined && agent.id !== selected && !isStarting(agent.id),
-      )
-      .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
-      .slice(0, MOST_AHEAD)
-      .map((agent) => `${agent.id}:${agent.updatedAt}`)
-      .join(" ");
-  }, [agents, selected]);
-  useEffect(() => {
-    for (const pair of aheadTargets === "" ? [] : aheadTargets.split(" ")) {
-      const sep = pair.lastIndexOf(":");
-      const id = pair.slice(0, sep);
-      const updatedAt = Number(pair.slice(sep + 1));
-      void fetchAhead(id, Number.isFinite(updatedAt) ? updatedAt : undefined);
-    }
-  }, [aheadTargets]);
+  useChatsAhead(agents, selected, swipes.scroller);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const alreadyHere = location.pathname + location.search === start;

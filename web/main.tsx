@@ -16,14 +16,15 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList, useSections } from "./agent-list.tsx";
 import { callOf } from "./call-key.ts";
+import type { Chat as ChatView } from "./chat.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
-import { Loading, useOpening } from "./cloud.tsx";
+import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
@@ -61,20 +62,31 @@ import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
-const loadChat = () => import("./chat.tsx");
+let loadedChat: typeof ChatView | undefined;
+const loadChat = async () => {
+  const module = await import("./chat.tsx");
+  loadedChat = module.Chat;
+  return module;
+};
 const loadNewAgent = () => import("./new-agent.tsx");
 const loadFocus = () => import("./focus-view.tsx");
 const loadArchive = () => import("./archive-view.tsx");
 const loadScheduled = () => import("./scheduled-view.tsx");
 const loadSettings = () => import("./settings.tsx");
 const loadUsage = () => import("./usage.tsx");
-const Chat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
+const LazyChat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
 const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
 const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
 const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
 const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
 const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
 const Usage = lazy(() => loadUsage().then((m) => ({ default: m.Usage })));
+
+/** A chat, drawn at once when its code is there: a lazy component shows its fallback first even then. */
+function Chat(props: ComponentProps<typeof LazyChat>) {
+  const [View] = useState(() => loadedChat ?? LazyChat);
+  return <View {...props} />;
+}
 
 if (location.pathname.startsWith("/a/")) {
   void loadChat();
@@ -350,6 +362,13 @@ function Page() {
   const isOver = route.place === undefined;
   const isInside = route.path !== "/";
   useOpening(agents !== undefined || problem !== undefined);
+  const hasAgents = agents !== undefined;
+  useEffect(() => {
+    if (hasAgents) {
+      // Without a connection, opening a chat asks for it again.
+      loadChat().catch(() => {});
+    }
+  }, [hasAgents]);
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -445,7 +464,15 @@ function Page() {
         {route.id !== undefined && isStarting(route.id) ? (
           <StartingView id={route.id} task={name} />
         ) : route.id !== undefined ? (
-          <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
+          <Suspense
+            fallback={
+              <LoadingView title={name ?? "Agent"}>
+                <div className="rows">
+                  <ChatCover name={name} />
+                </div>
+              </LoadingView>
+            }
+          >
             <Chat
               key={route.id}
               id={route.id}

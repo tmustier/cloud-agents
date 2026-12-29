@@ -19,15 +19,31 @@ export type AgentTopic = {
 	readonly note?: string | undefined;
 };
 
+/** A picture or a web page that goes with a question (`Shown` in the Worker). */
+export type ShownFile = {
+	readonly id: string;
+	readonly name: string;
+	readonly contentType: string;
+	readonly size: number;
+};
+
+export type AskOption = {
+	readonly label: string;
+	readonly about?: string | undefined;
+	readonly effect?: string | undefined;
+	readonly shows?: ShownFile | undefined;
+};
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
 	readonly question: string;
 	readonly why?: string | undefined;
 	/** None for a question that only words answer. */
-	readonly options: readonly { readonly label: string; readonly effect?: string | undefined }[];
+	readonly options: readonly AskOption[];
 	/** The label of the option the agent would take. */
 	readonly pick?: string | undefined;
+	readonly shows?: ShownFile | undefined;
 };
 
 /** An agent in the Worker's list (`GET /agents`). */

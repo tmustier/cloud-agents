@@ -2548,6 +2548,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return opened;
   };
 
+  it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const menu = '.focus button[aria-label="Menu"]';
+      await until(`document.querySelector('${menu}') !== null`);
+      await page.run(`(() => {
+        const place = document.querySelector("main > .place");
+        place.addEventListener("transitionrun", function hold(event) {
+          if (event.target !== place || event.propertyName !== "translate") return;
+          place.removeEventListener("transitionrun", hold);
+          const slide = place.getAnimations().find(a => a.transitionProperty === "translate");
+          slide.pause();
+          slide.currentTime = 50;
+        });
+      })()`);
+      await page.touch("touchStart", 20.8, 41);
+      await page.touch("touchEnd");
+      await until(
+        `document.elementFromPoint(237.69, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
+      );
+      await page.touch("touchStart", 237.69, 41);
+      await page.touch("touchEnd");
+      await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
+    });
+  });
+
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
     const text = [
       "Plain https://example.com/plain, **bold [link](https://example.com/bold)**, *italic [link](https://example.com/italic)*, ~~struck~~ and `code`, <kbd>Esc</kbd>, ![picture](https://example.com/p.png)",
@@ -4103,6 +4130,182 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(previewId, "assistant", "Photos: 1/1 places (1 from venue pages).");
   });
 
+  it("shows what each option looks like where it is chosen, and keeps that with the answer", async () => {
+    await onRunner("decides", async (cwd) => {
+      writeFileSync(join(cwd, "tabs.png"), DOT);
+      writeFileSync(
+        join(cwd, "menu.html"),
+        `<p id="which"></p><script>pi.onShow((label) => { which.textContent = label; });</script>`,
+      );
+      writeFileSync(join(cwd, "still.html"), "<p>The same for all</p>");
+      const asks = ask({
+        question: "Which menu?",
+        options: [
+          { label: "Tabs", about: "Always there.", shows: "tabs.png" },
+          { label: "Drawer", about: "Out of the way.", shows: "menu.html" },
+          { label: "Sheet", shows: "menu.html" },
+          { label: "Leave it" },
+        ],
+        pick: "Drawer",
+      });
+      const said = "I drew three menus.\n\nThe details come after the question.";
+      const where = { target: "runner:decides", cwd };
+      const refused = await start(asks.replaceAll("menu.html", "still.html"), where);
+      await says(refused, "assistant", "still.html is shown by several options");
+      expect(await listing(refused)).not.toHaveProperty("asks");
+
+      const id = await start(`${asks}\n/reply ${JSON.stringify(said)}`, where);
+      await says(id, "assistant", "I drew three menus.");
+      const { page, until, press, during, write } = await openPage(`/a/${id}`, {
+        width: 390,
+        height: 844,
+      });
+      const looked = `document.querySelector(".view[aria-current=true]")?.ariaLabel`;
+      await during(async () => {
+        await until(`${looked} === "Drawer, full size"`);
+        await until(
+          `(() => {
+            const at = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+            const [lead, card, choose, dock] = [".lead", ".questions", ".questions .choose", ".dock"].map(at);
+            const rest = [...document.querySelectorAll(".chat .spoken")].at(-1);
+            return (
+              lead.bottom <= card.top &&
+              card.bottom <= rest.getBoundingClientRect().top &&
+              rest.innerText.startsWith("The details") &&
+              lead.top >= 0 &&
+              choose.bottom <= dock.top
+            );
+          })()`,
+        );
+        await press(".view:first-child");
+        await until(`${looked} === "Tabs, full size"`);
+        await until(`document.querySelector(".view img").naturalWidth === 1`);
+        await press(".view[aria-current=true]");
+        await until(`document.querySelector(".whole b")?.textContent === "Tabs"`);
+        await press('.whole [aria-label="Next option"]');
+        await until(`document.querySelector(".whole b")?.textContent === "Drawer"`);
+        await press('.whole [aria-label="Next option"]');
+        await until(`document.querySelectorAll(".whole .live-page").length === 1`);
+        await press(".whole .less");
+        await until(
+          `document.querySelector(".whole") === null && ${looked} === "Sheet, full size"`,
+        );
+        // A picture that loads on the way changes the row's size, and the browser then snaps to another option.
+        const strayed = await page.run(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const [tabs, , sheet] = document.querySelectorAll(".view");
+          const draw = (ratio) => {
+            for (const one of document.querySelectorAll(".view")) one.style.setProperty("--ratio", ratio);
+          };
+          const strayed = [];
+          for (const [delay, ratio] of [[60, 0.45], [120, 0.45], [180, 1], [220, 1]]) {
+            tabs.click();
+            draw(ratio === 1 ? 0.45 : 1);
+            await wait(900);
+            sheet.click();
+            await wait(delay);
+            draw(ratio);
+            await wait(900);
+            if (sheet.ariaCurrent !== "true") strayed.push(delay);
+          }
+          return strayed.join();
+        })()`);
+        expect(strayed.value).toBe("");
+        await press(".more-words");
+        await until(`document.querySelector(".field").innerText.includes("Sheet")`);
+        await write("smaller");
+        await press('button[aria-label="Send"]');
+        await says(id, "user", "Which menu?\n→ Sheet, but smaller");
+        await until(
+          `document.querySelector(".answered b")?.textContent === "Sheet, but smaller" && document.querySelector(".answered .thumb") !== null && document.querySelector(".questions") === null`,
+        );
+        await press(".answered .thumb");
+        await until(`document.querySelector(".whole b")?.textContent === "Sheet"`);
+        expect((await page.run(`document.querySelector(".whole .choose") === null`)).value).toBe(
+          true,
+        );
+        await press(".whole .less");
+      });
+
+      const other = await start(
+        ask(
+          {
+            question: "Release it?",
+            shows: "tabs.png",
+            options: [{ label: "Yes" }, { label: "No" }],
+          },
+          { question: "Tell Grace?" },
+          { question: "Which name?" },
+        ),
+        where,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(other)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      const second = await openPage(`/a/${other}`);
+      await second.during(async () => {
+        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.press(".option");
+        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.press('[aria-label="Question before"]');
+        await second.until(`document.querySelector(".option")?.ariaPressed === "true"`);
+        await second.press(".option");
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".place-of")?.textContent === "3 of 3"`);
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".chat .held .thumb") !== null`);
+        await says(other, "user", "Release it?\n→ Yes");
+      });
+      expect(await listing(other)).not.toHaveProperty("asks");
+    });
+  });
+
+  it("shows on Focus what its owner asked and what was sent, however much work came after", async () => {
+    await onRunner("focuses", async (cwd) => {
+      writeFileSync(join(cwd, "before.png"), DOT);
+      writeFileSync(join(cwd, "after.png"), DOT);
+      const id = await start(
+        [
+          "Make the dot rounder.",
+          `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: "The dot" })}`,
+          ...Array.from(
+            { length: 30 },
+            (_, step) => `/bash ${JSON.stringify({ command: `echo done-${step + 1}.` })}`,
+          ),
+          ask({ question: "Release the dot?", options: [{ label: "Yes" }, { label: "No" }] }),
+          `/reply ${JSON.stringify("It is round now.\n\nThe corners went first.")}`,
+        ].join("\n"),
+        { target: "runner:focuses", cwd },
+      );
+      for (const step of [10, 20, 30]) {
+        await says(id, "tool result", `done-${step}.`);
+      }
+      await says(id, "assistant", "It is round now.");
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+      const { json: newest } = await worker.api("GET", `/agents/${id}/snapshot`);
+      expect(JSON.stringify(newest)).not.toContain("Make the dot rounder");
+
+      const { until, press, during } = await openPage("/focus", { width: 390, height: 844 });
+      await during(async () => {
+        await until(
+          `(() => {
+            const card = document.querySelector(".focus-card");
+            const parts = [".asked .said", ".change img", ".questions", ".last-said"];
+            const tops = parts.map((part) => card?.querySelector(part)?.getBoundingClientRect().top);
+            return (
+              tops.every((top, index) => top !== undefined && (index === 0 || top > tops[index - 1])) &&
+              card.querySelector(".asked").innerText.includes("Make the dot rounder.") &&
+              card.querySelector(".last-said").innerText.startsWith("It is round now.") &&
+              card.querySelector(".change img").naturalWidth === 1
+            );
+          })()`,
+        );
+        await press(".focus-card .option");
+        await says(id, "user", "Release the dot?\n→ Yes");
+      });
+    });
+  });
+
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
     await onRunner("shows", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);
@@ -4310,7 +4513,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }
         await cache.put("/", new Response(html.replaceAll(script, "/assets/index-older.js"), says("text/html")));
         window.isOld = true;
-        location.reload();
+        setTimeout(() => location.reload());
       })()`);
       await until(
         `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,

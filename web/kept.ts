@@ -1,21 +1,26 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
-import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
 import { namesIn } from "./unsent.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
+/** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
+export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
+type DeviceChat = Known & { live: TimelineLive; updatedAt?: number };
 export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
-const MOST_CHATS = 30;
-// agent-default (not a user rule): 2026-12-27 — recent chats kept on the device, so that they open at once and without a connection.
-const DEVICE_CHATS = 6;
-// agent-default (not a user rule): 2026-12-27 — larger chats are not kept on the device.
-const MAX_DEVICE_CHAT_BYTES = 180_000;
+const MOST_CHATS = 40;
+// agent-default (not a user rule): 2026-12-29 — recent chats kept on the device, so that they open at once and without a connection.
+const DEVICE_CHATS = 12;
+// agent-default (not a user rule): 2026-12-29 — how much of the end of a chat the device keeps; a browser gives a page about 5 MB for everything.
+const DEVICE_CHAT_CHARS = 100_000;
+// agent-default (not a user rule): 2026-12-29 — how many chats are fetched ahead at the same time.
+const AHEAD_AT_ONCE = 3;
 // agent-default (not a user rule): 2026-12-27 — how long after streaming pauses a chat is written to the device.
 const PERSIST_MS = 800;
 // agent-default (not a user rule): 2026-12-26 — a chat fetched ahead is given up after this long.
@@ -46,6 +51,8 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
 const ahead = new Map<string, Promise<void>>();
+let wanted: Array<Wanted> = [];
+let fetching = 0;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
@@ -102,6 +109,20 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+/** The end of a chat that fits on the device, from where earlier messages can be read. */
+export function endOf({ entries, earlier }: Known): Known {
+  let room = DEVICE_CHAT_CHARS;
+  let from = entries.length;
+  while (from > 0) {
+    room -= JSON.stringify(entries[from - 1]).length;
+    if (room < 0) {
+      return { entries: entries.slice(from), earlier: entries[from - 1]?.id };
+    }
+    from -= 1;
+  }
+  return { entries, earlier };
+}
+
 function persistChatNow(id: string): void {
   clearTimeout(pendingPersist.get(id));
   pendingPersist.delete(id);
@@ -113,11 +134,12 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const serialized = JSON.stringify({ ...chat, updatedAt: chatVersions.get(id) });
-    if (serialized.length > MAX_DEVICE_CHAT_BYTES) {
+    const end = endOf(chat.known);
+    if (end.entries.length === 0 && chat.known.entries.length > 0) {
       return;
     }
-    localStorage.setItem(CHAT_PREFIX + id, serialized);
+    const kept = { ...end, live: chat.timeline.live, updatedAt: chatVersions.get(id) };
+    localStorage.setItem(CHAT_PREFIX + id, JSON.stringify(kept));
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
     while (index.length > DEVICE_CHATS) {
@@ -196,7 +218,7 @@ function ensureBoot(): void {
       if (timeline !== undefined) {
         const { entries, earlier } = timeline;
         const row = boot.agents?.find((one) => one.id === boot.chat?.id);
-        keep(boot.chat.id, { timeline, known: { entries, earlier } }, row?.updatedAt, true);
+        keep(boot.chat.id, { timeline, known: { entries, earlier } }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
     }
@@ -233,13 +255,11 @@ export function kept(id: string): KeptChat | undefined {
   if (inMemory !== undefined) {
     return inMemory;
   }
-  const found = readJson<KeptChat & { updatedAt?: number }>(CHAT_PREFIX + id);
-  if (
-    found !== undefined &&
-    Array.isArray(found.timeline?.entries) &&
-    Array.isArray(found.known?.entries)
-  ) {
-    const clean = stripLive(found);
+  const found = readJson<DeviceChat>(CHAT_PREFIX + id);
+  if (Array.isArray(found?.entries) && found.live !== undefined) {
+    const { entries, earlier, live } = found;
+    const timeline = { entries, live, ...(earlier !== undefined && { earlier }) };
+    const clean = stripLive({ timeline, known: { entries, earlier } });
     chats.set(id, clean);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
@@ -254,7 +274,7 @@ export function keep(
   id: string,
   chat: KeptChat,
   updatedAt?: number,
-  persistImmediately = false,
+  persists: "soon" | "now" | "never" = "soon",
 ): void {
   const clean = stripLive(chat);
   chats.delete(id);
@@ -269,24 +289,27 @@ export function keep(
     chats.delete(oldest);
     chatVersions.delete(oldest);
   }
-  if (persistImmediately) {
+  if (persists === "now") {
     persistChatNow(id);
-  } else {
+  } else if (persists === "soon") {
     schedulePersistChat(id);
   }
 }
 
 /** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
-export async function fetchAhead(id: string, updatedAt?: number): Promise<void> {
+export async function fetchAhead(
+  id: string,
+  updatedAt?: number,
+  isPersisted = true,
+): Promise<void> {
   const underway = ahead.get(id);
-  if (underway !== undefined || warm?.id === id) {
+  if (underway !== undefined) {
     return underway;
   }
   const existing = kept(id);
-  if (existing !== undefined) {
-    if (updatedAt === undefined || (chatVersions.get(id) ?? 0) >= updatedAt) {
-      return undefined;
-    }
+  const isCurrent = updatedAt === undefined || (chatVersions.get(id) ?? 0) >= updatedAt;
+  if (existing !== undefined && (isCurrent || warm?.id === id)) {
+    return undefined;
   }
   const read = (async () => {
     try {
@@ -294,7 +317,12 @@ export async function fetchAhead(id: string, updatedAt?: number): Promise<void> 
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
         const { entries, earlier } = timeline;
-        keep(id, { timeline, known: { entries, earlier } }, updatedAt, true);
+        keep(
+          id,
+          { timeline, known: { entries, earlier } },
+          updatedAt,
+          isPersisted ? "now" : "never",
+        );
       }
     } catch {
       // Opening the chat reads it again and shows what is wrong.
@@ -304,6 +332,22 @@ export async function fetchAhead(id: string, updatedAt?: number): Promise<void> 
   })();
   ahead.set(id, read);
   return read;
+}
+
+/** Fetches these chats ahead a few at a time, in this order, instead of any that were still to come. */
+export function fetchEachAhead(next: ReadonlyArray<Wanted>): void {
+  wanted = [...next];
+  while (fetching < AHEAD_AT_ONCE && wanted.length > 0) {
+    void fetchNext();
+  }
+}
+
+async function fetchNext(): Promise<void> {
+  fetching += 1;
+  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
+    await fetchAhead(next.id, next.updatedAt, next.isPersisted);
+  }
+  fetching -= 1;
 }
 
 /** A live timeline stream started early on touch-down/hover so opening the chat claims it without a second round trip. */
@@ -330,6 +374,8 @@ export function warmStream(id: string): void {
     return;
   }
   dropWarm();
+  // Cloudflare compresses a snapshot but no event stream, so the first look at a chat comes several times faster from it: https://developers.cloudflare.com/speed/optimization/content/compression/
+  void fetchAhead(id);
   const controller = new AbortController();
   const body = api.stream(id, controller.signal);
   // Suppress unhandled rejection if aborted before being claimed.
@@ -463,6 +509,7 @@ export function forgetAll(): void {
     clearTimeout(timer);
   }
   pendingPersist.clear();
+  wanted = [];
   storedAgentsJson = undefined;
   storedApprovalsJson = undefined;
   bootedAt = 0;

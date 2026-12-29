@@ -7,19 +7,33 @@ An agent can put a specific decision to its owner. This makes a **question**, wi
 | Where it came from | What you see | What one press does |
 | --- | --- | --- |
 | The agent’s `ask_owner`, one question | A card below the work, sometimes with a reason, choices, their consequences and “agent pick” | One choice answers, with five seconds to undo. “Something else…” starts a written answer instead. |
+| One whose options have something to look at | The options side by side, each a picture or a page, with what the one in the middle means under it | Swipe or press to look at another. Press the middle one to see it over the whole screen. “Choose this” answers, with five seconds to undo. The pencil answers with that option and more words. |
+| One with a picture for all of it | The picture above the choices | The same as without one. |
+| Several, of which one shows something | One after another in the same card: “1 of 3”, with a way back | Each choice or Skip goes on to the next. After the last they are sent together, and the skipped ones closed. |
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
 | Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
 
 There are no reply buttons in the list. A list row can say what is being asked; open the chat to answer. Ship, Review and Next are no longer actions here.
 
-Source: `web/questions.tsx`, `web/next-steps.tsx`, `web/chat.tsx`, `web/settled.ts`, `web/page.css` (`.dock`, `.next-wrap`), `src/outcome.ts`.
+Source: `web/questions.tsx`, `web/decision.tsx`, `web/shown.ts`, `web/next-steps.tsx`, `web/chat.tsx`, `web/settled.ts`, `web/page.css` (`.dock`, `.next-wrap`), `src/outcome.ts`.
 
 ## The simple case
 
 “Open a pull request for the rain alerts?” The agent recommends “Open it” and says what this would do. To say “Open it tomorrow”, press “Something else…” and type that. Typing the exact words of an option does not select it or clear what you were writing. Even the character after “Open it” matters. Press Send. The answer briefly replaces the card, with Undo. When it goes through, the message carries both the question and the words “→ Open it tomorrow”. The reply is not the opening of the pull request: the agent still has to do that.
 
 [Writing a different answer](../pictures/current/own-words.png) · [Changing a choice in a group](../pictures/current/changing-a-pick.png). Preview, 402 × 780.
+
+## Deciding by looking
+
+A question belongs to the answer that led to it. Once the agent has finished, the chat shows the first paragraph of that answer, the question right under it, then the rest of the answer. It opens at that paragraph, or at the question where the screen can't hold both. The pictures take the height that the words leave, between 150 and 420 pixels, so that on a phone the picture, its meaning and the button are seen together. The same card stands in Focus.
+
+- **What an agent gives.** `shows` on a question or an option is a png, jpg, webp, gif or html file, by its path or by the ID of one it sent. Options can share one html page, which `pi.onShow` tells the option that is looked at. A page shared without that is refused, as is any other type; then nothing is asked. A file that a question shows is not repeated among the things the agent made.
+- **An option without a picture** says so in its place.
+- **None given.** A lone question then shows the last picture or page the agent sent since it was last woken, with its note. It is a guess at what the question is about.
+- **Over the whole screen** a page can be used, a long picture scrolls, and a press changes between all of a picture and its full width. Swipes and arrows change the option. Pulling the bar at the bottom down, its button and Escape go back. What a page offers as an answer still goes to the message box.
+- **The pencil** puts the option in the message box as a chip; what follows it is sent as “→ Drawer, but smaller”. In Focus, and among several questions, a text field opens in the card instead.
+- **Afterwards** the held answer and the answer in the chat have a small picture of what was chosen. It opens all that could be chosen. A question that was skipped leaves its pictures in the chat.
 
 ## The interaction, event by event
 
@@ -50,7 +64,7 @@ Source: `src/asks.ts` (`readAsks`), `src/agent.ts` (`ask_owner`, `#report`), `sr
 
 ### Ending at once
 
-Skip closes without waking the agent. In a group it says “Skip all”; this includes questions a person has picked but not sent. The agent learns of the skip with the owner’s next message. Undo before expiry puts the choices back. Changing to an empty text field removes the previous choice from the count. Blank or space-only answers do not count.
+Skip closes without waking the agent, unless other questions of the same card were answered. In a group it says “Skip all”; this includes questions a person has picked but not sent. The agent learns of the skip with the owner’s next message. Undo before expiry puts the choices back. Changing to an empty text field removes the previous choice from the count. Blank or space-only answers do not count.
 
 ### Becoming a run
 
@@ -103,4 +117,4 @@ Source: `web/shortcuts.ts`, `web/palette.tsx`, `web/questions.tsx`, `src/sharing
 
 ## Edge cases and verification
 
-`test/asks.test.ts` covers reissue, revised consequences, stale or repeated IDs, partial answers and skips. The offline Worker exercises grouped picks, changing to words, keyboard shortcuts, an owner writing instead, concurrent answers and a shared agent. `test/ui/page.rules.ts` checks that a text answer cannot coexist with a silently selected option or an enabled empty Send. See [verdicts](../verdicts/approvals.md).
+`test/shown.test.ts` covers what a question shows and the picture kept with its answer; the offline Worker exercises looking, choosing, the pencil and questions one after another. `test/asks.test.ts` covers reissue, revised consequences, stale or repeated IDs, partial answers and skips. The offline Worker exercises grouped picks, changing to words, keyboard shortcuts, an owner writing instead, concurrent answers and a shared agent. `test/ui/page.rules.ts` checks that a text answer cannot coexist with a silently selected option or an enabled empty Send. See [verdicts](../verdicts/approvals.md).

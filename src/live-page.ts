@@ -46,13 +46,18 @@ img { max-width: 100%; }
 const SCRIPT = `(() => {
   const channel = ${JSON.stringify(CHANNEL)};
   const post = (message) => parent.postMessage({ channel, ...message }, "*");
-  const heard = { restore: [], sent: [] };
+  const heard = { restore: [], sent: [], show: [] };
   let restored;
+  let shown;
   addEventListener("message", ({ source, data }) => {
     if (source !== parent || data?.channel !== channel) return;
     if (data.kind === "restore") {
       restored = { state: data.state };
       for (const hear of heard.restore) hear(data.state);
+    }
+    if (data.kind === "show") {
+      shown = data.option;
+      for (const hear of heard.show) hear(shown);
     }
     if (data.kind === "sent") for (const hear of heard.sent) hear();
   });
@@ -60,6 +65,7 @@ const SCRIPT = `(() => {
     answer: (text, state) => post({ kind: "answer", text: String(text ?? ""), state }),
     onRestore: (hear) => { heard.restore.push(hear); if (restored) hear(restored.state); },
     onSent: (hear) => { heard.sent.push(hear); },
+    onShow: (hear) => { heard.show.push(hear); if (shown !== undefined) hear(shown); },
   };
   Object.defineProperty(globalThis, "pi", { value: Object.freeze(pi), configurable: true });
   addEventListener("DOMContentLoaded", () => {

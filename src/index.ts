@@ -1485,6 +1485,9 @@ async function answerApi(
       if (request.method === "GET" && action === "snapshot") {
         return json(await agent.timelineSnapshot());
       }
+      if (request.method === "GET" && action === "since-asked") {
+        return json(await agent.sinceAsked());
+      }
       if (request.method === "GET" && (action === "terminal" || action === "machine")) {
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
           return json({ error: "websocket upgrade required" }, 426);

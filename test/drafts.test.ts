@@ -307,6 +307,21 @@ describe("files in a draft", () => {
     expect(drafts.toSend([picture("a")]).text).toBe("[Image 1]");
   });
 
+  it("sends an option with the words that follow it as one answer to its question", () => {
+    const chip = {
+      kind: "reply" as const,
+      id: "reply:1",
+      label: "Tabs",
+      question: "Which?",
+      option: "Tabs",
+    };
+    expect(drafts.toSend([chip]).text).toBe("Which?\n→ Tabs");
+    expect(drafts.toSend([chip, "smaller, please"]).text).toBe(
+      "Which?\n→ Tabs, but smaller, please",
+    );
+    expect(drafts.toSend([chip, " but smaller"]).text).toBe("Which?\n→ Tabs, but smaller");
+  });
+
   it("has a file that arrives after its chat was left, or after its message was sent", async () => {
     drafts.storeDraft("left", ["See ", picture("a")]);
     const settle = drafts.keepWhileSent("left", ["Sent ", picture("b")], "key");

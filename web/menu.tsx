@@ -287,9 +287,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       delete element.dataset["menuPeek"];
     };
   }, [main, isOn]);
-  /** A press on a button for the menu, which can come while the menu still shows. */
   const toggle = useCallback(
-    () => setWants((now) => ({ isOpen: !now.isOpen, isAtOnce: false })),
+    () => setWants(({ isOpen }) => ({ isOpen: !isOpen, isAtOnce: false })),
     [],
   );
   const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);

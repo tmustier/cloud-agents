@@ -43,6 +43,9 @@ export const ShareIcon = icon(<path d="M12 15V3.5M8 7l4-3.5L16 7M8 10.5H6v10h12v
 export const MoreIcon = icon(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.75" />);
 export const ChevronIcon = icon(<path d="M9 6l6 6-6 6" />);
 export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
+export const GrowIcon = icon(<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />);
+export const ShrinkIcon = icon(<path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6" />);
+export const PenIcon = icon(<path d="M4.5 19.5l1-4L16 5l3 3L8.5 18.5zM13.8 7.2l3 3" />);
 export const DesktopIcon = icon(
   <>
     <rect x="3.5" y="5" width="17" height="11" rx="1.5" />

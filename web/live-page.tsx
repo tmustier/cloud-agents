@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHANNEL } from "../src/live-page.ts";
 import { said } from "./live-answers.ts";
 import type { LiveAnswers, Told } from "./live-answers.ts";
@@ -6,16 +6,37 @@ import type { LiveAnswers, Told } from "./live-answers.ts";
 /** Undefined where nobody can answer: a chat that is only read. */
 export const LiveAnswersContext = createContext<LiveAnswers | undefined>(undefined);
 
-/** A web page the agent sent, running in the chat. */
-export function LivePage({ id, src, name }: { id: string; src: string; name: string }) {
+/** A web page the agent sent, running in the chat. With an `option`, it is told to draw that one. */
+export function LivePage({
+  id,
+  src,
+  name,
+  option,
+  onHeight,
+}: {
+  id: string;
+  src: string;
+  name: string;
+  option?: string | undefined;
+  onHeight?: ((height: number) => void) | undefined;
+}) {
   const answers = useContext(LiveAnswersContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
+  const latest = useRef({ option, onHeight });
+  const [tell] = useState(
+    () => (message: Told | { kind: "show"; option: string }) =>
+      // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
+      frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*"),
+  );
+  useEffect(() => {
+    latest.current = { option, onHeight };
+    if (option !== undefined) {
+      tell({ kind: "show", option });
+    }
+  }, [option, onHeight, tell]);
   // Not once painted: a frame that loads fast would speak before anyone listens.
   useLayoutEffect(() => {
-    const tell = (message: Told) =>
-      // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
-      frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*");
     const hear = (event: MessageEvent<unknown>) => {
       if (event.source === null || event.source !== frame.current?.contentWindow) {
         return;
@@ -23,9 +44,13 @@ export function LivePage({ id, src, name }: { id: string; src: string; name: str
       const message = said(event.data);
       if (message?.kind === "height") {
         setHeight(message.height);
+        latest.current.onHeight?.(message.height);
       } else if (message?.kind === "answer") {
         answers?.offer(id, message.answer);
       } else if (message?.kind === "ready") {
+        if (latest.current.option !== undefined) {
+          tell({ kind: "show", option: latest.current.option });
+        }
         answers?.loaded(id);
       }
     };
@@ -35,7 +60,7 @@ export function LivePage({ id, src, name }: { id: string; src: string; name: str
       window.removeEventListener("message", hear);
       leave?.();
     };
-  }, [answers, id]);
+  }, [answers, id, tell]);
   return (
     <iframe
       ref={frame}

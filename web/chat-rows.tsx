@@ -43,6 +43,7 @@ import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, PressingMark } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
+import { Thumb } from "./decision.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence, useRetained } from "./held.tsx";
@@ -50,13 +51,15 @@ import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
 import { Fold } from "./fold.tsx";
-import { handBackOf } from "./hand-back.ts";
+import { handBackOf, leadOf } from "./hand-back.ts";
 import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
 import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
+import { NONE_ASKED, shownFor } from "./shown.ts";
+import type { AskedNow } from "./shown.ts";
 import { open, Pictures, PictureStrip, Recording } from "./pictures.tsx";
 
 const DesktopShown = lazy(() =>
@@ -89,6 +92,7 @@ export const ChatRow = memo(function ChatRow({
   target,
   waits,
   landings = NONE,
+  part,
 }: {
   row: Shown | Turn;
   agent: string;
@@ -105,6 +109,8 @@ export const ChatRow = memo(function ChatRow({
   waits?: string;
   /** The branches that the chat's last answer shows the way of. */
   landings?: ReadonlyArray<AgentLanding>;
+  /** Of an answer that a question belongs to: what stands above the question, or below it. */
+  part?: AnswerPart | undefined;
 }) {
   switch (row.kind) {
     case "message": {
@@ -127,7 +133,10 @@ export const ChatRow = memo(function ChatRow({
           {answered.map((one) => (
             <div key={one.question} className="answered">
               <span className="quiet">{one.question}</span>
-              <b>{one.answer}</b>
+              <span className="chosen">
+                <AnsweredThumb agent={agent} answered={one} />
+                <b>{one.answer}</b>
+              </span>
               {onChange !== undefined && (
                 <button
                   type="button"
@@ -147,7 +156,14 @@ export const ChatRow = memo(function ChatRow({
     }
     case "answer":
       return (
-        <AnswerRow row={row} agent={agent} target={target} landings={landings} onQuote={onQuote} />
+        <AnswerRow
+          row={row}
+          agent={agent}
+          target={target}
+          landings={landings}
+          onQuote={onQuote}
+          part={part}
+        />
       );
     case "steps":
       return <StepsRow agent={agent} steps={row.steps} going={going} whole={whole} />;
@@ -408,16 +424,45 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 
 export const SupersededViewsContext = createContext<ReadonlyMap<string, string>>(new Map());
 
+type AnswerPart = "lead" | "rest";
+
+/** What the questions of a chat showed. */
+export const AskedContext = createContext<AskedNow>(NONE_ASKED);
+
+function AnsweredThumb({ agent, answered }: { agent: string; answered: Answered }) {
+  const asked = useContext(AskedContext).asked.get(answered.question);
+  const shared = useSharedAgent(agent);
+  const shown = asked === undefined ? undefined : shownFor(asked, answered.answer);
+  if (asked === undefined || shown === undefined) {
+    return null;
+  }
+  const isOfOption = asked.options.some(({ label }) => label === shown.label);
+  return (
+    <Thumb
+      options={isOfOption ? asked.options : [{ label: shown.label, shows: shown.file }]}
+      chosen={shown.label}
+      agent={shared}
+    />
+  );
+}
+
 export function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
   const shared = useSharedAgent(agent);
   const superseded = useContext(SupersededViewsContext);
-  const pages = made.files.filter((file) => isLivePage(file.contentType));
-  const views = made.files.flatMap((file) => {
+  const { elsewhere, files: inQuestions } = useContext(AskedContext);
+  const files = made.files.filter(({ id }) => !inQuestions.has(id));
+  const asked = made.asked.filter(({ question }) => !elsewhere.has(question));
+  const pages = files.filter((file) => isLivePage(file.contentType));
+  const views = files.flatMap((file) => {
     const kind = uiViewKind(file.contentType);
     return kind === undefined ? [] : [{ file, kind }];
   });
   const viewIds = new Set(views.map(({ file }) => file.id));
+  const { changes, pictures, agents } = made;
+  if (changes.length + pictures.length + agents.length + files.length + asked.length === 0) {
+    return null;
+  }
   return (
     <div className="made">
       {made.changes.map((change) => (
@@ -426,7 +471,7 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
       <Files
         agent={agent}
-        files={made.files.filter((file) => !pages.includes(file) && !viewIds.has(file.id))}
+        files={files.filter((file) => !pages.includes(file) && !viewIds.has(file.id))}
       />
       {views.map(({ file: { id, name }, kind }) => {
         const shown = { id, shared, updatedBy: superseded.get(id) };
@@ -447,6 +492,18 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
           <LivePage id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
           <FileNote file={page} />
         </Fragment>
+      ))}
+      {asked.map(({ question, shows, options }) => (
+        <div key={question} className="answered">
+          <span className="quiet">{question}</span>
+          <span className="chosen">
+            {(shows === undefined ? options : [{ label: question, shows }]).map(
+              ({ label }, _, all) => (
+                <Thumb key={label} options={all} chosen={label} agent={shared} />
+              ),
+            )}
+          </span>
+        </div>
       ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
@@ -837,7 +894,9 @@ function AnswerRow({
   target,
   landings,
   onQuote,
+  part,
 }: {
+  part: AnswerPart | undefined;
   row: Extract<Row, { kind: "answer" }>;
   agent: string;
   target: string | undefined;
@@ -850,10 +909,15 @@ function AnswerRow({
   }
   const arrived = row.at !== undefined && wasWriting;
   const [showsActs, setShowsActs] = useState(false);
+  const { lead, rest } = useMemo(() => leadOf(row.text), [row.text]);
+  const isLead = part === "lead" && rest !== "";
+  if (part === "rest" && rest === "") {
+    return null;
+  }
   return (
     <div
-      className="spoken"
-      id={`m${row.key}`}
+      className={part === "lead" ? "spoken lead" : "spoken"}
+      id={part === "rest" ? undefined : `m${row.key}`}
       data-linked={row.key === target ? "" : undefined}
       data-acts={showsActs || row.key === target ? "" : undefined}
       onClick={({ currentTarget, nativeEvent }) => {
@@ -864,7 +928,7 @@ function AnswerRow({
         }
       }}
     >
-      {row.to !== undefined && (
+      {row.to !== undefined && part !== "rest" && (
         <p className="aside reply-to">
           <span>
             Reply to{" "}
@@ -877,8 +941,13 @@ function AnswerRow({
           </span>
         </p>
       )}
-      <HandBackAnswer text={row.text} writing={row.writing} landings={landings} onQuote={onQuote} />
-      {row.at !== undefined && (
+      <HandBackAnswer
+        text={isLead ? lead : part === "rest" ? rest : row.text}
+        writing={row.writing}
+        landings={isLead ? NONE : landings}
+        onQuote={onQuote}
+      />
+      {row.at !== undefined && !isLead && (
         <div className="acts" data-arrived={arrived ? "" : undefined}>
           <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
           <ReadAloud text={row.text} />

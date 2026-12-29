@@ -117,6 +117,7 @@ describe("what the page may ask for", () => {
       "/a1",
       "/a1/stream",
       "/a1/snapshot",
+      "/a1/since-asked",
       "/a1/entries",
       "/a1/entries/4",
       "/a1/changes",

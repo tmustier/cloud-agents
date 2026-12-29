@@ -85,6 +85,14 @@ export class LiveAnswers {
     }
   }
 
+  /** Has the box hold `chip` before all else, in place of one of its kind. */
+  begin(chip: Extract<Message[number], { kind: "reply" }>): void {
+    this.#change?.((now) => [
+      chip,
+      ...now.filter((part) => typeof part === "string" || part.kind !== "reply"),
+    ]);
+  }
+
   offer(id: string, answer: LiveAnswer | undefined): void {
     this.#shown.set(id, answer);
     this.#change?.((now) => withAnswer(now, id, answer));
