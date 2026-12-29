@@ -103,11 +103,14 @@ export function usePullToTalk({
   project: { id: projectId, name: projectName, isAny = false },
   models,
   tick,
+  onSaid,
   onStarted,
 }: {
   project: PullProject;
   models: Models | undefined;
   tick: () => void;
+  /** Where the list isn't on screen: runs once the cloud has flown off with what was said. */
+  onSaid?: (() => void) | undefined;
   onStarted: () => Promise<void>;
 }): PullToTalk {
   const [phase, setPhase] = useState<PullPhase>();
@@ -276,14 +279,14 @@ export function usePullToTalk({
         ...(projectId !== undefined && { project: { id: projectId, name: projectName } }),
       };
       const shown = flushSync(() => beginStart(row, true));
+      delete one.arming;
       enter("off");
       one.motion.letGo();
-      void one.motion.fly(
-        () =>
-          document.querySelector<HTMLElement>(
-            `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
-          ) ?? undefined,
-      );
+      const rowSign = () =>
+        document.querySelector<HTMLElement>(
+          `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
+        ) ?? undefined;
+      void one.motion.fly(onSaid === undefined ? rowSign : () => undefined).then(onSaid);
       void (isAny ? sayIt : start)({ abort, hearing, choice, row, shown });
     };
 

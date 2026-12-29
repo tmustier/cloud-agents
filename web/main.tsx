@@ -57,6 +57,7 @@ import { Palette } from "./palette.tsx";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "./scheduled.ts";
+import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
@@ -400,6 +401,8 @@ function Page() {
               .flatMap(({ nodes }) => nodes)
               .filter((node) => familyOf(node).some(({ status }) => status === "running"))
               .map((node) => node.agent.name)}
+            projects={projectsIn(sections)}
+            models={models}
             approvals={approvals}
             problem={problem}
             isShown={!isOver}

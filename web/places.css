@@ -902,7 +902,46 @@ main > .place {
   }
 
   .deck {
-    padding-block-start: calc(56px + env(safe-area-inset-top));
+    padding-block: calc(56px + env(safe-area-inset-top)) var(--start-new);
+    transition: padding-block-end 0s 400ms;
+  }
+
+  .focus {
+    --start-new: calc(82px + env(safe-area-inset-bottom));
+  }
+
+  .put-off {
+    inset-block-end: calc(82px + var(--start-new));
+  }
+
+  .start-new > button {
+    position: absolute;
+    inset: auto 12px calc(12px + env(safe-area-inset-bottom));
+    min-block-size: 64px;
+    padding-inline: 20px 84px;
+    border: var(--line);
+    border-radius: var(--round-full);
+    background: light-dark(#fffaf5, #212440);
+    color: var(--quiet);
+    text-align: start;
+  }
+
+  .start-new {
+    transition: visibility 0s 400ms;
+  }
+
+  /* A phone closes its keyboard on the way to a press, which would miss a card that moved at once. */
+  .focus:has(.focus-card :is(input, textarea, [contenteditable="true"]):focus) {
+    --start-new: 14px;
+
+    .deck,
+    .start-new {
+      transition: none;
+    }
+
+    .start-new {
+      visibility: hidden;
+    }
   }
 
   .focus > .notifications-offer {

@@ -5809,6 +5809,65 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("starts a new agent from Focus on a phone, typed or spoken, and shows it in the list", async () => {
+    const id = await start(
+      `/ask_owner ${JSON.stringify({ questions: [{ question: "Water the garden?" }] })}`,
+    );
+    const { page, until, press, send, shows, during } = await openPage("/", {
+      width: 390,
+      height: 844,
+    });
+    const card = `document.querySelector(".focus-card")`;
+    const strip = `document.querySelector(".start-new > button")`;
+    const plus = `document.querySelector(".focus .hold-new .new")`;
+    await during(async () => {
+      await until(`location.pathname === "/focus" && ${card} !== null`);
+      await until(`${card}.getBoundingClientRect().bottom <= ${strip}.getBoundingClientRect().top`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());
+      }
+      await press(".start-new > button");
+      await until(`location.pathname === "/new"`);
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      await press(".focus .hold-new .new");
+      await send("Sweep the path slowly");
+      await until(
+        `location.pathname === "/" && ${rowNamed("Sweep the path slowly")}?.checkVisibility()`,
+      );
+
+      await press(".list .cloud-button");
+      await press('.place-menu a[href="/focus"]');
+      await until(`${plus} !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input).endsWith("/voice/transcribe")
+            ? new Promise((resolve) => {
+                window.understand = () => resolve(new Response("Rake the leaves slowly"));
+              })
+            : ask(input, init);
+        window.touch = (kind, left = 0) => {
+          const { x, y } = ${plus}.getBoundingClientRect();
+          ${plus}.dispatchEvent(new PointerEvent(kind, {
+            clientX: x + 28 - left, clientY: y + 28, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+          }));
+        };
+        touch("pointerdown");
+        touch("pointermove", 60);
+        touch("pointermove", 200);
+      })()`);
+      await until(`document.querySelector(".pull")?.dataset.phase === "listening"`);
+      await page.run(`touch("pointerup", 200)`);
+      await until(`location.pathname === "/" && document.querySelector(".pull") === null`);
+      await until(`window.understand !== undefined && (window.understand(), true)`);
+      await until(`${rowNamed("Rake the leaves slowly")}?.checkVisibility()`);
+
+      await page.run(`document.querySelector('a[data-agent="${id}"]').click()`);
+      await shows("Water the garden?");
+    });
+  });
+
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
     for (let index = 0; index < 14; index += 1) {
       await start(`Filler ${index}`);

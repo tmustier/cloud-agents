@@ -65,6 +65,7 @@ export function HoldNew({
   project,
   models,
   onPress,
+  onSaid,
   onStarted,
 }: {
   label: string;
@@ -74,6 +75,8 @@ export function HoldNew({
   project: Project | undefined;
   models: Models | undefined;
   onPress: () => void;
+  /** Where the list isn't on screen: runs once what was said is on its way. */
+  onSaid?: () => void;
   onStarted: () => Promise<void>;
 }) {
   const [places, setPlaces] = useState<ReadonlyArray<Project>>();
@@ -89,6 +92,7 @@ export function HoldNew({
     project: project ?? ANY_PROJECT,
     models,
     tick: () => haptics.current?.tick(),
+    onSaid,
     onStarted,
   });
 

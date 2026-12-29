@@ -9,7 +9,7 @@ import { isLivePage } from "../src/live-page.ts";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import type { Approval } from "./api.ts";
+import type { Approval, Models } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
@@ -24,7 +24,8 @@ import type { Item } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
-import { go, problemOf, useAction, useNow } from "./hooks.ts";
+import { HoldNew } from "./hold-new.tsx";
+import { go, problemOf, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { nextMorning } from "./later.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
@@ -34,7 +35,9 @@ import { PlainMenuButton } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
+import { PLACE_PATHS } from "./places.ts";
 import { Questions } from "./questions.tsx";
+import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { readSinceAsked, useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
@@ -57,6 +60,8 @@ export function FocusView({
   items,
   agents,
   working,
+  projects,
+  models,
   approvals,
   problem,
   isShown,
@@ -69,6 +74,9 @@ export function FocusView({
   agents: ReadonlyArray<AgentRow>;
   /** The names of the threads at work. */
   working: ReadonlyArray<string>;
+  /** The projects in the list, the one asked in last first. */
+  projects: ReadonlyArray<InProject>;
+  models: Models | undefined;
   approvals: Approvals;
   /** Why what it shows may be old. */
   problem: Problem | undefined;
@@ -104,6 +112,7 @@ export function FocusView({
     }
   }, [after]);
   const isGlad = useGlad(last.settled);
+  const isNarrow = useNarrow();
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
   useFlight(hero, isShown);
@@ -171,7 +180,45 @@ export function FocusView({
           )
         )}
       </div>
+      {isNarrow && <StartNew projects={projects} models={models} refresh={refresh} />}
     </section>
+  );
+}
+
+const startNew = () => go("/new");
+
+/** Goes on to the list, which shows what was said, unless its owner went elsewhere meanwhile. */
+const showThreads = () => {
+  if (location.pathname === PLACE_PATHS.focus) {
+    showInstead(PLACE_PATHS.threads);
+  }
+};
+
+/** On a phone, where the list and its + are not beside Focus, what leads to a new agent. */
+function StartNew({
+  projects,
+  models,
+  refresh,
+}: {
+  projects: ReadonlyArray<InProject>;
+  models: Models | undefined;
+  refresh: Refresh;
+}) {
+  return (
+    <div className="start-new">
+      <button type="button" onClick={startNew}>
+        New agent…
+      </button>
+      <HoldNew
+        label="New agent"
+        recent={projects}
+        project={undefined}
+        models={models}
+        onPress={startNew}
+        onSaid={showThreads}
+        onStarted={refresh}
+      />
+    </div>
   );
 }
 

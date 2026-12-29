@@ -44,6 +44,8 @@ Agents are told to show something with every result and question, and to draw wh
 
 Every card has “Later”, and “Open thread” or “Reply”, which opens it too. Sliding a card left puts its family off until the next morning at 08:00. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
 
+On a phone a line under the card, and under “All clear”, says “New agent…”, with the + of Threads at its end and in the same place. A press on either opens New agent with the keyboard; Back returns to the card. The + also takes a hold for the projects and a pull to the left to talk, as in Threads. Once something is sent, Threads shows it at work. The line makes room while something is written in the card. On a computer the + is above the list beside Focus.
+
 ### Scheduled
 
 First what repeats, then what comes once:
