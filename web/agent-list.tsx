@@ -47,6 +47,7 @@ import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
+import { AddToHomeScreen } from "./home-screen.tsx";
 import { HoldNew } from "./hold-new.tsx";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
@@ -506,6 +507,7 @@ function ListMenu({
             >
               Usage
             </Popover.Close>
+            <AddToHomeScreen />
             <Notifications />
             <Popover.Close
               className="menu-item"
