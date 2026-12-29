@@ -379,7 +379,7 @@ p.under {
   grid-area: 1 / 1;
 }
 
-.ring svg {
+.ring svg:has(circle) {
   inline-size: 30px;
   block-size: 30px;
   rotate: -90deg;
@@ -394,6 +394,11 @@ p.under {
 .ring circle + circle {
   stroke: currentColor;
   stroke-linecap: round;
+}
+
+/* The dots of More, within what is left. */
+.ring svg + svg {
+  inline-size: 20px;
 }
 
 .ring[data-full] span {
