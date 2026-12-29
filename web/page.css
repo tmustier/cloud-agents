@@ -6074,7 +6074,7 @@ button.number {
   position: absolute;
   z-index: 10;
   inset: 0;
-  background: color-mix(in srgb, var(--semantic-color-background-canvas) 95%, transparent);
+  background: var(--semantic-color-background-scrim);
   opacity: 0;
   pointer-events: none;
   touch-action: none;
@@ -6086,131 +6086,49 @@ button.number {
   pointer-events: auto;
 }
 
-/* The padding leaves room for shadows, which a box that scrolls cuts off. */
 .hold-new ul {
   position: absolute;
   z-index: 11;
-  inset: auto 0 calc(8px + env(safe-area-inset-bottom));
+  inset: auto 16px calc(84px + env(safe-area-inset-bottom)) auto;
   display: flex;
   flex-direction: column-reverse;
-  max-block-size: calc(100% - 112px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  padding: 8px 16px;
+  min-inline-size: 208px;
+  max-inline-size: calc(100% - 32px);
+  max-block-size: calc(100% - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 6px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  pointer-events: none;
+  border-radius: var(--round-card);
+  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
   scrollbar-width: none;
 }
 
-/* The first row is level with the +, and its name stands beside it. */
 .hold-new li {
-  position: relative;
-  display: flex;
   flex: none;
-  justify-content: flex-end;
-  padding: 2px 0;
-}
-
-.hold-new li:first-child {
-  padding: 5px 68px 5px 0;
 }
 
 .hold-new li button {
-  flex: none;
-  max-inline-size: 180px;
+  inline-size: 100%;
   min-block-size: 46px;
-  padding: 0 16px;
+  padding: 0 14px;
   overflow: hidden;
-  border-radius: var(--round-full);
-  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
-  box-shadow: var(--semantic-shadow-popup);
+  border-radius: var(--round-small);
   color: var(--semantic-color-text-primary);
-  font-size: var(--text-dense);
-  font-weight: 500;
-  pointer-events: auto;
+  font-size: var(--text-body);
+  text-align: start;
   text-overflow: ellipsis;
-  transform-origin: right;
-  transition:
-    scale 100ms,
-    opacity 120ms;
   white-space: nowrap;
-}
-
-.hold-new li:first-child button {
-  max-inline-size: 112px;
-}
-
-/* In one column over all rows, however long their names, so that a thumb finds them without looking. */
-.hold-new li [data-way] {
-  position: absolute;
-  inset-inline-end: 188px;
-  display: grid;
-  place-items: center;
-  inline-size: 46px;
-  padding: 0;
-  opacity: 0;
-  pointer-events: none;
-  transform-origin: center;
-}
-
-.hold-new li [data-way="call"] {
-  inset-inline-end: 244px;
-}
-
-.hold-new [data-way] svg {
-  inline-size: 21px;
-  block-size: 21px;
-}
-
-.hold-new :is([data-near], [data-stays] li) [data-way] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.hold-new .picked {
-  position: absolute;
-  z-index: 11;
-  inset: calc(20px + env(safe-area-inset-top)) 20px auto;
-  display: grid;
-  gap: 4px;
-  color: var(--quiet);
-  pointer-events: none;
-}
-
-.hold-new .picked span {
-  font-size: var(--text-dense);
-}
-
-.hold-new .picked b {
-  color: var(--semantic-color-text-primary);
-  font-size: var(--text-title);
-}
-
-/* iOS opens its menu of pictures where this is. */
-.hold-new input[type="file"] {
-  position: fixed;
-  inline-size: 1px;
-  block-size: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .hold-new li button:is([data-over], :active) {
   background: var(--accent);
   color: var(--on-accent);
-  scale: 1.05;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hold-new li button:not([data-way]) {
-    animation: rise-to-thumb 180ms ease-out backwards;
-  }
-
-  .hold-new li:nth-child(2) button:not([data-way]) {
-    animation-delay: 15ms;
-  }
-
-  .hold-new li:nth-child(n + 3) button:not([data-way]) {
-    animation-delay: 30ms;
+  .hold-new ul {
+    animation: rise-to-thumb 160ms ease-out backwards;
   }
 }
 

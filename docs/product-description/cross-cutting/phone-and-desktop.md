@@ -18,7 +18,7 @@ At 390 px, tap a row to open chat. More opens a sheet with the full name, the ag
 | 860–1199 px | A 300 px list and a right-hand screen. Changes, Desktop or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 
-The list + opens New agent. On a phone, hold or slide from the bottom-right + for [projects, screenshots and calls](../start/new-agent.md). A row swipe hides it, and the last row scrolls clear of it. On a wide screen the header + can be dragged onto a project filter. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
+The list + opens New agent. On a phone, hold or slide from the bottom-right + for [projects](../start/new-agent.md). A row swipe hides it, and the last row scrolls clear of it. On a wide screen the header + can be dragged onto a project filter. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
 
 ### Ending at once
 
