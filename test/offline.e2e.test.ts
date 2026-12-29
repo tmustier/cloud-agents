@@ -2811,26 +2811,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(
       worker.api("PUT", "/cost-settings", { sleep: { quiet: 0, programs: 5, used: 20 } }),
     ).rejects.toThrow("not as expected");
-    const { until, during } = await openPage("/cost", { width: 390, height: 844 });
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
     await during(async () => {
       const row = `document.querySelector('[role="group"][aria-label="Idle sandboxes"]')`;
       await until(
         `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
       );
       await until(
-        `(() => { const select = ${row}.querySelector('select'); if (select === null) return false; select.value = '5'; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+        `(() => { const input = ${row}.querySelector('input'); input?.focus(); input?.select(); return input !== null && document.activeElement === input; })()`,
       );
+      await page.type("90");
       await until(
         `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
       );
-      await until(`${row}.innerText.includes('Stop after 5 minutes')`);
+      await until(`${row}.innerText.includes('Stop after 90 minutes')`);
     });
     expect(await settings()).toMatchObject({
       alerts: { then: "fix" },
-      sleep: { quiet: 5, programs: 5, used: 20 },
+      sleep: { quiet: 90, programs: 5, used: 20 },
     });
     const id = await start("/told It also stops");
-    await says(id, "assistant", "Told: It also stops while nothing happens there: 5 minutes after");
+    await says(
+      id,
+      "assistant",
+      "Told: It also stops while nothing happens there: 90 minutes after",
+    );
     await worker.api("PUT", "/cost-settings", { sleep: { quiet: 1, programs: 5, used: 20 } });
     await worker.api("POST", `/agents/${id}/messages`, { text: "/told It also stops" });
     await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
