@@ -1212,7 +1212,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       break;
     }
     expect(finalStatus).toBe("done");
-    expect(finalText?.includes(marker)).toBe(true);
+    expect(finalText, await resultsOf(parentId)).toContain(marker);
 
     // Verify fleet tree in Control without waking agents.
     const fleetRes = await api("GET", "/agents");
