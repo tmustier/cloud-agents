@@ -1,5 +1,4 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
@@ -14,7 +13,7 @@ import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
-import { BackIcon } from "./icons.tsx";
+import { BackIcon, ModelsIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -372,7 +371,7 @@ export function NewAgent({
             />
             {choice === undefined || models === undefined ? (
               <span className="setup-line">
-                <AutoAwesomeIcon />
+                <ModelsIcon />
                 <span className="quiet">…</span>
               </span>
             ) : (

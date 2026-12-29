@@ -379,6 +379,32 @@ const agents = [
     ],
     activity: "Mended two links in the footer",
   }),
+  agent("patches", "Security patches", 25 * MINUTE, {
+    repo: APP,
+    schedules: [
+      {
+        id: "s9",
+        name: "Watch for weather-app security patches",
+        time: { everyMinutes: 30 },
+        message:
+          "Read what GitHub says about weather-app's packages, and update those with a hole.",
+        script: "node scripts/patches.mjs",
+        maxMinutes: 10,
+        nextAt: now + 5 * MINUTE,
+        last: { at: now - 25 * MINUTE, result: "quiet" },
+        runs: { all: 96, woke: 2 },
+      },
+    ],
+    activity: "Named the schedule",
+  }),
+  ...["Update the map library", "Read the sign-in code", "Try the new image parser"].map(
+    (name, index) =>
+      agent(`patch-${index}`, name, (index + 1) * HOUR, {
+        repo: APP,
+        parentId: "patches",
+        activity: "Done, nothing left open",
+      }),
+  ),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -1060,6 +1086,25 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         { source: "agent", author: "Try Firefox ESR" },
       ),
       answered(8, "👍", start + 6 * MINUTE),
+    ];
+  }
+  if (id === "patches") {
+    return [
+      ...chatOf({ task, updatedAt: updatedAt - HOUR, activity }),
+      said(
+        5,
+        `[source=agent author=Scheduled page requester=works]\n\nAda agreed that repeating jobs without a name should get one, so that her Scheduled page says what they are. Yours is the one every 30 minutes with a script ("Read what GitHub says about weather-app…"). A schedule can't be renamed, so add it again with the same interval, script, \`script_minutes\` and message, and a name.\n\nThen stop the old one, and tell me the name and the new id.`,
+        updatedAt - 2 * MINUTE,
+        { source: "agent", author: "Scheduled page" },
+      ),
+      ...chatOf({ task, updatedAt: updatedAt - MINUTE, activity })
+        .slice(1, 3)
+        .map((entry, index) => ({ ...entry, id: 6 + index })),
+      answered(
+        8,
+        "**Watch for weather-app security patches** — `05f8ffce`. Verified the replacement and stopped the old schedule. The script, instructions and 30-minute interval are unchanged.",
+        updatedAt,
+      ),
     ];
   }
   if (id === "theirs-prompt") {
