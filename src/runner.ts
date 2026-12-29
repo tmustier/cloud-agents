@@ -3,7 +3,7 @@ import { connectEntry } from "./egress-policy";
 import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
-import { isJsonObject } from "./parse";
+import { formatError, isJsonObject } from "./parse";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,
@@ -389,7 +389,17 @@ export class Runner extends DurableObject<Env> {
   ): Promise<void> {
     await exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER))
       .updateRunnerPresence(owner, runnerId, update)
-      .catch(() => {});
+      .catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.error(
+          JSON.stringify({
+            event: "runner_presence_failed",
+            runnerId,
+            online: update.online,
+            error: formatError(error),
+          }),
+        );
+      });
   }
 }
 

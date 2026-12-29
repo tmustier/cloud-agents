@@ -1,0 +1,109 @@
+import { LifecycleCapability } from "agents/lifecycle";
+import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
+import { formatError } from "./parse";
+import type { Sql } from "./sql";
+
+// agent-default (not a user rule): 2026-12-29 — retry an interrupted delivery, not a runner that's offline.
+const RETRY_MS = 5000;
+
+type Row = { id: string; agent_id: string; runner: string; message: string };
+
+export class RunnerWatches extends LifecycleCapability {
+  readonly #sql: Sql;
+  readonly #online: (runner: string) => Promise<boolean>;
+  readonly #hear: (agent: string, id: string, text: string) => Promise<void>;
+
+  constructor(
+    sql: Sql,
+    online: (runner: string) => Promise<boolean>,
+    hear: (agent: string, id: string, text: string) => Promise<void>,
+  ) {
+    super("runner-watches");
+    this.#sql = sql;
+    this.#online = online;
+    this.#hear = hear;
+    sql.exec(`CREATE TABLE IF NOT EXISTS runner_watches (
+      id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, runner TEXT NOT NULL, message TEXT NOT NULL,
+      UNIQUE(agent_id, runner))`);
+  }
+
+  all() {
+    return this.#sql
+      .exec<Omit<Row, "message">>("SELECT id, agent_id, runner FROM runner_watches ORDER BY rowid")
+      .toArray()
+      .map(({ id, agent_id: agentId, runner }) => ({
+        id,
+        agentId,
+        runner,
+        url: `runner:${runner}`,
+      }));
+  }
+
+  async add(agent: string, runner: string, id: string, message: string): Promise<void> {
+    this.#sql.exec(
+      `INSERT INTO runner_watches (id, agent_id, runner, message) VALUES (?, ?, ?, ?)
+      ON CONFLICT(agent_id, runner) DO UPDATE SET message = excluded.message`,
+      id,
+      agent,
+      runner,
+      message,
+    );
+    await this.check(runner, agent);
+  }
+
+  remove(agent: string, url?: string) {
+    const ended = this.all().filter(
+      (watch) => watch.agentId === agent && (url === undefined || url === watch.url),
+    );
+    for (const { id } of ended) {
+      this.#forget(id);
+    }
+    return ended;
+  }
+
+  #forget(id: string): void {
+    this.#sql.exec("DELETE FROM runner_watches WHERE id = ?", id);
+  }
+
+  async check(runner: string, agent?: string): Promise<void> {
+    for (const watch of this.all()) {
+      if (watch.runner === runner && (agent === undefined || watch.agentId === agent)) {
+        await this.lifecycle.jobs.push({
+          id: watch.id,
+          fn: "wake",
+          time: Date.now(),
+          singleflight: true,
+        });
+      }
+    }
+  }
+
+  #get(id: string) {
+    return this.#sql.exec<Row>("SELECT * FROM runner_watches WHERE id = ?", id).toArray()[0];
+  }
+
+  async onJob({ job }: LifecycleJobContext): Promise<LifecycleJobOutcome> {
+    const watch = this.#get(job.id);
+    if (watch === undefined || !(await this.#online(watch.runner))) {
+      return undefined;
+    }
+    const current = this.#get(job.id);
+    if (current !== undefined) {
+      await this.#hear(
+        current.agent_id,
+        job.id,
+        `Runner ${current.runner} is online.\n${current.message}`.trimEnd(),
+      );
+      this.#forget(job.id);
+    }
+    return undefined;
+  }
+
+  onJobError({ job }: LifecycleJobContext, error: unknown): LifecycleJobOutcome {
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.error(
+      JSON.stringify({ event: "runner_wake_failed", id: job.id, error: formatError(error) }),
+    );
+    return { rescheduleAt: Date.now() + RETRY_MS };
+  }
+}

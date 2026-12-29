@@ -147,7 +147,7 @@ export class RunnerTarget {
     if (response.status !== 101 || ws === null) {
       const detail = await response.text().catch(() => `HTTP ${response.status}`);
       throw new Error(
-        `Could not connect to runner "${this.#runnerId}": ${detail}. Start it with \`cloud-agents runner start ${this.#runnerId}\`.`,
+        `Could not connect to runner "${this.#runnerId}": ${detail}. ${response.status === 503 ? `To wake once when it connects, call \`runner_watch({"action":"watch","runner":"${this.#runnerId}"})\` and end this turn. ` : ""}Start it with \`cloud-agents runner start ${this.#runnerId}\`.`,
       );
     }
     if (epoch !== this.#epoch) {

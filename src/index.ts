@@ -1747,7 +1747,17 @@ async function answerApi(
       }
       if (action === "watches" && parts.length === 3) {
         if (request.method === "GET") {
-          return json([...(await control.gitHubWatches(id)), ...(await control.workerWatches(id))]);
+          const runners = await control.runnerWatches(id).catch((error: unknown) => {
+            if (missingMethod(error, "runnerWatches")) {
+              return [];
+            }
+            throw error;
+          });
+          return json([
+            ...(await control.gitHubWatches(id)),
+            ...(await control.workerWatches(id)),
+            ...runners,
+          ]);
         }
         if (request.method === "POST") {
           const { stop } = await readOptionalJsonObject(request);

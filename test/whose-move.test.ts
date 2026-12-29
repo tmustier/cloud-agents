@@ -39,6 +39,7 @@ describe("whose move it is", () => {
       "Held up · Rate limited.",
     );
     expect(line({ watches: [PULL] })).toBe("Waiting for news of app#41");
+    expect(line({ watches: ["runner:mac"] })).toBe("Waiting for the Mac");
     expect(line({ schedules: schedule({ once: 1 }) })).toBe("Waiting until Mon 28 Dec, 09:00");
     expect(line({ schedules: schedule({ everyMinutes: 120 }) })).toBe("Scheduled · Every 2 h");
     expect(line({ status: "failed", activity: "Overloaded" })).toBe("Failed · Overloaded");

@@ -6,12 +6,15 @@ import type { ReactNode } from "react";
 import { moment, RESULTS, scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { isRunnerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { useCoarsePointer } from "./hooks.ts";
 import { CloseIcon } from "./icons.tsx";
 
 function WatchAddress({ url, label }: { url: string; label: string }) {
   const touch = useCoarsePointer();
+  if (isRunnerWatch(url)) {
+    return label;
+  }
   if (!touch) {
     return (
       <a href={url} target="_blank" rel="noreferrer" title={url}>
@@ -87,7 +90,9 @@ export function Waits({
     <>
       {watches.map((url) => {
         const label = watchLabel(url);
-        const waits = `Waiting for ${label.includes("@") ? "the checks" : "news"} of`;
+        const waits = isRunnerWatch(url)
+          ? "Waiting for"
+          : `Waiting for ${label.includes("@") ? "the checks" : "news"} of`;
         return (
           <Line
             key={url}
