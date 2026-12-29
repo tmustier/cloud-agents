@@ -25,6 +25,7 @@ import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
+import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
@@ -45,7 +46,7 @@ import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
 import { BackIcon } from "./icons.tsx";
 import { followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
-import { Menu, MenuContext, useMenu } from "./menu.tsx";
+import { Menu, MenuCloud, MenuContext, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -387,6 +388,13 @@ function Page() {
         : undefined,
   );
   const menu = useMenu(main, narrow && !isOver);
+  const working = sections
+    .filter(({ name: one }) => one === "working" || one === "pinned")
+    .flatMap(({ nodes }) => nodes)
+    .filter((node) => familyOf(node).some(({ status }) => status === "running"));
+  const mood: Mood =
+    items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
+  const menuState = useMemo(() => ({ isOpen: menu.isOpen, mood }), [menu.isOpen, mood]);
   const placeShown = () => {
     switch (under) {
       case "threads":
@@ -396,11 +404,7 @@ function Page() {
           <FocusView
             items={items}
             agents={agents ?? []}
-            working={sections
-              .filter(({ name: one }) => one === "working" || one === "pinned")
-              .flatMap(({ nodes }) => nodes)
-              .filter((node) => familyOf(node).some(({ status }) => status === "running"))
-              .map((node) => node.agent.name)}
+            working={working.map((node) => node.agent.name)}
             projects={projectsIn(sections)}
             models={models}
             approvals={approvals}
@@ -435,7 +439,7 @@ function Page() {
     }
   };
   return (
-    <MenuContext value={menu.isOpen}>
+    <MenuContext value={menuState}>
       <main
         ref={main}
         data-inside={isInside ? "" : undefined}
@@ -446,7 +450,12 @@ function Page() {
       >
         <Palette agents={agents ?? []} selected={route.id} />
         <LaterDialog refresh={refresh} />
-        {narrow && <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />}
+        {narrow && (
+          <>
+            <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
+            <MenuCloud needs={items.length} onPress={menu.toggle} />
+          </>
+        )}
         <AgentList
           agents={agents}
           approvals={approvals}

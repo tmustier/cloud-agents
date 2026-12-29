@@ -1,6 +1,15 @@
-import { createContext, use, useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, RefObject } from "react";
 import { Cloud } from "./cloud.tsx";
+import type { Mood } from "./cloud.tsx";
 import { useFlight } from "./flight.ts";
 import { AddToHomeScreen } from "./home-screen.tsx";
 import { go, MODELS_PATH, showInstead } from "./hooks.ts";
@@ -16,10 +25,14 @@ import {
 } from "./icons.tsx";
 import { PLACE_PATHS } from "./places.ts";
 import type { Place } from "./places.ts";
+import { letCloudOut, takeCloudBack } from "./menu-cloud.ts";
 import { followSwipes, rowClosed, scrollsBack } from "./swipe.ts";
 
-/** Whether the menu is open, for the buttons that open it. */
-export const MenuContext = createContext(false);
+/** Whether the menu is open, for the buttons that open it, and how the cloud that does looks. */
+export const MenuContext = createContext<{ isOpen: boolean; mood: Mood }>({
+  isOpen: false,
+  mood: "glad",
+});
 
 /** How much there is in each place. */
 export type MenuCounts = { focus: number; threads: number; scheduled: number };
@@ -131,7 +144,6 @@ export function Menu({
 }) {
   return (
     <nav className="place-menu" aria-label="Menu" inert={!isOpen}>
-      <Cloud mood={counts.focus > 0 ? "open" : "glad"} />
       {LINKS.map(({ place: to, ...link }) => (
         <PlaceLink
           key={to}
@@ -165,16 +177,29 @@ export function Menu({
   );
 }
 
+/** The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. */
+export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
+  return (
+    <button type="button" className="menu-cloud" aria-hidden="true" tabIndex={-1} onClick={onPress}>
+      <Cloud mood={use(MenuContext).mood} />
+      {needs > 0 && <i />}
+    </button>
+  );
+}
+
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
   needs,
   isShown = true,
+  hops = false,
   onPress,
 }: {
   needs: number;
   isShown?: boolean;
+  hops?: boolean;
   onPress: () => void;
 }) {
+  const { isOpen, mood } = use(MenuContext);
   const cloud = useRef<HTMLSpanElement>(null);
   useFlight(cloud, isShown);
   return (
@@ -182,11 +207,11 @@ export function CloudButton({
       type="button"
       className="cloud-button only-narrow"
       aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
-      aria-expanded={use(MenuContext)}
+      aria-expanded={isOpen}
       onClick={onPress}
     >
-      <span ref={cloud}>
-        <Cloud mood={needs === 0 ? "glad" : "open"} />
+      <span ref={cloud} data-cloud-home="" data-hop={hops ? "" : undefined}>
+        <Cloud mood={hops ? "glad" : mood} />
       </span>
       {needs > 0 && <i />}
     </button>
@@ -220,7 +245,7 @@ export function PlainMenuButton({ onPress }: { onPress: () => void }) {
       type="button"
       className="icon only-narrow"
       aria-label="Menu"
-      aria-expanded={use(MenuContext)}
+      aria-expanded={use(MenuContext).isOpen}
       onClick={onPress}
     >
       <MenuIcon />
@@ -252,6 +277,16 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
   useEffect(() => {
     latest.current = isOpen;
   }, [isOpen]);
+  useLayoutEffect(() => {
+    if (main.current === null) {
+      return;
+    }
+    if (isOpen) {
+      letCloudOut(main.current);
+    } else {
+      void takeCloudBack(main.current);
+    }
+  }, [main, isOpen]);
   useEffect(() => {
     const element = main.current;
     if (element === null || !isOn) {
@@ -274,24 +309,30 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         latest.current ? by < 0 : by > 0 && !scrollsBack(target, screen),
       move: ({ screen }, by) => {
         element.dataset["menuPeek"] = "";
+        letCloudOut(element);
         const from = latest.current ? width() : 0;
+        const out = Math.min(Math.max(from + by, 0), width());
         screen.style.transition = "none";
-        screen.style.translate = `${Math.min(Math.max(from + by, 0), width())}px 0`;
+        screen.style.translate = `${out}px 0`;
+        element.style.setProperty("--menu-out", String(out / width()));
       },
       end: ({ screen }, by, speed) => {
         const to = by + speed * CARRY_MS;
         delete element.dataset["menuPeek"];
         screen.style.removeProperty("transition");
         screen.style.removeProperty("translate");
-        setWants({
-          isOpen: latest.current ? to > -width() * FAR : to > width() * FAR,
-          isAtOnce: false,
-        });
+        element.style.removeProperty("--menu-out");
+        const opens = latest.current ? to > -width() * FAR : to > width() * FAR;
+        setWants({ isOpen: opens, isAtOnce: false });
+        if (!opens && !latest.current) {
+          void takeCloudBack(element);
+        }
       },
     });
     return () => {
       stop();
       delete element.dataset["menuPeek"];
+      element.style.removeProperty("--menu-out");
     };
   }, [main, isOn]);
   const toggle = useCallback(

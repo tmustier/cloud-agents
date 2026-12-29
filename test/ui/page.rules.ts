@@ -372,3 +372,21 @@ const juggling = extract(
 
 /** Thomas, 29 December 2026, of three in one chat: "lotta clouds". */
 export const onlyTheChatsOwnAgentJuggles = always(() => juggling.current <= 1);
+
+const appClouds = extract(({ document, window }) =>
+  window.innerWidth >= 860
+    ? 0
+    : [
+        ...document.querySelectorAll(
+          "[data-cloud-out='over'] > .menu-cloud, [data-cloud-home], .pulled > div",
+        ),
+      ].filter(
+        (one) =>
+          one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          // The list lies behind any other place, as does a menu's cloud that is not over it.
+          !one.matches("[data-under] *, main:has(> .place) > .list *"),
+      ).length,
+);
+
+/** Thomas, 29 December 2026, of a cloud in the bar, one in the menu and one over a list pulled down: "One that stays". */
+export const aPhoneHasOneCloud = always(() => appClouds.current <= 1);

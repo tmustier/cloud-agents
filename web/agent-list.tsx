@@ -67,7 +67,7 @@ import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
-import { AppLinks, CloudButton, PlaceLinks } from "./menu.tsx";
+import { AppLinks, CloudButton, MenuContext, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { isOwnWork, nextWords } from "./scheduled.ts";
@@ -330,13 +330,14 @@ export function AgentList({
     ({ status, access, archivedAt }) =>
       status === "running" && access === undefined && archivedAt === undefined,
   );
+  const { mood } = useContext(MenuContext);
   const hasFilters = projects.length > 1;
   const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
         <h1 className="sr-only">Agents</h1>
-        <CloudButton needs={counts.focus} isShown={isInSight} onPress={onMenu} />
+        <CloudButton needs={counts.focus} isShown={isInSight} hops={isAllClear} onPress={onMenu} />
         <SearchTrigger />
         {swipes.narrow && hasFilters && filters}
         <div className="buttons">
@@ -363,7 +364,7 @@ export function AgentList({
         </div>
       </header>
       {!swipes.narrow && <PlaceLinks counts={counts} />}
-      <PulledCloud scroller={swipes.scroller} />
+      <PulledCloud scroller={swipes.scroller} mood={swipes.narrow ? mood : "open"} />
       <div className="scroll" ref={swipes.scroller}>
         {!swipes.narrow && hasFilters && filters}
         {(problem ?? approvals.problem) !== undefined && (
@@ -416,10 +417,12 @@ export function AgentList({
             </OneProjectContext>
           </CallsContext>
         </FlipScope>
-        {isAnyWorking !== undefined && !isAllClear && <NappingCloud isAsleep={!isAnyWorking} />}
+        {!swipes.narrow && isAnyWorking !== undefined && !isAllClear && (
+          <NappingCloud isAsleep={!isAnyWorking} />
+        )}
       </div>
       {!swipes.narrow && <AppLinks />}
-      {isAllClear && <SunnyCloud />}
+      {!swipes.narrow && isAllClear && <SunnyCloud />}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew
           label={startLabel}

@@ -24,13 +24,24 @@ export function fly(element: HTMLElement, from: Spot): void {
     return;
   }
   const by = `${from.x - to.x}px ${from.y - to.y}px`;
-  element.animate(
+  const size = from.width / to.width;
+  // Over all it passes, but still behind a card that it is to look over.
+  const zIndex = element.hasAttribute("data-cloud-home") ? 2 : "auto";
+  const flight = element.animate(
     [
-      { translate: by, scale: from.width / to.width, transformOrigin: "0 0" },
-      { translate: "0 0", scale: 1, transformOrigin: "0 0" },
+      { translate: by, scale: size, transformOrigin: "0 0", zIndex },
+      { translate: "0 0", scale: 1, transformOrigin: "0 0", zIndex },
     ],
     FLIGHT,
   );
+  // Safari can paint once before an animation begins, which would show the cloud where it is to land.
+  Object.assign(element.style, { translate: by, scale: String(size), transformOrigin: "0 0" });
+  const begun = () => {
+    for (const name of ["translate", "scale", "transform-origin"]) {
+      element.style.removeProperty(name);
+    }
+  };
+  flight.ready.then(() => requestAnimationFrame(begun), begun);
 }
 
 /** Has the cloud in `ref` fly here from the screen before, and be where the next one takes it from. */
@@ -40,7 +51,13 @@ export function useFlight(ref: RefObject<HTMLElement | null>, isShown: boolean):
     if (element === null || !isShown) {
       return undefined;
     }
-    if (left !== undefined && performance.now() - left.at < APART_MS) {
+    const menuCloud = document.querySelector("main[data-cloud-out] > .menu-cloud");
+    if (menuCloud !== null) {
+      // To a cloud's home the menu's own flies.
+      if (!element.hasAttribute("data-cloud-home")) {
+        fly(element, spotOf(menuCloud));
+      }
+    } else if (left !== undefined && performance.now() - left.at < APART_MS) {
       fly(element, left.spot);
     }
     left = undefined;

@@ -115,6 +115,7 @@ main > .place {
 }
 
 .cloud-button > span {
+  position: relative;
   display: block;
   inline-size: 38px;
 }
@@ -427,6 +428,10 @@ main > .place {
     animation: hero-hop 620ms ease-out;
   }
 
+  .cloud-button > [data-hop] > svg {
+    animation: bar-hop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+  }
+
   .sky > span {
     animation: drift 14s ease-in-out infinite alternate;
   }
@@ -451,6 +456,12 @@ main > .place {
   from {
     transform: translateY(46px);
     opacity: 0;
+  }
+}
+
+@keyframes bar-hop {
+  40% {
+    translate: 0 -8px;
   }
 }
 
@@ -736,18 +747,19 @@ main > .place {
   /* The menu lies under the place on screen, as that lies under a chat. */
   main {
     --menu: min(78vw, 320px);
+    --menu-out: 0;
     background: light-dark(#f4e5dc, #0e0f22);
   }
 
   main > .place-menu {
     position: absolute;
-    inset: 0 auto 0 0;
+    inset: calc(92px + env(safe-area-inset-top)) auto 0 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
     box-sizing: border-box;
     inline-size: var(--menu);
-    padding: calc(20px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+    padding: 0 10px calc(10px + env(safe-area-inset-bottom));
     overflow-y: auto;
     visibility: hidden;
     transition: visibility 0s 240ms;
@@ -758,11 +770,91 @@ main > .place {
     transition: none;
   }
 
-  .place-menu > svg {
-    flex: none;
-    inline-size: 66px;
-    margin: 0 0 16px 12px;
+  main[data-menu] {
+    --menu-out: 1;
+  }
+
+  /* From its place on the screen that moves aside to the top of the menu. As large as it ever gets, and scaled down from that, so that it stays sharp. */
+  main > .menu-cloud {
+    --width: 176;
+    --home: calc(1 - var(--menu-out));
+
+    position: absolute;
+    z-index: 2;
+    inset: 0 auto auto 0;
+    display: block;
+    inline-size: calc(var(--width) * 1px);
+    padding: 0;
+    visibility: hidden;
+    transform-origin: 0 0;
+    translate: calc(var(--home-x, 13px) * var(--home) + 22px * var(--menu-out))
+      calc(var(--home-y, 14px) * var(--home) + (20px + env(safe-area-inset-top)) * var(--menu-out));
+    scale: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
+    transition:
+      translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      scale 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+  }
+
+  main[data-menu] > .menu-cloud {
+    pointer-events: auto;
+  }
+
+  main[data-cloud-out] > .menu-cloud {
+    visibility: visible;
+  }
+
+  main[data-cloud-out="under"] > .menu-cloud {
+    --menu-out: 1;
+
+    z-index: 0;
+  }
+
+  main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home],
+  main[data-cloud-out="over"] > :is(.list, .place) [data-cloud-home] + i {
+    visibility: hidden;
+  }
+
+  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud,
+  main:is([data-menu-peek], [data-menu-cut]) > .menu-cloud > i {
+    transition: none;
+  }
+
+  .menu-cloud > svg {
+    display: block;
     overflow: visible;
+  }
+
+  .menu-cloud > i {
+    position: absolute;
+    inset: -14px auto auto 120px;
+    inline-size: 46px;
+    block-size: 46px;
+    border: 9px solid var(--semantic-color-background-canvas);
+    border-radius: var(--round-full);
+    background: var(--asks);
+    box-sizing: content-box;
+    opacity: calc(1 - var(--menu-out));
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* A list too short to scroll would hand a pull to the page, which iOS then drags along with the bar and all. */
+  main > .list > .scroll,
+  main > .place .scroll {
+    position: relative;
+    overscroll-behavior: contain;
+  }
+
+  @media (pointer: coarse) {
+    main > .list > .scroll::after,
+    main > .place .scroll::after {
+      content: "";
+      position: absolute;
+      inset: 0 auto auto 0;
+      inline-size: 1px;
+      block-size: calc(100% + 1px);
+      pointer-events: none;
+    }
   }
 
   .place-menu .place-link {

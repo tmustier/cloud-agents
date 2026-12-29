@@ -89,6 +89,7 @@ html,
 body {
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--semantic-color-background-canvas);
   color: var(--semantic-color-text-primary);
   font-family: var(--face);
@@ -6543,6 +6544,26 @@ dialog.later {
   opacity: calc(var(--size, 0) * 4);
 }
 
+.list[data-pulled] > .pulled {
+  z-index: 1;
+}
+
+.list[data-pulled] > .pulled > [data-from-bar] {
+  inset-block-start: calc(
+    var(--bar-y) * (1 - var(--down)) + (var(--pulled) + 16px) / 2 * var(--down)
+  );
+  translate: calc(var(--bar-x) * (1 - var(--down))) -50%;
+  scale: calc(
+    var(--bar-size) * (1 - var(--down)) + max(var(--bar-size), var(--size)) * var(--down)
+  );
+  opacity: 1;
+}
+
+.list[data-pulled] [data-cloud-home],
+.list[data-pulled] [data-cloud-home] + i {
+  visibility: hidden;
+}
+
 .pulled svg {
   display: block;
   transform-origin: 50% 85%;
@@ -6596,7 +6617,7 @@ dialog.later {
     animation-delay: 1.3s;
   }
 
-  .pulled[data-mood="glad"] svg {
+  .pulled[data-cheers] svg {
     animation: cheer 560ms ease-out;
   }
 

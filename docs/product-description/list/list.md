@@ -18,7 +18,7 @@ Projects appear as a sideways strip, which on a phone stays in place as the list
 
 ### The cloud
 
-The cloud of the app’s icon sits at the end of the list, awake while one of the owner’s agents works and asleep otherwise; it hops as one starts. When the last thing that needed the owner is settled, a glad one comes up from the foot of the list for under three seconds. After an answer given in a chat on a phone, it waits until the list is back in sight. Where a list bounces, as on an iPhone, pulling it down shows the cloud behind its top; nothing else happens, as the list refreshes by itself. None of them takes a press, is read out, or moves when the device asks for reduced motion.
+On a wide screen the cloud of the app’s icon sits at the end of the list, awake while one of the owner’s agents works and asleep otherwise; it hops as one starts. When the last thing that needed the owner is settled, a glad one comes up from the foot of the list for under three seconds. A phone has only the cloud in the bar, which hops instead. After an answer given in a chat, it waits until the list is back in sight. Where a list bounces, as on an iPhone, pulling it down, however short it is, brings the cloud of the bar down into the gap and takes it back; nothing else happens, as the list refreshes by itself. None of them takes a press, is read out, or moves when the device asks for reduced motion.
 
 An app opened from a home screen shows the cloud while it loads. It floats off as soon as there is a list, in about half a second, and presses go through it. A browser tab doesn’t show it.
 

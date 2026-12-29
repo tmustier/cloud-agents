@@ -417,6 +417,29 @@ export function SunnyCloud() {
   );
 }
 
+// agent-default (not a user rule): 2026-12-29 — how far the list is pulled down before the cloud of the bar is in the middle of the gap.
+const DOWN_PX = 76;
+
+/** How much of its way from the bar into the gap the cloud has gone. */
+function downAt(pulled: number): number {
+  const way = Math.min(1, pulled / DOWN_PX);
+  return way * way * (3 - 2 * way);
+}
+
+/** Has the cloud over the list start from that of the bar, where there is one. */
+function leaveBar(cloud: HTMLElement): void {
+  const home = cloud.closest(".list")?.querySelector("[data-cloud-home]")?.getBoundingClientRect();
+  const gap = cloud.parentElement?.getBoundingClientRect();
+  if (home === undefined || gap === undefined || home.width === 0) {
+    cloud.removeAttribute("data-from-bar");
+    return;
+  }
+  cloud.dataset["fromBar"] = "";
+  cloud.style.setProperty("--bar-x", `${home.left + home.width / 2 - gap.left - gap.width / 2}px`);
+  cloud.style.setProperty("--bar-y", `${home.top + home.height / 2 - gap.top}px`);
+  cloud.style.setProperty("--bar-size", String(home.width / cloud.offsetWidth));
+}
+
 /** How large the cloud is in the gap over a list that is pulled down this far: whole at any size, with air around it. */
 function sizeIn(pulled: number): number {
   const fits = Math.max(0, (pulled - 12) / 63);
@@ -424,10 +447,17 @@ function sizeIn(pulled: number): number {
 }
 
 /**
- * The cloud in the gap over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. It grows
- * as the list is pulled, leans and looks towards the finger, and once glad stays so until the list is back.
+ * The cloud in the gap over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. On a phone
+ * it is that of the bar, which comes down into the gap and goes back. It grows as the list is pulled, leans and looks
+ * towards the finger, and once glad stays so until the list is back.
  */
-export function PulledCloud({ scroller }: { scroller: RefObject<HTMLElement | null> }) {
+export function PulledCloud({
+  scroller,
+  mood: atRest,
+}: {
+  scroller: RefObject<HTMLElement | null>;
+  mood: Mood;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [isGlad, setGlad] = useState(false);
   useEffect(() => {
@@ -443,7 +473,17 @@ export function PulledCloud({ scroller }: { scroller: RefObject<HTMLElement | nu
       if (cloud === null || pulled === was) {
         return;
       }
+      if (was === 0) {
+        leaveBar(cloud);
+      }
+      const screen = cloud.closest<HTMLElement>(".list");
+      if (pulled > 0) {
+        screen?.setAttribute("data-pulled", "");
+      } else {
+        screen?.removeAttribute("data-pulled");
+      }
       cloud.style.setProperty("--pulled", `${pulled}px`);
+      cloud.style.setProperty("--down", String(downAt(pulled)));
       cloud.style.setProperty("--size", String(sizeIn(pulled)));
       if (pulled === 0) {
         cloud.style.removeProperty("--look-x");
@@ -467,9 +507,9 @@ export function PulledCloud({ scroller }: { scroller: RefObject<HTMLElement | nu
     };
   }, [scroller]);
   return (
-    <div className="pulled" data-mood={isGlad ? "glad" : "open"} aria-hidden="true">
+    <div className="pulled" data-cheers={isGlad ? "" : undefined} aria-hidden="true">
       <div ref={ref}>
-        <Cloud mood={isGlad ? "glad" : "open"} />
+        <Cloud mood={isGlad ? "glad" : atRest} />
       </div>
     </div>
   );

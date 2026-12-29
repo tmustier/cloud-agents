@@ -145,7 +145,13 @@ export function FocusView({
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
         {isReady ? (
-          <div ref={hero} className="hero" data-mood={mood} aria-hidden="true">
+          <div
+            ref={hero}
+            className="hero"
+            data-mood={mood}
+            data-cloud-home={isClear ? "" : undefined}
+            aria-hidden="true"
+          >
             <div key={last.settled} data-hop={last.settled > 0 ? "" : undefined}>
               <Cloud mood={mood} />
             </div>
@@ -434,6 +440,8 @@ function useHeroOn(card: RefObject<HTMLElement | null>, hero: RefObject<HTMLElem
         hero.current?.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], {
           duration: 260,
           easing: "cubic-bezier(0.33, 1, 0.68, 1)",
+          // It can still be on its way here.
+          composite: "add",
         });
       }
     });
