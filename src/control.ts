@@ -324,6 +324,8 @@ type Asked = keyof typeof USAGE_READERS;
 const ASKED: ReadonlyArray<Asked> = ["openai-codex", "radius"];
 // agent-default (not a user rule): 2026-12-28 — how old what a provider said of its plan may get.
 const PLAN_LIMITS_MS = 5 * 60_000;
+// agent-default (not a user rule): 2026-12-29 — how long a page waits for what a provider says of its plan. A later answer is there when it next reads.
+const PLAN_WAIT_MS = 2000;
 
 /**
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
@@ -2728,11 +2730,10 @@ export class Control extends DurableObject<Env> {
     await Promise.all(
       ASKED.map((provider) => {
         const asked = this.#askLimits(owner, provider, now);
-        if ((this.#keptPlans(owner)[provider]?.windows.length ?? 0) === 0) {
-          return asked;
-        }
         this.ctx.waitUntil(asked);
-        return undefined;
+        return (this.#keptPlans(owner)[provider]?.windows.length ?? 0) > 0
+          ? undefined
+          : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
     );
     const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {

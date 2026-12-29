@@ -3,8 +3,8 @@ import type { PlanLimits } from "./plan-limits.ts";
 
 // Described in https://radius.pi.dev/v1/openapi.json as context.read and billing.membership.read.
 const RADIUS = "https://radius.pi.dev/v1";
-// agent-default (not a user rule): 2026-12-29 — a page waits for these answers.
-const TIMEOUT_MS = 4000;
+// agent-default (not a user rule): 2026-12-29 — Radius took over 4 s for both answers.
+const TIMEOUT_MS = 30_000;
 
 /** What Radius says of the membership that `access` signs in to. One without a plan has no windows. */
 export async function radiusUsage(access: string, now: number): Promise<PlanLimits | undefined> {
@@ -15,7 +15,7 @@ export async function radiusUsage(access: string, now: number): Promise<PlanLimi
       signal,
     });
     if (!response.ok) {
-      throw new Error(`Radius answered ${response.status} about its plan's usage`);
+      throw new Error(`Radius answered ${response.status} on ${path.split("/").at(-1)}`);
     }
     return parseJsonObject(await response.text());
   };

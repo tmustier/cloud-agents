@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import { nextTurn } from "./model.ts";
@@ -148,6 +149,8 @@ export async function answerProviders(request: Request): Promise<Response> {
   }
   if (at === "radius.pi.dev/v1/organizations/house/billing/membership") {
     const DAY = 86_400_000;
+    // Longer than a page waits for it.
+    await sleep(2500);
     return Response.json({
       tiers: [{ id: "tier_2", label: "Pro" }],
       membership: {

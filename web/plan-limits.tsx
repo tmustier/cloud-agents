@@ -102,8 +102,9 @@ const NEARLY_OUT = 0.05;
 export function usePlansLeft(): (
   provider: string,
 ) => { limits: PlanLimits; now: number } | undefined {
-  const { value } = useRead(api.limits);
+  const { value, refresh } = useRead(api.limits);
   const now = useMinute();
+  useEffect(() => void refresh(), [now, refresh]);
   return (provider) => {
     const limits = limitsLeft(value?.plans[provider], now);
     return limits === undefined ? undefined : { limits, now };
