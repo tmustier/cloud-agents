@@ -218,6 +218,7 @@ export function MessageBox({
 
   const { text, files } = toSend(message);
   const voice = useVoice({
+    takesLeft: draft === "new",
     model,
     pending: pending || uploading(message),
     task: onTask,

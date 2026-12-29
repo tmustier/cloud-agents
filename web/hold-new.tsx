@@ -6,6 +6,9 @@ import type { HeldTicks } from "./haptics.ts";
 import { go, newIn } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
 import { storedPlaces } from "./kept.ts";
+import type { Models } from "./api.ts";
+import { usePullToTalk } from "./pull-to-talk.tsx";
+import type { Pull } from "./pull-to-talk.tsx";
 
 // agent-default (not a user rule): 2026-12-28 — how long the + is held before the projects show.
 const HOLD_MS = 260;
@@ -16,8 +19,15 @@ const SLIDE_TOUCH_PX = 28;
 const NEAR_PX = 16;
 // agent-default (not a user rule): 2026-12-28 — how soon after a press the click that a browser makes of it may come.
 const CLICK_MS = 500;
+// agent-default (not a user rule): 2026-12-29 — how much further to the left than up a pull goes.
+const SIDEWAYS = 1.2;
+// agent-default (not a user rule): 2026-12-29 — the same once the projects show, when a slide to one of them also goes left.
+const LEVEL_PX = 24;
+const PAST_PX = 72;
 
 type Project = { readonly id: string | undefined; readonly name: string };
+
+const NO_PROJECT: Project = { id: undefined, name: "No project" };
 
 /** Where a new agent can start, from the thumb up: `recent`, the other projects this device knows, then none. */
 function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
@@ -26,7 +36,7 @@ function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
     (project) => !listed.some(({ id }) => id === project.id),
   );
   const projects = [...listed, ...others];
-  return projects.length === 0 ? [] : [...projects, { id: undefined, name: "No project" }];
+  return projects.length === 0 ? [] : [...projects, NO_PROJECT];
 }
 
 const isNear = (box: DOMRect, x: number, y: number): boolean =>
@@ -45,18 +55,25 @@ function indexAt(menu: HTMLElement | null, y: number): number | undefined {
 }
 
 /**
- * A phone's +. A press runs `onPress`. Held, or slid from, it shows the projects above it, to slide to one and let go;
- * let go on the + itself, they stay for a press.
+ * A phone's +. A press runs `onPress`. Held, or slid up from, it shows the projects above it, to slide to one and let
+ * go; let go on the + itself, they stay for a press. Pulled to the left, it listens to what a new agent is to do.
  */
 export function HoldNew({
   label,
   recent,
+  project,
+  models,
   onPress,
+  onStarted,
 }: {
   label: string;
   /** The projects in the list, the one asked in last first. */
   recent: ReadonlyArray<Project>;
+  /** The project that the list is showing, where it shows one alone. */
+  project: Project | undefined;
+  models: Models | undefined;
   onPress: () => void;
+  onStarted: () => Promise<void>;
 }) {
   const [places, setPlaces] = useState<ReadonlyArray<Project>>();
   const [over, setOver] = useState<number>();
@@ -67,6 +84,12 @@ export function HoldNew({
   const isOpen = places !== undefined;
 
   const haptics = useRef<HeldTicks>(undefined);
+  const { begin, view } = usePullToTalk({
+    project: project ?? recent[0] ?? NO_PROJECT,
+    models,
+    tick: () => haptics.current?.tick(),
+    onStarted,
+  });
 
   useEffect(() => () => pressing.current?.abort(), []);
   useEffect(() => {
@@ -130,6 +153,7 @@ export function HoldNew({
     const slidesFrom = pointerType === "mouse" ? SLIDE_PX : SLIDE_TOUCH_PX;
     let shown = places;
     let reached: number | undefined;
+    let pull: Pull | undefined;
     pressing.current?.abort();
     const ended = new AbortController();
     pressing.current = ended;
@@ -150,6 +174,22 @@ export function HoldNew({
         { signal },
       );
     const move = ({ clientX, clientY }: PointerEvent) => {
+      const left = fromX - clientX;
+      const raised = fromY - clientY;
+      const pulls =
+        shown === undefined
+          ? left >= slidesFrom && left > Math.abs(raised) * SIDEWAYS
+          : left >= PAST_PX && Math.abs(raised) <= LEVEL_PX;
+      if (pull === undefined && pulls) {
+        clearTimeout(timer);
+        setPlaces(undefined);
+        setOver(undefined);
+        pull = begin();
+      }
+      if (pull !== undefined) {
+        pull.to(left);
+        return;
+      }
       if (Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
         shown ??= open();
       }
@@ -163,6 +203,10 @@ export function HoldNew({
     const up = ({ clientX, clientY }: PointerEvent) => {
       ended.abort();
       settledAt.current = performance.now();
+      if (pull !== undefined) {
+        pull.release();
+        return;
+      }
       const isOnPlus = isNear(box, clientX, clientY);
       const place = shown?.[indexAt(menu.current, clientY) ?? -1];
       if (place !== undefined) {
@@ -177,7 +221,10 @@ export function HoldNew({
     };
     hear("pointermove", move);
     hear("pointerup", up);
-    hear("pointercancel", close);
+    hear("pointercancel", () => {
+      close();
+      pull?.interrupt();
+    });
   };
 
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
@@ -210,6 +257,7 @@ export function HoldNew({
           ))}
         </ul>
       )}
+      {view}
       <button
         ref={plus}
         type="button"

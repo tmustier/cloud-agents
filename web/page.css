@@ -6143,6 +6143,147 @@ button.number {
   }
 }
 
+.pull {
+  position: absolute;
+  z-index: 12;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pull-dim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    var(--semantic-color-background-canvas) 62%,
+    color-mix(in srgb, var(--semantic-color-background-canvas) 72%, transparent)
+  );
+  opacity: 0;
+}
+
+.pull-words {
+  position: absolute;
+  inset: auto 22px calc(196px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-block-size: calc(100% - 220px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: hidden;
+  opacity: 0;
+  transform-origin: 0 100%;
+}
+
+.pull-words > span {
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  margin-block-end: 8px;
+}
+
+.pull-words > p {
+  margin: 0;
+  min-block-size: 32px;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.3;
+  transition: opacity 160ms;
+}
+
+.pull-words > p[data-waits] {
+  color: var(--quiet);
+}
+
+.pull[data-phase="back"] .pull-words > p {
+  opacity: 0.3;
+}
+
+/* The cloud comes up from behind the bar, until it flies. */
+.pull-sky {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 calc(44px + env(safe-area-inset-bottom)));
+}
+
+.pull-sky[data-free] {
+  clip-path: none;
+}
+
+.pull-cloud {
+  position: absolute;
+  inset: auto auto calc(16px + env(safe-area-inset-bottom)) 0;
+  inline-size: 116px;
+  block-size: 98px;
+  visibility: hidden;
+  will-change: transform;
+}
+
+.pull-cloud > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.pull-bar {
+  position: absolute;
+  inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
+  inline-size: 56px;
+  block-size: 56px;
+  overflow: hidden;
+  border-radius: var(--round-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--semantic-shadow-popup);
+}
+
+.pull-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  scale: 0 1;
+  transform-origin: 0 50%;
+}
+
+.pull[data-phase="arming"] .pull-bar::before {
+  opacity: 0.22;
+  scale: 1 1;
+  transition: scale 400ms linear;
+}
+
+.pull[data-phase="listening"] .pull-bar::before {
+  scale: 1 1;
+  transition: opacity 240ms ease-out;
+}
+
+.pull-bar > svg {
+  position: absolute;
+  inset: 0 0 0 auto;
+  inline-size: 24px;
+  margin: 16px;
+}
+
+.pull-wave {
+  position: absolute;
+  inset: 0 20px 0 60px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.pull-wave > i {
+  flex: none;
+  inline-size: 3px;
+  block-size: 26px;
+  border-radius: var(--round-full);
+  background: currentColor;
+  scale: 1 0.12;
+}
+
 .scrim {
   background: var(--semantic-color-background-scrim);
 }

@@ -7,7 +7,8 @@ import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { ticks } from "./haptics.ts";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { dictation, record, voiceSamples, wav } from "./record.ts";
+import { record, voiceSamples, wav } from "./record.ts";
+import { forgetRecording, leftRecording, wordsIn } from "./spoken.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
 import { liveCall, useLiveCall } from "./live-call.ts";
@@ -38,6 +39,8 @@ type Voice = {
   task: SpokenTask;
   speech: SpeechChat | undefined;
   report: (problem: Problem | undefined) => void;
+  /** Whether it offers the recording that a pull of the + could not turn into words. */
+  takesLeft: boolean;
 };
 
 type Active = { status: string; finish?: () => void };
@@ -207,7 +210,9 @@ export function useVoice(options: Voice) {
   const call = useLiveCall();
   const [words, setWords] = useState("");
   const transcript = useRef<HTMLDivElement>(null);
-  const [saved, setSaved] = useState<File>();
+  const [saved, setSaved] = useState<File | undefined>(
+    options.takesLeft ? leftRecording : undefined,
+  );
   const [active, setActive] = useState<Active>();
   const [speechState, setSpeechState] = useState<SpeechState>();
   const orbRef = useRef<HTMLButtonElement>(null);
@@ -347,11 +352,7 @@ export function useVoice(options: Voice) {
         latest.current.insert(file);
         return;
       }
-      const parts = [];
-      for (const take of dictation(samples)) {
-        parts.push(await api.transcribe(take, signal));
-      }
-      const result = parts.join(" ").trim();
+      const result = await wordsIn(samples, signal);
       signal.throwIfAborted();
       if (!result) {
         throw new Error("No speech detected. Try again.");
@@ -423,6 +424,7 @@ export function useVoice(options: Voice) {
           hierarchy="tertiary"
           onClick={() => {
             setSaved(undefined);
+            forgetRecording();
             options.report(undefined);
           }}
         >
