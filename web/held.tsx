@@ -72,17 +72,18 @@ export function usePresence(open: boolean, ms: number) {
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setMounted(true);
-      if (prefersReducedMotion()) {
-        setShown(true);
-      }
-    } else {
+    if (!open) {
       setShown(false);
       if (prefersReducedMotion() || ms <= 0) {
         setMounted(false);
       }
+    } else if (prefersReducedMotion()) {
+      setShown(true);
     }
+  }
+  // The timer of a close can still fire after this opened again.
+  if (open && !mounted) {
+    setMounted(true);
   }
   useEffect(() => {
     if (open) {
@@ -101,17 +102,6 @@ export function usePresence(open: boolean, ms: number) {
     return () => clearTimeout(timer);
   }, [open, shown, mounted, ms]);
   return { mounted, shown };
-}
-
-/** Retains the last defined `value` while `keep` stays true so an exiting view keeps its content. */
-export function useRetained<T>(value: T | undefined, keep: boolean): T | undefined {
-  const [kept, setKept] = useState(value);
-  if (value !== undefined && value !== kept) {
-    setKept(value);
-  } else if (!keep && kept !== undefined) {
-    setKept(undefined);
-  }
-  return value ?? (keep ? kept : undefined);
 }
 
 /** Glides an element's block size via WAAPI whenever `state` flips between layouts of different height. */

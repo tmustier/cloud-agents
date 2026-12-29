@@ -6,6 +6,7 @@ import {
   answerContent,
   formatPlace,
   historyText,
+  roomBefore,
   isOwnAccount,
   parsePlace,
   promptOf,
@@ -280,6 +281,20 @@ describe("the conversation, for the CLI", () => {
       90,
     );
     expect(text).toMatch(/^\(What was said before is left out here\.\)[\s\S]*x{50}[\s\S]*last$/);
+  });
+
+  it("leaves room for the message to answer in what the CLI reads of a prompt", () => {
+    // It keeps the first 192,000 bytes, so what it was asked last was cut off behind a long history.
+    const asked = "£".repeat(5000);
+    const history = historyText(
+      Array.from({ length: 400 }, (_, index) => user(`${index} ${"–".repeat(1000)}`)),
+      roomBefore([asked]),
+    );
+    expect(history).toContain("399 –");
+    const bytes = Buffer.byteLength(history + asked);
+    expect(bytes).toBeGreaterThan(180_000);
+    expect(bytes).toBeLessThan(186_000);
+    expect(roomBefore(["x".repeat(300_000)])).toBe(0);
   });
 
   it("shows a step as the tool that does the same", () => {

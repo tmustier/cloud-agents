@@ -224,9 +224,10 @@ export class BridgeMachine {
   }
 
   /** Stops the CLI's turn beside the agent's own run, which `abort` ends. The next turn waits for the CLI's. */
-  async stopWith(abort: Promise<unknown>): Promise<void> {
+  async stopWith<T>(abort: Promise<T>): Promise<T> {
     this.#signInTicket = undefined;
     this.#stopping = this.stopTurn();
-    await Promise.all([abort, this.#stopping]);
+    const [ended] = await Promise.all([abort, this.#stopping]);
+    return ended;
   }
 }

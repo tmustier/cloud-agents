@@ -82,7 +82,8 @@ environment on to `agy`, `HTTPS_PROXY` included.
     `interrupted` is true when the bridge was started again while the turn ran.
 - `POST /results` `{ id, text, content?, isError? }` → `{ delivered }`; answers that `call` (with optional structured
   text/image MCP `content` blocks). Repeating it changes nothing and answers the same. `delivered` is false for a call
-  whose turn ended before it was answered. An id no `call` event had is 404.
+  whose turn ended before it was answered, and for one that took longer than the 3 minutes after which `agy` gives a
+  call up: the bridge then tells `agy` after 170 seconds that it still waits, and the result goes with the next prompt. An id no `call` event had is 404.
 - `POST /compact` → `{ compacted, used?, size? }`; runs `/compact` on the open ACP session between turns.
 - `POST /cancel` → `{}`; cancels the running turn; it ends with `stop: "cancelled"`. Without one it does nothing.
   Calls that wait for an answer get an error at once, and what `agy` still says is dropped. An `agy` that has not ended the turn after 10 seconds is

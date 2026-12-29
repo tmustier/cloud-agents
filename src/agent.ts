@@ -72,6 +72,7 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
+import type { ApprovalDecision } from "./approvals";
 import {
   formatShown,
   namedIn,
@@ -152,6 +153,8 @@ import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
+import { editedArguments, editedNote, isEdited, readMailEdit } from "./mail-edit";
+import type { MailEdit } from "./mail-edit";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -252,7 +255,14 @@ import type {
 import { lastSaid } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
-import { TimelineFeed, toTimelineEntries, toTimelineEntry, toTimelinePage } from "./timeline-view";
+import {
+  TimelineFeed,
+  toTimelineEntries,
+  toTimelineEntry,
+  toTimelinePage,
+  toUnread,
+} from "./timeline-view";
+import type { UnreadMessage } from "./timeline-view";
 import type {
   LiveTool,
   TimelineEntry,
@@ -3912,6 +3922,9 @@ export class Agent extends DurableObject<Env> {
         await this.#controlFor(envelope.owner)
           .noteAsked(envelope.owner, this.#selfId(), left)
           .catch(() => {});
+        if (byOwner && steer && sent.answers === undefined) {
+          await this.#overtakeApprovals(envelope.owner);
+        }
       } else {
         this.ctx.waitUntil(
           this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
@@ -4149,19 +4162,42 @@ export class Agent extends DurableObject<Env> {
   }
 
   decide(taskId: string, key: string, allow: boolean, reason?: string) {
-    return this.#settleInOrder(async () => {
-      const payload = reason ? { allow, reason } : { allow };
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
-      const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
-      this.sync.trigger();
-      if (result === "delivered" || result === "duplicate") {
-        this.#approvalReceipts.remember(taskId, key);
-      } else if (!this.#approvalReceipts.has(taskId, key)) {
-        return result;
+    return this.#settleInOrder(() =>
+      this.#tellDecision(taskId, key, reason ? { allow, reason } : { allow }),
+    );
+  }
+
+  async #tellDecision(
+    taskId: string,
+    key: string,
+    decision: Omit<ApprovalDecision, "at" | "edit">,
+  ) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
+    const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, decision);
+    this.sync.trigger();
+    if (result === "delivered" || result === "duplicate") {
+      this.#approvalReceipts.remember(taskId, key);
+    } else if (!this.#approvalReceipts.has(taskId, key)) {
+      return result;
+    }
+    await this.#confirmApproval(taskId, key);
+    return result === "delivered" ? result : "duplicate";
+  }
+
+  /** Has the agent read what its owner just wrote, instead of waiting for their yes to a call. */
+  async #overtakeApprovals(owner: string): Promise<void> {
+    try {
+      for (const { taskId, key } of await this.#controlFor(owner).overtakeApprovals(
+        this.#selfId(),
+      )) {
+        await this.#tellDecision(taskId, key, { allow: false, wrote: true });
       }
-      await this.#confirmApproval(taskId, key);
-      return result === "delivered" ? result : "duplicate";
-    });
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(
+        JSON.stringify({ event: "approvals_not_overtaken", error: formatError(error) }),
+      );
+    }
   }
 
   async #confirmApproval(taskId: string, key: string) {
@@ -4177,10 +4213,16 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  async #abortAndRecord(pi: Harness, wasRunning: boolean, by: string): Promise<void> {
+  /** Answers with what `by` had written that the agent had not read. */
+  async #abortAndRecord(
+    pi: Harness,
+    wasRunning: boolean,
+    by: string,
+  ): Promise<Array<UnreadMessage>> {
     const { withdrawn } = await this.harness.abort();
+    const unread: Array<UnreadMessage> = [];
     if (!wasRunning && withdrawn.length === 0) {
-      return;
+      return unread;
     }
     const conversation = await pi.root(BACKGROUND_CONTEXT);
     if (wasRunning) {
@@ -4208,27 +4250,33 @@ export class Agent extends DurableObject<Env> {
         },
         BACKGROUND_CONTEXT,
       );
+      if (entry.data["requester"] === by) {
+        unread.push(toUnread(text, entry.data));
+      }
     }
+    return unread;
   }
 
-  async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
+  async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
     if (
       onlyPending !== undefined &&
       !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
     ) {
-      return;
+      return [];
     }
     const { pi, live } = await this.#live();
-    await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
+    return this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
   }
 
-  async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
-    await this.#settleInOrder(() => this.#abortRun(person, onlyPending));
+  /** Answers with what `person` had written that the agent had not read. */
+  async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
+    const unread = await this.#settleInOrder(() => this.#abortRun(person, onlyPending));
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
       await this.#report(record);
     }
+    return unread;
   }
 
   /**
@@ -5096,12 +5144,14 @@ export class Agent extends DurableObject<Env> {
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
   async #callConnector(
     tool: CatalogTool,
-    args: JsonObject,
+    asked: JsonObject,
     api: ToolExecutionApi,
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ToolExecutionResult | ToolPark> {
     const name = toolName(tool);
     const taskId = String(api.taskId);
+    let args = asked;
+    let edited: MailEdit | undefined;
     let previous: string | undefined;
     let answer: ConnectorAnswer | undefined;
     if (api.wake !== undefined) {
@@ -5115,7 +5165,7 @@ export class Agent extends DurableObject<Env> {
       }
       this.#approvalReceipts.remember(taskId, previous);
       if (!decision.value.allow) {
-        return notRun(refusal(decision.value.reason));
+        return notRun(refusal(decision.value));
       }
       const saved = api.checkpoint;
       if (
@@ -5125,6 +5175,10 @@ export class Agent extends DurableObject<Env> {
       ) {
         return notRun("The original connector confirmation is no longer available. Nothing sent.");
       }
+      if (isJsonObject(saved["args"])) {
+        args = saved["args"];
+      }
+      edited = readMailEdit(saved["edited"]);
       const response = saved["answer"];
       if (isJsonObject(response) && isJsonObject(response["inputResponses"])) {
         answer = {
@@ -5161,9 +5215,7 @@ export class Agent extends DurableObject<Env> {
       });
       if (existing !== undefined) {
         return notRun(
-          existing.allow
-            ? "This connector confirmation was already used."
-            : refusal(existing.reason),
+          existing.allow ? "This connector confirmation was already used." : refusal(existing),
         );
       }
       return {
@@ -5173,6 +5225,8 @@ export class Agent extends DurableObject<Env> {
         checkpoint: {
           key,
           mail: tool.mail ?? null,
+          ...(args !== asked && { args }),
+          ...(edited !== undefined && { edited }),
           ...(question !== undefined && { answer: yesTo(question) }),
         },
       };
@@ -5189,6 +5243,26 @@ export class Agent extends DurableObject<Env> {
       draft = await mailSnapshot(this.connectors, tool, args);
       if (card.draftJson === undefined || !sameMail(parseJsonObject(card.draftJson), draft)) {
         return askAgain(draft);
+      }
+      if (card.edit !== undefined) {
+        edited = { ...edited, ...card.edit };
+        if (args["draftId"] === undefined) {
+          args = editedArguments(name, args, draft, card.edit);
+        } else {
+          const saved = await this.connectors.call(tool.connector, "update_draft", {
+            ...card.edit,
+            draftId: args["draftId"],
+          });
+          if (saved.isError) {
+            return notRun(
+              `Your owner edited this email on the card, but Gmail did not save it: ${textOf(saved.content)}\nNothing sent. ${editedNote(card.edit, true)}`,
+            );
+          }
+        }
+        draft = await mailSnapshot(this.connectors, tool, args);
+        if (!isEdited(name, args, draft, card.edit)) {
+          return askAgain(draft);
+        }
       }
     }
     const sending = draft === undefined ? args : mailArguments(tool, args, draft);
@@ -5222,7 +5296,15 @@ export class Agent extends DurableObject<Env> {
     }
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
-      : { output: outcome.content, isError: outcome.isError };
+      : {
+          output: [
+            ...outcome.content,
+            ...(edited === undefined
+              ? []
+              : [{ type: "text" as const, text: editedNote(edited, outcome.isError) }]),
+          ],
+          isError: outcome.isError,
+        };
   }
 
   async #approvalIdentity(owner: string, task: TaskId) {

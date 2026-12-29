@@ -3,6 +3,7 @@ import type {
   ConversationView,
   EntryRecord,
   InboxState,
+  JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
 import type { SelectedModel } from "./models";
@@ -243,6 +244,14 @@ function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>)
     queued.files = files;
   }
   return queued;
+}
+
+/** What a person wrote that was taken back before the agent read it. */
+export type UnreadMessage = { text: string; files: Array<TimelineFile> };
+
+export function toUnread(text: string, data: JsonObject): UnreadMessage {
+  const files = filesOf({ kind: "cloud.withdrawn", data });
+  return { text: plainText(withoutFiles([{ type: "text", text }], files)), files };
 }
 
 /** The files a message brought, as `Agent.deliver` recorded them. */
