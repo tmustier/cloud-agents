@@ -23,11 +23,7 @@ export const ACCESS_LABELS: Record<Access, string> = {
 const MAY: ReadonlyArray<{ access: Access; about: string }> = [
   { access: "read", about: "Agents can’t change anything." },
   { access: "write", about: "Agents read freely and ask before they change something." },
-  {
-    access: "open",
-    about:
-      "Agents can make changes without asking. Sending email through Gmail or Superhuman still needs your approval.",
-  },
+  { access: "open", about: "Agents read and change without asking." },
 ];
 
 /** What agents may do with a connection. */
