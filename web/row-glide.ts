@@ -1,0 +1,171 @@
+import { KEPT, SPEED_MS, STILL, TAP_MS } from "./glide.ts";
+import { SLOP } from "./swipe.ts";
+
+// agent-default (not a user rule): 2026-12-29 — how much of a finger's way a row follows past its end, and how fast it springs back, as iOS has it.
+const GIVES = 0.55;
+const SPRING = 0.015;
+
+/** The button at `x`, or just beside it: a finger on a row that moves may land between two. */
+function buttonAt(row: HTMLElement, x: number): HTMLElement | undefined {
+  const away = (button: HTMLElement) => {
+    const { left, right } = button.getBoundingClientRect();
+    return Math.max(left - x, x - right, 0);
+  };
+  const [nearest] = [...row.querySelectorAll("button")].toSorted((a, b) => away(a) - away(b));
+  return nearest !== undefined && away(nearest) < SLOP ? nearest : undefined;
+}
+
+/**
+ * A `ref` for a row of buttons that a finger pushes sideways, which can be pressed while the row still moves.
+ *
+ * WebKit tells a page nothing of a finger that lands on what it scrolls, only stops it, and Chrome drops a quick tap
+ * on one (`_shouldIgnoreTouchEvent` in
+ * https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/ios/WKContentViewInteraction.mm). So the row's
+ * `touch-action` leaves sideways to this, which moves it as iOS does and makes its own click of each tap: Chrome makes
+ * none of the first after a flick that `touch-action` kept from it. The row's CSS gives way at the ends by `--past-start`
+ * and `--past-end`.
+ */
+export function glidesUnderFinger(row: HTMLElement | null): (() => void) | undefined {
+  if (row === null) {
+    return undefined;
+  }
+  const ended = new AbortController();
+  const { signal } = ended;
+  let finger:
+    | {
+        id: number;
+        x: number;
+        y: number;
+        at: number;
+        button: HTMLElement | undefined;
+        drags: boolean;
+      }
+    | undefined;
+  let trail: Array<{ x: number; at: number }> = [];
+  let at = 0;
+  let past = 0;
+  let gliding = 0;
+  let isClickSpent = false;
+
+  const end = () => Math.max(row.scrollWidth - row.clientWidth - Math.abs(past), 0);
+  const put = (to: number) => {
+    const most = end();
+    at = to;
+    past = Math.min(to, 0) + Math.max(to - most, 0);
+    row.style.setProperty("--past-start", `${Math.max(-past, 0)}px`);
+    row.style.setProperty("--past-end", `${Math.max(past, 0)}px`);
+    row.scrollLeft = Math.max(to, 0);
+  };
+  const halt = () => {
+    cancelAnimationFrame(gliding);
+    gliding = 0;
+  };
+  const glide = (from: number) => {
+    let speed = from;
+    let last = performance.now();
+    const step = (now: number) => {
+      const ms = Math.max(now - last, 0);
+      last = now;
+      const bound = Math.min(Math.max(at, 0), end());
+      if (at === bound) {
+        const kept = KEPT ** ms;
+        put(at + (speed * (1 - kept)) / -Math.log(KEPT));
+        speed *= kept;
+      } else {
+        const off = at - bound;
+        const pull = speed + SPRING * off;
+        const left = Math.exp(-SPRING * ms);
+        put(bound + (off + pull * ms) * left);
+        speed = (speed - SPRING * pull * ms) * left;
+        if (Math.abs(at - bound) < 0.5 && Math.abs(speed) < STILL) {
+          put(bound);
+        }
+      }
+      gliding = past !== 0 || Math.abs(speed) > STILL ? requestAnimationFrame(step) : 0;
+    };
+    gliding = requestAnimationFrame(step);
+  };
+
+  row.addEventListener(
+    "pointerdown",
+    ({ pointerId, pointerType, clientX: x, clientY: y, timeStamp }) => {
+      if (finger !== undefined) {
+        return;
+      }
+      isClickSpent = false;
+      if (pointerType === "mouse") {
+        return;
+      }
+      isClickSpent = true;
+      halt();
+      if (past === 0) {
+        at = row.scrollLeft;
+      }
+      finger = { id: pointerId, x, y, at: timeStamp, button: buttonAt(row, x), drags: false };
+      trail = [{ x, at: timeStamp }];
+    },
+    { signal },
+  );
+  row.addEventListener(
+    "pointermove",
+    ({ pointerId, clientX: x, clientY: y, timeStamp }) => {
+      if (finger?.id !== pointerId) {
+        return;
+      }
+      const by = (trail.at(-1)?.x ?? x) - x;
+      trail = [...trail.filter((one) => timeStamp - one.at < SPEED_MS), { x, at: timeStamp }];
+      if (!finger.drags) {
+        if (Math.hypot(x - finger.x, y - finger.y) < SLOP) {
+          return;
+        }
+        finger.button = undefined;
+        if (end() === 0) {
+          return;
+        }
+        finger.drags = true;
+        row.setPointerCapture(pointerId);
+        return;
+      }
+      const isOut = past !== 0 || at + by < 0 || at + by > end();
+      put(at + (isOut ? by * GIVES * (1 - Math.abs(past) / row.clientWidth) ** 2 : by));
+    },
+    { signal },
+  );
+  const lift = ({ type, pointerId, timeStamp }: PointerEvent) => {
+    if (finger?.id !== pointerId) {
+      return;
+    }
+    const { button, drags, at: landed } = finger;
+    finger = undefined;
+    const isLetGo = type === "pointerup";
+    const since = trail.find((one) => timeStamp - one.at < SPEED_MS);
+    const last = trail.at(-1);
+    if (isLetGo && drags && since !== undefined && last !== undefined) {
+      glide((since.x - last.x) / Math.max(timeStamp - since.at, 1));
+    } else if (past !== 0) {
+      glide(0);
+    }
+    if (isLetGo && timeStamp - landed < TAP_MS) {
+      button?.click();
+    }
+  };
+  // Wherever the finger lifts: a button that goes away under it takes its events along.
+  window.addEventListener("pointerup", lift, { signal });
+  window.addEventListener("pointercancel", lift, { signal });
+  row.addEventListener(
+    "click",
+    (event) => {
+      const isFromFinger = event.detail !== 0;
+      if (isClickSpent && isFromFinger) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    { capture: true, signal },
+  );
+  row.addEventListener("wheel", () => past === 0 && halt(), { passive: true, signal });
+  return () => {
+    halt();
+    ended.abort();
+  };
+}

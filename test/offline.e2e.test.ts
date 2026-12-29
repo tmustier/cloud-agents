@@ -3022,11 +3022,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
     const { page, press, shows, during, until } = await openPage(`/a/${id}`);
     await during(async () => {
-      await shows("1 for you · 1 for later");
+      await shows("1 needs you · 1 later");
       await press(".topics-line");
       await shows("Booked for 2.");
       expect((await page.run(`document.querySelectorAll(".topic > button").length`)).value).toBe(2);
-      await press('[aria-label="Go on with Hair"]');
+      await press('[aria-label="Reply about Hair"]');
       await until(`document.querySelector(".topics-list") === null`);
       await until(`${BOX}.innerText.startsWith("Back to Hair:")`);
 
@@ -3052,11 +3052,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ).toBe(true);
       expect((await mobile.page.run('document.querySelector(".topics-line")')).value).toBe(null);
       await mobile.press('button[aria-label="More"]');
-      await mobile.until(
-        `document.querySelector('.sheet [aria-label="Where it stands"]')?.checkVisibility() === true`,
-      );
-      await mobile.press('.sheet [aria-label="Dinner tonight"] > button');
-      await mobile.press('[aria-label="Go on with Dinner tonight"]');
+      await mobile.until(`(() => {
+        const topics = [...document.querySelectorAll(".sheet-row")].find((one) => one.innerText.includes("1 needs you"));
+        topics?.click();
+        return topics !== undefined;
+      })()`);
+      await mobile.press('.topic-group[aria-label="Needs you"] > button');
       await mobile.until(`document.querySelector(".sheet") === null`);
       await mobile.until(`${BOX}.innerText.includes("Back to Dinner tonight:")`);
     });
@@ -3498,6 +3499,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("loads a newer page as its reader comes back, unless they wrote something or press first", async () => {
+    const { page, until, write, shows, during } = await openPage("/new?project=none");
+    const comeBack = `(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => window.isAway ? "hidden" : "visible" });
+      for (const isAway of [true, false]) {
+        window.isAway = isAway;
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    })()`;
+    const release = `(() => {
+      const ask = window.fetch;
+      window.asked = 0;
+      window.fetch = async (input, init) => {
+        if (String(input) !== "/") return ask(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        window.asked += 1;
+        return new Response('<script type="module" src="/assets/index-newer.js"></script>');
+      };
+    })()`;
+    const stays = async () => {
+      await setTimeout(500);
+      expect((await page.run("window.asked")).value).toBeGreaterThan(0);
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(release);
+      await write("Not sent yet");
+      await page.run(comeBack);
+      await stays();
+      await page.run(
+        `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+      );
+      await until(`${BOX}.textContent === ""`);
+      await page.run(comeBack);
+      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await stays();
+      await page.run(comeBack);
+      await until("window.asked === undefined");
+      await shows("Claude Opus");
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
@@ -3740,6 +3783,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointerup", way("call"));
       await until(`location.search.startsWith("?project=")`);
       await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
+    });
+  });
+
+  it("presses a project a finger lands on while a phone's row of them still moves", async () => {
+    for (const name of [
+      "Orchard",
+      "Greenhouse",
+      "Beehives",
+      "Compost",
+      "Wheelbarrow",
+      "Toolshed",
+    ]) {
+      const { json: made } = await worker.api("POST", "/projects", { name });
+      const project = isJsonObject(made) ? made["id"] : undefined;
+      await start(`Look after ${name}`, project === undefined ? {} : { project });
+    }
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const row = `document.querySelector(".list > .bar .filters")`;
+    const chosen = `${row}.querySelector("[aria-pressed=true]")`;
+    const flick = async (from: number, to: number, y: number) => {
+      await page.touch("touchStart", from, y);
+      for (let part = 1; part <= 5; part += 1) {
+        await page.touch("touchMove", from + ((to - from) * part) / 5, y);
+      }
+      await page.touch("touchEnd");
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await until(`${row}?.querySelectorAll("button").length >= 6`);
+      const { value: y } = await page.run(
+        `(({ top, height }) => top + height / 2)(${row}.getBoundingClientRect())`,
+      );
+      if (typeof y !== "number") {
+        throw new Error("Missing row");
+      }
+      await page.run(`(() => {
+        window.landings = [];
+        window.presses = 0;
+        const row = ${row};
+        row.addEventListener("pointerdown", ({ clientX }) => {
+          const at = row.scrollLeft;
+          window.landings.push({ at, x: clientX });
+        }, { capture: true });
+        row.addEventListener("click", () => (window.presses += 1));
+      })()`);
+
+      await flick(220, 60, y);
+      await until(`${row}.scrollLeft > 120`);
+      const { value: left } = await page.run(`${row}.scrollLeft`);
+      await page.touch("touchStart", 150, y);
+      await page.touch("touchEnd");
+      await until(`${chosen} !== null`);
+      const { value: landed } = await page.run(`(() => {
+        const { left, right } = ${chosen}.getBoundingClientRect();
+        const { at, x } = window.landings.at(-1);
+        return { at, still: ${row}.scrollLeft, near: left - 5 <= x && x <= right + 5, presses: window.presses };
+      })()`);
+      expect(landed).toMatchObject({ near: true, presses: 1 });
+      expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
+      expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+
+      await flick(150, 330, y);
+      await flick(60, 330, y);
+      await until(
+        `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--past-start") === "0px"`,
+      );
+      expect((await page.run("window.presses")).value).toBe(1);
+      await page.touch("touchStart", 150, y);
+      await page.touch("touchEnd");
+      await until("window.presses === 2");
     });
   });
 
@@ -4420,6 +4533,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("says in the list that an agent waits for its summary, not the step before it", async () => {
+    // The smallest window, which one long message fills.
+    const id = await start(
+      'Weather\n/refuse {"summary":true,"times":1,"status":429,"delay":3000}\n/bash {"command":"true","doing":"Looking at the sky"}',
+      { model: "anthropic/claude-haiku-4-5" },
+    );
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "rain".repeat(190_000) });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "running",
+          activity: "Compacting the conversation",
+        }),
+      WAIT,
+    );
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(row).toMatchObject({ status: "idle" });
+      expect(row?.["activity"]).not.toBe("Compacting the conversation");
+    }, WAIT);
+  });
+
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
     const long = "rain".repeat(30_000);
@@ -4443,7 +4579,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await press('button[aria-label="More"]');
       await until(`(() => {
-        const act = [...document.querySelectorAll(".sheet .item-head")].find((one) => one.innerText.startsWith("Compact"));
+        const rows = [...document.querySelectorAll(".sheet-row")];
+        const act = rows.find((one) => one.innerText.startsWith("Compact"));
+        if (rows.length > 0 && act === undefined && document.querySelectorAll(".sheet").length === 1) {
+          rows.find((one) => one.innerText.trim() === "More")?.click();
+        }
         act?.click();
         return act !== undefined;
       })()`);

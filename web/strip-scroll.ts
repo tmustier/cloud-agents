@@ -1,13 +1,5 @@
+import { KEPT, SPEED_MS, STILL, TAP_MS } from "./glide.ts";
 import { elementOf, SLOP } from "./swipe.ts";
-
-// agent-default (not a user rule): 2026-12-28 — how much of its speed a list keeps for each millisecond after a finger let go, as iOS has it.
-const KEPT = 0.998;
-// agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
-const SPEED_MS = 80;
-// agent-default (not a user rule): 2026-12-28 — pixels per millisecond below which a list stands still.
-const STILL = 0.02;
-// agent-default (not a user rule): 2026-12-28 — a finger that stays longer has not tapped.
-const TAP_MS = 500;
 
 /** Moves `scroller` by parts of a pixel, which `scrollTop` rounds off, and along with what others scroll meanwhile. */
 function movesOf(scroller: HTMLElement): (by: number) => boolean {

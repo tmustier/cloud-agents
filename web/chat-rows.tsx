@@ -47,8 +47,8 @@ import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence, useRetained } from "./held.tsx";
-import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { useAction, useCoarsePointer, useNow, go } from "./hooks.ts";
+import { ChevronIcon, ChangesIcon, DesktopIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
 import { handBackOf } from "./hand-back.ts";
@@ -186,23 +186,28 @@ export const ChatRow = memo(function ChatRow({
       return (
         <Fold title={workedFor(row)} target={row.rows.find(({ key }) => key === target)?.key}>
           <div className="turn">
-            {row.rows.length === 1 && row.rows[0]?.kind === "steps"
-              ? row.rows[0].steps.map((step) => (
+            {row.rows.length === 1 && row.rows[0]?.kind === "steps" ? (
+              <>
+                {row.rows[0].steps.map((step) => (
                   <StepRow agent={agent} key={step.key} step={step} whole={whole} />
-                ))
-              : row.rows.map((inner) => (
-                  <ChatRow
-                    key={inner.key}
-                    row={inner}
-                    agent={agent}
-                    reader={reader}
-                    onQuote={onQuote}
-                    onChange={onChange}
-                    going={false}
-                    whole={whole}
-                    target={target}
-                  />
                 ))}
+                <WorkLinks agent={agent} steps={row.rows[0].steps} />
+              </>
+            ) : (
+              row.rows.map((inner) => (
+                <ChatRow
+                  key={inner.key}
+                  row={inner}
+                  agent={agent}
+                  reader={reader}
+                  onQuote={onQuote}
+                  onChange={onChange}
+                  going={false}
+                  whole={whole}
+                  target={target}
+                />
+              ))
+            )}
           </div>
         </Fold>
       );
@@ -923,6 +928,46 @@ function didWords(steps: ReadonlyArray<Step>): string {
   return said === "" ? "Thought" : said.charAt(0).toUpperCase() + said.slice(1);
 }
 
+const USES_DESKTOP = /(?:^|[\s;&|(])(?:agent-browser|cua-driver)\s/;
+
+/** The ways to all that steps like these changed, and to the screen they worked on. */
+function WorkLinks({ agent, steps }: { agent: string; steps: ReadonlyArray<Step> }) {
+  const agents = useContext(AgentsContext);
+  const isShared = useSharedAgent(agent);
+  const row = agents.find((one) => one.id === agent);
+  const hasDesktop =
+    !isShared &&
+    row !== undefined &&
+    row.archivedAt === undefined &&
+    row.target?.startsWith("runner:") !== true &&
+    steps.some(
+      (step) =>
+        step.kind === "call" &&
+        step.name === "bash" &&
+        USES_DESKTOP.test(step.arguments["command"] ?? ""),
+    );
+  const hasEdits = didOf(steps).edited > 0;
+  if (!hasEdits && !hasDesktop) {
+    return null;
+  }
+  return (
+    <p className="work-links">
+      {hasEdits && (
+        <button type="button" onClick={() => go(`/a/${agent}/changes`)}>
+          <ChangesIcon />
+          Changed files
+        </button>
+      )}
+      {hasDesktop && (
+        <button type="button" onClick={() => go(`/a/${agent}/desktop`)}>
+          <DesktopIcon />
+          Desktop
+        </button>
+      )}
+    </p>
+  );
+}
+
 const TAIL_EXIT_MS = 180;
 
 function StepsRow({
@@ -980,6 +1025,7 @@ function StepsRow({
         {steps.map((step) => (
           <StepRow agent={agent} key={step.key} step={step} whole={whole} />
         ))}
+        <WorkLinks agent={agent} steps={steps} />
       </Fold>
       {tailPresence.mounted && (
         <div className="reveal tail-wrap" data-open={tailPresence.shown ? "" : undefined}>
