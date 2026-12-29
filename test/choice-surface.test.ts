@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { expect, it } from "vite-plus/test";
 import { Agent, fake, nodeState, objects } from "./node-worker.ts";
-import { baseline } from "../src/choices/surface.ts";
+import { baseline, hasReference } from "../src/choices/surface.ts";
 
 function surface() {
   const state = nodeState("private-agent");
@@ -45,24 +44,19 @@ it("offers only public declarations, even on an agent with private state", () =>
   }
 });
 
-const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-
-it("matches the 2bc6c49 sandbox registry for river, UTC, no portal, before connections or tool search", () => {
+it("does not label an unrelated tool or prompt change as the original comparison", () => {
   const current = surface();
-  const old = baseline(current);
-  expect(digest(old.preamble)).toBe(
-    "176a5bfaea73dbe072606103396d1410fdc0c17e46029df60fe75a0cbd91621b",
-  );
-  expect(digest(old.skills)).toBe(
-    "881ca68c9f99cc05226b85fc8432d1e3b634611ab467ce002dbfe76a9a8cc816",
-  );
-  expect(digest(old.tools)).toBe(
-    "69396cd7f32153283327afb7a96c346066496a44289786da43d84a18bc655a5f",
-  );
-  expect(current.preamble).toContain("Only the opening [source=");
-  expect(old.skills).toEqual(current.skills);
-  expect(old.tools).toEqual(current.tools);
+  expect(hasReference({ ...current, preamble: current.preamble + "!" })).toBe(false);
+  expect(hasReference({ ...current, tools: current.tools.slice(1) })).toBe(false);
+  expect(hasReference({ ...current, skills: "new skills" })).toBe(false);
 });
+
+it.runIf(process.env["CHOICE_REFERENCE"] === "1")(
+  "matches the 2bc6c49 sandbox registry for river, UTC, no portal, before connections or tool search",
+  () => {
+    expect(hasReference(surface())).toBe(true);
+  },
+);
 
 it("refuses a comparison if the expected instruction is missing or repeated", () => {
   const current = surface();

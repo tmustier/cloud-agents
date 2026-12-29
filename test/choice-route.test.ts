@@ -2,6 +2,7 @@ import { Agent, Egress, fake, nodeState, objects } from "./node-worker";
 import type { Control } from "./node-worker";
 import { expect, it, vi } from "vite-plus/test";
 import type { EgressProps } from "../src/egress";
+import { hasReference } from "../src/choices/surface";
 import { fingerprint } from "../src/choices/route";
 import { MODELS } from "../src/choices/run";
 
@@ -48,7 +49,11 @@ it("a metadata check looks at the public registry without touching credentials o
   const surface = service.choiceSurface();
   const digest = await fingerprint(surface);
   expect(digest).toMatch(/^[0-9a-f]{64}$/);
-  expect(await response.json()).toEqual({ revision: "local", fingerprint: digest });
+  expect(await response.json()).toEqual({
+    revision: "local",
+    fingerprint: digest,
+    reference: hasReference(surface),
+  });
   expect(await fingerprint({ ...surface, preamble: surface.preamble + "!" })).not.toEqual(digest);
   expect(await fingerprint({ ...surface, tools: surface.tools.slice(1) })).not.toEqual(digest);
   expect(objects.Agent.getByName).toHaveBeenCalledWith("choice");

@@ -71,7 +71,7 @@ if (args.at(-1)!=='https://environment.cloud-agents.internal/choice'||args[0]!==
 const post=args.indexOf('--json');
 if(post<0){
   if(MODE==='old') console.log('export KEY=do-not-print');
-  else console.log(JSON.stringify({revision:REV,fingerprint:FP}));
+  else console.log(JSON.stringify({revision:REV,fingerprint:FP,reference:MODE!=='drift'}));
   process.exit(0);
 }
 const trial=JSON.parse(args[post+1]);
@@ -167,6 +167,7 @@ linux(
     expect(f.calls()).toHaveLength(0);
     for (const overrides of [
       { MODE: "old" },
+      { MODE: "drift" },
       { MODE: "broken" },
       { MODE: "offline" },
       { POST_REV: "c".repeat(10) },

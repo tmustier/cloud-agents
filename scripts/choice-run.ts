@@ -177,6 +177,11 @@ async function run(args: Array<string>) {
   if (typeof info.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(info.fingerprint)) {
     throw new Error("Invalid choice fingerprint.");
   }
+  if (values.compare && info.reference !== true) {
+    throw new Error(
+      "The deployed prompt or tools no longer match the 2bc6c49 reference. No comparison started.",
+    );
+  }
   const revision = checkRevision(info.revision, expected);
   const checkpoint = join(ROOT, "checked.json");
   if (scheduled && existsSync(checkpoint)) {

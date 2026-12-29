@@ -2,6 +2,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential } from "@earendil-works/pi-ai";
 import { modelProviders } from "../models";
 import { MODELS, parseTrial, runTrial, trialInstructions } from "./run";
+import { hasReference } from "./surface";
 import type { ChoiceSurface } from "./surface";
 
 declare const WORKER_REVISION: string;
@@ -22,8 +23,9 @@ export async function choiceRequest(
   const headers = { "cache-control": "no-store" };
   const revision = WORKER_REVISION;
   if (request.method === "GET") {
+    const surface = await publicSurface();
     return Response.json(
-      { revision, fingerprint: await fingerprint(await publicSurface()) },
+      { revision, fingerprint: await fingerprint(surface), reference: hasReference(surface) },
       { headers },
     );
   }
@@ -53,7 +55,11 @@ export async function choiceRequest(
       },
     });
     models.setProvider(provider);
-    const result = await runTrial(trial, await publicSurface(), models);
+    const surface = await publicSurface();
+    if (trial.before && !hasReference(surface)) {
+      return new Response("Historical reference changed", { status: 409 });
+    }
+    const result = await runTrial(trial, surface, models);
     return Response.json({ revision, ...result }, { headers });
   } catch {
     return new Response("Unable to run this trial", { status: 503 });
