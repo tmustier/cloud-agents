@@ -126,6 +126,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       WAIT,
     );
 
+  const decline = (key: unknown, reason?: string) =>
+    worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason });
+
   const asked = async (agentId: string) => {
     await approval(agentId);
     return (await rows("/approvals")).find((row) => row["agentId"] === agentId) ?? {};
@@ -1727,8 +1730,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const ids = (await rows("/agents")).filter((row) => row["parentId"] === parent);
     expect(ids).toHaveLength(2);
     await start(`/agent_send {"id":"${parent}","text":"Separate request","steer":false}`);
-    const decline = (id: unknown) =>
-      worker.api("POST", `/approvals/${String(id)}`, { allow: false });
     for (const child of ids) {
       await decline(await approval(String(child["id"])));
     }
@@ -1757,7 +1758,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await approval(parent);
     const child = (await rows("/agents")).find((row) => row["parentId"] === parent);
     const key = await approval(String(child?.["id"]));
-    await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "declined" });
+    await decline(key, "declined");
     await vi.waitFor(async () => {
       const { json } = await worker.api("GET", `/agents/${parent}`);
       expect(isJsonObject(json) && json["pending"]).toHaveLength(2);
