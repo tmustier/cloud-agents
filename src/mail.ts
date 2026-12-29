@@ -357,7 +357,12 @@ export async function signedGmail(
   context: Parameters<HookApi["memo"]>[2],
   prepare?: MailSource,
 ): Promise<{ tool: CatalogTool; args: JsonObject }> {
-  if (tool.mail !== "gmail" || args["includeSignature"] !== true || args["draftId"] !== undefined) {
+  if (
+    tool.mail !== "gmail" ||
+    tool.gate !== "approve" ||
+    args["includeSignature"] !== true ||
+    args["draftId"] !== undefined
+  ) {
     return { tool, args };
   }
   const { connector } = tool;
