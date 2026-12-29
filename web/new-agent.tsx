@@ -21,10 +21,11 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { hold, wasTakenBack } from "./outbox.ts";
+import { sendSaying } from "./just-sent.ts";
+import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
-import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
+import { ANYWHERE, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 import { startAgent } from "./start-agent.ts";
 import { PictureViewer } from "./pictures.tsx";
@@ -39,7 +40,7 @@ const lastMark = (key: string) => `last-project/${markOf(key)}`;
 
 /** Whether `place` was picked last: itself, or as a repository before it became this project. */
 function wasLast(place: Place): boolean {
-  const repo = place.kind === "none" ? undefined : place.repo;
+  const repo = place.kind === "none" || place.kind === "any" ? undefined : place.repo;
   return (
     localStorage.getItem(lastMark(placeKey(place))) !== null ||
     (repo !== undefined &&
@@ -54,9 +55,7 @@ function rememberPlace(place: Place): void {
       localStorage.removeItem(name);
     }
   }
-  if (place.kind !== "none") {
-    localStorage.setItem(lastMark(placeKey(place)), "");
-  }
+  localStorage.setItem(lastMark(placeKey(place)), "");
 }
 
 /** `places` with the projects of the newest agents first. */
@@ -64,7 +63,7 @@ function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): A
   const order = [...new Set(agents.flatMap(({ project }) => project?.id ?? []))];
   const rank = (place: Place) => {
     const at = order.indexOf(placeKey(place));
-    return place.kind === "none" ? -1 : at === -1 ? order.length : at;
+    return place.kind === "any" ? -2 : place.kind === "none" ? -1 : at === -1 ? order.length : at;
   };
   return places.toSorted((a, b) => rank(a) - rank(b));
 }
@@ -172,9 +171,8 @@ export function NewAgent({
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
   const named = asked === undefined ? undefined : askedPlace(asked, places);
-  const last =
-    asked === undefined ? places?.find((one) => one.kind !== "none" && wasLast(one)) : undefined;
-  const place = picks ?? named ?? last ?? NOWHERE;
+  const last = asked === undefined ? (places ?? [ANYWHERE, NOWHERE]).find(wasLast) : undefined;
+  const place = picks ?? named ?? last ?? (asked === undefined && !hasLast ? ANYWHERE : NOWHERE);
   const isFinding =
     picks === undefined &&
     named === undefined &&
@@ -209,6 +207,54 @@ export function NewAgent({
         go(`/a/${id}`, true);
       }
     });
+  /** Sends each thing in the message where it belongs; gives the one agent it went to, if it is one. */
+  const sayIt = async ({ text, files, key, ready, written }: Sent): Promise<string | undefined> => {
+    if (choice === undefined) {
+      throw new Error("The models are still loading. Try again in a moment.");
+    }
+    const row = { task: text, model: choice.model };
+    const shown = beginStart(row);
+    if (leaves) {
+      toList();
+    }
+    const bodyWith = (ids: Array<string>) => ({
+      key,
+      text,
+      files: ids,
+      ...choice,
+      sendsDraft: true,
+      draftRevision: draftRevision("new"),
+    });
+    const kept = leaves ? written : undefined;
+    const parts = await sendSaying(
+      key,
+      shown,
+      async () => {
+        if (kept !== undefined) {
+          hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
+        }
+        try {
+          const body = bodyWith((await files?.()) ?? []);
+          await ready;
+          if (kept === undefined) {
+            return await api.say(body);
+          }
+          hold({ kind: "say", key, written: withArrived(kept), body, row });
+          return await sendHeld(
+            key,
+            () => api.say(body),
+            (why) => shown.waits(why, key),
+          );
+        } catch (error) {
+          letGo(key);
+          throw error;
+        }
+      },
+      onStarted,
+    );
+    const [only, ...others] = parts ?? [];
+    return others.length === 0 ? only?.agent?.id : undefined;
+  };
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
     { text, files, brings, key, ready, written }: Sent,
@@ -342,7 +388,7 @@ export function NewAgent({
                 onChange={(next) => pickChoice(models, next)}
               />
             )}
-            {profiles !== undefined && profiles.length > 0 && (
+            {place.kind !== "any" && profiles !== undefined && profiles.length > 0 && (
               <ProfilePicker
                 className="setup-line profile-line"
                 profiles={profiles}
@@ -370,8 +416,8 @@ export function NewAgent({
           const from = location.href;
           setSending(!leaves);
           try {
-            const id = await start(message, true);
-            if (!leaves) {
+            const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
+            if (!leaves && id !== undefined) {
               show(id, from);
             }
           } catch (error) {

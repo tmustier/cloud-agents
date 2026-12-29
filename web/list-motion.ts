@@ -6,12 +6,13 @@ import { SECTIONS } from "./sections.ts";
 import type { SectionName } from "./sections.ts";
 
 export const SECTION_RANK: Readonly<Record<SectionName, number>> = {
-  pinned: 0,
-  needsYou: 1,
-  ready: 2,
-  working: 3,
-  done: 4,
-  shared: 5,
+  sent: 0,
+  pinned: 1,
+  needsYou: 2,
+  ready: 3,
+  working: 4,
+  done: 5,
+  shared: 6,
 };
 
 export type ArrivalKind = "needsYou" | "failed" | "ready" | "working";

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
@@ -10,7 +11,8 @@ import { problemOf, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
 import { lastChoice } from "./last-choice.ts";
-import { wasTakenBack } from "./outbox.ts";
+import { sendSaying } from "./just-sent.ts";
+import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PullMotion } from "./pull-motion.ts";
 import type { PullPhase } from "./pull-motion.ts";
 import { wav } from "./record.ts";
@@ -36,7 +38,12 @@ const MOODS: Record<PullPhase, Mood> = {
   off: "glad",
 };
 
-export type PullProject = { readonly id: string | undefined; readonly name: string };
+export type PullProject = {
+  readonly id: string | undefined;
+  readonly name: string;
+  /** Each thing goes where it belongs. */
+  readonly isAny?: boolean;
+};
 
 export type Pull = {
   readonly to: (px: number) => void;
@@ -62,9 +69,31 @@ function microphoneProblem(error: unknown): Problem {
     : problemOf(error);
 }
 
+/** Says why nothing started, with what was said back in New agent. */
+function unsent(
+  report: ReturnType<typeof useHeld>["report"],
+  error: unknown,
+  said: string | undefined,
+  what: string,
+): void {
+  if (said === "") {
+    report("I didn’t hear anything, so no agent started.");
+    return;
+  }
+  const { text, signedOut } = problemOf(error);
+  if (said === undefined) {
+    report({ text, signedOut });
+    return;
+  }
+  returnToDraft("new", [said]);
+  if (!wasTakenBack(error)) {
+    report({ text: `${what}: ${text} What you said is in New agent.`, signedOut });
+  }
+}
+
 /** Pulling the + to the left and holding it there, to say what a new agent in `project` is to do. */
 export function usePullToTalk({
-  project: { id: projectId, name: projectName },
+  project: { id: projectId, name: projectName, isAny = false },
   models,
   tick,
   onStarted,
@@ -183,7 +212,35 @@ export function usePullToTalk({
             `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
           ) ?? undefined,
       );
-      void start({ abort, hearing, choice, row, shown });
+      void (isAny ? sayIt : start)({ abort, hearing, choice, row, shown });
+    };
+
+    const sayIt: typeof start = async ({ abort, hearing, choice, row, shown }) => {
+      let said: string | undefined;
+      const key = crypto.randomUUID();
+      try {
+        await sendSaying(
+          key,
+          shown,
+          async () => {
+            said = await understand(hearing, abort.signal);
+            if (said === "") {
+              throw new Error("Nothing was heard.");
+            }
+            shown.say(said);
+            const body = { key, text: said, files: [], ...choice, sendsDraft: false };
+            hold({ kind: "say", key, written: [said], body, row: { ...row, task: said } });
+            return sendHeld(
+              key,
+              () => api.say(body),
+              (why) => shown.waits(why, key),
+            );
+          },
+          onStarted,
+        );
+      } catch (error) {
+        unsent(report, error, said, "That wasn’t sent");
+      }
     };
 
     const start = async ({
@@ -229,23 +286,7 @@ export function usePullToTalk({
         );
         void onStarted();
       } catch (error) {
-        if (said === "") {
-          report("I didn’t hear anything, so no agent started.");
-          return;
-        }
-        const { text, signedOut } = problemOf(error);
-        if (said === undefined) {
-          report({ text, signedOut });
-          return;
-        }
-        returnToDraft("new", [said]);
-        if (wasTakenBack(error)) {
-          return;
-        }
-        report({
-          text: `The new agent didn’t start: ${text} What you said is in New agent.`,
-          signedOut,
-        });
+        unsent(report, error, said, "The new agent didn’t start");
       }
     };
 
