@@ -12,7 +12,10 @@ export type PlanPrice = {
   monthly?: number;
 };
 
-/** `GET /bills?month=`: what the owner is charged for a calendar month. Days are UTC, `YYYY-MM-DD`. */
+/**
+ * `GET /bills?month=`: what the owner is charged for a calendar month. Days are UTC, `YYYY-MM-DD`. With `&kept` it
+ * answers at once with what Control has, instead of asking Cloudflare and GitHub first when that is old.
+ */
 export type Bills = {
   month: string;
   /** Those that can be asked for, oldest first. */
@@ -31,6 +34,8 @@ export type Bills = {
   plans: Array<PlanPrice>;
   /** Absent from a Worker of before 29 December 2026. */
   settings?: CostSettings;
+  /** Whether Cloudflare or GitHub has to be asked for newer figures, which only an answer with `&kept` leaves out. */
+  isOld?: true;
 };
 
 /** What an agent has added to bills: `own` its own part, `below` that of the agents it started. */

@@ -1,4 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
+// PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,6 +19,7 @@ const root = join(import.meta.dirname, "..");
 const folder = join(tmpdir(), "cloud-agents-page");
 const port = Number(process.argv[2] ?? 4173);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
+const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
 execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
@@ -2333,7 +2335,14 @@ async function answer(method, path, body, query) {
     return { ok: true };
   }
   if (kind === "bills") {
-    return bills(query.get("month") ?? undefined);
+    const answer = bills(query.get("month") ?? undefined);
+    if (query.has("kept")) {
+      return { ...answer, ...(costsMs > 0 && { isOld: true }) };
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, costsMs);
+    });
+    return answer;
   }
   if (kind === "usage-report") {
     return usageReport(Number(query.get("days")));

@@ -104,14 +104,20 @@ export function PosingCloud({ pose }: { pose: Pose }) {
   );
 }
 
-export function Loading({ what }: { what?: string }) {
+export function Loading({
+  what,
+  says = what === undefined ? "Loading…" : `Loading ${what}…`,
+}: {
+  what?: string;
+  says?: string;
+}) {
   return (
     <p className="quiet loading">
       <svg className="small-cloud" viewBox="15 19 71 60" aria-hidden="true">
         <Fluff />
         <SmallEyes />
       </svg>
-      {what === undefined ? "Loading…" : `Loading ${what}…`}
+      {says}
     </p>
   );
 }

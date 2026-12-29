@@ -1008,7 +1008,7 @@ async function answerApi(
     if (parts[0] === "bills" && request.method === "GET" && parts.length === 1) {
       const month = url.searchParams.get("month") ?? undefined;
       return month === undefined || isMonth(month)
-        ? json(await control.bills(owner, month))
+        ? json(await control.bills(owner, month, url.searchParams.has("kept")))
         : json({ error: "month must be YYYY-MM" }, 400);
     }
     if (parts[0] === "cost-settings" && request.method === "PUT" && parts.length === 1) {

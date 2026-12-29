@@ -365,6 +365,8 @@ export const api = {
   changes: (id: string) => read<AgentFiles>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
+  billsKept: (month?: string) =>
+    read<Bills>(`/bills?kept${month === undefined ? "" : `&month=${month}`}`),
   /** What a subscription costs a month, in dollars; null takes the price away. */
   setCostSettings: (settings: Partial<CostSettings>) => change("/cost-settings", settings, "PUT"),
   setPlanPrice: (provider: string, monthly: number | null) =>
