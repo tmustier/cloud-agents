@@ -438,6 +438,8 @@ export class Sandbox {
   #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
+  #heldBy: string | undefined;
+  #heldLoggedAt = 0;
   /** The latest script to start, while nothing else has used this machine. */
   #lastScript: symbol | undefined;
   #workedAt = 0;
@@ -1637,7 +1639,33 @@ export class Sandbox {
 
   /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
   async rest(): Promise<number | undefined> {
+    this.#heldBy = undefined;
+    const again = await this.#restOnce();
+    // agent-default (not a user rule): 2026-12-29 — say what holds a machine up, at most every 10 minutes, once it has
+    // been up 30 minutes past the agent's last work.
+    if (
+      again !== undefined &&
+      Date.now() > this.#workedAt + 30 * MINUTE_MS &&
+      Date.now() > this.#heldLoggedAt + 10 * MINUTE_MS
+    ) {
+      this.#heldLoggedAt = Date.now();
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "sandbox_held",
+          agentId: this.#agentId,
+          why: this.#heldBy,
+          workedMinutesAgo: Math.round((Date.now() - this.#workedAt) / MINUTE_MS),
+          seenMinutesAgo: Math.round((Date.now() - this.#seenAt) / MINUTE_MS),
+        }),
+      );
+    }
+    return again;
+  }
+
+  async #restOnce(): Promise<number | undefined> {
     if (this.#transition !== undefined) {
+      this.#heldBy = "transition";
       return Date.now() + BUSY_LOOK_MS;
     }
     if (!this.#container.running) {
@@ -1647,10 +1675,16 @@ export class Sandbox {
       return this.#destroy("its files were not restored", "idle");
     }
     if (this.#active > 0 || this.#waiting > 0) {
+      this.#heldBy = `calls active=${this.#active} waiting=${this.#waiting}`;
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
     if (Date.now() < this.restsAt) {
+      this.#heldBy =
+        this.#seenAt + this.#sleep().used * MINUTE_MS >
+        this.#workedAt + this.#sleep().quiet * MINUTE_MS
+          ? "owner"
+          : "quiet";
       return this.restsAt;
     }
     const left = await this.#read(READ_LEFT).catch((error: unknown) => {
@@ -1666,6 +1700,7 @@ export class Sandbox {
     });
     // agent-default (not a user rule): 2026-12-28 — retry an unavailable probe until the platform inactivity deadline.
     if (left === undefined && Date.now() < this.#workedAt + this.#inactivityMs) {
+      this.#heldBy = "probe failed";
       return Date.now() + BUSY_LOOK_MS;
     }
     const used = cpuOf(left ?? "");
@@ -1679,10 +1714,12 @@ export class Sandbox {
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
     if (left?.includes("working")) {
+      this.#heldBy = "command or script running";
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
     if (isBusyByItself && Date.now() < this.#workedAt + BUSY_HOLD_MS) {
+      this.#heldBy = "busy programs";
       this.#profile.active(this.#inactivityMs);
       return Date.now() + BUSY_LOOK_MS;
     }
@@ -1693,6 +1730,7 @@ export class Sandbox {
       ? Math.max(this.#workedAt + this.#sleep().programs * MINUTE_MS, this.restsAt)
       : this.restsAt;
     if (Date.now() < due) {
+      this.#heldBy = "programs";
       return due;
     }
     if (left?.includes("programs") && used !== undefined && before === undefined) {
@@ -1711,6 +1749,7 @@ export class Sandbox {
       this.#waiting > 0 ||
       this.#transition !== undefined
     ) {
+      this.#heldBy = "came back while saving";
       return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
     }
     return this.#destroy("nobody worked on it for a while", "idle");
