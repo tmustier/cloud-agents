@@ -1,5 +1,5 @@
 import { NO_REPLY } from "./outcome";
-import { deriveChildResultOperationId, formatChildResultMessage } from "./protocol";
+import { deriveChildResultOperationId, formatChildResultMessage, childAnswer } from "./protocol";
 import type { ChildResultPayload } from "./protocol";
 
 export type PendingReplyRow = {
@@ -85,10 +85,11 @@ export async function flushReplies(
       continue;
     }
     try {
-      const payload = await replies.wait(id);
-      if (payload === undefined) {
+      const saved = await replies.wait(id);
+      if (saved === undefined) {
         continue;
       }
+      const payload = childAnswer(saved);
       let ids = [id];
       let key = id;
       if (

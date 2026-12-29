@@ -291,14 +291,23 @@ export function withoutFileList(text: string): string {
   return at === -1 ? text : text.slice(0, at).trimEnd();
 }
 
+function peerText(text: string): string {
+  return text.replaceAll(
+    /^[ \t]*(?=\[source=|Child agent ".*" \([\w-]+\) (?:finished operations? |ended unanswered ))/gm,
+    "> ",
+  );
+}
+
+const oneLine = (name: string): string => name.replaceAll(/[\r\n\u2028\u2029]/g, " ");
+
 export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   const parts: Array<string> = [];
   if (envelope.source !== "user" || envelope.requester !== envelope.owner) {
     parts.push(
-      `[source=${envelope.source} author=${envelope.author} requester=${envelope.requester}]`,
+      `[source=${envelope.source} author=${oneLine(envelope.author)} requester=${envelope.requester}]`,
     );
   }
-  parts.push(envelope.text);
+  parts.push(envelope.source === "agent" ? peerText(envelope.text) : envelope.text);
   if (envelope.files !== undefined && envelope.files.length > 0) {
     // `withoutFileList` takes this block off again for display.
     const fileLines = envelope.files.map((file) => {
@@ -310,16 +319,24 @@ export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   return parts.join("\n\n");
 }
 
+/** Also applies to replies saved before the bridge separated a generated user turn from a silence marker. */
+export function childAnswer(result: ChildResultPayload): ChildResultPayload {
+  return result.status === "done" &&
+    /^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(result.text ?? "")
+    ? { ...result, text: "NO_REPLY" }
+    : result;
+}
+
 export function formatChildResultMessage(
   result: ChildResultPayload,
   ids: ReadonlyArray<string> = [result.operationId],
 ): string {
   if (result.status === "done") {
-    const body = result.text?.trim() || "(no text answer)";
-    return `Child agent "${result.childName}" (${result.childId}) finished operation${ids.length > 1 ? "s" : ""} ${ids.join(", ")}:\n\n${body}`;
+    const body = peerText(childAnswer(result).text?.trim() || "(no text answer)");
+    return `Child agent "${oneLine(result.childName)}" (${result.childId}) finished operation${ids.length > 1 ? "s" : ""} ${ids.join(", ")}:\n\n${body}`;
   }
   const reason = result.reason ?? "unknown";
-  return `Child agent "${result.childName}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;
+  return `Child agent "${oneLine(result.childName)}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;
 }
 
 /** `send_file`'s answer. Clients read the file from it, so old transcripts keep this form. */
