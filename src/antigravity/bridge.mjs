@@ -537,6 +537,8 @@ function startTurn(turn, request) {
     turn,
     open: 0,
     sent: 0,
+    possibleSilence: "",
+    rebuildSession: false,
     cancelled: false,
     last: { stop: "end" },
     reported: null,
@@ -591,7 +593,42 @@ function addPrompt(run, blocksFor) {
     });
 }
 
+// agy can keep generating its next user prompt as assistant text after NO_REPLY, even across ACP chunks.
+function say(run, chunk) {
+  if (run.possibleSilence !== undefined) {
+    run.possibleSilence += chunk;
+    const start = run.possibleSilence.trimStart();
+    if ("NO_REPLY".startsWith(start) || start.startsWith("NO_REPLY")) {
+      return;
+    }
+    chunk = run.possibleSilence;
+    run.possibleSilence = undefined;
+  }
+  emit(run.turn, "text", { text: chunk });
+}
+
+function finishText(run) {
+  const text = run.possibleSilence;
+  run.possibleSilence = "";
+  if (!text) {
+    return;
+  }
+  if (/^\s*NO_REPLY\s+user\s+<USER_REQUEST>\s*\[source=/.test(text)) {
+    appendFileSync(join(DIR, "quarantined.jsonl"), `${JSON.stringify({ turn: run.turn, text })}\n`);
+    run.rebuildSession = true;
+    emit(run.turn, "text", { text: "NO_REPLY" });
+  } else {
+    emit(run.turn, "text", { text });
+  }
+}
+
 function finish(run) {
+  finishText(run);
+  if (run.rebuildSession) {
+    liveSession = null;
+    state.session = null;
+    saveState();
+  }
   for (const tool of run.tools.values()) {
     if (tool.status === "running") {
       emit(run.turn, "tool", { ...tool, status: "failed" });
@@ -906,13 +943,19 @@ function onUpdate(params) {
       update.content.type === "text" &&
       update.content.text
     ) {
-      emit(run.turn, kind === "agent_message_chunk" ? "text" : "thought", {
-        text: String(update.content.text),
-      });
+      const chunk = String(update.content.text);
+      if (kind === "agent_message_chunk") {
+        say(run, chunk);
+      } else {
+        emit(run.turn, "thought", { text: chunk });
+      }
     }
     return;
   }
   if (kind === "tool_call" || kind === "tool_call_update") {
+    if (kind === "tool_call") {
+      finishText(run);
+    }
     onToolUpdate(run, update);
   }
 }
@@ -925,6 +968,7 @@ function callTool(params) {
       isError: true,
     });
   }
+  finishText(run);
   const args = isObject(params.arguments) ? params.arguments : {};
   const id = `call-${events.length + 1}`;
   return new Promise((resolve) => {
