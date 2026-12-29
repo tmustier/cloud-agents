@@ -6692,6 +6692,15 @@ button.number {
     overflow: hidden;
   }
 
+  /*
+   * `hidden` would still scroll sideways, to a message or a field in a screen that slides in, and could stay so. Not
+   * `clip` all the time: Chromium then loads no lazy picture before it is in sight.
+   */
+  html[data-nav] main,
+  main:is([data-peek], [data-menu], [data-menu-peek]) {
+    overflow: clip;
+  }
+
   .drag-strip:not([hidden]) {
     position: sticky;
     z-index: 1;
