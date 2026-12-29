@@ -67,8 +67,8 @@ import {
   useTimeline,
 } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
-import { draftRevision } from "./draft.ts";
-import type { MessageChip } from "./draft.ts";
+import { draftRevision, uploadedIn } from "./draft.ts";
+import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
 import { PlanRing } from "./plan-limits.tsx";
@@ -95,6 +95,7 @@ import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
+import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
@@ -105,6 +106,7 @@ import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
+import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
 
@@ -708,7 +710,7 @@ export function Chat({
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
-    { text, files, brings, key, ready }: Sent,
+    { text, files, brings, key, ready, written }: Sent,
     steer: boolean,
     sendsDraft: boolean,
     suggestedFor?: number,
@@ -716,20 +718,41 @@ export function Chat({
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
-    return send({ key, text, brings }, async () => {
+    const bodyWith = (ids: Array<string>) => ({
+      text,
+      files: ids,
+      steer,
+      id: key,
+      sendsDraft,
+      ...(sendsDraft && { draftRevision: draftRevision(id) }),
+      ...(suggestedFor !== undefined && { suggestedFor }),
+    });
+    const holdNow = (message: Message) =>
+      hold({
+        kind: "message",
+        key,
+        agent: id,
+        written: message,
+        body: bodyWith(uploadedIn(message)),
+      });
+    const deliver = async (waits: (why: string) => void) => {
       try {
         const ids = (await files?.()) ?? [];
         await ready;
-        await api.send(id, {
-          text,
-          files: ids,
-          steer,
-          id: key,
-          sendsDraft,
-          ...(sendsDraft && { draftRevision: draftRevision(id) }),
-          ...(suggestedFor !== undefined && { suggestedFor }),
-        });
+        const body = bodyWith(ids);
+        const ask = () => api.send(id, body);
+        if (written === undefined) {
+          await ask();
+        } else {
+          holdNow(withArrived(written));
+          await sendHeld(key, ask, (why) => {
+            waits(why);
+            reply?.failed();
+            onLiveBusy?.(undefined);
+          });
+        }
       } catch (error) {
+        letGo(key);
         reply?.failed();
         onLiveBusy?.(reportedBusy);
         throw error;
@@ -739,13 +762,18 @@ export function Chat({
       } else {
         reply.delivered();
       }
-    });
+    };
+    return send(
+      { key, text, brings },
+      deliver,
+      written === undefined ? undefined : holdNow(written),
+    );
   };
   const orReport = async (sent: Promise<void>) => {
     try {
       await sent;
     } catch (error) {
-      if (scroller.current === null) {
+      if (scroller.current === null && !wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);
         report({
           text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${text} It’s back in that chat’s message box.`,

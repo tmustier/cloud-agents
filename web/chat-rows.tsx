@@ -57,6 +57,7 @@ import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
 import { LivePage } from "./live-page.tsx";
+import { takeBack } from "./outbox.ts";
 import { open, Pictures, PictureStrip, Recording } from "./pictures.tsx";
 
 const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
@@ -678,10 +679,25 @@ function Clock({ at }: { at: number }) {
 /** A message on its way to the agent. */
 export function Leaving({ agent, one }: { agent: string; one: Sending }) {
   const uploads = useUploads();
-  const { text, brings = NO_FILES } = one;
+  const { text, brings = NO_FILES, key, waits } = one;
   const isUploading = brings.some(({ id }) => uploads.get(id)?.state === "going");
+  const note =
+    waits === undefined ? (
+      isUploading ? (
+        "Uploading…"
+      ) : (
+        "Sending…"
+      )
+    ) : (
+      <>
+        {waits}{" "}
+        <button type="button" className="link" onClick={() => takeBack(key)}>
+          Edit
+        </button>
+      </>
+    );
   return (
-    <Said text={text} files={brings} note={isUploading ? "Uploading…" : "Sending…"} isLeaving>
+    <Said text={text} files={brings} note={note} isLeaving>
       <Files agent={agent} files={brings} />
     </Said>
   );

@@ -3,6 +3,7 @@ import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
 import { defineConfig } from "vite-plus";
+import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
@@ -48,6 +49,23 @@ const reader = {
   },
 };
 
+/** Names every built file in the page, for the service worker that keeps them all on the device. */
+const namedFiles: Plugin = {
+  name: "named-files",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (_html, { bundle = {} }) => {
+      const files = Object.keys(bundle).flatMap((file) =>
+        file.startsWith("assets/") && !file.endsWith(".map") ? [`/${file}`] : [],
+      );
+      return [
+        { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
+      ];
+    },
+  },
+};
+
 export default defineConfig((run) => ({
   publicDir: "web/public",
   define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
@@ -67,6 +85,7 @@ export default defineConfig((run) => ({
   ssr: { optimizeDeps: inDependencies },
   plugins: [
     reader,
+    namedFiles,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {

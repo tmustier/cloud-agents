@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Sharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { Workspace } from "./api.ts";
-import { storedWorkspace, storeWorkspace, wasBootedFresh } from "./kept.ts";
+import { forgetAll, storedWorkspace, storeWorkspace, wasBootedFresh } from "./kept.ts";
 
 let known: Workspace | undefined = storedWorkspace();
 let isAsked = known !== undefined && wasBootedFresh();
@@ -10,6 +10,9 @@ const listeners = new Set<() => void>();
 
 /** Tells every screen what the workspace is now. */
 export function keepWorkspace(workspace: Workspace): void {
+  if (known !== undefined && known.me.owner !== workspace.me.owner) {
+    forgetAll();
+  }
   known = workspace;
   storeWorkspace(workspace);
   for (const listener of listeners) {
