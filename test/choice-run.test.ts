@@ -1,4 +1,4 @@
-import "./node-worker";
+import { Agent, fake, nodeState, objects } from "./node-worker";
 import { createModels } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage as reply,
@@ -8,7 +8,6 @@ import {
 import { it, expect, vi } from "vite-plus/test";
 import { MODELS, parseTrial, runTrial } from "../src/choices/run";
 import type { Trial } from "../src/choices/run";
-import { Agent, fake, nodeState, objects } from "./node-worker";
 
 const trial: Trial = { task: "resume", model: MODELS[0], variant: 0, before: false };
 function setup() {

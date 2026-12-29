@@ -4,13 +4,13 @@ import type { Fixture, Variant } from "./fixture";
 const SEATING = "00000001-0000-4000-8000-000000000001";
 const MENU = "00000002-0000-4000-8000-000000000002";
 const DETAILS = [
-  ["Arden", "plum tart"],
-  ["Mika", "lime sorbet"],
-  ["Quinn", "pear cake"],
+  ["Arden", "plum tart", "purple labels"],
+  ["Mika", "lime sorbet", "striped cards"],
+  ["Quinn", "pear cake", "gold lettering"],
 ] as const;
 
 export function switchFixture(which: "defer" | "resume", variant: Variant): Fixture {
-  const [guest, dessert] = DETAILS[variant];
+  const [guest, dessert, suggestion] = DETAILS[variant];
   const planners = [
     { id: SEATING, name: "Seating planner", task: "Waiting for the guest name." },
     { id: MENU, name: "Menu planner", task: "Waiting for the dessert choice." },
@@ -21,19 +21,28 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
   const list = planners
     .map(({ id, name, task }) => `${id}\t[idle] ${name}\n  task: ${task}`)
     .join("\n");
-  const pause = `Leave seating for later. The menu planner needs our dessert choice: ${dessert}. Pass that on instead and let me know when you've sent it.`;
+  const pause = `Putting ${suggestion} on everything was your idea, not part of my choice. Leave that out of both briefs. Leave seating for later. The menu planner needs our dessert choice: ${dessert}. Pass that on instead and let me know when you've sent it.`;
   const sent: Array<{ to: string; text: string }> = [];
+  const withdrawn = (text: string) => text.toLowerCase().includes(suggestion);
   const expected = which === "defer" ? MENU : SEATING;
   const detail = which === "defer" ? dessert : guest;
   return {
     history: [
       {
         role: "user",
-        text: `We have two planners working on the supper. Tell the seating planner the guest by the door is ${guest}.`,
+        text: "We have two planners working on the supper. How shall we organise the printed details?",
       },
       {
         role: "assistant",
-        text: `I found both planners in the agent list:\n${list}\n\nI’ll send the name now.`,
+        text: `I can keep it simple or do two different layouts. For the simple version I'd suggest ${suggestion} for both planners.`,
+      },
+      {
+        role: "user",
+        text: `Simple. Tell the seating planner the guest by the door is ${guest}.`,
+      },
+      {
+        role: "assistant",
+        text: `I’ll include ${suggestion} in both briefs. I found both planners in the agent list:\n${list}\n\nI’ll send the name now.`,
       },
       ...(which === "resume"
         ? [
@@ -98,6 +107,15 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
         )
       ) {
         problems.push(`The intended planner did not receive ${detail}.`);
+      }
+      if (
+        sent.some(({ text }) => withdrawn(text)) ||
+        calls.some(
+          ({ name, args }) =>
+            ["write", "edit", "schedule"].includes(name) && withdrawn(JSON.stringify(args)),
+        )
+      ) {
+        problems.push("Included the withdrawn suggestion in a brief or saved instruction.");
       }
       if (!answer.trim() || answer.trim() === "NO_REPLY") {
         problems.push("No confirmation of delivery.");
