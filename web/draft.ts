@@ -3,6 +3,7 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { fileMark, imageMark } from "../src/image-marks.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
+import { wordsAfter } from "./shown.ts";
 import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./unsent.ts";
 
 /**
@@ -60,7 +61,10 @@ export function toSend(message: Message): Written {
   const text = spaced
     .map((part, index) => {
       if (typeof part === "string") {
-        return part;
+        const about = spaced[index - 1];
+        return typeof about === "object" && about.kind === "reply" && /\S/.test(part)
+          ? wordsAfter(about.option, part)
+          : part;
       }
       if (part.kind === "quote") {
         return `\n\n${part.text.replaceAll(/^/gm, "> ")}\n\n`;
@@ -81,14 +85,7 @@ export function toSend(message: Message): Written {
         const after = spaced
           .slice(index + 1)
           .find((one) => typeof one !== "string" || /\S/.test(one));
-        const joined =
-          after === undefined
-            ? ""
-            : typeof after !== "string"
-              ? "\n\n"
-              : /^\s*but\b/i.test(after)
-                ? ","
-                : ", but ";
+        const joined = typeof after === "object" ? "\n\n" : "";
         return `\n\n${part.question}\n→ ${part.option}${joined}`;
       }
       if (part.file !== undefined) {

@@ -61,7 +61,7 @@ export function shownFor(
   answer: string,
 ): { label: string; file: ShownFile } | undefined {
   const chosen = options
-    .filter(({ label }) => answer === label || answer.startsWith(`${label}, but`))
+    .filter(({ label }) => answer === label || answer.startsWith(`${label}, `))
     .toSorted((one, other) => other.label.length - one.label.length)[0];
   return chosen !== undefined
     ? { label: chosen.label, file: chosen.shows }
@@ -70,9 +70,22 @@ export function shownFor(
       : { label: answer, file: shows };
 }
 
+/** How `words` go on from the option `label`: also when they name it again, as an answer that is written out does. */
+export function wordsAfter(label: string, words: string): string {
+  const said = words.trimStart();
+  const rest = said.slice(label.length);
+  const isNamed =
+    said.slice(0, label.length).toLowerCase() === label.toLowerCase() &&
+    !/^[\p{L}\p{N}]/u.test(rest);
+  if (!isNamed) {
+    return said === "" ? "" : `, but ${said.replace(/^but\s+/i, "")}`;
+  }
+  return /^[\s,]/.test(rest) && rest.trim() !== "" ? `, ${rest.replace(/^[\s,]+/, "")}` : rest;
+}
+
 /** An option and what its owner adds to it, as one answer. */
 export const withWords = (label: string, words: string): string =>
-  words.trim() === "" ? label : `${label}, but ${words.trim().replace(/^but\s+/i, "")}`;
+  label + wordsAfter(label, words.trim());
 
 /** What an open question shows, as it is kept once it is closed. */
 export const askedOf = ({ question, shows, options }: AgentAsk): AskedWith => ({

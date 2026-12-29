@@ -8,17 +8,16 @@ import { api } from "./api.ts";
 import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
 import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
-import { BackIcon, PenIcon } from "./icons.tsx";
+import { BackIcon, DoneIcon, PenIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
+import { forgetReplies, useReplies } from "./replies-kept.ts";
+import type { Reply } from "./replies-kept.ts";
 import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
 const HOLD_MS = 5000;
 const EXIT_MS = 200;
-
-type Reply = { text: string; own: boolean };
-const NONE: ReadonlyMap<string, Reply> = new Map();
 
 /** A question and the option its owner wants to say more about. */
 export type AboutAsk = { id: string; question: string; option: string };
@@ -44,9 +43,13 @@ export function Questions({
   /** Puts an option in the message box, to be sent with more words. */
   onWords?: ((about: AboutAsk) => void) | undefined;
 }) {
-  const [picked, setPicked] = useState(NONE);
-  const [looks, setLooks] = useState<ReadonlyMap<string, number>>(new Map());
-  const [turn, setTurn] = useState(0);
+  const { replies, change } = useReplies(
+    agent.id,
+    (agent.asks ?? []).map(({ id }) => id),
+  );
+  const picked: ReadonlyMap<string, Reply> = new Map(Object.entries(replies.picked));
+  const setPicked = (next: ReadonlyMap<string, Reply>) =>
+    change((before) => ({ ...before, picked: Object.fromEntries(next) }));
   const section = useRef<HTMLElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
@@ -63,8 +66,6 @@ export function Questions({
       const text = of.get(id)?.text.trim() ?? "";
       return text === "" ? [] : [{ id, text }];
     });
-  const forget = (ids: ReadonlyArray<string>) =>
-    setPicked((before) => new Map([...before].filter(([id]) => !ids.includes(id))));
   const answer = (of: ReadonlyMap<string, Reply>, closes: ReadonlyArray<string> = []) => {
     const answers = answersOf(of);
     const once = crypto.randomUUID();
@@ -82,7 +83,7 @@ export function Questions({
           await api.skip(agent.id, closes);
         }
         await api.answer(agent.id, answers, once);
-        forget(answers.map(({ id }) => id));
+        forgetReplies(agent.id, [...answers.map(({ id }) => id), ...closes]);
         await onAnswered();
       },
     });
@@ -96,7 +97,7 @@ export function Questions({
       answers: { agentId: agent.id, ids, at: Date.now() },
       send: async () => {
         await api.skip(agent.id, ids);
-        forget(ids);
+        forgetReplies(agent.id, ids);
         await onAnswered();
       },
     });
@@ -116,7 +117,16 @@ export function Questions({
       setPicked(updated);
     }
   };
-  const at = Math.min(turn, asks.length - 1);
+  const at = Math.max(
+    asks.findIndex(({ id }) => id === replies.at),
+    0,
+  );
+  const goTo = (index: number) => {
+    const to = asks[index];
+    if (to !== undefined) {
+      change((before) => ({ ...before, at: to.id }));
+    }
+  };
   const goOn = (id: string, reply: Reply | undefined) => {
     const updated = new Map(picked);
     if (reply === undefined) {
@@ -126,7 +136,7 @@ export function Questions({
     }
     setPicked(updated);
     if (at < asks.length - 1) {
-      setTurn(at + 1);
+      goTo(at + 1);
       return;
     }
     const answered = new Set(answersOf(updated).map((one) => one.id));
@@ -171,8 +181,14 @@ export function Questions({
     setPicked(new Map([...picked, [id, { text, own: true }]]));
   const isBlank = (id: string) => (picked.get(id)?.text.trim() ?? "") === "";
   const now = isPaged ? asks[at] : undefined;
-  const look = now === undefined ? 0 : (looks.get(now.id) ?? firstOf(now));
-  const lookAt = (id: string, index: number) => setLooks(new Map([...looks, [id, index]]));
+  const look = now === undefined ? 0 : (replies.looks[now.id] ?? firstOf(now));
+  const lookAt = (id: string, index: number) =>
+    change((before) => ({ ...before, looks: { ...before.looks, [id]: index } }));
+  const say = (id: string, text: string | undefined) =>
+    change((before) => {
+      const { [id]: _, ...others } = before.words;
+      return { ...before, words: text === undefined ? others : { ...others, [id]: text } };
+    });
   const next =
     now !== undefined ? now : asks.length === 1 ? asks[0] : asks.find(({ id }) => isBlank(id));
   const weighed = now !== undefined && isWeighed(now) ? now : undefined;
@@ -180,9 +196,22 @@ export function Questions({
   const chosen = weighed?.options[look];
   const choose = () => {
     if (weighed !== undefined && chosen !== undefined) {
-      goOn(weighed.id, { text: chosen.label, own: false });
+      const text = withWords(chosen.label, replies.words[weighed.id] ?? "");
+      goOn(weighed.id, { text, own: text !== chosen.label });
     }
   };
+  const pass = (id: string) => {
+    say(id, undefined);
+    goOn(id, undefined);
+  };
+  const atId = now?.id;
+  const wasAt = useRef(atId);
+  useLayoutEffect(() => {
+    if (wasAt.current !== undefined && atId !== undefined && wasAt.current !== atId) {
+      section.current?.scrollIntoView({ block: "start" });
+    }
+    wasAt.current = atId;
+  }, [atId]);
   const reply = (ask: AgentAsk, text: string) =>
     now === undefined ? pick(ask.id, text) : goOn(ask.id, { text, own: false });
   useOffered(
@@ -201,7 +230,7 @@ export function Questions({
             {
               name: "skip-questions",
               label: "Skip the question",
-              run: () => goOn(weighed.id, undefined),
+              run: () => pass(weighed.id),
             },
           ]
         : [
@@ -286,14 +315,20 @@ export function Questions({
               count={asks.length}
               look={look}
               reply={picked.get(now.id)}
-              onBack={() => setTurn(at - 1)}
+              before={asks.slice(0, at).flatMap(({ id, question }, index) => {
+                const text = picked.get(id)?.text.trim() ?? "";
+                return text === "" ? [] : [{ index, question, text }];
+              })}
+              words={replies.words[now.id]}
+              onTurn={goTo}
               onLook={(index) => lookAt(now.id, index)}
               onChoose={choose}
               onPick={(text) => reply(now, text)}
               onWrite={(text) => write(now.id, text)}
+              onWords={(text) => say(now.id, text)}
               onSend={(text) => goOn(now.id, { text, own: true })}
-              onSkip={() => goOn(now.id, undefined)}
-              onWords={asks.length === 1 ? onWords : undefined}
+              onSkip={() => pass(now.id)}
+              onMore={asks.length === 1 ? onWords : undefined}
               problem={<Notice problem={problems.get(key)} />}
             />
           )}
@@ -341,7 +376,9 @@ export function Questions({
   );
 }
 
-/** One of the questions that have something to look at, with the way back to the one before. */
+type Kept = { index: number; question: string; text: string };
+
+/** One of the questions that have something to look at, with the answers so far, each with the way back to it. */
 function Paged({
   ask,
   note,
@@ -349,14 +386,17 @@ function Paged({
   count,
   look,
   reply,
-  onBack,
+  before,
+  words,
+  onTurn,
   onLook,
   onChoose,
   onPick,
   onWrite,
+  onWords,
   onSend,
   onSkip,
-  onWords,
+  onMore,
   problem,
 }: {
   ask: AgentAsk;
@@ -365,50 +405,80 @@ function Paged({
   count: number;
   look: number;
   reply: Reply | undefined;
-  onBack: () => void;
+  before: ReadonlyArray<Kept>;
+  /** What is written about the option that is looked at; undefined while nothing is. */
+  words: string | undefined;
+  onTurn: (index: number) => void;
   onLook: (index: number) => void;
   onChoose: () => void;
   onPick: (text: string) => void;
   onWrite: (text: string) => void;
+  onWords: (text: string | undefined) => void;
   onSend: (text: string) => void;
   onSkip: () => void;
-  onWords: ((about: AboutAsk) => void) | undefined;
+  onMore: ((about: AboutAsk) => void) | undefined;
   problem: ReactNode;
 }) {
   const place =
     count === 1 ? null : (
       <span className="place-of">
         {at > 0 && (
-          <button type="button" aria-label="Question before" onClick={onBack}>
+          <button type="button" aria-label="Question before" onClick={() => onTurn(at - 1)}>
             <BackIcon />
           </button>
         )}
         {at + 1} of {count}
       </span>
     );
+  const send = at < count - 1 ? "Next" : "Send";
+  const answers = before.length > 0 && (
+    <ul className="so-far" aria-label="Your answers so far">
+      {before.map(({ index, question, text }) => (
+        <li key={index}>
+          <button
+            type="button"
+            aria-label={`Change your answer to: ${question}`}
+            onClick={() => onTurn(index)}
+          >
+            <DoneIcon />
+            <span>{text}</span>
+            <span className="quiet">Change</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
   if (isWeighed(ask)) {
     return (
-      <Weighed
-        ask={ask}
-        place={place}
-        look={look}
-        onLook={onLook}
-        onChoose={onChoose}
-        onSend={onSend}
-        onSkip={onSkip}
-        onWords={onWords}
-        problem={problem}
-      />
+      <>
+        {answers}
+        <Weighed
+          ask={ask}
+          place={place}
+          look={look}
+          reply={reply}
+          words={words}
+          send={send}
+          onLook={onLook}
+          onChoose={onChoose}
+          onWords={onWords}
+          onSkip={onSkip}
+          onMore={onMore}
+          problem={problem}
+        />
+      </>
     );
   }
   return (
     <>
+      {answers}
       <Question
         ask={ask}
         place={place}
         isOnly
         reply={reply}
         hasKeys
+        send={send}
         onPick={onPick}
         onWrite={onWrite}
         onSend={() => onSend(reply?.text ?? "")}
@@ -438,25 +508,34 @@ function Weighed({
   ask: { id, question, why, options, pick },
   place,
   look,
+  reply,
+  words,
+  send,
   onLook,
   onChoose,
-  onSend,
-  onSkip,
   onWords,
+  onSkip,
+  onMore,
   problem,
 }: {
   ask: AgentAsk;
   place: ReactNode;
   look: number;
+  /** What was chosen, when its owner came back to it. */
+  reply: Reply | undefined;
+  words: string | undefined;
+  send: string;
   onLook: (index: number) => void;
   onChoose: () => void;
-  onSend: (text: string) => void;
+  onWords: (text: string | undefined) => void;
   onSkip: () => void;
-  onWords: ((about: AboutAsk) => void) | undefined;
+  onMore: ((about: AboutAsk) => void) | undefined;
   problem: ReactNode;
 }) {
-  const [words, setWords] = useState<string>();
+  /** What was written when the field was closed, for when it opens again. */
+  const [closed, setClosed] = useState<string>();
   const label = options[look]?.label ?? "";
+  const isWriting = words !== undefined;
   const picked = options.find((one) => one.label === pick);
   const isWhyOfPick = picked !== undefined && picked.about === undefined;
   return (
@@ -472,31 +551,46 @@ function Weighed({
           <div key={option.label} aria-hidden={index !== look}>
             <b>
               {option.label}
-              {option === picked && <span className="pick">agent pick</span>}
+              {reply?.text === withWords(option.label, words ?? "") ? (
+                <span className="pick">your answer</span>
+              ) : (
+                option === picked && <span className="pick">agent pick</span>
+              )}
             </b>
             {option.about ?? (option === picked && isWhyOfPick ? why : undefined)}{" "}
             {option.effect !== undefined && <span className="quiet">{option.effect}</span>}
           </div>
         ))}
       </div>
-      {words !== undefined && (
+      {isWriting && (
         <form
           className="own-words"
           onSubmit={(event) => {
             event.preventDefault();
-            onSend(withWords(label, words));
+            onChoose();
           }}
         >
-          <input
-            type="text"
-            aria-label={`More about: ${label}`}
-            placeholder={`${label}, but…`}
-            ref={focusOnce}
-            value={words}
-            onChange={(event) => setWords(event.target.value)}
-          />
-          <Button type="submit" disabled={words.trim() === ""}>
-            Send
+          <label>
+            <span className="quiet">{label}, but…</span>
+            <textarea
+              aria-label={`More about: ${label}`}
+              rows={1}
+              enterKeyHint={send === "Next" ? "next" : "send"}
+              ref={closed === undefined ? undefined : focusOnce}
+              value={words}
+              onChange={(event) => onWords(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  if (words.trim() !== "") {
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }
+              }}
+            />
+          </label>
+          <Button ref={ticks} type="submit" disabled={words.trim() === ""}>
+            {send}
           </Button>
         </form>
       )}
@@ -505,19 +599,22 @@ function Weighed({
         <button type="button" className="skip" onClick={onSkip}>
           Skip
         </button>
-        <button ref={ticks} type="button" className="choose" onClick={onChoose}>
-          Choose this
-        </button>
+        {(words ?? "").trim() === "" && (
+          <button ref={ticks} type="button" className="choose" onClick={onChoose}>
+            Choose this
+          </button>
+        )}
         <button
           type="button"
           className="more-words"
-          aria-label="Choose it and say more"
-          aria-expanded={onWords === undefined ? words !== undefined : undefined}
+          aria-label={isWriting ? "Choose it without more words" : "Choose it and say more"}
+          aria-expanded={onMore === undefined ? isWriting : undefined}
           onClick={() => {
-            if (onWords === undefined) {
-              setWords(words === undefined ? "" : undefined);
+            if (onMore === undefined) {
+              setClosed(words ?? "");
+              onWords(isWriting ? undefined : (closed ?? ""));
             } else {
-              onWords({ id, question, option: label });
+              onMore({ id, question, option: label });
             }
           }}
         >
@@ -528,7 +625,7 @@ function Weighed({
   );
 }
 
-const focusOnce = (input: HTMLInputElement | null) => input?.focus();
+const focusOnce = (field: HTMLElement | null) => field?.focus();
 
 function Question({
   ask: { question, why, options, pick },
@@ -537,6 +634,7 @@ function Question({
   isOnly,
   reply,
   hasKeys,
+  send = "Send",
   onPick,
   onWrite,
   onSend,
@@ -548,6 +646,7 @@ function Question({
   isOnly: boolean;
   reply: Reply | undefined;
   hasKeys: boolean;
+  send?: string;
   onPick: (text: string) => void;
   onWrite: (text: string) => void;
   onSend: () => void;
@@ -620,7 +719,7 @@ function Question({
           />
           {isOnly && (
             <Button type="submit" disabled={answer.trim() === ""}>
-              Send
+              {send}
             </Button>
           )}
         </form>

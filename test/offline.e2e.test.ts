@@ -62,6 +62,9 @@ function mail(to: string): string {
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const dotted = (...labels: Array<string>) => ({
+  options: labels.map((label) => ({ label, shows: "dot.png" })),
+});
 const count = (calls: Array<JsonObject>, question: string) =>
   calls.filter((call) => String(call["text"]).includes(question)).length;
 
@@ -4856,6 +4859,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await says(other, "user", "Release it?\n→ Yes");
       });
       expect(await listing(other)).not.toHaveProperty("asks");
+    });
+  });
+
+  it("keeps what was written about an option while the next question is asked, and sends it as written", async () => {
+    await onRunner("written", async (cwd) => {
+      writeFileSync(join(cwd, "dot.png"), DOT);
+      const id = await start(
+        ask(
+          { question: "Where to?", ...dotted("Sydney", "Tasmania"), pick: "Tasmania" },
+          { question: "Which stay?", ...dotted("Bonobo", "Raes") },
+        ),
+        { target: "runner:written", cwd },
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      const phone = { width: 402, height: 780 };
+      const { page, until, press, during } = await openPage(`/a/${id}`, phone);
+      const field = `document.querySelector(".own-words textarea")`;
+      const words = "Tasmania, but no fireworks";
+      await during(async () => {
+        await press(".more-words");
+        await until(`document.activeElement === ${field}`);
+        await page.type(words);
+        await press(".own-words [type=submit]");
+        await until(`document.querySelector(".place-of")?.textContent === "2 of 2"`);
+        await until(
+          `document.querySelector(".so-far span:not(.quiet)")?.textContent === ${JSON.stringify(words)}`,
+        );
+        await press(".so-far button");
+        await until(`${field}?.value === ${JSON.stringify(words)}`);
+        await page.run("location.reload()");
+        await until(
+          `performance.getEntriesByType("navigation")[0].type === "reload" && ${field}?.value === ${JSON.stringify(words)}`,
+        );
+        await press(".own-words [type=submit]");
+        await press(".questions .choose");
+        await says(id, "user", `Where to?\n→ ${words}\n\nWhich stay?\n→ Bonobo`);
+        await until(
+          `!Object.keys(localStorage).some((name) => name.startsWith("unsent/replies/"))`,
+        );
+      });
     });
   });
 
