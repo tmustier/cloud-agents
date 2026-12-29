@@ -210,6 +210,7 @@ import {
 import { slackEscape } from "./slack";
 import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
+import { providerWithoutRepeating } from "./repeating";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import { missingMethod, queryDuringRollout } from "./session-queries";
@@ -1029,7 +1030,9 @@ export class Agent extends DurableObject<Env> {
           providerWithHeaders(
             providerWithImages(
               providerWithoutSteps(
-                providerWithBriefSummaries(providerWithModes(provider, selected)),
+                providerWithBriefSummaries(
+                  providerWithoutRepeating(providerWithModes(provider, selected)),
+                ),
               ),
               images,
             ),

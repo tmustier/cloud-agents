@@ -41,6 +41,11 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** One word that no part of repeats, as a model that repeats itself is stopped. */
+const longWord = (length: number) =>
+  Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
+    .join("")
+    .slice(0, length);
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";
@@ -2613,6 +2618,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
+  it("asks a model that got stuck on one word again, and answers with what it says then", async () => {
+    const id = await start('Go on\n/refuse {"times":1,"repeats":true}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "running",
+        retry: { why: "The model got stuck repeating itself, so its stream was interrupted." },
+      });
+    }, WAIT);
+    await says(id, "assistant", "You said: Go on");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+  });
+
   it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
     const [named, unnamed] = await Promise.all([
       start("This is about Tea time. Shall I put the kettle on?"),
@@ -2934,26 +2951,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(
       worker.api("PUT", "/cost-settings", { sleep: { quiet: 0, programs: 5, used: 20 } }),
     ).rejects.toThrow("not as expected");
-    const { until, during } = await openPage("/cost", { width: 390, height: 844 });
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
     await during(async () => {
       const row = `document.querySelector('[role="group"][aria-label="Idle sandboxes"]')`;
       await until(
         `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
       );
       await until(
-        `(() => { const select = ${row}.querySelector('select'); if (select === null) return false; select.value = '5'; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+        `(() => { const input = ${row}.querySelector('input'); input?.focus(); input?.select(); return input !== null && document.activeElement === input; })()`,
       );
+      await page.type("90");
       await until(
         `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
       );
-      await until(`${row}.innerText.includes('Stop after 5 minutes')`);
+      await until(`${row}.innerText.includes('Stop after 90 minutes')`);
     });
     expect(await settings()).toMatchObject({
       alerts: { then: "fix" },
-      sleep: { quiet: 5, programs: 5, used: 20 },
+      sleep: { quiet: 90, programs: 5, used: 20 },
     });
     const id = await start("/told It also stops");
-    await says(id, "assistant", "Told: It also stops while nothing happens there: 5 minutes after");
+    await says(
+      id,
+      "assistant",
+      "Told: It also stops while nothing happens there: 90 minutes after",
+    );
     await worker.api("PUT", "/cost-settings", { sleep: { quiet: 1, programs: 5, used: 20 } });
     await worker.api("POST", `/agents/${id}/messages`, { text: "/told It also stops" });
     await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
@@ -3610,6 +3632,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(replies.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
     expect(replies.find((reply) => reply.status === "rejected")?.reason).toMatchObject({
       message: expect.stringContaining("not open any more"),
+    });
+  });
+
+  it("offers notifications in the app on a home screen until they are on or declined", async () => {
+    // Stands in for a phone's permission, subscription and push service, which last over a reload.
+    const phone = `
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        query === "(display-mode: standalone)" ? { ...media("all"), matches: true } : media(query);
+      Object.defineProperty(Notification, "permission", {
+        get: () => sessionStorage.getItem("test-permission") ?? "default",
+      });
+      Notification.requestPermission = async () => {
+        sessionStorage.setItem("test-permission", "granted");
+        return "granted";
+      };
+      const subscription = {
+        endpoint: "https://web.push.apple.com/test",
+        toJSON: () => ({ keys: { p256dh: "key", auth: "auth" } }),
+      };
+      PushManager.prototype.getSubscription = async () =>
+        sessionStorage.getItem("test-push") === null ? null : subscription;
+      PushManager.prototype.subscribe = async () => subscription;
+      const send = window.fetch.bind(window);
+      window.fetch = async (path, init) => {
+        if (!String(path).startsWith("/api/push")) return send(path, init);
+        if (init?.method === "POST") {
+          sessionStorage.setItem("test-push", init.body);
+          return Response.json({ ok: true });
+        }
+        const { key } = await (await send("/api/push", init)).json();
+        return Response.json({ key, on: sessionStorage.getItem("test-push") !== null });
+      };
+    `;
+    const size = { width: 390, height: 844 };
+    const offer = "document.querySelector('.notifications-offer')";
+    const settled = "new Promise((resolve) => setTimeout(resolve, 2500)).then(() => true)";
+    const opened = await openPage("/focus", size, phone);
+    await opened.during(async () => {
+      await opened.until(`${offer} !== null`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "notifications-offer.png"), await opened.page.picture());
+      }
+      await opened.press(".focus .notifications-offer [data-hierarchy]");
+      await opened.until(`${offer} === null`);
+      const { value } = await opened.page.run("sessionStorage.getItem('test-push')");
+      expect(JSON.parse(String(value))).toMatchObject({ isQuiet: false });
+      await opened.page.run("location.reload()");
+      await opened.until("document.querySelector('.focus .deck') !== null");
+      await opened.until(settled);
+      expect((await opened.page.run(`${offer} === null`)).value).toBe(true);
+    });
+    const declined = await openPage("/focus", size, phone);
+    await declined.during(async () => {
+      await declined.press('.focus .notifications-offer [aria-label="Not now"]');
+      await declined.until(`${offer} === null`);
+      await declined.page.run("location.reload()");
+      await declined.until("document.querySelector('.focus .deck') !== null");
+      await declined.until(settled);
+      expect((await declined.page.run(`${offer} === null`)).value).toBe(true);
     });
   });
 
@@ -5540,6 +5622,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${BOX}.blur()`);
       await leaves(874);
       await endsBy(741, 874);
+      // As an iPhone had it, which took a keyboard that was gone for one as high as the screen.
+      await leaves(488);
+      await page.run(`${BOX}.focus()`);
+      await endsBy(400, 488);
+      await leaves(-62);
+      await endsBy(741, 874);
     });
   });
 
@@ -6017,6 +6105,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("goes back with a swipe from a chat that a link in it led to again", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await worker.api("POST", `/agents/${id}/messages`, { text: `More in ${id}` });
+    await says(id, "assistant", "You said: More in");
+    const phone = await openThreads();
+    await phone.page.enableTouch();
+    const link = `.chat .answer a[href="/a/${id}"]`;
+    await phone.during(async () => {
+      await phone.openRow(id);
+      await phone.until(`document.querySelector(${JSON.stringify(link)}) !== null`);
+      const { value: before } = await phone.page.run("history.length");
+      await phone.press(link);
+      expect(await phone.page.run("history.length")).toEqual({ value: before });
+      // An entry of its own for the same chat, as an older page left it.
+      await phone.page.run(
+        `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,
+      );
+      await phone.page.touch("touchStart", 100, 400);
+      for (const x of [130, 180, 240, 300]) {
+        await phone.page.touch("touchMove", x, 400);
+      }
+      await phone.page.touch("touchEnd");
+      await phone.until(`history.state.from === "/" && (() => {
+        const chat = document.querySelector("main > .agent");
+        return chat.style.translate === "" && document.querySelector("main").dataset.peek === undefined
+          && chat.contains(document.elementFromPoint(200, 400));
+      })()`);
+    });
+  });
+
+  it("keeps a chat straight that search opens at a message while it slides in", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `A zebra. ${"More. ".repeat(200)}`,
+    });
+    await says(id, "assistant", "You said: A zebra");
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press('.list button[aria-label="Search"]');
+      await phone.until(`document.querySelector(".palette input") !== null`);
+      await phone.page.run(`document.querySelector(".palette input").focus()`);
+      await phone.page.type("zebra");
+      const found = `.palette [role="group"][aria-label="Said in"] a`;
+      await phone.until(`document.querySelector(${JSON.stringify(found)}) !== null`);
+      await phone.page.run(`(() => {
+        window.sideways = 0;
+        const look = () => {
+          window.sideways = Math.max(window.sideways, ...["main", "#root", "body", "html"].map(
+            (one) => document.querySelector(one).scrollLeft));
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await phone.press(found);
+      await phone.until(`document.querySelector(".chat [data-linked]") !== null`);
+      await phone.until(`document.documentElement.dataset.nav === undefined`);
+      expect(await phone.page.run("window.sideways")).toEqual({ value: 0 });
+    });
+  });
+
   it("refuses to compact a short conversation without leaving a late failure", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");
@@ -6030,7 +6180,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("reports a late manual compaction failure across a restart and clears it on success", async () => {
     const id = await start(
-      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${"rain".repeat(30_000)}`,
+      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${longWord(120_000)}`,
     );
     const compact = () => worker.api("POST", `/agents/${id}/compact`);
     const snapshot = async () => (await worker.api("GET", `/agents/${id}/snapshot`)).json;
@@ -6076,7 +6226,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { model: "anthropic/claude-haiku-4-5" },
     );
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
-    await worker.api("POST", `/agents/${id}/messages`, { text: "rain".repeat(190_000) });
+    await worker.api("POST", `/agents/${id}/messages`, { text: longWord(760_000) });
     await vi.waitFor(
       async () =>
         expect(await listing(id)).toMatchObject({
@@ -6094,7 +6244,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
-    const long = "rain".repeat(30_000);
+    const long = longWord(120_000);
     const id = await start(long);
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle" });

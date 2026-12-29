@@ -38,10 +38,12 @@ import {
   Loading,
   NappingCloud,
   BusyCloud,
+  PosingCloud,
   PulledCloud,
   SunnyCloud,
   useAllClear,
 } from "./cloud.tsx";
+import type { Pose } from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { useChatsAhead } from "./chats-ahead.ts";
@@ -61,6 +63,7 @@ import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
+import { NotificationsOffer } from "./notifications.tsx";
 import { AppLinks, CloudButton, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
@@ -361,6 +364,7 @@ export function AgentList({
             <Notice problem={problem ?? approvals.problem} />
           </div>
         )}
+        <NotificationsOffer />
         {agents === undefined && problem === undefined && (
           <div className="pad">
             <Loading />
@@ -953,6 +957,15 @@ const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   done: "done",
 };
 
+const POSES: Record<Exclude<ShownMark, "none" | "working" | "done">, Pose> = {
+  needsYou: "asks",
+  missed: "asks",
+  failed: "failed",
+  unread: "news",
+  retrying: "retrying",
+  waiting: "waiting",
+};
+
 /** The mark of a family, where what needs its owner comes first. */
 function markIn(node: AgentNode, now: number): ShownMark {
   const mark = signOf(node);
@@ -978,8 +991,13 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       role="img"
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
-      {mark === "done" && <DoneIcon />}
-      {mark === "working" && <BusyCloud />}
+      {mark === "done" ? (
+        <DoneIcon />
+      ) : mark === "working" ? (
+        <BusyCloud />
+      ) : (
+        <PosingCloud pose={POSES[mark]} />
+      )}
     </span>
   );
 }

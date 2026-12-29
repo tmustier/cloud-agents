@@ -1,8 +1,9 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "./api.ts";
-import { AddToHomeScreen, isIPhoneOrIPad } from "./home-screen.tsx";
+import { AddToHomeScreen, isIPhoneOrIPad, isOnHomeScreen } from "./home-screen.tsx";
 import { go, useAction } from "./hooks.ts";
+import { BellIcon, CloseIcon } from "./icons.tsx";
 import { closeSearch } from "./palette.tsx";
 import { Notice } from "./notice.tsx";
 import { Group } from "./settings-part.tsx";
@@ -73,14 +74,49 @@ async function subscribe(isQuiet: boolean): Promise<void> {
   });
 }
 
+/** Set where its person chose to go without notifications, so that the page doesn't offer them again. */
+const DECLINED = "notifications-declined";
+
+let isOffered = false;
+const listeners = new Set<() => void>();
+
+function setOffered(now: boolean): void {
+  isOffered = now;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+const listen = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+function decline(): void {
+  localStorage.setItem(DECLINED, "1");
+  setOffered(false);
+}
+
+/** An app added to a home screen starts without notifications, also where the one it replaces had them. */
+async function lookWhetherToOffer(): Promise<void> {
+  setOffered(
+    isOnHomeScreen && localStorage.getItem(DECLINED) === null && (await stateNow()) === "off",
+  );
+}
+
 async function turnOn(): Promise<void> {
   // Safari asks only while it still knows that a press led here, so this comes before anything else.
   if ((await Notification.requestPermission()) === "granted") {
     await subscribe(false);
+    localStorage.removeItem(DECLINED);
+    setOffered(false);
+  } else {
+    await lookWhetherToOffer();
   }
 }
 
 async function turnOff(): Promise<void> {
+  decline();
   const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription !== undefined && subscription !== null) {
@@ -136,7 +172,9 @@ export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: 
       return undefined;
     }
     const timer = setTimeout(() => {
-      renew().catch(() => {});
+      renew()
+        .then(lookWhetherToOffer)
+        .catch(() => {});
     }, DEFER_PUSH_MS);
     return () => clearTimeout(timer);
   }, [isSignedOut, isSignedIn]);
@@ -173,6 +211,30 @@ export function useNotificationPresses(): void {
     navigator.serviceWorker.addEventListener("message", heard);
     return () => navigator.serviceWorker.removeEventListener("message", heard);
   }, []);
+}
+
+/** Offers to turn notifications on, in an app on a home screen that has none. */
+export function NotificationsOffer() {
+  const isShown = useSyncExternalStore(listen, () => isOffered);
+  const { pending, problem, run } = useAction();
+  if (!isShown) {
+    return null;
+  }
+  return (
+    <section className="notifications-offer" aria-label="Notifications">
+      <div>
+        <BellIcon />
+        <p>Notifications are off</p>
+        <Button disabled={pending} onClick={() => void run(turnOn)}>
+          Turn on
+        </Button>
+        <button type="button" className="icon" aria-label="Not now" onClick={decline}>
+          <CloseIcon />
+        </button>
+      </div>
+      <Notice problem={problem} />
+    </section>
+  );
 }
 
 /** Whether this device is notified, what of, and the way to change that. */

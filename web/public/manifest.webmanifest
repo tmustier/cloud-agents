@@ -6,7 +6,12 @@
   "background_color": "#2b2f55",
   "theme_color": "#fff7ee",
   "icons": [
-    { "src": "/icon.png?v=2", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icon.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icon.png?v=3c6b9de3", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/icon.png?v=3c6b9de3",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

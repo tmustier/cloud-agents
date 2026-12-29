@@ -212,16 +212,6 @@ function dayName(at: number, now: number): string {
         : date.format(at);
 }
 
-/** When the next job is due by itself, if one is. */
-export function nextDue(agents: ReadonlyArray<AgentRow>, now: number): number | undefined {
-  const due = live(agents).flatMap(({ schedules = [] }) =>
-    schedules.flatMap(({ nextAt, isPaused }) =>
-      isPaused !== true && nextAt > now ? [nextAt] : [],
-    ),
-  );
-  return due.length === 0 ? undefined : Math.min(...due);
-}
-
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 // A Sunday.
 const SUNDAY = Date.UTC(2026, 0, 4);

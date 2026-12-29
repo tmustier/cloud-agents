@@ -903,6 +903,14 @@ main > .place {
   .deck {
     padding-block-start: calc(56px + env(safe-area-inset-top));
   }
+
+  .focus > .notifications-offer {
+    margin-block-start: calc(var(--over) + 4px);
+  }
+
+  .notifications-offer + .deck {
+    padding-block-start: 0;
+  }
 }
 
 @media (width >= 860px) {

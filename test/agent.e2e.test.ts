@@ -726,15 +726,19 @@ describe.concurrent("ephemeral deployment e2e", () => {
         ? json.filter(isJsonObject).find(({ id }) => id === agentId)
         : undefined;
     };
-    await expect.poll(row, { timeout: 60_000, interval: 2000 }).toMatchObject({
-      status: "idle",
-      unread: true,
-      needsYou: "question",
-      replies: expect.arrayContaining([
-        expect.stringMatching(/^Yes\b/),
-        expect.stringMatching(/^No\b/),
-      ]),
-    });
+    await vi.waitFor(
+      async () =>
+        expect(await row()).toMatchObject({
+          status: "idle",
+          unread: true,
+          needsYou: "question",
+          replies: expect.arrayContaining([
+            expect.stringMatching(/^Yes\b/),
+            expect.stringMatching(/^No\b/),
+          ]),
+        }),
+      { timeout: 60_000, interval: 2000 },
+    );
     const asked = await row();
     expect(asked?.["activity"]).toBeTypeOf("string");
 
@@ -877,7 +881,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
         ? rows.filter(isJsonObject).find((one) => one["tool"] === "type_secret")
         : undefined;
     };
-    await expect.poll(waiting, { timeout: 240_000, interval: POLL_MS }).toBeDefined();
+    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
+      timeout: 240_000,
+      interval: POLL_MS,
+    });
     const asked = await waiting();
     expect(asked?.["arguments"]).toMatchObject({ secret: "E2E_CARD", site: "localhost" });
     const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
@@ -1604,7 +1611,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     socket.addEventListener("message", (event) => {
       frames += typeof event.data === "string" ? 0 : 1;
     });
-    await expect.poll(() => frames, { timeout: 60_000, interval: 200 }).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(frames).toBeGreaterThan(0), { timeout: 60_000, interval: 200 });
     socket.close();
 
     const poll = { timeout: 120_000, interval: POLL_MS };
@@ -1679,8 +1686,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         audioFrames += 1;
       }
     });
-    await expect.poll(() => welcomed, { timeout: 60_000, interval: 200 }).toBe(true);
-    await expect.poll(() => done && audioFrames > 0, { timeout: 60_000, interval: 200 }).toBe(true);
+    await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
+    await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
+      timeout: 60_000,
+      interval: 200,
+    });
     socket.close();
     expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
   });
@@ -1935,7 +1945,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         socket.addEventListener("error", () => resolve(false));
       });
     // A handshake can fail on its way while a new Worker spreads; a refusal stays one.
-    await expect.poll(() => connects(apiToken), { timeout: 30_000 }).toBe(true);
+    await vi.waitFor(async () => expect(await connects(apiToken)).toBe(true), { timeout: 30_000 });
     expect(await connects(aliceToken)).toBe(false);
     expect((await apiAsAlice("GET", `/agents/${session}`)).status).toBe(404);
     expect((await api("GET", `/agents/${session}`)).status).toBe(200);
