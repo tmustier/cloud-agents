@@ -1331,6 +1331,27 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     },
   );
 
+  it("keeps another Chrome alive through desktop startup, crash recovery, routing and profile shutdown", async ({
+    expect,
+  }) => {
+    const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Could not start sandbox: ${started.status}`);
+    }
+    const id = started.json["id"];
+    const shell = terminal(id, expect);
+    try {
+      await shell.see('{"type":"live"}');
+      const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
+      shell.type(`echo ${script} | base64 -d | bash -e && echo isolated-''ok; exit\r`);
+      await shell.ended();
+      expect(shell.output()).toContain("isolated-ok");
+    } finally {
+      shell.close();
+      await api("POST", `/agents/${id}/stop-sandbox`);
+    }
+  });
+
   it("browses directly with routing off while another HTTP server occupies the proxy port", async ({
     expect,
   }) => {

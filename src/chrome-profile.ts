@@ -1,3 +1,4 @@
+import browser from "../container/desktop/desktop-chrome.py?raw";
 import script from "./chrome-profile.py?raw";
 import { formatError } from "./parse";
 
@@ -121,9 +122,12 @@ export class SandboxProfile {
       const close = await this.#container.exec([
         "sh",
         "-c",
-        `pkill -TERM -o -x chrome && timeout 15 pidwait -o -x chrome`,
+        `if [ -d /run/desktop ]; then exec timeout 15 flock /run/desktop/lock python3 -I -c "$1" close "$2"; fi`,
+        "close-chrome",
+        browser,
+        DIRECTORY,
       ]);
-      if ((await close.exitCode) === 124) {
+      if ((await close.exitCode) !== 0) {
         this.#tell("Chrome did not finish closing. Recent profile changes may be missing.");
       }
     }
