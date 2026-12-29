@@ -4027,6 +4027,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".whole") === null && ${looked} === "Sheet, full size"`,
         );
+        // A picture that loads on the way changes the row's size, and the browser then snaps to another option.
+        const strayed = await page.run(`(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const [tabs, , sheet] = document.querySelectorAll(".view");
+          const draw = (ratio) => {
+            for (const one of document.querySelectorAll(".view")) one.style.setProperty("--ratio", ratio);
+          };
+          const strayed = [];
+          for (const [delay, ratio] of [[60, 0.45], [120, 0.45], [180, 1], [220, 1]]) {
+            tabs.click();
+            draw(ratio === 1 ? 0.45 : 1);
+            await wait(900);
+            sheet.click();
+            await wait(delay);
+            draw(ratio);
+            await wait(900);
+            if (sheet.ariaCurrent !== "true") strayed.push(delay);
+          }
+          return strayed.join();
+        })()`);
+        expect(strayed.value).toBe("");
         await press(".more-words");
         await until(`document.querySelector(".field").innerText.includes("Sheet")`);
         await write("smaller");

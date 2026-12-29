@@ -18,6 +18,8 @@ const HIGH = { least: 150, most: 420 };
 const NARROWEST = 0.45;
 // agent-default (not a user rule): 2026-12-29 — a picture that would take less than this share of the width when shown whole is scrolled instead.
 const LEAST_WIDTH = 0.55;
+// agent-default (not a user rule): 2026-12-29 — a row that hasn't scrolled for this long has come to rest; not every Safari says so itself.
+const REST_MS = 150;
 const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
 type Looked = Pick<AskOption, "label" | "shows">;
@@ -86,8 +88,19 @@ function useSnapped(
   index: number,
   onIndex: (index: number) => void,
 ) {
-  /** Where a press sends it, until it is there. */
+  /** Where a press sends it, until it rests there: a picture that loads on the way has the browser snap back. */
   const aim = useRef<number>(undefined);
+  const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [arrive] = useState(() => () => {
+    clearTimeout(rest.current);
+    rest.current = setTimeout(() => {
+      const element = row.current;
+      if (aim.current !== undefined && element !== null) {
+        centre(element, aim.current, "instant");
+      }
+      aim.current = undefined;
+    }, REST_MS);
+  });
   const latest = useRef({ index, onIndex });
   const isFirst = useRef(true);
   useLayoutEffect(() => {
@@ -98,6 +111,7 @@ function useSnapped(
     } else if (row.current !== null && nearest(row.current) !== index) {
       aim.current = index;
       centre(row.current, index, "smooth");
+      arrive();
     }
   });
   useEffect(() => {
@@ -107,7 +121,7 @@ function useSnapped(
     }
     let isTouched = false;
     const resized = new ResizeObserver(() => {
-      if (!isTouched && aim.current === undefined) {
+      if (!isTouched) {
         centre(element, latest.current.index, "instant");
       }
     });
@@ -116,10 +130,12 @@ function useSnapped(
       resized.observe(child);
     }
     const scrolled = () => {
-      const at = nearest(element);
       if (aim.current !== undefined) {
-        aim.current = at === aim.current ? undefined : aim.current;
-      } else if (at !== latest.current.index) {
+        arrive();
+        return;
+      }
+      const at = nearest(element);
+      if (at !== latest.current.index) {
         latest.current.onIndex(at);
       }
     };
@@ -136,6 +152,7 @@ function useSnapped(
     element.addEventListener("touchcancel", left, { passive: true });
     element.addEventListener("wheel", taken, { passive: true });
     return () => {
+      clearTimeout(rest.current);
       resized.disconnect();
       element.removeEventListener("scroll", scrolled);
       element.removeEventListener("touchstart", taken);
@@ -143,7 +160,7 @@ function useSnapped(
       element.removeEventListener("touchcancel", left);
       element.removeEventListener("wheel", taken);
     };
-  }, [row]);
+  }, [row, arrive]);
 }
 
 const middleOf = (element: Element): number => {
