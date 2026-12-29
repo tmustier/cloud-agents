@@ -1,3 +1,4 @@
+import { markedPng } from "./region-png";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,7 +122,9 @@ describe("paired runner reads", () => {
       args,
       runnerReads(() => connection),
     );
-    expect(sent.mock.calls.map(([op]) => op)).toEqual(["process"]);
+    const [read, ...preparation] = sent.mock.calls.map(([op]) => op);
+    expect(read).toBe("process");
+    expect(new Set(preparation)).toEqual(new Set(["exec"]));
     expect(actual).toEqual(expected);
     expect(actual[0]?.structuredOutput).toBe("⚡ one\n⚡ two");
     expect(actual[1]?.structuredOutput).toBe(actual[1]?.output?.[0]);
@@ -133,6 +136,23 @@ describe("paired runner reads", () => {
     expect(actual[5]?.isError).toBe(true);
     expect(actual[6]?.details).toHaveProperty("truncation");
     expect(actual[7]?.output?.[0]?.type).toBe("image");
+  });
+
+  it("fits a runner image to the actual model and returns a requested region at full size", async () => {
+    const path = join(cwd, "large study.png");
+    await writeFile(path, markedPng(1400, 820));
+    const args = [{ path }, { path, region: { x: 700, y: 120, width: 700, height: 700 } }];
+    const [preview, region] = await run(
+      args,
+      runnerReads(() => connection),
+    );
+    expect(preview?.diagnostics?.[0]?.message).toMatch(/1400x820.*700x410/);
+    expect(preview?.details).toEqual({ imageUnsupportedByModel: "text-only" });
+    const image = region?.output?.[0];
+    expect(image?.type).toBe("image");
+    if (image?.type === "image") {
+      expect(Buffer.from(image.data, "base64").readUInt32BE(20)).toBe(700);
+    }
   });
 
   it("uses the serial reader on old daemons without process support", async () => {

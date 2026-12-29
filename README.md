@@ -120,6 +120,8 @@ The users of a deployment are one workspace; each has their own `Control`. An ag
 
 `cloud-agents runners add mac --save && cloud-agents runner start mac` pairs a machine; `start --target runner:mac` runs an agent there instead of in a sandbox. `runner start mac --share-network` lets sandboxes browse through that machine (`cloud-agents network <agent> on`). Share only a computer you trust: it sees plain HTTP, cookies included. The agent can switch this itself, so it is not a firewall.
 
+For large pictures, `read` prepares a preview on the machine holding the file. A `region` of `{ "x": 2000, "y": 0, "width": 800, "height": 600 }` reads the original pixels, counted from the top left. Both operations use Python 3 and Pillow. Sandboxes have them. A runner can use an installed Pillow or one already in the local `uv` cache; without it the agent gets a diagnostic rather than a preview.
+
 ### Saved Chrome sign-ins
 
 Manage profiles under Settings → Chrome profiles or with `cloud-agents profiles create Travel`, then pick one in New agent, an agent's menu, `agent_start`, or `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.

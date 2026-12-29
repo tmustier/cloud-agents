@@ -1,3 +1,5 @@
+import { inflateSync } from "node:zlib";
+import { markedPng } from "./region-png";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -602,7 +604,52 @@ describe("readImagesSafely", () => {
     expect(results.find((result) => result.toolCallId === "missing.png")?.isError).toBe(true);
   });
 
-  it("tells the model to crop an image that is too large, and only that", async () => {
+  it("shows a scaled preview, maps coordinates and reads a pixel of the original, not the preview", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const path = "a scan 'page' [2].png";
+    await writeFile(join(cwd, path), markedPng(2002, 501));
+    const calls = [
+      read(path),
+      fauxToolCall(
+        "read",
+        { path, region: { x: 2000, y: 500, width: 1, height: 1 } },
+        { id: "region" },
+      ),
+      fauxToolCall(
+        "read",
+        { path, region: { x: 2002, y: 500, width: 1, height: 1 } },
+        { id: "outside" },
+      ),
+      fauxToolCall(
+        "read",
+        { path, region: { x: 0, y: 0, width: 2001, height: 1 } },
+        { id: "too-wide" },
+      ),
+    ];
+    const messages = await runReads(new NodeExecutionEnv({ cwd }), [
+      fauxAssistantMessage(calls, { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    const results = messages.filter((message) => message.role === "toolResult");
+    const result = (id: string) => results.find((message) => message.toolCallId === id);
+    const bytes = (id: string) =>
+      Buffer.from(
+        result(id)?.content.find((block) => block.type === "image")?.data ?? "",
+        "base64",
+      );
+    expect(JSON.stringify(result(path))).toMatch(
+      /2002x501.*2000x500.*1\.001.*small details.*region/i,
+    );
+    expect(bytes(path).readUInt32BE(16)).toBe(2000);
+    const crop = bytes("region");
+    expect(crop.readUInt32BE(16)).toBe(1);
+    const start = crop.indexOf("IDAT") + 4;
+    expect([...inflateSync(crop.subarray(start))]).toEqual([0, 255, 0, 0]);
+    expect(result("outside")?.isError).toBe(true);
+    expect(result("too-wide")?.isError).toBe(true);
+  });
+
+  it("keeps the crop advice if an oversized image cannot be decoded and leaves small images unchanged", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "images-"));
     await writeFile(join(cwd, "large.png"), pngOf(2064, 1116));
     await writeFile(join(cwd, "small.png"), pngOf(640, 480));

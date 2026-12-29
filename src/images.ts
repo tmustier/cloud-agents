@@ -23,11 +23,13 @@ import type {
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
-import { obj, str } from "@earendil-works/pi-schema";
+import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { DEFAULT_IMAGE_LIMITS, imageLimits } from "@earendil-works/pi-durable/tools";
+import { int, obj, str } from "@earendil-works/pi-schema";
 
 import { codexAudio, takesAudio } from "./audio";
-import { isJsonObject } from "./parse";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import prepare from "./read-image.py?raw";
 import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
@@ -569,10 +571,22 @@ async function waitForImageCommands(args: unknown, api: ToolExecutionApi, contex
   }
 }
 
-/**
- * `extension` with its `read` tool fit for images: one call at a time, so parallel reads never hold several images in
- * memory, and advice to crop an image that is too large, as shrinking one loses its detail.
- */
+// agent-default (not a user rule): 2026-12-29 — space for the JSON header, dimensions and coordinate advice.
+const PREVIEW_OVERHEAD = 4096;
+const REGION = obj(
+  {
+    x: int({ minimum: 0 }),
+    y: int({ minimum: 0 }),
+    width: int({ minimum: 1 }),
+    height: int({ minimum: 1 }),
+  },
+  {
+    description:
+      "Read these original pixels at full resolution. x,y are the zero-based top-left corner; width,height are the size.",
+  },
+);
+
+/** Keeps image preparation serial while letting a paired runner batch ordinary file reads. */
 export function readImagesSafely<Tool extends ToolRegistration>(
   extension: Extension<Tool>,
   onRunner?: (
@@ -583,20 +597,28 @@ export function readImagesSafely<Tool extends ToolRegistration>(
 ): Extension<Tool> {
   let last: Promise<unknown> = Promise.resolve();
   const tools = extension.tools?.map((tool): Tool => {
-    if (tool.name !== "read") {
+    const { parameters } = tool;
+    if (tool.name !== "read" || !isJsonObject(parameters)) {
       return tool;
     }
+    const properties = isJsonObject(parameters.properties) ? parameters.properties : {};
     const execute: Tool["execute"] = async (args, api, context) => {
       await waitForImageCommands(args, api, context);
-      if (onRunner !== undefined) {
-        const local = await onRunner(args, api, context);
-        if (local !== undefined) {
-          return adviseCropping(local);
-        }
+      const region = isJsonObject(args) ? args.region : undefined;
+      const local = region === undefined ? await onRunner?.(args, api, context) : undefined;
+      if (local !== undefined && !tooLarge(local)) {
+        return local;
       }
       const result = last.then(async () => {
-        const read = await tool.execute(args, api, context);
-        return read.kind === undefined ? adviseCropping(read) : read;
+        const path = isJsonObject(args) && typeof args.path === "string" ? args.path : undefined;
+        if (region !== undefined && path !== undefined) {
+          return preparedRead(path, region, api, context);
+        }
+        const read = local ?? (await tool.execute(args, api, context));
+        if (read.kind !== undefined || !tooLarge(read) || path === undefined) {
+          return read;
+        }
+        return preparedRead(path, undefined, api, context, read);
       });
       last = result.catch(() => {});
       return result;
@@ -604,26 +626,108 @@ export function readImagesSafely<Tool extends ToolRegistration>(
     const { maxWidth, maxHeight } = DEFAULT_IMAGE_LIMITS;
     return {
       ...tool,
-      description: `${tool.description} Images fit up to ${maxWidth}×${maxHeight} pixels by default. Overlapping crops preserve small details in larger images.`,
+      parameters: { ...parameters, properties: { ...properties, region: REGION } },
+      description: `${tool.description} Large images return a preview (up to ${maxWidth}×${maxHeight} pixels by default). Use region in original pixels for full-resolution details.`,
       execute,
     };
   });
   return tools === undefined ? extension : { ...extension, tools };
 }
 
-const CROP_ADVICE =
-  "Crop it into overlapping parts that fit and read each one. Do not shrink it if small details matter, such as handwriting: shrinking loses them.";
-
-function adviseCropping(result: ToolExecutionResult): ToolExecutionResult {
-  const tooLarge = result.diagnostics?.some(
+function tooLarge(result: ToolExecutionResult) {
+  return result.diagnostics?.some(
     ({ code, message }) =>
       code === "unsupported_image" && /larger than|too large/.test(message ?? ""),
   );
-  if (tooLarge !== true) {
-    return result;
+}
+
+async function preparedRead(
+  path: string,
+  region: unknown,
+  api: ToolExecutionApi,
+  context: Context,
+  original?: ToolExecutionResult,
+): Promise<ToolExecutionResult> {
+  const { env } = api;
+  if (env === undefined) {
+    throw new Error("No execution environment is configured");
   }
-  const advice = { severity: "info", code: "crop_image", message: CROP_ADVICE } as const;
-  return { ...result, diagnostics: [...(result.diagnostics ?? []), advice] };
+  const ref = (await api.agent(context)).model;
+  const model = ref && api.models.getModel(ref.provider, ref.modelId);
+  const limits = imageLimits(model);
+  const absolute = getOrThrow(await env.absolutePath(path, context));
+  const args = ["-I", "-c", prepare, absolute, JSON.stringify({ ...limits, region })];
+  let output = "";
+  const run = async (command: Array<string>) => {
+    output = "";
+    let overflow = false;
+    const status = getOrThrow(
+      await env.exec(
+        [...command, ...args],
+        {
+          onOutput(text, _context, { stream }) {
+            if (stream === "stdout" && !overflow) {
+              overflow = output.length + text.length > limits.maxBytes + PREVIEW_OVERHEAD;
+              if (!overflow) {
+                output += text;
+              }
+            }
+          },
+        },
+        context,
+      ),
+    );
+    if (overflow) {
+      throw new Error("Image helper exceeded the model's size limit.");
+    }
+    return status.exitCode;
+  };
+  try {
+    let code = await run(["python3"]);
+    if (code === 78) {
+      code = await run(["uv", "run", "--offline", "--no-project", "--with", "pillow", "python"]);
+    }
+    if (code !== 0) {
+      throw new Error("Image preparation needs Python 3 with Pillow, installed or in uv's cache.");
+    }
+    const { error, data, message } = parseJsonObject(output);
+    if (typeof error === "string") {
+      throw new Error(error);
+    }
+    const mimeType = typeof data === "string" ? mimeTypeOf(data) : undefined;
+    if (
+      typeof data !== "string" ||
+      data.length > limits.maxBytes ||
+      !mimeType ||
+      typeof message !== "string"
+    ) {
+      throw new Error("Invalid image preparation result.");
+    }
+    const block = { type: "image", data, mimeType } as const;
+    return {
+      output: [block],
+      structuredOutput: block,
+      diagnostics: [{ severity: "info", code: "image", message }],
+      ...(model &&
+        !model.input.includes("image") && { details: { imageUnsupportedByModel: model.id } }),
+    };
+  } catch (error) {
+    context.abortSignal?.throwIfAborted();
+    const reason = formatError(error);
+    if (original !== undefined) {
+      const advice = {
+        severity: "info",
+        code: "crop_image",
+        message: `Preview unavailable: ${reason} Crop it into overlapping parts that fit and read each one.`,
+      } as const;
+      return { ...original, diagnostics: [...(original.diagnostics ?? []), advice] };
+    }
+    return {
+      output: [],
+      isError: true,
+      diagnostics: [{ severity: "error", code: "image_region", message: reason }],
+    };
+  }
 }
 
 /** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */

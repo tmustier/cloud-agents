@@ -1001,6 +1001,23 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("GET", `/agents/${agentId}/entries/999999`)).status).toBe(404);
   });
 
+  it("reads a scaled preview of a file larger than the model accepts and then a full-resolution region", async () => {
+    const { agentId, status } = await runAgent(`In bash, create a scan with this command:
+python3 - <<'PY'
+import os
+from PIL import Image
+image = Image.frombytes('RGB', (3000, 2400), os.urandom(3000*2400*3))
+image.paste('blue', (2500,2000,3000,2400))
+image.save('/tmp/scan.png')
+PY
+Then use read twice on /tmp/scan.png: first the whole scan without a region, then with region {"x":2500,"y":2000,"width":500,"height":400}. Reply with the colour of the region.`);
+    expect(status).toBe("done");
+    const shown = await resultsOf(agentId);
+    expect(shown).toContain("Original 3000x2400; preview");
+    expect(shown).toContain("Full-resolution 500x400 region");
+    expect(shown.match(/\[image\]/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("reads and remembers more image data than its memory holds", async () => {
     // 60 images of 1.2 MB as base64. Before images were stored apart from the transcript, 30 to 36 ended the agent.
     const { agentId, status } = await runAgent(
