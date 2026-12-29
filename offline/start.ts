@@ -145,7 +145,6 @@ if (import.meta.main) {
 The page:    ${url}
 The CLI:     CLOUD_AGENTS_URL=${url} CLOUD_AGENTS_TOKEN=${token} node cli/cloud-agents.ts ls
 The model:   repeats what you write, and calls the tools you name on lines such as
-             /work 600    (it is at work for ten minutes, for a picture of that)
              /schedule {"action":"list"}
              /tool_search {"query":"superhuman send email"}
              /superhuman__send_email {"to":"a@example.com","body":"Hello"}
