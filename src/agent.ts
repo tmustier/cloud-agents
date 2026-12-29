@@ -8,6 +8,7 @@ import type {
   Context as PiContext,
   CredentialStore,
   ImageContent,
+  Provider,
   ToolCall,
   Usage,
   UserMessage,
@@ -31,6 +32,7 @@ import {
   configure,
 } from "@earendil-works/pi-durable";
 import type {
+  CompactionSettings,
   EntryId,
   EntryRecord,
   Extension,
@@ -167,8 +169,8 @@ import {
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
-  modelOptions,
   modelProviders,
+  modelsOf,
   parseModes,
   persistentInstructions,
   providerWithModes,
@@ -248,6 +250,8 @@ import { BridgeMachine } from "./antigravity/machine";
 import type { KeptBridge } from "./antigravity/machine";
 import { offeredIn, planModels, withContextWindow } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
+import { NO_PROVIDERS, ownProvidersFrom, withOwn } from "./own-providers";
+import type { OwnProviders } from "./own-providers";
 import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
@@ -518,6 +522,9 @@ export class Agent extends DurableObject<Env> {
   readonly lifecycle: Lifecycle<Env>;
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
   readonly #models = createModels({ credentials: this.#credentials() });
+  #compaction: CompactionSettings = {};
+  /** Has a provider of models heed what is this conversation's. */
+  #wrapProvider: (provider: Provider) => Provider = (provider) => provider;
   #piSession: SessionConnection | undefined;
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
@@ -913,36 +920,30 @@ export class Agent extends DurableObject<Env> {
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
         this.#models.setProvider(this.#antigravityProvider(images));
-        const providers = modelProviders();
-        const compaction = compactionSettings(
-          providers.flatMap((provider) => provider.getModels()),
-        );
-        for (const provider of providers) {
-          this.#models.setProvider(
-            providerWithHeaders(
-              providerWithImages(
-                providerWithoutSteps(
-                  providerWithBriefSummaries(providerWithModes(provider, selected)),
-                ),
-                images,
+        this.#wrapProvider = (provider) =>
+          providerWithHeaders(
+            providerWithImages(
+              providerWithoutSteps(
+                providerWithBriefSummaries(providerWithModes(provider, selected)),
               ),
-              (response) => {
-                const now = Date.now();
-                this.#retries.heard(response, now);
-                const heard = limitsIn(provider.id, response.headers, now);
-                if (heard !== undefined) {
-                  this.#plans[provider.id] = heard;
-                }
-              },
+              images,
             ),
+            (response) => {
+              const now = Date.now();
+              this.#retries.heard(response, now);
+              const heard = limitsIn(provider.id, response.headers, now);
+              if (heard !== undefined) {
+                this.#plans[provider.id] = heard;
+              }
+            },
           );
-        }
+        await this.#learnProviders();
         const instrumented = instrument({
           models: this.#models,
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: () => ({
-            compaction,
+            compaction: this.#compaction,
             // agent-default (not a user rule): 2026-12-29 — take all waiting steers together at each model step.
             steeringMode: "all",
             retry: this.#retries.policy(Date.now()),
@@ -1101,6 +1102,24 @@ export class Agent extends DurableObject<Env> {
       usesAntigravity(owner, this.#selfId(), this.ctx.storage.kv.get<AgentRecord>("record")) &&
       this.#antigravity.consumeSignInTicket(ticket)
     );
+  }
+
+  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
+  async #learnProviders(): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const last = kv.get<OwnProviders>("ownProviders");
+    const own = await ownProvidersFrom(async () => {
+      const owner = await this.#owner();
+      return this.#controlFor(owner).ownProviders(owner);
+    }, last);
+    if (JSON.stringify(own) !== JSON.stringify(last ?? NO_PROVIDERS)) {
+      kv.put("ownProviders", own);
+    }
+    const providers = await withOwn(modelProviders(), own);
+    for (const provider of providers) {
+      this.#models.setProvider(this.#wrapProvider(provider));
+    }
+    this.#compaction = compactionSettings(providers.flatMap((provider) => provider.getModels()));
   }
 
   #antigravityProvider(images: SqlImageStore) {
@@ -2263,12 +2282,7 @@ export class Agent extends DurableObject<Env> {
           if (target === undefined) {
             return toolSays(`No agent ${id}. Use agents_list.`, true);
           }
-          const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
-          const change = readSettings(
-            args,
-            target.model,
-            modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
-          );
+          const change = readSettings(args, target.model, await modelsOf(control, owner));
           if ("error" in change) {
             return toolSays(`${change.error}. Nothing was changed.`, true);
           }
@@ -3598,6 +3612,12 @@ export class Agent extends DurableObject<Env> {
       }
     }
     const pi = await this.harness.pi();
+    if (change.model !== undefined) {
+      const { provider, modelId } = parseModel(change.model);
+      if (this.#models.getModel(provider, modelId) === undefined) {
+        await this.#learnProviders();
+      }
+    }
     await pi.commit(async (tx) => {
       const previous = (await tx.doc(AgentDoc, ROOT_CONVERSATION_ID)).model;
       const model = change.model === undefined ? previous : parseModel(change.model);
@@ -3980,6 +4000,7 @@ export class Agent extends DurableObject<Env> {
   async #connectPi(session: string): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
+    await this.#learnProviders();
     const { 0: client, 1: server } = new WebSocketPair();
     server.accept();
     const previous = this.#piSession;
@@ -4820,10 +4841,11 @@ export class Agent extends DurableObject<Env> {
     return answerText(message);
   }
 
-  /** The model that says what `answer` came to: its maker's small one, or for the Antigravity CLI, which is no model to ask, the watchdog's. */
+  /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */
   async #judgeOf(answer: AssistantMessage, record: AgentRecord): Promise<typeof LUNA | undefined> {
-    if (answer.provider !== ANTIGRAVITY) {
-      return judgeModelFor(answer);
+    const small = judgeModelFor(answer);
+    if (small !== undefined) {
+      return small;
     }
     const signIn = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
     return signIn === undefined ? undefined : LUNA;

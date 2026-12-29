@@ -11,6 +11,7 @@ import type {
 } from "../src/connector-policy.ts";
 import type { ClosedService } from "../src/connector-directory.ts";
 import type { LoginStep } from "../src/logins.ts";
+import type { CustomProvider } from "../src/own-providers.ts";
 import type { SignInRow } from "../src/models.ts";
 import type {
   AgentRecord,
@@ -434,6 +435,10 @@ export const api = {
   answerLogin: (id: string, answer: string) =>
     write<LoginStep>(`/logins/${id}`, { answer }, PROVIDER_TIMEOUT_MS),
   cancelLogin: (id: string) => remove(`/logins/${id}`),
+  /** Adds a model provider that Pi doesn't know, once it has listed its models unless they are named. */
+  addProvider: (of: Omit<CustomProvider, "id"> & { key: string }) =>
+    write<CustomProvider>("/providers", of, PROVIDER_TIMEOUT_MS),
+  removeProvider: (id: string) => remove(`/providers/${encodeURIComponent(id)}`),
   credentials: () => read<Array<CredentialSummary>>("/credentials"),
   setKey: (name: string, key: string) =>
     change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),

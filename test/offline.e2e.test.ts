@@ -1882,6 +1882,110 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   const listing = async (id: string) => (await rows("/agents")).find((row) => row["id"] === id);
 
+  it("signs in to Grok and Radius, takes a provider of the owner's own, and has agents run on each", async () => {
+    const offered = async (provider: string) => {
+      const { json } = await worker.api("GET", "/models");
+      const models = isJsonObject(json) && Array.isArray(json["models"]) ? json["models"] : [];
+      return models
+        .filter(isJsonObject)
+        .map(({ id }) => String(id))
+        .filter((id) => id.startsWith(`${provider}/`));
+    };
+    const signsIn = async (provider: string) => {
+      const { json: first } = await worker.api("POST", "/logins", { provider });
+      expect(first).toMatchObject({ state: "waiting", code: { text: "OFF-LINE" } });
+      const id = isJsonObject(first) ? String(first["id"]) : "";
+      await vi.waitFor(async () => {
+        expect((await worker.api("GET", `/logins/${id}`)).json).toMatchObject({ state: "done" });
+      }, WAIT);
+    };
+    expect(await offered("xai")).toEqual([]);
+    await signsIn("xai");
+    expect(await offered("xai")).toContain("xai/grok-4.7");
+    await says(await start("Hello", { model: "xai/grok-4.7" }), "assistant", "Grok says hello");
+
+    await signsIn("radius");
+    expect(await offered("radius")).toEqual(["radius/only-on-the-list"]);
+    const agent = await start("Hello", { model: "radius/only-on-the-list" });
+    await says(agent, "assistant", "Radius says hello as only-on-the-list");
+
+    const own = { name: "House", baseUrl: "https://models.example.test/v1/" };
+    const api = "openai-completions";
+    await expect(worker.api("POST", "/providers", { ...own, api, key: "wrong" })).rejects.toThrow(
+      "House answered 401 when asked for its models.",
+    );
+    expect(await offered("custom-house")).toEqual([]);
+    await worker.api("POST", "/providers", { ...own, api, key: "offline-key" });
+    await expect(
+      worker.api("POST", "/providers", { ...own, api, key: "offline-key" }),
+    ).rejects.toThrow("There is already a provider called House.");
+    expect(await offered("custom-house")).toEqual(["custom-house/house/model-1"]);
+    await worker.api("POST", `/agents/${agent}/settings`, { model: "custom-house/house/model-1" });
+    await worker.api("POST", `/agents/${agent}/messages`, { text: "Hello again" });
+    await says(agent, "assistant", "You said: Hello again");
+    expect((await rows(`/agents`)).find(({ id }) => id === agent)).toMatchObject({
+      model: "custom-house/house/model-1",
+    });
+
+    await worker.api("DELETE", "/providers/custom-house");
+    expect(await offered("custom-house")).toEqual([]);
+    expect(await rows("/credentials")).not.toContainEqual(
+      expect.objectContaining({ provider: "custom-house" }),
+    );
+    await worker.api("DELETE", "/credentials/xai");
+    await worker.api("DELETE", "/credentials/radius");
+  });
+
+  it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
+    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const until = (expression: string) =>
+      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const shows = (text: string) =>
+      until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
+    const open = (item: string) =>
+      until(
+        `(() => { const row = ${within("New provider", item)}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
+      );
+    const press = (label: string) =>
+      until(
+        `(() => { const button = [...document.querySelectorAll('section[aria-label="New provider"] button')].find((one) => [one.ariaLabel, one.textContent].includes(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
+      );
+    const fill = async (field: string, text: string) => {
+      await until(
+        `(() => { const input = [...document.querySelectorAll('section[aria-label="New provider"] input')].find((one) => (one.ariaLabel ?? one.closest('label')?.textContent ?? '').startsWith(${JSON.stringify(field)})); input?.focus(); return input !== undefined && document.activeElement === input; })()`,
+      );
+      await page.type(text);
+    };
+    try {
+      await open("Add provider");
+      await fill("Search providers", "workers ai");
+      await press("Add key: Cloudflare Workers AI");
+      await fill("Enter Cloudflare API key", "cf-key");
+      await press("Continue");
+      await fill("Enter Cloudflare account ID", "cf-account");
+      await press("Continue");
+      await until(`${within("Models", "Cloudflare Workers AI")} !== undefined`);
+      const { json } = await worker.api("GET", "/models");
+      expect(JSON.stringify(json)).toContain('"cloudflare-workers-ai/');
+
+      await open("Add custom provider");
+      await fill("Name", "Page gateway");
+      await fill("Address", "https://models.example.test/v1");
+      await fill("API key", "wrong");
+      await press("Add");
+      await shows("Page gateway answered 401 when asked for its models.");
+      await fill("Models", "named-here");
+      await press("Add");
+      await until(`${within("Models", "Page gateway")} !== undefined`);
+      const named = await worker.api("GET", "/models");
+      expect(JSON.stringify(named.json)).toContain('"custom-page-gateway/named-here"');
+    } finally {
+      await page.close();
+      await worker.api("DELETE", "/credentials/cloudflare-workers-ai");
+      await worker.api("DELETE", "/providers/custom-page-gateway");
+    }
+  });
+
   it("says in the list that a rate limit holds an agent up, and goes on once the model takes it", async () => {
     const id = await start('Hold on\n/refuse {"times":2,"status":429}');
     await vi.waitFor(async () => {

@@ -1607,6 +1607,7 @@ const settings = {
       provider: "anthropic",
       name: "Anthropic",
       subscription: "Anthropic (Claude Pro/Max)",
+      signsIn: true,
       takesKey: true,
       signedIn: stored("anthropic", "oauth", 12),
     },
@@ -1614,10 +1615,20 @@ const settings = {
       provider: "openai-codex",
       name: "OpenAI Codex",
       subscription: "OpenAI (ChatGPT Plus/Pro)",
+      signsIn: true,
       takesKey: false,
     },
-    { provider: "openrouter", name: "OpenRouter", takesKey: true },
-    { provider: "opencode-go", name: "OpenCode Go", takesKey: true },
+    {
+      provider: "xai",
+      name: "xAI",
+      subscription: "xAI (Grok/X subscription)",
+      signsIn: true,
+      takesKey: true,
+    },
+    { provider: "radius", name: "Radius", signsIn: true, takesKey: true },
+    { provider: "openrouter", name: "OpenRouter", signsIn: true, takesKey: true },
+    { provider: "opencode-go", name: "OpenCode Go", signsIn: false, takesKey: true },
+    { provider: "mistral", name: "Mistral", signsIn: false, takesKey: true },
   ],
   keys: [stored("github", "api_key", 40), stored("slack-bot", "api_key", 40)],
   connectors: [
@@ -1723,7 +1734,9 @@ const settings = {
 /** A sign-in as the Worker steps through it: Claude asks for a code to paste, ChatGPT shows one to type. */
 function loginStep(id, provider, method) {
   const step = { id, provider, state: "waiting" };
-  if (provider === "anthropic" || method === "browser") {
+  if (method === "api_key") {
+    step.ask = { message: "Enter the API key", secret: true };
+  } else if (provider === "anthropic" || method === "browser") {
     step.open = { url: "https://claude.ai/oauth/authorize?client_id=preview" };
     step.ask = {
       message: "Paste the code Anthropic shows after you sign in:",
@@ -1732,6 +1745,7 @@ function loginStep(id, provider, method) {
     };
   } else {
     step.code = { url: "https://auth.openai.com/codex/device", text: "ND75-5SR1P" };
+    step.takesLink = provider === "openai-codex";
   }
   return step;
 }
@@ -1752,7 +1766,11 @@ function settingsAnswer(method, kind, id, body, query) {
       return settings.signIns;
     }
     const step = loginStep(randomUUID(), body.provider, body.method);
-    settings.logins.set(step.id, { step, polls: 0 });
+    settings.logins.set(step.id, {
+      step,
+      polls: 0,
+      type: body.method === "api_key" ? "api_key" : "oauth",
+    });
     return step;
   }
   if (kind === "logins") {
@@ -1771,9 +1789,26 @@ function settingsAnswer(method, kind, id, body, query) {
       };
     } else if (method === "POST" || login.polls > 3) {
       login.step = { id, provider: login.step.provider, state: "done" };
-      signIn(login.step.provider, "oauth");
+      signIn(login.step.provider, login.type);
     }
     return login.step;
+  }
+  if (kind === "providers") {
+    if (method === "POST") {
+      const provider = `custom-${body.name.toLowerCase().replaceAll(/[^a-z\d]+/g, "-")}`;
+      const added = {
+        provider,
+        name: body.name,
+        signsIn: false,
+        takesKey: true,
+        isCustom: true,
+        signedIn: stored(provider, "api_key", 0),
+      };
+      settings.signIns.push(added);
+      return { ...body, id: provider };
+    }
+    settings.signIns = settings.signIns.filter((one) => one.provider !== id);
+    return { ok: true };
   }
   if (kind === "credentials") {
     const row = settings.signIns.find((one) => one.provider === id);

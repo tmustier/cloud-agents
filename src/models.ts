@@ -1,9 +1,6 @@
 import { getSupportedThinkingLevels, lazyStream } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
@@ -11,6 +8,8 @@ import { isSummaryRequest } from "./brief-summaries.ts";
 import { providerWithLimitReasons } from "./chatgpt-limits.ts";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import type { CompactionSettings, JsonObject } from "@earendil-works/pi-durable";
+import { ownProvidersFrom, withOwn } from "./own-providers.ts";
+import type { CustomProvider, OwnProviders } from "./own-providers.ts";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
@@ -53,13 +52,26 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
+/**
+ * Providers that need more than Pi's sign-in asks for: an AWS or Google Cloud login on the machine Pi runs on, or for
+ * Azure the address of your own resource, which Pi reads from its environment.
+ */
+const NEED_A_MACHINE: ReadonlySet<string> = new Set(["amazon-bedrock", "google-vertex", "azure"]);
+
+/** Pi's model providers that work here, some asked in a way of our own. */
 export function modelProviders(): Array<Provider> {
-  return [
-    cachedForAnHour(anthropicProvider()),
-    providerWithLimitReasons(overEvents(openaiCodexProvider())),
-    openrouterProvider(),
-    opencodeGoProvider(),
-  ];
+  return builtinProviders()
+    .filter((provider) => !NEED_A_MACHINE.has(provider.id) && provider.getModels().length > 0)
+    .map((provider) => {
+      switch (provider.id) {
+        case "anthropic":
+          return cachedForAnHour(provider);
+        case "openai-codex":
+          return providerWithLimitReasons(overEvents(provider));
+        default:
+          return provider;
+      }
+    });
 }
 
 // agent-default (not a user rule): 2026-12-28 — Thomas proposed 500k and left the choice between that and 400k to the agent.
@@ -94,20 +106,32 @@ export type SignIn = {
   name: string;
   /** The subscription its sign-in uses, when it has one. */
   subscription?: string;
+  /** Whether it has a sign-in, to a subscription or to an account that pays by use. */
+  signsIn: boolean;
   takesKey: boolean;
+  /** Described by the owner. */
+  isCustom?: true;
 };
 
 export type SignInRow = SignIn & { signedIn?: CredentialSummary };
 
-export function signIns(): Array<SignIn> {
+export function signIns(custom: ReadonlyArray<CustomProvider> = []): Array<SignIn> {
   return [
     ...modelProviders().map(({ id, name, auth }) => ({
       provider: id,
       name,
       ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
+      signsIn: auth.oauth !== undefined,
       takesKey: auth.apiKey?.login !== undefined,
     })),
     ANTIGRAVITY_SIGN_IN,
+    ...custom.map(({ id, name }) => ({
+      provider: id,
+      name,
+      signsIn: false,
+      takesKey: true,
+      isCustom: true as const,
+    })),
   ];
 }
 
@@ -124,16 +148,41 @@ const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
   compactsAt: compactsAt(model),
 });
 
-/** The models of the providers in `signedIn`, and of the owner's Antigravity `plan` if they are signed in to that. */
-export function modelOptions(signedIn: ReadonlySet<string>, plan?: PlanModels): Array<ModelOption> {
+/** The models of those `providers` that are in `signedIn`, and of the owner's Antigravity `plan` if they are signed in to that. */
+export function modelOptions(
+  signedIn: ReadonlySet<string>,
+  plan?: PlanModels,
+  providers: ReadonlyArray<Provider> = modelProviders(),
+): Array<ModelOption> {
   return [
-    ...modelProviders()
+    ...providers
       .filter((provider) => signedIn.has(provider.id))
       .flatMap((provider) => provider.getModels().map((model) => optionOf(provider.name, model))),
     ...(plan === undefined ? [] : planModels(plan)).map((model) =>
       optionOf(ANTIGRAVITY_SIGN_IN.name, model),
     ),
   ];
+}
+
+/** What `control` says its owner can choose from. */
+export async function modelsOf(
+  control: {
+    credentialInfo: (owner: string) => Promise<Array<CredentialSummary>>;
+    antigravityPlan: (owner: string) => Promise<PlanModels | undefined>;
+    ownProviders: (owner: string) => Promise<OwnProviders>;
+  },
+  owner: string,
+): Promise<Array<ModelOption>> {
+  const [signedIn, plan, own] = await Promise.all([
+    control.credentialInfo(owner),
+    control.antigravityPlan(owner),
+    ownProvidersFrom(() => control.ownProviders(owner)),
+  ]);
+  return modelOptions(
+    new Set(signedIn.map(({ provider }) => provider)),
+    plan,
+    await withOwn(modelProviders(), own),
+  );
 }
 
 export function parseThinking(value: unknown): ModelThinkingLevel | undefined {

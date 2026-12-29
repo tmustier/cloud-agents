@@ -1,4 +1,4 @@
-import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
 import { formatError } from "./parse";
 
 /** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
@@ -10,19 +10,30 @@ export type LoginStep = {
   open?: { url: string; instructions?: string };
   /** A code to type on the page at `url`. */
   code?: { url: string; text: string };
+  /** Whether the provider also signs in by a link whose last page is pasted here. */
+  takesLink?: true;
   /** What the person has to answer. With `options`, one of their ids. */
   ask?: {
     message: string;
     placeholder?: string;
     secret: boolean;
+    /** Whether no answer is one too. */
+    isOptional?: true;
     options?: Array<{ id: string; label: string }>;
   };
   note?: string;
   error?: string;
 };
 
-/** Runs a provider's sign-in with `interaction`, and keeps the sign-in it ends with. */
-export type RunLogin = (provider: string, interaction: AuthInteraction) => Promise<void>;
+/** Runs a provider's sign-in with `interaction`, or asks for its key, and keeps what it ends with. */
+export type RunLogin = (
+  provider: string,
+  interaction: AuthInteraction,
+  type: AuthType,
+) => Promise<void>;
+
+/** The method that asks for a provider's key, and whatever else it needs with one, rather than signing in. */
+export const BY_KEY = "api_key";
 
 type Session = {
   step: LoginStep;
@@ -34,7 +45,7 @@ type Session = {
 };
 
 /** The ways of signing in that need no browser on the machine that asks, by the names pi-ai's flows give them. */
-const WITHOUT_A_BROWSER: ReadonlySet<string> = new Set(["copy_code", "device_code"]);
+const WITHOUT_A_BROWSER: ReadonlySet<string> = new Set(["copy_code", "device_code", "device-code"]);
 
 // agent-default (not a user rule): 2026-12-26 — a provider's device code lasts 15 minutes.
 const LASTS_MS = 20 * 60 * 1000;
@@ -101,6 +112,8 @@ export class Logins {
         const asked: NonNullable<LoginStep["ask"]> = {
           message: prompt.message,
           secret: prompt.type === "secret",
+          // Pi says it in words alone: "GitHub Enterprise URL/domain (blank for github.com)".
+          ...(/\(blank for /.test(prompt.message) && { isOptional: true }),
           ...("placeholder" in prompt &&
             prompt.placeholder !== undefined && { placeholder: prompt.placeholder }),
           ...(options !== undefined && { options }),
@@ -130,6 +143,9 @@ export class Logins {
           return ask(prompt);
         }
         const options = prompt.options.map(({ id, label }) => ({ id, label }));
+        if (options.some(({ id }) => id === "browser")) {
+          change((step) => ({ ...step, takesLink: true }));
+        }
         const chosen =
           options.find(({ id }) => id === method) ??
           (method === undefined ? options.find(({ id }) => WITHOUT_A_BROWSER.has(id)) : undefined);
@@ -143,7 +159,10 @@ export class Logins {
           };
           change((step) => ({ ...step, open }));
         } else if (event.type === "device_code") {
-          const code = { url: event.verificationUri, text: event.userCode };
+          const code = {
+            url: event.verificationUriComplete ?? event.verificationUri,
+            text: event.userCode,
+          };
           change((step) => ({ ...step, code }));
         } else {
           change((step) => ({ ...step, note: event.message }));
@@ -151,7 +170,7 @@ export class Logins {
       },
     };
     this.#stayWhileWaiting();
-    void this.#run(provider, interaction).then(
+    void this.#run(provider, interaction, method === BY_KEY ? "api_key" : "oauth").then(
       () => change((step) => ({ ...step, state: "done" })),
       (error: unknown) => change((step) => ({ ...step, state: "failed", error: whyOf(error) })),
     );
