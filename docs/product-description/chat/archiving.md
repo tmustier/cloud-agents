@@ -8,9 +8,9 @@ Archive is not a permanent file store. A sandbox backup becomes eligible for del
 
 ## The simple case
 
-Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once. A small “Archived” notice names it and offers Undo. Open Archived at the bottom of the list to read it again. The bar now offers “Restore” and the box says “Send to restore”.
+Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once. A small “Archived” notice names it and offers Undo. Open [Archive](../list/places.md) to read it again. The bar now offers “Restore” and the box says “Send to restore”.
 
-A chat with a daily reminder takes a different path. [The choice on a phone](../pictures/current/archive-with-schedule.png) is “End the schedule and archive” or “Keep it, hide until it has news”. Closing the sheet does neither. The second choice puts the family in Later. It does not stop the schedule.
+A chat with a daily reminder takes a different path. [The choice on a phone](../pictures/current/archive-with-schedule.png) is “End the schedule and archive” or “Keep it, hide until it has news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
 
 ## The interaction, event by event
 

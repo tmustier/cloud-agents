@@ -2,7 +2,7 @@
 
 ## Summary
 
-A question on a row is a preview and link, not a set of answers. The owner answers in chat. Approvals are different: the list can show the actual request with “Approve” and “Don’t”.
+A question on a row is a preview and link, not a set of answers. The owner answers in chat, or on a card in [Focus](places.md). That goes for approvals too.
 
 ## The simple case
 
@@ -28,7 +28,7 @@ The list observes changes to the open questions and agent state. It need not wai
 
 ### When it ends
 
-The next state can be Ready, Working, Waiting, Done or another request. A pinned question stays under Pinned. A family can still need the owner because of someone else below it.
+The next state can be Ready, Working, Done or another request. A pinned question stays under Pinned. A family can still need the owner because of someone else below it.
 
 ```mermaid
 stateDiagram-v2
@@ -94,10 +94,10 @@ Source: `web/agent-list.tsx`, `web/approvals.tsx`, `web/questions.tsx`, `web/ans
 
 ## Edge cases
 
-An approval alone can replace a leaf row with a card. Selecting that chat removes the duplicate list decision. A long question can be clipped after two lines; opening the chat gives the full wording.
+A long question can be clipped after two lines; opening the chat gives the full wording.
 
 ## Open questions and verification
 
-Seen in Chrome preview: a question-only row next to a decision card, then the question with its options in chat. Read-state and replacement rules checked in source. See [list verdicts](../verdicts/list.md).
+Seen in Chrome preview: a question’s row, then the question with its options in chat and in Focus. Read-state and replacement rules checked in source. See [list verdicts](../verdicts/list.md).
 
 Verified against tmustier/cloud-agents commit `5985339`.

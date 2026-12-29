@@ -75,6 +75,7 @@ export const SINGLE: ReadonlyMap<string, string> = new Map([
   ["undo", "z"],
   ["changes", "c"],
   ["new", "n"],
+  ["focus", "f"],
   ["keys", "?"],
   ...Array.from({ length: 9 }, (_, index): [string, string] => [
     `answer-${index + 1}`,

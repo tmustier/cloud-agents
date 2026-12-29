@@ -22,9 +22,12 @@ const NONE: ReadonlyMap<string, Reply> = new Map();
 export function Questions({
   agent,
   onAnswered,
+  leaves = false,
 }: {
   agent: AgentRow;
   onAnswered: () => Promise<void>;
+  /** Whether they go once answered, so that a line on the page offers to take the answer back. */
+  leaves?: boolean;
 }) {
   const [picked, setPicked] = useState(NONE);
   const section = useRef<HTMLElement>(null);
@@ -46,6 +49,7 @@ export function Questions({
     press(key, {
       said: answers.map(({ text }) => text).join(" · "),
       ms: HOLD_MS,
+      ...(leaves && { about: asksLine(asks) }),
       answers: { agentId: agent.id, ids: answers.map(({ id }) => id), at: Date.now() },
       send: async () => {
         await api.answer(agent.id, answers, once);
@@ -59,6 +63,7 @@ export function Questions({
     press(key, {
       said: "Skipped",
       ms: HOLD_MS,
+      ...(leaves && { about: asksLine(asks) }),
       answers: { agentId: agent.id, ids, at: Date.now() },
       send: async () => {
         await api.skip(agent.id, ids);

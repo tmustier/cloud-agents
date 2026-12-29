@@ -2,19 +2,19 @@
 
 ## Summary
 
-The first decision is whose move it is. A family appears once, under its head. Projects narrow that list; they are not its headings. On a phone this is the home screen. From 860 px it stays in a 300 px column beside the open page.
+The first decision is whose move it is. A family appears once, under its head. Projects narrow that list; they are not its headings. It is the place called Threads; [Focus, Scheduled and Archive](places.md) are the others. From 860 px it stays in a 300 px column beside the open page.
 
 ## The simple case
 
-In the preview, the projects stand at the top. “Pinned” has one family. In “Needs you”, “Reply to the venue” asks for permission to send an email and “Rain alerts” asks “Open a pull request for the rain alerts?” The email has decision buttons. To answer Rain alerts, open it. The number beside “Offline mode” opens five agents it started.
+In the preview, the projects stand at the top. “Pinned” has one family. In “Needs you”, “Reply to the venue” asks for permission to send an email and “Rain alerts” asks “Open a pull request for the rain alerts?” To answer either, open it, or press “Focus” beside the heading. The number beside “Offline mode” opens five agents it started.
 
 ## The interaction, event by event
 
 ### Starting
 
-The list has no visible title; “Agents” is there for screen readers. A phone has the projects, Search and “Settings and more” in the bar. A wide screen has the search field and “Settings and more” in the bar, and the projects below it. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Scheduled”, “Usage”, “Notifications” and “Settings”. In a browser that can put the page on a home screen or among a computer’s apps, it also has “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page can’t ask for it. The Scheduled count covers repeating jobs, one-offs and Worker watches, not short checks. A missed run, even in a short check, replaces the number with “A run is missing” and adds a dot to the menu button. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
+The list has no visible title; “Agents” is there for screen readers. A phone has the cloud that opens [the menu](places.md), the projects and Search in the bar. A wide screen has the search field and + in the bar, the other places below it, then the projects, and Usage and Settings at the foot. The phone’s + stays at bottom right; hold or slide from it to choose a project. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
 
-Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Scheduled do not.
+Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families in the list, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list and + follow that choice; Search and the other places do not.
 
 ### The cloud
 
@@ -24,7 +24,7 @@ An app opened from a home screen shows the cloud while it loads. It floats off a
 
 ### Ending at once
 
-Pressing a heading folds it. Only non-empty sections appear; Done, Later and Archived start closed. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
+Pressing a heading folds it. Only non-empty sections appear; Done starts closed. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
 
 ### Becoming a run
 
@@ -37,14 +37,13 @@ A row opens its chat. Reading through the end and sending are separate events. N
 | Pinned | Any member pinned, unless put off. |
 | Needs you | A question, approval, failure needing attention or a missed schedule. |
 | Ready | Something unread or a timed return, unless a stronger mark wins. |
-| Working | Running, including automatic model retries. |
-| Waiting | Will continue by itself. A distant time without watches can put it in Later. |
-| Done | No nearer claim. Quiet recurring work can instead live only under Scheduled. |
+| Working | Running, including automatic model retries, or going on by itself with work it is in the middle of: a GitHub watch, a look back within the hour, or an unnamed check more often than hourly. |
+| Done | No nearer claim. |
 | Shared with you | Another member’s agent, outside the owner’s counts. |
-| Later | Hidden until a time or news, or sleeping over three days without a watch. An explicit deferral takes precedence over Pin until interrupted. |
-| Archived | Separate tree; most recently archived family first. |
 
-Ready and Done use recent family activity or return time; Later uses the next due time, unknown last. Other active sections use when the head was asked, falling back to creation. Every minute the page reconsiders times. A missed run is more than 30 minutes late plus the script’s allowance, unless paused.
+What only a time or a failure brings back, and what was put off with Later, is under [Scheduled](places.md) instead. A deferral takes precedence over Pin until interrupted. Archived families are under Archive.
+
+Ready and Done use recent family activity or return time. Other active sections use when the head was asked, falling back to creation. Every minute the page reconsiders times. A missed run is more than 30 minutes late plus the script’s allowance, unless paused.
 
 ### When it ends
 
@@ -83,7 +82,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 | Another message | Opening does not send | A reply can put the row to work before the next list read. |
 | Go elsewhere | Selection changes, not the agent | A wide row replaces an open chat in history. |
 | Agent finishes, asks or fails | A collapsed family still has a mark | The selected head can keep its place temporarily. |
-| Another approval or question | Independent families count separately | A selected agent’s own approval is in chat instead. |
+| Another approval or question | Independent families count separately | A family’s row names the first one. |
 | Another wake | A deferred family may return | A new request for the owner cuts short Later. |
 | Reload | Folds survive; project filter resets | A cached list can precede the fresh one. |
 | Hide and return | No read just for being hidden | Returning requests the current list. |
@@ -117,7 +116,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 
 ## Edge cases
 
-An entire project can consist of folded sections. A project filter goes away if the available choices shrink below two. Pinned can contain work that needs the owner, which the count beside Needs you leaves out. Later shows a due label rather than the usual mark.
+An entire project can consist of folded sections. A project filter goes away if the available choices shrink below two. Pinned can contain work that needs the owner, which the count beside Needs you leaves out.
 
 ## Open questions and verification
 

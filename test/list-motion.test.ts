@@ -211,7 +211,7 @@ describe("computeRowMotion", () => {
       kind: "enter",
       fromY: 20,
     });
-    expect(computeRowMotion(undefined, 40, true, "later", "needsYou")).toEqual({
+    expect(computeRowMotion(undefined, 40, true, "shared", "needsYou")).toEqual({
       kind: "enter",
       fromY: 20,
     });

@@ -12,6 +12,7 @@ import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
@@ -289,7 +290,7 @@ export function NewAgent({
           type="button"
           className="icon only-narrow"
           aria-label="Back"
-          onClick={() => back("/")}
+          onClick={() => back(placePath())}
         >
           <BackIcon />
         </button>

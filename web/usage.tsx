@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { placePath } from "./places.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { back } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
@@ -21,7 +22,7 @@ export function Usage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
           type="button"
           className="icon only-narrow"
           aria-label="All agents"
-          onClick={() => back("/")}
+          onClick={() => back(placePath())}
         >
           <BackIcon />
         </button>

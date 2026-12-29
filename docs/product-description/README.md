@@ -23,7 +23,7 @@ An agent is a conversation that can keep working when nobody has it open. Its ru
 | Part of the experience | Documents |
 | --- | --- |
 | Concepts | [Objects and lifetimes](foundations/objects.md) · [States](foundations/agent-states.md) · [Turns](foundations/turn-model.md) · [Addresses, history and storage](foundations/navigation.md) |
-| Finding work | [List and groups](list/list.md) · [Row swipes and pointer actions](list/row-swipes.md) · [Children](list/child-agents.md) · [Questions from the list](list/answers-from-the-list.md) |
+| Finding work | [Focus, Scheduled, Archive and the menu](list/places.md) · [List and groups](list/list.md) · [Row swipes and pointer actions](list/row-swipes.md) · [Children](list/child-agents.md) · [Questions from the list](list/answers-from-the-list.md) |
 | Starting work | [New agent](start/new-agent.md) · [Projects and moving a family](chat/projects.md) |
 | Chat | [Composing](chat/composing.md) · [Sending](chat/sending.md) · [Transcript](chat/transcript.md) · [Files, comparisons, maps and live pages](chat/made-things.md) |
 | Acting on the result | [Approvals](chat/approvals.md) · [Questions and next steps](chat/next-steps.md) · [Changed files and line comments](chat/changes.md) |

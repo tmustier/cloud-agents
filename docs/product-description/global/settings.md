@@ -2,9 +2,9 @@
 
 ## Summary
 
-Open “Settings and more” (⋯) in the list, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects, Chrome profiles and Members; Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-The nine parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
+The ten parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
 Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 

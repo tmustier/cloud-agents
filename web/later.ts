@@ -40,6 +40,9 @@ export function untilChoices(now: number): Array<Until> {
   );
 }
 
+/** The next morning, on this device's clock. */
+export const nextMorning = (now: number): number => onDay(now, 1, MORNING);
+
 /** A time as a field for one takes it, on this device's clock. */
 export function fieldTime(at: number): string {
   const day = new Date(at);

@@ -1,4 +1,5 @@
 import "./page.css";
+import "./places.css";
 import "@earendil-works/elanor-fonts/niphra-sans.css";
 import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
@@ -10,13 +11,15 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { AgentList } from "./agent-list.tsx";
+import { AgentList, useSections } from "./agent-list.tsx";
+import { callOf } from "./call-key.ts";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
@@ -36,23 +39,34 @@ import {
   useRoute,
   useSignInAgain,
 } from "./hooks.ts";
+import { focusOf } from "./focus.ts";
+import type { Item } from "./focus.ts";
 import { BackIcon } from "./icons.tsx";
 import { followKeyboard } from "./keyboard.ts";
+import { Menu, MenuContext, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette } from "./palette.tsx";
+import { familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { timelineOf } from "./scheduled.ts";
+import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
+import { wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
 const loadChat = () => import("./chat.tsx");
 const loadNewAgent = () => import("./new-agent.tsx");
+const loadFocus = () => import("./focus-view.tsx");
+const loadArchive = () => import("./archive-view.tsx");
 const loadScheduled = () => import("./scheduled-view.tsx");
 const loadSettings = () => import("./settings.tsx");
 const loadUsage = () => import("./usage.tsx");
 const Chat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
 const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
+const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
+const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
 const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
 const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
 const Usage = lazy(() => loadUsage().then((m) => ({ default: m.Usage })));
@@ -61,8 +75,12 @@ if (location.pathname.startsWith("/a/")) {
   void loadChat();
 } else if (location.pathname === "/new") {
   void loadNewAgent();
+} else if (location.pathname === "/" || location.pathname === "/focus") {
+  void loadFocus();
 } else if (location.pathname === "/scheduled") {
   void loadScheduled();
+} else if (location.pathname === "/archive") {
+  void loadArchive();
 } else if (location.pathname.startsWith("/settings")) {
   void loadSettings();
 } else if (location.pathname === "/usage") {
@@ -77,7 +95,7 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
           type="button"
           className="icon only-narrow"
           aria-label="All agents"
-          onClick={() => back("/")}
+          onClick={() => back(placePath())}
         >
           <BackIcon />
         </button>
@@ -93,6 +111,56 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
     </section>
   );
 }
+
+// agent-default (not a user rule): 2026-12-29 — how long the page is out of sight before it counts as opened again.
+const AWAY_MS = 10 * 60_000;
+
+/** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
+function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersion: number): void {
+  const isOpening = useRef(location.pathname === "/");
+  const [readAt, setReadAt] = useState(() => (wasBootedFresh() ? -1 : 0));
+  useEffect(() => {
+    let hiddenAt = Infinity;
+    const look = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+      } else if (Date.now() - hiddenAt > AWAY_MS) {
+        isOpening.current = true;
+        setReadAt(listVersion);
+      }
+    };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [listVersion]);
+  useEffect(() => {
+    // Once its owner does something, the page stays where they are, however late the list comes.
+    const stay = () => {
+      isOpening.current = false;
+    };
+    const kinds = ["pointerdown", "keydown", "wheel"];
+    for (const kind of kinds) {
+      window.addEventListener(kind, stay, { capture: true, passive: true });
+    }
+    return () => {
+      for (const kind of kinds) {
+        window.removeEventListener(kind, stay, { capture: true });
+      }
+    };
+  }, []);
+  const needs = items.some(({ kind }) => kind !== "result");
+  useLayoutEffect(() => {
+    if (!isOpening.current || !isReady) {
+      return;
+    }
+    // What was kept from before may not know yet of what came since.
+    isOpening.current = !needs && listVersion <= readAt;
+    if (needs && location.pathname === "/") {
+      showInstead("/focus");
+    }
+  }, [needs, isReady, listVersion, readAt]);
+}
+
+const NOTHING: ReadonlySet<string> = new Set();
 
 /** An agent the Worker has not started yet, with what it is to do. */
 function StartingView({ id, task }: { id: string; task: string | undefined }) {
@@ -150,7 +218,7 @@ function Page() {
     }
   }, [startedPath]);
   const withoutAway = useWithoutAway(useWithStarting(listed));
-  const { sent, answers: pendingAnswers } = useHeld();
+  const { presses, sent, answers: pendingAnswers } = useHeld();
   const withAnswered = useMemo(
     () =>
       withoutAway === undefined ? undefined : applyPendingAnswers(withoutAway, pendingAnswers),
@@ -211,21 +279,25 @@ function Page() {
   const { report } = useHeld();
   useEffect(() => hearRefusals(report), [report]);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
+  const title =
+    name ??
+    (route.usage
+      ? "Usage"
+      : route.settings
+        ? "Settings"
+        : { focus: "Focus", scheduled: "Scheduled", archive: "Archive", threads: "Agents" }[
+            route.place ?? "threads"
+          ]);
   useEffect(() => {
-    document.title =
-      name ??
-      (route.scheduled
-        ? "Scheduled"
-        : route.usage
-          ? "Usage"
-          : route.settings
-            ? "Settings"
-            : "Agents");
-  }, [name, route.scheduled, route.usage, route.settings]);
+    document.title = title;
+  }, [title]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       void loadChat();
       void loadNewAgent();
+      void loadFocus();
+      void loadScheduled();
+      void loadArchive();
     });
     return () => cancelAnimationFrame(frame);
   }, []);
@@ -236,79 +308,175 @@ function Page() {
     problem?.signedOut === true,
     agents !== undefined && problem === undefined,
   );
-  const isInside =
-    route.id !== undefined || route.fresh || route.scheduled || route.usage || route.settings;
+  const { sections, now } = useSections(agents, undefined);
+  const [dismissed, setDismissed] = useState(NOTHING);
+  const dismiss = useCallback(
+    (key: string, isGone = true) =>
+      setDismissed((before) =>
+        isGone ? new Set([...before, key]) : new Set([...before].filter((one) => one !== key)),
+      ),
+    [],
+  );
+  const items = useMemo(
+    () =>
+      focusOf(
+        sections,
+        approvals.waiting.filter((approval) => !presses.has(callOf(approval))),
+        now,
+      ).filter(({ key }) => !dismissed.has(key)),
+    [sections, approvals.waiting, presses, now, dismissed],
+  );
+  const inPlay = sections.filter(({ name: one }) => one !== "done" && one !== "shared");
+  const counts = useMemo(
+    () => ({
+      focus: items.length,
+      threads: inPlay.reduce((sum, { nodes }) => sum + nodes.length, 0),
+      scheduled: timelineOf(agents ?? [], now).reduce(
+        (sum, { entries }) => sum + entries.length,
+        0,
+      ),
+    }),
+    [items, inPlay, agents, now],
+  );
+  useOpensOnFocus(items, agents !== undefined, listVersion);
+  const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const isOver = route.place === undefined;
+  const isInside = route.path !== "/";
   useOpening(agents !== undefined || problem !== undefined);
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
     route.id !== undefined && (route.changes || route.desktop || route.portal !== undefined)
       ? `/a/${route.id}`
-      : isInside
-        ? "/"
+      : isOver
+        ? PLACE_PATHS[under]
         : undefined,
   );
-  return (
-    <main ref={main} data-inside={isInside ? "" : undefined}>
-      <Palette agents={agents ?? []} selected={route.id} />
-      <LaterDialog refresh={refresh} />
-      <AgentList
-        agents={agents}
-        approvals={approvals}
-        models={models}
-        problem={problem}
-        selected={route.id}
-        isInSight={!narrow || !isInside}
-        refresh={refresh}
-        onPrefetchScheduled={() => void loadScheduled()}
-        onPrefetchUsage={() => void loadUsage()}
-        onPrefetchSettings={() => void loadSettings()}
-      />
-      {route.id !== undefined && isStarting(route.id) ? (
-        <StartingView id={route.id} task={name} />
-      ) : route.id !== undefined ? (
-        <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
-          <Chat
-            key={route.id}
-            id={route.id}
+  const menu = useMenu(main, narrow && !isOver);
+  const placeShown = () => {
+    switch (under) {
+      case "threads":
+        return null;
+      case "focus":
+        return (
+          <FocusView
+            items={items}
             agents={agents ?? []}
-            rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+            working={sections
+              .filter(({ name: one }) => one === "working" || one === "pinned")
+              .flatMap(({ nodes }) => nodes)
+              .filter((node) => familyOf(node).some(({ status }) => status === "running"))
+              .map((node) => node.agent.name)}
             approvals={approvals}
-            models={models}
-            showChanges={route.changes}
-            showDesktop={route.desktop}
-            portal={route.portal}
+            problem={problem}
+            isShown={!isOver}
+            isReady={agents !== undefined}
+            dismiss={dismiss}
             refresh={refresh}
-            markRead={markRead}
-            onReply={beginReply}
-            onLiveBusy={onLiveBusy}
+            onMenu={menu.open}
           />
-        </Suspense>
-      ) : route.scheduled ? (
-        <Suspense fallback={<LoadingView title="Scheduled" />}>
-          <ScheduledView agents={agents ?? []} refresh={refresh} />
-        </Suspense>
-      ) : route.usage ? (
-        <Suspense fallback={<LoadingView title="Usage" />}>
-          <Usage agents={agents ?? []} />
-        </Suspense>
-      ) : route.settings ? (
-        <Suspense fallback={<LoadingView title="Settings" />}>
-          <Settings part={route.settingsPart} agents={agents} />
-        </Suspense>
-      ) : route.fresh || !narrow ? (
-        <Suspense fallback={<LoadingView title="New agent" />}>
-          <NewAgent
-            key={`${route.fresh} ${route.project ?? ""}`}
-            models={models}
+        );
+      case "scheduled":
+        return (
+          <ScheduledView
             agents={agents ?? []}
-            checkedStarts={listVersion > 0 || problem !== undefined}
-            project={route.project}
-            onStarted={refresh}
+            refresh={refresh}
+            needs={items.length}
+            isShown={!isOver}
+            onMenu={menu.open}
           />
-        </Suspense>
-      ) : null}
-    </main>
+        );
+      case "archive":
+        return (
+          <ArchiveView
+            agents={agents ?? []}
+            refresh={refresh}
+            needs={items.length}
+            isShown={!isOver}
+            onMenu={menu.open}
+          />
+        );
+    }
+  };
+  return (
+    <MenuContext value={menu.isOpen}>
+      <main
+        ref={main}
+        data-inside={isInside ? "" : undefined}
+        data-over={isOver ? "" : undefined}
+        data-place={under}
+        data-menu={menu.isOpen ? "open" : undefined}
+        data-menu-cut={menu.isAtOnce ? "" : undefined}
+      >
+        <Palette agents={agents ?? []} selected={route.id} />
+        <LaterDialog refresh={refresh} />
+        {narrow && <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />}
+        <AgentList
+          agents={agents}
+          approvals={approvals}
+          models={models}
+          problem={problem}
+          selected={route.id}
+          isInSight={!narrow || !isInside}
+          counts={counts}
+          onMenu={menu.open}
+          refresh={refresh}
+        />
+        {under !== "threads" && (
+          <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
+            <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+          </div>
+        )}
+        {menu.isOpen && (
+          <button
+            type="button"
+            className="place-shade"
+            aria-label="Close menu"
+            onClick={() => menu.close()}
+          />
+        )}
+        {route.id !== undefined && isStarting(route.id) ? (
+          <StartingView id={route.id} task={name} />
+        ) : route.id !== undefined ? (
+          <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
+            <Chat
+              key={route.id}
+              id={route.id}
+              agents={agents ?? []}
+              rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+              approvals={approvals}
+              models={models}
+              showChanges={route.changes}
+              showDesktop={route.desktop}
+              portal={route.portal}
+              refresh={refresh}
+              markRead={markRead}
+              onReply={beginReply}
+              onLiveBusy={onLiveBusy}
+            />
+          </Suspense>
+        ) : route.usage ? (
+          <Suspense fallback={<LoadingView title="Usage" />}>
+            <Usage agents={agents ?? []} />
+          </Suspense>
+        ) : route.settings ? (
+          <Suspense fallback={<LoadingView title="Settings" />}>
+            <Settings part={route.settingsPart} agents={agents} />
+          </Suspense>
+        ) : route.fresh || (!narrow && under === "threads") ? (
+          <Suspense fallback={<LoadingView title="New agent" />}>
+            <NewAgent
+              key={`${route.fresh} ${route.project ?? ""}`}
+              models={models}
+              agents={agents ?? []}
+              checkedStarts={listVersion > 0 || problem !== undefined}
+              project={route.project}
+              onStarted={refresh}
+            />
+          </Suspense>
+        ) : null}
+      </main>
+    </MenuContext>
   );
 }
 

@@ -12,7 +12,7 @@ Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in th
 
 ### Starting
 
-With nothing typed, “Recent agents” shows up to five non-archived agents other than the current one, most recently updated first. This can include children and shared agents not recently visited. “Actions” includes New agent, Show all keys, “Scheduled: what runs by itself”, Usage and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
+With nothing typed, “Recent agents” shows up to five non-archived agents other than the current one, most recently updated first. This can include children and shared agents not recently visited. “Actions” includes New agent, Show all keys, Focus (`F`), Scheduled, Archive, Usage and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
 
 Typing adds projects with active owned agents. “Agents” matches all words as case-insensitive fragments of name, task, activity, project or repository. A shared agent cannot match on its owner’s private project label; the shared row has no project field. “Actions” matches label and internal command name. One agent can also occur in “Said in”, with a different time and a highlighted excerpt.
 

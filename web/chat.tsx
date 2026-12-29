@@ -24,6 +24,7 @@ import { Loading, BusyCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
+import { placePath } from "./places.ts";
 import { DragStrip } from "./drag-strip.tsx";
 import { needsDragStrip } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
@@ -57,7 +58,7 @@ import {
   go,
   newIn,
   problemOf,
-  toList,
+  toPlace,
   useAction,
   useEndSeen,
   useNarrow,
@@ -554,7 +555,7 @@ export function Chat({
   const bringBack = useBringBack(agents);
   const leaveTo = (next: string) => {
     if (narrow) {
-      toList();
+      toPlace();
     } else {
       go(next, true);
     }
@@ -924,7 +925,7 @@ export function Chat({
             type="button"
             className="icon only-narrow"
             aria-label={news.length === 0 ? "All agents" : `All agents, ${news.length} with news`}
-            onClick={() => back("/")}
+            onClick={() => back(placePath())}
           >
             <BackIcon />
             {news.length > 0 && <span className="dot" />}
