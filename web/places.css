@@ -411,7 +411,8 @@ main > .place {
   min-block-size: 0;
   border: var(--line);
   border-radius: var(--round-card);
-  background: light-dark(#fffaf5, #212440);
+  --under-card: light-dark(#fffaf5, #212440);
+  background: var(--under-card);
   transition:
     translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
     rotate 220ms cubic-bezier(0.22, 1, 0.36, 1);

@@ -77,7 +77,9 @@ function mailFields(draft: JsonObject | undefined, args: JsonObject) {
       fields.push({ name, value: words(value) });
     }
   };
-  add("Connection", draft["connection"]);
+  if (draft["from"] === undefined) {
+    add("Connection", draft["connection"]);
+  }
   if (args["acting_email"] === undefined && draft["from"] !== draft["acting_email"]) {
     add("Account", draft["acting_email"]);
   }
@@ -182,7 +184,9 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
       }),
       ...mailFields(draft, args),
       ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
-      ...(typeof asked["answers"] === "string" && asked["answers"] !== ""
+      ...(typeof asked["answers"] === "string" &&
+      asked["answers"] !== "" &&
+      !(GMAIL_ONCE.test(asked["answers"]) && isSaidByCard(message, args, draft))
         ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked["answers"] }]
         : []),
     ],
@@ -212,6 +216,10 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   return view;
 }
 
+/** What a card with the email on it asks by itself. */
+const GMAIL_ONCE =
+  /^Allow cloud-agents to use \w+ for (?:this recipient|these recipients)\? Allow once$/;
+
 const GMAIL_NOTE =
   /\n\n\*Note: This preview shows full links for your review\.(?: The email will use clickable text\.)?\*$/;
 
@@ -232,7 +240,10 @@ const same = (preview: string, original: string) =>
   preview === original || shown(preview) === original;
 
 /** Gmail lays an HTML letter out its own way, with Markdown's marks: only the characters that say something are left. */
-const said = (value: string) => shown(value).replaceAll(/[\s*_#>|[\]()•\\]/g, "");
+const said = (value: string) =>
+  shown(value)
+    .replaceAll(/^\s*\d+[.)]\s+/gm, "")
+    .replaceAll(/[\s*_#>|[\]()•\\~=+-]/g, "");
 
 const fileNames = (files: JsonObject[string] | undefined): string =>
   (Array.isArray(files) ? files : [])

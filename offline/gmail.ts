@@ -53,6 +53,14 @@ const drafts = new Map<string, JsonObject>([
 const laidOut = (text: string) =>
   `<html><body><div dir="auto">${text.replaceAll("\n", "<br>")}</div></body></html>`;
 
+/** HTML in the preview as Google lays it out: without its formatting, and its lists with escaped hyphens. */
+const previewOf = (html: string) =>
+  html
+    .replaceAll(/<a\b[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g, "[$2]($1)")
+    .replaceAll(/<li\b[^>]*>/g, String.raw`\- `)
+    .replaceAll(/<\/(?:p|li|ul)>/g, "\n")
+    .replaceAll(/<[^>]*>/g, "");
+
 const addresses = (value: JsonObject[string] | undefined) =>
   Array.isArray(value)
     ? value.map(String).join(", ").replaceAll("@", "＠").replaceAll(".", ".\u2060")
@@ -267,11 +275,9 @@ export async function answerGmail(request: Request): Promise<Response> {
       const body =
         name === "forward"
           ? `${String(mail["forwardText"])}\n\nForwarded message:\n\nBring biscuits`
-          : String(
-              mail["plaintextBody"] ??
-                mail["body"] ??
-                String(mail["htmlBody"]).replaceAll(/<[^>]*>/g, ""),
-            );
+          : typeof mail["htmlBody"] === "string" && !mail["htmlBody"].startsWith("<html>")
+            ? previewOf(mail["htmlBody"])
+            : String(mail["plaintextBody"] ?? mail["body"]);
       const preview = [
         to && `To: ${to}`,
         cc && `Cc: ${cc}`,

@@ -3823,11 +3823,27 @@ button.view-head:active,
   flex-direction: column;
 }
 
+/* It stays in reach while a keyboard leaves room for a few lines only. */
 .letter-tools {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
   display: flex;
   gap: 4px;
   align-items: center;
   border-block-end: var(--line);
+  background: var(
+    --under-card,
+    color-mix(in srgb, var(--fill) 60%, var(--semantic-color-background-canvas))
+  );
+}
+
+:is(.scroll, .focus-card > .what):has(.letter-tools) {
+  scroll-padding-block-end: 72px;
+}
+
+.chat:has(.letter-tools) .to-end {
+  visibility: hidden;
 }
 
 .letter-tools button {
