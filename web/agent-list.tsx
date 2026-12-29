@@ -38,10 +38,12 @@ import {
   Loading,
   NappingCloud,
   BusyCloud,
+  PosingCloud,
   PulledCloud,
   SunnyCloud,
   useAllClear,
 } from "./cloud.tsx";
+import type { Pose } from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { useChatsAhead } from "./chats-ahead.ts";
@@ -955,6 +957,15 @@ const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   done: "done",
 };
 
+const POSES: Record<Exclude<ShownMark, "none" | "working" | "done">, Pose> = {
+  needsYou: "asks",
+  missed: "asks",
+  failed: "failed",
+  unread: "news",
+  retrying: "retrying",
+  waiting: "waiting",
+};
+
 /** The mark of a family, where what needs its owner comes first. */
 function markIn(node: AgentNode, now: number): ShownMark {
   const mark = signOf(node);
@@ -980,8 +991,13 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       role="img"
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
-      {mark === "done" && <DoneIcon />}
-      {mark === "working" && <BusyCloud />}
+      {mark === "done" ? (
+        <DoneIcon />
+      ) : mark === "working" ? (
+        <BusyCloud />
+      ) : (
+        <PosingCloud pose={POSES[mark]} />
+      )}
     </span>
   );
 }

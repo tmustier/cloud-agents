@@ -50,10 +50,15 @@
   --fill: var(--semantic-color-background-fill-secondary);
   --pressed: var(--semantic-color-background-fill-ghost-neutral-hover);
   --accent: var(--semantic-color-background-fill-primary);
-  --news: light-dark(#2f7ea8, #5ea6cf);
+  --news: light-dark(#6fb2d6, #6db3da);
   --asks: light-dark(#d9980f, #dba33a);
   --cloud: light-dark(#f2c6b0, #f6d9c9);
   --cloud-eyes: #2b2f55;
+  --cloud-paws: light-dark(#dd9c7d, #dba48c);
+  --cloud-toys: light-dark(#2b2f55, #9aa0d6);
+  --cloud-asks: light-dark(#e9a632, #e2ad48);
+  --cloud-failed: light-dark(#e0705c, #e67e6c);
+  --cloud-asleep: light-dark(#d9cdca, #9295b8);
   --on-accent: var(--semantic-color-text-on-primary-fill);
 
   /* All the text there is: a page's title, a card's, what is read, what is listed, and what stands beside it. */
@@ -1184,7 +1189,7 @@ p.under {
   font-variant-numeric: tabular-nums;
 }
 
-.busy {
+.small-cloud {
   flex: none;
   inline-size: 18px;
   block-size: 16px;
@@ -1193,21 +1198,222 @@ p.under {
   vertical-align: -3px;
 }
 
-:is(.sign, .loading, .agent-plan) .busy {
+:is(.sign, .loading, .agent-plan) .small-cloud {
   margin-inline-end: 0;
 }
 
-.sign > .busy {
+.sign > .small-cloud {
   inline-size: 18px;
 }
 
+.small-cloud[data-pose="asks"] {
+  --cloud: var(--cloud-asks);
+}
+
+.small-cloud[data-pose="asks"] .blink > g {
+  fill: #fff;
+}
+
+.small-cloud[data-pose="failed"] {
+  --cloud: var(--cloud-failed);
+}
+
+.small-cloud[data-pose="news"] {
+  --cloud: var(--news);
+}
+
+.small-cloud[data-pose="waiting"] {
+  --cloud: var(--cloud-asleep);
+}
+
+.small-cloud :is(.arm, .face, .outline) {
+  fill: none;
+  stroke: var(--cloud-eyes);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.small-cloud .arm {
+  stroke: var(--cloud);
+  stroke-width: 13;
+  transform-origin: 74px 46px;
+}
+
+.small-cloud[data-pose="retrying"] path {
+  stroke: var(--cloud-asks);
+}
+
+.paws {
+  fill: var(--cloud-paws);
+}
+
+.balls {
+  fill: var(--cloud-toys);
+}
+
+/* Where the balls are while nothing moves. */
+.balls > :nth-child(1) {
+  translate: -15px -21px;
+}
+
+.balls > :nth-child(2) {
+  translate: 15px -21px;
+}
+
+.balls > :nth-child(3) {
+  translate: 0 -8px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .busy {
+  .loading > .small-cloud {
     animation: bob 1.6s ease-in-out infinite;
   }
 
-  .busy > .look {
+  .loading > .small-cloud > .look {
     animation: look-about 4s step-end infinite;
+  }
+
+  .busy > .look {
+    animation: look-round 1.2s linear infinite;
+  }
+
+  .paws > * {
+    animation: toss 600ms ease-in-out infinite;
+  }
+
+  .paws > :last-child {
+    animation-delay: -300ms;
+  }
+
+  .balls > * {
+    animation: juggle 1.2s linear infinite;
+  }
+
+  .balls > :nth-child(2) {
+    animation-delay: -400ms;
+  }
+
+  .balls > :nth-child(3) {
+    animation-delay: -800ms;
+  }
+
+  .small-cloud .arm {
+    animation: wave 3.6s ease-in-out infinite;
+  }
+
+  .small-cloud:is([data-pose="retrying"], [data-pose="waiting"]) {
+    transform-origin: 50% 100%;
+    animation: breathe 3.8s ease-in-out infinite;
+  }
+
+  .small-cloud[data-pose="retrying"] {
+    animation-duration: 1.6s;
+  }
+}
+
+@keyframes juggle {
+  0% {
+    translate: -30px 8px;
+  }
+
+  8.33% {
+    translate: -22px -9px;
+  }
+
+  16.67% {
+    translate: -15px -20px;
+  }
+
+  25% {
+    translate: -8px -28px;
+  }
+
+  33.33% {
+    translate: 0px -30px;
+  }
+
+  41.67% {
+    translate: 8px -28px;
+  }
+
+  50% {
+    translate: 15px -20px;
+  }
+
+  58.33% {
+    translate: 22px -9px;
+  }
+
+  66.67% {
+    translate: 30px 8px;
+  }
+
+  75% {
+    translate: 15px -4px;
+  }
+
+  83.33% {
+    translate: -0px -8px;
+  }
+
+  91.67% {
+    translate: -15px -4px;
+  }
+
+  100% {
+    translate: -30px 8px;
+  }
+}
+
+@keyframes toss {
+  50% {
+    translate: 0 -6px;
+  }
+}
+
+@keyframes look-round {
+  0%,
+  100% {
+    translate: 1px -5px;
+  }
+
+  17% {
+    translate: 6px -2px;
+  }
+
+  33% {
+    translate: 5px 3px;
+  }
+
+  50% {
+    translate: -1px 5px;
+  }
+
+  67% {
+    translate: -6px 2px;
+  }
+
+  83% {
+    translate: -4px -3px;
+  }
+}
+
+/* Two waves, then a rest. */
+@keyframes wave {
+  0%,
+  50%,
+  100% {
+    rotate: 0deg;
+  }
+
+  8%,
+  33% {
+    rotate: -16deg;
+  }
+
+  21%,
+  43% {
+    rotate: 16deg;
   }
 }
 
@@ -1450,7 +1656,7 @@ p.under {
   block-size: 20px;
 }
 
-.aside > .sign > svg:not(.busy) {
+.aside > .sign > svg:not(.small-cloud) {
   inline-size: 18px;
   block-size: 18px;
 }
@@ -6754,6 +6960,15 @@ button.number {
     overflow: hidden;
   }
 
+  /*
+   * `hidden` would still scroll sideways, to a message or a field in a screen that slides in, and could stay so. Not
+   * `clip` all the time: Chromium then loads no lazy picture before it is in sight.
+   */
+  html[data-nav] main,
+  main:is([data-peek], [data-menu], [data-menu-peek]) {
+    overflow: clip;
+  }
+
   .drag-strip:not([hidden]) {
     position: sticky;
     z-index: 1;
@@ -8329,39 +8544,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .sign > * {
   grid-area: 1 / 1;
-}
-
-.sign::before {
-  grid-area: 1 / 1;
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: var(--round-full);
-}
-
-.sign[data-mark="unread"]::before {
-  background: var(--news);
-  content: "";
-}
-
-.sign[data-mark="waiting"]::before {
-  border: 1.5px solid var(--quiet);
-  content: "";
-}
-
-.sign[data-mark="retrying"]::before {
-  border: 1.5px solid var(--semantic-color-text-warning);
-  content: "";
-}
-
-.sign[data-mark="needsYou"]::before,
-.sign[data-mark="missed"]::before {
-  background: var(--asks);
-  content: "";
-}
-
-.sign[data-mark="failed"]::before {
-  background: var(--semantic-color-text-negative);
-  content: "";
 }
 
 .sign[data-mark="done"] {

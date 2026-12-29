@@ -149,7 +149,8 @@ export function go(path: string, replace = false): void {
   if (next === "/new") {
     holdKeyboard();
   }
-  if (replace) {
+  // Another way to what is open already would take two swipes to leave.
+  if (replace || next === before) {
     history.replaceState(history.state, "", path);
   } else {
     history.pushState({ inside: true, from: before }, "", path);
