@@ -32,15 +32,15 @@ export const USUAL_ALERTS: CostAlerts = { then: "fix", times: 3, least: 3, day: 
 // agent-default (not a user rule): 2026-12-28 — Thomas chose these.
 export const USUAL_SLEEP: SandboxSleep = { quiet: 1, programs: 5, used: 20 };
 
-// agent-default (not a user rule): 2026-12-29 — the longest a sandbox may be asked to wait, in minutes.
-const LONGEST_SLEEP = 60;
-
 const isAfterJump = (value: unknown): value is AfterJump =>
   value === "fix" || value === "report" || value === "nothing";
 const isAmount = (value: unknown, least: number): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= least;
-const isMinutes = (value: unknown): value is number =>
-  Number.isInteger(value) && isAmount(value, 1) && value <= LONGEST_SLEEP;
+/** Whole minutes, from which a time to stop can be reckoned: a date has an end, some 275,000 years from now. */
+export const isMinutes = (value: unknown): value is number =>
+  Number.isInteger(value) &&
+  isAmount(value, 1) &&
+  !Number.isNaN(new Date(Date.now() + value * 60_000).getTime());
 
 function alertsOf({ then, times, least, day }: JsonObject): CostAlerts | undefined {
   return isAfterJump(then) && isAmount(times, 1) && isAmount(least, 0) && isAmount(day, 0)

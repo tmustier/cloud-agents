@@ -9,7 +9,7 @@ import {
 } from "../src/cost-settings";
 
 it("takes each part of the cost settings whole, or none", () => {
-  const sleep = { quiet: 2, programs: 10, used: 60 };
+  const sleep = { quiet: 2, programs: 10, used: 3000 };
   expect(parseCostSettings({ sleep })).toEqual({ sleep });
   expect(parseCostSettings({ alerts: { ...USUAL_ALERTS, extra: 1 }, sleep })).toEqual({
     alerts: USUAL_ALERTS,
@@ -18,7 +18,7 @@ it("takes each part of the cost settings whole, or none", () => {
   const refused: Array<JsonObject> = [
     {},
     { sleep: { ...sleep, quiet: 0 } },
-    { sleep: { ...sleep, used: 61 } },
+    { sleep: { ...sleep, used: 1e13 } },
     { sleep: { ...sleep, programs: 1.5 } },
     { sleep: { quiet: 2 } },
     { alerts: { ...USUAL_ALERTS, then: "email" } },
