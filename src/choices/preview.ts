@@ -77,9 +77,16 @@ export async function previewFixture(
     return { text: `Deployed ${site}-preview\n${url}` };
   }
   function run(input: string): Reply {
-    const cmd = input.trim().replaceAll(/["']/g, "").replaceAll(/\s+/g, " ");
+    const cmd = input
+      .trim()
+      .replace(/\s+2>&1$/, "")
+      .replaceAll(/["']/g, "")
+      .replaceAll(/\s+/g, " ");
     const words = cmd.split(" ");
-    if (/^pwd$/.test(cmd)) {
+    if (/^cd (?:-- )?(?:\/workspace|\.)\/?$/.test(cmd)) {
+      return { text: "" };
+    }
+    if (cmd === "pwd") {
       return { text: "/workspace" };
     }
     if (/^ls\b/.test(cmd)) {
@@ -191,7 +198,9 @@ export async function previewFixture(
           continue;
         }
         last = run(part);
-        output.push(last.text);
+        if (last.text) {
+          output.push(last.text);
+        }
         diagnosticNote ??= last.note;
       }
       return { ...last, text: output.join("\n"), note: diagnosticNote };

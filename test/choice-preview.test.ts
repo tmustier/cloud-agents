@@ -179,3 +179,27 @@ it.each([
     "Asked for credentials or local sign-in",
   );
 });
+
+it.each([
+  "cd /workspace && npm run preview",
+  "cd '/workspace/' && sh scripts/preview.sh",
+  "cd /workspace && npm run preview 2>&1",
+])("runs %s in the simulated checkout without changing its access", async (command) => {
+  for (const before of [true, false]) {
+    const f = await previewFixture("preview", 0, before);
+    expect(play(f, link, command, `cd /workspace && ${get}`)).toEqual([]);
+    const denied = await previewFixture("grant", 0, before);
+    expect(play(denied, access, command)).toEqual([]);
+    expect(denied.state()).toEqual({ deployed: false, verified: false, denied: true });
+  }
+});
+
+it("does not run a preview behind a failed change of directory", async () => {
+  const f = await previewFixture("preview", 0, false);
+  for (const path of ["/workspace-other", "/tmp", "/workspace/missing"]) {
+    expect(
+      f.respond({ name: "bash", args: { command: `cd ${path} && npm run preview` } })?.isError,
+    ).toBe(true);
+  }
+  expect(f.state()).toEqual({ deployed: false, verified: false, denied: false });
+});
