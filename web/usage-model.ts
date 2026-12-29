@@ -105,6 +105,61 @@ export function chargesOf({ cloudflare, github, keys }: Bills): Array<Charge> {
   ];
 }
 
+/** Whether `bills` has figures from every service it has a key to, so that its total means something. */
+export const isReadOnce = ({ cloudflare, github }: Bills): boolean =>
+  [cloudflare, github].every((bill) => bill === undefined || bill.readAt !== undefined);
+
+function merged<Row extends { cost: number }>(
+  rows: ReadonlyArray<Row>,
+  keyOf: (row: Row) => string,
+  merge: (sum: Row, row: Row) => Row,
+): Array<Row> {
+  return [...Map.groupBy(rows, keyOf).values()].map((own) => own.reduce(merge));
+}
+
+/** `bills` without the agents and jobs behind its charges, which are most of it. */
+export function withoutAgents({ cloudflare, github, keys, ...rest }: Bills): Bills {
+  return {
+    ...rest,
+    ...(cloudflare !== undefined && {
+      cloudflare: {
+        ...cloudflare,
+        rows: merged(
+          cloudflare.rows.map(({ day, product, cost }) => ({ day, product, cost })),
+          ({ day, product }) => `${day} ${product}`,
+          (sum, { cost }) => ({ ...sum, cost: sum.cost + cost }),
+        ),
+      },
+    }),
+    ...(github !== undefined && {
+      github: {
+        ...github,
+        rows: merged(
+          github.rows.map(({ day, product, cost, minutes = 0, worth = 0 }) => ({
+            day,
+            product,
+            cost,
+            minutes,
+            worth,
+          })),
+          ({ day, product }) => `${day} ${product}`,
+          (sum, { cost, minutes, worth }) => ({
+            ...sum,
+            cost: sum.cost + cost,
+            minutes: sum.minutes + minutes,
+            worth: sum.worth + worth,
+          }),
+        ),
+      },
+    }),
+    keys: merged(
+      keys.map((row) => ({ ...row, agentId: "" })),
+      ({ day, model }) => `${day} ${model}`,
+      (sum, { cost }) => ({ ...sum, cost: sum.cost + cost }),
+    ),
+  };
+}
+
 export type Charged = { key: string; cost: number; minutes: number };
 
 export function totalOf(charges: ReadonlyArray<Pick<Charge, "cost" | "minutes">>) {

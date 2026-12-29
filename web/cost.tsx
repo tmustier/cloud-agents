@@ -2,10 +2,13 @@ import { placePath } from "./places.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { back } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import { Loading } from "./cloud.tsx";
 import { UsageBills } from "./usage-bills.tsx";
+import { useBills } from "./use-bills.ts";
 
 /** What the owner is charged. */
 export function Cost({ agents }: { agents: ReadonlyArray<AgentRow> }) {
+  const read = useBills();
   return (
     <section className="chat" aria-label="Cost">
       <header className="bar">
@@ -18,10 +21,15 @@ export function Cost({ agents }: { agents: ReadonlyArray<AgentRow> }) {
           <BackIcon />
         </button>
         <h1 className="shown">Cost</h1>
+        {read.isUpdating && (
+          <div className="updating" role="status">
+            <Loading says="Updating…" />
+          </div>
+        )}
       </header>
       <div className="scroll">
         <div className="rows usage">
-          <UsageBills agents={agents} />
+          <UsageBills agents={agents} read={read} />
         </div>
       </div>
     </section>

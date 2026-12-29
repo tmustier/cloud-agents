@@ -226,6 +226,8 @@ const COSTS_STALE_MS = {
   // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
   quiet: 6 * 3_600_000,
 };
+const isOlder = (at: number | undefined, than: number): boolean =>
+  at === undefined || Date.now() - at >= than;
 // agent-default (not a user rule): 2026-12-26 — a day's costs are judged once Cloudflare has had this long after it to count them.
 const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
 // agent-default (not a user rule): 2026-12-26 — costs that stay high without jumping are told again after this long.
@@ -2367,9 +2369,12 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  /** What `owner` is charged for `month`, this one when left out. */
-  async bills(owner: string, month?: string): Promise<Bills> {
-    await this.#readCosts(COSTS_STALE_MS.looked);
+  /** What `owner` is charged for `month`, this one when left out; at once, however old, when `isKept`. */
+  async bills(owner: string, month?: string, isKept = false): Promise<Bills> {
+    if (!isKept) {
+      await this.#readCosts(COSTS_STALE_MS.looked);
+    }
+    const isOld = isKept && this.#areCostsOld(COSTS_STALE_MS.looked);
     const today = new Date().toISOString().slice(0, 10);
     const now = today.slice(0, 7);
     const shown = month ?? now;
@@ -2393,6 +2398,7 @@ export class Control extends DurableObject<Env> {
         .map(({ day, model, agentId, cost }) => ({ day, model, agentId, cost })),
       plans: this.#plans(owner),
       settings: this.costSettings(),
+      ...(isOld && { isOld }),
     };
   }
 
@@ -2483,25 +2489,37 @@ export class Control extends DurableObject<Env> {
     await Promise.all([this.#readCloudflare(stale), this.#readGitHub(stale)]);
   }
 
+  /** The keys to what of GitHub was last read longer than `stale` ago. */
+  #oldAtGitHub(stale: number) {
+    const keyIfOld = (part: "checks" | "usage", name: string) =>
+      isOlder(this.#github.readAt(part), stale) ? this.secret(this.#owner(), name) : undefined;
+    return { checks: keyIfOld("checks", "github"), usage: keyIfOld("usage", GITHUB_BILLING_KEY) };
+  }
+
+  #areCostsOld(stale: number): boolean {
+    const { checks, usage } = this.#oldAtGitHub(stale);
+    return this.#isCloudflareOld(stale) || checks !== undefined || usage !== undefined;
+  }
+
+  #isCloudflareOld(stale: number): boolean {
+    return this.#hasKey(CLOUDFLARE_KEY) && isOlder(this.#cloudflare.readAt(), stale);
+  }
+
   #readGitHub(stale: number): Promise<void> {
-    const isOld = (at: number | undefined) => at === undefined || Date.now() - at >= stale;
-    const token = this.secret(this.#owner(), "github");
-    const billing = this.secret(this.#owner(), GITHUB_BILLING_KEY);
-    const readsChecks = token !== undefined && isOld(this.#github.readAt("checks"));
-    const readsUsage = billing !== undefined && isOld(this.#github.readAt("usage"));
-    if (!readsChecks && !readsUsage) {
+    const { checks, usage } = this.#oldAtGitHub(stale);
+    if (checks === undefined && usage === undefined) {
       return Promise.resolve();
     }
     this.#readingGitHub ??= Promise.all([
-      readsChecks && this.#github.readChecks(askGitHub(token), Date.now()),
-      readsUsage && this.#github.readUsage(askGitHub(billing), Date.now()),
+      checks !== undefined && this.#github.readChecks(askGitHub(checks), Date.now()),
+      usage !== undefined && this.#github.readUsage(askGitHub(usage), Date.now()),
     ])
       .then(() => {
-        if (this.secret(this.#owner(), GITHUB_BILLING_KEY) !== billing) {
+        if (usage !== undefined && this.secret(this.#owner(), GITHUB_BILLING_KEY) !== usage) {
           this.#github.invalidate();
         }
         const problem = this.#github.problemOf("checks");
-        if (readsChecks && problem !== undefined) {
+        if (checks !== undefined && problem !== undefined) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
           console.error(JSON.stringify({ event: "github_checks_unread", error: problem }));
         }
@@ -2515,8 +2533,7 @@ export class Control extends DurableObject<Env> {
   /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
   #readCloudflare(stale: number): Promise<void> {
     const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
-    const readAt = this.#cloudflare.readAt();
-    if (key === undefined || (readAt !== undefined && Date.now() - readAt < stale)) {
+    if (key === undefined || !this.#isCloudflareOld(stale)) {
       return Promise.resolve();
     }
     this.#readingCloudflare ??= this.#cloudflare

@@ -1,11 +1,13 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
+import type { Bills } from "../src/bills.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
 import { namesIn } from "./unsent.ts";
+import { withoutAgents } from "./usage-model.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
@@ -42,6 +44,7 @@ const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
 const WORKSPACE = `${PREFIX}workspace/2`;
 const PLACES = `${PREFIX}places/1`;
+const BILLS = `${PREFIX}bills/1`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
@@ -502,6 +505,32 @@ export function storePlaces(places: Places): void {
   writeJson(PLACES, places);
 }
 
+/** A month's bills as last read; without the agents behind them unless they are `isWhole`. */
+export type KnownBills = { bills: Bills; isWhole: boolean };
+
+let knownBills: ReadonlyMap<string, KnownBills> | undefined;
+
+/** The bills this page has read, by month, and the last the device keeps of the latest month. */
+export function storedBills(): ReadonlyMap<string, KnownBills> {
+  if (knownBills === undefined) {
+    ensureBoot();
+    const found = readJson<Bills>(BILLS);
+    knownBills = new Map(
+      found !== undefined && Array.isArray(found.days) && Array.isArray(found.keys)
+        ? [[found.month, { bills: found, isWhole: false }]]
+        : [],
+    );
+  }
+  return knownBills;
+}
+
+export function storeBills(bills: Bills): void {
+  knownBills = new Map(storedBills()).set(bills.month, { bills, isWhole: true });
+  if (bills.month === bills.months.at(-1)) {
+    writeJson(BILLS, withoutAgents(bills));
+  }
+}
+
 /** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
   dropWarm();
@@ -512,6 +541,7 @@ export function forgetAll(): void {
   wanted = [];
   storedAgentsJson = undefined;
   storedApprovalsJson = undefined;
+  knownBills = undefined;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();

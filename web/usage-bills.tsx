@@ -1,5 +1,5 @@
 import { ButtonLink, Input } from "@earendil-works/elanor-react";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Bills, PlanPrice } from "../src/bills.ts";
 import { ago } from "./agent-list.tsx";
@@ -7,15 +7,16 @@ import { api } from "./api.ts";
 import { CostAsk } from "./cost-ask.tsx";
 import { CostControls } from "./cost-settings.tsx";
 import { costText, countText } from "./figure-text.ts";
-import { useRead } from "./hooks.ts";
 import { GITHUB_BILLING, NEW_BILLING_TOKEN } from "./settings-keys.tsx";
 import { Act, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
+import { BillsCover, TableCover } from "./usage-cover.tsx";
 import { Choices } from "./usage-choices.tsx";
 import { Days, spanText } from "./usage-days.tsx";
 import { chargedBy, chargesOf, isIn, placesOf, pressed, totalOf } from "./usage-model.ts";
 import type { Charge, Charged, Span } from "./usage-model.ts";
 import { ReadAgain } from "./usage-read.tsx";
 import { AgentTable } from "./usage-table.tsx";
+import type { BillsRead } from "./use-bills.ts";
 
 // agent-default (not a user rule): 2026-12-28 — months offered, the latest.
 const MONTHS = 4;
@@ -37,28 +38,42 @@ const SERVICES = new Map([
 const serviceName = (service: string): string => SERVICES.get(service) ?? service;
 
 /** What the owner is charged for a month, by service, agent and project. */
-export function UsageBills({ agents }: { agents: ReadonlyArray<AgentRow> }) {
-  const [month, setMonth] = useState<string>();
-  const read = useRead(useCallback(() => api.bills(month), [month]));
-  const [latest, setLatest] = useState<Bills>();
-  if (read.value !== undefined && read.value !== latest) {
-    setLatest(read.value);
-  }
-  const months = latest?.months.slice(-MONTHS) ?? [];
-  const shown = month ?? months.at(-1) ?? "";
+export function UsageBills({
+  agents,
+  read: { month, setMonth, months: all, known, problem, refresh },
+}: {
+  agents: ReadonlyArray<AgentRow>;
+  read: BillsRead;
+}) {
+  const months = all.slice(-MONTHS);
   return (
     <>
       {months.length > 1 && (
         <Choices
           label="Month"
           options={months.map((one) => ({ value: one, label: shortMonth.format(firstOf(one)) }))}
-          value={shown}
+          value={month}
           onChange={setMonth}
         />
       )}
-      <ReadAgain of={{ ...read, value: latest?.month === shown ? latest : undefined }} />
-      {latest !== undefined && latest.month === shown && (
-        <Report key={shown} bills={latest} agents={agents} refresh={read.refresh} />
+      <ReadAgain
+        of={{ value: known, problem, refresh }}
+        cover={
+          <BillsCover
+            month={month}
+            name={monthName.format(firstOf(month))}
+            hasMonths={months.length > 0}
+          />
+        }
+      />
+      {known !== undefined && (
+        <Report
+          key={month}
+          bills={known.bills}
+          agents={agents}
+          refresh={refresh}
+          byAgent={known.isWhole ? "read" : problem === undefined ? "loading" : "missing"}
+        />
       )}
     </>
   );
@@ -70,10 +85,13 @@ function Report({
   bills,
   agents,
   refresh,
+  byAgent,
 }: {
   bills: Bills;
   agents: ReadonlyArray<AgentRow>;
   refresh: () => Promise<void>;
+  /** Whether `bills` says which agent each charge is of. */
+  byAgent: "read" | "loading" | "missing";
 }) {
   const [span, setSpan] = useState<Span>();
   const [project, setProject] = useState<string>();
@@ -152,8 +170,9 @@ function Report({
         />
       )}
       {asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
-      <ByAgent charges={charges} agents={agents} />
-      {project === undefined && charges.length > 0 && (
+      {byAgent === "loading" && <TableCover title="Agent" />}
+      {byAgent === "read" && <ByAgent charges={charges} agents={agents} />}
+      {byAgent === "read" && project === undefined && charges.length > 0 && (
         <table className="used">
           <thead>
             <tr>

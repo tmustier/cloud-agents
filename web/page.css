@@ -751,6 +751,77 @@ p.under {
   text-decoration: underline;
 }
 
+/* What stands where a figure or a name will be. */
+.ghost {
+  display: inline-block;
+  inline-size: 52px;
+  block-size: 0.8em;
+  border-radius: 2px;
+  background: var(--fill);
+  vertical-align: middle;
+}
+
+.bills-cover {
+  display: grid;
+  gap: inherit;
+
+  .months {
+    inline-size: 106px;
+    block-size: 32px;
+    border-radius: var(--round-full);
+  }
+
+  .total {
+    display: grid;
+    gap: 8px;
+    min-block-size: 70px;
+    align-content: start;
+  }
+
+  .loading {
+    display: flex;
+    min-block-size: 28px;
+  }
+
+  .total > .ghost {
+    inline-size: 72%;
+  }
+}
+
+.days > span {
+  display: flex;
+  align-items: end;
+  padding: 0 8%;
+  border-block-end: 1px solid var(--semantic-color-border-primary);
+
+  > .ghost {
+    inline-size: 100%;
+    max-inline-size: 56px;
+    margin-inline: auto;
+    border-radius: 3px 3px 0 0;
+  }
+}
+
+.updating {
+  margin-inline: auto 12px;
+  font-size: var(--text-label);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ghost {
+    animation: ghostly 1.6s ease-in-out infinite;
+  }
+
+  /* agent-default (not a user rule): 2026-12-29 — bills that are there within this delay show no cover. */
+  .bills-cover {
+    animation: fade-in 220ms 140ms ease-out backwards;
+  }
+
+  .updating {
+    animation: fade-in 220ms ease-out;
+  }
+}
+
 .ends {
   display: flex;
   justify-content: space-between;
@@ -6449,6 +6520,12 @@ dialog.later {
   28%,
   80% {
     translate: 0 0;
+  }
+}
+
+@keyframes ghostly {
+  50% {
+    opacity: 0.45;
   }
 }
 

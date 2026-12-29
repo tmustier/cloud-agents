@@ -6,12 +6,14 @@ import {
   chargedBy,
   chargesOf,
   costBelow,
+  isReadOnce,
   NO_PROJECT,
   placesOf,
   pressed,
   sharesOf,
   tokensOf,
   totalOf,
+  withoutAgents,
 } from "../web/usage-model.ts";
 
 const usage = (cost: number, input: number, cacheRead = 0) => ({
@@ -144,4 +146,56 @@ it("lists what is billed by service, without the fixed plans", () => {
     { key: "", cost: 0.1, minutes: 0 },
   ]);
   expect(totalOf(charges).cost).toBeCloseTo(2.6);
+});
+
+it("keeps every total of the bills without the agents behind them", () => {
+  const bills = {
+    month: "2026-12",
+    months: ["2026-12"],
+    days: ["2026-12-01", "2026-12-02"],
+    cloudflare: {
+      plan: 5,
+      readAt: 1,
+      rows: [
+        { day: "2026-12-01", product: "sandboxes" as const, agentId: "a", cost: 1 },
+        { day: "2026-12-01", product: "sandboxes" as const, agentId: "b", cost: 2 },
+        { day: "2026-12-02", product: "sandboxes" as const, agentId: "a", cost: 4 },
+        { day: "2026-12-02", product: "jobs" as const, job: "nightly", cost: 8 },
+      ],
+    },
+    github: {
+      readAt: 1,
+      included: 18,
+      rows: [
+        { day: "2026-12-01", product: "Actions", agentId: "a", cost: 0, minutes: 3, worth: 0.25 },
+        { day: "2026-12-01", product: "Actions", cost: 0, minutes: 5, worth: 0.5 },
+      ],
+    },
+    keys: [
+      { day: "2026-12-01", model: "openrouter/x", agentId: "a", cost: 1 },
+      { day: "2026-12-01", model: "openrouter/x", agentId: "b", cost: 1 },
+    ],
+    plans: [{ provider: "github", monthly: 4 }],
+  };
+  const kept = withoutAgents(bills);
+  expect(kept.cloudflare?.rows).toHaveLength(3);
+  expect(kept.github?.rows).toEqual([
+    { day: "2026-12-01", product: "Actions", cost: 0, minutes: 8, worth: 0.75 },
+  ]);
+  expect(kept.keys).toHaveLength(1);
+  expect(JSON.stringify(kept)).not.toMatch(/"a"|"b"|nightly/);
+  const totals = (of: typeof kept) =>
+    chargedBy(chargesOf(of), ({ day, service, part }) => `${day} ${service} ${part}`);
+  expect(totals(kept)).toEqual(totals(bills));
+  expect(kept).toMatchObject({ month: "2026-12", plans: bills.plans, cloudflare: { plan: 5 } });
+});
+
+it("tells bills that no service was read for yet from those that are only old", () => {
+  const bills = { month: "2026-12", months: [], days: [], keys: [], plans: [] };
+  expect(isReadOnce(bills)).toBe(true);
+  expect(isReadOnce({ ...bills, cloudflare: { plan: 5, rows: [] } })).toBe(false);
+  expect(isReadOnce({ ...bills, cloudflare: { plan: 5, rows: [], readAt: 1 } })).toBe(true);
+  expect(
+    isReadOnce({ ...bills, cloudflare: { plan: 5, rows: [], readAt: 1 }, github: { rows: [] } }),
+  ).toBe(false);
 });

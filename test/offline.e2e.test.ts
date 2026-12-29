@@ -462,6 +462,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("GET", "/bills?month=2026-13")).rejects.toThrow("YYYY-MM");
   });
 
+  it("answers with the bills it has, and says when Cloudflare is to be asked for newer ones", async () => {
+    await worker.api("PUT", "/credentials/cloudflare-analytics", { type: "api_key", key: "none" });
+    try {
+      const { json: unread } = await worker.api("GET", "/bills?kept");
+      expect(unread).toMatchObject({ isOld: true, cloudflare: { rows: [] } });
+      expect(unread).not.toHaveProperty("cloudflare.readAt");
+      const { json: read } = await worker.api("GET", "/bills");
+      expect(read).toMatchObject({ cloudflare: { readAt: expect.any(Number) } });
+      expect(read).not.toHaveProperty("isOld");
+      const { json: kept } = await worker.api("GET", "/bills?kept");
+      expect(kept).toMatchObject({ cloudflare: { readAt: expect.any(Number) } });
+      expect(kept).not.toHaveProperty("isOld");
+    } finally {
+      await worker.api("DELETE", "/credentials/cloudflare-analytics");
+    }
+  });
+
   it("explains a failed connection on the next read without forwarding the provider response", async () => {
     await worker.api("PUT", "/connectors/refused", {
       url: "https://refused.example.test/mcp",
@@ -3129,6 +3146,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelectorAll('.days [aria-pressed=true]').length`)).value,
       ).toBe(1);
+    });
+  });
+
+  it("shows the costs last seen at once, then those kept, then the newest, and an outline for a month not seen", async () => {
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
+    await during(async () => {
+      const day = new Date().toISOString().slice(0, 10);
+      const month = day.slice(0, 7);
+      const billsOf = (cost: number) => ({
+        month,
+        months: ["2026-01", month],
+        days: [day],
+        plans: [],
+        keys: [],
+        cloudflare: { plan: 5, readAt: 1, rows: [{ day, product: "d1", cost }] },
+      });
+      const total = `document.querySelector('.total strong')?.textContent`;
+      await until(`${total} !== undefined`);
+      await page.run(`(() => {
+        const real = window.fetch;
+        const waiting = {};
+        window.answer = (kind, bills) => waiting[kind].splice(0).forEach((done) => done(Response.json(bills)));
+        window.isAsked = (kind) => (waiting[kind] ?? []).length > 0;
+        window.fetch = (input, init) => {
+          const url = String(input);
+          return url.startsWith("/api/bills")
+            ? new Promise((resolve) => (waiting[url.includes("kept") ? "kept" : "newest"] ??= []).push(resolve))
+            : real(input, init);
+        };
+      })()`);
+      const reopen = async () => {
+        await page.run(
+          `history.pushState(null, "", "/"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+        await until(`document.querySelector('.usage') === null`);
+        await page.run(
+          `history.pushState(null, "", "/cost"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+      };
+      await reopen();
+      expect((await page.run(total)).value).toBe("$0.00");
+      await until(`isAsked("kept")`);
+      await page.run(`answer("kept", ${JSON.stringify({ ...billsOf(24), isOld: true })})`);
+      await until(`${total} === "$29.00" && document.querySelector('.updating') !== null`);
+      await until(`isAsked("newest")`);
+      await page.run(`answer("newest", ${JSON.stringify(billsOf(31))})`);
+      await until(`${total} === "$36.00" && document.querySelector('.updating') === null`);
+      await page.run(
+        `[...document.querySelectorAll('.usage button')].find((one) => one.textContent === "Jan").click()`,
+      );
+      await until(
+        `document.querySelector('.bills-cover [role=status]')?.textContent === "Adding up January…" && ${total} === undefined`,
+      );
     });
   });
 

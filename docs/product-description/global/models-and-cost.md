@@ -10,7 +10,7 @@ Source: `web/menu.tsx`, `web/models-page.tsx`, `web/usage-models.tsx`, `web/cost
 
 On Models, the row of a provider you signed in to says “76% left” with a bar, when that resets, and what is left of its other windows. Open the row to change the sign-in. Below the providers, “Used by your agents” starts on “7d”.
 
-Cost starts on this month. “Loading…” gives way to a total, a column for each day and tables by service, agent, scheduled job and project. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
+Cost starts on this month. It shows the figures last seen on this device at once, then those the Worker has, and says “Updating…” at the top while Cloudflare and GitHub are asked for newer ones. The first time, “Adding up December…” and an outline of the page stand there. Then come a total, a column for each day and tables by service, agent, scheduled job and project. Press a day, a part of a service such as “D1 databases”, or a project. The total and the rest of the page then name and count only that. “Explain”, “Test ideas” and “Cut it” open New agent with a task about what is on screen, written to be changed and sent. Text already in that box stays, with the task after it. Nothing starts until it is sent. Under the services, “Settings” has what happens by itself:
 
 - **Alerts**, once a “Cloudflare costs” key is stored. After each day, when a Cloudflare service cost a multiple of its usual day and at least so much, or the whole account cost more than an amount, an agent looks into it. The choice is whether it fixes what is safe to fix, only reports, or does not start.
 - **Idle sandboxes**: how many minutes after an agent’s last command its sandbox stops, how long while a program still waits there, and how long after its owner used it or wrote to its agent. An agent that runs follows a change from its next step, one that rests from its next message. “Test on past days” opens New agent with the task to work out what other times would have cost.
@@ -43,11 +43,11 @@ Rest a finger on the chart to see that day’s amount. Slide across the columns 
 
 ### Becoming a run
 
-Choosing another month or range clears the previous figures, day span, project, service and expanded agent list. No agent runs to build the report. Separately, reading the account’s analytics can trigger a cost investigation.
+Choosing another month or range clears the previous figures, except those of a month already seen since the page was opened, and the day span, project, service and expanded agent list. No agent runs to build the report. Separately, reading the account’s analytics can trigger a cost investigation.
 
 ### While the agent works
 
-“Loading…” belongs to the selected range. Switch again and a slow response cannot populate the new selection. A failure offers “Try again”. While a report remains open, the list beside it can change without refreshing the consumption totals.
+“Loading…”, or the outline on Cost, belongs to the selected range. Switch again and a slow response cannot populate the new selection. A failure offers “Try again”. While a report remains open, the list beside it can change without refreshing the consumption totals.
 
 ### When it ends
 
@@ -99,7 +99,7 @@ Source: `web/figures.tsx`, `web/agent-usage.tsx`, `web/usage-model.ts`.
 | --- | --- | --- |
 | Stop | No effect: nothing here can be stopped, and stopping an agent does not change its past figures. | No effect; a request for a report cannot be cancelled, only superseded by pressing another range. |
 | Sending another message meanwhile | Not possible from this screen (the chat is not on screen at either width). | Same. |
-| Going elsewhere in the page | Everything chosen is lost (month or range, day, service, project, "Show all"). Returning starts at this month or "7d" and "Loading…": the last report is not kept. | The answer is dropped. |
+| Going elsewhere in the page | Everything chosen is lost (month or range, day, service, project, "Show all"). Returning starts at this month or "7d". Cost has its last figures at once; Models says "Loading…". | The answer is dropped. |
 | The agent finishes, asks or fails meanwhile | The list beside it (wide) updates; the screen does not re-read. | No effect. |
 | An approval or another agent's question arrives | Wide: the card appears above the list. Narrow: nothing shows; the screen hides the list. | Same. |
 | The agent is woken by something else | No effect on screen; its new spend is booked on the Worker. | No effect. |
@@ -115,13 +115,13 @@ Source: `web/figures.tsx`, `web/agent-usage.tsx`, `web/usage-model.ts`.
 
 **Access and sharing.** Every member, admin or not, has the same screen over their own agents. The role changes nothing here. The Cloudflare part depends on a key stored by that member, under their own keys; an admin's key does not show Cloudflare costs to others. A member who stores one sees the whole account's costs, including other members' sandboxes folded into "Account-wide".
 
-**What is kept, and where.** The Worker keeps daily model figures, Cloudflare measurements and recent subscription limits. Report selections live only on this screen.
+**What is kept, and where.** The Worker keeps daily model figures, Cloudflare measurements and recent subscription limits. Report selections live only on this screen. The device keeps the latest month's bill without the agents behind it, until the sign-in ends; those tables are an outline until the Worker answers. The Worker asks Cloudflare and GitHub again when its figures are over 15 minutes old, after it has answered with what it has.
 
 **Parents and children.** Always summed into the family head; "and *N* agents it started" counts the agents now in the list under it. The dialog in a chat keeps them apart; these screens cannot.
 
 **Archived agents.** Counted and named as any other. Their names link to their chats.
 
-**Offline and reconnection.** No stored copy; an offline open shows only the buttons and the notice.
+**Offline and reconnection.** Cost shows the latest month as last seen, under the notice. Models has no stored copy; an offline open shows only the buttons and the notice.
 
 **Other devices and members.** No interaction.
 
