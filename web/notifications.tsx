@@ -104,9 +104,20 @@ async function lookWhetherToOffer(): Promise<void> {
   );
 }
 
+let needingNow: number | undefined;
+
+function showBadge(): void {
+  if (needingNow !== undefined && "setAppBadge" in navigator) {
+    // Refused while the app is not installed.
+    navigator.setAppBadge(needingNow).catch(() => {});
+  }
+}
+
 async function turnOn(): Promise<void> {
   // Safari asks only while it still knows that a press led here, so this comes before anything else.
   if ((await Notification.requestPermission()) === "granted") {
+    // iOS shows no number that was set before it was allowed to: https://webkit.org/blog/14112/badging-for-home-screen-web-apps/
+    showBadge();
     await subscribe(false);
     localStorage.removeItem(DECLINED);
     setOffered(false);
@@ -183,11 +194,19 @@ export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: 
 /** Keeps on the app's icon how many agents need its person; undefined while that is not known. */
 export function useBadge(needing: number | undefined): void {
   useEffect(() => {
-    if (needing !== undefined && "setAppBadge" in navigator) {
-      // Refused while the app is not installed or may not notify.
-      navigator.setAppBadge(needing).catch(() => {});
-    }
+    needingNow = needing;
+    showBadge();
   }, [needing]);
+  useEffect(() => {
+    // A notification may have put another number there while the page was away, and the page's own was the same before and after.
+    const leaving = () => {
+      if (document.visibilityState === "hidden") {
+        showBadge();
+      }
+    };
+    document.addEventListener("visibilitychange", leaving);
+    return () => document.removeEventListener("visibilitychange", leaving);
+  }, []);
 }
 
 /** Opens the agent a pressed notification is about, in the page that already shows. */
