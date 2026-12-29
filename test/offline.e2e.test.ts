@@ -2483,8 +2483,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", `/agents/${id}/retry`)).rejects.toThrow("nothing to try again");
   });
 
-  const openPage = async (path = "/new", size = { width: 1280, height: 800 }) => {
-    const page = await openInChrome(`${worker.url}${path}`, size);
+  const openPage = async (path = "/new", size = { width: 1280, height: 800 }, first = "") => {
+    const page = await openInChrome(`${worker.url}${path}`, size, first);
     /** Waits until `expression` is true. While it can't be read, as what it looks at isn't there or the page loads, it isn't. */
     const until = async (expression: string) => {
       let last: unknown;
@@ -4185,8 +4185,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(comeBack);
       await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
       await stays();
-      await page.run(comeBack);
-      await until("window.asked === undefined");
+      // It waits for a draft that is still being saved, and then for the next time.
+      await vi.waitFor(async () => {
+        await page.run(comeBack);
+        await setTimeout(500);
+        expect((await page.run("window.asked")).value).toBeUndefined();
+      }, WAIT);
       await shows("Claude Opus");
     });
   });
@@ -4389,7 +4393,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
-    const { page, until, press, write, send, shows, during } = await openPage();
+    // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
+    const { page, until, press, write, send, shows, during } = await openPage(
+      "/new",
+      undefined,
+      `(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/engine", private: false }]))
+            : ask(input, init);
+      })()`,
+    );
     const repository = `document.querySelector('.start [aria-label="Project"]')?.textContent`;
     const pick = async (name: string) => {
       await press('[aria-label="Project"]');
@@ -4403,26 +4418,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     await during(async () => {
       await shows("Claude Opus");
-      // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
-      await page.run(`(() => {
-        const ask = window.fetch;
-        window.fetch = (input, init) =>
-          String(input) === "/api/repositories"
-            ? Promise.resolve(Response.json([{ repo: "ada/engine", private: false }]))
-            : ask(input, init);
-      })()`);
       await send("Start from the page");
       await until(`location.pathname.startsWith("/a/")`);
       await shows("You said: Start from the page");
       const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
+      const openFirst = async () => {
+        await press(firstChat);
+        // The list says what was said last too, so that alone doesn't tell that the chat is there.
+        await until(`document.querySelector(".start") === null`);
+      };
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "Choose for me");
 
       await pick("ada/engine");
       await write("Half written");
       await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
-      await press(firstChat);
-      await shows("You said: Start from the page");
+      await openFirst();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
 
@@ -4433,18 +4444,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press(firstChat);
-      await shows("You said: Start from the page");
+      await openFirst();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press(firstChat);
-      await shows("You said: Start from the page");
+      await openFirst();
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press(firstChat);
-      await shows("You said: Start from the page");
+      await openFirst();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
       await send(" in the garden");
@@ -4464,8 +4472,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press(firstChat);
-      await shows("You said: Start from the page");
+      await openFirst();
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
         ${garden}.scrollIntoView({ block: "center", behavior: "instant" });

@@ -27,7 +27,10 @@ export type ChromePage = {
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
   picture: () => Promise<Buffer>;
-  /** What went wrong in the page so far, and where it went: an error can leave it blank, with nothing else to tell why. */
+  /**
+   * What went wrong in the page so far, where it went, and which of its requests failed or still wait: an error can leave
+   * it blank, with nothing else to tell why.
+   */
   said: () => ReadonlyArray<string>;
   close: () => Promise<void>;
 };
@@ -157,8 +160,11 @@ function trouble(method: string, params: JsonObject): string | undefined {
     : undefined;
 }
 
-/** Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. */
-export async function openInChrome(url: string, size: Size): Promise<ChromePage> {
+/**
+ * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` runs before the
+ * page's own scripts each time it loads, such as an answer to a request that the page makes at once.
+ */
+export async function openInChrome(url: string, size: Size, first = ""): Promise<ChromePage> {
   shared ??= startChrome();
   const browser = await shared;
   const { browserContextId } = await browser.send("Target.createBrowserContext");
@@ -176,10 +182,26 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
   const send = (method: string, params: JsonObject = {}) => browser.send(method, params, sessionId);
   const opened = Date.now();
   const said: Array<string> = [];
+  const requests = new Map<string, string>();
   browser.hear(sessionId, (method, params) => {
+    const at = `${((Date.now() - opened) / 1000).toFixed(1)} s: `;
+    const { request, requestId, response } = params;
+    const id = String(requestId);
+    if (method === "Network.requestWillBeSent" && isJsonObject(request)) {
+      requests.set(id, `${at}${String(request["method"])} ${String(request["url"])}`);
+    } else if (method === "Network.responseReceived" && isJsonObject(response)) {
+      if (Number(response["status"]) >= 400) {
+        said.push(`${at}${String(response["status"])} to ${requests.get(id)}`);
+      }
+    } else if (method === "Network.loadingFinished") {
+      requests.delete(id);
+    } else if (method === "Network.loadingFailed") {
+      said.push(`${at}${String(params["errorText"])} for ${requests.get(id)}`);
+      requests.delete(id);
+    }
     const what = trouble(method, params);
     if (what !== undefined) {
-      said.push(`${((Date.now() - opened) / 1000).toFixed(1)} s: ${what}`);
+      said.push(at + what);
     }
   });
   const resize = async (to: Size) => {
@@ -190,7 +212,8 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Page.enable");
   await send("Runtime.enable");
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: HURRIED });
+  await send("Network.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `${HURRIED};${first}` });
   await resize(size);
   await send("Page.navigate", { url });
   const run = async (expression: string): Promise<{ value: unknown }> => {
@@ -237,7 +260,7 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
       const { data } = await send("Page.captureScreenshot");
       return Buffer.from(String(data), "base64");
     },
-    said: () => said,
+    said: () => [...said, ...[...requests.values()].map((one) => `still open: ${one}`)],
     close: async () => {
       if (isClosed) {
         return;
