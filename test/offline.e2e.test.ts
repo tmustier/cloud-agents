@@ -2416,7 +2416,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", `/agents/${id}/retry`)).rejects.toThrow("nothing to try again");
   });
 
-  const openPage = async (path = "/", size = { width: 1280, height: 800 }) => {
+  const openPage = async (path = "/new", size = { width: 1280, height: 800 }) => {
     const page = await openInChrome(`${worker.url}${path}`, size);
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
@@ -2464,6 +2464,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
     };
     return { page, until, reloaded, press, write, send, shows, during };
+  };
+  /** The list of threads on a phone, which "/" opens on only while nothing needs its owner. */
+  const openThreads = async (size = { width: 390, height: 844 }) => {
+    const opened = await openPage("/archive", size);
+    await opened.press(".place .cloud-button");
+    await opened.press('.place-menu a[href="/"]');
+    await opened.until(`location.pathname === "/" && document.querySelector(".place") === null`);
+    return opened;
   };
 
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
@@ -2584,7 +2592,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
     const id = await start("List refresh");
     await says(id, "assistant", "You said: List refresh");
-    const { page, during, until, shows } = await openPage("/", { width: 390, height: 844 });
+    const { page, during, until, shows } = await openThreads();
     await during(async () => {
       await until(`document.querySelector(".list .scroll") !== null`);
       await page.run(`(async () => {
@@ -3209,17 +3217,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await press("dialog.later button", "It has something new");
     await press('.toast [aria-label="Dismiss"]');
     await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
-    await press('[data-section="later"] .head button');
-    await isIn("later");
-    expect(
-      (await page.run(`document.querySelector(${JSON.stringify(`${row} .state`)}).innerText`))
-        .value,
-    ).toBe("when new");
-    await press(`${row} [aria-label^="Show"]`);
+    await until(`document.querySelector(${JSON.stringify(row)}) === null`);
+    await press('.place-links a[href="/scheduled"]');
+    const line = `.job-item:has([href="/a/${id}"])`;
+    await until(`document.querySelector(${JSON.stringify(line)}) !== null`);
+    await press(`${line} summary`);
+    await press(`${line} .buttons button`, "Bring back");
     await isIn("needsYou");
 
     await worker.api("POST", `/agents/${id}/later`, { until: Date.now() + 3_600_000 });
-    await isIn("later");
+    await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await worker.api("POST", `/agents/${id}/messages`, { text: ask({ question: "Milk?" }) });
     await isIn("needsYou");
     expect(await worker.api("POST", `/agents/${id}/later`, { until: 5 }).catch(String)).toMatch(
@@ -3463,10 +3470,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await shows("Water the plants");
       await shows("Every 10 hours");
-      const lines = `document.querySelectorAll(".job-line").length`;
-      await until(`(globalThis.linesBefore = ${lines}) > 0`);
-      await press(".scheduled h2 button");
-      await until(`${lines} > globalThis.linesBefore`);
+      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
       await endPlants();
       await until(`${plants} === undefined`);
       await press(".toast button");
@@ -4050,9 +4054,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const openAgain = async () => {
       await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
       await reloaded("window.isOld === undefined && document.readyState === 'complete'");
+      // Other tests' agents may need their owner, which opens it on Focus until something is pressed.
+      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      if ((await page.run("location.pathname")).value === "/focus") {
+        await shows("Showing the saved list.");
+        await press('.place [aria-label="Menu"]');
+        await press('.place-menu a[href="/"]');
+      }
+      await until('document.querySelector(".place") === null');
     };
     await during(async () => {
       await shows("You said: Remember the milk");
+      // The page keeps the places to start in only once GitHub, which this has none of, has answered.
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories" ? Promise.resolve(Response.json([])) : ask(input, init);
+      })()`);
       await press(".chat .bar .only-narrow");
       await press('button[aria-label="New agent"]');
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
@@ -4319,7 +4337,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { json: allotment } = await worker.api("POST", "/projects", { name: "Allotment" });
     const project = isJsonObject(allotment) ? allotment["id"] : undefined;
     await start("Potatoes", project === undefined ? {} : { project });
-    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const { page, until, during } = await openThreads();
     const plus = `document.querySelector(".hold-new .new")`;
     const item = `[...document.querySelectorAll(".hold-new [role=menuitem]")].find((one) => one.innerText === "Allotment")`;
     const touch = (kind: string, on: string, by = 0) =>
@@ -4385,10 +4403,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const project = isJsonObject(made) ? made["id"] : undefined;
       await start(`Look after ${name}`, project === undefined ? {} : { project });
     }
-    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const { page, until, during } = await openThreads({ width: 390, height: 844 });
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
-    const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - 20) <= 1`;
+    const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - parseFloat(getComputedStyle(${row}).paddingInlineStart)) <= 1`;
     /** As quick a flick for the page on a machine that is busy. */
     const flick = async (from: number, to: number, y: number) => {
       const began = Date.now();
@@ -4483,7 +4501,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const last = `[...${row}.querySelectorAll("button")].at(-1)`;
       await page.run(`${last}.click()`);
       await until(`${last}.ariaPressed === "true" && ${atStart}`);
-      await page.touch("touchStart", 40, y);
+      const { value: x } = await page.run(`${last}.getBoundingClientRect().left + 20`);
+      await page.touch("touchStart", Number(x), y);
       await page.touch("touchEnd");
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
@@ -4495,7 +4514,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { json: shed } = await worker.api("POST", "/projects", { name: "Shed" });
     const project = isJsonObject(shed) ? shed["id"] : undefined;
     await start("Paint the door", project === undefined ? {} : { project });
-    const { page, until, shows, during } = await openPage("/", { width: 390, height: 844 });
+    const { page, until, shows, during } = await openThreads();
     const touch = (kind: string, left = 0) =>
       page.run(`(() => {
         const plus = document.querySelector(".hold-new .new");
@@ -4590,7 +4609,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     for (let index = 0; index < 14; index += 1) {
       await start(`Filler ${index}`);
     }
-    const { page, until, press, write, send, shows, during } = await openPage("/", {
+    const { page, until, press, write, send, shows, during } = await openThreads({
       width: 390,
       height: 600,
     });
@@ -5221,7 +5240,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
-    const phone = await openPage("/", { width: 390, height: 844 });
+    const phone = await openThreads();
     /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
     const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
       phone.page.run(`(() => {

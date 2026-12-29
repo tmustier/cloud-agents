@@ -1507,6 +1507,7 @@ const WRITES = {
   },
   seen: (one, { through }) =>
     Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
+  retry: (one) => Object.assign(one, { status: "running", needsYou: undefined }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   later: (one, { until }) =>
     Object.assign(one, {
@@ -2129,6 +2130,15 @@ const serve = async (request, response) => {
     if (previewFile !== undefined && request.method === "GET") {
       response.writeHead(200, { "content-type": previewFile.type, "cache-control": "no-store" });
       response.end(previewFile.body);
+      return;
+    }
+    const read = /^\/agents\/([\w-]+)\/snapshot$/.exec(path)?.[1];
+    const readOne = agents.find((one) => one.id === read);
+    if (readOne !== undefined) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({ type: "snapshot", entries: entriesOf(readOne), live: live(readOne.id) }),
+      );
       return;
     }
     const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];

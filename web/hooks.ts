@@ -8,6 +8,8 @@ import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { arriveAt, placeAt, placePath } from "./places.ts";
+import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
@@ -47,7 +49,8 @@ export type Route = {
   /** The port of the portal shown. */
   portal?: number;
   fresh: boolean;
-  scheduled: boolean;
+  /** One of the places the menu leads to; undefined for what opens over them. */
+  place?: Place;
   usage: boolean;
   settings: boolean;
   /** The part of the settings to open at, by the end of its address. */
@@ -83,7 +86,11 @@ export const useRoomy = (): boolean => useMedia(ROOMY);
 /** Whether the reader asks for reduced motion. */
 export const useReducedMotion = (): boolean => useMedia(STILL);
 
-const told = () => moved.dispatchEvent(new Event("move"));
+const told = () => {
+  arriveAt(location.pathname);
+  moved.dispatchEvent(new Event("move"));
+};
+arriveAt(location.pathname);
 
 let slides = 0;
 let slideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,7 +136,11 @@ export function go(path: string, replace = false): void {
   } else {
     history.pushState({ inside: true, from: before }, "", path);
   }
-  tell(next === "/" ? "back" : "forward", before === next, before === "/");
+  tell(
+    placeAt(next) === undefined ? "forward" : "back",
+    before === next || (placeAt(before) !== undefined && placeAt(next) !== undefined),
+    placeAt(before) !== undefined,
+  );
 }
 
 /** Has the screen that shows go on at `path`, without a slide. */
@@ -141,6 +152,11 @@ export function showInstead(path: string): void {
 /** To the list of agents: back, when the page came from it. */
 export function toList(): void {
   backTo("/");
+}
+
+/** To the place that lies under what is open: Focus goes on after a chat that was opened from it. */
+export function toPlace(): void {
+  backTo(placePath());
 }
 
 /** Go to this destination even if the previous page was a different one. */
@@ -192,15 +208,15 @@ export function useRoute(): Route {
   const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
+  const place = placeAt(path);
   const route: Route = {
     path,
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
     fresh,
-    // The page was called Standing until 28 December 2026.
-    scheduled: path === "/scheduled" || path === "/standing",
     usage: path === "/usage",
     settings: settings !== null,
+    ...(place !== undefined && { place }),
     ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),
     ...(project !== null && project !== "" && { project }),
   };

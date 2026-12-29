@@ -85,7 +85,7 @@ Owner identity determines sign-ins, cost and approval authority. Workspace read 
 | Line and suggestions | At most 120 characters for the line and three suggested replies up to 60 characters each. A list preview is not a reply button. |
 | Questions | Up to ten per current set. Free text, or two to five options with optional effects. |
 | Context | The measured model’s compaction threshold where set, otherwise its window. A million-token model can compact at 500,000. |
-| Quiet, archive and backups | Three days can fold quiet Done rows or put a far-off wait in Later. The seven-day quiet sweep and a separate week of backup retention start at different events. |
+| Quiet, archive and backups | Three days can fold quiet Done rows while a far-off wait is under Scheduled. The seven-day quiet sweep and a separate week of backup retention start at different events. |
 | Page storage and refresh | See [navigation](navigation.md) for in-memory, session and Worker state, and [turns](turn-model.md) for holds and alerts. |
 
 Source: `src/protocol.ts`, `src/control.ts`, `src/agent.ts`, `src/agent-rows.ts`, `src/asks.ts`, `src/outcome.ts`, `src/quiet.ts`, `src/approvals.ts`, `src/sharing.ts`, `web/sections.ts`, `web/chat.tsx`. [Verification](../verification/README.md).

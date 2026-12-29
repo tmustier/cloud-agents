@@ -10,11 +10,8 @@ export const SECTION_RANK: Readonly<Record<SectionName, number>> = {
   needsYou: 1,
   ready: 2,
   working: 3,
-  waiting: 4,
-  done: 5,
-  shared: 6,
-  later: 7,
-  archived: 8,
+  done: 4,
+  shared: 5,
 };
 
 export type ArrivalKind = "needsYou" | "failed" | "ready" | "working";
@@ -355,7 +352,6 @@ export type FlipScopeProps = {
   readonly scroller: RefObject<HTMLDivElement | null>;
   readonly meta: ReadonlyMap<string, AgentMeta>;
   readonly sectionCounts: ReadonlyMap<SectionName, number>;
-  readonly approvalsKey: string;
   readonly filterKey: string;
   readonly selected: string | undefined;
   readonly reducedMotion: boolean;
@@ -499,7 +495,6 @@ export class FlipScope extends Component<FlipScopeProps> {
     if (
       prevProps.meta === this.props.meta &&
       prevProps.sectionCounts === this.props.sectionCounts &&
-      prevProps.approvalsKey === this.props.approvalsKey &&
       prevProps.filterKey === this.props.filterKey &&
       prevProps.layoutVersion === this.props.layoutVersion &&
       prevProps.selected === this.props.selected

@@ -351,7 +351,7 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 
 export const SupersededViewsContext = createContext<ReadonlyMap<string, string>>(new Map());
 
-function MadeRow({ agent, made }: { agent: string; made: Made }) {
+export function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
   const shared = useSharedAgent(agent);
   const superseded = useContext(SupersededViewsContext);
@@ -910,7 +910,7 @@ const PROOF: Record<ProofKind, string> = {
 const BACKING: ReadonlySet<ProofKind> = new Set(["checked", "notChecked"]);
 
 /** An answer that hands back work: its result, what its owner may want to change or go on with, then the rest behind lines. */
-function HandBackAnswer({
+export function HandBackAnswer({
   text,
   writing,
   landings,

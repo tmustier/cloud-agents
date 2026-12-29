@@ -7,6 +7,7 @@ import { PromptLinks } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
+import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
 import type { Problem } from "./hooks.ts";
@@ -26,8 +27,6 @@ const EXIT_MS = 200;
 // agent-default (not a user rule): 2026-12-27 — a longer text is cut in the card until it is opened.
 const SHORT_BODY = 400;
 const SHORT_LINES = 8;
-
-const callOf = ({ agentId, taskId, key }: Approval) => `${agentId}/${taskId}/${key}`;
 
 type LeavingApproval = { key: string; said: string; about: string };
 
@@ -98,14 +97,17 @@ export function ApprovalCards({
 }
 
 /** What an agent would do, drawn as what it is, with the buttons that let it or don't. */
-function ApprovalCard({
+export function ApprovalCard({
   approval,
   asker,
   isFirst,
+  leaves = false,
 }: {
   approval: Approval;
   asker: AgentRow | undefined;
   isFirst: boolean;
+  /** Whether the card goes once it is pressed, so that a line on the page offers to take the press back. */
+  leaves?: boolean;
 }) {
   const { title, fields, body, warning, url } = askView(
     approval.tool,
@@ -132,6 +134,7 @@ function ApprovalCard({
     press(key, {
       said: allow ? "Approved" : wanted === "" ? "Refused" : "Sent back",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
+      ...(leaves && { about: title.replace(/\?$/, "") }),
       send: () => api.decide(approval, allow, wanted === "" ? undefined : wanted),
     });
   const hasKeys = asker === undefined && isFirst && held === undefined && wanted === "";

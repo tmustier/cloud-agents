@@ -2,25 +2,25 @@
 
 ## Summary
 
-Slide an owned row left to reveal actions. Slide right to change a read mark. A fine pointer or keyboard focus on a hover-capable device reveals named icon buttons for the same actions. The link still opens the chat.
+Slide an owned row left to reveal actions. Sliding right anywhere shows [the menu](places.md). A fine pointer or keyboard focus on a hover-capable device reveals named icon buttons for the same actions. The link still opens the chat.
 
 ## The simple case
 
-On a family with “New from …”, a right swipe reads that child’s news when the head has none of its own. Another unread child can keep the family in Ready. Swiping a shared row does not expose a blank tray.
+On a family with “New from …”, “Read” reads that child’s news when the head has none of its own. Another unread child can keep the family in Ready. Swiping a shared row does not expose a blank tray.
 
 ## The interaction, event by event
 
 ### Starting
 
-Start with one finger outside the outer 24 px. The first movement of at least 10 px must be at least 1.5 times as far sideways as vertically. Left reveals up to three 84 px buttons. Right exposes “Read” or “Unread”; it grows bold and underlined at the point where release will act.
+The first movement of at least 10 px must be at least 1.5 times as far sideways as vertically. Left reveals up to four 64 px buttons, each an icon over its word: “Read” or “Unread”, “Later”, “Pin” and “Archive”.
 
 ### Ending at once
 
-Less than half the left tray snaps shut unless it was a flick over 0.5 px/ms. Right needs 84 px of displacement even for a flick. Opening is not a decision. A press elsewhere closes the tray; a row click within 400 ms of that close is consumed.
+Less than half the left tray snaps shut unless it was a flick over 0.5 px/ms. Opening is not a decision. A press elsewhere closes the tray; a row click within 400 ms of that close is consumed.
 
 ### Becoming a run
 
-- “Read” records the last known answer, not future ones. “Unread” is not offered for archived or running agents or before a known answer. A right swipe acts on release.
+- “Read” records the last known answer, not future ones. “Unread” is not offered for archived or running agents or before a known answer.
 - “Pin” and “Unpin” change the named agent. “Restore” brings an archived agent back.
 - “Later” on an active head offers preset times, “Pick a time” or “It has something new”. “Show” brings back a manually deferred family.
 - “Archive” on working agents offers “Stop it and archive” or “Let it work, hide it until it has news”. When a watch, schedule or portal would end, the sheet explains the loss even at rest. Otherwise an idle agent goes straight to the brief undo period. Archive and Later take effect on screen before the request is committed.
@@ -40,7 +40,6 @@ stateDiagram-v2
     Tracking --> Closed: cancel or short drag
     Tracking --> Open: left
     Open --> Closed: outside press
-    Tracking --> Pending: right to threshold
     Open --> Pending: action
     Pending --> Closed: result
 ```
@@ -53,7 +52,7 @@ Source: `web/agent-list.tsx`, `web/swipe.ts`, `web/page.css`, `web/away.ts`, `we
 | --- | --- | --- |
 | Device | Swipe needs touch, not narrow width | Crossing 860 px closes the tray. |
 | The agent’s state | Resting or busy | Busy families get an archive choice. |
-| Whose agent | Own only | Both directions are unavailable on shared rows. |
+| Whose agent | Own only | Shared rows have no tray. |
 | Kind of agent | Head or descendant | Only a head gets Later in the tray. |
 | Keys held | Tab to row then buttons | Enter on a focused button is for it. |
 
@@ -93,7 +92,7 @@ Source: `web/agent-list.tsx`, `web/swipe.ts`, `web/page.css`, `web/away.ts`, `we
 
 **Slack, the command line and Pi.** A pin changed outside the page arrives on refresh.
 
-**Phone and desktop.** Mouse hover offers icons; the touch tray uses words.
+**Phone and desktop.** Mouse hover offers icons; the touch tray adds words.
 
 **Keyboard and assistive technology.** Buttons have names such as “Pin: Rain alerts”. The busy row exposes its pending state.
 

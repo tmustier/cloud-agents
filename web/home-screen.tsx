@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { ShareIcon } from "./icons.tsx";
+import { ChevronIcon, ShareIcon } from "./icons.tsx";
 
 /** What Chromium browsers hand a page that can be installed; TypeScript's DOM types lack it. */
 type Offer = Event & { prompt: () => Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -71,7 +71,7 @@ function Steps() {
  * Puts the page on the home screen, or among a computer's apps: with one press where the browser lets a page ask for
  * it, else by saying how. Shows nothing where it is there already or can't be done.
  */
-export function AddToHomeScreen() {
+export function AddToHomeScreen({ isInMenu = false }: { isInMenu?: boolean }) {
   const offered = useSyncExternalStore(listen, () => offer);
   const [isOpen, setOpen] = useState(false);
   const isPhone = isIPhoneOrIPad || isAndroid;
@@ -79,10 +79,19 @@ export function AddToHomeScreen() {
     return null;
   }
   const label = isPhone ? "Add to home screen" : "Install as an app";
+  const inside = isInMenu ? (
+    <>
+      <ShareIcon />
+      {label}
+    </>
+  ) : (
+    <span className="what">{label}</span>
+  );
+  const look = isInMenu ? "place-link" : "item-head";
   if (offered !== undefined) {
     return (
-      <button type="button" className="menu-item install" onClick={() => takeOffer(offered)}>
-        {label}
+      <button type="button" className={`${look} install`} onClick={() => takeOffer(offered)}>
+        {inside}
       </button>
     );
   }
@@ -90,14 +99,15 @@ export function AddToHomeScreen() {
     <>
       <button
         type="button"
-        className="menu-item"
+        className={look}
         aria-expanded={isOpen}
         onClick={() => setOpen(!isOpen)}
       >
-        {label}
+        {inside}
+        {!isInMenu && <ChevronIcon />}
       </button>
       {isOpen && (
-        <div className="notify">
+        <div className={isInMenu ? "add-steps" : "item-body add-steps"}>
           <Steps />
         </div>
       )}

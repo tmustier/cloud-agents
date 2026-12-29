@@ -5,6 +5,9 @@ export const SLOP = 10;
 // agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
 const SPEED_MS = 50;
 
+/** When a press last put back a row that a swipe had moved aside: a swipe that begins with it is about that row. */
+export const rowClosed = { at: 0 };
+
 export type Swipes<T> = {
   /** How far from the screen's sides a swipe has to start, where the browser has its own way back and forward. */
   edge?: number;

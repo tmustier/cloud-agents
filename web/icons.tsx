@@ -122,3 +122,32 @@ export const PlatformIcon = icon(
     <path d="M7.5 7.75h.01M7.5 16.25h.01" strokeWidth="2.5" />
   </>,
 );
+
+export const MenuIcon = icon(<path d="M4 8.5h16M4 15.5h10" />);
+export const FocusIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="3.2" />
+    <path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5" />
+  </>,
+);
+export const ThreadsIcon = icon(<path d="M4.5 6.5h15M4.5 12h15M4.5 17.5h9" />);
+export const ClockIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 7.5V12l3 2" />
+  </>,
+);
+export const ArchivePlaceIcon = icon(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="4" rx="1.2" />
+    <path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5M10 12.5h4" />
+  </>,
+);
+export const UsageIcon = icon(<path d="M5 19V11M12 19V5M19 19v-6" />);
+export const SettingsIcon = icon(
+  <>
+    <path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9" />
+    <circle cx="15" cy="7.5" r="2" />
+    <circle cx="9" cy="16.5" r="2" />
+  </>,
+);

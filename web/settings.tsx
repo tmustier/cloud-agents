@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import { back, useAction, useNarrow, useRead } from "./hooks.ts";
 import {
   BackIcon,
+  BellIcon,
   ConnectionsIcon,
   DetailsIcon,
   KeyIcon,
@@ -14,7 +15,9 @@ import {
   ProjectsIcon,
   VoiceIcon,
 } from "./icons.tsx";
+import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
+import { Notifications } from "./notifications.tsx";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Read } from "./settings-part.tsx";
 import { Connections } from "./settings-connections.tsx";
@@ -39,6 +42,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   projects: ProjectsIcon,
   profiles: ProfilesIcon,
   members: MembersIcon,
+  notifications: BellIcon,
   voice: VoiceIcon,
   platform: PlatformIcon,
 };
@@ -47,7 +51,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["models", "connections", "secrets", "details"],
   ["projects", "profiles", "members"],
-  ["voice", "platform"],
+  ["notifications", "voice", "platform"],
 ];
 const PARTS = INDEX.flat();
 
@@ -221,6 +225,8 @@ export function Settings({
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
         return <Members workspace={inPart(workspace)} />;
+      case "notifications":
+        return <Notifications />;
       case "voice":
         return <VoiceSettings />;
       case "platform":
@@ -246,7 +252,7 @@ export function Settings({
           type="button"
           className="icon only-narrow"
           aria-label="All agents"
-          onClick={() => back("/")}
+          onClick={() => back(placePath())}
         >
           <BackIcon />
         </button>

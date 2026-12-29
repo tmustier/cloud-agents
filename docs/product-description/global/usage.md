@@ -2,7 +2,7 @@
 
 ## Summary
 
-Open “Settings and more” in the list and choose “Usage”, or use the palette. `/usage` keeps two kinds of figure apart and never adds them up. **Bills** is what the reader is charged for a calendar month. **Models** is what is left of each subscription and what the agents used, weighed at the prices of the providers’ APIs, which a subscription doesn’t charge.
+Open the menu on a phone, or look below the list on a wide screen, and choose “Usage”, or use the palette. `/usage` keeps two kinds of figure apart and never adds them up. **Bills** is what the reader is charged for a calendar month. **Models** is what is left of each subscription and what the agents used, weighed at the prices of the providers’ APIs, which a subscription doesn’t charge.
 
 Source: `web/agent-list.tsx`, `web/usage.tsx`, `web/usage-bills.tsx`, `web/usage-models.tsx`, `src/control.ts`.
 

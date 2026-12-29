@@ -1,0 +1,774 @@
+/* The places the menu leads to, the menu, and Focus. */
+
+main > :is(.place-menu, .place-shade) {
+  display: none;
+}
+
+.place {
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--semantic-color-background-canvas);
+}
+
+main > .place {
+  display: grid;
+}
+
+.place-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 40px;
+  padding-inline: 12px;
+  border-radius: var(--round-small);
+  color: inherit;
+  text-decoration: none;
+}
+
+.place-link svg {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  color: var(--quiet);
+}
+
+.place-link:active {
+  background: var(--pressed);
+}
+
+@media (hover: hover) {
+  .place-link:hover {
+    background: var(--pressed);
+  }
+}
+
+.place-link[aria-current] {
+  background: var(--fill);
+  font-weight: 600;
+}
+
+.place-link[aria-current] svg {
+  color: inherit;
+}
+
+.place-link .count {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.place-link .count[data-asks] {
+  min-inline-size: 24px;
+  padding: 1px 8px;
+  border-radius: var(--round-full);
+  background: var(--asks);
+  color: #1c1300;
+  font-weight: 600;
+  text-align: center;
+}
+
+.place-links {
+  flex: none;
+  padding: 8px 8px 0;
+}
+
+.list .app-links {
+  flex: none;
+  display: flex;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  border-block-start: var(--line);
+}
+
+.app-links .place-link {
+  flex: 1;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.list .place-link {
+  display: flex;
+  min-block-size: 40px;
+  padding: 0 12px;
+}
+
+.cloud-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 48px;
+  block-size: 48px;
+  padding: 0;
+  transition: var(--press);
+}
+
+.cloud-button:active {
+  scale: 0.94;
+}
+
+.cloud-button > span {
+  display: block;
+  inline-size: 38px;
+}
+
+.cloud-button svg {
+  display: block;
+  overflow: visible;
+}
+
+.cloud-button > i {
+  position: absolute;
+  inset: 5px 3px auto auto;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 2px solid var(--semantic-color-background-canvas);
+  border-radius: var(--round-full);
+  background: var(--asks);
+  box-sizing: content-box;
+}
+
+.search-archive {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 14px;
+  border-radius: var(--round-full);
+  background: var(--fill);
+  color: var(--quiet);
+}
+
+.search-archive svg {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.search-archive input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--semantic-color-text-primary);
+  font-size: var(--text-body);
+}
+
+.search-archive:has(:focus-visible) {
+  outline: 2px solid var(--semantic-color-focus-ring);
+}
+
+.archived {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.archived > .notice {
+  grid-column: 1 / -1;
+}
+
+.archived-link {
+  display: grid;
+  align-content: center;
+  min-block-size: 48px;
+  padding-block: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.archived-link > .quiet {
+  overflow: hidden;
+  font-size: var(--text-dense);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archived > .icon {
+  margin-inline-end: -10px;
+  color: var(--quiet);
+}
+
+.archived > .icon svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.more-archived {
+  min-block-size: 44px;
+  color: var(--quiet);
+}
+
+/* Focus */
+
+.focus {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.sky {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(
+    var(--semantic-color-background-canvas) 20%,
+    light-dark(#fbdcc9, #3a3560) 105%
+  );
+}
+
+.sky > span {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  inline-size: 128px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  text-align: center;
+}
+
+.sky > span > span {
+  overflow: hidden;
+  max-inline-size: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky svg {
+  inline-size: 46px;
+  overflow: visible;
+  opacity: 0.5;
+}
+
+.sky > :nth-child(1) {
+  inset: calc(74px + env(safe-area-inset-top)) auto auto 2%;
+}
+
+.sky > :nth-child(2) {
+  inset: calc(120px + env(safe-area-inset-top)) auto auto 34%;
+}
+
+.sky > :nth-child(3) {
+  inset: calc(66px + env(safe-area-inset-top)) auto auto 62%;
+}
+
+.sky > :nth-child(2) svg {
+  inline-size: 36px;
+}
+
+.sky > :nth-child(3) svg {
+  inline-size: 40px;
+}
+
+.to-go {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-variant-numeric: tabular-nums;
+}
+
+.to-go > i {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--round-full);
+  background: var(--quiet);
+  opacity: 0.45;
+}
+
+.to-go > i[data-now] {
+  background: var(--asks);
+  opacity: 1;
+}
+
+.focus .bar {
+  border: 0;
+}
+
+.focus > .bar::before {
+  display: none;
+}
+
+.focus-card .option {
+  display: flex;
+}
+
+.focus-card .option > kbd {
+  flex: none;
+  inline-size: 32px;
+}
+
+.focus-card .option > kbd:empty {
+  display: none;
+}
+
+.focus-card .option > :nth-child(2) {
+  flex: 1;
+}
+
+.focus-card .questions:has(.question ~ .question) h3 {
+  font-size: var(--text-head);
+}
+
+.deck {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: end;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 560px;
+  min-block-size: 0;
+  margin-inline: auto;
+  padding: 8px 12px calc(14px + env(safe-area-inset-bottom));
+}
+
+.deck > .loading {
+  margin: auto;
+}
+
+.hero {
+  z-index: 0;
+  flex: none;
+  align-self: end;
+  inline-size: 104px;
+  margin-block-end: -28px;
+  margin-inline-end: 34px;
+  pointer-events: none;
+}
+
+.hero svg {
+  display: block;
+  overflow: visible;
+}
+
+.focus:not([data-clear]) .hero[data-mood="open"] .look {
+  translate: -4px 4px;
+}
+
+.focus[data-clear] .deck {
+  align-items: center;
+  justify-content: center;
+}
+
+.focus[data-clear] .hero {
+  align-self: center;
+  inline-size: 176px;
+  margin: 0 0 20px;
+}
+
+.all-clear {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.all-clear h2 {
+  font-size: var(--text-title);
+  font-weight: 650;
+}
+
+.all-clear button {
+  margin-block-start: 14px;
+}
+
+.put-off {
+  position: absolute;
+  z-index: 0;
+  inset: auto 28px calc(96px + env(safe-area-inset-bottom)) auto;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-weight: 600;
+  opacity: var(--off, 0);
+}
+
+.focus-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: light-dark(#fffaf5, #212440);
+  transition:
+    translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    rotate 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .focus-card:not([inert]) {
+    animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .hero > [data-hop] {
+    animation: hero-hop 620ms ease-out;
+  }
+
+  .sky > span {
+    animation: drift 14s ease-in-out infinite alternate;
+  }
+
+  .sky > :nth-child(2) {
+    animation-duration: 18s;
+    animation-direction: alternate-reverse;
+  }
+
+  .sky > :nth-child(3) {
+    animation-duration: 21s;
+  }
+
+  .hero .blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 5s infinite;
+  }
+}
+
+@keyframes card-in {
+  from {
+    transform: translateY(46px);
+    opacity: 0;
+  }
+}
+
+@keyframes hero-hop {
+  35% {
+    transform: translateY(-30px);
+  }
+
+  70% {
+    transform: translateY(3px);
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateX(-8px);
+  }
+
+  to {
+    transform: translateX(12px);
+  }
+}
+
+.focus-card > .who {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 14px 18px 8px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.who > :is(b, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who > b {
+  font-weight: 600;
+}
+
+.who > time {
+  flex: none;
+}
+
+.focus-card > .what {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-block-size: 0;
+  padding: 0 18px 4px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.focus-card h2,
+.focus-card :is(.approval, .question) h3 {
+  font-size: var(--text-title);
+  font-weight: 650;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.focus-card .what > p {
+  color: var(--quiet);
+}
+
+.focus-card :is(.approval, .questions) {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.focus-card :is(.question h3, .question p, .questions .buttons) {
+  padding-inline: 0;
+}
+
+.focus-card .questions:not(:has(.question ~ .question)) {
+  gap: 4px;
+}
+
+.focus-card .questions .options {
+  gap: 6px;
+  margin-block-start: 12px;
+}
+
+.focus-card .option {
+  background: var(--fill);
+}
+
+.focus-card .option[data-pick] {
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.focus-card .questions .own-words {
+  margin-inline: 0;
+}
+
+.focus-card .what > .buttons {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px 4px;
+  background: inherit;
+}
+
+.focus-card .what {
+  background: inherit;
+}
+
+.focus-card .what > .buttons button {
+  min-block-size: 44px;
+  padding-inline: 20px;
+}
+
+.last-said {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.focus-card > footer {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding: 2px 8px 4px;
+}
+
+.focus-card > footer button {
+  min-block-size: 44px;
+  padding-inline: 10px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.focus-card > footer button:active {
+  color: var(--semantic-color-text-primary);
+}
+
+@media (width < 860px) {
+  /* The menu lies under the place on screen, as that lies under a chat. */
+  main {
+    --menu: min(78vw, 320px);
+    background: light-dark(#f4e5dc, #0e0f22);
+  }
+
+  main > .place-menu {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    inline-size: var(--menu);
+    padding: calc(20px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    visibility: hidden;
+    transition: visibility 0s 240ms;
+  }
+
+  main:is([data-menu], [data-menu-peek]) > .place-menu {
+    visibility: visible;
+    transition: none;
+  }
+
+  .place-menu > svg {
+    flex: none;
+    inline-size: 66px;
+    margin: 0 0 16px 12px;
+    overflow: visible;
+  }
+
+  .place-menu .place-link {
+    gap: 14px;
+    min-block-size: 50px;
+    padding-inline: 14px;
+    border-radius: var(--round-card);
+    font-size: var(--text-head);
+  }
+
+  .place-menu > div {
+    margin-block-start: auto;
+    padding-block-start: 8px;
+    border-block-start: var(--line);
+  }
+
+  .place-menu > div .place-link {
+    min-block-size: 46px;
+    color: var(--quiet);
+    font-size: var(--text-body);
+  }
+
+  .place-menu .add-steps {
+    display: grid;
+    gap: 8px;
+    padding: 2px 14px 12px 50px;
+    color: var(--quiet);
+    font-size: var(--text-dense);
+  }
+
+  .place-menu button.place-link {
+    inline-size: 100%;
+    text-align: start;
+  }
+
+  main > .place-shade {
+    position: absolute;
+    z-index: 3;
+    inset: 0 0 0 auto;
+    display: block;
+    inline-size: calc(100% - var(--menu));
+  }
+
+  main > .list {
+    background: var(--semantic-color-background-canvas);
+  }
+
+  main > .place {
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
+  }
+
+  main > .place[data-under] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  main > :is(.list, .place) {
+    transition:
+      translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-radius 240ms;
+    touch-action: pan-y;
+  }
+
+  main[data-menu] > .place,
+  main[data-menu]:not([data-inside]) > .list {
+    overflow: hidden;
+    border-radius: var(--round-card);
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
+    translate: var(--menu) 0;
+    pointer-events: none;
+  }
+
+  main[data-menu] > .place *,
+  main[data-menu]:not([data-inside]) > .list * {
+    pointer-events: none;
+  }
+
+  main[data-menu-peek] > .place,
+  main[data-menu-peek]:not([data-inside]) > .list {
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
+    will-change: translate;
+  }
+
+  main[data-menu-cut] > :is(.list, .place) {
+    transition: none;
+  }
+
+  main[data-peek="place"] > .place,
+  html[data-nav="forward"][data-from-list] main[data-over] > .place {
+    visibility: visible;
+  }
+
+  main[data-peek="place"] > .place {
+    pointer-events: auto;
+  }
+
+  html[data-nav="forward"][data-from-list] main[data-over] > .place {
+    animation: 170ms cubic-bezier(0.22, 1, 0.36, 1) leave-back both;
+  }
+
+  html[data-nav="back"] main:not([data-over]) > .place {
+    animation: 150ms cubic-bezier(0.22, 1, 0.36, 1) enter-back both;
+  }
+
+  .list > .bar {
+    gap: 4px;
+    padding-inline-start: 8px;
+  }
+
+  .list > .bar .filters {
+    margin-inline-start: 0;
+    padding-inline: 8px 16px;
+    mask-image: linear-gradient(to right, transparent, #000 8px calc(100% - 20px), transparent);
+  }
+
+  .place .bar > .cloud-button {
+    margin-inline-start: -4px;
+  }
+
+  main:not([data-menu]) > .place .bar > .cloud-button {
+    pointer-events: auto;
+  }
+
+  /* Cards can go faster than the lines that take them back: only the last one shows. */
+  main[data-place="focus"]:not([data-over]) ~ .toasts > .toast:has(> .countdown):has(~ .toast) {
+    display: none;
+  }
+
+  /* Beside the menu's button, as the cloud looks out right below it. */
+  main[data-place="focus"]:not([data-over]) ~ .toasts {
+    inset-block: calc(10px + env(safe-area-inset-top)) auto;
+    inset-inline: 64px 12px;
+  }
+
+  .deck {
+    padding-block-start: calc(56px + env(safe-area-inset-top));
+  }
+}
+
+@media (width >= 860px) {
+  /* The places are always on screen beside the list. */
+  main .cloud-button,
+  .list .to-focus {
+    display: none;
+  }
+
+  .deck {
+    justify-content: center;
+    padding-block-end: 8vh;
+  }
+}

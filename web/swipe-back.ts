@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { RefObject } from "react";
 import { DRAG_SURFACE, tickDrag } from "./haptics.ts";
 import { back, useNarrow } from "./hooks.ts";
+import { placeAt } from "./places.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-28 — how long a screen takes at most to settle after the finger lets go.
@@ -38,8 +39,8 @@ export function afterSwipe(run: () => void): void {
 
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
- * under a chat that is leaving, and takes presses from the moment the finger lets go. Undefined `to` is the list
- * itself, which has nowhere to go back to.
+ * or another place shows under a chat that is leaving, and takes presses from the moment the finger lets go. `to` is
+ * undefined in a place itself, where a swipe brings out the menu (`menu.tsx`).
  */
 export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | undefined): void {
   const narrow = useNarrow();
@@ -95,7 +96,8 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         clearTimeout(settling?.timer);
         settling = undefined;
         moving = screen;
-        element.dataset["peek"] = to === "/" ? "list" : "";
+        const under = placeAt(to);
+        element.dataset["peek"] = under === undefined ? "" : under === "threads" ? "list" : "place";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
         if (!hasTicked) {

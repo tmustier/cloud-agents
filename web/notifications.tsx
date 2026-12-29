@@ -1,10 +1,11 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
-import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { AddToHomeScreen, isIPhoneOrIPad } from "./home-screen.tsx";
 import { go, useAction } from "./hooks.ts";
 import { closeSearch } from "./palette.tsx";
 import { Notice } from "./notice.tsx";
+import { Group } from "./settings-part.tsx";
 
 /** Whether this device is told, and if it can't be, why. */
 type State = "on" | "off" | "blocked" | "install" | "none";
@@ -152,8 +153,10 @@ export function useNotificationPresses(): void {
         typeof data === "object" && data !== null && "open" in data ? data.open : undefined;
       if (typeof path === "string" && /^\/(?:a\/[\w-]+)?$/.test(path)) {
         closeSearch();
-        if (location.pathname !== path) {
-          go(path);
+        // What is about several agents leads to the list, or here to all that they need.
+        const to = path === "/" ? "/focus" : path;
+        if (location.pathname !== to) {
+          go(to);
         }
       }
     };
@@ -162,10 +165,9 @@ export function useNotificationPresses(): void {
   }, []);
 }
 
-/** Whether this device is notified, and once pressed, what of and the way to change that. */
+/** Whether this device is notified, what of, and the way to change that. */
 export function Notifications() {
   const [state, setState] = useState<State>();
-  const [isOpen, setOpen] = useState(false);
   const { pending, problem, run } = useAction();
   const look = useCallback(
     () =>
@@ -185,31 +187,27 @@ export function Notifications() {
       }
     });
   return (
-    <>
-      <button
-        type="button"
-        className="menu-item"
-        aria-expanded={isOpen}
-        onClick={() => setOpen(!isOpen)}
-      >
-        Notifications
-        <span className="quiet">{state === undefined ? "" : state === "on" ? "On" : "Off"}</span>
-      </button>
-      {isOpen && (
-        <div className="notify">
-          <p>{WORDS[state ?? "off"]}</p>
-          <Notice problem={problem} />
-          {(state === "on" || state === "off" || state === undefined) && (
-            <Button
-              disabled={pending || state === undefined}
-              hierarchy={state === "on" ? "secondary" : "primary"}
-              onClick={() => change(state === "on" ? turnOff : turnOn)}
-            >
-              {state === "on" ? "Turn off for this device" : "Turn on"}
-            </Button>
-          )}
-        </div>
-      )}
-    </>
+    <Group label="Notifications" note={WORDS[state ?? "off"]}>
+      <div className="item">
+        <AddToHomeScreen />
+      </div>
+      <div className="item-head">
+        <span className="what">This device</span>
+        {state === undefined ? (
+          <span className="value quiet">…</span>
+        ) : state === "on" || state === "off" ? (
+          <Button
+            disabled={pending}
+            hierarchy={state === "on" ? "secondary" : "primary"}
+            onClick={() => change(state === "on" ? turnOff : turnOn)}
+          >
+            {state === "on" ? "Turn off" : "Turn on"}
+          </Button>
+        ) : (
+          <span className="value quiet">Off</span>
+        )}
+      </div>
+      <Notice problem={problem} />
+    </Group>
   );
 }

@@ -2,17 +2,17 @@
 
 ## Summary
 
-“Notifications” in the list’s “Settings and more” menu is a switch for this device, not an inbox. Web push and Slack are not two guaranteed copies. If one signed-in device’s service accepts the full message, the Worker normally omits Slack.
+“Notifications” in Settings is a switch for this device, not an inbox. Web push and Slack are not two guaranteed copies. If one signed-in device’s service accepts the full message, the Worker normally omits Slack.
 
 ## The simple case
 
-Open Notifications and press “Turn on”. Give the browser permission. A first push says “Notifications are on”. Later, pressing a question notification opens that agent, not a particular message or an approval decision.
+Open Settings → Notifications and press “Turn on”. Give the browser permission. A first push says “Notifications are on”. Later, pressing a question notification opens that agent, not a particular message or an approval decision. One about several agents opens [Focus](../list/places.md).
 
 ## The interaction, event by event
 
 ### Starting
 
-The menu looks up the browser subscription and whether it is registered for this owner. The expanded text distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. The compact value is blank while checking, then On or Off. “Turn off for this device” removes that registration and unsubscribes here.
+The page looks up the browser subscription and whether it is registered for this owner. The text below it distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. “Turn off” removes that registration and unsubscribes here.
 
 ### Ending at once
 
@@ -96,9 +96,9 @@ Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, 
 
 **Slack, the command line and Pi.** Slack is a fallback for the shared delivery path, not a mirror of every device message. CLI and Pi are not push destinations.
 
-**Phone and desktop.** Installed iOS and a desktop browser use the same menu when supported.
+**Phone and desktop.** Installed iOS and a desktop browser use the same setting when supported.
 
-**Keyboard and assistive technology.** The menu button exposes expanded state. Availability details require opening it.
+**Keyboard and assistive technology.** The button says what it does, “Turn on” or “Turn off”.
 
 ## Edge cases
 
