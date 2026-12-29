@@ -53,6 +53,17 @@ describe("what a question shows", () => {
     expect(shownFor({ ...asked, shows: file("all") }, "Something else")?.file.id).toBe("all");
   });
 
+  it("joins an option and the words about it, also when they name it again", () => {
+    expect(withWords("Tasmania", " but no Hobart ")).toBe("Tasmania, but no Hobart");
+    expect(withWords("Tasmania", "no Hobart")).toBe("Tasmania, but no Hobart");
+    expect(withWords("Tasmania", "Tasmania, but no Hobart")).toBe("Tasmania, but no Hobart");
+    expect(withWords("Tasmania", "tasmania but no Hobart")).toBe("Tasmania, but no Hobart");
+    expect(withWords("Tasmania", "Tasmania. No Hobart")).toBe("Tasmania. No Hobart");
+    expect(withWords("Tasmania", "Tasmania")).toBe("Tasmania");
+    expect(withWords("No", "nobody asked")).toBe("No, but nobody asked");
+    expect(withWords("No", "")).toBe("No");
+  });
+
   it("stays in the chat once the question is closed", () => {
     const entries: Array<TimelineEntry> = [
       { id: 1, role: "user", source: "user", parts: [{ type: "text", text: "Go" }], at: 1 },

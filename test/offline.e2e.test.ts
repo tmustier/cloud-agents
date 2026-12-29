@@ -62,6 +62,9 @@ function mail(to: string): string {
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const dotted = (...labels: Array<string>) => ({
+  options: labels.map((label) => ({ label, shows: "dot.png" })),
+});
 const count = (calls: Array<JsonObject>, question: string) =>
   calls.filter((call) => String(call["text"]).includes(question)).length;
 
@@ -940,6 +943,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
       args: { draftId: attached },
       mail: { files, subject: "The menu", plaintextBody: expect.stringContaining("nine") },
     });
+
+    // With full access only Gmail itself asks, and its question is on the same card.
+    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+    const both = await gmailCall("reply", { messageId: "m-1", body: "We will", replyAll: true });
+    const question = await asked(both);
+    expect(question["draft"]).toMatchObject({
+      mail: "gmail",
+      cc: ["chef@example.com", "guest@example.com"],
+    });
+    await decideGmail(both, { allow: true });
+    await says(both, "assistant", "Gmail did reply");
+    expect((await gmailCalls()).at(-1)).toMatchObject({
+      action: "sent",
+      args: { messageId: "m-1", replyAll: true, body: "We will" },
+    });
+    const open = await rewrite("send_message", html, async () => {
+      await select("eight");
+      await type("nine");
+      await field("Subject", "Tonight");
+      await picture("open-edit.png");
+    });
+    expect(open).toMatchObject({
+      args: { subject: "Tonight", htmlBody: styled.replace("eight", "nine") },
+    });
+    const openReply = await rewrite("reply", { messageId: "m-2", body: "Yes" }, () =>
+      write("We will"),
+    );
+    expect(openReply).toMatchObject({
+      name: "reply",
+      args: { messageId: "m-2", to: ["host@example.com"], body: "We will" },
+    });
+    const openFiles = await withFiles();
+    expect(
+      await rewrite("send_message", { draftId: openFiles }, () => field("Subject", "Nine of us")),
+    ).toMatchObject({ args: { draftId: openFiles }, mail: { files, subject: "Nine of us" } });
+    const signedOpen = await gmailCall("send_message", { ...table, includeSignature: true });
+    expect((await asked(signedOpen))["draft"]).not.toHaveProperty("mail");
+    await decideGmail(signedOpen, { allow: true });
+    await says(signedOpen, "assistant", "Gmail did send_message");
+    await worker.api("PUT", "/connectors/gmail", { access: "write" });
 
     // The same mailbox, changed where this connection doesn't see it.
     await signInGmail(await setUpGmail("gmail-work", { account: "Work" }, { app: "other" }));
@@ -4777,6 +4820,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await says(other, "user", "Release it?\n→ Yes");
       });
       expect(await listing(other)).not.toHaveProperty("asks");
+    });
+  });
+
+  it("keeps what was written about an option while the next question is asked, and sends it as written", async () => {
+    await onRunner("written", async (cwd) => {
+      writeFileSync(join(cwd, "dot.png"), DOT);
+      const id = await start(
+        ask(
+          { question: "Where to?", ...dotted("Sydney", "Tasmania"), pick: "Tasmania" },
+          { question: "Which stay?", ...dotted("Bonobo", "Raes") },
+        ),
+        { target: "runner:written", cwd },
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      const phone = { width: 402, height: 780 };
+      const { page, until, press, during } = await openPage(`/a/${id}`, phone);
+      const field = `document.querySelector(".own-words textarea")`;
+      const words = "Tasmania, but no fireworks";
+      await during(async () => {
+        await press(".more-words");
+        await until(`document.activeElement === ${field}`);
+        await page.type(words);
+        await press(".own-words [type=submit]");
+        await until(`document.querySelector(".place-of")?.textContent === "2 of 2"`);
+        await until(
+          `document.querySelector(".so-far span:not(.quiet)")?.textContent === ${JSON.stringify(words)}`,
+        );
+        await press(".so-far button");
+        await until(`${field}?.value === ${JSON.stringify(words)}`);
+        await page.run("location.reload()");
+        await until(
+          `performance.getEntriesByType("navigation")[0].type === "reload" && ${field}?.value === ${JSON.stringify(words)}`,
+        );
+        await press(".own-words [type=submit]");
+        await press(".questions .choose");
+        await says(id, "user", `Where to?\n→ ${words}\n\nWhich stay?\n→ Bonobo`);
+        await until(
+          `!Object.keys(localStorage).some((name) => name.startsWith("unsent/replies/"))`,
+        );
+      });
     });
   });
 

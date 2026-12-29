@@ -99,7 +99,7 @@ describe("connector gating", () => {
       { gate: "approve", read: false, mail: "gmail" },
     ]);
     expect(agentCatalog([{ ...old, gate: "approve" }], [withAccess(work, "open")])).toEqual([
-      { ...old, read: false },
+      { ...old, read: false, mail: "gmail" },
     ]);
     expect(agentCatalog([old], [withAccess(work, "read")])).toEqual([]);
   });
