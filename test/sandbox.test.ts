@@ -66,6 +66,8 @@ function setUp({
     files: "",
     image: "image",
     snapshotFiles: "",
+    folder: "/workspace",
+    snapshotFolder: "/workspace",
     running: false,
     profileSaves: 0,
     profileDeleted: false,
@@ -194,10 +196,18 @@ function setUp({
       }
       await state.whileSnapshotting();
       state.snapshotFiles = state.files;
+      state.snapshotFolder = state.folder;
       return { id: "snapshot", size: 1 };
     },
-    exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
+    exec: async (args: Array<string>, options?: { stdin?: ReadableStream; cwd?: string }) => {
       const command = args.at(-1) ?? "";
+      if (
+        state.starts.at(-1) === "snapshot" &&
+        options?.cwd &&
+        options.cwd !== state.snapshotFolder
+      ) {
+        throw new Error("Working directory does not exist");
+      }
       if (command.includes(LOADS)) {
         if (state.environmentThrows) {
           throw new Error("the machine is gone");
@@ -292,7 +302,7 @@ function setUp({
     restoring: { get: () => state.restoring, set: (on) => void (state.restoring = on) },
     tellAgent: (text) => void state.notices.push(text),
     restored: async (problem) => void state.problems.push(problem),
-    folder: () => "/workspace",
+    folder: () => state.folder,
     nextFolder: { get: () => undefined, take: () => {} },
     project: {
       get: () => state.project,
@@ -569,6 +579,19 @@ describe("workspace backups", () => {
       }
     },
   );
+
+  it("restores the backup when a snapshot lacks the agent's current working directory", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = true;
+    state.files = "my work";
+    await sandbox.stop();
+    state.folder = "/cloud/agents/a";
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image", "snapshot", "image"]);
+    expect(state.files).toBe("my work");
+    expect(state.record?.containerSnapshotId).toBeUndefined();
+  });
 
   it("backs up while the agent works, unless nothing changed", async () => {
     const { sandbox, state, r2 } = setUp();

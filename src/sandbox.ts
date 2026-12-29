@@ -1369,7 +1369,9 @@ export class Sandbox {
           !this.#profile.selected
         ) {
           restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
-            const probe = await this.#container.exec(["sh", "-c", `test -d ${SANDBOX_CWD}`]);
+            const probe = await this.#container.exec(["sh", "-c", `test ${SANDBOX_CWD} -ef .`], {
+              cwd: this.#folder(),
+            });
             return probe.exitCode;
           });
           if (!restoredFromSnapshot) {
