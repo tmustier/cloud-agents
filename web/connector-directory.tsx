@@ -32,6 +32,9 @@ const TAKEN_BY_AN_APP = new Map([
   ],
 ]);
 
+/** In the logos' addresses, so that a browser that keeps the old ones for a day asks for the new. */
+const LOGOS = 2;
+
 export function ServiceIcon({ id }: { id: string }) {
   const [isMissing, setMissing] = useState(false);
   return isMissing ? (
@@ -41,7 +44,7 @@ export function ServiceIcon({ id }: { id: string }) {
   ) : (
     <img
       className="logo"
-      src={`/connector-icons/${id}.png`}
+      src={`/connector-icons/${id}.png?${LOGOS}`}
       alt=""
       loading="lazy"
       onError={() => setMissing(true)}
