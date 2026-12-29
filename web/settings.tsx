@@ -3,6 +3,7 @@ import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { api } from "./api.ts";
 import { back, useAction, useNarrow, useRead } from "./hooks.ts";
 import {
+  AppearanceIcon,
   BackIcon,
   BellIcon,
   ConnectionsIcon,
@@ -19,6 +20,7 @@ import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Read } from "./settings-part.tsx";
+import { AppearanceSettings } from "./settings-appearance.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
@@ -39,6 +41,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   projects: ProjectsIcon,
   profiles: ProfilesIcon,
   members: MembersIcon,
+  appearance: AppearanceIcon,
   notifications: BellIcon,
   voice: VoiceIcon,
   platform: PlatformIcon,
@@ -48,9 +51,11 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["connections", "secrets", "details"],
   ["projects", "profiles", "members"],
-  ["notifications", "voice", "platform"],
+  ["appearance", "notifications", "voice", "platform"],
 ];
 const PARTS = INDEX.flat();
+/** What is kept on the device, and so can be changed without a connection. */
+const ON_DEVICE: ReadonlySet<SettingsPart> = new Set(["appearance", "voice"]);
 
 // agent-default (not a user rule): 2026-12-28 — how far below the top of what scrolls a part counts as read.
 const READ_AT = 96;
@@ -176,7 +181,7 @@ export function Settings({
     )
       ? first
       : undefined;
-  const voiceOnly = common !== undefined && reads.every(({ value }) => value === undefined);
+  const deviceOnly = common !== undefined && reads.every(({ value }) => value === undefined);
   const retry = useAction();
   const tryAgain = () =>
     void retry.run(async () => {
@@ -219,6 +224,8 @@ export function Settings({
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
         return <Members workspace={inPart(workspace)} />;
+      case "appearance":
+        return <AppearanceSettings />;
       case "notifications":
         return <Notifications />;
       case "voice":
@@ -250,13 +257,13 @@ export function Settings({
         >
           <BackIcon />
         </button>
-        <h1 className={voiceOnly ? "shown" : undefined}>Settings</h1>
-        {narrow && !voiceOnly && <Strip part={part} linkTo={linkTo} />}
+        <h1 className={deviceOnly ? "shown" : undefined}>Settings</h1>
+        {narrow && !deviceOnly && <Strip part={part} linkTo={linkTo} />}
       </header>
       <Notice problem={common} {...(retry.pending ? {} : { retry: tryAgain })} />
       <div className="scroll" ref={scroller}>
         <div className="rows settings">
-          {!narrow && !voiceOnly && (
+          {!narrow && !deviceOnly && (
             <nav className="settings-index" aria-label="Settings">
               {INDEX.map((parts) => (
                 <div key={parts[0]}>
@@ -277,7 +284,7 @@ export function Settings({
           )}
           <div className="settings-parts">
             {PARTS.map((one) => {
-              if (voiceOnly && one !== "voice") {
+              if (deviceOnly && !ON_DEVICE.has(one)) {
                 return null;
               }
               const Icon = ICONS[one];

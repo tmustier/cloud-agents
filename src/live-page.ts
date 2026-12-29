@@ -21,8 +21,10 @@ const POLICY = [
 
 /** The conversation's own look, for a page to build on: `src/agent.ts` names these to agents. */
 const STYLE = `
+:where(:root) { color-scheme: light dark; }
+:where(:root[data-color-scheme="light"]) { color-scheme: light; }
+:where(:root[data-color-scheme="dark"]) { color-scheme: dark; }
 :root {
-  color-scheme: light dark;
   --text: light-dark(#0d0f22, #fff4ec);
   --quiet: light-dark(#595c75, #a9abb6);
   --canvas: light-dark(#fff7ee, #171930);
@@ -46,6 +48,9 @@ img { max-width: 100%; }
 const SCRIPT = `(() => {
   const channel = ${JSON.stringify(CHANNEL)};
   const post = (message) => parent.postMessage({ channel, ...message }, "*");
+  const draw = (scheme) => { document.documentElement.dataset.colorScheme = scheme; };
+  // The frame's name says what colours the page around it has when this one loads.
+  if (window.name === "light" || window.name === "dark") draw(window.name);
   const heard = { restore: [], sent: [], show: [] };
   let restored;
   let shown;
@@ -55,6 +60,7 @@ const SCRIPT = `(() => {
       restored = { state: data.state };
       for (const hear of heard.restore) hear(data.state);
     }
+    if (data.kind === "scheme") draw(data.scheme);
     if (data.kind === "show") {
       shown = data.option;
       for (const hear of heard.show) hear(shown);

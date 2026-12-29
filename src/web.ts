@@ -51,10 +51,13 @@ const cacheOf = (path: string): string =>
       ? LOGO_CACHE
       : "no-store";
 
+/** Of the script in `index.html` that sets the page's colours before it is first drawn. */
+export const FIRST_SCRIPT = "sha256-1cypC/EvcMhxjmoSq0eM8h9Qs8fT9P3Bi3gaWEmmOM4=";
+
 const PAGE_HEADERS = {
   "content-security-policy": [
     "default-src 'none'",
-    "script-src 'self'",
+    `script-src 'self' '${FIRST_SCRIPT}'`,
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob:",

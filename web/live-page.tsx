@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHANNEL } from "../src/live-page.ts";
+import { useColorScheme } from "./color-scheme.ts";
+import type { ColorScheme } from "./color-scheme.ts";
 import { said } from "./live-answers.ts";
 import type { LiveAnswers, Told } from "./live-answers.ts";
 
@@ -22,12 +24,16 @@ export function LivePage({
 }) {
   const answers = useContext(LiveAnswersContext);
   const frame = useRef<HTMLIFrameElement>(null);
+  const scheme = useColorScheme();
   const [height, setHeight] = useState<number>();
   const latest = useRef({ option, onHeight });
   const [tell] = useState(
-    () => (message: Told | { kind: "show"; option: string }) =>
-      // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
-      frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*"),
+    () =>
+      (
+        message: Told | { kind: "show"; option: string } | { kind: "scheme"; scheme: ColorScheme },
+      ) =>
+        // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
+        frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*"),
   );
   useEffect(() => {
     latest.current = { option, onHeight };
@@ -35,6 +41,7 @@ export function LivePage({
       tell({ kind: "show", option });
     }
   }, [option, onHeight, tell]);
+  useEffect(() => tell({ kind: "scheme", scheme }), [scheme, tell]);
   // Not once painted: a frame that loads fast would speak before anyone listens.
   useLayoutEffect(() => {
     const hear = (event: MessageEvent<unknown>) => {
@@ -66,6 +73,7 @@ export function LivePage({
       ref={frame}
       className="live-page"
       src={src}
+      name={scheme}
       title={name}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"

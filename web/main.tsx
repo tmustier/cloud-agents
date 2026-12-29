@@ -23,6 +23,7 @@ import { callOf } from "./call-key.ts";
 import type { Chat as ChatView } from "./chat.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
+import { followAppearance } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
@@ -539,6 +540,7 @@ function Page() {
 }
 
 tidyDevice();
+followAppearance();
 sendWhatWaits();
 keepShell();
 

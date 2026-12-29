@@ -5059,6 +5059,55 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the colours picked in Settings on the device, and draws agents' pages in them too", async () => {
+    const html = `<button style="height:200px" onclick="pi.answer('Drawn ' + getComputedStyle(document.documentElement).colorScheme)">Say</button>`;
+    const id = await start(`/send_file ${JSON.stringify({ name: "say.html", content: html })}`);
+    await says(id, "assistant", "Uploaded file");
+    const { page, until, during } = await openPage("/settings/appearance");
+    const pick = (label: string) =>
+      until(`(() => {
+        const button = [...document.querySelectorAll('[data-part="appearance"] button')]
+          .find((one) => one.innerText === "${label}");
+        button?.click();
+        return button !== undefined;
+      })()`);
+    const background = (color: string) =>
+      until(`getComputedStyle(document.body).backgroundColor === "${color}"`);
+    const saysScheme = async (scheme: string) => {
+      await until(`document.querySelector(".live-page")?.clientHeight >= 200`);
+      await vi.waitUntil(async () => {
+        await page.pressAt(".live-page", 100);
+        const { value } = await page.run(`document.querySelector(".field")?.innerText`);
+        return String(value).includes(`Drawn ${scheme}`);
+      }, WAIT);
+    };
+    const open = async (path: string) => {
+      await page.run(`window.isOld = true; location.href = "${path}"`);
+      await until("window.isOld === undefined && document.readyState === 'complete'");
+    };
+    await during(async () => {
+      await pick("Dark");
+      await background("rgb(23, 25, 48)");
+      await page.run(`localStorage.setItem("cloud-agents.voice-prefs", '{"speed":1.2}')`);
+      await open(`/a/${id}`);
+      await background("rgb(23, 25, 48)");
+      await saysScheme("dark");
+      await open("/settings/appearance");
+      expect((await page.run(`localStorage.getItem("cloud-agents.voice-prefs")`)).value).toBe(
+        '{"speed":1.2}',
+      );
+      await pick("Light");
+      await background("rgb(255, 247, 238)");
+      await open(`/a/${id}`);
+      await saysScheme("light");
+      await open("/settings/appearance");
+      await pick("System");
+      await until(
+        `document.documentElement.dataset.colorScheme === undefined && localStorage.getItem("appearance") === null`,
+      );
+    });
+  });
+
   it("renders a native interactive map via the unified ui tool, mirrors photoUrls, enriches via Google Places, uses Google Maps links, and supersedes earlier versions", async () => {
     await worker.api("PUT", "/secrets/GOOGLE_PLACES_API_KEY", {
       value: "offline-places-key",

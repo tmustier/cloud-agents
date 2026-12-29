@@ -6,6 +6,7 @@ export const SETTINGS_PARTS = {
   projects: "Projects",
   profiles: "Chrome profiles",
   members: "Members",
+  appearance: "Appearance",
   notifications: "Notifications",
   voice: "Voice",
   platform: "Platform keys",
