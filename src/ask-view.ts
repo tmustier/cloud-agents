@@ -9,6 +9,10 @@ export type AskView = {
   fields: ReadonlyArray<{ name: string; value: string }>;
   /** What would be sent, as plain text. */
   body?: string;
+  /** The end of `body` that nobody writes here: what is forwarded or answered. */
+  quoted?: string;
+  /** What the service itself asks, also in `body`, when the rest of the view doesn't already say it. */
+  says?: string;
   /** What this view can't show, and so what to look at first. */
   warning?: string;
   /** Where to read it in the service's own page. */
@@ -108,11 +112,10 @@ function mailFields(draft: JsonObject | undefined, args: JsonObject) {
   return fields;
 }
 
-function completeBody(letter: JsonObject): string {
+function quotedBody(letter: JsonObject): string {
   const original = letter["forwarded"];
   const quoted = letter["quoted_content"] ?? letter["quoted_body"];
   return [
-    bodyOf(letter),
     ...(isJsonObject(original)
       ? [
           "Forwarded message:",
@@ -124,6 +127,9 @@ function completeBody(letter: JsonObject): string {
     .filter(Boolean)
     .join("\n\n");
 }
+
+const completeBody = (letter: JsonObject): string =>
+  [bodyOf(letter), quotedBody(letter)].filter(Boolean).join("\n\n");
 
 /**
  * `args` is all the call says; `draft` is the saved draft it names, as the service last returned it. Every argument is
@@ -180,8 +186,13 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   };
   if (isLetter) {
     view.body = completeBody(letter);
+    const quoted = quotedBody(letter);
+    if (quoted !== "") {
+      view.quoted = quoted;
+    }
   }
   if (message !== "" && !isSaidByCard(message, args, draft)) {
+    view.says = message;
     view.body =
       draft?.["mail"] !== undefined && view.body !== undefined
         ? `${sentence(service ?? "The service")} says:\n${message}\n\nOriginally requested:\n${view.body}`
@@ -217,6 +228,9 @@ const listed = (value: string) =>
 const same = (preview: string, original: string) =>
   preview === original || shown(preview) === original;
 
+/** Gmail lays an HTML letter out its own way, with Markdown's marks: only the characters that say something are left. */
+const said = (value: string) => shown(value).replaceAll(/[\s*_#>|[\]()•\\]/g, "");
+
 /** Whether the confirmation shows the same letter, not just a substring of it. */
 export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObject): boolean {
   const letter = { ...draft, ...args };
@@ -230,7 +244,9 @@ export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObje
     return false;
   }
   const body = completeBody(letter).replaceAll("\r\n", "\n");
-  if (!same(text, body) && !same(text.replace(GMAIL_NOTE, ""), body)) {
+  const bare = text.replace(GMAIL_NOTE, "");
+  const isHtml = typeof letter["htmlBody"] === "string" && letter["htmlBody"] !== "";
+  if (!same(text, body) && !same(bare, body) && !(isHtml && said(bare) === said(body))) {
     return false;
   }
   const seen = new Map<string, string>();

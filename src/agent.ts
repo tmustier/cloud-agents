@@ -153,7 +153,14 @@ import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
-import { editedArguments, editedNote, isEdited, readMailEdit } from "./mail-edit";
+import {
+  draftUpdate,
+  editableMail,
+  editedCall,
+  editedNote,
+  isEdited,
+  readMailEdit,
+} from "./mail-edit";
 import type { MailEdit } from "./mail-edit";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
@@ -5143,13 +5150,13 @@ export class Agent extends DurableObject<Env> {
 
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
   async #callConnector(
-    tool: CatalogTool,
+    askedTool: CatalogTool,
     asked: JsonObject,
     api: ToolExecutionApi,
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ToolExecutionResult | ToolPark> {
-    const name = toolName(tool);
     const taskId = String(api.taskId);
+    let tool = askedTool;
     let args = asked;
     let edited: MailEdit | undefined;
     let previous: string | undefined;
@@ -5178,6 +5185,9 @@ export class Agent extends DurableObject<Env> {
       if (isJsonObject(saved["args"])) {
         args = saved["args"];
       }
+      if (typeof saved["name"] === "string") {
+        tool = { ...tool, name: saved["name"] };
+      }
       edited = readMailEdit(saved["edited"]);
       const response = saved["answer"];
       if (isJsonObject(response) && isJsonObject(response["inputResponses"])) {
@@ -5197,6 +5207,7 @@ export class Agent extends DurableObject<Env> {
       question?: ConnectorQuestion,
     ): Promise<ToolExecutionResult | ToolPark> => {
       const owner = await this.#owner();
+      const name = toolName(tool);
       const argumentsJson = JSON.stringify(args);
       const key = await digest(name, JSON.stringify([previous, argumentsJson, draft, question]));
       const until = api.now() + APPROVAL_WAIT_MS;
@@ -5226,6 +5237,7 @@ export class Agent extends DurableObject<Env> {
           key,
           mail: tool.mail ?? null,
           ...(args !== asked && { args }),
+          ...(tool !== askedTool && { name: tool.name }),
           ...(edited !== undefined && { edited }),
           ...(question !== undefined && { answer: yesTo(question) }),
         },
@@ -5234,7 +5246,7 @@ export class Agent extends DurableObject<Env> {
 
     let draft: JsonObject | undefined;
     if (tool.mail !== undefined) {
-      previous ??= (await approvalVersion(api, context, name, args)).key;
+      previous ??= (await approvalVersion(api, context, toolName(tool), args)).key;
       const control = await this.#control();
       const card = await control.approvedCard(this.#selfId(), taskId, previous);
       if (card === undefined) {
@@ -5245,23 +5257,33 @@ export class Agent extends DurableObject<Env> {
         return askAgain(draft);
       }
       if (card.edit !== undefined) {
+        const shown = editableMail(args, draft);
+        if (shown === undefined) {
+          return notRun(`This email can’t be edited. Nothing sent. ${editedNote(card.edit, true)}`);
+        }
         edited = { ...edited, ...card.edit };
-        if (args["draftId"] === undefined) {
-          args = editedArguments(name, args, draft, card.edit);
+        // What the service asked was about the email as it was.
+        answer = undefined;
+        const update = draftUpdate(args, draft, card.edit);
+        if (update === undefined) {
+          const call = editedCall(toolName(tool), args, draft, card.edit);
+          ({ args } = call);
+          if (call.name !== tool.name) {
+            tool = { ...tool, name: call.name };
+          }
+          draft = await mailSnapshot(this.connectors, tool, args);
         } else {
-          const saved = await this.connectors.call(tool.connector, "update_draft", {
-            ...card.edit,
-            draftId: args["draftId"],
-          });
+          const saved = await this.connectors.call(tool.connector, update.name, update.args);
           if (saved.isError) {
             return notRun(
-              `Your owner edited this email on the card, but Gmail did not save it: ${textOf(saved.content)}\nNothing sent. ${editedNote(card.edit, true)}`,
+              `Your owner edited this email on the card, but ${tool.connector} did not save it: ${textOf(saved.content)}\nNothing sent. ${editedNote(card.edit, true)}`,
             );
           }
-        }
-        draft = await mailSnapshot(this.connectors, tool, args);
-        if (!isEdited(name, args, draft, card.edit)) {
-          return askAgain(draft);
+          draft = await mailSnapshot(this.connectors, tool, args);
+          const now = editableMail(args, draft);
+          if (now === undefined || !isEdited(shown, now, card.edit)) {
+            return askAgain(draft);
+          }
         }
       }
     }
@@ -5290,7 +5312,7 @@ export class Agent extends DurableObject<Env> {
         !gmailOnce(question, tool.name) ||
         !isSaidByCard(questionText(question).message, sending, draft)
       ) {
-        return askAgain(draft ?? (await this.#draftOf(name, args)), question);
+        return askAgain(draft ?? (await this.#draftOf(toolName(tool), args)), question);
       }
       outcome = await this.connectors.ask(tool.connector, tool.name, sending, { answer: once });
     }

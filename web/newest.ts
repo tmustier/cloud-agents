@@ -34,11 +34,16 @@ const all = <T extends Element>(selector: string): Array<T> => [
   ...document.querySelectorAll<T>(selector),
 ];
 
+/** An email in its card is written in once its owner changed it. */
+const isTheirs = (field: Element): boolean => field.closest("[data-as-asked]") === null;
+
 const isAnyWritten = (): boolean =>
   all<HTMLInputElement | HTMLTextAreaElement>(
     "textarea, input:not([type=checkbox], [type=radio], [type=range])",
-  ).some(({ value }) => value !== "") ||
-  all("[contenteditable]").some(({ textContent }) => textContent.trim() !== "");
+  ).some((field) => field.value !== "" && isTheirs(field)) ||
+  all("[contenteditable]").some(
+    (field) => (field.textContent ?? "").trim() !== "" && isTheirs(field),
+  );
 
 const isReadHalfway = (scroller: Element): boolean =>
   scroller.checkVisibility({ visibilityProperty: true }) &&

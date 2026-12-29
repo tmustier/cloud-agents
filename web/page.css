@@ -3590,40 +3590,142 @@ button.view-head:active,
   resize: none;
 }
 
-.letter-fields {
+.letter:not([data-plain]) {
+  white-space: normal;
+}
+
+.letter:focus-visible {
+  outline: none;
+}
+
+.letter :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  margin-block: 0 1lh;
+}
+
+.letter > :last-child,
+.letter :is(p, ul, ol):last-child {
+  margin-block-end: 0;
+}
+
+.letter :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+
+.letter ul {
+  list-style: disc;
+}
+
+.letter ol {
+  list-style: decimal;
+}
+
+.letter blockquote,
+.letter.quoted {
+  color: var(--quiet);
+}
+
+.letter blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--fill);
+}
+
+.letter-kept {
+  color: var(--quiet);
+}
+
+.letter-line {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
   gap: 8px;
 }
 
-.letter-fields label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.letter-line + .letter-line {
+  border-block-start: var(--line);
 }
 
-.letter-fields label > span {
+.letter-line label {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.letter-line label > span {
   flex: none;
   min-inline-size: 4em;
 }
 
-.letter-fields :is(input, textarea) {
+.letter-line .plain {
+  align-self: center;
+}
+
+.letter-line textarea {
   flex: 1;
+  field-sizing: content;
   min-inline-size: 0;
-  min-block-size: 44px;
-  padding: 10px 12px;
-  border: var(--line);
-  border-radius: var(--round-card);
+  padding: 11px 0;
+  border: 0;
+  outline: none;
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: var(--text-body);
-}
-
-.letter-fields textarea {
-  field-sizing: content;
   line-height: inherit;
   resize: none;
+}
+
+.letter-line label:focus-within > span {
+  color: var(--accent-text);
+}
+
+.letter-opener {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.letter-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.letter-tools {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  border-block-end: var(--line);
+}
+
+.letter-tools button {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border: 0;
+  border-radius: var(--round-card);
+  background: none;
+  color: var(--quiet);
+}
+
+.letter-tools button[aria-pressed="true"] {
+  background: var(--fill);
+  color: inherit;
+}
+
+.letter-tools input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-body);
 }
 
 .approval dl {

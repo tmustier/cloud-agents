@@ -1,0 +1,213 @@
+import type { MailEdit } from "../src/mail-edit.ts";
+
+export type LetterText = Pick<MailEdit, "body" | "html">;
+
+const BLOCKS = "ADDRESS ARTICLE BLOCKQUOTE CENTER DIV H1 H2 H3 H4 H5 H6 HR LI OL P PRE UL";
+const TABLES = "CAPTION TABLE TBODY TD TFOOT TH THEAD TR";
+const WORDS = "A B BIG BR CODE DEL EM FONT I INS MARK S SMALL SPAN STRIKE STRONG SUB SUP TT U";
+const setOf = (...names: ReadonlyArray<string>) => new Set(names.join(" ").split(" "));
+const WRITABLE = setOf(BLOCKS, TABLES, WORDS);
+const IS_BLOCK = setOf(BLOCKS, TABLES);
+/** What makes a plain text one that has to go out as HTML. */
+const FORMATTED =
+  "a, b, blockquote, em, h1, h2, h3, h4, i, li, pre, s, span, strike, strong, table, u";
+const LINK = /^(?:https?:|mailto:|tel:)/i;
+
+/** Of an element's own style what the editor shows. Colours and sizes stay in the email without being shown. */
+const SHOWN_STYLES = [
+  "font-style",
+  "font-weight",
+  "text-align",
+  "text-decoration",
+  "text-decoration-line",
+] as const;
+
+function copyStyle(from: HTMLElement, to: HTMLElement): void {
+  for (const name of SHOWN_STYLES) {
+    const value = from.style.getPropertyValue(name);
+    if (value !== "") {
+      to.style.setProperty(name, value);
+    }
+  }
+}
+
+const XHTML = "http://www.w3.org/1999/xhtml";
+const isText = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
+const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE;
+const isHtml = (node: Node): node is HTMLElement => isElement(node) && node.namespaceURI === XHTML;
+const parsed = (html: string): Document => new DOMParser().parseFromString(html, "text/html");
+
+const isPixel = (image: Element): boolean =>
+  ["width", "height"].some((side) => Number(image.getAttribute(side) ?? 2) < 2);
+
+/** An email's text while it is written over. What its HTML has that the page neither shows nor runs goes back into it. */
+export class LetterHtml {
+  readonly #source: Document | undefined;
+  readonly #isWhole: boolean;
+  /** Nothing in it is loaded or run. */
+  readonly #out = document.implementation.createHTMLDocument();
+  readonly #originals: Array<Element> = [];
+
+  constructor(readonly text: LetterText) {
+    const { html } = text;
+    this.#source = html === undefined ? undefined : parsed(html);
+    this.#isWhole = /<(?:html|head|body|style)\b/i.test(html ?? "");
+  }
+
+  get isPlain(): boolean {
+    return this.#source === undefined;
+  }
+
+  /** The nodes to write in. */
+  show(): Array<Node> {
+    if (this.#source !== undefined) {
+      return [...this.#source.body.childNodes].flatMap((node) => this.#shown(node));
+    }
+    return (this.text.body ?? "").split("\n").map((line) => {
+      const block = document.createElement("div");
+      block.append(line === "" ? document.createElement("br") : line);
+      return block;
+    });
+  }
+
+  #shown(node: Node): Array<Node> {
+    if (isText(node)) {
+      return [document.createTextNode(node.data)];
+    }
+    if (!isElement(node)) {
+      return [];
+    }
+    const key = String(this.#originals.push(node) - 1);
+    if (!isHtml(node) || !WRITABLE.has(node.tagName)) {
+      const kept = document.createElement("span");
+      kept.contentEditable = "false";
+      kept.dataset["kept"] = key;
+      kept.className = "letter-kept";
+      kept.hidden = node.tagName !== "IMG" ? (node.textContent ?? "").trim() === "" : isPixel(node);
+      kept.textContent =
+        node.tagName === "IMG" ? `[${node.getAttribute("alt") || "Image"}]` : node.textContent;
+      return [kept];
+    }
+    const shown = document.createElement(node.tagName);
+    shown.dataset["of"] = key;
+    copyStyle(node, shown);
+    shown.hidden = node.style.display === "none";
+    const link = node.getAttribute("href") ?? "";
+    if (node.tagName === "A" && LINK.test(link)) {
+      shown.setAttribute("href", link);
+      shown.title = link;
+    }
+    shown.append(...[...node.childNodes].flatMap((child) => this.#shown(child)));
+    return [shown];
+  }
+
+  /** What stands in `root` now. */
+  read(root: HTMLElement): LetterText {
+    const written = [...root.childNodes].flatMap((node) => this.#written(node));
+    if (this.#source === undefined) {
+      const box = this.#out.createElement("div");
+      box.append(...written);
+      if (box.querySelector(FORMATTED) === null) {
+        return { body: linesOf(root).join("\n") };
+      }
+      const texts = this.#out.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        const { currentNode } = texts;
+        currentNode.textContent = (currentNode.textContent ?? "").replaceAll(
+          /^ | (?= )/g,
+          "\u00A0",
+        );
+      }
+      return { html: box.innerHTML };
+    }
+    const whole = parsed(this.text.html ?? "");
+    whole.body.replaceChildren(...written);
+    return { html: this.#isWhole ? whole.documentElement.outerHTML : whole.body.innerHTML };
+  }
+
+  #written(node: Node): Array<Node> {
+    if (isText(node)) {
+      return node.data === "" ? [] : [this.#out.createTextNode(node.data)];
+    }
+    if (!isHtml(node)) {
+      return [];
+    }
+    const kept = this.#originals[Number(node.dataset["kept"] ?? -1)];
+    if (kept !== undefined) {
+      return [kept.cloneNode(true)];
+    }
+    const inside = [...node.childNodes].flatMap((child) => this.#written(child));
+    const original = this.#originals[Number(node.dataset["of"] ?? -1)];
+    const isOriginal = original?.tagName === node.tagName;
+    if (!isOriginal && !WRITABLE.has(node.tagName)) {
+      return inside;
+    }
+    const made = isOriginal ? original.cloneNode(false) : this.#out.createElement(node.tagName);
+    if (!isHtml(made)) {
+      return inside;
+    }
+    if (!isOriginal) {
+      copyStyle(node, made);
+      if (node.tagName === "SPAN" && made.style.length === 0) {
+        return inside;
+      }
+    }
+    const link = node.getAttribute("href");
+    if (node.tagName === "A" && link !== null && LINK.test(link)) {
+      made.setAttribute("href", link);
+    }
+    made.append(...inside);
+    return [made];
+  }
+}
+
+/** What was copied elsewhere, as far as an email takes it. */
+export function pasted(html: string): string {
+  const letter = new LetterHtml({ html });
+  const box = document.createElement("div");
+  box.append(...letter.show());
+  for (const kept of box.querySelectorAll("[data-kept]")) {
+    kept.remove();
+  }
+  for (const element of box.querySelectorAll<HTMLElement>("[data-of]")) {
+    delete element.dataset["of"];
+  }
+  return box.innerHTML;
+}
+
+/** The lines of a text whose blocks are lines. */
+export function linesOf(root: Node): Array<string> {
+  const lines: Array<string> = [];
+  let line: string | undefined;
+  const end = () => {
+    if (line !== undefined) {
+      lines.push(line);
+      line = undefined;
+    }
+  };
+  const read = (node: Node) => {
+    if (isText(node)) {
+      line = node.data === "" ? line : (line ?? "") + node.data;
+      return;
+    }
+    if (!isHtml(node)) {
+      return;
+    }
+    if (node.tagName === "BR") {
+      line ??= "";
+      end();
+      return;
+    }
+    const isBlock = IS_BLOCK.has(node.tagName);
+    if (isBlock) {
+      end();
+    }
+    node.childNodes.forEach(read);
+    if (isBlock) {
+      end();
+    }
+  };
+  root.childNodes.forEach(read);
+  end();
+  return lines;
+}

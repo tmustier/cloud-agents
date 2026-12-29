@@ -32,6 +32,9 @@ const preview = (
 ) =>
   `${headings}\n\nBody:  \n${text}\n\n*Note: This preview shows full links for your review. The email will use clickable text.*`;
 
+/** Gmail's confirmation of an email to one person. */
+const toOne = (body: string) => `To: a＠example.\u2060com  \n\nSubject: Hi  \n\nBody:  \n${body}`;
+
 describe("a question by a connector's server", () => {
   it("is told apart from an answer", () => {
     expect(questionIn({ content: [] })).toBeUndefined();
@@ -173,6 +176,22 @@ describe("a question by a connector's server", () => {
       expect(isSaidByCard(`They are outside your company.\n${preview(same)}`, letter)).toBe(false);
       expect(isSaidByCard(preview(same), { draftId: "r-1" })).toBe(false);
       expect(isSaidByCard("Send it?", letter)).toBe(false);
+    });
+
+    it("knows an HTML letter by its words, however Gmail lays it out, and still shows what Gmail adds", () => {
+      const letter = {
+        to: ["a@example.com"],
+        subject: "Hi",
+        htmlBody:
+          '<p>See <b>you</b></p><ul><li>At <a href="https://a.example/x">ours</a></li></ul>',
+      };
+      expect(
+        isSaidByCard(toOne("See **you**\n\n* At [ours](https://a.\u2060example/x)"), letter),
+      ).toBe(true);
+      expect(isSaidByCard(toOne("See **you**\n\n* At ours"), letter)).toBe(false);
+      expect(isSaidByCard(toOne("See you at [ours](https://a.example/x). External!"), letter)).toBe(
+        false,
+      );
     });
 
     it("does not collapse meaningful characters or hide an extra warning behind repeated text", () => {

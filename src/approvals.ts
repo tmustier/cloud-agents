@@ -253,12 +253,11 @@ class ApprovalConflict extends Error {
 
 /** What `edit` changes in the email on the card of a call, if anything. */
 export function changesOn(
-  { tool, argumentsJson, draftJson }: Pick<ApprovalAsk, "tool" | "argumentsJson" | "draftJson">,
+  { argumentsJson, draftJson }: Pick<ApprovalAsk, "argumentsJson" | "draftJson">,
   edit: MailEdit,
 ): MailEdit | undefined {
   try {
     return mailChanges(
-      tool,
       parseJsonObject(argumentsJson),
       draftJson === undefined ? undefined : parseJsonObject(draftJson),
       edit,

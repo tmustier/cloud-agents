@@ -1511,7 +1511,7 @@ export class Control extends DurableObject<Env> {
     const changes =
       edit === undefined || decision !== undefined
         ? undefined
-        : changesOn({ tool, argumentsJson, ...(draftJson !== undefined && { draftJson }) }, edit);
+        : changesOn({ argumentsJson, ...(draftJson !== undefined && { draftJson }) }, edit);
     const made = decision ?? {
       allow,
       at: now,

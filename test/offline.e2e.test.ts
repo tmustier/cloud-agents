@@ -48,7 +48,7 @@ const longWord = (length: number) =>
     .slice(0, length);
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
-const BOX = "document.querySelector('[role=textbox]')";
+const BOX = "document.querySelector('.box [role=textbox]')";
 /** A picture of one pixel. */
 const DOT = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
@@ -726,6 +726,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/connectors/gmail-work");
   });
 
+  const mailsSent = async () =>
+    (await gmailCalls()).filter((row) => row["action"] === "sent").map((row) => row["args"]);
+
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await vi.waitFor(async () => {
@@ -733,8 +736,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect.objectContaining({ id: "gmail", state: "ready" }),
       );
     }, WAIT);
-    const sent = async () =>
-      (await gmailCalls()).filter((row) => row["action"] === "sent").map((row) => row["args"]);
     const table = {
       to: ["info@example.com"],
       subject: "Our table tonight",
@@ -742,14 +743,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const id = await gmailCall("send_message", table);
     await asked(id);
-    const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    let chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
     const field = (label: string, text: string) =>
       chat.until(`(() => {
-        const field = [...document.querySelectorAll(".letter-fields :is(input, textarea)")].find(
-          (one) => (one.ariaLabel ?? one.closest("label").innerText.trim()) === ${JSON.stringify(label)});
+        const field = [...document.querySelectorAll(".letter-line textarea")].find(
+          (one) => one.closest("label").innerText.trim() === ${JSON.stringify(label)});
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, ${JSON.stringify(text)});
         field.dispatchEvent(new Event("input", { bubbles: true }));
         return field.value === ${JSON.stringify(text)};
+      })()`);
+    /** Writes over the whole text as a keyboard does. */
+    const write = (text: string) =>
+      chat.until(`(() => {
+        const letter = document.querySelector(".letter[contenteditable]");
+        letter.focus();
+        document.getSelection().selectAllChildren(letter);
+        ${JSON.stringify(text.split("\n"))}.forEach((line, index) => {
+          if (index > 0) document.execCommand("insertParagraph");
+          if (line !== "") document.execCommand("insertText", false, line);
+          else if (index === 0) document.execCommand("delete");
+        });
+        return true;
       })()`);
     const button = (name: string) =>
       chat.until(`(() => {
@@ -767,12 +781,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
-      await button("Edit");
+      await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
       await button("Approve edits");
       await chat.shows("“nobody” is not an email address.");
       await field("Cc", "masha@example.com");
-      await field("Text", "Sorry, we overslept.\n\nThomas");
+      await write("Sorry, we overslept.\n\nThomas");
       await chat.until(`!document.body.innerText.includes("is not an email address")`);
       await picture("edit-fields.png");
       await button("Approve edits");
@@ -781,49 +795,127 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "assistant", "Gmail did send_message");
     });
     const body = "Sorry, we overslept.\n\nThomas";
-    expect(await sent()).toEqual([{ ...table, cc: ["masha@example.com"], body }]);
+    expect(await mailsSent()).toEqual([{ ...table, cc: ["masha@example.com"], body }]);
     const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
     expect(JSON.stringify(json)).toContain("Your owner edited this email on the card");
 
-    const edits = async (tool: string, args: JsonObject, edit: JsonObject) => {
+    /** Opens the call's card, has `act` change the email there, approves it, and gives what Gmail was asked to do. */
+    const rewrite = async (tool: string, args: JsonObject, act: () => Promise<void>, name = "") => {
       const agent = await gmailCall(tool, args);
-      await decideGmail(agent, { allow: true, edit });
-      await says(agent, "assistant", `Gmail did ${tool}`);
-      return (await sent()).at(-1);
+      await asked(agent);
+      chat = await openPage(`/a/${agent}`, { width: 390, height: 844 });
+      await chat.during(async () => {
+        await chat.until(`document.querySelector(".letter[contenteditable]") !== null`);
+        await act();
+        if (name !== "") {
+          await picture(name);
+        }
+        await button("Approve edits");
+        await says(agent, "assistant", "Gmail did");
+      });
+      return (await gmailCalls()).findLast((row) => row["action"] === "sent");
     };
+    const select = (words: string) =>
+      chat.until(`(() => {
+        const letter = document.querySelector(".letter[contenteditable]");
+        letter.focus();
+        const texts = document.createTreeWalker(letter, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          const at = texts.currentNode.data.indexOf(${JSON.stringify(words)});
+          if (at !== -1) {
+            document.getSelection().setBaseAndExtent(texts.currentNode, at, texts.currentNode, at + ${words.length});
+            return true;
+          }
+        }
+        return false;
+      })()`);
+    const type = (text: string) =>
+      chat.until(`document.execCommand("insertText", false, ${JSON.stringify(text)})`);
+    const format = async (label: string) => {
+      await chat.until(`document.querySelector('.letter-tools [aria-label="${label}"]') !== null`);
+      await chat.until(
+        `(document.querySelector('.letter-tools [aria-label="${label}"]').click(), true)`,
+      );
+    };
+
+    const styled = `<div style="color: #222; font-family: Georgia" onclick="alert(1)"><p class="x">See <b>you</b> at eight.</p><table cellpadding="4"><tbody><tr><td bgcolor="#eee">Two people</td></tr></tbody></table><img src="https://example.com/logo.png" alt="Logo" width="80"><p>Thomas</p></div>`;
+    const html = { to: table.to, subject: table.subject, htmlBody: styled };
+    const kept = await rewrite(
+      "send_message",
+      html,
+      async () => {
+        await select("eight");
+        await type("nine");
+        await select("Two");
+        await format("Italic");
+        await type("Three");
+      },
+      "edit-html.png",
+    );
+    expect(kept?.["args"]).toEqual({
+      ...html,
+      htmlBody: styled.replace("eight", "nine").replace("Two people", "<i>Three</i> people"),
+    });
+    const bold = await rewrite(
+      "send_message",
+      table,
+      async () => {
+        await select("8:15pm");
+        await format("Bold");
+        await select("Thomas");
+        await format("Link");
+        await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+        await type("example.com");
+        await chat.until(`(document.querySelector("form.letter-tools").requestSubmit(), true)`);
+      },
+      "edit-bold.png",
+    );
+    expect(bold?.["args"]).toEqual({
+      ...table,
+      body: "Hi,\n\nWe can’t make our table at 8:15pm.\n\nThomas (https://example.com)",
+      htmlBody:
+        '<div>Hi,</div><div><br></div><div>We can’t make our table at <b>8:15pm</b>.</div><div><br></div><div><a href="https://example.com">Thomas</a></div>',
+    });
     const all = { messageId: "m-2", body: "I will", replyAll: true };
-    expect(await edits("reply", all, { cc: ["guest@example.com"], body: "We will" })).toEqual({
-      messageId: "m-2",
-      to: ["host@example.com"],
-      cc: ["guest@example.com"],
-      body: "We will",
-      replyAll: false,
+    const answered = await rewrite("reply", all, async () => {
+      await field("Cc", "guest@example.com");
+      await write("We will");
     });
-    const html = { to: table.to, subject: table.subject, htmlBody: "<p>See <b>you</b></p>" };
-    expect(await edits("send_message", html, { subject: "Tonight" })).toEqual({
-      to: table.to,
-      subject: "Tonight",
-      htmlBody: html.htmlBody,
+    expect(answered).toMatchObject({
+      name: "reply",
+      args: {
+        messageId: "m-2",
+        to: ["host@example.com"],
+        cc: ["guest@example.com"],
+        body: "We will",
+        replyAll: false,
+      },
     });
-    expect(await edits("send_message", html, { body: "See us" })).toEqual({
-      to: table.to,
-      subject: table.subject,
-      body: "See us",
+    const renamed = await rewrite("reply", { messageId: "m-2", body: "I will" }, () =>
+      field("Subject", "Biscuits"),
+    );
+    expect(renamed).toMatchObject({
+      name: "send_message",
+      args: {
+        to: ["host@example.com"],
+        subject: "Biscuits",
+        body: "I will",
+        replyToMessageId: "m-2",
+      },
     });
-    expect(await edits("send_message", { draftId: "r-1" }, { body: "See you at 9" })).toEqual({
-      draftId: "r-1",
-    });
-    expect((await gmailCalls()).at(-1)).toMatchObject({
+    const saved = await rewrite("send_message", { draftId: "r-1" }, () => write("See you at 9"));
+    expect(saved).toMatchObject({
+      args: { draftId: "r-1" },
       mail: { plaintextBody: "See you at 9", subject: "Saturday" },
     });
 
-    const kept = await gmailCall("send_message", table);
-    await asked(kept);
-    await expect(decideGmail(kept, { allow: true, edit: { to: ["here"] } })).rejects.toThrow(
+    const wrong = await gmailCall("send_message", table);
+    await asked(wrong);
+    await expect(decideGmail(wrong, { allow: true, edit: { to: ["here"] } })).rejects.toThrow(
       "not an email address",
     );
-    expect(await rows("/approvals")).toContainEqual(expect.objectContaining({ agentId: kept }));
-    await decideGmail(kept, { allow: false });
+    expect(await rows("/approvals")).toContainEqual(expect.objectContaining({ agentId: wrong }));
+    await decideGmail(wrong, { allow: false });
   });
 
   it("needs one approval for Gmail's own prompt on a plain send, reply, reply-all and draft, including signed mail", async () => {
@@ -1037,6 +1129,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await consent(next);
     await says(id, "assistant", "Sent party");
     expect(await sent()).toEqual([{ ...draft, body: "Sunday" }]);
+
+    const again = await start([search, '/superhuman__send_draft {"draft_id":"party"}'].join("\n"));
+    const last = await asked(again);
+    await worker.api("POST", `/approvals/${String(last["key"])}`, {
+      agentId: again,
+      taskId: last["taskId"],
+      allow: true,
+      edit: { subject: "Dinner", html: "<b>Monday</b>" },
+    });
+    await says(again, "assistant", "Sent party");
+    expect((await sent()).at(-1)).toEqual({
+      ...draft,
+      subject: "Dinner",
+      body: "<b>Monday</b>",
+    });
   });
 
   it("adds an account to Superhuman", async () => {
@@ -3506,7 +3613,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(() => { const button = [...(${card}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.startsWith(${JSON.stringify(label)})); button?.click(); return button !== undefined; })()`,
       );
     await until(
-      `["Send this email?", "venue@example.com", "Saturday", "40 of us & a dog"].every((text) => ${card}?.innerText.includes(text))`,
+      `[...${card}?.querySelectorAll("textarea") ?? []].map(({ value }) => value).join("|").startsWith("venue@example.com|Saturday")`,
+    );
+    await until(
+      `["Send this email?", "40 of us & a dog"].every((text) => ${card}.innerText.includes(text))`,
     );
     expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
     await pressed("Approve");
