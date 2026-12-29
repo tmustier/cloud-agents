@@ -4,13 +4,13 @@
  */
 export type CostSource = string;
 
-const KINDS: Record<string, string> = {
-  jobs: "Scheduled jobs",
-  copies: "Test copies of cloud-agents",
-  builds: "Other builds",
-  gone: "Deleted Workers",
-  members: "Other members’ agents",
-};
+const KINDS = new Map([
+  ["jobs", "Scheduled jobs"],
+  ["copies", "Test copies of cloud-agents"],
+  ["builds", "Other builds"],
+  ["gone", "Deleted Workers"],
+  ["members", "Other members’ agents"],
+]);
 
 /** A source with cost in a month, and the id of the project it counts for. */
 export type SourceHome = { source: CostSource; project?: string; isChosen: boolean };
@@ -18,14 +18,14 @@ export type SourceHome = { source: CostSource; project?: string; isChosen: boole
 const NAMED = /^(worker|r2|d1|job|repo):(.+)$/;
 
 export function isCostSource(value: unknown): value is CostSource {
-  return typeof value === "string" && (Object.hasOwn(KINDS, value) || NAMED.test(value));
+  return typeof value === "string" && (KINDS.has(value) || NAMED.test(value));
 }
 
 export function sourceName(source: CostSource): string {
   const [, kind, name = ""] = NAMED.exec(source) ?? [];
   switch (kind) {
     case undefined:
-      return KINDS[source] ?? "Account-wide";
+      return KINDS.get(source) ?? "Account-wide";
     case "r2":
       return `${name} bucket`;
     case "d1":

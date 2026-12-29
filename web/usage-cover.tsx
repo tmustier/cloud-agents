@@ -69,7 +69,7 @@ export function BillsCover({
           <span>{dayText(days.at(-1) ?? "")}</span>
         </div>
       </div>
-      <TableCover title="Service" />
+      <TableCover title="Project" />
     </div>
   );
 }
