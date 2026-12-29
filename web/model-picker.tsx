@@ -1,9 +1,12 @@
 import { Dropdown, SegmentedControl } from "@earendil-works/elanor-react";
 import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
+import { BoltIcon } from "@earendil-works/elanor-icons-react/bolt";
+import { NeurologyIcon } from "@earendil-works/elanor-icons-react/neurology";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
@@ -43,7 +46,7 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
 
-type Picks = {
+export type Picks = {
   models: ReadonlyArray<ModelOption>;
   value: Choice;
   onChange: (choice: Choice) => void;
@@ -51,42 +54,14 @@ type Picks = {
 
 /** Picks a model, its thinking level and, where it has several, its speed. */
 export function ModelPicker({
-  shape = "line",
+  inCard = false,
   ...picks
 }: Picks & {
-  /** `card` fills lines of a `.setup`, with every level and speed one press away; `rows` fills a `.settings-card`. */
-  shape?: "line" | "card" | "rows";
+  /** Fills lines of a card (`.setup`), with every level and speed one press away. */
+  inCard?: boolean;
 }) {
   const { models, value } = picks;
   const chosen = models.find((model) => model.id === value.model);
-  if (shape === "rows") {
-    const name = chosen?.name ?? modelName(value.model);
-    const isOfferedTwice = models.filter((model) => model.name === name).length > 1;
-    return (
-      <>
-        <Picker
-          label={`Model: ${name}`}
-          title="Model"
-          className="item-head"
-          opener={
-            <>
-              <span className="what">Model</span>
-              <span className="value quiet">
-                {isOfferedTwice ? `${name} · ${chosen?.provider}` : name}
-              </span>
-              <UnfoldMoreIcon />
-            </>
-          }
-        >
-          <PlansRead>
-            <Models {...picks} />
-          </PlansRead>
-        </Picker>
-        <Modes {...picks} chosen={chosen} as={SettingRow} />
-      </>
-    );
-  }
-  const inCard = shape === "card";
   return (
     <>
       <Picker
@@ -116,7 +91,60 @@ export function ModelPicker({
   );
 }
 
-type ModelRow = PickRow & { choice: Choice };
+/** The model as a row of a chat's sheet. */
+export function ModelRow(picks: Picks) {
+  const { models, value } = picks;
+  const chosen = models.find((model) => model.id === value.model);
+  const name = chosen?.name ?? modelName(value.model);
+  const isOfferedTwice = models.filter((model) => model.name === name).length > 1;
+  return (
+    <Picker
+      label={`Model: ${name}`}
+      title="Model"
+      className="sheet-row"
+      opener={
+        <>
+          <AutoAwesomeIcon />
+          <span className="what">Model</span>
+          <span className="value">{isOfferedTwice ? `${name} · ${chosen?.provider}` : name}</span>
+        </>
+      }
+    >
+      <PlansRead>
+        <Models {...picks} />
+      </PlansRead>
+    </Picker>
+  );
+}
+
+/** The thinking level or the speed as a row of a chat's sheet; nothing where there is only one. */
+export function ModeRow({ models, value, onChange, mode }: Picks & { mode: "thinking" | "speed" }) {
+  const chosen = models.find((model) => model.id === value.model);
+  const speeds = chosen?.speeds ?? [];
+  const levels = chosen?.thinking ?? [];
+  if (mode === "speed") {
+    return speeds.length < 2 ? null : (
+      <SheetMenu
+        icon={<BoltIcon />}
+        label="Speed"
+        options={speeds}
+        value={value.speed}
+        choose={(speed) => onChange({ ...value, speed })}
+      />
+    );
+  }
+  return levels.length < 2 ? null : (
+    <SheetMenu
+      icon={<NeurologyIcon />}
+      label="Thinking"
+      options={levels}
+      value={value.thinking}
+      choose={(thinking) => onChange({ ...value, thinking })}
+    />
+  );
+}
+
+type Listed = PickRow & { choice: Choice };
 
 /** The models picked last and the newest of each provider; all of one provider's once its name is pressed. */
 function Models({ models, value, onChange }: Picks) {
@@ -136,7 +164,7 @@ function Models({ models, value, onChange }: Picks) {
     value,
     ...recentChoices(models).filter(({ model }) => model !== value.model),
   ]);
-  const rowOf = ({ info }: ListedModel, from?: string): ModelRow => {
+  const rowOf = ({ info }: ListedModel, from?: string): Listed => {
     const model = models.find((one) => one.id === info.model);
     return {
       key: info.model,
@@ -149,7 +177,7 @@ function Models({ models, value, onChange }: Picks) {
       },
     };
   };
-  const groups = (): Array<PickGroup<ModelRow>> => {
+  const groups = (): Array<PickGroup<Listed>> => {
     const ranked = rankedModels(providers, query);
     if (ranked !== undefined) {
       return [{ rows: ranked.map((model) => rowOf(model, model.providerLabel)) }];
@@ -234,7 +262,7 @@ function Modes({
   value,
   onChange,
   as: Pick,
-}: Picks & { chosen: ModelOption | undefined; as: typeof Row | typeof Menu | typeof SettingRow }) {
+}: Picks & { chosen: ModelOption | undefined; as: typeof Row | typeof Menu }) {
   const levels = chosen?.thinking ?? [];
   const speeds = chosen?.speeds ?? [];
   return (
@@ -312,8 +340,13 @@ function Menu<T extends string>({ label, options, value, choose }: Mode<T>) {
   );
 }
 
-/** A row that names the mode and says what is picked; the whole row opens the rest. */
-function SettingRow<T extends string>({ label, options, value, choose }: Mode<T>) {
+function SheetMenu<T extends string>({
+  icon,
+  label,
+  options,
+  value,
+  choose,
+}: Mode<T> & { icon: ReactNode }) {
   return (
     <Dropdown.Root
       value={value}
@@ -324,12 +357,12 @@ function SettingRow<T extends string>({ label, options, value, choose }: Mode<T>
         }
       }}
     >
-      <Dropdown.Trigger aria-label={label} variant="ghost" className="item-head">
+      <Dropdown.Trigger aria-label={label} variant="ghost" className="sheet-row">
+        {icon}
         <span className="what" aria-hidden="true">
           {label}
         </span>
-        <span className="value quiet">{fullWordOf(value)}</span>
-        <UnfoldMoreIcon />
+        <span className="value">{fullWordOf(value)}</span>
       </Dropdown.Trigger>
       <ModeList label={label} options={options} className="modes-below" />
     </Dropdown.Root>

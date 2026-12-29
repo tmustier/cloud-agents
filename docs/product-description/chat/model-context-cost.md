@@ -8,7 +8,7 @@ Source: `web/plan-limits.tsx`, `web/figures.tsx`, `web/chat.tsx`.
 
 ## The simple case
 
-On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts is one card of rows: “Model” with “Claude Opus 5.5”, “Thinking level” with “Medium”, and “Context and cost” with “17% full”. Press “Thinking level” for the others. Press “Context and cost” to open “Tokens and cost”, where “Latest request” has “84K of 500K tokens (17%)” and “From cache” 93%, and “Models” has the cost at API prices. These numbers are invented, not a bill.
+On a phone press More. In the preview’s “Rain alerts” sheet, “Model” has “Claude Opus 5.5” and “Thinking” has “Medium”. Press either for the others. A press on the ring in the bar shows the subscription and how full the context is. There, or under “More” in the sheet, “Tokens and cost” has “Latest request” with “84K of 500K tokens (17%)” and “From cache” 93%, and “Models” with the cost at API prices. These numbers are invented, not a bill.
 
 On a desktop the owner uses the controls under the message box. Pressing the figures opens a panel first; choose “By model and tool”. When present, the subscription ring also offers “Tokens and cost”.
 
@@ -109,7 +109,7 @@ After a failed change the owner is left in the chat with the old value showing a
 
 **Phone and desktop.** See the simple case. The phone header no longer has a model subtitle.
 
-**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context. In the sheet each row’s name says what is picked, such as “Context and cost 17% full”.
+**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context. In the sheet each row’s name says what is picked, such as “Model: Claude Opus 5.5”.
 
 ## Edge cases
 
