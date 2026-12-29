@@ -66,12 +66,13 @@ export function BusyCloud() {
   );
 }
 
-/** What an agent that isn't at work shows of itself: it waves for its owner, is down, has good news, holds its breath or sleeps. */
-export type Pose = "asks" | "failed" | "news" | "retrying" | "waiting";
+/** What an agent shows of itself when it isn't busy with its task: it waves for its owner, is down, has good news, squeezes itself smaller, holds its breath or sleeps. */
+export type Pose = "asks" | "failed" | "news" | "compacting" | "retrying" | "waiting";
 
 const FACES: Record<Exclude<Pose, "asks">, string> = {
   failed: "M34 43l10 11M44 43l-10 11M56 43l10 11M66 43l-10 11",
   news: "M32 52q7-12 14 0M54 52q7-12 14 0",
+  compacting: "M31 43l9 6l-9 6M70 43l-9 6l9 6",
   retrying: "M33 49h12M55 49h12",
   waiting: "M32 47q7 9 14 0M54 47q7 9 14 0",
 };
@@ -80,6 +81,20 @@ const OUTLINE =
   "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
 
 export function PosingCloud({ pose }: { pose: Pose }) {
+  if (pose === "compacting") {
+    return (
+      <svg className="small-cloud" data-pose={pose} viewBox="15 19 71 60" aria-hidden="true">
+        <g className="squeezed">
+          <Fluff />
+          <path className="face" d={FACES[pose]} />
+        </g>
+        <g className="paws">
+          <circle cx="14" cy="52" r="9" />
+          <circle cx="87" cy="52" r="9" />
+        </g>
+      </svg>
+    );
+  }
   return (
     <svg className="small-cloud" data-pose={pose} viewBox="15 19 71 60" aria-hidden="true">
       {pose === "asks" && <path className="arm" d="M74 46L84 24" />}
