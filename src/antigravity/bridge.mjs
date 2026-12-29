@@ -25,6 +25,9 @@ const HOST = process.env["BRIDGE_HOST"] ?? "0.0.0.0";
 const DIR = process.env["BRIDGE_DIR"] ?? join(homedir(), ".antigravity-bridge");
 const CWD = process.env["BRIDGE_CWD"] ?? process.cwd();
 const AGY_BIN = process.env["AGY_BIN"] ?? "agy";
+// agy (seen in 1.6.5) gives a tool call up after 3 minutes, whatever progress it hears of, and an answer after that
+// reaches nobody. A server given with the session can't ask for longer.
+const HOLD_MS = Number(process.env["BRIDGE_HOLD_MS"] ?? 170_000);
 const AGY_ARGS = (process.env["AGY_ARGS"] ?? "").split(/\s+/).filter(Boolean);
 
 const MCP_SERVER = "cloud";
@@ -960,6 +963,9 @@ function onUpdate(params) {
   }
 }
 
+const STILL_WAITING =
+  "This call is still waiting, maybe for your owner's yes on a card. It is not over, and calling it again would do it twice. Its result comes to you as a message once it is there, also after your turn has ended.";
+
 function callTool(params) {
   const run = running;
   if (!run) {
@@ -973,7 +979,12 @@ function callTool(params) {
   const id = `call-${events.length + 1}`;
   return new Promise((resolve) => {
     callIds.add(id);
+    const held = setTimeout(
+      () => run.calls.get(id)?.({ text: STILL_WAITING, isError: false }),
+      HOLD_MS,
+    );
     run.calls.set(id, (result) => {
+      clearTimeout(held);
       run.calls.delete(id);
       resolve(result);
     });

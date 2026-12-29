@@ -3,13 +3,15 @@ import type { EntryRecord, HookApi, JsonObject, TaskId } from "@earendil-works/p
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import { askView } from "./ask-view.ts";
 import type { AskView } from "./ask-view.ts";
-import { isJsonObject, parseJsonObject } from "./parse";
+import { mailChanges } from "./mail-edit.ts";
+import type { MailEdit } from "./mail-edit.ts";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
 
 /** The owner’s decision for one version of a gated tool call. */
 export const Approval = defineSignal({
   name: "approvals.decision",
   version: 1,
-  schema: obj({ allow: bool(), reason: opt(str()) }),
+  schema: obj({ allow: bool(), reason: opt(str()), wrote: opt(bool()) }),
 });
 
 // agent-default (not a user rule): 2026-12-09 — how long a gated call waits before expiring.
@@ -17,14 +19,20 @@ export const WAIT_MS = 24 * 60 * 60 * 1000;
 
 export const UNANSWERED = "Your owner did not approve this within a day, so it was not run.";
 
-export const refusal = (reason?: string): string =>
-  reason
-    ? `Your owner did not approve this, so it was not run. They said: ${reason}`
-    : "Your owner refused this, so it was not run.";
+export const refusal = ({ reason, wrote }: Partial<ApprovalDecision>): string =>
+  wrote === true
+    ? "Your owner wrote to you instead of deciding on this, so it was not run, and its card is gone. Their message follows. Calling it again, as it was or changed, shows them a new card."
+    : reason
+      ? `Your owner did not approve this, so it was not run. They said: ${reason}`
+      : "Your owner refused this, so it was not run.";
 
 export type ApprovalDecision = {
   allow: boolean;
   reason?: string;
+  /** They sent the agent a message instead, which put the call aside. */
+  wrote?: boolean;
+  /** What they changed in the email on its card. */
+  edit?: MailEdit;
   at: number;
 };
 
@@ -34,7 +42,7 @@ export type ApprovalOutcome = {
   prompts?: Array<ApprovalPrompt>;
   tool: string;
   owner: string;
-  outcome: "approved" | "refused" | "expired" | "withdrawn";
+  outcome: "approved" | "edited" | "refused" | "overtaken" | "expired" | "withdrawn";
   at: number;
 };
 
@@ -198,7 +206,7 @@ export function approvalExtension(
               until,
             });
             if (existing !== undefined) {
-              return existing.allow ? undefined : { block: refusal(existing.reason) };
+              return existing.allow ? undefined : { block: refusal(existing) };
             }
             return { sleep: { signals: [Approval.key(key)], until } };
           }
@@ -206,7 +214,7 @@ export function approvalExtension(
             return { block: UNANSWERED };
           }
           received(String(api.taskId), key);
-          return state.value.allow ? undefined : { block: refusal(state.value.reason) };
+          return state.value.allow ? undefined : { block: refusal(state.value) };
         },
       }),
     ],
@@ -241,6 +249,23 @@ export function readAskingCall(
 
 class ApprovalConflict extends Error {
   override name = "ApprovalConflict";
+}
+
+/** What `edit` changes in the email on the card of a call, if anything. */
+export function changesOn(
+  { tool, argumentsJson, draftJson }: Pick<ApprovalAsk, "tool" | "argumentsJson" | "draftJson">,
+  edit: MailEdit,
+): MailEdit | undefined {
+  try {
+    return mailChanges(
+      tool,
+      parseJsonObject(argumentsJson),
+      draftJson === undefined ? undefined : parseJsonObject(draftJson),
+      edit,
+    );
+  } catch (error) {
+    throw new ApprovalConflict(formatError(error));
+  }
 }
 
 /** A whole key, as Slack messages and Pi plugins from before `AskingCall` send it alone. The CLI sends a prefix. */

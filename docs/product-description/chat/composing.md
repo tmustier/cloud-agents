@@ -278,7 +278,7 @@ Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/hooks.ts` (`g
 
 | Event | Before it becomes a run | While the agent works |
 | --- | --- | --- |
-| Stop | Not offered at rest. | The square stops this run. Family Stop also ends background work. Neither changes the box. Withdrawn messages stay in the chat with files. |
+| Stop | Not offered at rest. | The square stops this run. Family Stop also ends background work. The square puts what you had sent and the agent had not read back in front of the draft, with its files. Withdrawn messages also stay in the chat. |
 | Sending another message meanwhile | Sending is the end of composing. What is typed after the press belongs to the next draft. | The same; the message steers. |
 | Going elsewhere in the page | The draft stays in the tab and is saved to the Worker within 0.7 s; coming back shows it. An upload in progress goes on. The undo history is lost. | The same. |
 | The agent finishes, asks or fails meanwhile | Not applicable (at rest). | The box and caret are untouched. The dock grows by the next-steps row only if the box is empty. A message sent after the end starts a new run instead of steering; nothing marks the change. |
