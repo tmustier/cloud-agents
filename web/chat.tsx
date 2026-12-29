@@ -38,6 +38,7 @@ import { AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
 import {
   Below,
+  plainWords,
   ChatRow,
   Leaving,
   NodesContext,
@@ -58,6 +59,7 @@ import {
   go,
   newIn,
   problemOf,
+  showInstead,
   toPlace,
   useAction,
   useEndSeen,
@@ -68,12 +70,13 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, FilesIcon, MoreIcon } from "./icons.tsx";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
-import { PlanRing } from "./plan-limits.tsx";
+import { LiveDesktopContext, newestDesktop } from "./live-desktop.ts";
+import { Arc, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
 import { Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -98,9 +101,10 @@ import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
-import { PanelContext, PanelHead } from "./panel.tsx";
+import { PanelContext, PanelHead, Views } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
+import { lastPlace } from "./places.ts";
 import { PlanCard } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
@@ -109,8 +113,8 @@ import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { withArrived } from "./uploads.ts";
-import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
-import { Awaited, WatchChips } from "./watch-chips.tsx";
+import { hasOthers, nameIn, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
+import { Waits } from "./waits.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
@@ -264,6 +268,7 @@ export function Chat({
   const target = useTarget();
   const reached = useRef<string>(undefined);
   const atEnd = useRef(target === undefined);
+  const scrolledTo = useRef(0);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
   useEffect(() => {
@@ -517,10 +522,7 @@ export function Chat({
     const chip = {
       kind: "quote" as const,
       id: `quote:${crypto.randomUUID()}`,
-      label: text
-        .replaceAll(/[\s#*`>|]+/g, " ")
-        .trim()
-        .slice(0, 80),
+      label: plainWords(text).slice(0, 80),
       text,
     };
     composer.current?.insert(chip, { space: true });
@@ -556,6 +558,7 @@ export function Chat({
   );
   const putAway = useAskArchive(refresh);
   const bringBack = useBringBack(agents);
+  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const leaveTo = (next: string) => {
     if (narrow) {
       toPlace();
@@ -564,9 +567,10 @@ export function Chat({
     }
   };
   const archive = async () => {
-    const next = pathAfter();
+    const next = pathAfter(family.map((one) => one.id));
+    const isInOtherOrder = narrow && ["scheduled", "archive"].includes(lastPlace());
     if (plan !== undefined) {
-      putAway([plan], () => leaveTo(next));
+      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : go(next, true)));
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
@@ -663,17 +667,13 @@ export function Chat({
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
-  const hasDesktop =
-    agent !== undefined && isMine && !archived && agent.target?.startsWith("runner:") !== true;
-  const sheetItems = useMenuItems(showMore, [
-    { name: "changes", label: "Changed files", run: async () => go(`/a/${id}/changes`) },
-    ...(hasDesktop
-      ? [{ name: "desktop", label: "Desktop", run: async () => go(`/a/${id}/desktop`) }]
-      : []),
-    ...items.map((item) =>
-      item.name === "later" && !isHidden ? { ...item, label: "Later" } : item,
-    ),
-  ]);
+  // Work of its own is stopped from the message box.
+  const stopItem =
+    plan === undefined || plan.below === 0
+      ? undefined
+      : ownItems.find(({ name }) => name === "stop");
+  const isRunnerAgent = agent?.target?.startsWith("runner:") === true;
+  const hasDesktop = agent !== undefined && isMine && !archived && !isRunnerAgent;
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
   const asked = {
     ...approvals,
@@ -694,7 +694,7 @@ export function Chat({
         ]),
     {
       name: "changes",
-      label: seesChanges ? "Hide changed files" : "Show changed files",
+      label: seesChanges ? "Hide the files" : "Show the files",
       run: () => showWork(!seesChanges),
     },
     ...(access === "view"
@@ -711,7 +711,6 @@ export function Chat({
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
   }, [nodes, id]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
-  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
     { text, files, brings, key, ready, written }: Sent,
@@ -812,6 +811,8 @@ export function Chat({
       setShowUsage(true);
     },
   };
+  const readPlan = usePlan(providerIn(choice.model), busy);
+  const subscription = isMine ? readPlan : undefined;
   const facts =
     models === undefined || live === undefined
       ? undefined
@@ -837,24 +838,40 @@ export function Chat({
     busy || agent === undefined || agent.needsYou !== undefined
       ? { watches: [], schedules: [] }
       : awaitedBy({ watches, schedules: once });
+  // On a phone the chat is one of them; beside it, on a wide screen, they are what else there is.
+  const hasFiles = !isRunnerAgent || seesChanges;
   const tabs: Array<PanelTab> = [
-    {
-      key: "changes",
-      label: "Changes",
-      isOpen: seesChanges,
-      open: () => showWork(true),
-    },
+    ...(isRoomy
+      ? []
+      : [
+          {
+            key: "chat",
+            label: "Chat",
+            isOpen: !seesChanges && !hasPanel,
+            open: () => showInstead(`/a/${id}`),
+          },
+        ]),
+    ...(hasFiles
+      ? [
+          {
+            key: "changes",
+            label: "Files",
+            isOpen: seesChanges,
+            open: () => (isRoomy ? showWork(true) : showInstead(`/a/${id}/changes`)),
+          },
+        ]
+      : []),
     ...(hasDesktop
       ? [
           {
             key: "desktop",
             label: "Desktop",
             isOpen: showDesktop,
-            open: () => go(`/a/${id}/desktop`),
+            open: () => (isRoomy ? go : showInstead)(`/a/${id}/desktop`),
           },
         ]
       : []),
-    ...(isMine ? (agent?.portals ?? []) : []).map(({ port, title }) => ({
+    ...(isMine && isRoomy ? (agent?.portals ?? []) : []).map(({ port, title }) => ({
       key: `portal-${port}`,
       label: title,
       isOpen: portal === port,
@@ -915,6 +932,9 @@ export function Chat({
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
   const supersededViews = useMemo(() => supersededUiViews(rows), [rows]);
+  const lastDesktop = useMemo(() => newestDesktop(rows), [rows]);
+  // An open picture of it keeps the machine up, so a chat that rests holds none.
+  const liveDesktop = hasDesktop && busy && !seesPanel ? lastDesktop : undefined;
   const goOn =
     access === "view"
       ? undefined
@@ -949,14 +969,26 @@ export function Chat({
               </p>
             )}
           </div>
+          {narrow && agent !== undefined && <Views tabs={tabs} />}
           <div className="tools">
-            {isMine && live !== undefined && (
+            {isMine && live !== undefined && !narrow && (
               <PlanRing
                 provider={providerIn(choice.model)}
                 readAgain={busy}
                 context={`${percentText(shareOf(figures))} full`}
                 onUsage={figures.onUsage}
               />
+            )}
+            {!narrow && agent !== undefined && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={seesChanges ? "Close files" : "Files"}
+                title={seesChanges ? "Close files" : "Files"}
+                onClick={() => showWork(!seesChanges)}
+              >
+                <FilesIcon />
+              </button>
             )}
             {hasDesktop && !narrow && (
               <button
@@ -984,30 +1016,26 @@ export function Chat({
             {narrow ? (
               <button
                 type="button"
-                className="icon"
+                className="icon ring"
+                data-low={subscription === undefined ? undefined : lowOf(subscription.left)}
                 aria-label="More"
-                aria-description={[agent?.name, move && moveLine(move), facts]
+                aria-description={[
+                  agent?.name,
+                  move && moveLine(move),
+                  facts,
+                  subscription && `${percentText(subscription.left)} of ${subscription.name} left`,
+                ]
                   .filter(Boolean)
                   .join(", ")}
                 aria-haspopup="dialog"
                 aria-expanded={showMore}
                 onClick={() => setShowMore(true)}
               >
+                {subscription !== undefined && <Arc left={subscription.left} />}
                 <MoreIcon />
               </button>
             ) : (
-              <Menu
-                pending={action.pending}
-                items={[
-                  {
-                    name: "changes",
-                    label: seesChanges ? "Hide changed files" : "Show changed files",
-                    run: async () => showWork(!seesChanges),
-                  },
-                  ...items,
-                ]}
-                act={act}
-              />
+              <Menu pending={action.pending} items={items} act={act} />
             )}
           </div>
         </header>
@@ -1017,8 +1045,12 @@ export function Chat({
           className="scroll"
           onScroll={(event) => {
             const element = event.currentTarget;
-            atEnd.current =
+            const isNear =
               element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
+            // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
+            const wentUp = element.scrollTop < scrolledTo.current;
+            scrolledTo.current = element.scrollTop;
+            atEnd.current = isNear || (atEnd.current && !wentUp);
             setAway(!atEnd.current);
           }}
         >
@@ -1042,22 +1074,24 @@ export function Chat({
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
                 <NodesContext value={nodes}>
-                  <SupersededViewsContext value={supersededViews}>
-                    {rows.map((row, index) => (
-                      <ChatRow
-                        key={row.key}
-                        row={row}
-                        agent={id}
-                        reader={reader}
-                        onQuote={access === "view" ? undefined : quote}
-                        onChange={access === "view" ? undefined : change}
-                        going={fresh && busy && index === newestRow}
-                        whole={whole}
-                        target={target}
-                        {...(index === newestRow && !busy && { landings: tracked })}
-                      />
-                    ))}
-                  </SupersededViewsContext>
+                  <LiveDesktopContext value={liveDesktop}>
+                    <SupersededViewsContext value={supersededViews}>
+                      {rows.map((row, index) => (
+                        <ChatRow
+                          key={row.key}
+                          row={row}
+                          agent={id}
+                          reader={reader}
+                          onQuote={access === "view" ? undefined : quote}
+                          onChange={access === "view" ? undefined : change}
+                          going={fresh && busy && index === newestRow}
+                          whole={whole}
+                          target={target}
+                          {...(index === newestRow && !busy && { landings: tracked })}
+                        />
+                      ))}
+                    </SupersededViewsContext>
+                  </LiveDesktopContext>
                 </NodesContext>
               </AgentsContext>
             </LiveAnswersContext>
@@ -1110,19 +1144,22 @@ export function Chat({
             {workingPresence.mounted && (
               <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
                 <div className="reveal-inner">
-                  <p className="quiet">
-                    <BusyCloud /> {workingLabel}
+                  <p className="aside">
+                    <span className="sign">
+                      <BusyCloud />
+                    </span>
+                    {workingLabel}
                   </p>
                 </div>
               </div>
             )}
             {!isCompacting && live?.compactionFailure !== undefined && (
-              <p className="failed" role="alert">
+              <p className="aside failed" role="alert">
                 Couldn’t compact the conversation: {errorText(live.compactionFailure)}
               </p>
             )}
             {hasFailed && lastKind !== "error" && (
-              <p className="failed">
+              <p className="aside failed">
                 The run ended:{" "}
                 {errorText(live.failure?.detail ?? live.failure?.reason.replaceAll("_", " ") ?? "")}
               </p>
@@ -1142,14 +1179,6 @@ export function Chat({
                 )}
               </div>
             )}
-            {isMine && (
-              <Awaited
-                {...awaited}
-                disabled={action.pending}
-                onStop={endWatch}
-                onEnd={endSchedule}
-              />
-            )}
             <Notice
               problem={
                 missing !== undefined && missing === target
@@ -1157,26 +1186,32 @@ export function Chat({
                   : undefined
               }
             />
-            {isMine && (
-              <Standing
-                agent={id}
-                schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
-                refresh={refresh}
-              />
-            )}
-            <Below started={nodes.get(id)?.children ?? []} />
-            {isMine && (
-              <WatchChips
-                watches={watches.filter((url) => !awaited.watches.includes(url))}
-                schedules={once.filter((row) => !awaited.schedules.includes(row))}
-                portals={agent?.portals ?? []}
-                disabled={action.pending}
-                onStop={endWatch}
-                onOpen={(port) => go(`/a/${id}/portal/${port}`)}
-                onClose={(port) => act(() => api.closePortal(id, port))}
-                onEnd={endSchedule}
-              />
-            )}
+            <ul className="around" aria-label="Waits, schedules and agents">
+              {isMine && (
+                <>
+                  <Waits
+                    isAtRest={(item) =>
+                      awaited.watches.includes(item) ||
+                      awaited.schedules.some(({ id: one }) => one === item)
+                    }
+                    watches={watches}
+                    schedules={once}
+                    portals={agent?.portals ?? []}
+                    disabled={action.pending}
+                    onStop={endWatch}
+                    onOpen={(port) => go(`/a/${id}/portal/${port}`)}
+                    onClose={(port) => act(() => api.closePortal(id, port))}
+                    onEnd={endSchedule}
+                  />
+                  <Standing
+                    agent={id}
+                    schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
+                    refresh={refresh}
+                  />
+                </>
+              )}
+              <Below started={nodes.get(id)?.children ?? []} />
+            </ul>
             <div ref={end} className="end" />
           </div>
         </div>
@@ -1297,9 +1332,6 @@ export function Chat({
             name={agent?.name ?? "Agent"}
             about={
               <>
-                {agent !== undefined && placeOf(agent) !== "" && (
-                  <p className="quiet">{placeOf(agent)}</p>
-                )}
                 {parent !== undefined && (
                   <p className="quiet">
                     Started by <AgentLink agent={parent.id}>{parent.name}</AgentLink>
@@ -1320,13 +1352,34 @@ export function Chat({
                 ? { models: models.models, value: choice, onChange: configure }
                 : undefined
             }
+            onRename={isMine && agent !== undefined ? () => setRenaming(true) : undefined}
+            project={
+              isMine && agent !== undefined
+                ? { ...placeOf(agent), run: () => setMoving(true) }
+                : undefined
+            }
+            sharing={
+              isMine && (hasOthers(workspace) || agent?.sharing !== undefined)
+                ? {
+                    value:
+                      SHARING_CHOICES.find(({ sharing: one }) => one === agent?.sharing)?.label ??
+                      "Private",
+                    run: () => setSharing(true),
+                  }
+                : undefined
+            }
+            figures={live === undefined ? undefined : figures}
+            onCompact={
+              isMine && !busy && !archived && !action.pending ? () => act(compact) : undefined
+            }
+            plan={subscription !== undefined && <PlanLine plan={subscription} />}
             topics={agent?.topics}
             onTopic={goOn}
-            items={sheetItems.map((item) => ({
-              ...item,
-              disabled: item.disabled || action.pending,
-            }))}
-            act={act}
+            stop={
+              stopItem === undefined
+                ? undefined
+                : { label: stopItem.label, run: () => act(stopItem.run) }
+            }
           />
         )}
         {showUsage && (
@@ -1378,12 +1431,11 @@ export function Chat({
         )}
       </section>
       <PictureViewer />
-      <PanelContext value={isRoomy ? { tabs, close: () => showWork(false) } : undefined}>
+      <PanelContext value={{ tabs, close: isRoomy ? () => showWork(false) : undefined }}>
         <div className="beside-slot" inert={!seesPanel && isRoomy}>
           {renderedPanel?.kind === "changes" && (
             <Changes
-              id={id}
-              name={agent?.name}
+              shared={isMine ? undefined : id}
               read={changes}
               onComment={
                 access === "view"
@@ -1406,11 +1458,11 @@ export function Chat({
                   </div>
                 }
               >
-                <Desktop key={id} id={id} />
+                <Desktop key={id} id={id} onProfile={() => setChoosingProfile(true)} />
               </Suspense>
             ) : (
               <section className="portal" aria-label="Desktop">
-                <PanelHead agent={id} title="Desktop" />
+                <PanelHead title="Desktop" />
                 <p className="quiet pad">
                   {!isMine
                     ? "Only the owner can open this desktop."
@@ -1489,9 +1541,12 @@ function Rename({
 }
 
 /** The project it is in and its repository, unless the project is named after it. */
-function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">): string {
+function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">) {
   const isNamedAfter = project !== undefined && repo?.split("/").at(-1) === project.name;
-  return [project?.name, isNamedAfter ? undefined : repo].filter(Boolean).join(" · ");
+  return {
+    value: project?.name ?? repo?.split("/").at(-1) ?? "No project",
+    about: isNamedAfter ? undefined : repo,
+  };
 }
 
 type MenuItem = { name: string; label: string; run: () => Promise<void> };

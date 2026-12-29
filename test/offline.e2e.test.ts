@@ -94,6 +94,9 @@ const sorted = (ids: ReadonlyArray<unknown>) =>
 const drinkQuestion = (question: string) =>
   `/ask_owner ${JSON.stringify({ questions: [{ question, options: [{ label: "Tea" }, { label: "Coffee" }] }] })}`;
 
+const showLog = (data: JsonObject) =>
+  `/ui ${JSON.stringify({ kind: "file", id: "log", data: { path: "log.txt", ...data } })}`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
@@ -1357,11 +1360,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         trace.push({ action: "Steer", state: await active() });
         const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
         await chat.during(async () => {
+          await chat.until('document.querySelectorAll(".from-agent .agent-link").length === 2');
           await chat.until(
-            'document.querySelectorAll(".said[data-agents] .agent-link").length === 2',
-          );
-          await chat.until(
-            `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+            `/^Message from .* · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".from-agent")].at(-1).innerText)`,
           );
         });
       }
@@ -2327,6 +2328,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/radius");
   });
 
+  it("has agents run on Azure and on Amazon Bedrock, by key, deployment and region", async () => {
+    const addKey = async (provider: string, ...answers: ReadonlyArray<string>) => {
+      let { json } = await worker.api("POST", "/logins", { provider, method: "api_key" });
+      const id = isJsonObject(json) ? String(json["id"]) : "";
+      for (const answer of answers) {
+        ({ json } = await worker.api("POST", `/logins/${id}`, { answer }));
+      }
+      expect(json).toMatchObject({ state: "done" });
+    };
+    await addKey("azure", "offline-key", "house", "gpt-6.2-sol=our-sol");
+    await says(
+      await start("Hello", { model: "azure/gpt-6.2-sol" }),
+      "assistant",
+      "Azure says hello as our-sol",
+    );
+    await addKey("amazon-bedrock", "iam", "OFFLINE", "secret", "eu-west-2");
+    const model = "amazon-bedrock/eu.anthropic.claude-sonnet-5-5";
+    await says(
+      await start("Hello", { model }),
+      "assistant",
+      "Bedrock says hello from eu-west-2 as eu.anthropic.claude-sonnet-5-5",
+    );
+    const { json } = await worker.api("GET", "/models");
+    expect(JSON.stringify(json)).toContain('"amazon-bedrock/eu.');
+    expect(JSON.stringify(json)).not.toContain('"amazon-bedrock/us.');
+    await worker.api("DELETE", "/credentials/azure");
+    await worker.api("DELETE", "/credentials/amazon-bedrock");
+  });
+
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
     const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
     const until = (expression: string) =>
@@ -2503,10 +2533,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "You said: Read what comes");
     await start(`/agent_send ${JSON.stringify({ id, text })}`);
     await says(id, "assistant", "npm run check");
-    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    const { page, until, press, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
     await during(async () => {
+      await until(
+        `document.querySelector(".from-agent .preview")?.innerText.startsWith("Plain https")`,
+      );
+      await press(".from-agent summary");
       for (const [place, body, title] of [
-        [".said[data-agents] .answer", 14, 17],
+        [".from-agent .answer", 14, 17],
         [".spoken:has(pre) .answer", 17, 22],
       ] as const) {
         await until(`document.querySelector(${JSON.stringify(`${place} pre code`)}) !== null`);
@@ -3065,6 +3099,55 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("has on a phone the files an agent sent one press from its chat", async () => {
+    const id = await start('/send_file {"content":"First test","name":"results.txt"}');
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      const views = `[...document.querySelectorAll(".tabs button")].filter((one) => one.checkVisibility())`;
+      const see = (name: string) =>
+        phone.until(`(() => {
+          const view = ${views}.find((one) => one.innerText === "${name}");
+          if (view?.ariaCurrent === "page") return true;
+          view?.click();
+          return false;
+        })()`);
+      await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
+      await see("Files");
+      await phone.until(`document.querySelector(".sent a")?.download === "results.txt"`);
+      await see("Chat");
+      await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
+    });
+  });
+
+  it("shows a file of the agent's workspace in the chat, the newest version of it only", async () => {
+    await onRunner("reads", async (cwd) => {
+      const lines = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
+      writeFileSync(join(cwd, "log.txt"), lines.join("\n"));
+      const id = await start(showLog({ lines: "3-5" }), { target: "runner:reads", cwd });
+      await says(id, "assistant", "can read it in the conversation");
+      const page = await openPage(`/a/${id}`);
+      await page.during(async () => {
+        await page.until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await page.until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
+        await worker.api("POST", `/agents/${id}/messages`, {
+          text: showLog({ note: "All of it." }),
+        });
+        await page.until(`document.querySelector(".view-earlier") !== null`);
+        await page.until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await page.press(".view-more");
+        await page.until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+      });
+      const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
+      await says(refused, "assistant", "Could not read none.txt");
+      const noDesktop = await start('/ui {"kind":"desktop","data":{}}', {
+        target: "runner:reads",
+        cwd,
+      });
+      await says(noDesktop, "assistant", "which has no desktop to show");
+    });
+  });
+
   it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
     const task = [
       '/tool_search {"query":"superhuman draft email"}',
@@ -3209,6 +3292,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps on the app's icon how many agents need their owner", async () => {
+    const { page, until, during } = await openPage("/");
+    await during(async () => {
+      await until(`document.querySelector('.list a[data-agent], .list .pad') !== null`);
+      await page.run(
+        "window.badges = []; navigator.setAppBadge = async (count) => { badges.push(count); };",
+      );
+      const id = await start(ask({ question: "Tea or coffee?" }));
+      await until("badges.length === 1");
+      await worker.api("POST", `/agents/${id}/archive`);
+      await until("badges.length === 2 && badges[1] === badges[0] - 1");
+    });
+  });
+
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {
     const id = await start(ask({ question: "Tea or coffee?" }));
     await vi.waitFor(async () => {
@@ -3234,9 +3331,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
-    const line = `.job-item:has([href="/a/${id}"])`;
-    await until(`document.querySelector(${JSON.stringify(line)}) !== null`);
-    await press(`${line} summary`);
+    const name = String((await listing(id))?.["name"]);
+    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .item-head`);
+    await until(
+      `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
+    );
     await press(`${line} .buttons button`, "Bring back");
     await isIn("needsYou");
 
@@ -3368,10 +3468,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { press, shows, during, until } = await openPage(`/a/${id}`);
     const button = (label: string) =>
       until(
-        `(() => { const one = [...document.querySelectorAll(".job .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
+        `(() => { const one = [...document.querySelectorAll(".around .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
+      );
+    const open = () =>
+      until(
+        `(() => { const fold = document.querySelector(".fold:has(.job)"); if (fold !== null) fold.open = true; return fold !== null; })()`,
       );
     await during(async () => {
-      await press(".job summary");
+      await open();
       await shows("Has not run yet");
       await button("Pause");
       await button("Run now");
@@ -3389,9 +3493,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await button("End");
       await until(`document.querySelector(".toast")?.innerText.startsWith("Ended")`);
       await press(".toast button");
-      await until(`document.querySelector(".job") !== null`);
       expect(await only()).toBeDefined();
-      await press(".job summary");
+      await open();
       await button("End");
       await vi.waitFor(async () => expect(await only()).toBeUndefined(), WAIT);
     });
@@ -3477,19 +3580,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
     const { press, shows, during, until } = await openPage("/scheduled");
-    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
-    const endPlants = () =>
-      until(
-        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+    const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
+    const endPlants = async () => {
+      await until(
+        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
+      await until(
+        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    };
     await during(async () => {
       await shows("Water the plants");
-      await shows("Every 10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      await shows("10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
       await endPlants();
-      await until(`${plants} === undefined`);
+      await until(`${plants} === null`);
       await press(".toast button");
-      await until(`${plants} !== undefined`);
+      await until(`${plants} !== null`);
       await endPlants();
       await vi.waitFor(async () => {
         expect((await listing(id))?.["schedules"]).toHaveLength(1);
@@ -3567,7 +3674,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await mobile.page.run('document.querySelector(".topics-line")')).value).toBe(null);
       await mobile.press('button[aria-label="More"]');
       await mobile.until(`(() => {
-        const topics = [...document.querySelectorAll(".sheet-row")].find((one) => one.innerText.includes("1 needs you"));
+        const topics = [...document.querySelectorAll(".chat-sheet .setup-line")].find((one) => one.innerText.includes("1 needs you"));
         topics?.click();
         return topics !== undefined;
       })()`);
@@ -5238,18 +5345,53 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const phone = { width: 375, height: 812 };
     const first = await openPage(`/a/${claude}`, phone);
     await first.during(async () => {
-      await first.until(`document.querySelector(".ring")?.innerText === "60"`);
+      await first.until(
+        `document.querySelector(".ring")?.ariaDescription.includes("60% of Claude left") === true`,
+      );
     });
     const second = await openPage(`/a/${gpt}`, phone);
     await second.during(async () => {
-      await second.until(`document.querySelector(".ring")?.innerText === "12"`);
+      await second.until(`document.querySelector(".ring circle + circle") !== null`);
       await second.press(".ring");
       await second.until(
-        `document.querySelector(".plan")?.innerText.includes("12% left") === true`,
+        `document.querySelector(".chat-sheet")?.innerText.includes("12% left") === true`,
       );
+      await second.page.run(`document.querySelector(".scrim").click()`);
+      await second.until(`document.querySelector(".chat-sheet") === null`);
       await second.press('.tools [aria-label="Archive"]');
-      await second.until(`location.pathname === "/"`);
+      await second.until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
     });
+  });
+
+  it("goes on to the next chat of the list after archiving one on a phone, past those it started", async () => {
+    const after = await start("Next in line");
+    await says(after, "assistant", "You said: Next in line");
+    const parent = await start(`/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`);
+    const child = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
+      expect(found).toMatchObject({ status: "waiting_approval" });
+      return String(found?.["id"]);
+    }, WAIT);
+    const pin = (pinned: boolean) =>
+      Promise.all([after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })));
+    await pin(true);
+    const { until, press, during } = await openThreads();
+    await during(async () => {
+      const row = `.list a[data-agent="${parent}"]`;
+      await press(`.row:has(> a[data-agent="${parent}"]) .started`);
+      await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
+      await press(row);
+      await until(`location.pathname === "/a/${parent}"`);
+      await press('.tools [aria-label="Archive"]');
+      await press("dialog.later button");
+      await until(`location.pathname === "/a/${after}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/"`);
+      await press(".toast button");
+      await until(`document.querySelector('${row}') !== null`);
+    });
+    await pin(false);
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 
   it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
@@ -5418,11 +5560,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await press('button[aria-label="More"]');
       await until(`(() => {
-        const rows = [...document.querySelectorAll(".sheet-row")];
-        const act = rows.find((one) => one.innerText.startsWith("Compact"));
-        if (rows.length > 0 && act === undefined && document.querySelectorAll(".sheet").length === 1) {
-          rows.find((one) => one.innerText.trim() === "More")?.click();
-        }
+        const act = [...document.querySelectorAll(".chat-sheet button")].find((one) => one.innerText === "Compact");
         act?.click();
         return act !== undefined;
       })()`);
@@ -5443,15 +5581,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('.tools [aria-label="Archive"]');
       await shows("End the schedule and archive");
       await until(`(document.querySelector('dialog.later')?.close(),true)`);
-      await press('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]');
+      await press(".around button.icon");
       await shows("Ended the schedule");
       await press(".toast button");
-      await until(
-        `!!document.querySelector('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]')`,
-      );
+      await until(`!!document.querySelector('.around button.icon')`);
       await press('.tools [aria-label="Archive"]');
       await press("dialog.later button");
-      await until(`location.pathname === "/"`);
+      await until(`location.pathname !== "/a/${id}"`);
       await press(".toast button");
     });
     expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
@@ -5473,7 +5609,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await press('.tools [aria-label="Archive"]');
         await shows("is still working");
         await press("dialog.later button");
-        await until(`location.pathname === "/"`);
+        await until(`location.pathname !== "/a/${id}"`);
         await vi.waitFor(async () => {
           expect(await listing(id)).toBeUndefined();
         }, WAIT);

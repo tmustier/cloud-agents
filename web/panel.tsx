@@ -1,59 +1,51 @@
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
-import { backTo } from "./hooks.ts";
+import { back } from "./hooks.ts";
 import { BackIcon, CloseIcon } from "./icons.tsx";
+import { placePath } from "./places.ts";
 
-/** What an agent's work can be seen as beside its chat. */
+/** One way to see an agent: its chat, its files, its desktop, or an app it runs. */
 export type PanelTab = { key: string; label: ReactNode; isOpen: boolean; open: () => void };
 
-/** Set where the panel stands beside the chat, instead of over it. */
-export const PanelContext = createContext<
-  { tabs: ReadonlyArray<PanelTab>; close: () => void } | undefined
->(undefined);
+/** `close` is set where the panel stands beside the chat, instead of in its place. */
+export const PanelContext = createContext<{
+  tabs: ReadonlyArray<PanelTab>;
+  close: (() => void) | undefined;
+}>({ tabs: [], close: undefined });
 
-/** The head of a panel: the way back to the chat it covers, or its tabs when it stands beside the chat. */
-export function PanelHead({
-  agent,
-  title,
-  children,
-}: {
-  agent: string;
-  title: string;
-  children?: ReactNode;
-}) {
-  const beside = useContext(PanelContext);
-  return beside === undefined ? (
+/** The ways to see an agent, each one press away; nothing where there is only one. */
+export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
+  return tabs.length < 2 ? null : (
+    <nav className="tabs" aria-label="Views">
+      {tabs.map(({ key, label, isOpen, open }) => (
+        <button key={key} type="button" aria-current={isOpen ? "page" : undefined} onClick={open}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** The head of a panel, with the other ways to see the agent. */
+export function PanelHead({ title, children }: { title: string; children?: ReactNode }) {
+  const { tabs, close } = useContext(PanelContext);
+  const isAmongTabs = tabs.length > 1 && tabs.some(({ isOpen }) => isOpen);
+  return (
     <header className="bar">
-      <button
-        type="button"
-        className="icon"
-        aria-label="Back to the chat"
-        onClick={() => backTo(`/a/${agent}`)}
-      >
-        <BackIcon />
-      </button>
-      <h1>{title}</h1>
-      {children}
-    </header>
-  ) : (
-    <header className="bar">
-      <nav className="tabs" aria-label="Its work">
-        {beside.tabs.map(({ key, label, isOpen, open }) => (
-          <button key={key} type="button" aria-current={isOpen ? "page" : undefined} onClick={open}>
-            {label}
+      {close === undefined && (
+        <button type="button" className="icon" aria-label="Back" onClick={() => back(placePath())}>
+          <BackIcon />
+        </button>
+      )}
+      {isAmongTabs ? <Views tabs={tabs} /> : <h1>{title}</h1>}
+      <div className="tools">
+        {children}
+        {close !== undefined && (
+          <button type="button" className="icon" aria-label="Close" title="Close" onClick={close}>
+            <CloseIcon />
           </button>
-        ))}
-      </nav>
-      {children}
-      <button
-        type="button"
-        className="icon"
-        aria-label="Close"
-        title="Close"
-        onClick={beside.close}
-      >
-        <CloseIcon />
-      </button>
+        )}
+      </div>
     </header>
   );
 }

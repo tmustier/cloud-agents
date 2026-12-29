@@ -9,6 +9,7 @@ import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -161,6 +162,12 @@ const agents = [
   agent("notes", "Notes on the launch", 3 * DAY, {
     pinned: true,
     activity: "Added the two dates you gave",
+  }),
+  agent("parish", "Find the parish records", 5 * MINUTE, {
+    project: inProject("p-app"),
+    sandbox: true,
+    needsYou: "question",
+    activity: "Sign in to the archive",
   }),
   agent("works", "Offline mode", 7 * MINUTE, {
     plan: {
@@ -372,6 +379,32 @@ const agents = [
     ],
     activity: "Mended two links in the footer",
   }),
+  agent("patches", "Security patches", 25 * MINUTE, {
+    repo: APP,
+    schedules: [
+      {
+        id: "s9",
+        name: "Watch for weather-app security patches",
+        time: { everyMinutes: 30 },
+        message:
+          "Read what GitHub says about weather-app's packages, and update those with a hole.",
+        script: "node scripts/patches.mjs",
+        maxMinutes: 10,
+        nextAt: now + 5 * MINUTE,
+        last: { at: now - 25 * MINUTE, result: "quiet" },
+        runs: { all: 96, woke: 2 },
+      },
+    ],
+    activity: "Named the schedule",
+  }),
+  ...["Update the map library", "Read the sign-in code", "Try the new image parser"].map(
+    (name, index) =>
+      agent(`patch-${index}`, name, (index + 1) * HOUR, {
+        repo: APP,
+        parentId: "patches",
+        activity: "Done, nothing left open",
+      }),
+  ),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -994,6 +1027,43 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       ),
     ];
   }
+  if (id === "parish") {
+    const showed = (at, type, name) => [
+      {
+        id: at,
+        role: "assistant",
+        parts: [{ type: "tool_call", callId: `v${at}`, name: "ui", arguments: { kind: "file" } }],
+        at: start + at * 10_000,
+      },
+      {
+        id: at + 1,
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: `v${at}`,
+            name: "ui",
+            text: `Uploaded file "${name}.json" (900 bytes, ${type}). fileId=${name}`,
+            isError: false,
+            durationMs: 90,
+          },
+        ],
+        at: start + at * 10_000 + 5000,
+      },
+    ];
+    return [
+      said(1, "find who the Harrises of Wells were before 1841", start),
+      ...showed(2, FILE_VIEW_TYPE, "shown-notes"),
+      ...showed(4, FILE_VIEW_TYPE, "shown-changes"),
+      ...showed(6, FILE_VIEW_TYPE, "shown-code"),
+      ...showed(8, DESKTOP_VIEW_TYPE, "shown-desktop"),
+      answered(
+        10,
+        "Two baptisms fit, and the third needs the county archive. **Sign in to it on my desktop** and I go on from there.",
+        updatedAt,
+      ),
+    ];
+  }
   if (id === "child") {
     return [
       said(1, `[source=agent author=works requester=works]\n\n${BRIEF}`, start, {
@@ -1016,6 +1086,25 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         { source: "agent", author: "Try Firefox ESR" },
       ),
       answered(8, "👍", start + 6 * MINUTE),
+    ];
+  }
+  if (id === "patches") {
+    return [
+      ...chatOf({ task, updatedAt: updatedAt - HOUR, activity }),
+      said(
+        5,
+        `[source=agent author=Scheduled page requester=works]\n\nAda agreed that repeating jobs without a name should get one, so that her Scheduled page says what they are. Yours is the one every 30 minutes with a script ("Read what GitHub says about weather-app…"). A schedule can't be renamed, so add it again with the same interval, script, \`script_minutes\` and message, and a name.\n\nThen stop the old one, and tell me the name and the new id.`,
+        updatedAt - 2 * MINUTE,
+        { source: "agent", author: "Scheduled page" },
+      ),
+      ...chatOf({ task, updatedAt: updatedAt - MINUTE, activity })
+        .slice(1, 3)
+        .map((entry, index) => ({ ...entry, id: 6 + index })),
+      answered(
+        8,
+        "**Watch for weather-app security patches** — `05f8ffce`. Verified the replacement and stopped the old schedule. The script, instructions and 30-minute interval are unchanged.",
+        updatedAt,
+      ),
     ];
   }
   if (id === "theirs-prompt") {
@@ -1305,6 +1394,86 @@ const CHANGES = {
     },
   ],
 };
+const shownFile = (path, view) => ({
+  type: FILE_VIEW_TYPE,
+  body: JSON.stringify({ path, at: now - 6 * MINUTE, ...view }),
+});
+const textShown = (path, text) =>
+  shownFile(path, { kind: "text", text, from: 1, lines: text.split("\n").length });
+for (const [id, file] of [
+  [
+    "shown-page",
+    previewPhoto(
+      "#5b4a32",
+      "#a98c5f",
+      "Baptisms, 1812–1837",
+      "The register of St Cuthbert, page 12",
+    ),
+  ],
+  [
+    "shown-notes",
+    textShown(
+      "notes/harris.md",
+      `# The Harrises of Wells\n\nJames Harris, a **cordwainer**, is in the 1841 census with his wife Ann and four children.\n\n## His parents\n\n- *Likely:* William Harris and Mary Look, married 1798 at St Cuthbert\n- *Less likely:* John Harris of Wookey, whose James was buried in 1809\n\n## What is missing\n\n1. The baptism itself, between 1806 and 1811\n2. Whether the Marys of 1798 and 1814 are the same\n\n${"The settlement papers name his father once more, but not his trade.\n\n".repeat(6)}`,
+    ),
+  ],
+  [
+    "shown-code",
+    textShown(
+      "families/found.csv",
+      [
+        "name,born,parish,source",
+        ...Array.from(
+          { length: 41 },
+          (_, at) => `James Harris,${1781 + at},Wells St Cuthbert,register p. ${at + 3}`,
+        ),
+      ].join("\n"),
+    ),
+  ],
+  [
+    "shown-changes",
+    shownFile("src/alerts.ts", {
+      kind: "changes",
+      status: "modified",
+      additions: 2,
+      deletions: 1,
+      patch: PATCH,
+      note: "Alerts now come an hour before the rain, as you asked.",
+    }),
+  ],
+  [
+    "shown-desktop",
+    {
+      type: DESKTOP_VIEW_TYPE,
+      body: JSON.stringify({
+        picture: "shown-screen",
+        at: now - 5 * MINUTE,
+        note: "Sign in to the county archive here, then tell me.",
+      }),
+    },
+  ],
+  [
+    "shown-screen",
+    {
+      type: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" font-family="system-ui,sans-serif"><rect width="1280" height="800" fill="#f3efe6"/><rect width="1280" height="84" fill="#dfe3ea"/><rect x="24" y="44" width="900" height="30" rx="15" fill="#fff"/><text x="44" y="65" font-size="16" fill="#444">archive.example.org/sign-in</text><rect x="420" y="200" width="440" height="400" rx="12" fill="#fff" stroke="#d8d2c4"/><text x="460" y="260" font-size="30" font-weight="700" fill="#33302a">County archive</text><text x="460" y="318" font-size="18" fill="#666">Reader’s ticket</text><rect x="460" y="332" width="360" height="48" rx="6" fill="#fff" stroke="#b9b2a2"/><text x="460" y="418" font-size="18" fill="#666">Password</text><rect x="460" y="432" width="360" height="48" rx="6" fill="#fff" stroke="#b9b2a2"/><rect x="460" y="516" width="360" height="50" rx="6" fill="#2f5d50"/><text x="604" y="548" font-size="20" fill="#fff">Sign in</text></svg>`,
+    },
+  ],
+]) {
+  PREVIEW_FILES.set(id, file);
+}
+const SENT = [
+  ["shown-page", "The register, page 12.svg", "image/svg+xml", 41_000, 5],
+  ["photo-apollo", "St Cuthbert's.svg", "image/svg+xml", 39_000, 7],
+  ["shown-notes", "Harris family tree.pdf", "application/pdf", 240_000, 12],
+  ["shown-code", "Everyone found so far.csv", "text/csv", 9000, 90],
+].map(([id, name, contentType, size, ago]) => ({
+  id,
+  name,
+  contentType,
+  size,
+  createdAt: now - ago * MINUTE,
+}));
 const MODELS = {
   default: { model: "anthropic/claude-opus-5-5", thinking: "medium" },
   models: ["opus", "sonnet", "haiku"]
@@ -1478,7 +1647,10 @@ const READS = {
       { name: "read", calls: 61, characters: 640_000 },
     ],
   }),
-  changes: (one) => (one.repo === undefined ? { state: "none" } : CHANGES),
+  changes: (one) => ({
+    ...(one.repo === undefined ? { state: "none" } : CHANGES),
+    sent: one.id === "parish" ? SENT : [],
+  }),
   files: () => ["README.md", "src/alerts.ts", "src/alerts.test.ts"],
   entries: () => ({ entries: [] }),
 };

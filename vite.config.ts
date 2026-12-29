@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
@@ -11,6 +11,9 @@ const piRoamCode = {
   find: /^.*\/pi-roam-code\.js$/,
   replacement: join(import.meta.dirname, "src/pi-session/pi-roam-code.ts"),
 };
+// AWS's packages name their build for `fetch` in a `browser` field, which a Worker's bundle leaves out, and in part under
+// `exports`, which it heeds. Half of each does not work.
+const awsWithFetch = { find: /^\.\/runtimeConfig$/, replacement: "./runtimeConfig.browser" };
 // The development server bundles dependencies apart from the Worker's code, where `resolve.alias` doesn't reach.
 const inDependencies = {
   rolldownOptions: {
@@ -19,6 +22,13 @@ const inDependencies = {
         name: "pi-roam-code",
         resolveId: (source: string) =>
           piRoamCode.find.test(source) ? piRoamCode.replacement : null,
+      },
+      {
+        name: "aws-with-fetch",
+        resolveId: (source: string, importer: string | undefined) =>
+          awsWithFetch.find.test(source) && importer !== undefined
+            ? join(dirname(importer), `${awsWithFetch.replacement}.js`)
+            : null,
       },
     ],
   },
@@ -80,6 +90,7 @@ export default defineConfig((run) => ({
         ),
       },
       piRoamCode,
+      awsWithFetch,
     ],
   },
   ssr: { optimizeDeps: inDependencies },

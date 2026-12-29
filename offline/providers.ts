@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import { nextTurn } from "./model.ts";
 
@@ -33,6 +34,41 @@ const stream = (events: ReadonlyArray<unknown>) =>
     headers: { "content-type": "text/event-stream" },
   });
 
+/** AWS's stream: each event in a frame of its own, with its length, its headers and two checksums. */
+function awsStream(events: ReadonlyArray<readonly [type: string, body: unknown]>): Response {
+  const frames = events.map(([type, body]) => {
+    const headers = Buffer.concat(
+      Object.entries({
+        ":message-type": "event",
+        ":event-type": type,
+        ":content-type": "application/json",
+      }).map(([name, value]) => {
+        const length = Buffer.alloc(3);
+        length.writeUInt8(7);
+        length.writeUInt16BE(value.length, 1);
+        return Buffer.concat([
+          Buffer.from([name.length]),
+          Buffer.from(name),
+          length,
+          Buffer.from(value),
+        ]);
+      }),
+    );
+    const payload = Buffer.from(JSON.stringify(body));
+    const prelude = Buffer.alloc(12);
+    prelude.writeUInt32BE(headers.length + payload.length + 16);
+    prelude.writeUInt32BE(headers.length, 4);
+    prelude.writeUInt32BE(crc32(prelude.subarray(0, 8)), 8);
+    const message = Buffer.concat([prelude, headers, payload]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc32(message));
+    return Buffer.concat([message, sum]);
+  });
+  return new Response(Buffer.concat(frames), {
+    headers: { "content-type": "application/vnd.amazon.eventstream" },
+  });
+}
+
 const usage = {
   input: 10,
   output: 10,
@@ -42,7 +78,22 @@ const usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-/** Stands in for xAI, for the Radius gateway and for a provider of the owner's own, each of which says who answers. */
+/** An answer of OpenAI's Responses API. */
+function responses(text: string): Response {
+  const item = {
+    type: "message",
+    role: "assistant",
+    id: "msg_offline",
+    content: [{ type: "output_text", text }],
+  };
+  return stream([
+    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { status: "completed", output: [item] } },
+  ]);
+}
+
+/** Stands in for xAI, Azure, Amazon Bedrock, for the Radius gateway and for a provider of the owner's own, each of which says who answers. */
 export async function answerProviders(request: Request): Promise<Response> {
   const { host, pathname } = new URL(request.url);
   const at = `${host}${pathname}`;
@@ -57,6 +108,25 @@ export async function answerProviders(request: Request): Promise<Response> {
   }
   if (at === "radius.pi.dev/v1/oauth/token") {
     return radius.token();
+  }
+  if (host === "bedrock-runtime.eu-west-2.amazonaws.com") {
+    const body = await request.text();
+    const region = /Credential=OFFLINE\/\d+\/([\w-]+)\//.exec(
+      request.headers.get("authorization") ?? "",
+    )?.[1];
+    const [, model = ""] = /^\/model\/([^/]+)\/converse-stream$/.exec(pathname) ?? [];
+    const text = `Bedrock says hello from ${region} as ${decodeURIComponent(model)}${body.includes('"image"') ? " with a picture" : ""}`;
+    return awsStream([
+      ["messageStart", { role: "assistant" }],
+      ["contentBlockDelta", { contentBlockIndex: 0, delta: { text } }],
+      ["contentBlockStop", { contentBlockIndex: 0 }],
+      ["messageStop", { stopReason: "end_turn" }],
+      ["metadata", { usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 }, metrics: {} }],
+    ]);
+  }
+  if (host === "house.openai.azure.com" && request.headers.get("api-key") === KEY) {
+    const { model } = parseJsonObject(await request.text());
+    return responses(`Azure says hello as ${String(model)}`);
   }
   if (request.headers.get("authorization") !== `Bearer ${KEY}`) {
     return Response.json({ error: { message: "Wrong key" } }, { status: 401 });
@@ -88,18 +158,7 @@ export async function answerProviders(request: Request): Promise<Response> {
     ]);
   }
   if (at === "api.x.ai/v1/responses") {
-    const text = `Grok says hello as ${String(body["model"])}`;
-    const item = {
-      type: "message",
-      role: "assistant",
-      id: "msg_offline",
-      content: [{ type: "output_text", text }],
-    };
-    return stream([
-      { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
-      { type: "response.output_item.done", output_index: 0, item },
-      { type: "response.completed", response: { status: "completed", output: [item] } },
-    ]);
+    return responses(`Grok says hello as ${String(body["model"])}`);
   }
   if (`https://${at}` === `${GATEWAY}/chat/completions`) {
     const messages = Array.isArray(body["messages"]) ? body["messages"].filter(isJsonObject) : [];

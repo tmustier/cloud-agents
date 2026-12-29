@@ -6,8 +6,8 @@ import type {
   TouchMode,
   TrackpadPointer,
 } from "../clients/pi-roam/desktop-session.ts";
-import { api } from "./api.ts";
-import { KeyboardIcon, TrackpadIcon } from "./icons.tsx";
+import { desktopSocket } from "./api.ts";
+import { KeyboardIcon, ProfilesIcon, TrackpadIcon } from "./icons.tsx";
 
 const TOUCH_MODE_KEY = "cloud-agents.desktop-touch-mode";
 
@@ -35,7 +35,7 @@ function said(state: DesktopState): string | undefined {
 }
 
 /** The agent's own desktop, to watch or to use. */
-export function Desktop({ id }: { id: string }) {
+export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const session = useRef<DesktopSession>(undefined);
   const [state, setState] = useState<DesktopState>({ kind: "starting" });
@@ -50,12 +50,7 @@ export function Desktop({ id }: { id: string }) {
     }
     const started = new DesktopSession(
       canvas.current,
-      async (channel) => {
-        await api.startDesktop(id);
-        const url = new URL(`/api/agents/${id}/desktop/${channel}`, location.href);
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        return new WebSocket(url);
-      },
+      (channel) => desktopSocket(id, channel),
       setState,
       {
         onPointer: (next) => {
@@ -101,16 +96,15 @@ export function Desktop({ id }: { id: string }) {
 
   return (
     <section className="desktop" aria-label="Desktop">
-      <PanelHead agent={id} title="Desktop">
+      <PanelHead title="Desktop">
         <button
           type="button"
-          className="icon only-touch"
-          aria-label={touchMode === "trackpad" ? "Switch to direct tap" : "Switch to trackpad mode"}
-          aria-pressed={touchMode === "trackpad"}
-          title={touchMode === "trackpad" ? "Trackpad on" : "Direct tap on"}
-          onClick={toggleTouchMode}
+          className="icon"
+          aria-label="Chrome profile"
+          title="Chrome profile"
+          onClick={onProfile}
         >
-          <TrackpadIcon />
+          <ProfilesIcon />
         </button>
         <button
           type="button"
@@ -142,6 +136,15 @@ export function Desktop({ id }: { id: string }) {
         </p>
       )}
       <div className="desktop-keys only-touch" role="toolbar" aria-label="Desktop keys">
+        <button
+          type="button"
+          aria-label={touchMode === "trackpad" ? "Switch to direct tap" : "Switch to trackpad mode"}
+          aria-pressed={touchMode === "trackpad"}
+          title={touchMode === "trackpad" ? "Trackpad on" : "Direct tap on"}
+          onClick={toggleTouchMode}
+        >
+          <TrackpadIcon />
+        </button>
         {touchMode === "trackpad" && (
           <button
             type="button"

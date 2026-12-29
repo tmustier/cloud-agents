@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import { lastWords, nextDue, nextWords, oftenWords, timelineOf } from "../web/scheduled.ts";
+import {
+  amissWords,
+  gistOf,
+  nextDue,
+  nextWords,
+  oftenWords,
+  timelineOf,
+  titleOf,
+  whenOf,
+} from "../web/scheduled.ts";
+import type { Entry } from "../web/scheduled.ts";
 
 const NOW = new Date(2026, 11, 28, 12).getTime();
 const HOUR = 3_600_000;
@@ -28,22 +38,43 @@ const agent = (id: string, more: Partial<AgentRow>): AgentRow => ({
 
 const often = (all: number) => ({ time: { everyMinutes: 30 }, runs: { all, woke: 0 } });
 
+const job = (more: Partial<ScheduleRow>): Entry => ({
+  kind: "job",
+  agent: agent("Costs", {}),
+  row: row("a", { message: "Compare the two days (UTC). Then report.", ...more }),
+});
+
 describe("what runs by itself", () => {
-  it("puts what starts by itself under the day it is due, without an agent's checks on its own work", () => {
+  it("puts what repeats by how often it does, then what comes once, without an agent's checks on its own work", () => {
+    const at = (hours: number) => ({
+      time: { once: NOW + hours * HOUR },
+      nextAt: NOW + hours * HOUR,
+    });
     const agents = [
       agent("a", {
         updatedAt: NOW,
         schedules: [
-          row("tonight", { nextAt: NOW + 9 * HOUR }),
-          row("soon"),
+          row("evening", { nextAt: NOW + 9 * HOUR }),
+          // Due tomorrow, and still the first of the day.
+          row("morning", { nextAt: NOW + 20 * HOUR }),
           row("check", often(3)),
-          row("again", { time: { once: NOW + HOUR } }),
+          row("again", at(1)),
+          row("hourly", { time: { everyMinutes: 60 }, nextAt: NOW + 1 }),
           row("kept", { ...often(60), nextAt: NOW + 2 * HOUR }),
-          row("named", { ...often(3), name: "Watch fares", nextAt: NOW + 20 * HOUR }),
-          row("one", { time: { once: NOW + 72 * HOUR }, nextAt: NOW + 72 * HOUR }),
-          row("off", { isPaused: true }),
+          row("weekly", { time: { at: "09:00", timeZone: "UTC", days: [1] } }),
+          row("one", at(72)),
+          row("off", { isPaused: true, nextAt: NOW + 2 * HOUR }),
         ],
         watches: ["https://github.com/o/r/pull/1"],
+      }),
+      agent("helper", {
+        parentId: "a",
+        schedules: [
+          row("retry", often(60)),
+          row("back", at(30)),
+          row("report", { ...at(40), name: "Report" }),
+          row("daily", { nextAt: NOW + 3 * HOUR }),
+        ],
       }),
       agent("putOff", { later: { at: NOW, until: NOW + 3 * HOUR } }),
       agent("someDay", { later: { at: NOW } }),
@@ -58,14 +89,40 @@ describe("what runs by itself", () => {
       entries.map((entry) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
     ]);
     expect(parts).toEqual([
-      ["Today", ["soon", "kept", "putOff", "tonight"]],
-      ["Tomorrow", ["named"]],
-      ["Later", ["one", "someDay"]],
-      ["Paused", ["off"]],
-      ["Always on", ["keeper"]],
+      ["Through the day", ["kept", "hourly"]],
+      ["Every day", ["morning", "off", "daily", "evening"]],
+      ["Some days", ["weekly"]],
+      ["Coming up", ["putOff", "report", "one", "someDay"]],
+      ["When something fails", ["keeper"]],
+      ["Agents’ own checks", ["retry", "back"]],
     ]);
-    expect(nextDue(agents, NOW)).toBe(NOW + HOUR);
+    expect(timelineOf(agents, NOW).filter(({ isFolded }) => isFolded)).toHaveLength(1);
+    expect(nextDue(agents, NOW)).toBe(NOW + 1);
     expect(nextDue([], NOW)).toBeUndefined();
+  });
+
+  it("calls a job by its name, else by its thread when it repeats and by its instructions when it comes once", () => {
+    const once = { time: { once: NOW + 30 * HOUR }, nextAt: NOW + 30 * HOUR };
+    expect(titleOf(job({}))).toEqual({ title: "Costs", detail: "Compare the two days" });
+    expect(titleOf(job(once))).toEqual({ title: "Compare the two days", detail: "Costs" });
+    expect(titleOf(job({ name: "Bills" })).title).toBe("Bills");
+    expect(titleOf(job({ ...once, name: "Bills" }))).toEqual({ title: "Bills", detail: "Costs" });
+    expect(gistOf("Now, look at release 1.2 of it: all")).toBe("Now, look at release 1.2 of it");
+    expect(gistOf("Delete the test Worker, if it is there")).toBe("Delete the test Worker");
+    expect(gistOf("One line\nand more")).toBe("One line");
+
+    expect(whenOf(job(once), NOW)).toEqual({ time: "18:00", days: "Tomorrow" });
+    expect(whenOf(job({ nextAt: NOW }), NOW)).toEqual({ time: "12:00" });
+    expect(whenOf(job({ time: { everyMinutes: 120 } }), NOW)).toEqual({ time: "2 hours" });
+    expect(whenOf(job({ time: { everyMinutes: 2880 }, nextAt: NOW }), NOW)).toEqual({
+      time: "12:00",
+      days: "Every 2 days",
+    });
+    const inDays = (days: number) => {
+      const at = new Date(2026, 11, 28 + days, 9).getTime();
+      return whenOf(job({ time: { once: at }, nextAt: at }), NOW)?.days;
+    };
+    expect([0, 1, 6, 7].map(inDays)).toEqual(["Today", "Tomorrow", "Sun", "4 Jan"]);
   });
 
   it("says how often, when next and what came of it", () => {
@@ -83,24 +140,21 @@ describe("what runs by itself", () => {
     expect(nextWords(row("a", { nextAt: NOW + 120_000 }), NOW)).toBe("in 2 min");
     expect(nextWords(row("a", { nextAt: NOW + 2 * HOUR }), NOW)).toBe("14:00");
     expect(nextWords(row("a", { isPaused: true }), NOW)).toBe("Paused");
-    const last = (result: string, script?: string) =>
-      lastWords(row("a", { last: { at: NOW - HOUR, result }, script }), NOW);
-    expect(last("failed")).toEqual({ text: "failed today, its agent was told", isAmiss: true });
-    expect(last("woke", "ls")?.text).toBe("found something today");
-    expect(last("woke")?.text).toBe("ran today");
-    expect(last("quiet", "ls")?.text).toBe("nothing new");
-    expect(lastWords(row("a", { nextAt: NOW - 24 * HOUR }), NOW)).toEqual({
-      text: "did not run yesterday",
-      isAmiss: true,
-    });
+    const last = (result: string) =>
+      amissWords(row("a", { last: { at: NOW - HOUR, result } }), NOW);
+    expect(last("failed")).toBe("Failed today");
+    expect(last("woke")).toBeUndefined();
+    expect(last("quiet")).toBeUndefined();
+    expect(amissWords(row("a", { nextAt: NOW - 24 * HOUR }), NOW)).toBe("Did not run yesterday");
+    expect(amissWords(row("a", { nextAt: NOW - 24 * HOUR, isPaused: true }), NOW)).toBeUndefined();
   });
 
   it("calls the previous local day yesterday across a 25-hour Sunday", () => {
     vi.stubEnv("TZ", "Europe/London");
     try {
       const now = Date.parse("2027-10-31T23:30:00Z");
-      const last = { at: Date.parse("2027-10-30T11:00:00Z"), result: "woke" };
-      expect(lastWords(row("a", { nextAt: now + HOUR, last }), now)?.text).toBe("ran yesterday");
+      const last = { at: Date.parse("2027-10-30T11:00:00Z"), result: "failed" };
+      expect(amissWords(row("a", { nextAt: now + HOUR, last }), now)).toBe("Failed yesterday");
     } finally {
       vi.unstubAllEnvs();
     }

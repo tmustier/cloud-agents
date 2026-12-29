@@ -37,7 +37,7 @@ export function Portal({
   }, [isOpen, open]);
   return (
     <section className="portal" aria-label="Portal">
-      <PanelHead agent={id} title={title ?? "Portal"}>
+      <PanelHead title={title ?? "Portal"}>
         {isOpen && (
           <>
             <button

@@ -1,138 +1,164 @@
-import { AccountCircleIcon } from "@earendil-works/elanor-icons-react/account-circle";
-import { CompressIcon } from "@earendil-works/elanor-icons-react/compress";
-import { DataUsageIcon } from "@earendil-works/elanor-icons-react/data-usage";
 import { EditIcon } from "@earendil-works/elanor-icons-react/edit";
-import { FolderOpenIcon } from "@earendil-works/elanor-icons-react/folder-open";
+import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
 import { GroupIcon } from "@earendil-works/elanor-icons-react/group";
-import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
-import { KeepOffIcon } from "@earendil-works/elanor-icons-react/keep-off";
-import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat-unread";
-import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
+import { LayersIcon } from "@earendil-works/elanor-icons-react/layers";
+import { PaymentsIcon } from "@earendil-works/elanor-icons-react/payments";
 import { StopCircleIcon } from "@earendil-works/elanor-icons-react/stop-circle";
+import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { Drawer } from "@earendil-works/elanor-react";
 import type { ReactNode } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
-import { ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
-import { ModelRow, ModeRow } from "./model-picker.tsx";
+import { contextText, costText, percentText, shareOf } from "./figure-text.ts";
+import type { FigureValues } from "./figures.tsx";
+import { ChevronIcon } from "./icons.tsx";
+import { ModelPicker } from "./model-picker.tsx";
 import type { Picks } from "./model-picker.tsx";
 import { TopicPage } from "./topics.tsx";
 import { hasTopics, topicsLine } from "./topics-line.ts";
 
-export type SheetItem = {
-  name: string;
-  label: string;
-  run: () => Promise<void>;
-  disabled: boolean;
-};
+/** A line of the sheet: what is so, more about it, and what a press does to it. */
+export type SheetLine = { value: string; about?: string | undefined; run: () => void };
 
-const ICONS = new Map<string, ReactNode>([
-  ["pin", <KeepIcon key="pin" />],
-  ["unpin", <KeepOffIcon key="unpin" />],
-  ["later", <SnoozeIcon key="later" />],
-  ["stop", <StopCircleIcon key="stop" />],
-  ["changes", <ChangesIcon key="changes" />],
-  ["desktop", <DesktopIcon key="desktop" />],
-  ["usage", <DataUsageIcon key="usage" />],
-  ["rename", <EditIcon key="rename" />],
-  ["share", <GroupIcon key="share" />],
-  ["move", <FolderOpenIcon key="move" />],
-  ["profile", <AccountCircleIcon key="profile" />],
-  ["unread", <MarkChatUnreadIcon key="unread" />],
-  ["compact", <CompressIcon key="compact" />],
-]);
-const FIRST = ["pin", "unpin", "later", "stop"] as const;
-/** What the bar over the chat has. */
-const IN_BAR = new Set(["archive", "restore"]);
-
-/** What a phone shows for a chat's More: what can be changed about it and done with it, the rarer of it a press further. */
+/** What a phone shows for a chat's More: what it runs on, in the look of the card that starts an agent, and what it used. */
 export function ChatSheet({
   isOpen,
   onOpenChange,
   name,
+  onRename,
   about,
+  project,
+  sharing,
   picks,
+  figures,
+  onCompact,
+  plan,
   topics,
   onTopic,
-  items,
-  act,
+  stop,
 }: {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   name: string;
+  /** Undefined for someone who can't. */
+  onRename: (() => void) | undefined;
   /** Lines under the name. */
   about: ReactNode;
+  project: SheetLine | undefined;
+  sharing: SheetLine | undefined;
   /** Undefined for someone who can't change the model. */
   picks: Picks | undefined;
+  /** Undefined until they are known. */
+  figures: FigureValues | undefined;
+  /** Undefined while it can't be done. */
+  onCompact: (() => void) | undefined;
+  /** What is left of the subscription. */
+  plan: ReactNode;
   topics: AgentRow["topics"];
   /** Undefined for a reader who can't write here. */
   onTopic: ((topic: AgentTopic) => void) | undefined;
-  items: ReadonlyArray<SheetItem>;
-  act: (work: () => Promise<void>) => void;
+  /** Ends the work of this agent and those below it. */
+  stop: { label: string; run: () => void } | undefined;
 }) {
-  const shown = items.filter((item) => !IN_BAR.has(item.name));
-  const first = FIRST.flatMap((name) => shown.filter((item) => item.name === name));
-  const rest = shown.filter((item) => !first.includes(item));
-  const rowOf = (item: SheetItem) => (
-    <Drawer.Close
-      key={item.name}
-      className="sheet-row"
-      data-kind={item.name}
-      disabled={item.disabled}
-      onClick={() => {
-        onOpenChange(false);
-        act(item.run);
-      }}
-    >
-      {ICONS.get(item.name)}
-      <span className="what">{item.label}</span>
-    </Drawer.Close>
+  const leaveFor = (run: () => void) => () => {
+    onOpenChange(false);
+    run();
+  };
+  const lineOf = (icon: ReactNode, { value, about: more, run }: SheetLine) => (
+    <button type="button" className="setup-line" onClick={leaveFor(run)}>
+      {icon}
+      <span className="gist">{value}</span>
+      {more !== undefined && <span className="from">{more}</span>}
+      <UnfoldMoreIcon />
+    </button>
   );
   return (
     <Drawer.Root open={isOpen} onOpenChange={onOpenChange}>
-      <Sheet title={name} about={about}>
-        {(picks !== undefined || hasTopics(topics)) && (
-          <div className="sheet-rows">
-            {picks !== undefined && (
-              <>
-                <ModelRow {...picks} />
-                <ModeRow {...picks} mode="thinking" />
-              </>
-            )}
-            {hasTopics(topics) && (
-              <Further
-                icon={<FormatListBulletedIcon />}
-                label="Topics"
-                value={topicsLine(topics.list, 1)}
-              >
-                <TopicPage
-                  list={topics.list}
-                  onPick={
-                    onTopic &&
-                    ((topic) => {
-                      onOpenChange(false);
-                      onTopic(topic);
-                    })
-                  }
-                />
-              </Further>
-            )}
+      <Sheet
+        title={
+          onRename === undefined ? (
+            name
+          ) : (
+            <button type="button" aria-label={`Rename ${name}`} onClick={leaveFor(onRename)}>
+              {name} <EditIcon />
+            </button>
+          )
+        }
+        about={about}
+      >
+        {(project !== undefined || sharing !== undefined || picks !== undefined) && (
+          <div className="setup" role="group" aria-label="Where it works, and with what">
+            {project !== undefined && lineOf(<FolderIcon />, project)}
+            {sharing !== undefined && lineOf(<GroupIcon />, sharing)}
+            {picks !== undefined && <ModelPicker inCard {...picks} />}
           </div>
         )}
-        {first.length === 0 ? (
-          <div className="sheet-rows">{rest.map(rowOf)}</div>
-        ) : (
-          <>
-            <div className="sheet-rows">{first.map(rowOf)}</div>
-            <div className="sheet-rows">
-              <Further icon={<MoreIcon />} label="More">
-                <div className="sheet-rows">
-                  {picks !== undefined && <ModeRow {...picks} mode="speed" />}
-                  {rest.map(rowOf)}
-                </div>
-              </Further>
+        {figures !== undefined && (
+          <div className="setup" role="group" aria-label="What it used">
+            <div className="setup-line">
+              <LayersIcon />
+              {figures.context === undefined ? (
+                <>
+                  <span className="gist">Context</span>
+                  <span className="from">known after its next answer</span>
+                </>
+              ) : (
+                <>
+                  <span className="gist">{percentText(shareOf(figures))} full</span>
+                  <span className="from">{contextText(figures)} context</span>
+                </>
+              )}
+              {onCompact !== undefined && (
+                <button type="button" className="line-act" onClick={leaveFor(onCompact)}>
+                  Compact
+                </button>
+              )}
             </div>
-          </>
+            <button type="button" className="setup-line" onClick={leaveFor(figures.onUsage)}>
+              <PaymentsIcon />
+              <span className="gist">{costText(figures.spent)}</span>
+              <span className="from">at API prices</span>
+              <ChevronIcon />
+            </button>
+            {plan}
+          </div>
+        )}
+        {(hasTopics(topics) || stop !== undefined) && (
+          <div className="setup">
+            {hasTopics(topics) && (
+              <Drawer.Root>
+                <Drawer.Trigger className="setup-line">
+                  <FormatListBulletedIcon />
+                  <span className="gist">Topics</span>
+                  <span className="from">{topicsLine(topics.list, 1)}</span>
+                  <ChevronIcon />
+                </Drawer.Trigger>
+                <Sheet title="Topics" isFurther>
+                  <TopicPage
+                    list={topics.list}
+                    onPick={
+                      onTopic &&
+                      ((topic) => {
+                        onOpenChange(false);
+                        onTopic(topic);
+                      })
+                    }
+                  />
+                </Sheet>
+              </Drawer.Root>
+            )}
+            {stop !== undefined && (
+              <button
+                type="button"
+                className="setup-line"
+                data-kind="stop"
+                onClick={leaveFor(stop.run)}
+              >
+                <StopCircleIcon />
+                <span className="gist">{stop.label}</span>
+              </button>
+            )}
+          </div>
         )}
       </Sheet>
     </Drawer.Root>
@@ -145,7 +171,7 @@ function Sheet({
   isFurther = false,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   about?: ReactNode;
   isFurther?: boolean;
   children: ReactNode;
@@ -164,31 +190,5 @@ function Sheet({
         </Drawer.Popup>
       </Drawer.Viewport>
     </Drawer.Portal>
-  );
-}
-
-/** A row that opens a sheet over this one. */
-function Further({
-  icon,
-  label,
-  value,
-  children,
-}: {
-  icon: ReactNode;
-  label: string;
-  value?: string;
-  children: ReactNode;
-}) {
-  return (
-    <Drawer.Root>
-      <Drawer.Trigger className="sheet-row">
-        {icon}
-        <span className="what">{label}</span>
-        {value !== undefined && <span className="value">{value}</span>}
-      </Drawer.Trigger>
-      <Sheet title={label} isFurther>
-        {children}
-      </Sheet>
-    </Drawer.Root>
   );
 }

@@ -46,10 +46,15 @@ import { BackIcon } from "./icons.tsx";
 import { followKeyboard } from "./keyboard.ts";
 import { Menu, MenuContext, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
-import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
+import {
+  useBadge,
+  useNotificationPresses,
+  useNotificationsWhileSignedIn,
+} from "./notifications.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette } from "./palette.tsx";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "./scheduled.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { wasBootedFresh } from "./kept.ts";
@@ -321,6 +326,8 @@ function Page() {
     agents !== undefined && problem === undefined,
   );
   const { sections, now } = useSections(agents, undefined);
+  const needing = agents === undefined ? undefined : countNeeding(agents, now);
+  useBadge(problem?.signedOut === true ? 0 : needing);
   const [dismissed, setDismissed] = useState(NOTHING);
   const dismiss = useCallback(
     (key: string, isGone = true) =>
@@ -344,7 +351,7 @@ function Page() {
       focus: items.length,
       threads: inPlay.reduce((sum, { nodes }) => sum + nodes.length, 0),
       scheduled: timelineOf(agents ?? [], now).reduce(
-        (sum, { entries }) => sum + entries.length,
+        (sum, { entries, isFolded }) => sum + (isFolded ? 0 : entries.length),
         0,
       ),
     }),

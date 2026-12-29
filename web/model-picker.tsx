@@ -1,14 +1,10 @@
 import { Dropdown, SegmentedControl } from "@earendil-works/elanor-react";
-import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
-import { BoltIcon } from "@earendil-works/elanor-icons-react/bolt";
-import { NeurologyIcon } from "@earendil-works/elanor-icons-react/neurology";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
-import type { ReactNode } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { ChevronIcon, ModelsIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
@@ -70,7 +66,7 @@ export function ModelPicker({
         className={inCard ? "setup-line" : undefined}
         opener={
           <>
-            {inCard && <AutoAwesomeIcon />}
+            {inCard && <ModelsIcon />}
             <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
             {chosen !== undefined && (
               <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
@@ -88,59 +84,6 @@ export function ModelPicker({
       </Picker>
       <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />
     </>
-  );
-}
-
-/** The model as a row of a chat's sheet. */
-export function ModelRow(picks: Picks) {
-  const { models, value } = picks;
-  const chosen = models.find((model) => model.id === value.model);
-  const name = chosen?.name ?? modelName(value.model);
-  const isOfferedTwice = models.filter((model) => model.name === name).length > 1;
-  return (
-    <Picker
-      label={`Model: ${name}`}
-      title="Model"
-      className="sheet-row"
-      opener={
-        <>
-          <AutoAwesomeIcon />
-          <span className="what">Model</span>
-          <span className="value">{isOfferedTwice ? `${name} · ${chosen?.provider}` : name}</span>
-        </>
-      }
-    >
-      <PlansRead>
-        <Models {...picks} />
-      </PlansRead>
-    </Picker>
-  );
-}
-
-/** The thinking level or the speed as a row of a chat's sheet; nothing where there is only one. */
-export function ModeRow({ models, value, onChange, mode }: Picks & { mode: "thinking" | "speed" }) {
-  const chosen = models.find((model) => model.id === value.model);
-  const speeds = chosen?.speeds ?? [];
-  const levels = chosen?.thinking ?? [];
-  if (mode === "speed") {
-    return speeds.length < 2 ? null : (
-      <SheetMenu
-        icon={<BoltIcon />}
-        label="Speed"
-        options={speeds}
-        value={value.speed}
-        choose={(speed) => onChange({ ...value, speed })}
-      />
-    );
-  }
-  return levels.length < 2 ? null : (
-    <SheetMenu
-      icon={<NeurologyIcon />}
-      label="Thinking"
-      options={levels}
-      value={value.thinking}
-      choose={(thinking) => onChange({ ...value, thinking })}
-    />
   );
 }
 
@@ -336,35 +279,6 @@ function Menu<T extends string>({ label, options, value, choose }: Mode<T>) {
         <ChevronIcon />
       </Dropdown.Trigger>
       <ModeList label={label} options={options} />
-    </Dropdown.Root>
-  );
-}
-
-function SheetMenu<T extends string>({
-  icon,
-  label,
-  options,
-  value,
-  choose,
-}: Mode<T> & { icon: ReactNode }) {
-  return (
-    <Dropdown.Root
-      value={value}
-      onValueChange={(next) => {
-        const found = options.find((option) => option === next);
-        if (found !== undefined && found !== value) {
-          choose(found);
-        }
-      }}
-    >
-      <Dropdown.Trigger aria-label={label} variant="ghost" className="sheet-row">
-        {icon}
-        <span className="what" aria-hidden="true">
-          {label}
-        </span>
-        <span className="value">{fullWordOf(value)}</span>
-      </Dropdown.Trigger>
-      <ModeList label={label} options={options} className="modes-below" />
     </Dropdown.Root>
   );
 }

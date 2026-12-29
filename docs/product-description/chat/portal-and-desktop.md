@@ -6,7 +6,7 @@ The Desktop shows the agent’s whole cloud machine. A portal opens one app serv
 
 ## The simple case
 
-On a phone press More, then Desktop. On a wide screen press the monitor in the bar. The owner can watch the same Chrome the agent uses and take over a step. To see just the app, open the named portal under the conversation. Leaving the panel is not the same as closing the portal with its cross. The screen’s “Back to the chat” points to that chat even if the last panel was a different one.
+On a phone press “Desktop” in the bar. An agent can also put its screen into the conversation, where a press opens the Desktop. On a wide screen press the monitor in the bar. The owner can watch the same Chrome the agent uses and take over a step. To see just the app, open the named portal under the conversation. Leaving the panel is not the same as closing the portal with its cross. “Chat”, beside it in the bar of a phone, returns to the conversation. The Chrome profile is chosen here too.
 
 ## The interaction, event by event
 
@@ -16,7 +16,7 @@ On a phone press More, then Desktop. On a wide screen press the monitor in the b
 | --- | --- |
 | Under 860 px | The panel, in place of the chat and the list. |
 | 860–1199 px | List and panel, in place of the chat. |
-| At least 1200 px | List, chat and a panel alongside it. Changes, Desktop and portals can be tabs of the same space. |
+| At least 1200 px | List, chat and a panel alongside it. Files, Desktop and portals can be tabs of the same space. |
 
 Addresses are `/a/<agent>/desktop` and `/a/<agent>/portal/<port>`. The wide Desktop button toggles the view. A portal can also open at its own signed-in address. Visiting a stale address is not permission to show the last frame from someone else’s session.
 
@@ -61,7 +61,7 @@ The app itself can navigate or ask for access to the clipboard. Reloading the fr
 
 Closing the view leaves the portal registered. Closing the portal, stopping its agent as a whole or archiving it ends the registration. Existing content can remain in a tab until it next asks the server. Hiding the Desktop drops its live link; reopening can reconnect. Neither leaving the panel nor losing the picture undoes clicks already sent to the machine.
 
-Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/portal.tsx`, `web/hooks.ts` (`backTo`), `clients/pi-roam/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
+Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/portal.tsx`, `web/hooks.ts` (`showInstead`), `clients/pi-roam/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
 
 ## Variants
 

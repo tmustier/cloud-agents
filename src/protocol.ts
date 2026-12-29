@@ -53,6 +53,8 @@ export type FileRecord = {
   size: number;
   r2Key: string;
   note?: string;
+  /** The file it was made for, such as the map that a photo is on, and which is the one its owner was sent. */
+  partOf?: string;
   createdAt: number;
 };
 

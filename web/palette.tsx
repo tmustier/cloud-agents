@@ -52,10 +52,12 @@ function rowsNow() {
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
 
-/** Where to go once the agent on screen is out of the way: the one after it in the list, else the one before, or the first when it stands in a folded group. */
-export function pathAfter(): string {
+/** Where to go once the agent on screen and `family`, those it started, are out of the way: the one after them in the list, else the one before, or the first when it stands in a folded group. */
+export function pathAfter(family: ReadonlyArray<string> = []): string {
   const { rows, at } = rowsNow();
-  const next = at === -1 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
+  const stays = (row: HTMLAnchorElement) => !family.includes(row.dataset["agent"] ?? "");
+  const next =
+    at === -1 ? rows[0] : (rows.slice(at + 1).find(stays) ?? rows.slice(0, at).findLast(stays));
   return next?.getAttribute("href") ?? "/";
 }
 
