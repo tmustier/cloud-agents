@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs in a fresh test agent, with its own desktop and Chrome profile.
+# Runs in a fresh test agent, with its own desktop and Chrome profile. $1 names the part: startup, routes or shutdown.
 set -euo pipefail
 profile=$HOME/.config/desktop-chrome
 owner=(python3 -I /usr/local/sbin/desktop-chrome.py)
@@ -19,44 +19,60 @@ check() {
 }
 
 mkdir -p "$profile"
-ln -sfn "$(hostname)-$headless" "$profile/SingletonLock"
-desktop >/dev/null &
-first=$!
-desktop >/dev/null
-wait "$first"
-check
-old=$pid
-desktop >/dev/null
-check
-[[ "$pid" == "$old" ]]
-mkdir "$other/stale"
-ln -s "$(hostname)-$pid" "$other/stale/SingletonLock"
-"${owner[@]}" close "$other/stale"
-check
-kill -KILL "$pid"
-desktop >/dev/null
-check
-[[ "$pid" != "$old" ]]
-for route in --route-on --route-off; do
+case "$1" in
+startup)
+  ln -sfn "$(hostname)-$headless" "$profile/SingletonLock"
+  desktop >/dev/null &
+  first=$!
+  desktop >/dev/null
+  wait "$first"
+  check
   old=$pid
-  desktop "$route" >/dev/null
+  desktop >/dev/null
+  check
+  [[ "$pid" == "$old" ]]
+  mkdir "$other/stale"
+  ln -s "$(hostname)-$pid" "$other/stale/SingletonLock"
+  "${owner[@]}" close "$other/stale"
+  check
+  kill -KILL "$pid"
+  desktop >/dev/null
   check
   [[ "$pid" != "$old" ]]
-done
-# Killed with SIGTERM, Chrome loses the tab every time and the cookie often.
-agent-browser open 'https://example.com/?last-moment' >/dev/null
-agent-browser eval 'document.cookie="lastmoment=session"' >/dev/null
-pid=$(readlink "$profile/SingletonLock")
-pid=${pid##*-}
-"${owner[@]}" close "$profile"
-[[ $("${owner[@]}" status "$profile") == stopped ]]
-python3 - "$profile/Default/Cookies" <<'PY'
+  ;;
+routes)
+  desktop >/dev/null
+  check
+  for route in --route-on --route-off; do
+    old=$pid
+    desktop "$route" >/dev/null
+    check
+    [[ "$pid" != "$old" ]]
+  done
+  ;;
+shutdown)
+  desktop >/dev/null
+  check
+  # Killed with SIGTERM, Chrome loses the tab every time and the cookie often.
+  agent-browser open 'https://example.com/?last-moment' >/dev/null
+  agent-browser eval 'document.cookie="lastmoment=session"' >/dev/null
+  pid=$(readlink "$profile/SingletonLock")
+  pid=${pid##*-}
+  "${owner[@]}" close "$profile"
+  [[ $("${owner[@]}" status "$profile") == stopped ]]
+  python3 - "$profile/Default/Cookies" <<'PY'
 import sqlite3, sys
 assert sqlite3.connect(sys.argv[1]).execute("SELECT 1 FROM cookies WHERE name = 'lastmoment'").fetchone()
 PY
-[[ ! -e /proc/$pid/exe ]]
-ln -sfn "$(hostname)-$$" "$profile/SingletonLock"
-"${owner[@]}" close "$profile"
-desktop >/dev/null
-check
-curl -fsS http://127.0.0.1:9222/json | grep -q 'example.com/?last-moment'
+  [[ ! -e /proc/$pid/exe ]]
+  ln -sfn "$(hostname)-$$" "$profile/SingletonLock"
+  "${owner[@]}" close "$profile"
+  desktop >/dev/null
+  check
+  curl -fsS http://127.0.0.1:9222/json | grep -q 'example.com/?last-moment'
+  ;;
+*)
+  echo "Name a part: startup, routes or shutdown" >&2
+  exit 2
+  ;;
+esac

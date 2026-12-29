@@ -134,6 +134,9 @@ export default defineConfig((run) => ({
     ? {
         tags: [{ name: "smoke" }, { name: "redeploy" }],
         include: [`test/${process.env["SUITE"]}.e2e.test.ts`],
+        // agent-default (not a user rule): 2026-12-29 — Vitest runs 5 concurrent tests at a time by default. A live test
+        // mostly waits for its own agent or sandbox, so all of them start at once.
+        maxConcurrency: 100,
       }
     : {
         include: ["test/**/*.test.ts"],

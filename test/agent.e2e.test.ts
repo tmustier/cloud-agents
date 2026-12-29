@@ -7,7 +7,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -130,33 +139,13 @@ function readLocalKey(command: string, args: Array<string>): string {
   return execFileSync(command, args, { encoding: "utf8" }).trim();
 }
 
-async function waitUntilStatus(
-  url: string,
-  expectedStatus: number,
-  timeoutMs = 120_000,
-  // agent-default (not a user rule): 2026-12-21. A new workers.dev route can answer once, then
-  // fall back to a 404 page from other edge locations, so require several answers in a row.
-  consecutive = 5,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let streak = 0;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-      streak = response.status === expectedStatus ? streak + 1 : 0;
-      if (streak >= consecutive) {
-        return;
-      }
-    } catch {
-      // Newly deployed Workers can briefly fail DNS or TLS handshake before routing converges.
-      streak = 0;
-    }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 2000);
-    });
-  }
-  throw new Error(`${url} did not return ${expectedStatus} within ${timeoutMs}ms`);
-}
+/** Where a run spends its time, printed as it goes and for each test at the end. */
+const suiteStart = Date.now();
+const elapsed = (at = Date.now()) => `${((at - suiteStart) / 1000).toFixed(1)}s`;
+const phase = (what: string) => {
+  process.stderr.write(`\n[e2e ${elapsed()}] ${what}\n`);
+};
+const testTimes = new Map<string, { start: number; end?: number; state?: string }>();
 
 async function deleteWorkspace(key: string, cfToken: string): Promise<void> {
   const response = await fetch(
@@ -173,12 +162,24 @@ function digest(value: string): string {
 }
 
 describe.concurrent("ephemeral deployment e2e", () => {
+  beforeEach(({ task }) => {
+    testTimes.set(task.name, { start: Date.now() });
+  });
+  afterEach(({ task }) => {
+    const times = testTimes.get(task.name);
+    if (times !== undefined) {
+      times.end = Date.now();
+      times.state = task.result?.state ?? "?";
+    }
+  });
   const workerName = `cloud-agents-test-${Date.now().toString(36)}`;
   let workerUrl = "";
   const apiToken = randomBytes(24).toString("hex");
   const secretDir = mkdtempSync(join(tmpdir(), "cloud-agents-e2e-"));
   const secretsFile = join(secretDir, "secrets.env");
   let deployed = false;
+  /** A model sign-in, which only tests that start agents wait for. */
+  let signedIn: Promise<void> | undefined;
   // agent-default (not a user rule): 2026-12-26
   const smoke = { tags: "smoke" };
 
@@ -191,6 +192,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
+    if (method === "POST" && (path === "/agents" || path.endsWith("/messages"))) {
+      await signedIn;
+    }
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
     const isStop = method === "POST" && path.endsWith("/stop-sandbox");
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
@@ -241,6 +245,58 @@ describe.concurrent("ephemeral deployment e2e", () => {
       const title = /<title>([^<]*)<\/title>/i.exec(text)?.[1] ?? text.slice(0, 200);
       throw new Error(`${method} ${path} returned ${response.status} non-JSON: ${title}`);
     }
+  }
+
+  const READY_JOB = "/jobs/e2e-ready";
+
+  /**
+   * Waits until the Worker and the kinds of Durable Object that tests reach first answer. A new workers.dev address can
+   * answer once and then fall back to a 404 page from other edge locations, and new objects answered "internal error"
+   * for up to a minute after the address first did, so `streak` asks for several answers in a row.
+   */
+  async function waitUntilReady(streak: number): Promise<void> {
+    const ask = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${workerUrl}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => undefined);
+      return response?.status ?? 0;
+    };
+    const job = {
+      command: "true",
+      schedule: { everyMinutes: 10_000 },
+      size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
+      maxMinutes: 1,
+      maxHoursPerMonth: 1,
+      allowedDomains: [],
+    };
+    const probes = [
+      () => ask("GET", "/agents"),
+      () => ask("POST", "/sessions/sql", { query: "SELECT 1" }),
+      async () => {
+        const configured = await ask("PUT", READY_JOB, job);
+        return configured === 200 ? ask("GET", READY_JOB) : configured;
+      },
+    ].slice(0, streak === 1 ? 1 : undefined);
+    // agent-default (not a user rule): 2026-12-29 — a new address took 2 to 90 s to answer in six runs.
+    const deadline = Date.now() + START_MS;
+    let inARow = 0;
+    let said = "";
+    while (Date.now() < deadline) {
+      const answers = (await Promise.all(probes.map((probe) => probe()))).join(" ");
+      if (answers !== said) {
+        said = answers;
+        phase(`it answers ${answers}`);
+      }
+      inARow = answers.split(" ").every((status) => status === "200") ? inARow + 1 : 0;
+      if (inARow >= streak) {
+        return;
+      }
+      await sleep(2000);
+    }
+    throw new Error(`${workerUrl} did not answer within ${START_MS}ms`);
   }
 
   async function runAgent(
@@ -362,8 +418,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   // agent-default (not a user rule): 2026-12-26
   const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
-  async function runningToken(id: string) {
-    const shell = terminal(id, expect);
+  async function runningToken(id: string, check: typeof expect) {
+    const shell = terminal(id, check);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -378,7 +434,51 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
   }
 
-  async function interruptWork() {
+  /** Leaves a shell in a terminal, for the next connection to find once a deploy has restarted its agent's object. */
+  async function leaveShell(check: typeof expect) {
+    const started = await api("POST", "/agents", {
+      name: "terminal-e2e",
+      ...QUICK,
+      task: "Reply with ok. Use no tools.",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    check((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
+    const first = terminal(agentId, check);
+    try {
+      await first.see('{"type":"live"}');
+      first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
+      await first.see("30 100");
+      await first.see("/dev/pts/");
+      await first.see("/workspace");
+    } finally {
+      first.close();
+    }
+    return agentId;
+  }
+
+  async function findShell(agentId: string, check: typeof expect) {
+    const second = terminal(agentId, check);
+    try {
+      await second.see("30 100");
+      await second.see('{"type":"live"}');
+      second.type("echo again-$X; exit 3\r");
+      await second.see("again-kept42");
+      await second.see('{"type":"exit","code":3}');
+      await second.ended();
+    } finally {
+      second.close();
+    }
+    check((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    check((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
+      state: "saved",
+      repos: [{ path: "", files: [{ path: "typed.txt", status: "added" }] }],
+    });
+  }
+
+  async function prepareInterruption(check: typeof expect) {
     const mark = 'token=$(cat /proc/sys/kernel/random/uuid); echo "$token" > /tmp/started';
     const follow = [
       "follower() { pgrep -nf '^tail .* /run/commands/.*/out$'; }",
@@ -388,6 +488,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
       'until next=$(follower) && [ "$next" != "$first" ]; do sleep 1; done',
       "echo lasted:$token follower:$next",
     ].join("; ");
+    const shell = leaveShell(check);
+    // Awaited below, after the other agents have started.
+    shell.catch(() => {});
     const [command, script] = await Promise.all([
       startNamed(
         "deploy-command",
@@ -408,20 +511,17 @@ describe.concurrent("ephemeral deployment e2e", () => {
       { timeout: 120_000, interval: POLL_MS },
     );
     expect((await api("POST", path, { run })).status).toBe(200);
-    const [commandToken, scriptToken] = await Promise.all([
-      runningToken(command),
-      runningToken(script),
+    const [commandToken, scriptToken, shellAgent] = await Promise.all([
+      runningToken(command, check),
+      runningToken(script, check),
+      shell,
     ]);
-    deploy(resolveCloudflareToken(), {
-      E2E_TIME_ZONE:
-        process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
-    });
-    const output = await vi.waitUntil(async () => {
-      const result = await resultsOf(command);
-      return result.includes(`lasted:${commandToken}`) ? result : undefined;
-    }, resumeWait);
-    return { command, commandToken, output, script, scriptToken };
+    return { command, commandToken, script, scriptToken, shellAgent };
   }
+
+  let interruption: ReturnType<typeof prepareInterruption> | undefined;
+  /** Starts the work early, beside the other tests, so that the deploy alone has to wait for them. */
+  const prepared = (check: typeof expect) => (interruption ??= prepareInterruption(check));
 
   beforeAll(async () => {
     const cfToken = resolveCloudflareToken();
@@ -431,11 +531,22 @@ describe.concurrent("ephemeral deployment e2e", () => {
       `API_TOKEN=${apiToken}\nPROFILE_KEY=${randomBytes(32).toString("hex")}\n`,
       { mode: 0o600 },
     );
-    deploy(cfToken);
     deployed = true;
-    await waitUntilStatus(`${workerUrl}/agents`, 401);
-
-    await signInToModel();
+    phase("deploying");
+    deploy(cfToken);
+    phase("deployed");
+    await waitUntilReady(1);
+    phase("answering");
+    const signing = signInToModel().then(() => {
+      phase("signed in");
+    });
+    // Tests that start agents await it and report its failure; the others go on meanwhile.
+    signing.catch(() => {});
+    signedIn = signing;
+    // agent-default (not a user rule): 2026-12-29
+    await waitUntilReady(5);
+    expect((await api("DELETE", READY_JOB)).status).toBe(200);
+    phase("ready");
     if (GITHUB_TOKEN !== undefined) {
       const github = { type: "api_key", key: GITHUB_TOKEN };
       expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
@@ -466,14 +577,16 @@ describe.concurrent("ephemeral deployment e2e", () => {
       }
       // Deleting the Worker leaves its sandboxes billing until Cloudflare's inactivity timeout, about 20 minutes.
       await Promise.allSettled(ids.map((id) => api("POST", `/agents/${id}/stop-sandbox`)));
+      phase("stopped sandboxes");
       for (const id of await listedIds("/files")) {
         expect((await api("DELETE", `/files/${id}`)).status).toBe(200);
       }
     } finally {
       const cfToken = resolveCloudflareToken();
+      phase("deleting the Worker");
       execFileSync(
-        "npx",
-        ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
+        join(ROOT, "node_modules", ".bin", "cf"),
+        ["workers", "delete", workerName, "--delete-containers", "--force"],
         {
           cwd: ROOT,
           env: {
@@ -484,62 +597,33 @@ describe.concurrent("ephemeral deployment e2e", () => {
           stdio: "inherit",
         },
       );
-      await Promise.all([
-        waitUntilStatus(`${workerUrl}/agents`, 404),
-        // A sandbox's Cloudflare login may not delete objects; the test bucket's expire after a day.
-        ...(isInSandbox ? [] : keys).map((key) => deleteWorkspace(key, cfToken)),
-      ]);
+      // A sandbox's Cloudflare login may not delete objects; the test bucket's expire after a day.
+      await Promise.all((isInSandbox ? [] : keys).map((key) => deleteWorkspace(key, cfToken)));
+      phase("deleted");
     }
   }
 
   afterAll(async () => {
+    phase("tests ended");
+    const rows = [...testTimes].sort(([, a], [, b]) => a.start - b.start);
+    process.stderr.write(
+      `\n${rows.map(([name, { start, end, state }]) => `${elapsed(start).padStart(7)} ${end === undefined ? "    ?" : `${((end - start) / 1000).toFixed(0).padStart(4)}s`} ${state ?? ""} ${name}`).join("\n")}\n`,
+    );
     try {
       if (deployed) {
+        const starts = await api("POST", "/sessions/sql", {
+          query:
+            "SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready')",
+        });
+        const [columns, rows] = isJsonObject(starts.json)
+          ? [starts.json["columns"], starts.json["rows"]]
+          : [];
+        phase(`sandboxes: ${JSON.stringify(columns)} ${JSON.stringify(rows)}`);
         await deleteDeployment();
       }
     } finally {
       rmSync(secretDir, { recursive: true, force: true });
     }
-  });
-
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
-    expect,
-  }) => {
-    const started = await api("POST", "/agents", {
-      name: "terminal-e2e",
-      ...QUICK,
-      task: "Reply with ok. Use no tools.",
-    });
-    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
-      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
-    }
-    const agentId = started.json["id"];
-    expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
-
-    const first = terminal(agentId, expect);
-    await first.see('{"type":"live"}');
-    first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
-    await first.see("30 100");
-    await first.see("/dev/pts/");
-    await first.see("/workspace");
-    first.close();
-    // Longer than an idle Durable Object stays in memory by itself.
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 150_000);
-    });
-    const second = terminal(agentId, expect);
-    await second.see("30 100");
-    await second.see('{"type":"live"}');
-    second.type("echo again-$X; exit 3\r");
-    await second.see("again-kept42");
-    await second.see('{"type":"exit","code":3}');
-    await second.ended();
-
-    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
-    expect((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
-      state: "saved",
-      repos: [{ path: "", files: [{ path: "typed.txt", status: "added" }] }],
-    });
   });
 
   it("serves the built page and its script behind the page login", smoke, async () => {
@@ -1266,14 +1350,16 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
   });
 
-  it("gives an agent its files back, and tells it, when its sandbox ends while it works", async () => {
+  it("gives an agent its files back, and tells it, when its sandbox ends while it works", async ({
+    expect,
+  }) => {
     // The Antigravity CLI's memory goes the same way out of the machine and back.
     const memory = `curl -fsS --noproxy '*' --cacert /etc/cloudflare/certs/cloudflare-containers-ca.crt https://environment.cloud-agents.internal/antigravity/memory`;
     const id = await startNamed(
       "crash-e2e",
-      `This tests what happens when your own sandbox crashes. Make these bash calls one after the other, each once, whatever happens: first \`echo early > /workspace/early; echo heron > /tmp/memory; ${memory} -T /tmp/memory\`, then \`sleep 60\`, then \`echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; sleep 30\`, then \`ls /workspace; ${memory}\`. Then reply with done.`,
+      `This tests what happens when your own sandbox crashes. Make these bash calls one after the other, each once, whatever happens: first \`echo early > /workspace/early; echo heron > /tmp/memory; ${memory} -T /tmp/memory\`, then \`sleep 120\`, then \`ls /workspace; ${memory}\`. Then reply with done.`,
     );
-    await vi.waitUntil(() => isRunning(id, 'bash {"command":"sleep 60"'), {
+    await vi.waitUntil(() => isRunning(id, 'bash {"command":"sleep 120"'), {
       timeout: START_MS,
       interval: POLL_MS,
     });
@@ -1284,6 +1370,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       },
       { timeout: 50_000, interval: POLL_MS },
     );
+    // What it writes after the backup is lost with the machine, which crashes while the agent waits.
+    const shell = terminal(id, expect);
+    await shell.see('{"type":"live"}');
+    shell.type(
+      "echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r",
+    );
     const listing = await vi.waitUntil(
       async () =>
         (await transcript(id))
@@ -1291,6 +1383,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           .find((text) => text.includes("was replaced")),
       { timeout: 180_000, interval: POLL_MS },
     );
+    shell.close();
     expect(listing).toMatch(/^early$/m);
     expect(listing).not.toMatch(/^late$/m);
     expect(listing).toMatch(/^heron$/m);
@@ -1333,8 +1426,8 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         }
       },
       close: () => socket.close(),
-      ended: async () => {
-        await check.poll(() => seen, { timeout: 120_000 }).toContain('{"type":"exit"');
+      ended: async (timeout = 120_000) => {
+        await check.poll(() => seen, { timeout }).toContain('{"type":"exit"');
         if (!isInSandbox) {
           // A sandbox's network keeps a WebSocket's connection open after both ends have closed it.
           await check.poll(() => closed, { timeout: 60_000 }).toBe(4000);
@@ -1376,26 +1469,32 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     },
   );
 
-  it("keeps another Chrome alive through desktop startup, crash recovery, routing and profile shutdown", async ({
-    expect,
-  }) => {
-    const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
-    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
-      throw new Error(`Could not start sandbox: ${started.status}`);
-    }
-    const id = started.json["id"];
-    const shell = terminal(id, expect);
-    try {
-      await shell.see('{"type":"live"}');
-      const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
-      shell.type(`echo ${script} | base64 -d | bash -e && echo isolated-''ok; exit\r`);
-      await shell.ended();
-      expect(shell.output()).toContain("isolated-ok");
-    } finally {
-      shell.close();
-      await api("POST", `/agents/${id}/stop-sandbox`);
-    }
-  });
+  // Each part starts Chrome two or three times, which took a minute or more beside the other tests, so they run apart.
+  for (const [part, what] of [
+    ["startup", "desktop startup and crash recovery"],
+    ["routes", "a change of route"],
+    ["shutdown", "profile shutdown, keeping its last tab and cookie"],
+  ]) {
+    it(`keeps another Chrome alive through ${what}`, async ({ expect }) => {
+      const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      const shell = terminal(id, expect);
+      try {
+        await shell.see('{"type":"live"}');
+        const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
+        shell.type(`echo ${script} | base64 -d | bash -e -s ${part} && echo isolated-''ok; exit\r`);
+        // It ends by itself, also when a check fails.
+        await shell.ended(START_MS);
+        expect(shell.output()).toContain("isolated-ok");
+      } finally {
+        shell.close();
+        await api("POST", `/agents/${id}/stop-sandbox`);
+      }
+    });
+  }
 
   it("browses directly with routing off while another HTTP server occupies the proxy port", async ({
     expect,
@@ -1496,6 +1595,8 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it("verifies signed Slack Events API and interaction webhooks idempotently", async () => {
+    // A message spawns an agent.
+    await signedIn;
     const signingSecret = `e2e-slack-secret-${Date.now().toString(36)}`;
     expect(
       (await api("POST", "/users", { owner: OWNER, slackUserId: OWNER_SLACK_ID })).status,
@@ -2084,13 +2185,36 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
+  it(
+    "starts a lasting command, a scheduled script and a terminal's shell for a deploy to interrupt",
+    { tags: "redeploy" },
+    async ({ expect }) => {
+      await prepared(expect);
+    },
+  );
+
   // Cloudflare updates each Durable Object at a different time. A deploy can still cut off another test's
   // WebSocket handshake after the command's object has already resumed on the new code.
   it(
-    "finishes the work a deploy interrupts",
+    "finishes the work a deploy interrupts, and keeps a terminal's shell for the next connection",
     { tags: "redeploy", concurrent: false },
     async ({ expect }) => {
-      const { command, commandToken, output, script, scriptToken } = await interruptWork();
+      const { command, commandToken, script, scriptToken, shellAgent } = await prepared(expect);
+      expect(await resultsOf(command)).not.toContain("lasted:");
+      phase("redeploying");
+      deploy(resolveCloudflareToken(), {
+        E2E_TIME_ZONE:
+          process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
+      });
+      phase("redeployed");
+      const output = await vi.waitUntil(async () => {
+        const result = await resultsOf(command);
+        return result.includes(`lasted:${commandToken}`) ? result : undefined;
+      }, resumeWait);
+      phase("the command lasted");
+      // The new code has reached objects by now.
+      const kept = findShell(shellAgent, expect);
+      kept.catch(() => {});
       const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
       expect(output).toContain(`started:${commandToken}`);
       expect(followers).toHaveLength(2);
@@ -2110,6 +2234,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           shell.close();
         }
       }
+      phase("both shells resumed");
       await vi.waitUntil(
         async () =>
           (await transcript(script)).some(
@@ -2122,6 +2247,8 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
       expect(entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
+      phase("the script lasted");
+      await kept;
     },
   );
 });
