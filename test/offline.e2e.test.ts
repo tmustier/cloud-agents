@@ -3470,8 +3470,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `(() => { const one = [...document.querySelectorAll(".around .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
       );
+    const open = () =>
+      until(
+        `(() => { const fold = document.querySelector(".fold:has(.job)"); if (fold !== null) fold.open = true; return fold !== null; })()`,
+      );
     await during(async () => {
-      await press("summary:has(.job)");
+      await open();
       await shows("Has not run yet");
       await button("Pause");
       await button("Run now");
@@ -3489,9 +3493,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await button("End");
       await until(`document.querySelector(".toast")?.innerText.startsWith("Ended")`);
       await press(".toast button");
-      await until(`document.querySelector(".job") !== null`);
       expect(await only()).toBeDefined();
-      await press("summary:has(.job)");
+      await open();
       await button("End");
       await vi.waitFor(async () => expect(await only()).toBeUndefined(), WAIT);
     });
