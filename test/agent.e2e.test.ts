@@ -1114,48 +1114,75 @@ describe.concurrent("ephemeral deployment e2e", () => {
   it("streams a run as it happens, and serves the same entries afterwards", smoke, async () => {
     const started = await api("POST", "/agents", {
       ...QUICK,
-      // The pause lets the stream connect before the paragraph is written, whose words it should see one by one.
-      task: "Run `for i in 1 2 3; do echo line-$i; sleep 3; done` in bash, then write a short paragraph about rivers.",
+      task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write a short paragraph about rivers.",
     });
     expect(started.status).toBe(201);
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    const response = await fetch(`${workerUrl}/agents/${agentId}/stream`, {
-      headers: { authorization: `Bearer ${apiToken}` },
-      signal: AbortSignal.timeout(300_000),
-    });
-    expect(response.status).toBe(200);
-    if (response.body === null) {
-      throw new Error("The stream has no body");
-    }
+    const answered = Date.now();
     const events: Array<TimelineEvent> = [];
+    /** When each event came, after the start was answered, and what it held: entries, the answer so far, appends. */
+    const seen: Array<string> = [];
     let timeline: Timeline | undefined;
-    for await (const event of readTimelineEvents(response.body)) {
-      events.push(event);
-      timeline = applyTimelineEvent(timeline, event);
+    const finished = () => {
       const last = timeline?.entries.at(-1);
-      if (
+      return (
         timeline?.live.busy === false &&
         last?.role === "assistant" &&
         last.parts.every((part) => part.type !== "tool_call")
-      ) {
-        break;
+      );
+    };
+    // A stream can end while the run goes on, as when the agent's object restarts; the page then opens it again.
+    while (!finished() && Date.now() - answered < 300_000) {
+      const response = await fetch(`${workerUrl}/agents/${agentId}/stream`, {
+        headers: { authorization: `Bearer ${apiToken}` },
+        signal: AbortSignal.timeout(300_000),
+      });
+      expect(response.status).toBe(200);
+      if (response.body === null) {
+        throw new Error("The stream has no body");
+      }
+      seen.push(`${Date.now() - answered} stream open`);
+      const first = events.length;
+      for await (const event of readTimelineEvents(response.body)) {
+        events.push(event);
+        timeline = applyTimelineEvent(timeline, event);
+        seen.push(
+          [
+            Date.now() - answered,
+            event.type,
+            ...(event.entries ?? []).map((entry) =>
+              entry.error === undefined ? entry.role : `${entry.role} error ${entry.error}`,
+            ),
+            ...(event.live?.failure === undefined
+              ? []
+              : [`failure ${JSON.stringify(event.live.failure)}`]),
+            ...(event.live?.partial ?? []).map((part) =>
+              part.type === "text" ? `partial ${part.text.length}` : part.type,
+            ),
+            ...(event.type === "update" ? (event.append ?? []) : []).map(
+              (append) => `+${append.to} ${append.text.length}`,
+            ),
+          ].join(" "),
+        );
+        if (finished()) {
+          break;
+        }
+      }
+      expect(events[first]?.type, seen.join("\n")).toBe("snapshot");
+      if (!finished()) {
+        seen.push(`${Date.now() - answered} stream ended`);
       }
     }
     const appends = events.flatMap((event) =>
       event.type === "update" ? (event.append ?? []) : [],
     );
-    expect(events[0]?.type).toBe("snapshot");
+    expect(finished(), seen.join("\n")).toBe(true);
     expect(
       appends.some((append) => append.to === "partial"),
-      JSON.stringify(
-        events.map((event) => [
-          event.type,
-          ...(event.type === "update" ? (event.append ?? []).map((append) => append.to) : []),
-        ]),
-      ),
+      seen.join("\n"),
     ).toBe(true);
     const parts = timeline?.entries.flatMap((entry) => entry.parts) ?? [];
     const result = parts.find((part) => part.type === "tool_result");
