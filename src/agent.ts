@@ -180,6 +180,7 @@ import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import { queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -1994,7 +1995,13 @@ export class Agent extends DurableObject<Env> {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }
           try {
-            const { notCopied, ...result } = await (await this.#control()).querySessions(query);
+            const owner = await this.#owner();
+            const { notCopied, ...result } = await queryDuringRollout(
+              owner,
+              query,
+              this.#controlFor(owner),
+              () => exports.Sessions.getByName(owner),
+            );
             const note =
               notCopied.length === 0
                 ? ""

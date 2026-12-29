@@ -6,7 +6,7 @@
 
 ## The simple case
 
-Type a task. Open Project, press “New project”, enter “Garden” and press “Make it”. The picker says “Garden”, the task is still there and no run has begun. Press Send. “Starting agent…” appears until the chat takes over. On a slow connection opening another chat meanwhile keeps that other chat open.
+Type a task. Open Project, press “New project”, enter “Garden” and press “Make it”. The picker says “Garden”, the task is still there and no run has begun. Press Send. A phone goes back to the list at once, with the new agent under Working and “Sending…” beside it until the server has it. On a wide screen the same row shows in the list, and “Starting agent…” appears until the chat takes over. On a slow connection opening another chat meanwhile keeps that other chat open.
 
 ## The interaction, event by event
 
@@ -28,13 +28,13 @@ Empty text, an upload still in progress, recording or a mismatched audio model c
 
 ### Becoming a run
 
-Send commits the displayed task, completed file IDs, model, thinking, speed and place. Creating in a bare repository can create a project. Settings are inert during submission. The message box is read-only. Leaving is not cancellation. If the same tab opens a new-agent view before the request settles, it sees the pending heading without a second editable copy of that draft.
+Send commits the displayed task, completed file IDs, model, thinking, speed and place. Creating in a bare repository can create a project. On a wide screen settings are inert during submission and the message box is read-only. A phone leaves for the list, unless a voice call is on, which goes on in the chat. Leaving is not cancellation. If the same tab opens a new-agent view before the request settles, it sees the pending heading without a second editable copy of that draft.
 
 ### While the agent works
 
-If the owner swipes back after Send, the new chat does not pull them out of the list. A start that finishes during a swipe waits to see whether the gesture completes; a cancelled swipe can still enter the new chat. A second + opens an empty box for a different task immediately. If the first start fails after leaving, a notice reports it and the old draft returns before any new words.
+On a phone the list scrolls to the new row if it is out of sight. A press on it while it says “Sending…” opens a loading view that becomes the chat. The new chat does not pull the owner out of the list. If the connection is lost before the answer, the phone page asks once more with the same request ID when it shows again. A second + opens an empty box for a different task immediately. If the first start fails after leaving, a notice reports it and the old draft returns before any new words.
 
-The agent can already be running before its chat opens. The page refreshes the list after the start returns. The chat replaces the starting address only if the original form is still there at that address. Voice has its own path: the first spoken task starts the agent without consuming the written draft; later speech can follow it into chat.
+The agent can already be running before its chat opens. The page refreshes the list after the start returns, without making the chat wait for it. On a wide screen the chat replaces the starting address only if the original form is still there at that address. Voice has its own path: the first spoken task starts the agent without consuming the written draft; later speech can follow it into chat.
 
 ### When it ends
 
@@ -47,12 +47,12 @@ stateDiagram-v2
     Naming --> Draft: cancel or make
     Draft --> Starting: send
     Starting --> Draft: failed
-    Starting --> Chat: accepted here
-    Starting --> Elsewhere: leave
+    Starting --> Chat: accepted on a wide screen or in a call
+    Starting --> Elsewhere: phone, or leave
     Elsewhere --> Elsewhere: accepted in background
 ```
 
-Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hold-new.tsx`, `web/haptics.ts`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
+Source: `web/new-agent.tsx`, `web/starting.ts`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hold-new.tsx`, `web/haptics.ts`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
 
 ## Variants
 

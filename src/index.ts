@@ -1,3 +1,4 @@
+import { queryDuringRollout } from "./session-queries";
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
@@ -903,7 +904,9 @@ async function answerApi(
         return json({ error: `query must be SQL of at most ${MAX_QUERY_CHARS} characters` }, 400);
       }
       try {
-        return json(await control.querySessions(query));
+        return json(
+          await queryDuringRollout(owner, query, control, () => exports.Sessions.getByName(owner)),
+        );
       } catch (error) {
         return json({ error: formatError(error) }, 400);
       }
