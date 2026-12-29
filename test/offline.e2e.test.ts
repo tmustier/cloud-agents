@@ -5558,7 +5558,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
     const key = await approval(id);
-    const { page, until, during } = await openPage(`/a/${id}`);
+    const { page, until, shows, during } = await openPage(`/a/${id}`);
     await during(async () => {
       await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
       await page.run(LIVE_VOICE);
@@ -5575,13 +5575,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }));
       })()`);
       await until("window.speak !== undefined");
-      await page.run('speak("first"); speak("second")');
-      // The first puts the email aside instead of waiting for a decision on it.
-      await until("window.answers.length >= 1");
-      const { value } = await page.run("window.answers.map(([, text]) => text).join()");
-      expect(value).toContain("You said: second");
+      // It puts the email aside instead of waiting for a decision on it.
+      await page.run('speak("first")');
+      await until("window.answers.length === 1");
       expect((await rows("/approvals")).map((row) => row["key"])).not.toContain(key);
       expect(await rows("/offline/superhuman")).toEqual([]);
+      const long = `Slowly ${"and on ".repeat(80)}to the end`;
+      await page.run(`speak(${JSON.stringify(long)})`);
+      await shows("You said: Slowly and on");
+      await page.run('speak("second"); speak("third")');
+      await until("window.answers.length === 3");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["first", "You said: first"],
+        [long, `You said: ${long}`],
+        ["third", "You said: second\nYou said: third"],
+      ]);
     });
   });
 
