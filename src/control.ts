@@ -34,6 +34,7 @@ import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
+import { SessionQueries } from "./session-queries";
 import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
@@ -258,6 +259,7 @@ const PLAN_LIMITS_MS = 5 * 60_000;
 export class Control extends DurableObject<Env> {
   readonly #askedChatGpt = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
+  readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
   readonly connectors: Connectors;
@@ -2454,6 +2456,11 @@ export class Control extends DurableObject<Env> {
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
     writeLater(this.ctx.storage.sql, owner, id, later);
+  }
+
+  querySessions(query: string) {
+    const owner = this.#owner();
+    return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
   /** Newest first; archived agents only when asked for. */
