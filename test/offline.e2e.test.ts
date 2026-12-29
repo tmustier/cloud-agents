@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
@@ -78,14 +78,13 @@ const within = (part: string, item: string) =>
 const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
 const connectionAction = (label: string) => `${connection(label)} .does button`;
 
+/** A port under those that Linux gives to outgoing connections, one of which could take it before the Worker does. */
 function freePort(): Promise<number> {
+  const port = randomInt(20_000, 32_000);
   return new Promise((resolve) => {
-    const server = createServer().listen(0, () => {
-      const address = server.address();
-      server.close(() =>
-        resolve(typeof address === "object" && address !== null ? address.port : 0),
-      );
-    });
+    const server = createServer()
+      .once("error", () => resolve(freePort()))
+      .listen(port, "127.0.0.1", () => server.close(() => resolve(port)));
   });
 }
 
