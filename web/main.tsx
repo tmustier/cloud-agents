@@ -332,7 +332,7 @@ function Page() {
       focus: items.length,
       threads: inPlay.reduce((sum, { nodes }) => sum + nodes.length, 0),
       scheduled: timelineOf(agents ?? [], now).reduce(
-        (sum, { entries }) => sum + entries.length,
+        (sum, { entries, isFolded }) => sum + (isFolded ? 0 : entries.length),
         0,
       ),
     }),
