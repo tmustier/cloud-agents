@@ -1,4 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { NO_DEPLOY_LOGIN } from "./egress-policy";
 import { isJsonObject, parseJsonObject } from "./parse";
 import { isTestCopyName } from "./test-copy";
 import testStorage from "./test-storage.json";
@@ -556,9 +557,10 @@ async function checkedRequest(request: Request, account: string, token: string):
 export async function cloudflareRequest(
   request: Request,
   account: string,
-  token: string,
+  token: string | undefined,
 ): Promise<Request | Response> {
   try {
+    ensureAllowed(token !== undefined && token !== "", NO_DEPLOY_LOGIN);
     const checked = await checkedRequest(request, account, token);
     checked.headers.set("authorization", `Bearer ${token}`);
     return checked;

@@ -232,26 +232,24 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     try {
       if (hasCloudflarePlaceholder(request)) {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
-        if (token !== undefined) {
-          const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
-          if ("status" in checked) {
-            this.#logEgress({
-              owner,
-              agentId,
-              ts: started,
-              method: request.method,
-              scheme,
-              host,
-              path,
-              status: checked.status,
-              allowed: false,
-              durationMs: Date.now() - started,
-            });
-            return checked;
-          }
-          credential = "cloudflare-deploy";
-          forwarded = checked;
+        const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
+        if ("status" in checked) {
+          this.#logEgress({
+            owner,
+            agentId,
+            ts: started,
+            method: request.method,
+            scheme,
+            host,
+            path,
+            status: checked.status,
+            allowed: false,
+            durationMs: Date.now() - started,
+          });
+          return checked;
         }
+        credential = "cloudflare-deploy";
+        forwarded = checked;
       }
 
       // Another port may be another service, so only the usual one gets credentials.
