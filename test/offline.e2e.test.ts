@@ -2523,6 +2523,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return opened;
   };
 
+  it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const menu = '.focus button[aria-label="Menu"]';
+      await until(`document.querySelector('${menu}') !== null`);
+      await page.run(`(() => {
+        const place = document.querySelector("main > .place");
+        place.addEventListener("transitionrun", function hold(event) {
+          if (event.target !== place || event.propertyName !== "translate") return;
+          place.removeEventListener("transitionrun", hold);
+          const slide = place.getAnimations().find(a => a.transitionProperty === "translate");
+          slide.pause();
+          slide.currentTime = 50;
+        });
+      })()`);
+      await page.touch("touchStart", 20.8, 41);
+      await page.touch("touchEnd");
+      await until(
+        `document.elementFromPoint(237.69, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
+      );
+      await page.touch("touchStart", 237.69, 41);
+      await page.touch("touchEnd");
+      await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
+    });
+  });
+
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
     const text = [
       "Plain https://example.com/plain, **bold [link](https://example.com/bold)**, *italic [link](https://example.com/italic)*, ~~struck~~ and `code`, <kbd>Esc</kbd>, ![picture](https://example.com/p.png)",
