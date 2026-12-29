@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { expect, it, vi } from "vite-plus/test";
 import { askLines, askView, isSaidByCard } from "../src/ask-view.ts";
 import type { CatalogTool } from "../src/connector-policy.ts";
-import { mailSnapshot, sameMail } from "../src/mail.ts";
+import { mailArguments, mailSnapshot, sameMail } from "../src/mail.ts";
 
 const gmail: CatalogTool = {
   connector: "work",
@@ -160,7 +160,65 @@ it("gives an actionable error instead of approving unknown recipients, a missing
   );
   await expect(
     mailSnapshot(sourceMail, reply, { messageId: "m1", includeSignature: true }),
-  ).rejects.toThrow("create a draft");
+  ).rejects.toThrow("work__create_draft");
+});
+
+it("pins reply-all to the visible participants, not the mailbox, duplicates or hidden recipients", async () => {
+  const reply = { ...gmail, name: "reply" };
+  const original = {
+    id: "m1",
+    sender: "host@example.com",
+    subject: "Re: Picnic",
+    viewUrl: "https://mail.google.com/mail/?authuser=ada%40example.com#inbox/abc",
+    toRecipients: ["Ada@example.com", "chef@example.com"],
+    ccRecipients: ["guest@example.com", "chef@example.com", "Host@example.com"],
+    bccRecipients: ["private@example.com"],
+  };
+  const args = { messageId: "m1", body: "Yes", replyAll: true, cc: [], bcc: ["guest@example.com"] };
+  const shown = await mailSnapshot(source(original), reply, args);
+  const preview = askLines(askView("work__reply", args, shown));
+  expect(preview).toContain("Cc: chef@example.com");
+  expect(preview).not.toContain("private@example.com");
+  expect(mailArguments(reply, args, shown)).toEqual({
+    ...args,
+    to: ["host@example.com"],
+    cc: ["chef@example.com"],
+    replyAll: false,
+  });
+  const changed = await mailSnapshot(
+    source({ ...original, ccRecipients: ["new@example.com"] }),
+    reply,
+    args,
+  );
+  expect(sameMail(shown, changed)).toBe(false);
+  const sent = await mailSnapshot(source({ ...original, sender: "ada@example.com" }), reply, args);
+  expect(mailArguments(reply, args, sent)).toEqual({
+    ...args,
+    to: ["chef@example.com"],
+    cc: ["Host@example.com"],
+    replyAll: false,
+  });
+  const explicit = { ...args, to: ["other@example.com"], cc: ["staff@example.com"] };
+  const overrides = await mailSnapshot(source(original), reply, explicit);
+  expect(mailArguments(reply, explicit, overrides)).toEqual({ ...explicit, replyAll: false });
+});
+
+it("does not infer the mailbox from an unfamiliar link or accept a partial address list", async () => {
+  const reply = { ...gmail, name: "reply" };
+  const message = { id: "m1", sender: "guest@example.com" };
+  const args = { messageId: "m1", replyAll: true, body: "Hello" };
+  for (const original of [
+    { ...message, viewUrl: "https://mail.google.com.example.com/mail/?authuser=ada@example.com" },
+    {
+      ...message,
+      viewUrl: "https://mail.google.com/mail/?authuser=ada@example.com",
+      ccRecipients: ["host@example.com", "ambiguous"],
+    },
+  ]) {
+    await expect(mailSnapshot(source(original), reply, args)).rejects.toThrow(
+      /work__get_message.*FULL_CONTENT.*work__reply.*replyAll:false/,
+    );
+  }
 });
 
 it("shows an available size for saved files and marks unseen contents without showing encoded data", async () => {

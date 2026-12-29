@@ -135,7 +135,7 @@ import { addedConnectorsText, agentCatalog } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
-import { mailArguments, mailSnapshot, sameMail } from "./mail";
+import { mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -753,7 +753,10 @@ export class Agent extends DurableObject<Env> {
         for (const extension of connectorExtensions(
           connectors,
           catalog,
-          (tool, args, api, context) => this.#callConnector(tool, args, api, context),
+          async (tool, args, api, context) => {
+            const call = await signedGmail(tool, args, catalog, api, context);
+            return this.#callConnector(call.tool, call.args, api, context);
+          },
         )) {
           this.registry.install(extension);
         }
@@ -801,9 +804,18 @@ export class Agent extends DurableObject<Env> {
         );
         this.registry.install(
           approvalExtension(
-            async (tool, args) => {
-              if (gated.has(tool)) {
-                return true;
+            async (tool, args, api, context) => {
+              const gatedTool = gated.get(tool);
+              if (gatedTool !== undefined) {
+                const call = await signedGmail(
+                  gatedTool,
+                  args,
+                  catalog,
+                  api,
+                  context,
+                  this.connectors,
+                );
+                return { tool: toolName(call.tool), args: call.args };
               }
               if (tool !== TYPE_SECRET) {
                 return false;

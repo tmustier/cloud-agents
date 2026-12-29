@@ -156,7 +156,12 @@ export async function approvalVersion(
  * Parks gated tool calls until the owner approves or refuses those exact arguments, or the wait expires.
  */
 export function approvalExtension(
-  needsApproval: (tool: string, args: JsonObject) => boolean | Promise<boolean>,
+  needsApproval: (
+    tool: string,
+    args: JsonObject,
+    api: HookApi,
+    context: Parameters<HookApi["memo"]>[2],
+  ) => boolean | Promise<boolean | { tool: string; args: JsonObject }>,
   identity: (
     task: TaskId,
   ) => Promise<Pick<ApprovalAsk, "owner" | "requester" | "prompts" | "resultTaskId">>,
@@ -169,12 +174,14 @@ export function approvalExtension(
     hooks: [
       hook(ToolTask, {
         beforeTool: async (call, api, context) => {
-          const args: JsonObject = isJsonObject(call.arguments) ? call.arguments : {};
-          if (!(await needsApproval(call.name, args))) {
+          const input: JsonObject = isJsonObject(call.arguments) ? call.arguments : {};
+          const needed = await needsApproval(call.name, input, api, context);
+          if (!needed) {
             return undefined;
           }
+          const { tool, args } = needed === true ? { tool: call.name, args: input } : needed;
           const argumentsJson = JSON.stringify(args);
-          const version = await approvalVersion(api, context, call.name, args, preview);
+          const version = await approvalVersion(api, context, tool, args, preview);
           const { key } = version;
           const until = await api.memo(`approvals.until.${key}`, api.now() + WAIT_MS, context);
           const state = await api.readSignal(Approval, key, context);
@@ -186,7 +193,7 @@ export function approvalExtension(
               ...who,
               taskId,
               ...version,
-              tool: call.name,
+              tool,
               argumentsJson,
               until,
             });
