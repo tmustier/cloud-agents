@@ -428,7 +428,7 @@ export function agentCatalog(
     if (present === undefined) {
       return [];
     }
-    return [{ ...tool, gate: present, read: false, ...(present === "approve" && { mail }) }];
+    return [{ ...tool, gate: present, read: false, mail }];
   });
 }
 

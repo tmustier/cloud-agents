@@ -5184,6 +5184,7 @@ export class Agent extends DurableObject<Env> {
     let edited: MailEdit | undefined;
     let previous: string | undefined;
     let answer: ConnectorAnswer | undefined;
+    let answered: JsonObject | undefined;
     if (api.wake !== undefined) {
       if (api.wake.reason !== "signal") {
         return notRun(UNANSWERED);
@@ -5198,6 +5199,11 @@ export class Agent extends DurableObject<Env> {
         return notRun(refusal(decision.value));
       }
       const saved = api.checkpoint;
+      // Only the service's own question was on the card, not the email as it would go out.
+      if (tool.gate !== "approve" && isJsonObject(saved) && saved["mail"] === null) {
+        const { mail: _mail, ...unread } = tool;
+        tool = unread;
+      }
       if (
         !isJsonObject(saved) ||
         saved["key"] !== previous ||
@@ -5220,6 +5226,7 @@ export class Agent extends DurableObject<Env> {
             requestState: response["requestState"],
           }),
         };
+        answered = isJsonObject(saved["sending"]) ? saved["sending"] : undefined;
       } else if (response !== undefined || tool.mail === undefined) {
         return notRun("The connector confirmation could not be restored. Nothing sent.");
       }
@@ -5228,6 +5235,7 @@ export class Agent extends DurableObject<Env> {
     const askAgain = async (
       draft: JsonObject | undefined,
       question?: ConnectorQuestion,
+      sending?: JsonObject,
     ): Promise<ToolExecutionResult | ToolPark> => {
       const owner = await this.#owner();
       const name = toolName(tool);
@@ -5263,12 +5271,13 @@ export class Agent extends DurableObject<Env> {
           ...(tool !== askedTool && { name: tool.name }),
           ...(edited !== undefined && { edited }),
           ...(question !== undefined && { answer: yesTo(question) }),
+          ...(sending !== undefined && { sending }),
         },
       };
     };
 
     let draft: JsonObject | undefined;
-    if (tool.mail !== undefined) {
+    if (tool.mail !== undefined && (tool.gate === "approve" || api.wake !== undefined)) {
       previous ??= (await approvalVersion(api, context, toolName(tool), args)).key;
       const control = await this.#control();
       const card = await control.approvedCard(this.#selfId(), taskId, previous);
@@ -5324,7 +5333,10 @@ export class Agent extends DurableObject<Env> {
         }
       }
     }
-    const sending = draft === undefined ? args : mailArguments(tool, args, draft);
+    // The service takes the answer to its question only with the very call it asked about.
+    const sending =
+      (answer === undefined ? undefined : answered) ??
+      (draft === undefined ? args : mailArguments(tool, args, draft));
     let outcome = await this.connectors.ask(tool.connector, tool.name, sending, {
       retryable: tool.read && answer === undefined,
       ...(answer !== undefined && { answer }),
@@ -5349,7 +5361,16 @@ export class Agent extends DurableObject<Env> {
         !gmailOnce(question, tool.name) ||
         !isSaidByCard(questionText(question).message, sending, draft)
       ) {
-        return askAgain(draft ?? (await this.#draftOf(toolName(tool), args)), question);
+        if (draft === undefined && tool.mail !== undefined) {
+          try {
+            draft = await mailSnapshot(this.connectors, tool, args);
+          } catch {
+            // What the service asks shows the email too, though not to be changed.
+            const { mail: _mail, ...unread } = tool;
+            tool = unread;
+          }
+        }
+        return askAgain(draft ?? (await this.#draftOf(toolName(tool), args)), question, sending);
       }
       outcome = await this.connectors.ask(tool.connector, tool.name, sending, { answer: once });
     }
