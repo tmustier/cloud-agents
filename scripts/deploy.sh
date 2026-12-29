@@ -57,8 +57,13 @@ subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
   | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
 export WORKER_ORIGIN="https://${CLOUD_AGENTS_WORKER:-cloud-agents}.$subdomain.workers.dev"
-WORKER_REVISION="$(git rev-parse --short=10 HEAD)"
+tag="$(git rev-parse --short=10 HEAD)"
+WORKER_REVISION="$tag"
+# A test copy deployed again from the same commit can tell the new code from the old by this.
+if [[ "${CLOUD_AGENTS_WORKER:-}" == cloud-agents-test-* && -n "${E2E_DEPLOY_ID:-}" ]]; then
+  WORKER_REVISION="$tag+$E2E_DEPLOY_ID"
+fi
 export WORKER_REVISION
 node scripts/check-settings.mjs
 # --force: this script is the only way the Worker is deployed, so there is no remote change to protect.
-exec ./node_modules/.bin/cf deploy --force --tag "$WORKER_REVISION" --message "$(git log -1 --format=%s | cut -c1-90)" "$@"
+exec ./node_modules/.bin/cf deploy --force --tag "$tag" --message "$(git log -1 --format=%s | cut -c1-90)" "$@"

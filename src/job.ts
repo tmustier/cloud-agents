@@ -5,6 +5,7 @@ import { deadline, watchReport } from "./job-watch";
 import type { Cursor, Finished } from "./job-watch";
 import type { JobSpec } from "./job-spec";
 import { KB_OBJECT, KB_TARBALL } from "./sandbox";
+import { isStarting, pollDelay } from "./job-poll";
 
 export type JobOutcome =
   | "done"
@@ -42,7 +43,7 @@ type ActiveRun = {
   stoppedAt?: number;
 };
 
-// agent-default (not a user rule): 2026-12-24 — how often a running job is looked at. A finished container costs money until then.
+// agent-default (not a user rule): 2026-12-24 — how soon a job is looked at again when its run could not be.
 const POLL_MS = 15_000;
 const DEFER_EXIT = 79;
 const RETRY_FILE = "/run/job/retry-at-ms";
@@ -204,10 +205,12 @@ export class Job extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    const run = this.#active();
     // Cloudflare gives up on an alarm that keeps failing, which would end the schedule.
-    await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    await this.ctx.storage.setAlarm(
+      Date.now() + (run === undefined ? POLL_MS : pollDelay(Date.now() - run.startedAt)),
+    );
     try {
-      const run = this.#active();
       const spec = this.#spec();
       const due = this.ctx.storage.kv.get<number>("nextRunAt");
       if (run !== undefined) {
@@ -349,6 +352,10 @@ export class Job extends DurableObject<Env> {
       return;
     }
     const container = this.#container();
+    const stopped = this.ctx.storage.kv.get<{ id: string }>("stopped");
+    if (!container.running && isStarting(Date.now() - run.startedAt, stopped?.id === run.id)) {
+      return;
+    }
     if (!container.running) {
       const lostBefore = this.#runs()[0]?.outcome === "lost";
       await this.#finish(run, "lost");
@@ -538,8 +545,9 @@ export class Job extends DurableObject<Env> {
 
   async #setAlarm(): Promise<void> {
     const due = this.ctx.storage.kv.get<number>("nextRunAt");
-    if (this.#active() !== undefined) {
-      await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    const active = this.#active();
+    if (active !== undefined) {
+      await this.ctx.storage.setAlarm(Date.now() + pollDelay(Date.now() - active.startedAt));
     } else if (due === undefined) {
       await this.ctx.storage.deleteAlarm();
     } else {

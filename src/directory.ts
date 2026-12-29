@@ -8,6 +8,7 @@ import { SaidIndex } from "./said";
 import type { Found, Said } from "./said";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
+import { REVISION } from "./revision";
 
 // agent-default (not a user rule): 2026-12-09 — OAuth callback state routing TTL.
 const OAUTH_STATE_TTL_MS = 30 * 60 * 1000;
@@ -33,6 +34,10 @@ export class Directory extends DurableObject<Env> {
   #said: SaidIndex | undefined;
   readonly #members: Members;
 
+  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  revision(): string {
+    return REVISION;
+  }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#members = new Members(ctx.storage.sql, env.OWNER);

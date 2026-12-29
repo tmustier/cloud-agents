@@ -165,6 +165,7 @@ import type { SlackBlock, SlackPostResult, SlackWriter } from "./slack";
 import { SlackCards } from "./slack-cards";
 import type { SlackCall } from "./slack-card-store";
 import { objectName } from "./object-name.ts";
+import { REVISION } from "./revision";
 
 registerLazyOAuthFlows();
 globalThis.fetch = namedToMeta(globalThis.fetch);
@@ -334,6 +335,10 @@ export class Control extends DurableObject<Env> {
   readonly #github: GitHubLedger;
   #readingGitHub: Promise<void> | undefined;
 
+  /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
+  revision(): string {
+    return REVISION;
+  }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);

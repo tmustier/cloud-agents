@@ -89,6 +89,7 @@ import { parseTileRequest, tileAnswer } from "./tiles";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
+import { REVISION } from "./revision";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -104,6 +105,11 @@ const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function controlForOwner(owner: string, defaultOwner: string) {
   return exports.Control.getByName(controlNameForOwner(owner, defaultOwner));
+}
+
+/** Which build an object runs. One still on the code from before a deploy has no such method yet. */
+function revisionOf(object: { revision(): Promise<string> }): Promise<string> {
+  return object.revision().catch((error: unknown) => `unknown: ${formatError(error)}`);
 }
 
 function getDirectory() {
@@ -486,6 +492,15 @@ async function answerApi(
         });
         return result.text;
       });
+    }
+    if (parts[0] === "revision" && request.method === "GET" && parts.length === 1) {
+      const [owners, people, sessions, speech] = await Promise.all([
+        revisionOf(control),
+        revisionOf(directory),
+        revisionOf(exports.Sessions.getByName(owner)),
+        revisionOf(exports.Speech.getByName("default")),
+      ]);
+      return json({ worker: REVISION, control: owners, directory: people, sessions, speech });
     }
     if (parts[0] === "whoami" && request.method === "GET" && parts.length === 1) {
       const user = await directory.user(owner);
