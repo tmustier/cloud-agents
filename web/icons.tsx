@@ -89,11 +89,7 @@ export const TrackpadIcon = icon(
   </>,
 );
 export const ModelsIcon = icon(
-  <>
-    <rect x="6" y="6" width="12" height="12" rx="2" />
-    <rect x="10" y="10" width="4" height="4" rx="0.5" />
-    <path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3" />
-  </>,
+  <path d="M12 3.5l7.25 4.1v8.8L12 20.5l-7.25-4.1V7.6zM4.9 7.75L12 11.8l7.1-4.05M12 11.8v8.6" />,
 );
 export const ConnectionsIcon = icon(
   <path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1-1" />,
