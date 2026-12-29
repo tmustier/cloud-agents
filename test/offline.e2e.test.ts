@@ -3286,9 +3286,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
-    const line = `.job-item:has([href="/a/${id}"])`;
-    await until(`document.querySelector(${JSON.stringify(line)}) !== null`);
-    await press(`${line} summary`);
+    const name = String((await listing(id))?.["name"]);
+    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .item-head`);
+    await until(
+      `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
+    );
     await press(`${line} .buttons button`, "Bring back");
     await isIn("needsYou");
 
@@ -3529,19 +3532,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
     const { press, shows, during, until } = await openPage("/scheduled");
-    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
-    const endPlants = () =>
-      until(
-        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+    const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
+    const endPlants = async () => {
+      await until(
+        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
+      await until(
+        `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    };
     await during(async () => {
       await shows("Water the plants");
-      await shows("Every 10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      await shows("10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
       await endPlants();
-      await until(`${plants} === undefined`);
+      await until(`${plants} === null`);
       await press(".toast button");
-      await until(`${plants} !== undefined`);
+      await until(`${plants} !== null`);
       await endPlants();
       await vi.waitFor(async () => {
         expect((await listing(id))?.["schedules"]).toHaveLength(1);
