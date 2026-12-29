@@ -19,7 +19,7 @@ Narrow means below 860 px. One screen is visible at a time. The phone’s list +
 
 ## Back
 
-A narrow chat’s arrow and a completed swipe can reveal the list. A panel’s Back targets its own chat, even when another panel was the preceding screen. Browser Back follows history. A link opened in a fresh tab need not have a previous in-app entry. A selection in the roomy workspace can replace an existing panel without adding each tab to history. A drawer, picker or editor can take the gesture or key before the page does. A remote desktop and an embedded app can own their input.
+A narrow chat’s arrow and a completed swipe can reveal the list. A panel’s Back targets its own chat, even when another panel was the preceding screen. Browser Back follows history. A link to the chat that is open already adds no entry, so one swipe still leaves it. A link opened in a fresh tab need not have a previous in-app entry. A selection in the roomy workspace can replace an existing panel without adding each tab to history. A drawer, picker or editor can take the gesture or key before the page does. A remote desktop and an embedded app can own their input.
 
 New agent illustrates why navigation and submission are independent: a start can succeed after the owner swiped away. A return during a swipe waits to see whether it completed. A cancelled swipe can still enter the new chat. If the owner left, the list catches up without taking over a new screen. A failed background start returns its words to New agent and reports the failure.
 

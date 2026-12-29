@@ -2951,26 +2951,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(
       worker.api("PUT", "/cost-settings", { sleep: { quiet: 0, programs: 5, used: 20 } }),
     ).rejects.toThrow("not as expected");
-    const { until, during } = await openPage("/cost", { width: 390, height: 844 });
+    const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
     await during(async () => {
       const row = `document.querySelector('[role="group"][aria-label="Idle sandboxes"]')`;
       await until(
         `(() => { const head = ${row}?.querySelector('.item-head'); if (head?.ariaExpanded === 'false') head.click(); return head?.ariaExpanded === 'true'; })()`,
       );
       await until(
-        `(() => { const select = ${row}.querySelector('select'); if (select === null) return false; select.value = '5'; select.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`,
+        `(() => { const input = ${row}.querySelector('input'); input?.focus(); input?.select(); return input !== null && document.activeElement === input; })()`,
       );
+      await page.type("90");
       await until(
         `(() => { const save = [...${row}.querySelectorAll('button')].find((one) => one.textContent === 'Save'); save?.click(); return save !== undefined; })()`,
       );
-      await until(`${row}.innerText.includes('Stop after 5 minutes')`);
+      await until(`${row}.innerText.includes('Stop after 90 minutes')`);
     });
     expect(await settings()).toMatchObject({
       alerts: { then: "fix" },
-      sleep: { quiet: 5, programs: 5, used: 20 },
+      sleep: { quiet: 90, programs: 5, used: 20 },
     });
     const id = await start("/told It also stops");
-    await says(id, "assistant", "Told: It also stops while nothing happens there: 5 minutes after");
+    await says(
+      id,
+      "assistant",
+      "Told: It also stops while nothing happens there: 90 minutes after",
+    );
     await worker.api("PUT", "/cost-settings", { sleep: { quiet: 1, programs: 5, used: 20 } });
     await worker.api("POST", `/agents/${id}/messages`, { text: "/told It also stops" });
     await says(id, "assistant", "60 seconds after your last command, or 5 minutes when a program");
@@ -5557,6 +5562,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${BOX}.blur()`);
       await leaves(874);
       await endsBy(741, 874);
+      // As an iPhone had it, which took a keyboard that was gone for one as high as the screen.
+      await leaves(488);
+      await page.run(`${BOX}.focus()`);
+      await endsBy(400, 488);
+      await leaves(-62);
+      await endsBy(741, 874);
     });
   });
 
@@ -6031,6 +6042,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );
       }
+    });
+  });
+
+  it("goes back with a swipe from a chat that a link in it led to again", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await worker.api("POST", `/agents/${id}/messages`, { text: `More in ${id}` });
+    await says(id, "assistant", "You said: More in");
+    const phone = await openThreads();
+    await phone.page.enableTouch();
+    const link = `.chat .answer a[href="/a/${id}"]`;
+    await phone.during(async () => {
+      await phone.openRow(id);
+      await phone.until(`document.querySelector(${JSON.stringify(link)}) !== null`);
+      const { value: before } = await phone.page.run("history.length");
+      await phone.press(link);
+      expect(await phone.page.run("history.length")).toEqual({ value: before });
+      // An entry of its own for the same chat, as an older page left it.
+      await phone.page.run(
+        `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,
+      );
+      await phone.page.touch("touchStart", 100, 400);
+      for (const x of [130, 180, 240, 300]) {
+        await phone.page.touch("touchMove", x, 400);
+      }
+      await phone.page.touch("touchEnd");
+      await phone.until(`history.state.from === "/" && (() => {
+        const chat = document.querySelector("main > .agent");
+        return chat.style.translate === "" && document.querySelector("main").dataset.peek === undefined
+          && chat.contains(document.elementFromPoint(200, 400));
+      })()`);
+    });
+  });
+
+  it("keeps a chat straight that search opens at a message while it slides in", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `A zebra. ${"More. ".repeat(200)}`,
+    });
+    await says(id, "assistant", "You said: A zebra");
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press('.list button[aria-label="Search"]');
+      await phone.until(`document.querySelector(".palette input") !== null`);
+      await phone.page.run(`document.querySelector(".palette input").focus()`);
+      await phone.page.type("zebra");
+      const found = `.palette [role="group"][aria-label="Said in"] a`;
+      await phone.until(`document.querySelector(${JSON.stringify(found)}) !== null`);
+      await phone.page.run(`(() => {
+        window.sideways = 0;
+        const look = () => {
+          window.sideways = Math.max(window.sideways, ...["main", "#root", "body", "html"].map(
+            (one) => document.querySelector(one).scrollLeft));
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await phone.press(found);
+      await phone.until(`document.querySelector(".chat [data-linked]") !== null`);
+      await phone.until(`document.documentElement.dataset.nav === undefined`);
+      expect(await phone.page.run("window.sideways")).toEqual({ value: 0 });
     });
   });
 

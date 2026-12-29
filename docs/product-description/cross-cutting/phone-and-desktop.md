@@ -103,7 +103,7 @@ Source: `web/main.tsx`, `web/page.css`, `web/chat.tsx`, `web/drag-new.ts`, `web/
 
 **Phone and desktop.** Bottom insets protect the composer, list, sheet, changed files, portal, Settings and Usage. A device with no inset adds none. On touch screens, space around a small control can be part of its target. For example, the 24 px Copy address icon in a portal takes a 44 px tap between Reload and Open. Adjacent lines in a diff and columns in a 90-day chart stay close together. Tap anywhere across a line to comment or slide along the chart to read individual days.
 
-**Keyboard and assistive technology.** Fine hover exposes row icons. Tap a timestamp for its full date and time; with a mouse, hover instead. Reduced motion stops the small cloud that marks work and loading.
+**Keyboard and assistive technology.** Fine hover exposes row icons. Tap a timestamp for its full date and time; with a mouse, hover instead. Reduced motion stops the small clouds that mark where an agent stands and what loads.
 
 ## Edge cases
 

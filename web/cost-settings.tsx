@@ -1,6 +1,7 @@
 import { Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { isMinutes } from "../src/cost-settings.ts";
 import type { AfterJump, CostAlerts, CostSettings, SandboxSleep } from "../src/cost-settings.ts";
 import { api } from "./api.ts";
 import { askInNew } from "./cost-ask.tsx";
@@ -12,11 +13,8 @@ const AFTER: ReadonlyArray<{ value: AfterJump; label: string }> = [
   { value: "nothing", label: "Do nothing" },
 ];
 
-// agent-default (not a user rule): 2026-12-29 — what each choice offers.
+// agent-default (not a user rule): 2026-12-29 — the multiples offered.
 const TIMES = [2, 3, 5, 10];
-const QUIET = [1, 2, 5, 10, 20];
-const PROGRAMS = [2, 5, 10, 20, 30, 60];
-const USED = [5, 10, 20, 30, 60];
 
 const minutesText = (minutes: number): string =>
   minutes === 1 ? "1 minute" : `${minutes} minutes`;
@@ -50,7 +48,7 @@ function Pick({
   );
 }
 
-function Dollars({
+function Amount({
   label,
   value,
   onChange,
@@ -153,12 +151,12 @@ function AlertsForm({
             }))}
             onChange={(next) => setTimes(Number(next))}
           />
-          <Dollars
+          <Amount
             label="and at least, in US dollars a day"
             value={typedLeast}
             onChange={setLeast}
           />
-          <Dollars
+          <Amount
             label="Or all of Cloudflare, in US dollars a day"
             value={typedDay}
             onChange={setDay}
@@ -191,24 +189,21 @@ function SleepForm({
   save: (next: SandboxSleep) => Promise<void>;
   onSaved: () => void;
 }) {
-  const [sleep, setSleep] = useState(kept);
-  const pick = (label: string, key: keyof SandboxSleep, offered: ReadonlyArray<number>) => (
-    <Pick
-      label={label}
-      value={sleep[key]}
-      options={withKept(offered, kept[key]).map((value) => ({ value, label: minutesText(value) }))}
-      onChange={(next) => setSleep({ ...sleep, [key]: Number(next) })}
-    />
-  );
+  const [quiet, setQuiet] = useState(String(kept.quiet));
+  const [programs, setPrograms] = useState(String(kept.programs));
+  const [used, setUsed] = useState(String(kept.used));
+  const sleep = { quiet: Number(quiet), programs: Number(programs), used: Number(used) };
+  const isReady = Object.values(sleep).every(isMinutes);
   return (
     <SaveForm
-      isReady
+      isReady={isReady}
       save={() => save(sleep)}
       onSaved={onSaved}
       beside={
         <button
           type="button"
           className="plain"
+          disabled={!isReady}
           onClick={() => void askInNew(backTest(kept, sleep))}
         >
           Test on past days
@@ -219,9 +214,17 @@ function SleepForm({
         Sooner costs less. A stopped sandbox keeps its files, but the next command waits for it to
         start again, and programs that ran in it have ended.
       </p>
-      {pick("After an agent’s last command", "quiet", QUIET)}
-      {pick("While a program still waits there", "programs", PROGRAMS)}
-      {pick("After you used it or wrote to its agent", "used", USED)}
+      <Amount label="Minutes after an agent’s last command" value={quiet} onChange={setQuiet} />
+      <Amount
+        label="Minutes while a program still waits there"
+        value={programs}
+        onChange={setPrograms}
+      />
+      <Amount
+        label="Minutes after you used it or wrote to its agent"
+        value={used}
+        onChange={setUsed}
+      />
     </SaveForm>
   );
 }
