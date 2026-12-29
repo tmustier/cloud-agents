@@ -1556,7 +1556,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(parent, "assistant", 'Child agent "Scout"');
     const child = (await rows("/agents")).find((row) => row["parentId"] === parent);
     const id = String(child?.["id"]);
-    await says(id, "assistant", "invented-commit");
+    await says(id, "assistant", "NO_REPLY");
+    const said = (await rows(`/agents/${id}/transcript`)).filter(
+      (line) => line["role"] === "assistant",
+    );
+    expect(said).toMatchObject([{ text: "NO_REPLY" }]);
     await worker.api("POST", `/agents/${parent}/messages`, {
       text: `/agent_send ${JSON.stringify({ id, text: "What actually shipped?" })}`,
     });
