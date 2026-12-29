@@ -47,6 +47,9 @@ export type AgentAsk = {
 };
 
 /** An agent in the Worker's list (`GET /agents`). */
+/** The `activity` of an agent at work whose conversation is being summarized to make room. */
+export const COMPACTING = "Compacting the conversation";
+
 export type AgentRow = {
 	readonly id: string;
 	readonly owner?: string | undefined;

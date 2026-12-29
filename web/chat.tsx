@@ -20,7 +20,7 @@ import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { errorText, queuedRow, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import { ChatCover, Loading, BusyCloud } from "./cloud.tsx";
+import { ChatCover, Loading, BusyCloud, PosingCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
@@ -1013,6 +1013,10 @@ export function Chat({
         : undefined,
     workingPresence.mounted,
   );
+  const showsSqueeze = useRetained(
+    showsWorking ? isCompacting && !isBehind : undefined,
+    workingPresence.mounted,
+  );
   const toEndPresence = usePresence(away, TO_END_EXIT_MS);
   const hasAgent = agent !== undefined;
   const portalTitle =
@@ -1275,7 +1279,7 @@ export function Chat({
                 <div className="reveal-inner">
                   <p className="aside">
                     <span className="sign">
-                      <BusyCloud />
+                      {showsSqueeze === true ? <PosingCloud pose="compacting" /> : <BusyCloud />}
                     </span>
                     {workingLabel}
                   </p>

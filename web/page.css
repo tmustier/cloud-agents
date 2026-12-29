@@ -1251,6 +1251,20 @@ p.under {
   fill: var(--cloud-toys);
 }
 
+/* As far in as this while nothing moves. */
+.squeezed {
+  transform-origin: 50.5px 51px;
+  scale: 0.72 0.94;
+}
+
+.squeezed + .paws > :first-child {
+  translate: 10px;
+}
+
+.squeezed + .paws > :last-child {
+  translate: -10px;
+}
+
 /* Where the balls are while nothing moves. */
 .balls > :nth-child(1) {
   translate: -15px -21px;
@@ -1277,12 +1291,24 @@ p.under {
     animation: look-round 1.2s linear infinite;
   }
 
-  .paws > * {
+  .busy > .paws > * {
     animation: toss 600ms ease-in-out infinite;
   }
 
-  .paws > :last-child {
+  .busy > .paws > :last-child {
     animation-delay: -300ms;
+  }
+
+  .squeezed {
+    animation: squeeze 2s ease-in-out infinite;
+  }
+
+  .squeezed + .paws > * {
+    animation: press 2s ease-in-out infinite;
+  }
+
+  .squeezed + .paws > :last-child {
+    animation-name: press-back;
   }
 
   .balls > * {
@@ -1362,6 +1388,89 @@ p.under {
 
   100% {
     translate: -30px 8px;
+  }
+}
+
+/* In two goes, held, and out again. */
+@keyframes squeeze {
+  0%,
+  100% {
+    scale: 1 1;
+  }
+
+  25% {
+    scale: 0.82 1;
+  }
+
+  35% {
+    scale: 0.87 0.99;
+  }
+
+  60% {
+    scale: 0.64 0.92;
+  }
+
+  76% {
+    scale: 0.64 0.92;
+  }
+
+  88% {
+    scale: 1.07 1.05;
+  }
+}
+
+/* As far as `squeeze` moves the cloud's side. */
+@keyframes press {
+  0%,
+  100% {
+    translate: 0;
+  }
+
+  25% {
+    translate: 6.4px;
+  }
+
+  35% {
+    translate: 4.6px;
+  }
+
+  60% {
+    translate: 12.8px;
+  }
+
+  76% {
+    translate: 12.8px;
+  }
+
+  88% {
+    translate: -2.5px;
+  }
+}
+
+@keyframes press-back {
+  0%,
+  100% {
+    translate: 0;
+  }
+
+  25% {
+    translate: -6.4px;
+  }
+
+  35% {
+    translate: -4.6px;
+  }
+
+  60% {
+    translate: -12.8px;
+  }
+
+  76% {
+    translate: -12.8px;
+  }
+
+  88% {
+    translate: 2.5px;
   }
 }
 
