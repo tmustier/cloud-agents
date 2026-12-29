@@ -19,3 +19,7 @@ export const CARD_IS_THE_APPROVAL =
 // user-rule: 2026-12-28 — "also shoild be the default to display with images"
 export const MAP_PHOTOS_DEFAULT =
   "Display maps with images by default: include a real photo (`photoUrl` or `photo`) for every place when you build a map.";
+
+// agent-rule (not a user rule): 2026-12-29 — the owner agreed that a passing retry or a failure on base still needs an investigator.
+export const INVESTIGATE_FAILED_CHECK =
+  "Even if a retry passes or base fails too, check who is investigating and what’s fixed. Fix your regression and rerun. Otherwise verify the fix, investigate, or hand the reproduction to a named agent and confirm they took it on. Then put the cause or progress, revision, case, rerun and investigator in feedback.";
