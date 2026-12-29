@@ -2327,6 +2327,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/radius");
   });
 
+  it("has agents run on Azure and on Amazon Bedrock, by key, deployment and region", async () => {
+    const addKey = async (provider: string, ...answers: ReadonlyArray<string>) => {
+      let { json } = await worker.api("POST", "/logins", { provider, method: "api_key" });
+      const id = isJsonObject(json) ? String(json["id"]) : "";
+      for (const answer of answers) {
+        ({ json } = await worker.api("POST", `/logins/${id}`, { answer }));
+      }
+      expect(json).toMatchObject({ state: "done" });
+    };
+    await addKey("azure", "offline-key", "house", "gpt-6.2-sol=our-sol");
+    await says(
+      await start("Hello", { model: "azure/gpt-6.2-sol" }),
+      "assistant",
+      "Azure says hello as our-sol",
+    );
+    await addKey("amazon-bedrock", "iam", "OFFLINE", "secret", "eu-west-2");
+    const model = "amazon-bedrock/eu.anthropic.claude-sonnet-5-5";
+    await says(
+      await start("Hello", { model }),
+      "assistant",
+      "Bedrock says hello from eu-west-2 as eu.anthropic.claude-sonnet-5-5",
+    );
+    const { json } = await worker.api("GET", "/models");
+    expect(JSON.stringify(json)).toContain('"amazon-bedrock/eu.');
+    expect(JSON.stringify(json)).not.toContain('"amazon-bedrock/us.');
+    await worker.api("DELETE", "/credentials/azure");
+    await worker.api("DELETE", "/credentials/amazon-bedrock");
+  });
+
   it("adds a provider that needs more than a key on the page, and one of the owner's own", async () => {
     const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
     const until = (expression: string) =>

@@ -5,6 +5,7 @@ import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import { isSummaryRequest } from "./brief-summaries.ts";
+import { azureByKey, bedrockByKey, vertexByKey } from "./cloud-providers.ts";
 import { providerWithLimitReasons } from "./chatgpt-limits.ts";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import type { CompactionSettings, JsonObject } from "@earendil-works/pi-durable";
@@ -52,33 +53,22 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
-/**
- * `provider` without its sign-in. Meta answers a request that has no `User-Agent` with a redirect to a web page, and
- * neither Pi's sign-in nor a Worker's `fetch` adds one.
- */
-function byKeyOnly(provider: Provider): Provider {
-  const { oauth: _, ...auth } = provider.auth;
-  return { ...provider, auth };
-}
-
-/**
- * Providers that need more than Pi's sign-in asks for: an AWS or Google Cloud login on the machine Pi runs on, or for
- * Azure the address of your own resource, which Pi reads from its environment.
- */
-const NEED_A_MACHINE: ReadonlySet<string> = new Set(["amazon-bedrock", "google-vertex", "azure"]);
-
-/** Pi's model providers that work here, some asked in a way of our own. */
+/** Pi's model providers, some asked in a way of our own. Those without chat models are left out. */
 export function modelProviders(): Array<Provider> {
   return builtinProviders()
-    .filter((provider) => !NEED_A_MACHINE.has(provider.id) && provider.getModels().length > 0)
+    .filter((provider) => provider.getModels().length > 0)
     .map((provider) => {
       switch (provider.id) {
         case "anthropic":
           return cachedForAnHour(provider);
-        case "meta":
-          return byKeyOnly(provider);
         case "openai-codex":
           return providerWithLimitReasons(overEvents(provider));
+        case "azure":
+          return azureByKey(provider);
+        case "amazon-bedrock":
+          return bedrockByKey(provider);
+        case "google-vertex":
+          return vertexByKey(provider);
         default:
           return provider;
       }

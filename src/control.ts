@@ -125,6 +125,7 @@ import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns 
 import type { SignInRow } from "./models";
 import { customProvider, withOwn } from "./own-providers";
 import type { CustomProvider, OwnProviders } from "./own-providers";
+import { namedToMeta } from "./meta-fetch";
 import type {
   CredentialSummary,
   FileRef,
@@ -154,6 +155,7 @@ import type { SlackCall } from "./slack-card-store";
 import { objectName } from "./object-name.ts";
 
 registerLazyOAuthFlows();
+globalThis.fetch = namedToMeta(globalThis.fetch);
 
 const jobThread = (channel: string, ts: string) => `slack-job:${JSON.stringify([channel, ts])}`;
 

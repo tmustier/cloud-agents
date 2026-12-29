@@ -1,4 +1,5 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
+import { RadiusSymbol } from "pi-roam-plugins/radius/radius-symbol.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
@@ -19,15 +20,19 @@ const BY_LINK = "browser";
 /** Asks for the provider's key, and whatever else it needs with one. */
 const BY_KEY = "api_key";
 
+const RADIUS = "radius";
 /** Shown before you add one. The others are found under "Add provider". */
 // agent-default (not a user rule): 2026-12-27
-const FIRST: ReadonlyArray<string> = ["anthropic", "openai-codex", "antigravity", "xai", "radius"];
+const USUAL: ReadonlySet<string> = new Set([
+  RADIUS,
+  "anthropic",
+  "antigravity",
+  "openai-codex",
+  "xai",
+]);
 
 const isListed = ({ provider, signedIn, isCustom }: SignInRow): boolean =>
-  signedIn !== undefined || isCustom === true || FIRST.includes(provider);
-
-const placeOf = ({ provider }: SignInRow): number =>
-  FIRST.includes(provider) ? FIRST.indexOf(provider) : FIRST.length;
+  signedIn !== undefined || isCustom === true || USUAL.has(provider);
 
 /** Where a sign-in made for a program on your computer ends, which a browser elsewhere can't load. */
 const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1)\b/;
@@ -53,6 +58,9 @@ function namesOf({ name, subscription }: SignInRow): { name: string; detail?: st
       };
 }
 
+const byName = (a: SignInRow, b: SignInRow): number =>
+  namesOf(a).name.localeCompare(namesOf(b).name);
+
 /** What can be used of a provider that you sign in to. */
 function waysOf(row: SignInRow): string {
   const { detail = "subscription" } = namesOf(row);
@@ -71,25 +79,34 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   }, [read]);
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
+  const radius = rows?.find(({ provider }) => provider === RADIUS);
+  const rowOf = (row: SignInRow, icon?: ReactNode) => (
+    <Item
+      key={row.provider}
+      {...namesOf(row)}
+      {...(row === radius && { detail: "Many models, one account" })}
+      icon={icon}
+      value={stateOf(row)}
+      isToDo={row.signedIn === undefined}
+    >
+      {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+    </Item>
+  );
   return (
     <>
       <Unread of={signIns} />
       {rows !== undefined && (
         <>
+          {radius !== undefined && (
+            <div className="radius">
+              <Group label="Radius">{rowOf(radius, <RadiusSymbol />)}</Group>
+            </div>
+          )}
           <Group label="Models">
             {rows
-              .filter(isListed)
-              .toSorted((a, b) => placeOf(a) - placeOf(b))
-              .map((row) => (
-                <Item
-                  key={row.provider}
-                  {...namesOf(row)}
-                  value={stateOf(row)}
-                  isToDo={row.signedIn === undefined}
-                >
-                  {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
-                </Item>
-              ))}
+              .filter((row) => row !== radius && isListed(row))
+              .toSorted(byName)
+              .map((row) => rowOf(row))}
           </Group>
           <Group label="New provider">
             <Item name="Add provider" isAdd isOpen={adding === "known"} onToggle={toggle("known")}>
@@ -134,7 +151,7 @@ function OtherProviders({
       const text = `${provider} ${name} ${subscription}`.toLowerCase();
       return words.every((word) => text.includes(word));
     })
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+    .toSorted(byName);
   return (
     <div className="fields directory">
       <Input
@@ -150,12 +167,12 @@ function OtherProviders({
           <li key={row.provider}>
             <div className="service">
               <span className="what">
-                <strong>{row.name}</strong>
+                <strong>{namesOf(row).name}</strong>
                 {row.signsIn && <span className="quiet">{waysOf(row)}</span>}
               </span>
               <Button
                 hierarchy="secondary"
-                aria-label={`${firstStep(row)}: ${row.name}`}
+                aria-label={`${firstStep(row)}: ${namesOf(row).name}`}
                 aria-expanded={picked === row.provider}
                 onClick={() => setPicked(picked === row.provider ? undefined : row.provider)}
               >
