@@ -3967,6 +3967,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(previewId, "assistant", "Photos: 1/1 places (1 from venue pages).");
   });
 
+  it("shows what each option looks like where it is chosen, and keeps that with the answer", async () => {
+    await onRunner("decides", async (cwd) => {
+      writeFileSync(join(cwd, "tabs.png"), DOT);
+      writeFileSync(
+        join(cwd, "menu.html"),
+        `<p id="which"></p><script>pi.onShow((label) => { which.textContent = label; });</script>`,
+      );
+      writeFileSync(join(cwd, "still.html"), "<p>The same for all</p>");
+      const asks = ask({
+        question: "Which menu?",
+        options: [
+          { label: "Tabs", about: "Always there.", shows: "tabs.png" },
+          { label: "Drawer", about: "Out of the way.", shows: "menu.html" },
+          { label: "Sheet", shows: "menu.html" },
+          { label: "Leave it" },
+        ],
+        pick: "Drawer",
+      });
+      const said = "I drew three menus.\n\nThe details come after the question.";
+      const where = { target: "runner:decides", cwd };
+      const refused = await start(asks.replaceAll("menu.html", "still.html"), where);
+      await says(refused, "assistant", "still.html is shown by several options");
+      expect(await listing(refused)).not.toHaveProperty("asks");
+
+      const id = await start(`${asks}\n/reply ${JSON.stringify(said)}`, where);
+      await says(id, "assistant", "I drew three menus.");
+      const { page, until, press, during, write } = await openPage(`/a/${id}`, {
+        width: 390,
+        height: 844,
+      });
+      const looked = `document.querySelector(".view[aria-current=true]")?.ariaLabel`;
+      await during(async () => {
+        await until(`${looked} === "Drawer, full size"`);
+        await until(
+          `(() => {
+            const at = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+            const [lead, card, choose, dock] = [".lead", ".questions", ".questions .choose", ".dock"].map(at);
+            const rest = [...document.querySelectorAll(".chat .spoken")].at(-1);
+            return (
+              lead.bottom <= card.top &&
+              card.bottom <= rest.getBoundingClientRect().top &&
+              rest.innerText.startsWith("The details") &&
+              lead.top >= 0 &&
+              choose.bottom <= dock.top
+            );
+          })()`,
+        );
+        await press(".view:first-child");
+        await until(`${looked} === "Tabs, full size"`);
+        await until(`document.querySelector(".view img").naturalWidth === 1`);
+        await press(".view[aria-current=true]");
+        await until(`document.querySelector(".whole b")?.textContent === "Tabs"`);
+        await press('.whole [aria-label="Next option"]');
+        await until(`document.querySelector(".whole b")?.textContent === "Drawer"`);
+        await press('.whole [aria-label="Next option"]');
+        await until(`document.querySelectorAll(".whole .live-page").length === 1`);
+        await press(".whole .less");
+        await until(
+          `document.querySelector(".whole") === null && ${looked} === "Sheet, full size"`,
+        );
+        await press(".more-words");
+        await until(`document.querySelector(".field").innerText.includes("Sheet")`);
+        await write("smaller");
+        await press('button[aria-label="Send"]');
+        await says(id, "user", "Which menu?\n→ Sheet, but smaller");
+        await until(
+          `document.querySelector(".answered b")?.textContent === "Sheet, but smaller" && document.querySelector(".answered .thumb") !== null && document.querySelector(".questions") === null`,
+        );
+        await press(".answered .thumb");
+        await until(`document.querySelector(".whole b")?.textContent === "Sheet"`);
+        expect((await page.run(`document.querySelector(".whole .choose") === null`)).value).toBe(
+          true,
+        );
+        await press(".whole .less");
+      });
+
+      const other = await start(
+        ask(
+          {
+            question: "Release it?",
+            shows: "tabs.png",
+            options: [{ label: "Yes" }, { label: "No" }],
+          },
+          { question: "Tell Grace?" },
+          { question: "Which name?" },
+        ),
+        where,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(other)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      const second = await openPage(`/a/${other}`);
+      await second.during(async () => {
+        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.press(".option");
+        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.press('[aria-label="Question before"]');
+        await second.until(`document.querySelector(".option")?.ariaPressed === "true"`);
+        await second.press(".option");
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".place-of")?.textContent === "3 of 3"`);
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".chat .held .thumb") !== null`);
+        await says(other, "user", "Release it?\n→ Yes");
+      });
+      expect(await listing(other)).not.toHaveProperty("asks");
+    });
+  });
+
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
     await onRunner("shows", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);

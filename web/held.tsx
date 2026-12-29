@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { problemOf, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -446,16 +446,21 @@ export function HeldPress({
   press: { said, ms, until },
   about,
   onUndo,
+  children,
 }: {
   press: Press;
   about: string;
   onUndo: () => void;
+  /** What it looks like. */
+  children?: ReactNode;
 }) {
   const now = useNow();
   return (
     <section className="approval held" aria-label={about} role="status">
+      {children}
       <span>
-        <b>{said}</b> · <span className="quiet">{about}</span>
+        <b>{said}</b>
+        {children === undefined && <span className="quiet"> · {about}</span>}
       </span>
       <Button hierarchy="secondary" onClick={onUndo}>
         Undo <span className="left">{Math.max(1, Math.ceil((until - now) / 1000))}</span>

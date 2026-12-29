@@ -32,11 +32,14 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { Questions } from "./questions.tsx";
+import type { AboutAsk } from "./questions.tsx";
+import { askedNow, hasShown, lastSent } from "./shown.ts";
 import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
 import {
+  AskedContext,
   Below,
   ChatRow,
   Leaving,
@@ -118,6 +121,37 @@ const AT_END = 60;
 const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
+// agent-default (not a user rule): 2026-12-29 — less above an answer that asks, so that its question and buttons fit under it.
+const ABOVE_LEAD = 8;
+
+/** Whether the end of a question is in view, where the way to the end would cover its buttons. */
+function showsButtons(card: Element | null, scroller: Element): boolean {
+  if (card === null) {
+    return false;
+  }
+  const { bottom } = card.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  return bottom > view.top && bottom < view.bottom;
+}
+
+/** What to open a conversation at that waits for an answer: the result over its question, or the question where a small screen can't hold both. */
+function askTop(scroller: Element): { top: number; above: number } | undefined {
+  const lead = scroller.querySelector(".lead");
+  const card = scroller.querySelector(".questions, .approval");
+  if (lead !== null) {
+    const { top } = lead.getBoundingClientRect();
+    const bottom = (card ?? lead).getBoundingClientRect().bottom;
+    if (card === null || bottom - top <= scroller.clientHeight - underBar(scroller) - ABOVE_LEAD) {
+      return { top, above: ABOVE_LEAD };
+    }
+  }
+  return card === null
+    ? undefined
+    : {
+        top: card.getBoundingClientRect().top,
+        above: lead === null ? ABOVE_ANSWER : ABOVE_LEAD,
+      };
+}
 
 /** How much of a conversation's top its bar covers, on a phone. */
 const underBar = (scroller: Element) =>
@@ -210,6 +244,25 @@ export function Chat({
     [known, live, names, me],
   );
   const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
+  const asks = rawAsks ?? agent?.asks;
+  const isAsked =
+    asks !== undefined && asks.length > 0 && access === "owner" && agent?.archivedAt === undefined;
+  /** What the agent sent last, when its one question doesn't say what it is about. */
+  const guess = useMemo(
+    () =>
+      isAsked && asks.length === 1 && asks[0] !== undefined && !hasShown(asks[0])
+        ? lastSent(rows)
+        : undefined,
+    [asks, isAsked, rows],
+  );
+  const askedContext = useMemo(() => {
+    const now = askedNow(rows, isAsked ? asks : []);
+    return guess === undefined ? now : { ...now, files: new Set([...now.files, guess.id]) };
+  }, [asks, guess, isAsked, rows]);
+  const lastRow = rows.at(-1);
+  /** The answer that the open questions belong to: they stand under its first paragraph. */
+  const leading =
+    isAsked && !isOpen && lastRow?.kind === "answer" && !lastRow.writing ? lastRow : undefined;
   const waiting = useMemo(
     () =>
       (live?.queued ?? []).flatMap((message) => {
@@ -281,6 +334,7 @@ export function Chat({
     onOptimisticSeen,
   );
   const composer = useRef<ComposerActions<MessageChip>>(null);
+  const [answers] = useState(() => new LiveAnswers());
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -376,6 +430,20 @@ export function Chat({
       skipNextToEnd.current = true;
     }
   }, [isOpen, rows]);
+  const leadingKey = leading?.key;
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (leadingKey === undefined || element === null || !atEnd.current) {
+      return;
+    }
+    toEnd();
+    const ask = askTop(element);
+    const top = element.getBoundingClientRect().top + underBar(element);
+    if (ask !== undefined && ask.top < top + ask.above) {
+      element.scrollTop += ask.top - top - ask.above;
+      atEnd.current = false;
+    }
+  }, [leadingKey, toEnd]);
   useLayoutEffect(() => {
     if (skipNextToEnd.current) {
       skipNextToEnd.current = false;
@@ -396,14 +464,14 @@ export function Chat({
     }
     isPlaced.current = true;
     const top = element.getBoundingClientRect().top + underBar(element);
-    const goTo = (start: number) => {
+    const goTo = (start: number, above = ABOVE_ANSWER) => {
       atEnd.current = false;
-      element.scrollTop += start - top - ABOVE_ANSWER;
+      element.scrollTop += start - top - above;
     };
-    const ask = element.querySelector(".questions, .approval")?.getBoundingClientRect();
+    const ask = askTop(element);
     if (ask !== undefined) {
-      if (ask.top < top + ABOVE_ANSWER) {
-        goTo(ask.top);
+      if (ask.top < top + ask.above) {
+        goTo(ask.top, ask.above);
       }
       return;
     }
@@ -529,6 +597,11 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
+  const sayMore = ({ id: ask, question, option }: AboutAsk) => {
+    answers.begin({ kind: "reply", id: `reply:${ask}`, label: option, question, option });
+    composer.current?.focus();
+  };
+
   const comment = useCallback((path: string, { row, text, isStale }: LineComment) => {
     const line = row.kind === "remove" ? row.old : row.new;
     composer.current?.insert(
@@ -544,7 +617,6 @@ export function Chat({
     );
   }, []);
 
-  const [answers] = useState(() => new LiveAnswers());
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const plan = useMemo(
@@ -1013,7 +1085,7 @@ export function Chat({
             const element = event.currentTarget;
             atEnd.current =
               element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
-            setAway(!atEnd.current);
+            setAway(!atEnd.current && !showsButtons(element.querySelector(".questions"), element));
           }}
         >
           {needsDragStrip && <DragStrip />}
@@ -1031,24 +1103,27 @@ export function Chat({
             {live === undefined && problem === undefined && onTheirWay.length === 0 && <Loading />}
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
-                <NodesContext value={nodes}>
-                  <SupersededViewsContext value={supersededViews}>
-                    {rows.map((row, index) => (
-                      <ChatRow
-                        key={row.key}
-                        row={row}
-                        agent={id}
-                        reader={reader}
-                        onQuote={access === "view" ? undefined : quote}
-                        onChange={access === "view" ? undefined : change}
-                        going={fresh && busy && index === newestRow}
-                        whole={whole}
-                        target={target}
-                        {...(index === newestRow && !busy && { landings: tracked })}
-                      />
-                    ))}
-                  </SupersededViewsContext>
-                </NodesContext>
+                <AskedContext value={askedContext}>
+                  <NodesContext value={nodes}>
+                    <SupersededViewsContext value={supersededViews}>
+                      {rows.map((row, index) => (
+                        <ChatRow
+                          key={row.key}
+                          row={row}
+                          agent={id}
+                          reader={reader}
+                          onQuote={access === "view" ? undefined : quote}
+                          onChange={access === "view" ? undefined : change}
+                          going={fresh && busy && index === newestRow}
+                          whole={whole}
+                          target={target}
+                          part={row === leading ? "lead" : undefined}
+                          {...(index === newestRow && !busy && { landings: tracked })}
+                        />
+                      ))}
+                    </SupersededViewsContext>
+                  </NodesContext>
+                </AskedContext>
               </AgentsContext>
             </LiveAnswersContext>
             {agent !== undefined && <PlanCard agent={agent} />}
@@ -1056,8 +1131,30 @@ export function Chat({
             {agent !== undefined && !archived && (
               <Questions
                 agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
-                onAnswered={refresh}
+                onAnswered={async () => {
+                  atEnd.current = true;
+                  toEnd();
+                  await refresh();
+                }}
+                sent={guess}
+                onWords={sayMore}
               />
+            )}
+            {leading !== undefined && (
+              <AgentsContext value={agents}>
+                <ChatRow
+                  key={`rest-${leading.key}`}
+                  row={leading}
+                  agent={id}
+                  reader={reader}
+                  onQuote={quote}
+                  going={false}
+                  whole={whole}
+                  target={undefined}
+                  part="rest"
+                  {...(!busy && { landings: tracked })}
+                />
+              </AgentsContext>
             )}
             <AgentsContext value={agents}>
               {waiting.map(({ row, steer }) => (

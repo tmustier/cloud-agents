@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { handBackOf } from "../web/hand-back.ts";
+import { handBackOf, leadOf } from "../web/hand-back.ts";
 
 describe("an answer that hands back work", () => {
   it("is its result, the proof line by line, and the rest under its parts' names", () => {
@@ -102,5 +102,16 @@ describe("an answer that hands back work", () => {
     "**Checked:**",
   ])("leaves %j as it is", (text) => {
     expect(handBackOf(text)).toBeUndefined();
+  });
+});
+
+describe("the first paragraph of an answer that asks", () => {
+  it.each([
+    ["It works.\n\n**Checked:** all.\n\nMore.", "It works.", "**Checked:** all.\n\nMore."],
+    ["## Done\n\nIt works.\n\n- one\n- two", "## Done\n\nIt works.", "- one\n- two"],
+    ["It works.", "It works.", ""],
+    ["See [the log].\n\nMore.\n\n[the log]: https://a.example", undefined, ""],
+  ])("cuts %j", (text, lead, rest) => {
+    expect(leadOf(text)).toEqual({ lead: lead ?? text, rest });
   });
 });

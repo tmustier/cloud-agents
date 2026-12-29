@@ -30,6 +30,7 @@ import { PlainMenuButton } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
 import { OffersContext, useOffered } from "./offered.ts";
 import { Questions } from "./questions.tsx";
+import { lastSent } from "./shown.ts";
 import { nextDue } from "./scheduled.ts";
 import { followSwipes } from "./swipe.ts";
 
@@ -235,7 +236,7 @@ function useLeaving(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
-const NOT_FROM = "input, textarea, pre, table, .slippy, .strip, .live-page, .code";
+const NOT_FROM = "input, textarea, pre, table, .slippy, .strip, .views, .live-page, .code";
 
 /** Swipes a card to the left. */
 function usePutOffSwipe(ref: RefObject<HTMLElement | null>, onPutOff: () => void): void {
@@ -377,12 +378,7 @@ function What({
     case "approval":
       return <ApprovalCard approval={item.approval} asker={undefined} isFirst leaves />;
     case "questions":
-      return (
-        <>
-          <Questions agent={agent} onAnswered={refresh} leaves />
-          <LastSaid agent={agent} isFolded />
-        </>
-      );
+      return <Asking agent={agent} refresh={refresh} />;
     case "failure":
       return <Failure agent={agent} done={() => dismiss(key)} refresh={refresh} />;
     case "missed":
@@ -391,6 +387,16 @@ function What({
     case "result":
       return <Told item={item} dismiss={dismiss} refresh={refresh} onOpen={onOpen} />;
   }
+}
+
+function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
+  const last = useLastSaid(agent);
+  return (
+    <>
+      <Questions agent={agent} onAnswered={refresh} leaves sent={last.said?.sent} />
+      <Said {...last} agent={agent} isFolded />
+    </>
+  );
 }
 
 /** What an agent said, which reading settles. */
@@ -546,6 +552,7 @@ function useLastSaid({ id, updatedAt }: AgentRow) {
       const seen = {
         ...row,
         agents: [],
+        asked: [],
         files: row.files.filter(({ contentType }) => contentType.startsWith("image/")),
       };
       return seen.files.length + seen.pictures.length + seen.changes.length === 0 ? [] : [seen];
@@ -554,13 +561,21 @@ function useLastSaid({ id, updatedAt }: AgentRow) {
       .slice(from + 1)
       .flatMap((row) => (row.kind === "made" ? row.files : []))
       .filter(({ contentType }) => isLivePage(contentType)).length;
-    return { text: answer?.text, made: made.slice(-1), pages };
+    return { text: answer?.text, made: made.slice(-1), pages, sent: lastSent(rows) };
   }, [chat]);
   return { said, isRead };
 }
 
-function LastSaid({ agent, isFolded = false }: { agent: AgentRow; isFolded?: boolean }) {
-  const { said, isRead } = useLastSaid(agent);
+function LastSaid({ agent }: { agent: AgentRow }) {
+  return <Said {...useLastSaid(agent)} agent={agent} />;
+}
+
+function Said({
+  agent,
+  said,
+  isRead,
+  isFolded = false,
+}: ReturnType<typeof useLastSaid> & { agent: AgentRow; isFolded?: boolean }) {
   if (said?.text === undefined) {
     return isRead || isFolded ? null : <Loading />;
   }

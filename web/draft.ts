@@ -6,7 +6,8 @@ import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./un
 
 /**
  * A chip in a message: an attached file, which the server has once it has `file`, an answer quoted whole, a file the agent has, a
- * comment on a line it changed, or what was picked in a live page, whose `state` lets that page draw it again.
+ * comment on a line it changed, what was picked in a live page, whose `state` lets that page draw it again, or the
+ * option of a question that the words after it are about.
  */
 export type MessageChip =
   | {
@@ -21,7 +22,8 @@ export type MessageChip =
   | { kind: "quote"; id: string; label: string; text: string }
   | { kind: "path"; id: string; label: string; path: string }
   | { kind: "comment"; id: string; label: string; on: string; code: string; text: string }
-  | { kind: "answer"; id: string; label: string; page: string; text: string; state: unknown };
+  | { kind: "answer"; id: string; label: string; page: string; text: string; state: unknown }
+  | { kind: "reply"; id: string; label: string; question: string; option: string };
 
 export type Message = ComposerValue<MessageChip>;
 
@@ -55,7 +57,7 @@ export function toSend(message: Message): Written {
     return needsSpace ? [" ", part] : [part];
   });
   const text = spaced
-    .map((part) => {
+    .map((part, index) => {
       if (typeof part === "string") {
         return part;
       }
@@ -73,6 +75,20 @@ export function toSend(message: Message): Written {
       }
       if (part.kind === "answer") {
         return `\n\n${part.text}\n\n`;
+      }
+      if (part.kind === "reply") {
+        const after = spaced
+          .slice(index + 1)
+          .find((one) => typeof one !== "string" || /\S/.test(one));
+        const joined =
+          after === undefined
+            ? ""
+            : typeof after !== "string"
+              ? "\n\n"
+              : /^\s*but\b/i.test(after)
+                ? ","
+                : ", but ";
+        return `\n\n${part.question}\n→ ${part.option}${joined}`;
       }
       if (part.file !== undefined) {
         files.push(part.file.id);

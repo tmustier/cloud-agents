@@ -1,12 +1,17 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
+import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
+import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
 import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
+import { BackIcon, PenIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
+import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
 const HOLD_MS = 5000;
@@ -15,25 +20,42 @@ const EXIT_MS = 200;
 type Reply = { text: string; own: boolean };
 const NONE: ReadonlyMap<string, Reply> = new Map();
 
+/** A question and the option its owner wants to say more about. */
+export type AboutAsk = { id: string; question: string; option: string };
+
 /**
  * An agent's open questions, each with its options and which one it would take. A lone question is answered by one
- * press; of several, whichever are answered go together, and the others stay open.
+ * press; of several, whichever are answered go together, and the others stay open. Those with something to look at are
+ * asked one after another, and one that was skipped is closed.
  */
 export function Questions({
   agent,
   onAnswered,
   leaves = false,
+  sent: lastSent,
+  onWords,
 }: {
   agent: AgentRow;
   onAnswered: () => Promise<void>;
   /** Whether they go once answered, so that a line on the page offers to take the answer back. */
   leaves?: boolean;
+  /** What the agent sent last, for a lone question that doesn't say what it is about. */
+  sent?: TimelineFile | undefined;
+  /** Puts an option in the message box, to be sent with more words. */
+  onWords?: ((about: AboutAsk) => void) | undefined;
 }) {
   const [picked, setPicked] = useState(NONE);
+  const [looks, setLooks] = useState<ReadonlyMap<string, number>>(new Map());
+  const [turn, setTurn] = useState(0);
   const section = useRef<HTMLElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
-  const asks = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
+  const open = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
+  const [lone] = open;
+  const isGuess =
+    open.length === 1 && lone !== undefined && !hasShown(lone) && lastSent !== undefined;
+  const asks = isGuess ? [{ ...lone, shows: lastSent }] : open;
+  const isPaged = asks.some(hasShown);
   const key = asks.map(({ id }) => id).join(" ");
   const held = presses.get(key);
   const answersOf = (of: ReadonlyMap<string, Reply>) =>
@@ -43,15 +65,22 @@ export function Questions({
     });
   const forget = (ids: ReadonlyArray<string>) =>
     setPicked((before) => new Map([...before].filter(([id]) => !ids.includes(id))));
-  const answer = (of: ReadonlyMap<string, Reply>) => {
+  const answer = (of: ReadonlyMap<string, Reply>, closes: ReadonlyArray<string> = []) => {
     const answers = answersOf(of);
     const once = crypto.randomUUID();
     press(key, {
       said: answers.map(({ text }) => text).join(" · "),
       ms: HOLD_MS,
       ...(leaves && { about: asksLine(asks) }),
-      answers: { agentId: agent.id, ids: answers.map(({ id }) => id), at: Date.now() },
+      answers: {
+        agentId: agent.id,
+        ids: [...answers.map(({ id }) => id), ...closes],
+        at: Date.now(),
+      },
       send: async () => {
+        if (closes.length > 0) {
+          await api.skip(agent.id, closes);
+        }
         await api.answer(agent.id, answers, once);
         forget(answers.map(({ id }) => id));
         await onAnswered();
@@ -87,6 +116,29 @@ export function Questions({
       setPicked(updated);
     }
   };
+  const at = Math.min(turn, asks.length - 1);
+  const goOn = (id: string, reply: Reply | undefined) => {
+    const updated = new Map(picked);
+    if (reply === undefined) {
+      updated.delete(id);
+    } else {
+      updated.set(id, reply);
+    }
+    setPicked(updated);
+    if (at < asks.length - 1) {
+      setTurn(at + 1);
+      return;
+    }
+    const answered = new Set(answersOf(updated).map((one) => one.id));
+    if (answered.size === 0) {
+      skip();
+    } else {
+      answer(
+        updated,
+        asks.flatMap((one) => (answered.has(one.id) ? [] : [one.id])),
+      );
+    }
+  };
   const ready = answersOf(picked).length;
   const isOver = asks.length === 0 || agent.access !== undefined || sent.has(key);
   const isHeld = !isOver && held !== undefined;
@@ -118,40 +170,69 @@ export function Questions({
   const write = (id: string, text: string) =>
     setPicked(new Map([...picked, [id, { text, own: true }]]));
   const isBlank = (id: string) => (picked.get(id)?.text.trim() ?? "") === "";
-  const next = asks.length === 1 ? asks[0] : asks.find(({ id }) => isBlank(id));
+  const now = isPaged ? asks[at] : undefined;
+  const look = now === undefined ? 0 : (looks.get(now.id) ?? firstOf(now));
+  const lookAt = (id: string, index: number) => setLooks(new Map([...looks, [id, index]]));
+  const next =
+    now !== undefined ? now : asks.length === 1 ? asks[0] : asks.find(({ id }) => isBlank(id));
+  const weighed = now !== undefined && isWeighed(now) ? now : undefined;
   const isAnswerable = !isOver && held === undefined;
+  const chosen = weighed?.options[look];
+  const choose = () => {
+    if (weighed !== undefined && chosen !== undefined) {
+      goOn(weighed.id, { text: chosen.label, own: false });
+    }
+  };
+  const reply = (ask: AgentAsk, text: string) =>
+    now === undefined ? pick(ask.id, text) : goOn(ask.id, { text, own: false });
   useOffered(
-    isAnswerable
-      ? [
-          ...(next === undefined
-            ? []
-            : next.options.map(({ label }, index) => ({
-                name: `answer-${index + 1}`,
-                label: `Answer: ${label}`,
-                run: () => {
-                  pick(next.id, label);
-                  section.current?.scrollIntoView({ block: "nearest" });
-                },
-              }))),
-          ...(next !== undefined && next.options.length > 0 && picked.get(next.id)?.own !== true
-            ? [
-                {
-                  name: `answer-${next.options.length + 1}`,
-                  label: "Answer in your own words",
-                  run: () => write(next.id, ""),
-                },
-              ]
-            : []),
-          ...(ready > 0
-            ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
-            : []),
-          {
-            name: "skip-questions",
-            label: asks.length === 1 ? "Skip the question" : "Skip the questions",
-            run: skip,
-          },
-        ]
-      : [],
+    !isAnswerable
+      ? []
+      : weighed !== undefined
+        ? [
+            ...weighed.options.map(({ label }, index) => ({
+              name: `answer-${index + 1}`,
+              label: `Look at: ${label}`,
+              run: () => lookAt(weighed.id, index),
+            })),
+            ...(chosen === undefined
+              ? []
+              : [{ name: "send-answers", label: `Choose: ${chosen.label}`, run: choose }]),
+            {
+              name: "skip-questions",
+              label: "Skip the question",
+              run: () => goOn(weighed.id, undefined),
+            },
+          ]
+        : [
+            ...(next === undefined
+              ? []
+              : next.options.map(({ label }, index) => ({
+                  name: `answer-${index + 1}`,
+                  label: `Answer: ${label}`,
+                  run: () => {
+                    reply(next, label);
+                    section.current?.scrollIntoView({ block: "nearest" });
+                  },
+                }))),
+            ...(next !== undefined && next.options.length > 0 && picked.get(next.id)?.own !== true
+              ? [
+                  {
+                    name: `answer-${next.options.length + 1}`,
+                    label: "Answer in your own words",
+                    run: () => write(next.id, ""),
+                  },
+                ]
+              : []),
+            ...(ready > 0
+              ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
+              : []),
+            {
+              name: "skip-questions",
+              label: asks.length === 1 || isPaged ? "Skip the question" : "Skip the questions",
+              run: () => (now === undefined ? skip() : goOn(now.id, undefined)),
+            },
+          ],
   );
   if (isOver) {
     return leaving === undefined ? null : (
@@ -171,17 +252,52 @@ export function Questions({
       ? []
       : [[ask.id, { text: ask.pick, own: false }] as const],
   );
+  const chosenOnes = asks.flatMap((ask) => {
+    const text = picked.get(ask.id)?.text;
+    const shown = text === undefined ? undefined : shownFor(askedOf(ask), text);
+    return shown === undefined
+      ? []
+      : [
+          <Thumb
+            key={ask.id}
+            options={[{ label: shown.label, shows: shown.file }]}
+            chosen={shown.label}
+          />,
+        ];
+  });
   return (
     <div ref={shell} className="card-morph" data-swapped={hasSwapped ? "" : undefined}>
       {held !== undefined ? (
-        <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />
+        <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)}>
+          {chosenOnes.length > 0 ? chosenOnes : undefined}
+        </HeldPress>
       ) : (
         <section
           ref={section}
           className="questions"
           aria-label={asks.length === 1 ? "Question" : "Questions"}
         >
-          {asks.map((ask) => (
+          {now !== undefined && (
+            <Paged
+              key={now.id}
+              ask={now}
+              note={isGuess ? lastSent?.note : undefined}
+              at={at}
+              count={asks.length}
+              look={look}
+              reply={picked.get(now.id)}
+              onBack={() => setTurn(at - 1)}
+              onLook={(index) => lookAt(now.id, index)}
+              onChoose={choose}
+              onPick={(text) => reply(now, text)}
+              onWrite={(text) => write(now.id, text)}
+              onSend={(text) => goOn(now.id, { text, own: true })}
+              onSkip={() => goOn(now.id, undefined)}
+              onWords={asks.length === 1 ? onWords : undefined}
+              problem={<Notice problem={problems.get(key)} />}
+            />
+          )}
+          {(isPaged ? [] : asks).map((ask) => (
             <Question
               key={ask.id}
               ask={ask}
@@ -193,38 +309,231 @@ export function Questions({
               onSend={() => answer(picked)}
             />
           ))}
-          <Notice problem={problems.get(key)} />
-          <div className="buttons">
-            {asks.length > 1 && (
-              <Button ref={ticks} disabled={ready === 0} onClick={() => answer(picked)}>
-                {ready === 0
-                  ? "Send"
-                  : ready === asks.length
-                    ? "Send all"
-                    : `Send ${ready} of ${asks.length}`}
-              </Button>
-            )}
-            {asks.length > 1 && picks.length > 0 && (
-              <Button
-                ref={ticks}
-                hierarchy="secondary"
-                onClick={() => setPicked(new Map([...picked, ...picks]))}
-              >
-                Take the agent’s picks
-              </Button>
-            )}
-            <button type="button" className="skip" onClick={skip}>
-              {asks.length === 1 ? "Skip" : "Skip all"}
-            </button>
-          </div>
+          {!isPaged && <Notice problem={problems.get(key)} />}
+          {!isPaged && (
+            <div className="buttons">
+              {asks.length > 1 && (
+                <Button ref={ticks} disabled={ready === 0} onClick={() => answer(picked)}>
+                  {ready === 0
+                    ? "Send"
+                    : ready === asks.length
+                      ? "Send all"
+                      : `Send ${ready} of ${asks.length}`}
+                </Button>
+              )}
+              {asks.length > 1 && picks.length > 0 && (
+                <Button
+                  ref={ticks}
+                  hierarchy="secondary"
+                  onClick={() => setPicked(new Map([...picked, ...picks]))}
+                >
+                  Take the agent’s picks
+                </Button>
+              )}
+              <button type="button" className="skip" onClick={skip}>
+                {asks.length === 1 ? "Skip" : "Skip all"}
+              </button>
+            </div>
+          )}
         </section>
       )}
     </div>
   );
 }
 
+/** One of the questions that have something to look at, with the way back to the one before. */
+function Paged({
+  ask,
+  note,
+  at,
+  count,
+  look,
+  reply,
+  onBack,
+  onLook,
+  onChoose,
+  onPick,
+  onWrite,
+  onSend,
+  onSkip,
+  onWords,
+  problem,
+}: {
+  ask: AgentAsk;
+  note: string | undefined;
+  at: number;
+  count: number;
+  look: number;
+  reply: Reply | undefined;
+  onBack: () => void;
+  onLook: (index: number) => void;
+  onChoose: () => void;
+  onPick: (text: string) => void;
+  onWrite: (text: string) => void;
+  onSend: (text: string) => void;
+  onSkip: () => void;
+  onWords: ((about: AboutAsk) => void) | undefined;
+  problem: ReactNode;
+}) {
+  const place =
+    count === 1 ? null : (
+      <span className="place-of">
+        {at > 0 && (
+          <button type="button" aria-label="Question before" onClick={onBack}>
+            <BackIcon />
+          </button>
+        )}
+        {at + 1} of {count}
+      </span>
+    );
+  if (isWeighed(ask)) {
+    return (
+      <Weighed
+        ask={ask}
+        place={place}
+        look={look}
+        onLook={onLook}
+        onChoose={onChoose}
+        onSend={onSend}
+        onSkip={onSkip}
+        onWords={onWords}
+        problem={problem}
+      />
+    );
+  }
+  return (
+    <>
+      <Question
+        ask={ask}
+        place={place}
+        isOnly
+        reply={reply}
+        hasKeys
+        onPick={onPick}
+        onWrite={onWrite}
+        onSend={() => onSend(reply?.text ?? "")}
+      >
+        {ask.shows !== undefined && (
+          <Views
+            options={[{ label: note ?? ask.question, shows: ask.shows }]}
+            look={0}
+            onLook={() => {}}
+          >
+            {note !== undefined && <p className="view-note">{note}</p>}
+          </Views>
+        )}
+      </Question>
+      {problem}
+      <div className="buttons">
+        <button type="button" className="skip" onClick={onSkip}>
+          Skip
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** A question whose options are looked at one by one. */
+function Weighed({
+  ask: { id, question, why, options, pick },
+  place,
+  look,
+  onLook,
+  onChoose,
+  onSend,
+  onSkip,
+  onWords,
+  problem,
+}: {
+  ask: AgentAsk;
+  place: ReactNode;
+  look: number;
+  onLook: (index: number) => void;
+  onChoose: () => void;
+  onSend: (text: string) => void;
+  onSkip: () => void;
+  onWords: ((about: AboutAsk) => void) | undefined;
+  problem: ReactNode;
+}) {
+  const [words, setWords] = useState<string>();
+  const label = options[look]?.label ?? "";
+  const picked = options.find((one) => one.label === pick);
+  const isWhyOfPick = picked !== undefined && picked.about === undefined;
+  return (
+    <div className="question weighed" role="group" aria-label={question}>
+      <div className="asks">
+        <h3>{question}</h3>
+        {place}
+      </div>
+      {why !== undefined && !isWhyOfPick && <p>{why}</p>}
+      <Views options={options} look={look} onLook={onLook} onChoose={onChoose} />
+      <div className="says" aria-live="polite">
+        {options.map((option, index) => (
+          <div key={option.label} aria-hidden={index !== look}>
+            <b>
+              {option.label}
+              {option === picked && <span className="pick">agent pick</span>}
+            </b>
+            {option.about ?? (option === picked && isWhyOfPick ? why : undefined)}{" "}
+            {option.effect !== undefined && <span className="quiet">{option.effect}</span>}
+          </div>
+        ))}
+      </div>
+      {words !== undefined && (
+        <form
+          className="own-words"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSend(withWords(label, words));
+          }}
+        >
+          <input
+            type="text"
+            aria-label={`More about: ${label}`}
+            placeholder={`${label}, but…`}
+            ref={focusOnce}
+            value={words}
+            onChange={(event) => setWords(event.target.value)}
+          />
+          <Button type="submit" disabled={words.trim() === ""}>
+            Send
+          </Button>
+        </form>
+      )}
+      {problem}
+      <div className="buttons">
+        <button type="button" className="skip" onClick={onSkip}>
+          Skip
+        </button>
+        <button ref={ticks} type="button" className="choose" onClick={onChoose}>
+          Choose this
+        </button>
+        <button
+          type="button"
+          className="more-words"
+          aria-label="Choose it and say more"
+          aria-expanded={onWords === undefined ? words !== undefined : undefined}
+          onClick={() => {
+            if (onWords === undefined) {
+              setWords(words === undefined ? "" : undefined);
+            } else {
+              onWords({ id, question, option: label });
+            }
+          }}
+        >
+          <PenIcon />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const focusOnce = (input: HTMLInputElement | null) => input?.focus();
+
 function Question({
   ask: { question, why, options, pick },
+  place,
+  children,
   isOnly,
   reply,
   hasKeys,
@@ -233,6 +542,9 @@ function Question({
   onSend,
 }: {
   ask: AgentAsk;
+  place?: ReactNode;
+  /** What it is about, above its options. */
+  children?: ReactNode;
   isOnly: boolean;
   reply: Reply | undefined;
   hasKeys: boolean;
@@ -252,10 +564,14 @@ function Question({
   }, [writes]);
   return (
     <div className="question" role="group" aria-label={question}>
-      <h3>{question}</h3>
+      <div className="asks">
+        <h3>{question}</h3>
+        {place}
+      </div>
       {why !== undefined && <p>{why}</p>}
+      {children}
       <div className="options">
-        {options.map(({ label, effect }, index) => (
+        {options.map(({ label, about, effect }, index) => (
           <button
             key={label}
             ref={ticks}
@@ -270,7 +586,9 @@ function Question({
             </kbd>
             <span>
               {label}
-              {effect !== undefined && <span className="quiet">{effect}</span>}
+              {(about ?? effect) !== undefined && (
+                <span className="quiet">{[about, effect].filter(Boolean).join(" ")}</span>
+              )}
             </span>
             {label === pick && <span className="pick">agent pick</span>}
           </button>

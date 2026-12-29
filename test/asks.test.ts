@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
-import { asksText, readAnswers, readAsks, settle, skip } from "../src/asks.ts";
-import type { Ask } from "../src/asks.ts";
+import {
+  asksText,
+  formatShown,
+  namedIn,
+  readAnswers,
+  readAsks,
+  settle,
+  sharedIn,
+  skip,
+  unshowable,
+} from "../src/asks.ts";
+import type { Ask, Shown } from "../src/asks.ts";
 
 const YES_NO = [{ label: "Yes", effect: "It goes out now." }, { label: "No" }];
 function asks(args: unknown, before: ReadonlyArray<Ask> = [], now = 5): Array<Ask> {
@@ -10,6 +20,13 @@ function asks(args: unknown, before: ReadonlyArray<Ask> = [], now = 5): Array<As
   }
   return read;
 }
+
+const file = (id: string, name: string, contentType = "image/png"): Shown => ({
+  id,
+  name,
+  contentType,
+  size: 1,
+});
 
 describe("questions to an agent's owner", () => {
   it("reads several, each with its options and the agent's pick", () => {
@@ -48,6 +65,53 @@ describe("questions to an agent's owner", () => {
     for (const [args, says] of wrong) {
       expect(() => asks(args)).toThrow(says);
     }
+  });
+
+  it("shows a picture or a page with a question and each option, and asks anew when one changes", () => {
+    const args = {
+      questions: [
+        {
+          question: "Which?",
+          shows: "all.png",
+          options: [
+            { label: "Tabs", about: "Always there.", effect: "I build it.", shows: "menu.html" },
+            { label: "Drawer", shows: "menu.html" },
+            { label: "Neither" },
+          ],
+        },
+      ],
+    };
+    expect(namedIn(args)).toEqual(["all.png", "menu.html"]);
+    expect(sharedIn(args)).toEqual(["menu.html"]);
+    const files = new Map([
+      ["all.png", file("1", "all.png")],
+      ["menu.html", file("2", "menu.html", "text/html")],
+    ]);
+    const read = (of: ReadonlyMap<string, Shown>, before: ReadonlyArray<Ask> = []) => {
+      const found = readAsks(args, before, 5, of);
+      return found instanceof Error ? [] : found;
+    };
+    const before = read(files);
+    expect(before).toMatchObject([
+      { shows: { id: "1" }, options: [{ shows: { id: "2" } }, { shows: { id: "2" } }, {}] },
+    ]);
+    expect(asksText(before)).toContain("- Tabs: Always there. I build it.");
+    expect(formatShown(before)).toHaveLength(1);
+    expect(formatShown(asks({ questions: [{ question: "A?" }] }))).toEqual([]);
+    expect(read(files, before)[0]?.id).toBe(before[0]?.id);
+    const redrawn = new Map([...files, ["menu.html", file("3", "menu.html", "text/html")]]);
+    expect(read(redrawn, before)[0]?.id).not.toBe(before[0]?.id);
+  });
+
+  it("says which files a question can't show", () => {
+    const page = { name: "a.html", contentType: "text/html; charset=utf-8" };
+    expect(unshowable({ name: "a.png", contentType: "image/png" }, undefined)).toBeUndefined();
+    expect(unshowable({ name: "a.pdf", contentType: "application/pdf" }, undefined)).toContain(
+      "neither a picture",
+    );
+    expect(unshowable(page, undefined)).toBeUndefined();
+    expect(unshowable(page, "<p>One for all</p>")).toContain("onShow");
+    expect(unshowable(page, "pi.onShow(draw)")).toBeUndefined();
   });
 
   it("keeps a question that is asked again, and withdraws those left out", () => {
