@@ -56,7 +56,8 @@ import { liveCall } from "./live-call.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
-import { prefersReducedMotion, useHeld, usePresence, useRetained } from "./held.tsx";
+import { prefersReducedMotion, useHeld, usePresence } from "./held.tsx";
+import { useRetained } from "./retained.ts";
 import {
   back,
   backTo,

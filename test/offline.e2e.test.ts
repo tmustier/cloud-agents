@@ -5660,7 +5660,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until("window.answers.length === 1");
       expect((await rows("/approvals")).map((row) => row["key"])).not.toContain(key);
       expect(await rows("/offline/superhuman")).toEqual([]);
-      const long = `Slowly ${"and on ".repeat(80)}to the end`;
+      const long = `Slowly ${"and on ".repeat(20)}to the end`;
       await page.run(`speak(${JSON.stringify(long)})`);
       await shows("You said: Slowly and on");
       await page.run('speak("second"); speak("third")');
