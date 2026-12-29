@@ -768,6 +768,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.shows("“nobody” is not an email address.");
       await field("Cc", "masha@example.com");
       await field("Text", "Sorry, we overslept.\n\nThomas");
+      await chat.until(`!document.body.innerText.includes("is not an email address")`);
       await picture("edit-fields.png");
       await button("Approve edits");
       await chat.shows("Approved as you edited it");

@@ -277,7 +277,15 @@ export function ApprovalCard({
               ))}
             </dl>
           )}
-          {letter !== undefined && <LetterFields letter={letter} onChange={setLetter} />}
+          {letter !== undefined && (
+            <LetterFields
+              letter={letter}
+              onChange={(next) => {
+                setLetter(next);
+                setRefused(undefined);
+              }}
+            />
+          )}
           {letter === undefined && body !== undefined && (
             <div className="letter" data-cut={isLong && !isOpen ? "" : undefined}>
               {body}
