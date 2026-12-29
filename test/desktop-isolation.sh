@@ -6,7 +6,8 @@ owner=(python3 -I /usr/local/sbin/desktop-chrome.py)
 other=$(mktemp -d)
 google-chrome-stable --headless --no-sandbox --no-first-run --user-data-dir="$other" --remote-debugging-port=0 about:blank </dev/null >"$other/browser.log" 2>&1 &
 headless=$!
-trap 'kill "$headless" 2>/dev/null || true; wait "$headless" || true; rm -rf "$other"' EXIT
+# Chrome's helpers can still write to its profile for a moment after it has ended.
+trap 'kill "$headless" 2>/dev/null || true; wait "$headless" || true; until rm -rf "$other"; do sleep .1; done' EXIT
 until test -s "$other/DevToolsActivePort"; do kill -0 "$headless"; sleep .1; done
 port=$(head -1 "$other/DevToolsActivePort")
 check() {
