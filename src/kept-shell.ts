@@ -13,6 +13,27 @@ import type { ShellProcess } from "./terminal";
 /** A dedicated daemon, so that a slow viewer does not stall tool calls on the same machine. */
 type Connect = (drain: () => Promise<void>) => Connection;
 
+// agent-default (not a user rule): 2026-12-29 — pi-env times out its hello after 60 s, but pings can keep
+// a daemon that never answers a terminal request alive indefinitely.
+const HANDSHAKE_MS = 60_000;
+
+async function handshake<T>(connection: Connection, request: () => Promise<T>): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(
+    () => timeout.reject(new Error("The sandbox terminal did not respond in time")),
+    HANDSHAKE_MS,
+  );
+  try {
+    return await Promise.race([request(), timeout.promise]);
+  } catch (error) {
+    // Connection.close waits for its transport, which may itself be the stalled request.
+    void connection.close();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function forget(connection: Connection, scope: string, id: string): Promise<void> {
   try {
     await closeTerminal(connection, scope, id);
@@ -25,13 +46,12 @@ async function forget(connection: Connection, scope: string, id: string): Promis
 
 /** Ends the CLI's shell when its grace period ran out in a different incarnation of its object. */
 export async function expireShell(connection: Connection, scope: string): Promise<void> {
-  try {
+  await handshake(connection, async () => {
     for (const terminal of await listTerminals(connection, scope)) {
       await forget(connection, scope, terminal.id);
     }
-  } finally {
     await connection.close();
-  }
+  });
 }
 
 /** A shell whose process and recent output live in the sandbox, not in the agent's object. */
@@ -43,8 +63,9 @@ export async function openShell(
 ): Promise<ShellProcess> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const output = writable.getWriter();
-  const connection = connect(() => output.ready);
-  try {
+  let opened = false;
+  const connection = connect(() => (opened ? output.ready : Promise.resolve()));
+  return handshake(connection, async () => {
     const all = await listTerminals(connection, scope);
     const previous = resume ? all.findLast((item) => item.exitCode === null) : undefined;
     for (const item of all) {
@@ -101,6 +122,7 @@ export async function openShell(
         await output.close();
       }
     })();
+    opened = true;
     return {
       replay,
       stdout: readable,
@@ -109,8 +131,5 @@ export async function openShell(
       close: () => remote.close(),
       resize: (cols, rows) => remote.resize(cols, rows),
     };
-  } catch (error) {
-    await connection.close();
-    throw error;
-  }
+  });
 }
