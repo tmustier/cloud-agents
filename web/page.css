@@ -473,6 +473,16 @@ p.under {
   margin: 0;
 }
 
+.notify p > svg {
+  inline-size: 1.3em;
+  block-size: 1.3em;
+  vertical-align: -0.2em;
+}
+
+.notify p > a {
+  color: inherit;
+}
+
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
 .list > .scroll {
   scrollbar-gutter: stable;

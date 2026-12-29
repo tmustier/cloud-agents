@@ -39,6 +39,7 @@ export const SendIcon = icon(<path d="M12 19V5M6 11l6-6 6 6" />);
 export const StopIcon = icon(
   <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
 );
+export const ShareIcon = icon(<path d="M12 15V3.5M8 7l4-3.5L16 7M8 10.5H6v10h12v-10h-2" />);
 export const MoreIcon = icon(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.75" />);
 export const ChevronIcon = icon(<path d="M9 6l6 6-6 6" />);
 export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
