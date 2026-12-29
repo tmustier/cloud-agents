@@ -1,8 +1,9 @@
 import { inflateSync } from "node:zlib";
 import { markedPng } from "./region-png";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { scheduler } from "node:timers/promises";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -25,7 +26,7 @@ import {
 import type { Storage } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import { int, obj } from "@earendil-works/pi-schema";
+import { int, obj, str } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   uncompressed,
@@ -37,6 +38,7 @@ import {
   providerWithImages,
   readImagesSafely,
   requestLimits,
+  waitForWriters,
   withImageData,
   withStoredImages,
 } from "../src/images.ts";
@@ -521,6 +523,7 @@ async function runReads(
   env: NodeExecutionEnv,
   responses: Array<AssistantMessage | FauxResponseFactory>,
   onRunner?: Parameters<typeof readImagesSafely>[1],
+  more?: ReturnType<typeof defineExtension>,
 ) {
   const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
   faux.setResponses(responses);
@@ -528,6 +531,9 @@ async function runReads(
   models.setProvider(faux.provider);
   const registry = createRegistry();
   registry.install(readImagesSafely(createCodingTools(), onRunner));
+  if (more !== undefined) {
+    registry.install(more);
+  }
   const harness = await Harness.open(
     new MemoryStorage(),
     { models, registry, env: () => env },
@@ -602,6 +608,47 @@ describe("readImagesSafely", () => {
       });
     }
     expect(results.find((result) => result.toolCallId === "missing.png")?.isError).toBe(true);
+  });
+
+  it("shows a file as the calls before it in the same round leave it, not as later ones do", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const env = new NodeExecutionEnv({ cwd });
+    const write = env.writeFile.bind(env);
+    const looked = Promise.withResolvers<void>();
+    vi.spyOn(env, "writeFile").mockImplementation(async (path, ...rest) => {
+      // The later one can only end once the file was looked at, and the earlier one takes its time.
+      await (rest[0] === "later" ? looked.promise : scheduler.wait(100));
+      return write(path, ...rest);
+    });
+    const show = defineTool({
+      name: "show",
+      description: "Shows a file",
+      parameters: obj({ path: str() }),
+      execute: async ({ path }, api, context) => {
+        await waitForWriters(path, api, context);
+        const text = await readFile(join(cwd, path), "utf8").catch(() => "nothing");
+        looked.resolve();
+        return { output: [{ type: "text", text }] };
+      },
+    });
+    const messages = await runReads(
+      env,
+      [
+        fauxAssistantMessage(
+          [
+            fauxToolCall("write", { path: "./note.txt", content: "seen" }),
+            fauxToolCall("show", { path: "note.txt" }, { id: "show" }),
+            fauxToolCall("write", { path: "note.txt", content: "later" }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+      ],
+      undefined,
+      defineExtension({ name: "show", tools: [show] }),
+    );
+    const shown = messages.find((one) => one.role === "toolResult" && one.toolCallId === "show");
+    expect(JSON.stringify(shown?.content)).toContain("seen");
   });
 
   it("shows a scaled preview, maps coordinates and reads a pixel of the original, not the preview", async () => {

@@ -532,18 +532,29 @@ function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
   return isJsonObject(input) && input.kind === "model" && typeof input.assistant === "number";
 }
 
-async function waitForImageCommands(args: unknown, api: ToolExecutionApi, context: Context) {
-  if (
-    api.caller !== "model" ||
-    !isJsonObject(args) ||
-    typeof args.path !== "string" ||
-    !/\.(?:png|jpe?g|gif|webp)$/i.test(args.path)
-  ) {
+const PICTURE = /\.(?:png|jpe?g|gif|webp)$/i;
+
+/** Whether `one` and `other` can name the same file, where either may be a whole path and the other start at a folder. */
+function isSameFile(one: string, other: string): boolean {
+  const [a, b] = [one, other].map((path) => path.replace(/^(?:\.\/)+/, ""));
+  return (
+    a !== undefined && b !== undefined && (a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`))
+  );
+}
+
+/**
+ * Waits for calls of the same round that write the file at `path`, as Pi starts all calls of a round at once, and models
+ * do ask for a file and for a look at it together: commands that name it, and a `write` or `edit` of it before this call.
+ */
+export async function waitForWriters(path: string, api: ToolExecutionApi, context: Context) {
+  if (api.caller !== "model") {
     return;
   }
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
-  const commands = live?.tools?.filter((slot) => slot.name === "bash" && slot.status !== "done");
-  if (!commands?.length) {
+  const writers = live?.tools?.filter(
+    (slot) => ["bash", "write", "edit"].includes(slot.name) && slot.status !== "done",
+  );
+  if (!writers?.length) {
     return;
   }
   const message = await api.commit(async (tx) => {
@@ -553,18 +564,23 @@ async function waitForImageCommands(args: unknown, api: ToolExecutionApi, contex
   if (message?.role !== "assistant") {
     return;
   }
-  const literal = args.path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const path = new RegExp(String.raw`(?:^|[\s'"=<>;|&(])${literal}(?:$|[\s'"<>;|&)])`);
+  const literal = path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const named = new RegExp(String.raw`(?:^|[\s'"=<>;|&(])${literal}(?:$|[\s'"<>;|&)])`);
+  let isEarlier = true;
   for (const call of message.content) {
-    if (
-      call.type !== "toolCall" ||
-      call.name !== "bash" ||
-      typeof call.arguments.command !== "string" ||
-      !path.test(call.arguments.command)
-    ) {
+    if (call.type !== "toolCall") {
       continue;
     }
-    const id = commands.find((slot) => slot.callId === call.id)?.taskId;
+    isEarlier &&= call.id !== api.callId;
+    const { command, path: written } = call.arguments;
+    const isAboutIt =
+      call.name === "bash"
+        ? typeof command === "string" && named.test(command)
+        : isEarlier &&
+          (call.name === "write" || call.name === "edit") &&
+          typeof written === "string" &&
+          isSameFile(written, path);
+    const id = isAboutIt ? writers.find((slot) => slot.callId === call.id)?.taskId : undefined;
     if (id !== undefined) {
       await api.waitForTask(id, context);
     }
@@ -603,7 +619,9 @@ export function readImagesSafely<Tool extends ToolRegistration>(
     }
     const properties = isJsonObject(parameters.properties) ? parameters.properties : {};
     const execute: Tool["execute"] = async (args, api, context) => {
-      await waitForImageCommands(args, api, context);
+      if (isJsonObject(args) && typeof args.path === "string" && PICTURE.test(args.path)) {
+        await waitForWriters(args.path, api, context);
+      }
       const region = isJsonObject(args) ? args.region : undefined;
       const local = region === undefined ? await onRunner?.(args, api, context) : undefined;
       if (local !== undefined && !tooLarge(local)) {

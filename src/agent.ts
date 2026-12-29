@@ -162,6 +162,7 @@ import {
   providerWithImages,
   readImagesSafely,
   SqlImageStore,
+  waitForWriters,
   withImageData,
   withStoredImages,
 } from "./images";
@@ -1415,8 +1416,12 @@ export class Agent extends DurableObject<Env> {
   async #fileAt(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
+    api?: Parameters<ToolRegistration["execute"]>[1],
   ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
     await this.#sandboxReady();
+    if (api !== undefined) {
+      await waitForWriters(path, api, context);
+    }
     const read = await this.#executionEnv().readBinaryFile(path, context);
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
@@ -1457,6 +1462,7 @@ export class Agent extends DurableObject<Env> {
   async #shownFiles(
     self: string,
     args: unknown,
+    api: Parameters<ToolRegistration["execute"]>[1],
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ReadonlyMap<string, Shown> | Error> {
     const owner = await this.#owner();
@@ -1468,7 +1474,7 @@ export class Agent extends DurableObject<Env> {
         : undefined;
       const read =
         sent === undefined
-          ? await this.#fileAt(named, context)
+          ? await this.#fileAt(named, context, api)
           : {
               bytes: shared.has(named) ? await this.#bytesOf(sent) : new Uint8Array(),
               name: sent.name,
@@ -1566,6 +1572,7 @@ export class Agent extends DurableObject<Env> {
     if ("error" in asked) {
       return failed(`${asked.error}\nCall ui({ kind: "file" }) without data to read the schema.`);
     }
+    await waitForWriters(asked.path, api, context);
     const about = {
       path: shownPath(this.#folder(), asked.path),
       at: Date.now(),
@@ -1738,7 +1745,7 @@ export class Agent extends DurableObject<Env> {
                 : { fileId: slot.fileId, caption: slot.caption },
             );
           } else if (slot.kind === "path") {
-            const read = await this.#fileAt(slot.path, context);
+            const read = await this.#fileAt(slot.path, context, api);
             if ("error" in read) {
               return {
                 output: [{ type: "text", text: `photo ${slot.path}: ${read.error}` }],
@@ -2865,7 +2872,7 @@ export class Agent extends DurableObject<Env> {
           },
         },
         replay: "unsafe",
-        execute: async (rawArgs, _api, context) => {
+        execute: async (rawArgs, api, context) => {
           const { kv } = this.ctx.storage;
           const record = await this.ctx.storage.get<AgentRecord>("record");
           if (record?.parentId !== undefined && kv.get<Asked>("asked")?.owed !== true) {
@@ -2877,7 +2884,9 @@ export class Agent extends DurableObject<Env> {
           const before = () => kv.get<Array<Ask>>("asks") ?? [];
           const checked = readAsks(rawArgs, before(), Date.now());
           const files =
-            checked instanceof Error ? checked : await this.#shownFiles(self, rawArgs, context);
+            checked instanceof Error
+              ? checked
+              : await this.#shownFiles(self, rawArgs, api, context);
           const asks =
             files instanceof Error ? files : readAsks(rawArgs, before(), Date.now(), files);
           if (asks instanceof Error) {
@@ -3364,7 +3373,7 @@ export class Agent extends DurableObject<Env> {
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
           if (path !== undefined && path !== "") {
-            const read = await this.#fileAt(path, context);
+            const read = await this.#fileAt(path, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
             }
@@ -3397,7 +3406,7 @@ export class Agent extends DurableObject<Env> {
             if ("error" in asked) {
               return { output: [{ type: "text", text: asked.error }], isError: true };
             }
-            const read = await this.#fileAt(beforePath, context);
+            const read = await this.#fileAt(beforePath, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
             }
