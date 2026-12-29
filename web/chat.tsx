@@ -100,6 +100,7 @@ import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
+import { lastPlace } from "./places.ts";
 import { PlanCard } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
@@ -553,6 +554,7 @@ export function Chat({
   );
   const putAway = useAskArchive(refresh);
   const bringBack = useBringBack(agents);
+  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const leaveTo = (next: string) => {
     if (narrow) {
       toPlace();
@@ -561,9 +563,10 @@ export function Chat({
     }
   };
   const archive = async () => {
-    const next = pathAfter();
+    const next = pathAfter(family.map((one) => one.id));
+    const isInOtherOrder = narrow && ["scheduled", "archive"].includes(lastPlace());
     if (plan !== undefined) {
-      putAway([plan], () => leaveTo(next));
+      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : go(next, true)));
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
@@ -708,7 +711,6 @@ export function Chat({
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
   }, [nodes, id]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
-  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
     { text, files, brings, key, ready, written }: Sent,

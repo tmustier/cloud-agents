@@ -10,7 +10,7 @@
 | AR-6 | fixed | `writeRestored` resets the quiet clock, without marking new work read or refreshing unarchived rows. `test/agent-rows.test.ts`. |
 | AR-7 | duplicate | INS-9. Explicit questions and an unjudged answer owed to the owner prevent self-archive. |
 | AR-8 | kept | A deliberate archive still counts as read. The tool result is in the work, not a second announcement to the owner. The description states that consequence. |
-| AR-9 | kept | A narrow chat returns to the list; a wide chat can move to another conversation. A list swipe leaves the list present. Kept the distinct destinations for each layout. |
+| AR-9 | fixed | Archive in a chat goes on to the next chat of the list on every layout, as Thomas asked on 29 December 2026. A list swipe leaves the list present. |
 | AR-10 | fixed | A 409 explains “Still working or waiting for approval” with names. A stale set of things to end gets a different error. Failures remain visible after navigation. |
 | AR-11 | fixed | The page waits for an owner row before offering Archive. A missing row does not confer ownership (`Chat`, `isMine`). |
 | AR-12 | fixed | Page requests check live work and what would end, then check the reported family and resources again at the write. A new schedule was refused in the offline test. Work starting after the write can still restore a chat. |

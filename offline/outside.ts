@@ -39,6 +39,8 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerCodex(request);
     case "api.anthropic.com":
       return answerModel(request);
+    case "bedrock-runtime.eu-west-2.amazonaws.com":
+    case "house.openai.azure.com":
     case "auth.x.ai":
     case "api.x.ai":
     case "radius.pi.dev":
