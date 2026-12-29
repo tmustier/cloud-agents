@@ -3921,13 +3921,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
     const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - 20) <= 1`;
+    /** As quick a flick for the page on a machine that is busy. */
     const flick = async (from: number, to: number, y: number) => {
-      await page.touch("touchStart", from, y);
+      const began = Date.now();
+      await page.touch("touchStart", from, y, began);
       for (let part = 1; part <= 5; part += 1) {
-        await page.touch("touchMove", from + ((to - from) * part) / 5, y);
+        await page.touch("touchMove", from + ((to - from) * part) / 5, y, began + part * 10);
       }
-      await page.touch("touchEnd");
+      await page.touch("touchEnd", undefined, undefined, began + 60);
     };
+    /** Holds the row where it is a little after the next finger lifts, still on its way, until a project is pressed. */
+    const holdOnTheWay = () =>
+      page.run(`(() => {
+        const row = ${row};
+        const ask = window.requestAnimationFrame.bind(window);
+        const cancel = window.cancelAnimationFrame.bind(window);
+        const held = new Map();
+        let liftedAt = Infinity;
+        window.isHeld = false;
+        window.requestAnimationFrame = (run) => {
+          const id = ask((now) => {
+            window.isHeld ||= row.scrollLeft > liftedAt;
+            if (window.isHeld) {
+              held.set(id, run);
+            } else {
+              run(now);
+            }
+          });
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+          held.delete(id);
+          cancel(id);
+        };
+        window.addEventListener("pointerup", () => (liftedAt = row.scrollLeft), { capture: true, once: true });
+        row.addEventListener("click", () => {
+          window.requestAnimationFrame = ask;
+          window.cancelAnimationFrame = cancel;
+          window.isHeld = false;
+          liftedAt = Infinity;
+          held.forEach((run) => ask(run));
+        }, { capture: true, once: true });
+      })()`);
     await during(async () => {
       await page.enableTouch();
       await until(`${row}?.querySelectorAll("button").length >= 6`);
@@ -3949,12 +3984,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.presses += 1;
           const { left, right } = target.getBoundingClientRect();
           Object.assign(window.landings.at(-1) ?? {}, { still: row.scrollLeft, left, right });
-        }, { capture: true });
+        });
       })()`);
 
+      await holdOnTheWay();
       await flick(220, 60, y);
-      await until(`${row}.scrollLeft > 120`);
-      const { value: left } = await page.run(`${row}.scrollLeft`);
+      await until("window.isHeld");
+      const { value: heldAt } = await page.run(`${row}.scrollLeft`);
       await page.touch("touchStart", 150, y);
       await page.touch("touchEnd");
       await until(`${chosen} !== null`);
@@ -3962,9 +3998,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const { at, x, still, left, right } = window.landings.at(-1);
         return { at, still, near: left - 5 <= x && x <= right + 5, presses: window.presses };
       })()`);
-      expect(landed).toMatchObject({ near: true, presses: 1 });
-      expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
-      expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+      expect(landed).toEqual({ at: heldAt, still: heldAt, near: true, presses: 1 });
       await until(atStart);
 
       await flick(150, 330, y);
