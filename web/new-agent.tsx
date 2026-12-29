@@ -22,7 +22,7 @@ import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import { sendSaying } from "./just-sent.ts";
-import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
+import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { ANYWHERE, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
@@ -233,22 +233,17 @@ export function NewAgent({
         if (kept !== undefined) {
           hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
         }
-        try {
-          const body = bodyWith((await files?.()) ?? []);
-          await ready;
-          if (kept === undefined) {
-            return await api.say(body);
-          }
-          hold({ kind: "say", key, written: withArrived(kept), body, row });
-          return await sendHeld(
-            key,
-            () => api.say(body),
-            (why) => shown.waits(why, key),
-          );
-        } catch (error) {
-          letGo(key);
-          throw error;
+        const body = bodyWith((await files?.()) ?? []);
+        await ready;
+        if (kept === undefined) {
+          return api.say(body);
         }
+        hold({ kind: "say", key, written: withArrived(kept), body, row });
+        return sendHeld(
+          key,
+          () => api.say(body),
+          (why) => shown.waits(why, key),
+        );
       },
       onStarted,
     );

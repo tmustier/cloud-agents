@@ -2161,6 +2161,9 @@ async function answer(method, path, body, query) {
     notified = method === "GET" ? notified : id !== "remove";
     return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
   }
+  if (kind === "said") {
+    return id === undefined ? sayOf(body) : sendOne(id, Number(action), body.to);
+  }
   if (kind !== "agents") {
     return undefined;
   }
@@ -2205,6 +2208,63 @@ async function answer(method, path, body, query) {
     drafts.get(id)?.delete(body.draftRevision);
   }
   return answer ?? { ok: true };
+}
+
+const sayings = new Map();
+const FILLERS = new Set(["about", "should", "there", "their", "would", "which", "please"]);
+
+/** The preview's way of sorting: a sentence goes to the thread that has one of its longer words in its name. */
+function sayOf({ key, text }) {
+  const parts = text.split(/(?<=[.?!]) /).map((words) => {
+    const long = (words.toLowerCase().match(/[a-z]{5,}/g) ?? []).filter((one) => !FILLERS.has(one));
+    const known = agents.find(
+      ({ name, parentId, archivedAt }) =>
+        parentId === undefined &&
+        archivedAt === undefined &&
+        long.some((word) => name.toLowerCase().includes(word)),
+    );
+    const said = { words, files: 0, isNew: false, isTakenBack: false };
+    if (words.endsWith("?")) {
+      const about = known ?? agents[0];
+      const last = `${about.name} is the one to look at: ${about.activity ?? "it has nothing new"}.`;
+      return { ...said, answer: { text: last, about: [about.id] } };
+    }
+    return { ...said, ...goes(words, known?.id ?? "new") };
+  });
+  sayings.set(key, parts);
+  return parts;
+}
+
+function goes(words, to) {
+  if (to === "none") {
+    return { agent: undefined, isNew: false, isTakenBack: true };
+  }
+  const isNew = to === "new";
+  const made = isNew
+    ? agent(randomUUID(), words.replace(/[.?!]$/, "").slice(0, 60), 0, { task: words })
+    : agents.find(({ id }) => id === to);
+  if (isNew) {
+    agents.unshift(made);
+    chats.set(made.id, []);
+  }
+  hear(made, words);
+  return { agent: { id: made.id, name: made.name }, isNew, isTakenBack: false };
+}
+
+function sendOne(key, at, to) {
+  const parts = sayings.get(key);
+  const part = parts?.[at];
+  if (part === undefined) {
+    return undefined;
+  }
+  if (part.isNew) {
+    agents.splice(
+      agents.findIndex(({ id }) => id === part.agent.id),
+      1,
+    );
+  }
+  Object.assign(part, { answer: undefined }, goes(part.words, to));
+  return parts;
 }
 
 const TYPES = {

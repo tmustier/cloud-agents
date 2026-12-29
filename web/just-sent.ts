@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { SentPart } from "../src/say.ts";
 import { api } from "./api.ts";
+import { letGo } from "./outbox.ts";
 import type { beginStart } from "./starting.ts";
 
 export type Saying = {
@@ -71,9 +72,14 @@ export async function sendSaying(
     if (parts !== undefined && last?.key === key) {
       show({ ...last, parts });
     }
+    const [only, ...others] = parts ?? [];
+    if (only?.agent !== undefined && only.isNew && others.length === 0) {
+      shown.confirm(only.agent.id);
+    }
     await refresh();
     return parts;
   } catch (error) {
+    letGo(key);
     if (last?.key === key) {
       show(undefined);
     }

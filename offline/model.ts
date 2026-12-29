@@ -126,9 +126,13 @@ function sorted(messages: ReadonlyArray<unknown>): Turn | undefined {
   if (/^<question>$/m.test(asked)) {
     return { text: JSON.stringify({ answer: "The first one is on it.", threads: ["1"] }) };
   }
-  const said = /^<message>\nThings: ([\s\S]*)\n<\/message>$/m.exec(asked)?.[1];
-  if (said === undefined) {
+  const message = /^<message>\n([\s\S]*)\n<\/message>$/m.exec(asked)?.[1];
+  if (message === undefined || !asked.startsWith("<projects>")) {
     return undefined;
+  }
+  const said = /^Things: ([\s\S]*)$/.exec(message)?.[1];
+  if (said === undefined) {
+    return { text: "Unsorted" };
   }
   const parts = said.split(/(?<=[.?]) /).map((words) => {
     const at = threads.findIndex((name) => name !== "" && words.includes(name));

@@ -5,16 +5,15 @@ import { textOf } from "./outcome.ts";
 import { formatError } from "./parse.ts";
 
 /**
- * Which models sort what someone says, the first that is signed in and answers. In a trial on 117 real and joined
- * messages Opus 5.6 took about a second and put none in an unrelated thread; smaller models were wrong more often and
- * no faster.
+ * Which models sort what someone says, the first that is signed in and answers. In a trial on 117 messages Opus 5.6 took
+ * about a second, and smaller models were wrong more often.
  */
 // agent-default (not a user rule): 2026-12-29 — Thomas chose no model for this.
 const SORTERS = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"];
 // agent-default (not a user rule): 2026-12-29 — room for a dozen parts and some thought.
 const MAX_TOKENS = 4000;
 // agent-default (not a user rule): 2026-12-29 — the slowest answer in the trial took 6 seconds.
-const ASK_MS = 15_000;
+const ASK_MS = 8000;
 
 /** The answer to `context`; undefined when no model could be asked, as when none is signed in. */
 export async function askSorter(
