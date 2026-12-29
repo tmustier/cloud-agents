@@ -3984,6 +3984,81 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(said.filter(({ role }) => role === "user")).toHaveLength(1);
   });
 
+  it("shows pictures in the message box where they stand, and sends them once they are uploaded", async () => {
+    const id = await start("Wait for pictures");
+    await says(id, "assistant", "You said: Wait for pictures");
+    const { page, until, write, press, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const drop = (name: string) =>
+      page.run(`(() => {
+        const bytes = Uint8Array.from(atob("${DOT.toString("base64")}"), (one) => one.charCodeAt(0));
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([bytes], ${JSON.stringify(name)}, { type: "image/png" }));
+        const at = document.querySelector(".rows");
+        for (const kind of ["dragover", "drop"]) {
+          at.dispatchEvent(new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer }));
+        }
+      })()`);
+    const chips = (count: number, inside = "") =>
+      until(`document.querySelectorAll(".field .file-chip${inside}").length === ${count}`);
+    await during(async () => {
+      await until(`${BOX} !== null`);
+      await page.run(`(() => {
+        const post = XMLHttpRequest.prototype.send;
+        window.uploads = [];
+        XMLHttpRequest.prototype.send = function (body) {
+          window.uploads.push({
+            go: () => post.call(this, body),
+            fail: () => this.dispatchEvent(new Event("error")),
+          });
+        };
+      })()`);
+      const settle = (how: "go" | "fail") =>
+        until(`window.uploads.length > 0 && (window.uploads.shift().${how}(), true)`);
+
+      await write("Make ");
+      await drop("one.png");
+      await chips(1, " [role=progressbar]");
+      await page.type("look like ");
+      await drop("two.png");
+      await chips(2, " img");
+      await settle("go");
+      await settle("fail");
+      await until(`document.querySelector(".send").disabled`);
+      await press('[aria-label="Retry two.png"]');
+      await press(".send");
+      await chips(0);
+      await until(
+        `document.querySelectorAll(".said[data-leaving] .chip-picture img").length === 2 && document.querySelector(".said[data-leaving]").innerText.includes("Uploading…")`,
+      );
+      await settle("go");
+      await says(id, "user", "Make [Image 1] look like [Image 2]");
+      await until(
+        `document.querySelectorAll(".said:not([data-leaving]) .chip-picture img").length === 2`,
+      );
+
+      await drop("three.png");
+      await press('[aria-label="Remove three.png"]');
+      await chips(0);
+      await page.run("window.uploads.length = 0");
+      await write("Later ");
+      await drop("four.png");
+      await chips(1);
+      await press('[aria-label^="All agents"]');
+      await until(`location.pathname === "/" && ${BOX} === null`);
+      await settle("go");
+      await until(
+        `[...document.querySelectorAll("h2 button[aria-expanded=false]")].every((group) => (group.click(), true))`,
+      );
+      await press(`a[href="/a/${id}"]`);
+      await chips(1, ":not(:has([role=progressbar])) img");
+      await press(".send");
+      await says(id, "user", "Later [Image 1]");
+    });
+  });
+
   it("gives text of several lines the whole message box, and keeps the setup of a new agent in sight above it", async () => {
     const { page, until, during } = await openPage("/new", { width: 390, height: 383 });
     const setsUp = `document.querySelector('.start [aria-label="Model"]') !== null`;

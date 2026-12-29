@@ -3411,6 +3411,10 @@ a.sub:active {
   grid-area: 1 / 2;
 }
 
+.said > :not(p, blockquote, .quiet) + :is(p, blockquote) {
+  margin-block-start: 8px;
+}
+
 .said > p {
   line-height: 1.4;
   white-space: pre-wrap;
@@ -4491,6 +4495,92 @@ a.sub:active {
 
 .field > .send[data-holding] {
   transform: scale(0.92);
+}
+
+.file-chip {
+  block-size: 28px;
+  max-inline-size: min(100%, 16em);
+  margin-block: 2px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.file-chip[data-semantic="negative"]:not([data-selected]) {
+  --chip-fill: var(--semantic-color-background-fill-ghost-negative-active);
+}
+
+.file-chip:has(> .chip-picture) {
+  padding-inline-start: 4px;
+}
+
+.chip-picture {
+  position: relative;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button.chip-picture {
+  cursor: pointer;
+}
+
+.chip-picture > img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: var(--round-small);
+  object-fit: cover;
+}
+
+.file-chip:has([role="progressbar"]) .chip-picture > img {
+  opacity: 0.5;
+}
+
+.chip-retry {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--semantic-color-text-negative);
+  font: inherit;
+  font-size: var(--text-dense);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-chip button::after {
+  position: absolute;
+  inset: -6px -2px;
+  content: "";
+}
+
+.file-chip > button:last-child::after {
+  inset-inline-end: -6px;
+}
+
+.chat:has(> .drop-files) {
+  position: relative;
+}
+
+.drop-files {
+  position: absolute;
+  z-index: 4;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--round-card);
+  background: color-mix(in srgb, var(--semantic-color-background-canvas) 80%, transparent);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* A frame would take the files that are dragged over it. */
+:root:has(.drop-files) iframe {
+  pointer-events: none;
 }
 
 .send-menu {

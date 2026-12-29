@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from "react";
+import type { TimelineFile } from "../src/timeline.ts";
 
-export type Sending = { key: string; text: string };
+/** A message on its way, with the files it brings, by ids that `localUrl` knows. */
+export type Sending = {
+  key: string;
+  text: string;
+  brings?: ReadonlyArray<TimelineFile> | undefined;
+};
 
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
@@ -89,7 +95,6 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
 
 export function useSending(id: string) {
   const sending = useSyncExternalStore(listen, () => inFlight.get(id) ?? empty);
-  const send = (key: string, text: string, deliver: () => Promise<void>) =>
-    sendInOrder(id, { key, text }, deliver);
+  const send = (one: Sending, deliver: () => Promise<void>) => sendInOrder(id, one, deliver);
   return { sending, send };
 }

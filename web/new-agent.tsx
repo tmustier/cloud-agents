@@ -24,6 +24,7 @@ import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { PictureViewer } from "./pictures.tsx";
 import { sendInOrder } from "./sending.ts";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
@@ -212,7 +213,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, key, ready }: Sent,
+    { text, files, brings, key, ready }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -224,9 +225,8 @@ export function NewAgent({
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
-    const input = {
+    const settings = {
       task: text,
-      files,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
@@ -244,6 +244,7 @@ export function NewAgent({
       toList();
     }
     const request = async () => {
+      const input = { ...settings, files: (await files?.()) ?? [] };
       await ready;
       let requestId = key;
       if (sendsDraft) {
@@ -273,7 +274,7 @@ export function NewAgent({
       const id = await starting.current;
       shown.confirm(id);
       started?.(id);
-      void sendInOrder(id, { key: taskMessageId(id), text }, () => Promise.resolve());
+      void sendInOrder(id, { key: taskMessageId(id), text, brings }, () => Promise.resolve());
       void onStarted();
       return id;
     } catch (error) {
@@ -404,12 +405,11 @@ export function NewAgent({
             return;
           }
           const from = location.href;
-          const id = await start({ text, files: [], key }, false, (started) =>
-            hear(taskMessageId(started)),
-          );
+          const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
           show(id, from);
         }}
       />
+      <PictureViewer />
     </section>
   );
 }

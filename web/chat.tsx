@@ -38,10 +38,10 @@ import type { Answered } from "./answered.ts";
 import {
   Below,
   ChatRow,
+  Leaving,
   NodesContext,
   nodesOf,
   Retrying,
-  Said,
   SupersededViewsContext,
 } from "./chat-rows.tsx";
 import { supersededUiViews } from "../src/ui-views.ts";
@@ -56,6 +56,7 @@ import {
   backTo,
   go,
   newIn,
+  problemOf,
   toList,
   useAction,
   useEndSeen,
@@ -707,7 +708,7 @@ export function Chat({
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
-    { text, files, key, ready }: Sent,
+    { text, files, brings, key, ready }: Sent,
     steer: boolean,
     sendsDraft: boolean,
     suggestedFor?: number,
@@ -715,12 +716,13 @@ export function Chat({
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
-    return send(key, text, async () => {
+    return send({ key, text, brings }, async () => {
       try {
+        const ids = (await files?.()) ?? [];
         await ready;
         await api.send(id, {
           text,
-          files,
+          files: ids,
           steer,
           id: key,
           sendsDraft,
@@ -738,6 +740,20 @@ export function Chat({
         reply.delivered();
       }
     });
+  };
+  const orReport = async (sent: Promise<void>) => {
+    try {
+      await sent;
+    } catch (error) {
+      if (scroller.current === null) {
+        const { text, signedOut } = problemOf(error);
+        report({
+          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${text} It’s back in that chat’s message box.`,
+          signedOut,
+        });
+      }
+      throw error;
+    }
   };
   const retry = async () => {
     atEnd.current = true;
@@ -1040,7 +1056,7 @@ export function Chat({
               ))}
             </AgentsContext>
             {onTheirWay.map((one) => (
-              <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
+              <Leaving key={`sending-${one.key}`} agent={id} one={one} />
             ))}
             {isRetrying && (
               <Retrying
@@ -1175,7 +1191,7 @@ export function Chat({
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();
               }}
-              send={(text, key) => post({ text, files: [], key }, true, false, agent?.saidThrough)}
+              send={(text, key) => post({ text, key }, true, false, agent?.saidThrough)}
             />
           )}
           {agent === undefined || problem?.text === "no such agent" ? null : access === "view" ? (
@@ -1190,7 +1206,7 @@ export function Chat({
                 const key = crypto.randomUUID();
                 const forget = hear(key);
                 try {
-                  await post({ text, files: [], key }, true, false);
+                  await post({ text, key }, true, false);
                 } catch (error) {
                   forget();
                   throw error;
@@ -1200,7 +1216,7 @@ export function Chat({
                 agentId: id,
                 entries: known?.entries ?? [],
                 live,
-                send: (text, key) => post({ text, files: [], key }, false, false),
+                send: (text, key) => post({ text, key }, false, false),
                 stop: async () => {
                   await stop();
                 },
@@ -1223,9 +1239,11 @@ export function Chat({
               answers={answers}
               commands={commands}
               actionsRef={composer}
-              send={(message) => post(message, true, true)}
+              send={(message) => orReport(post(message, true, true))}
               queue={
-                busy || onTheirWay.length > 0 ? (message) => post(message, false, true) : undefined
+                busy || onTheirWay.length > 0
+                  ? (message) => orReport(post(message, false, true))
+                  : undefined
               }
               sendsAtOnce
               onStop={busy ? stop : undefined}
