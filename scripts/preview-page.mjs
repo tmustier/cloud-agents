@@ -68,14 +68,31 @@ const MORNING = {
   runs: { all: 34, woke: 34 },
 };
 
+const PREVIEW_MODELS = [
+  "anthropic/claude-opus-5-6",
+  "anthropic/claude-opus-5-6",
+  "anthropic/claude-opus-5-6",
+  "anthropic/claude-opus-5-6",
+  "antigravity/gemini-4-neon",
+  "antigravity/gemini-4-neon",
+  "anthropic/claude-sonnet-5-6",
+  "openai-codex/gpt-6.3-astra",
+  "anthropic/claude-haiku-5-5",
+];
+let previewModelIndex = 0;
+
 function agent(id, name, ago, more = {}) {
+  const model =
+    more.parentId === undefined
+      ? PREVIEW_MODELS[previewModelIndex++ % PREVIEW_MODELS.length]
+      : "anthropic/claude-opus-5-6";
   return {
     id,
     owner: "ada",
     requester: "ada",
     name,
     task: `${name}, please.`,
-    model: "anthropic/claude-opus-5-5",
+    model,
     createdAt: now - ago - HOUR,
     updatedAt: now - ago,
     status: "idle",
@@ -1827,31 +1844,115 @@ const SENT = [
   createdAt: now - ago * MINUTE,
 }));
 const MODELS = {
-  default: { model: "anthropic/claude-opus-5-5", thinking: "medium" },
-  models: ["opus", "sonnet", "haiku"]
-    .map((name) => ({
-      id: `anthropic/claude-${name}-5-5`,
-      name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
-      provider: "Anthropic",
-      thinking: ["off", "low", "medium", "high"],
-      contextWindow: 1_000_000,
-      compactsAt: 500_000,
-    }))
-    .concat(
-      [
-        "openai-codex/gpt-6.3-astra OpenAI-Codex GPT-6.3 Astra",
-        "antigravity/gemini-4-neon Antigravity Gemini 4 Neon",
-      ].map((words) => {
-        const [id, provider, ...name] = words.split(" ");
-        return {
-          id,
-          name: name.join(" "),
-          provider,
-          thinking: ["low", "medium", "high"],
-          contextWindow: 400_000,
-        };
-      }),
-    ),
+  default: { model: "antigravity/gemini-4-neon", thinking: "high" },
+  models: [
+    ...[
+      "claude-fable-5-1 Claude Fable 5.1",
+      "claude-fable-5-2 Claude Fable 5.2",
+      "claude-haiku-4-5 Claude Haiku 4.5",
+      "claude-haiku-5-5 Claude Haiku 5.5",
+      "claude-opus-5-5 Claude Opus 5.5",
+      "claude-opus-5-6 Claude Opus 5.6",
+      "claude-sonnet-5-5 Claude Sonnet 5.5",
+      "claude-sonnet-5-6 Claude Sonnet 5.6",
+    ].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `anthropic/${id}`,
+        name: name.join(" "),
+        provider: "Anthropic",
+        thinking: ["off", "low", "medium", "high"],
+        contextWindow: 1_000_000,
+        compactsAt: 500_000,
+      };
+    }),
+    ...[
+      "gpt-5.6-luna GPT-5.6 Luna",
+      "gpt-5.6-sol GPT-5.6 Sol",
+      "gpt-5.6-terra GPT-5.6 Terra",
+      "gpt-6-luna GPT-6 Luna",
+      "gpt-6.1-terra GPT-6.1 Terra",
+      "gpt-6.2-sol GPT-6.2 Sol",
+      "gpt-6.3-astra GPT-6.3 Astra",
+    ].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `openai-codex/${id}`,
+        name: name.join(" "),
+        provider: "OpenAI Codex",
+        thinking: ["low", "medium", "high", "xhigh"],
+        speeds: ["standard", "fast"],
+        contextWindow: 400_000,
+      };
+    }),
+    ...[
+      "claude-haiku-5-5 Claude Haiku 5.5",
+      "deepseek-v4-pro DeepSeek V4 Pro",
+      "glm-5.4 GLM-5.4",
+      "gpt-6-luna GPT-6 Luna",
+      "grok-4.7 Grok 4.7",
+      "kimi-k3.2-flash Kimi K3.2 Flash",
+      "minimax-m4 MiniMax M4",
+      "muse-ember-1.1 Muse Ember 1.1",
+      "qwen4-max Qwen4 Max",
+    ].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `opencode-go/${id}`,
+        name: name.join(" "),
+        provider: "OpenCode Go",
+        thinking: ["low", "medium", "high"],
+        contextWindow: 256_000,
+      };
+    }),
+    ...[
+      "claude-opus-5-6 Claude Opus 5.6",
+      "claude-sonnet-5-6 Claude Sonnet 5.6",
+      "deepseek-v4.1-flash DeepSeek V4.1 Flash",
+      "gemini-4-neon Gemini 4 Neon",
+      "glm-5.4 GLM-5.4",
+      "gpt-6.3-astra GPT-6.3 Astra",
+      "grok-4.7 Grok 4.7",
+      "kimi-k3.1-pro Kimi K3.1 Pro",
+      "minimax-m3 MiniMax M3",
+      "mistral-large-4 Mistral Large 4",
+    ].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `radius/${id}`,
+        name: name.join(" "),
+        provider: "Radius",
+        thinking: ["low", "medium", "high"],
+        contextWindow: 400_000,
+      };
+    }),
+    ...["grok-4.6 Grok 4.6", "grok-4.7 Grok 4.7"].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `xai/${id}`,
+        name: name.join(" "),
+        provider: "xAI",
+        thinking: ["low", "medium", "high"],
+        contextWindow: 256_000,
+      };
+    }),
+    ...[
+      "default Antigravity's own choice",
+      "gemini-4-carbon Gemini Carbon",
+      "gemini-4-helium Gemini Helium",
+      "gemini-4-hydrogen Gemini Hydrogen",
+      "gemini-4-neon Gemini Neon",
+    ].map((line) => {
+      const [id, ...name] = line.split(" ");
+      return {
+        id: `antigravity/${id}`,
+        name: name.join(" "),
+        provider: "Google Antigravity",
+        thinking: ["low", "medium", "high"],
+        contextWindow: 1_000_000,
+      };
+    }),
+  ],
 };
 
 const DAY_MS = 86_400_000;
@@ -1874,15 +1975,22 @@ const LIMITS = {
     anthropic: {
       at: Date.now() - 4 * 60_000,
       windows: [
-        { hours: 5, used: 0.24, resetsAt: Date.now() + 2 * 3_600_000 },
+        { hours: 5, used: 0.13, resetsAt: Date.now() + 2 * 3_600_000 },
         { hours: 168, used: 0.18, resetsAt: Date.now() + 3 * DAY_MS },
+      ],
+    },
+    "openai-codex": {
+      at: Date.now() - 2 * 60_000,
+      windows: [
+        { hours: 5, used: 0.46, resetsAt: Date.now() + 2 * 3_600_000 },
+        { hours: 168, used: 0.29, resetsAt: Date.now() + 4 * DAY_MS },
       ],
     },
     antigravity: {
       at: Date.now(),
       windows: [
         { hours: 5, used: 0.01, resetsAt: Date.now() + 3_600_000 },
-        { hours: 168, used: 0.77, resetsAt: Date.now() + 2 * DAY_MS },
+        { hours: 168, used: 0.23, resetsAt: Date.now() + 2 * DAY_MS },
       ],
     },
   },

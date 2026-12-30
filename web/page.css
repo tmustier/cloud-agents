@@ -464,8 +464,9 @@ p.under {
 }
 
 .plan-left {
-  margin-inline-start: 8px;
+  margin-inline-start: auto;
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .plan h3,
@@ -7657,14 +7658,34 @@ button.setup-line:is(:active, [data-popup-open]) {
   scrollbar-width: none;
 }
 
+.picker:not(.sheet) .picker-tabs {
+  margin-inline: -12px;
+  padding-inline: 12px;
+}
+
 .picker-tabs > button {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   min-block-size: 34px;
-  padding-inline: 14px;
+  padding-inline: 12px 14px;
   border-radius: var(--round-full);
   background: var(--fill);
   font-size: var(--text-dense);
   transition: var(--press);
+}
+
+.picker-tabs > button:not(:has(svg)) {
+  padding-inline: 14px;
+}
+
+.picker-tabs > button > svg {
+  --provider-mark-size: 15px;
+  --radius-symbol-inset: 0;
+  flex: none;
+  inline-size: 15px;
+  block-size: 15px;
 }
 
 .picker-tabs > button[aria-pressed="true"] {
@@ -7689,8 +7710,17 @@ button.setup-line:is(:active, [data-popup-open]) {
   scrollbar-gutter: auto;
 }
 
+.picker-list [role="group"] + [role="group"] {
+  margin-block-start: 6px;
+  padding-block-start: 6px;
+  border-block-start: var(--line);
+}
+
 .picker-list [role="group"] > [role="presentation"],
 .picker-list [role="group"] > :first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding-inline: 12px;
 }
 
@@ -7712,10 +7742,47 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .pick-row > svg {
+  --provider-mark-size: 20px;
   flex: none;
   inline-size: 20px;
   block-size: 20px;
   color: var(--quiet);
+}
+
+.pick-row[data-selected] > svg {
+  color: var(--semantic-color-text-primary);
+}
+
+.picker-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 4px 12px 4px 44px;
+  border-radius: var(--round-small);
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  text-align: start;
+  transition: background-color var(--semantic-transition-feedback);
+}
+
+.picker-more:active {
+  background: var(--pressed);
+}
+
+@media (hover: hover) {
+  .picker-more:hover {
+    background: var(--pressed);
+    color: var(--semantic-color-text-primary);
+  }
+}
+
+.picker-more > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
 }
 
 .pick-row > .gist {
@@ -7739,6 +7806,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   font-size: var(--text-label);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pick-row > .from ~ .quiet {
+  flex-shrink: 0;
 }
 
 .tools > button[popovertarget="more"] {

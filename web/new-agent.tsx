@@ -401,6 +401,7 @@ export function NewAgent({
               <ModelPicker
                 inCard
                 models={models.models}
+                agents={agents}
                 value={choice}
                 onChange={(next) => pickChoice(models, next)}
               />
