@@ -241,7 +241,7 @@ function List({
 }) {
   const mouse = useSyncExternalStore(listenMouse, () => fine.matches);
   const reducedMotion = useReducedMotion();
-  const swipes = useRowSwipes(incomingAgents ?? [], refresh);
+  const swipes = useRowSwipes(incomingAgents ?? []);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
   const { agents, approvals } = useDeferredListData(
     incomingAgents,
@@ -565,9 +565,9 @@ function Projects({
  * Swipes to the left on the list's rows, for a row's buttons. One row at a time; a press anywhere else puts it back. A
  * swipe to the right brings out the menu (`menu.tsx`).
  */
-function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
+function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
   const writes = useListWrites();
-  const archive = useAskArchive(refresh);
+  const archive = useAskArchive();
   const scroller = useRef<HTMLDivElement>(null);
   const [swiped, setSwiped] = useState<Swiped>();
   const narrow = useNarrow();
@@ -916,9 +916,7 @@ function Group({
             Focus
           </button>
         )}
-        {id === "done" && (
-          <Sweep agents={agents} nodes={[...nodes, ...resting]} refresh={refresh} />
-        )}
+        {id === "done" && <Sweep agents={agents} nodes={[...nodes, ...resting]} />}
       </div>
       {!folded && (
         <Listed
@@ -949,13 +947,11 @@ function Group({
 function Sweep({
   agents,
   nodes,
-  refresh,
 }: {
   agents: ReadonlyArray<AgentRow>;
   nodes: ReadonlyArray<AgentNode>;
-  refresh: () => Promise<void>;
 }) {
-  const archive = useAskArchive(refresh);
+  const archive = useAskArchive();
   const archivable = nodes.flatMap((node) =>
     canArchive(agents, node.agent.id) ? [node.agent] : [],
   );

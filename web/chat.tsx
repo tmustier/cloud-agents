@@ -937,7 +937,7 @@ export function Chat({
     () => (agent === undefined ? undefined : archivePlan(agents, agent, busy)),
     [agent, agents, busy],
   );
-  const putAway = useAskArchive(refresh);
+  const putAway = useAskArchive();
   const bringBack = useBringBack(agents);
   const family = useMemo(
     () => agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id)),
@@ -1232,7 +1232,7 @@ export function Chat({
     agent === undefined
       ? undefined
       : moveOf(busy && agent.status !== "running" ? { ...agent, status: "running" } : agent);
-  const { keeps, endSchedule, endWatch } = useEndings(id, refresh);
+  const { keeps, endSchedule, endWatch } = useEndings(id);
   const watches = (agent?.watches ?? []).filter(keeps);
   const once = (agent?.schedules ?? []).filter((row) => "once" in row.time && keeps(row.id));
   const awaited =
@@ -1811,7 +1811,6 @@ export function Chat({
                   <Standing
                     agent={id}
                     schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
-                    refresh={refresh}
                   />
                 </>
               )}

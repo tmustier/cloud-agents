@@ -480,7 +480,6 @@ function Page() {
         return (
           <ScheduledView
             agents={agents}
-            refresh={refresh}
             needs={items.length}
             isShown={!isOver}
             onMenu={menu.toggle}
@@ -490,7 +489,6 @@ function Page() {
         return (
           <ArchiveView
             agents={agents ?? []}
-            refresh={refresh}
             needs={items.length}
             isShown={!isOver}
             onMenu={menu.toggle}
@@ -510,7 +508,7 @@ function Page() {
           data-menu-cut={menu.isAtOnce ? "" : undefined}
         >
           <Palette agents={agents ?? []} selected={route.id} />
-          <LaterDialog refresh={refresh} />
+          <LaterDialog />
           {narrow && (
             <>
               <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />

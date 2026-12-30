@@ -22,13 +22,11 @@ const FIRST = 60;
 /** Every thread that was put away, the last one first, to look up or bring back. */
 function ArchiveViewScreen({
   agents,
-  refresh,
   needs,
   isShown,
   onMenu,
 }: {
   agents: ReadonlyArray<AgentRow>;
-  refresh: () => Promise<void>;
   needs: number;
   isShown: boolean;
   onMenu: () => void;
@@ -79,7 +77,7 @@ function ArchiveViewScreen({
               <h2>{day}</h2>
               <ul>
                 {inIt.map((node) => (
-                  <Archived key={node.agent.id} node={node} restore={restore} refresh={refresh} />
+                  <Archived key={node.agent.id} node={node} restore={restore} />
                 ))}
               </ul>
             </section>
@@ -104,11 +102,9 @@ export const ArchiveView = deferCovered(
 const Archived = memo(function Archived({
   node: { agent, ...node },
   restore,
-  refresh,
 }: {
   node: AgentNode;
   restore: (id: string) => Promise<void>;
-  refresh: () => Promise<void>;
 }) {
   const { pending, problem, run } = useAction();
   const below = node.children.length;
@@ -129,12 +125,7 @@ const Archived = memo(function Archived({
         aria-label={`Restore: ${agent.name}`}
         title="Restore"
         disabled={pending}
-        onClick={() =>
-          void run(async () => {
-            await restore(agent.id);
-            await refresh();
-          })
-        }
+        onClick={() => void run(() => restore(agent.id))}
       >
         <UnarchiveIcon />
       </button>

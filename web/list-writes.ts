@@ -2,6 +2,7 @@ import { createContext, use, useMemo } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { collectDescendants } from "../src/protocol.ts";
 import type { Sharing } from "../src/sharing.ts";
+import type { ArchivePlan } from "./archive.ts";
 import { api } from "./api.ts";
 
 type Rows = ReadonlyArray<AgentRow>;
@@ -65,6 +66,65 @@ function listWrites(changed: (apply?: ListChange) => void) {
     async closePortal(id: string, port: number) {
       await api.closePortal(id, port);
       update([id], (row) => ({ portals: row.portals?.filter((one) => one.port !== port) }));
+    },
+    async unwatch(id: string, url: string) {
+      await api.unwatch(id, url);
+      update([id], (row) => ({ watches: row.watches?.filter((one) => one !== url) }));
+    },
+    async schedule(id: string, what: "pause" | "resume" | "stop" | "run", schedule: string) {
+      await api.schedule(id, what, schedule);
+      if (what === "run") {
+        changed();
+      } else {
+        update([id], ({ schedules }) => ({
+          schedules:
+            what === "stop"
+              ? schedules?.filter((one) => one.id !== schedule)
+              : schedules?.map((one) =>
+                  one.id === schedule ? { ...one, isPaused: what === "pause" } : one,
+                ),
+        }));
+      }
+    },
+    async later(id: string, later: AgentRow["later"]) {
+      await api.later(
+        id,
+        later === undefined ? null : (later.until ?? "news"),
+        later === undefined ? 0 : Date.now() - later.at,
+      );
+      update([id], () => ({ later }));
+    },
+    async restore(id: string) {
+      const { restored } = await api.restore(id);
+      update(restored, () => ({ archivedAt: undefined, later: undefined }));
+    },
+    async archive(plans: ReadonlyArray<ArchivePlan>) {
+      const results = await Promise.allSettled(
+        plans.map(({ id, ends, busy }) => api.archive(id, ends, busy)),
+      );
+      const accepted = results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+      const now = Date.now();
+      update(
+        accepted.flatMap(({ archived }) => archived),
+        (row) => ({
+          archivedAt: row.archivedAt ?? now,
+          unread: false,
+          needsYou: undefined,
+          schedules: undefined,
+          watches: undefined,
+          portals: undefined,
+        }),
+      );
+      const refused = results.find((result) => result.status === "rejected");
+      if (refused !== undefined) {
+        throw refused.reason;
+      }
+      const warnings = accepted.flatMap((result) => result.warnings ?? []);
+      if (warnings.length > 0) {
+        throw new Error(warnings.join(" · "));
+      }
     },
   };
 }

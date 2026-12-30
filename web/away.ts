@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useLayoutEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { ancestorsOf } from "../clients/pi-roam/agent-tree.ts";
-import { api } from "./api.ts";
+import { useListWrites } from "./list-writes.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { ARCHIVE, LATER, useHeld } from "./held.tsx";
 import { dueWords } from "./later.ts";
@@ -54,8 +54,9 @@ export function useWithoutAway(
 }
 
 /** Archives agents in one press, with a moment to take it back. */
-export function useArchive(refresh: () => Promise<void>) {
+export function useArchive() {
   const { press } = useHeld();
+  const writes = useListWrites();
   return useCallback(
     (agents: ReadonlyArray<ArchivePlan>) => {
       const [first] = agents;
@@ -66,31 +67,17 @@ export function useArchive(refresh: () => Promise<void>) {
         said: first.busy ? "Stopped and archived" : "Archived",
         about: agents.length === 1 ? first.name : `${agents.length} agents`,
         ms: HOLD_MS,
-        send: async () => {
-          const results = await Promise.allSettled(
-            agents.map(({ id, ends, busy }) => api.archive(id, ends, busy)),
-          );
-          await refresh();
-          const refused = results.find((result) => result.status === "rejected");
-          if (refused !== undefined) {
-            throw refused.reason;
-          }
-          const warnings = results.flatMap((result) =>
-            result.status === "fulfilled" ? (result.value.warnings ?? []) : [],
-          );
-          if (warnings.length > 0) {
-            throw new Error(warnings.join(" · "));
-          }
-        },
+        send: () => writes.archive(agents),
       });
     },
-    [press, refresh],
+    [press, writes],
   );
 }
 
 /** Puts an agent out of sight until a time, or without one until it has something new, with a moment to take it back. */
-export function usePutOff(refresh: () => Promise<void>) {
+export function usePutOff() {
   const { press } = useHeld();
+  const writes = useListWrites();
   return useCallback(
     ({ id, name }: Pick<AgentRow, "id" | "name">, until: number | undefined) => {
       const pressedAt = Date.now();
@@ -98,19 +85,17 @@ export function usePutOff(refresh: () => Promise<void>) {
         said: until === undefined ? "Back when new" : `Back ${dueWords(until, pressedAt)}`,
         about: name,
         ms: HOLD_MS,
-        send: async () => {
-          await api.later(id, until ?? "news", Date.now() - pressedAt);
-          await refresh();
-        },
+        send: () => writes.later(id, { at: pressedAt, until }),
       });
     },
-    [press, refresh],
+    [press, writes],
   );
 }
 
 /** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
   const { presses, undo, sendNow } = useHeld();
+  const writes = useListWrites();
   const current = useRef(agents);
   useLayoutEffect(() => {
     current.current = agents;
@@ -129,18 +114,18 @@ export function useBringBack(agents: ReadonlyArray<AgentRow>) {
         // The others that were archived with it stay so.
         await sendNow(held);
       }
-      await api.restore(id);
+      await writes.restore(id);
     };
     const show = async (id: string) => {
       const held = [...presses.keys()].find(
         (key) => key.startsWith(LATER) && key.slice(LATER.length).split(" ")[0] === id,
       );
       if (held === undefined) {
-        await api.later(id, null);
+        await writes.later(id, undefined);
       } else {
         undo(held);
       }
     };
     return { restore, show };
-  }, [presses, undo, sendNow]);
+  }, [presses, undo, sendNow, writes]);
 }

@@ -11,7 +11,7 @@ import {
   scheduleLabel,
 } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import { api } from "./api.ts";
+import { useListWrites } from "./list-writes.ts";
 import { useEndings } from "./endings.ts";
 import { Fold } from "./fold.tsx";
 import { usePresence } from "./held.tsx";
@@ -26,25 +26,15 @@ const SHORT = 110;
 export function Standing({
   agent,
   schedules,
-  refresh,
 }: {
   agent: string;
   schedules: ReadonlyArray<ScheduleRow>;
-  refresh: () => Promise<void>;
 }) {
-  return schedules.map((row) => <JobItem key={row.id} agent={agent} row={row} refresh={refresh} />);
+  return schedules.map((row) => <JobItem key={row.id} agent={agent} row={row} />);
 }
 
-function JobItem({
-  agent,
-  row,
-  refresh,
-}: {
-  agent: string;
-  row: ScheduleRow;
-  refresh: () => Promise<void>;
-}) {
-  const { keeps } = useEndings(agent, refresh);
+function JobItem({ agent, row }: { agent: string; row: ScheduleRow }) {
+  const { keeps } = useEndings(agent);
   const visible = keeps(row.id);
   const { mounted, shown } = usePresence(visible, EXIT_MS);
   if (!mounted) {
@@ -53,21 +43,13 @@ function JobItem({
   return (
     <li className="job-item" data-leaving={shown ? undefined : ""} inert={!visible}>
       <div className="job-item-inner">
-        <Job agent={agent} row={row} refresh={refresh} />
+        <Job agent={agent} row={row} />
       </div>
     </li>
   );
 }
 
-function Job({
-  agent,
-  row,
-  refresh,
-}: {
-  agent: string;
-  row: ScheduleRow;
-  refresh: () => Promise<void>;
-}) {
+function Job({ agent, row }: { agent: string; row: ScheduleRow }) {
   const now = useMinute();
   const receipt = receiptOf(row, now);
   const { name, isPaused = false } = row;
@@ -85,7 +67,7 @@ function Job({
         </span>
       }
     >
-      <JobDetails agent={agent} row={row} refresh={refresh} />
+      <JobDetails agent={agent} row={row} />
     </Fold>
   );
 }
@@ -94,17 +76,16 @@ function Job({
 export function JobDetails({
   agent,
   row,
-  refresh,
   thread,
 }: {
   agent: string;
   row: ScheduleRow;
-  refresh: () => Promise<void>;
   /** The way to its thread, where that is not on screen already. */
   thread?: ReactNode;
 }) {
   const now = useMinute();
-  const { endSchedule } = useEndings(agent, refresh);
+  const writes = useListWrites();
+  const { endSchedule } = useEndings(agent);
   const { pending, problem, run } = useAction();
   // What it last came to when it was told to run: another result, or a later one, is that run's.
   const [askedAt, setAskedAt] = useState<number>();
@@ -115,11 +96,10 @@ export function JobDetails({
   const act = (what: "run" | "pause" | "resume") =>
     void run(async () => {
       const at = Date.now();
-      await api.schedule(agent, what, id);
+      await writes.schedule(agent, what, id);
       if (what === "run") {
         setAskedAt(at);
       }
-      await refresh();
     });
   return (
     <div className="job-details">
