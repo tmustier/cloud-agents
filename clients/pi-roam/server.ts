@@ -24,7 +24,7 @@ import { cloudPlugin } from "./plugin.ts";
 import { SessionList, serveSessionList } from "./session-list.ts";
 import { desktopPath, serveSockets } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
-import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
+import { type FetchLike, normalUrl, type WorkerApi, type WorkerList } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 
@@ -71,22 +71,45 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 				const url = Url.at(self, thing);
 				const tokenRef = TokenRef.at(self, thing);
 				const snapshot = Snapshot.at(self, thing);
+				const refreshedAt = self.writable(0);
+				let latest = 0;
+				let known: WorkerList | undefined;
 
 				const withApi = apiOf({ thing, url: url.value, tokenRef: tokenRef.value, fetchImpl, vault });
 
-				const read = async (ctx: Context) => {
-					const [agents, approvals] = await withApi(ctx, (api) => Promise.all([api.agents(), api.approvals()]));
-					await snapshot.update(() => ({ agents, approvals, refreshedAt: Date.now(), error: "" }), ctx);
-					return agents;
-				};
-
-				const refresh = async (ctx: Context) => {
+				const read = async (ctx: Context, keepError = false) => {
+					const request = ++latest;
+					const before = known;
 					try {
-						await read(ctx);
+						const next = await withApi(ctx, (api) => api.readList(before));
+						if (request === latest) {
+							const at = Date.now();
+							if (
+								next.agents !== before?.agents ||
+								next.approvals !== before?.approvals ||
+								snapshot.value.value.error !== ""
+							) {
+								await snapshot.update(
+									() => ({ agents: next.agents, approvals: next.approvals, refreshedAt: at, error: "" }),
+									ctx,
+								);
+							}
+							if (request === latest) {
+								known = next;
+								refreshedAt.set(at);
+							}
+						}
+						return next.agents;
 					} catch (error) {
+						if (!keepError) throw error;
 						const why = error instanceof Error ? error.message : String(error);
-						await snapshot.update((s) => ({ ...s, error: why }), ctx);
+						if (request === latest && snapshot.value.value.error !== why)
+							await snapshot.update((s) => ({ ...s, error: why }), ctx);
+						return [];
 					}
+				};
+				const refresh = async (ctx: Context) => {
+					await read(ctx, true);
 					return null;
 				};
 
@@ -111,6 +134,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 						value.fill(0);
 					}
 					await url.update(() => address, ctx);
+					known = undefined;
 					return refresh(ctx);
 				};
 
@@ -120,7 +144,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					error: () => self.derive([snapshot.value], ([s]) => s.error),
 					agents: () => self.derive([snapshot.value], ([s]) => s.agents),
 					approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
-					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
+					refreshedAt: () => self.derive([snapshot.value, refreshedAt], ([s, at]) => Math.max(s.refreshedAt, at)),
 					sessions: () => self.derive([placements.inCloud], ([value]) => value),
 					refresh: (ctx) => refresh(ctx),
 					list: async (_args, ctx) => ({ agents: await read(ctx) }),

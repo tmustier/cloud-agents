@@ -1,3 +1,5 @@
+import { deferCovered } from "./covered.ts";
+import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
@@ -18,6 +20,7 @@ import { archivePlan } from "./archive.ts";
 import { ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
+import { Clipped } from "./clipped.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
@@ -29,15 +32,7 @@ import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import {
-  go,
-  showInstead,
-  useAction,
-  useLasting,
-  useNarrow,
-  useNow,
-  useReducedMotion,
-} from "./hooks.ts";
+import { go, showInstead, useAction, useLasting, useNarrow, useReducedMotion } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
@@ -89,7 +84,7 @@ const CardReplyContext = createContext({
 });
 
 /** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
-export function FocusView({
+function FocusViewScreen({
   items,
   agents,
   working,
@@ -311,6 +306,8 @@ export function FocusView({
     </section>
   );
 }
+
+export const FocusView = deferCovered("focus", FocusViewScreen, (a, b) => !a.isShown && !b.isShown);
 
 const startNew = () => go("/new");
 
@@ -766,7 +763,7 @@ function Missed({
   done: () => void;
   refresh: Refresh;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const { pending, problem, run } = useAction();
   const act = (what: "run" | "pause" | "stop") =>
     void run(async () => {
@@ -792,36 +789,6 @@ function Missed({
           {"once" in row.time ? "Skip it" : "Pause it"}
         </Button>
       </div>
-    </>
-  );
-}
-
-/** Its first lines, and all of it on a press. */
-function Clipped({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [isLong, setLong] = useState(false);
-  const [isWhole, setWhole] = useState(false);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (element === null || isWhole) {
-      return;
-    }
-    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    const resized = new ResizeObserver(measure);
-    resized.observe(element);
-    return () => resized.disconnect();
-  }, [isWhole]);
-  return (
-    <>
-      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
-        {children}
-      </div>
-      {isLong && (
-        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
-          {isWhole ? "Show less" : "Show all"}
-        </button>
-      )}
     </>
   );
 }

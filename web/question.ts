@@ -1,4 +1,4 @@
-import { onDevice, onForget, storeOnDevice } from "./kept.ts";
+import { answerOnDevice, onForget, storeOnDevice } from "./kept.ts";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 
@@ -54,7 +54,7 @@ export class Question<T> {
   /** What is known now: from this page, or else from the device. */
   readonly known = (): Known<T> => {
     if (this.#known === undefined) {
-      const value = this.#device === undefined ? undefined : onDevice<T>(this.#name);
+      const value = this.#device === undefined ? undefined : answerOnDevice<T>(this.#name);
       this.#known = { value, isWhole: false, problem: undefined, isAsked: false };
     }
     return this.#known;

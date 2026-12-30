@@ -2,8 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Sql } from "../src/sql.ts";
 
 /** Node's SQLite as a Durable Object offers its own. */
-export function nodeSql(): Sql {
-  const database = new DatabaseSync(":memory:");
+export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
   return {
     exec<Row extends Record<string, SqlStorageValue>>(
       query: string,

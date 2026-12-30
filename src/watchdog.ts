@@ -256,6 +256,12 @@ export class Watchdog<Id extends string | number> {
   }
 
   #seeOutputs(running: Work<Id>["running"]): void {
+    const active = new Set(running.map(({ id }) => id));
+    for (const id of this.#outputs.keys()) {
+      if (!active.has(id)) {
+        this.#outputs.delete(id);
+      }
+    }
     for (const { id, outputSize } of running) {
       if (this.#outputs.get(id)?.size !== outputSize) {
         this.#outputs.set(id, { size: outputSize, since: Date.now() });
@@ -372,6 +378,25 @@ function textOf({ content }: Message): string {
 /** A tool call in one line, its arguments shortened. */
 export function callText({ name, arguments: given }: Pick<ToolCall, "name" | "arguments">): string {
   return `${name}: ${clip(JSON.stringify(given), MAX_ARGUMENTS)}`;
+}
+
+/** The watchdog needs just the labels from the single assistant entry named by a round's tasks. */
+export function watchedCalls(read: (entry: number) => Promise<Pick<Entry, "model"> | undefined>) {
+  let round: { entry: number; calls: Map<string, string> } | undefined;
+  return async (entry: number, callId: string): Promise<string | undefined> => {
+    if (round?.entry !== entry) {
+      const message = (await read(entry))?.model?.find((part) => part.role === "assistant");
+      const calls = new Map<string, string>();
+      for (const part of message?.content ?? []) {
+        // Pi resolves a repeated call ID to its first occurrence (pi-durable's readCall).
+        if (part.type === "toolCall" && !calls.has(part.id)) {
+          calls.set(part.id, callText(part));
+        }
+      }
+      round = { entry, calls };
+    }
+    return round.calls.get(callId);
+  };
 }
 
 function sectionOf(entry: Entry): string {

@@ -18,9 +18,10 @@ function findHome(main: HTMLElement): void {
     main.dataset["cloudOut"] = "under";
     return;
   }
+  const { offsetLeft, offsetTop } = screen;
   main.dataset["cloudOut"] = "over";
-  main.style.setProperty("--home-x", `${screen.offsetLeft + spot.x}px`);
-  main.style.setProperty("--home-y", `${screen.offsetTop + spot.y}px`);
+  main.style.setProperty("--home-x", `${offsetLeft + spot.x}px`);
+  main.style.setProperty("--home-y", `${offsetTop + spot.y}px`);
   main.style.setProperty("--home-width", String(spot.width));
 }
 

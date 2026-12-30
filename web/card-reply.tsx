@@ -6,7 +6,8 @@ import { api } from "./api.ts";
 import { draftRevision, storedDraft, toSend, uploadedIn } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-
+import { go } from "./hooks.ts";
+import { liveCall } from "./live-call.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import type { LiveAnswers } from "./live-answers.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -33,8 +34,8 @@ async function deliver(
     files: ids,
     steer: true,
     id: key,
-    sendsDraft: true,
-    draftRevision: draftRevision(id),
+    sendsDraft: written !== undefined,
+    ...(written !== undefined && { draftRevision: draftRevision(id) }),
   });
   const keep = (message: NonNullable<Sent["written"]>) =>
     hold({
@@ -51,11 +52,13 @@ async function deliver(
     await sendInOrder(id, { key, text, brings }, async (waits) => {
       const ids = (await files?.()) ?? [];
       await ready;
-      if (written !== undefined) {
-        keep(withArrived(written));
-      }
       const body = bodyWith(ids);
-      await sendHeld(key, () => api.send(id, body), waits);
+      if (written === undefined) {
+        await api.send(id, body);
+      } else {
+        keep(withArrived(written));
+        await sendHeld(key, () => api.send(id, body), waits);
+      }
     });
     reply.delivered();
   } catch (error) {
@@ -155,7 +158,19 @@ export function ReplyBox({
         actionsRef={actions}
         answers={answers}
         send={send}
-        onTask={async (text) => send({ text, key: crypto.randomUUID() })}
+        onTask={async (text, hear) => {
+          const key = crypto.randomUUID();
+          const forget = hear(key);
+          const follow = liveCall.handoff();
+          follow(agent.id);
+          go(`/a/${agent.id}`);
+          try {
+            await deliver(agent, { text, key }, beginReply);
+          } catch (error) {
+            forget();
+            throw error;
+          }
+        }}
       />
     </div>
   );

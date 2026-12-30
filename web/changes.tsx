@@ -1,3 +1,4 @@
+import { useMinute } from "./minute.ts";
 import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { answers } from "./answers.ts";
@@ -8,8 +9,7 @@ import { ago } from "./agent-list.tsx";
 import { fileUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
-import { useNow, useShown } from "./hooks.ts";
-
+import { useShown } from "./hooks.ts";
 import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
@@ -164,9 +164,9 @@ function SentFiles({
   files: ReadonlyArray<SentFile>;
   shared: string | undefined;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const pictures = files.filter(({ contentType }) => contentType.startsWith("image/"));
-  const others = files.filter((file) => !pictures.includes(file));
+  const others = files.filter(({ contentType }) => !contentType.startsWith("image/"));
   return (
     <div className="sent">
       <h2>Sent</h2>

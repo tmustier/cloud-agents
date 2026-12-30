@@ -2,6 +2,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
+import { earlierContextOf } from "../src/earlier-context.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
@@ -37,6 +38,9 @@ const NOTED_MS = 60_000;
 
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
+const LIST = `${PREFIX}list/1`;
+const SESSION = `${PREFIX}list-session`;
+const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
@@ -56,6 +60,7 @@ let fetching = 0;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
+  cursor?: string;
   agents?: Array<AgentRow>;
   approvals?: Array<Approval>;
   models?: Models;
@@ -70,10 +75,58 @@ let bootedChatId: string | undefined;
 const hasDevice = (): boolean => typeof document !== "undefined";
 
 let notedAt = 0;
+type ListSession = { id: string; owner?: string };
+let session: ListSession | undefined;
+let onDevice = false;
+
+function sessionHere(): boolean {
+  return session !== undefined && readJson<ListSession>(SESSION)?.id === session.id;
+}
+
+function startSession(owner: string | undefined): void {
+  const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
+  if (previous !== undefined && previous !== owner) {
+    clearDevice();
+    forgetSavedDrafts();
+    notedAt = 0;
+    session = undefined;
+  }
+  if (session === undefined || owner === undefined || session.owner !== owner) {
+    session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
+    writeJson(SESSION, session);
+    onDevice = sessionHere();
+  }
+}
+
+/** Reserves the sign-in that a request started under, including the first one after signing back in. */
+export function beginListRead(): void {
+  if (session === undefined && hasDevice()) {
+    session = readJson<ListSession>(SESSION);
+    onDevice = session !== undefined;
+    if (session === undefined) {
+      startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
+    }
+  }
+}
+
+/** A sign-out in another tab invalidates both a read in flight and the list already on screen. */
+export function stillSignedInHere(): boolean {
+  if (onDevice && !sessionHere()) {
+    forgetLocally();
+    return false;
+  }
+  return true;
+}
 
 /** Notes that the Worker just answered whoever is signed in, which is what the device may keep something for. */
-export function noteSignedIn(): void {
-  if (hasDevice() && Date.now() - notedAt > NOTED_MS) {
+export function noteSignedIn(owner?: string): void {
+  if (!hasDevice()) {
+    return;
+  }
+  if (owner !== undefined && session?.owner !== owner && sessionHere()) {
+    startSession(owner);
+  }
+  if (Date.now() - notedAt > NOTED_MS && sessionHere()) {
     notedAt = Date.now();
     writeJson(SIGNED_IN_AT, notedAt);
   }
@@ -109,18 +162,55 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+function knownOf(source: Known): Known {
+  const { entries, earlier, opening, prompt, beforePrompt, gaps } = source;
+  return {
+    entries,
+    ...(earlier !== undefined && { earlier }),
+    ...(opening !== undefined && { opening }),
+    ...(prompt !== undefined && { prompt }),
+    ...(beforePrompt !== undefined && { beforePrompt }),
+    ...(gaps !== undefined && gaps.length > 0 && { gaps }),
+  };
+}
+
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
-export function endOf({ entries, earlier }: Known, reserved = 0): Known {
+export function endOf(known: Known, reserved = 0): Known {
+  const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
   let room = DEVICE_CHAT_CHARS - reserved;
   let from = entries.length;
   while (from > 0) {
     room -= JSON.stringify(entries[from - 1]).length + (from === entries.length ? 0 : 1);
     if (room < 0) {
-      return { entries: entries.slice(from), earlier: entries[from - 1]?.id };
+      const keptEntries = entries.slice(from);
+      const nextEarlier = entries[from - 1]?.id;
+      const dropped = entries.slice(0, from);
+      const isHelper =
+        opening?.source === "agent" || prompt?.source === "agent" || entries[0]?.source === "agent";
+      const older = [
+        ...(opening !== undefined ? [opening] : []),
+        ...(prompt !== undefined && prompt.id !== opening?.id ? [prompt] : []),
+        ...dropped,
+      ];
+      const context = earlierContextOf(older, keptEntries[0], isHelper);
+      const firstKept = keptEntries[0]?.id ?? Number.POSITIVE_INFINITY;
+      const keptGaps = gaps?.filter((gap) => gap.after >= firstKept);
+      return knownOf({
+        entries: keptEntries,
+        earlier: nextEarlier,
+        opening: context.opening ?? opening,
+        prompt: context.prompt,
+        beforePrompt:
+          context.prompt !== undefined
+            ? (context.beforePrompt ??
+              (context.prompt.id === prompt?.id ? beforePrompt : undefined))
+            : undefined,
+        gaps: keptGaps,
+      });
     }
     from -= 1;
   }
-  return { entries, earlier };
+  return knownOf({ entries, earlier, opening, prompt, beforePrompt, gaps });
 }
 
 function persistChatNow(id: string): void {
@@ -137,19 +227,23 @@ function persistChatNow(id: string): void {
     const { live } = chat.timeline;
     const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
     const envelope = JSON.stringify({
+      ...knownOf(chat.known),
       ...metadata,
       entries: [],
       earlier: chat.known.entries.at(-1)?.id,
     }).length;
-    const end = endOf(chat.known, envelope);
-    if (end.entries.length === 0 && chat.known.entries.length > 0) {
+    const shortened = (reserved: number) => {
+      const end = endOf(chat.known, reserved);
+      const text = JSON.stringify({ ...end, ...metadata });
+      return { text, over: text.length - DEVICE_CHAT_CHARS, isEmpty: end.entries.length === 0 };
+    };
+    // The message a shorter end follows is kept with it, and takes room of its own.
+    const first = shortened(envelope);
+    const { text, over, isEmpty } = first.over > 0 ? shortened(envelope + first.over) : first;
+    if (over > 0 || (isEmpty && chat.known.entries.length > 0)) {
       return;
     }
-    const kept = JSON.stringify({ ...end, ...metadata });
-    if (kept.length > DEVICE_CHAT_CHARS) {
-      return;
-    }
-    localStorage.setItem(CHAT_PREFIX + id, kept);
+    localStorage.setItem(CHAT_PREFIX + id, text);
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
     while (index.length > DEVICE_CHATS) {
@@ -177,6 +271,7 @@ function schedulePersistChat(id: string): void {
 
 if (typeof document !== "undefined") {
   const flushChats = () => {
+    flushList();
     for (const id of pendingPersist.keys()) {
       persistChatNow(id);
     }
@@ -187,6 +282,11 @@ if (typeof document !== "undefined") {
     }
   });
   window.addEventListener("pagehide", flushChats);
+  window.addEventListener("storage", ({ key }) => {
+    if (key === SESSION || key === null) {
+      stillSignedInHere();
+    }
+  });
 }
 
 function ensureBoot(): void {
@@ -197,6 +297,8 @@ function ensureBoot(): void {
   if (Date.now() - (readJson<number>(SIGNED_IN_AT) ?? 0) > SIGNED_IN_MS) {
     clearDevice();
   }
+  session = readJson<ListSession>(SESSION);
+  onDevice = session !== undefined;
   const element = document.querySelector("#boot");
   if (element === null) {
     return;
@@ -210,12 +312,14 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
-      storeAgents(boot.agents);
+      startSession(boot.workspace?.me?.owner);
+      storeList({
+        agents: boot.agents,
+        approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
+        cursor: Array.isArray(boot.approvals) ? boot.cursor : undefined,
+      });
       noteSignedIn();
       bootedAt = Date.now();
-    }
-    if (Array.isArray(boot.approvals)) {
-      storeApprovals(boot.approvals);
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -226,9 +330,8 @@ function ensureBoot(): void {
     if (boot.chat !== undefined) {
       const timeline = applyTimelineEvent(kept(boot.chat.id)?.timeline, boot.chat.snapshot);
       if (timeline !== undefined) {
-        const { entries, earlier } = timeline;
         const row = boot.agents?.find((one) => one.id === boot.chat?.id);
-        keep(boot.chat.id, { timeline, known: { entries, earlier } }, row?.updatedAt, "now");
+        keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
     }
@@ -258,9 +361,10 @@ export function kept(id: string): KeptChat | undefined {
   }
   const found = readJson<DeviceChat>(CHAT_PREFIX + id);
   if (Array.isArray(found?.entries) && found.live !== undefined) {
-    const { entries, earlier, live } = found;
-    const timeline = { entries, live, ...(earlier !== undefined && { earlier }) };
-    const chat = { timeline, known: { entries, earlier }, place: found.place };
+    const known = knownOf(found);
+    const { gaps: _gaps, ...timelineKnown } = known;
+    const timeline: Timeline = { ...timelineKnown, live: found.live };
+    const chat = { timeline, known, place: found.place };
     chats.set(id, chat);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
@@ -335,10 +439,9 @@ export async function fetchAhead(
       const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined && chats.get(id) === existing) {
-        const { entries, earlier } = timeline;
         keep(
           id,
-          { timeline, known: joinKnown(existing?.known, { entries, earlier }) },
+          { timeline, known: joinKnown(existing?.known, knownOf(timeline)) },
           updatedAt,
           isPersisted ? "now" : "never",
         );
@@ -437,57 +540,71 @@ function isRow(row: unknown): row is AgentRow {
   return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
 }
 
-function readList(json: string | null | undefined): ReadonlyArray<AgentRow> | undefined {
-  try {
-    const list: unknown = JSON.parse(json ?? "null");
-    return Array.isArray(list) && list.every(isRow) ? list : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export type SavedList = {
+  agents: Array<AgentRow>;
+  approvals: Array<Approval>;
+  cursor: string | undefined;
+};
+let savedList: SavedList | undefined;
+let changedListAt: number | undefined;
+let readDeviceList = false;
 
-/**
- * The list to show until it is read again: the one the page came with, or else as it was last read on this device,
- * which goes when the sign-in ends.
- */
-export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
+/** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
+export function storedList(): SavedList | undefined {
   ensureBoot();
-  return hasDevice() ? readList(localStorage.getItem(AGENTS)) : undefined;
+  if (!readDeviceList && savedList === undefined) {
+    readDeviceList = true;
+    const saved = readJson<{ session: string; list: SavedList }>(LIST);
+    if (
+      saved?.session !== undefined &&
+      saved.session === session?.id &&
+      Array.isArray(saved.list?.agents) &&
+      saved.list.agents.every(isRow) &&
+      Array.isArray(saved.list.approvals)
+    ) {
+      savedList = saved.list;
+    } else if (session === undefined) {
+      beginListRead();
+      const agents = readJson<Array<AgentRow>>(AGENTS);
+      if (Array.isArray(agents) && agents.every(isRow)) {
+        const approvals = readJson<Array<Approval>>(APPROVALS);
+        storeList({
+          agents,
+          approvals: Array.isArray(approvals) ? approvals : [],
+          cursor: undefined,
+        });
+      }
+    }
+  }
+  return savedList;
 }
 
-let storedAgentsJson: string | undefined;
+export function storeList(list: SavedList): void {
+  savedList = list;
+  changedListAt = Date.now();
+  if (hasDevice() && document.visibilityState === "hidden") {
+    flushList();
+  }
+}
 
-export function storeAgents(agents: ReadonlyArray<AgentRow>): void {
-  const next = JSON.stringify(agents);
-  if (next === storedAgentsJson) {
+function flushList(): void {
+  if (changedListAt === undefined || savedList === undefined || session === undefined) {
     return;
   }
-  storedAgentsJson = next;
-  if (!hasDevice()) {
+  const current = readJson<number>(SAVED_AT);
+  const savedAt = changedListAt;
+  changedListAt = undefined;
+  if (!sessionHere() || (current !== undefined && current > savedAt)) {
     return;
   }
   try {
-    localStorage.setItem(AGENTS, next);
+    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
+    localStorage.removeItem(AGENTS);
+    localStorage.removeItem(APPROVALS);
+    writeJson(SAVED_AT, savedAt);
   } catch {
     // A full store only costs the head start.
   }
-}
-
-let storedApprovalsJson: string | undefined;
-
-export function storedApprovals(): ReadonlyArray<Approval> {
-  ensureBoot();
-  const list = readJson<Array<Approval>>(APPROVALS);
-  return Array.isArray(list) ? list : [];
-}
-
-export function storeApprovals(approvals: ReadonlyArray<Approval>): void {
-  const next = JSON.stringify(approvals);
-  if (next === storedApprovalsJson) {
-    return;
-  }
-  storedApprovalsJson = next;
-  writeJson(APPROVALS, approvals);
 }
 
 export function storedModels(): Models | undefined {
@@ -517,7 +634,7 @@ const DEVICE_ANSWER_CHARS = 300_000;
 let isFromDevice = false;
 
 /** What the device kept of the answer to the question of this name. */
-export function onDevice<T>(name: string): T | undefined {
+export function answerOnDevice<T>(name: string): T | undefined {
   ensureBoot();
   const found = readJson<T>(ANSWER_PREFIX + name);
   isFromDevice ||= found !== undefined;
@@ -579,6 +696,14 @@ export const onForget = (forget: () => void): Set<() => void> => forgets.add(for
 
 /** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
+  forgetLocally();
+  if (hasDevice()) {
+    clearDevice();
+  }
+  forgetSavedDrafts();
+}
+
+function forgetLocally(): void {
   dropWarm();
   for (const forget of forgets) {
     forget();
@@ -588,17 +713,16 @@ export function forgetAll(): void {
   }
   pendingPersist.clear();
   wanted = [];
-  storedAgentsJson = undefined;
-  storedApprovalsJson = undefined;
+  savedList = undefined;
+  session = undefined;
+  onDevice = false;
+  changedListAt = undefined;
+  readDeviceList = true;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();
   chatVersions.clear();
   notedAt = 0;
-  if (hasDevice()) {
-    clearDevice();
-  }
-  forgetSavedDrafts();
 }
 
 /** Clears cached chats after reading a timeline event when another tab or action needs it. */

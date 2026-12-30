@@ -1,7 +1,10 @@
+import { reveal } from "./covered.ts";
+import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
@@ -47,8 +50,30 @@ const KEYS = new Map<string, Keys>([
   ["archive", { key: "e", mod: true, shift: true }],
 ]);
 
+let mountList: (() => void) | undefined;
+
+/** Keeps Threads mounted once seen, or once a shortcut has asked for its rows. */
+export function useListNeeded(inView: boolean): boolean {
+  const [mounted, setMounted] = useState(inView);
+  if (inView && !mounted) {
+    setMounted(true);
+  }
+  useLayoutEffect(() => {
+    if (mounted) {
+      return undefined;
+    }
+    mountList = () => flushSync(() => setMounted(true));
+    return () => {
+      mountList = undefined;
+    };
+  }, [mounted]);
+  return mounted || inView;
+}
+
 /** The rows of the list as it shows them now, and which of them is open. */
 function rowsNow() {
+  mountList?.();
+  reveal("threads");
   const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list a[data-agent]")];
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
@@ -277,40 +302,81 @@ function Results({
         : matching(agents, query),
     [agents, selected, query],
   );
-  const known = new Map(agents.map((agent) => [agent.id, agent]));
-  const said = found.flatMap((one) => {
-    const agent = known.get(one.agentId);
-    return agent === undefined ? [] : [{ agent, ...one }];
-  });
+  const known = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+  const said = useMemo(
+    () =>
+      found.flatMap((one) => {
+        const agent = known.get(one.agentId);
+        return agent === undefined ? [] : [{ agent, ...one }];
+      }),
+    [known, found],
+  );
   const count = named.length + actions.length + said.length;
+  const list = useRef<HTMLDivElement>(null);
+  const [shown, show] = useState({ query, rows: BATCH });
+  if (shown.query !== query) {
+    show({ query, rows: BATCH });
+  }
+  useEffect(() => {
+    const root = list.current;
+    if (count <= shown.rows || root === null) {
+      return undefined;
+    }
+    const next = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        show({ query, rows: shown.rows + BATCH });
+      }
+    });
+    for (const row of [...root.querySelectorAll("[role=option]")].slice(-BATCH / 2)) {
+      next.observe(row);
+    }
+    // Base UI navigates to the last mounted option on End or a wrap from the first.
+    const jump = (event: KeyboardEvent) => {
+      if (
+        event.key === "End" ||
+        (event.key === "ArrowUp" &&
+          root.querySelector("[role=option][data-highlighted]") ===
+            root.querySelector("[role=option]"))
+      ) {
+        flushSync(() => show({ query, rows: count }));
+      }
+    };
+    window.addEventListener("keydown", jump, { capture: true });
+    return () => {
+      next.disconnect();
+      window.removeEventListener("keydown", jump, { capture: true });
+    };
+  }, [query, shown.rows, count, named, actions.length, said]);
   return (
     <SearchDialog.Results>
       <SearchDialog.Status>
         {isSearching ? "Searching" : `${count} ${count === 1 ? "result" : "results"}`}
       </SearchDialog.Status>
-      <SearchDialog.List aria-label="Results">
-        <Section title={query === "" ? "Recent agents" : "Agents"} count={named.length}>
-          {named.map((agent) => (
+      <SearchDialog.List ref={list} aria-label="Results">
+        <Section title={query === "" ? "Recent agents" : "Agents"}>
+          {named.slice(0, shown.rows).map((agent) => (
             <AgentResult key={agent.id} agent={agent} at={agent.updatedAt} />
           ))}
         </Section>
-        <Section title="Actions" count={actions.length}>
-          {actions.map((action) => (
+        <Section title="Actions">
+          {actions.slice(0, Math.max(0, shown.rows - named.length)).map((action) => (
             <ActionResult key={action.name} action={action} />
           ))}
         </Section>
-        <Section title="Said in" count={said.length}>
-          {said.map(({ agent, row, at, excerpt }) => (
-            <AgentResult key={agent.id} agent={agent} row={row} at={at}>
-              <SearchDialog.ResultExcerpt>
-                {excerpt
-                  .map(withoutMarks)
-                  .map((piece, index) =>
-                    index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
-                  )}
-              </SearchDialog.ResultExcerpt>
-            </AgentResult>
-          ))}
+        <Section title="Said in">
+          {said
+            .slice(0, Math.max(0, shown.rows - named.length - actions.length))
+            .map(({ agent, row, at, excerpt }) => (
+              <AgentResult key={agent.id} agent={agent} row={row} at={at}>
+                <SearchDialog.ResultExcerpt>
+                  {excerpt
+                    .map(withoutMarks)
+                    .map((piece, index) =>
+                      index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
+                    )}
+                </SearchDialog.ResultExcerpt>
+              </AgentResult>
+            ))}
         </Section>
       </SearchDialog.List>
       {problem !== undefined && <SearchDialog.Message>{problem}</SearchDialog.Message>}
@@ -321,16 +387,11 @@ function Results({
   );
 }
 
-function Section({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count: number;
-  children: ReactNode;
-}) {
-  return count === 0 ? null : (
+// agent-default (not a user rule): 2026-12-30 — about two screens of matches before drawing the next screens as the list scrolls.
+const BATCH = 20;
+
+function Section({ title, children }: { title: string; children: ReadonlyArray<ReactNode> }) {
+  return children.length === 0 ? null : (
     <div role="group" aria-label={title} className="found">
       <div className="quiet" aria-hidden="true">
         {title}
@@ -340,7 +401,7 @@ function Section({
   );
 }
 
-function AgentResult({
+const AgentResult = memo(function AgentResult({
   agent,
   row,
   at,
@@ -352,6 +413,7 @@ function AgentResult({
   at: number;
   children?: ReactNode;
 }) {
+  const now = useMinute();
   const path = `/a/${agent.id}${row === undefined ? "" : `#m${row}`}`;
   return (
     <SearchDialog.Result
@@ -368,13 +430,13 @@ function AgentResult({
         <SearchDialog.ResultTitle>{agent.name}</SearchDialog.ResultTitle>
         <span className="quiet">
           {agent.archivedAt !== undefined && "Archived · "}
-          {ago(at)}
+          {ago(at, now)}
         </span>
       </span>
       {children}
     </SearchDialog.Result>
   );
-}
+});
 
 function ActionResult({ action }: { action: Command }) {
   const single = SINGLE.get(action.name);
@@ -414,17 +476,19 @@ function useSaid(query: string) {
     if (query === "") {
       return undefined;
     }
-    let isCurrent = true;
+    const request = new AbortController();
     const settle = (found: Array<Found>, problem?: string) => {
-      if (isCurrent) {
+      if (!request.signal.aborted) {
         setAnswer(problem === undefined ? { query, found } : { query, found, problem });
       }
     };
     const rest = setTimeout(() => {
-      api.search(query).then(settle, (error: unknown) => settle(NOTHING, problemOf(error).text));
+      api
+        .search(query, request.signal)
+        .then(settle, (error: unknown) => settle(NOTHING, problemOf(error).text));
     }, REST_MS);
     return () => {
-      isCurrent = false;
+      request.abort();
       clearTimeout(rest);
     };
   }, [query]);

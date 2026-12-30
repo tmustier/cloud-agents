@@ -208,10 +208,9 @@ export function NewAgent({
       ),
     [agents],
   );
-  const show = (id: string, from: string) =>
+  const show = (id: string, from: string, follow: ReturnType<typeof liveCall.handoff>) =>
     afterSwipe(() => {
-      if (screen.current !== null && location.href === from) {
-        liveCall.follow(id);
+      if (screen.current !== null && location.href === from && follow(id)) {
         go(`/a/${id}`, true);
       }
     });
@@ -454,11 +453,12 @@ export function NewAgent({
         actionsRef={actions}
         send={async (message) => {
           const from = location.href;
+          const follow = liveCall.handoff();
           setSending(!leaves);
           try {
             const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
             if (!leaves && id !== undefined) {
-              show(id, from);
+              show(id, from, follow);
             }
           } catch (error) {
             if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
@@ -487,8 +487,9 @@ export function NewAgent({
             return;
           }
           const from = location.href;
+          const follow = liveCall.handoff();
           const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
-          show(id, from);
+          show(id, from, follow);
         }}
       />
       <PictureViewer />

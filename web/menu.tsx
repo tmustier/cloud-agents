@@ -290,8 +290,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
     if (element === null || !isOn) {
       return undefined;
     }
-    const width = () =>
-      element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
+    let width = 1;
     const stop = followSwipes<{ screen: HTMLElement; target: Element }>(element, {
       start: (target) => {
         const screen = element.querySelector<HTMLElement>(
@@ -305,13 +304,16 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       goes: ({ screen, target }, by) =>
         latest.current ? by < 0 : by > 0 && !scrollsBack(target, screen),
       move: ({ screen }, by) => {
-        element.dataset["menuPeek"] = "";
-        letCloudOut(element);
-        const from = latest.current ? width() : 0;
-        const out = Math.min(Math.max(from + by, 0), width());
-        screen.style.transition = "none";
+        if (element.dataset["menuPeek"] === undefined) {
+          width = element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
+          element.dataset["menuPeek"] = "";
+          letCloudOut(element);
+          screen.style.transition = "none";
+        }
+        const from = latest.current ? width : 0;
+        const out = Math.min(Math.max(from + by, 0), width);
         screen.style.translate = `${out}px 0`;
-        element.style.setProperty("--menu-out", String(out / width()));
+        element.style.setProperty("--menu-out", String(out / width));
       },
       end: ({ screen }, by, speed) => {
         const to = by + speed * CARRY_MS;
@@ -319,7 +321,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         screen.style.removeProperty("transition");
         screen.style.removeProperty("translate");
         element.style.removeProperty("--menu-out");
-        const opens = latest.current ? to > -width() * FAR : to > width() * FAR;
+        const opens = latest.current ? to > -width * FAR : to > width * FAR;
         setWants({ isOpen: opens, isAtOnce: false });
         if (!opens && !latest.current) {
           void takeCloudBack(element);

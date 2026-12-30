@@ -11,6 +11,7 @@ import type { VoicePrefs } from "./prefs.ts";
 
 export type SpeechPhase =
   | "connecting"
+  | "paused"
   | "listening"
   | "hearing"
   | "working"
@@ -76,6 +77,7 @@ export class SpeechSession {
   #micContext: AudioContext | undefined;
   #micNode: AudioNode | undefined;
   #wakeLock: WakeLockSentinel | undefined;
+  #requestingLock = false;
   #voiceKeepAlive: ReturnType<typeof setInterval> | undefined;
   #stopped = false;
   #muted = false;
@@ -99,7 +101,7 @@ export class SpeechSession {
   #currentTtsSampleRate = 44_100;
   readonly #recentSaid: Array<string> = [];
   #sending = Promise.resolve();
-  #visibilityHandler: (() => void) | undefined;
+  readonly #lifetime = new AbortController();
 
   constructor(prefs: VoicePrefs, callbacks: SpeechSessionCallbacks, lastEntryId: number) {
     this.#prefs = prefs;
@@ -132,7 +134,7 @@ export class SpeechSession {
       },
       onContextState: (context) => {
         this.#audioBlocked = context.state === "suspended";
-        this.#emit();
+        this.#checkAudio();
       },
     });
     this.#interruption = new Interruption({
@@ -155,16 +157,19 @@ export class SpeechSession {
 
   /** Must be called synchronously inside the user's tap gesture so iOS Safari unlocks playback. */
   async start(): Promise<void> {
-    this.#playback.unlock();
-    this.#emit();
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.#fail("Live voice needs a browser with microphone support.");
-      return;
-    }
     try {
+      this.#playback.unlock();
+      this.#emit();
+      if (!navigator.mediaDevices?.getUserMedia) {
+        this.#fail("Live voice needs a browser with microphone support.");
+        return;
+      }
       const devices = navigator.mediaDevices.enumerateDevices
         ? await navigator.mediaDevices.enumerateDevices().catch(() => [])
         : [];
+      if (this.#stopped) {
+        return;
+      }
       const echoCancellation = echoCancellationFor(devices);
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { ...MIC_CONSTRAINTS_BASE, echoCancellation },
@@ -176,15 +181,29 @@ export class SpeechSession {
         return;
       }
       this.#micStream = stream;
+      const [track] = stream.getAudioTracks();
+      if (!track || track.readyState === "ended") {
+        this.#fail("Microphone disconnected. Start a new call.");
+        return;
+      }
       this.#setupMicCapture(stream);
-      void this.#requestWakeLock();
-      this.#visibilityHandler = () => {
-        if (!document.hidden && !this.#stopped) {
-          void this.#requestWakeLock();
-          void this.#playback.existingContext?.resume().catch(() => {});
+      const { signal } = this.#lifetime;
+      for (const event of ["mute", "unmute", "ended"]) {
+        track.addEventListener(event, () => this.#checkAudio(), { signal });
+      }
+      const resume = () => {
+        if (!document.hidden) {
+          this.#checkAudio();
+          if (!this.#stopped) {
+            void this.#requestWakeLock();
+            void this.#micContext?.resume().catch(() => {});
+            void this.#playback.existingContext?.resume().catch(() => {});
+          }
         }
       };
-      document.addEventListener("visibilitychange", this.#visibilityHandler);
+      void this.#requestWakeLock();
+      document.addEventListener("visibilitychange", resume, { signal });
+      window.addEventListener("pageshow", resume, { signal });
       void this.#cb.setVoiceMode(true, this.#prefs.language).catch(() => {});
       // agent-default (not a user rule): 2026-12-28 — refresh voice-mode TTL every 5 minutes while connected.
       this.#voiceKeepAlive = setInterval(() => {
@@ -226,6 +245,10 @@ export class SpeechSession {
   }
 
   unblock(): void {
+    if (this.#stopped) {
+      return;
+    }
+    void this.#micContext?.resume().catch(() => {});
     this.#playback.unlock();
     this.#audioBlocked = false;
     this.#emit();
@@ -289,12 +312,12 @@ export class SpeechSession {
       return;
     }
     this.#stopped = true;
-    clearInterval(this.#voiceKeepAlive);
-    this.#voiceKeepAlive = undefined;
-    if (this.#visibilityHandler) {
-      document.removeEventListener("visibilitychange", this.#visibilityHandler);
-      this.#visibilityHandler = undefined;
+    if (this.#voiceKeepAlive !== undefined) {
+      clearInterval(this.#voiceKeepAlive);
+      this.#voiceKeepAlive = undefined;
+      void this.#cb.setVoiceMode(false).catch(() => {});
     }
+    this.#lifetime.abort();
     void this.#wakeLock?.release().catch(() => {});
     this.#wakeLock = undefined;
     this.#sendCommand({ type: "cancel" });
@@ -313,7 +336,6 @@ export class SpeechSession {
       this.#micStream = undefined;
     }
     this.#playback.close();
-    void this.#cb.setVoiceMode(false).catch(() => {});
   }
 
   #connectSocket(): void {
@@ -323,6 +345,10 @@ export class SpeechSession {
     this.#socket = ws;
     ws.addEventListener("open", () => {
       if (this.#stopped || this.#socket !== ws) {
+        return;
+      }
+      this.#checkAudio();
+      if (this.#stopped) {
         return;
       }
       this.#connected = true;
@@ -363,6 +389,9 @@ export class SpeechSession {
   #setupMicCapture(stream: MediaStream): void {
     const context = new AudioContext();
     this.#micContext = context;
+    context.addEventListener("statechange", () => this.#checkAudio(), {
+      signal: this.#lifetime.signal,
+    });
     const source = context.createMediaStreamSource(stream);
     const processor = context.createScriptProcessor(1024, 1, 1);
     const silent = context.createGain();
@@ -506,6 +535,7 @@ export class SpeechSession {
         this.#emit();
         return;
       }
+      case "tts_error":
       case "tts_done":
         if (typeof event["id"] === "string") {
           this.#pendingSpeakIds.delete(event["id"]);
@@ -513,15 +543,6 @@ export class SpeechSession {
         if (this.#pendingSpeakIds.size === 0) {
           this.#preparing = false;
           this.#playback.finishPcmStream();
-        }
-        this.#emit();
-        return;
-      case "tts_error":
-        if (typeof event["id"] === "string") {
-          this.#pendingSpeakIds.delete(event["id"]);
-        }
-        if (this.#pendingSpeakIds.size === 0) {
-          this.#preparing = false;
         }
         this.#emit();
         return;
@@ -562,23 +583,53 @@ export class SpeechSession {
       })
       .catch((error: unknown) => {
         if (!this.#stopped) {
-          this.#error = error instanceof Error ? error.message : "Could not send message.";
-          this.#emit();
+          this.#fail(error instanceof Error ? error.message : "Could not send message.");
         }
       });
   }
 
+  #checkAudio() {
+    if (this.#stopped) {
+      return;
+    }
+    if (this.#micStream?.getAudioTracks()[0]?.readyState === "ended") {
+      this.#fail("Microphone disconnected. Start a new call.");
+    } else if (
+      this.#micContext?.state === "closed" ||
+      this.#playback.existingContext?.state === "closed"
+    ) {
+      this.#fail("Audio disconnected. Start a new call.");
+    } else if (this.#socket && this.#socket.readyState > WebSocket.OPEN) {
+      this.#fail("Voice connection closed.");
+    } else {
+      this.#emit();
+    }
+  }
+
   async #requestWakeLock(): Promise<void> {
+    if (this.#requestingLock || this.#wakeLock?.released === false) {
+      return;
+    }
+    this.#requestingLock = true;
     try {
-      this.#wakeLock = await navigator.wakeLock?.request("screen");
+      const lock = await navigator.wakeLock?.request("screen");
+      if (this.#stopped) {
+        await lock?.release();
+      } else {
+        this.#wakeLock = lock;
+      }
     } catch {
       // Wake lock is optional and may be refused when battery saver is on.
+    } finally {
+      this.#requestingLock = false;
     }
   }
 
   #fail(message: string): void {
     this.#error = message;
+    this.#audioBlocked = false;
     this.#emit();
+    this.stop();
   }
 
   #phase(): SpeechPhase {
@@ -587,6 +638,14 @@ export class SpeechSession {
     }
     if (!this.#connected) {
       return "connecting";
+    }
+    // WebKit can unmute the track after visibility returns and both audio contexts resume.
+    if (
+      this.#micStream?.getAudioTracks()[0]?.muted ||
+      this.#micContext?.state !== "running" ||
+      this.#playback.existingContext?.state !== "running"
+    ) {
+      return "paused";
     }
     if (this.#hearing) {
       return "hearing";
@@ -611,7 +670,7 @@ export class SpeechSession {
       phase: this.#phase(),
       muted: this.#muted,
       level: this.#level,
-      audioBlocked: this.#audioBlocked,
+      audioBlocked: !this.#error && (this.#audioBlocked || this.#micContext?.state === "suspended"),
       captions: this.#captions,
       ...(this.#error !== undefined && { error: this.#error }),
     });

@@ -304,6 +304,27 @@ it("keeps archived children out of the live family and preserves their own tree"
   ]);
 });
 
+describe("list snapshots", () => {
+  it("reuses the families outside the path of a change, including the archive", () => {
+    const root = agent("root");
+    const child = agent("child", { parentId: root.id });
+    const sibling = agent("sibling", { parentId: root.id });
+    const other = agent("other");
+    const away = agent("away", { archivedAt: 1 });
+    const rows = [root, child, sibling, other, away];
+    const before = treesOf(rows);
+    const after = treesOf([root, { ...child, updatedAt: NOW }, sibling, other, away]);
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[0]?.children[0]).not.toBe(before[0]?.children[0]);
+    expect(after[0]?.children[1]).toBe(before[0]?.children[1]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).toBe(before[2]);
+    expect(archivedIn(rows)[0]).toBe(before[2]);
+    expect(treesOf([root, sibling])[0]?.children).toEqual([before[0]?.children[1]]);
+    expect(treesOf(rows)[0]).toBe(before[0]);
+  });
+});
+
 const isHeadUnread = (agents: Array<AgentRow>) => {
   const [node] = treesOf(agents);
   if (node === undefined) {

@@ -264,7 +264,12 @@ export function placesOf(
     paidBy.set(id, payer);
     return payer;
   };
+  const tops = new Map<string, string>();
   const topOf = (id: string): string => {
+    const known = tops.get(id);
+    if (known !== undefined) {
+      return known;
+    }
     const seen = new Set<string>();
     let at = id;
     for (let parent = byId.get(at)?.parentId; parent !== undefined && !seen.has(parent);) {
@@ -272,6 +277,7 @@ export function placesOf(
       at = parent;
       parent = byId.get(at)?.parentId;
     }
+    tops.set(id, at);
     return at;
   };
   return {

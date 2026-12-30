@@ -3,7 +3,9 @@ import { isAgentBusy } from "./protocol.ts";
 import type { AgentFleetReport, AgentRecord, AgentRunState } from "./protocol.ts";
 import type { Sql as StoredSql } from "./sql.ts";
 
-type Sql = { exec: (query: string, ...bindings: Array<string | number | null>) => object };
+type Sql = {
+  exec: (query: string, ...bindings: Array<string | number | null>) => { rowsWritten: number };
+};
 
 // agent-default (not a user rule): 2026-12-28 — Thomas agreed to 30 days after archiving, or sooner; a week is when Amp
 // deletes an idle machine.
@@ -104,13 +106,14 @@ export function writeReport(
   id: string,
   report: AgentFleetReport & { status: AgentRunState },
   now: number,
-): void {
+): boolean {
   const busy = isAgentBusy(report.status) ? 1 : 0;
   const isNews = report.owed === true && report.quietSince === undefined;
   const needs = report.needsAnswer === true || report.status === "failed";
   const askedAt = Math.max(0, ...(report.asks ?? []).map(({ at }) => at));
-  sql.exec(
-    `UPDATE agents SET ${REPORTED.map((column) => `${column} = next.${column}`).join(", ")}
+  return (
+    sql.exec(
+      `UPDATE agents SET ${REPORTED.map((column) => `${column} = next.${column}`).join(", ")}
      FROM (SELECT
          CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END AS activity,
          ? AS status, ? AS sandbox, ? AS pending_approvals,
@@ -128,39 +131,40 @@ export function writeReport(
        FROM agents WHERE owner = ? AND id = ?) AS next
      WHERE agents.owner = ? AND agents.id = ?
        AND (${REPORTED.map((column) => `agents.${column}`).join(", ")}) IS NOT (${REPORTED.map((column) => `next.${column}`).join(", ")})`,
-    busy,
-    report.activity ?? null,
-    report.status,
-    report.sandbox ? 1 : 0,
-    report.pendingApprovals,
-    report.usageInput,
-    report.usageOutput,
-    report.usageCost,
-    report.updatedAt,
-    report.quietSince ?? null,
-    report.saidThrough ?? null,
-    askedAt,
-    report.pendingApprovals,
-    now,
-    needs && report.quietSince === undefined ? 1 : 0,
-    report.saidThrough ?? null,
-    now,
-    isNews ? 1 : 0,
-    report.saidThrough ?? null,
-    now,
-    report.saidThrough ?? null,
-    report.owed === true ? 1 : 0,
-    report.needsAnswer === true ? 1 : 0,
-    report.replies === undefined ? null : JSON.stringify(report.replies),
-    report.asks === undefined ? null : JSON.stringify(report.asks),
-    report.topics === undefined ? null : JSON.stringify(report.topics),
-    report.plan === undefined ? null : JSON.stringify(report.plan),
-    report.retry === undefined ? null : JSON.stringify(report.retry),
-    busy,
-    owner,
-    id,
-    owner,
-    id,
+      busy,
+      report.activity ?? null,
+      report.status,
+      report.sandbox ? 1 : 0,
+      report.pendingApprovals,
+      report.usageInput,
+      report.usageOutput,
+      report.usageCost,
+      report.updatedAt,
+      report.quietSince ?? null,
+      report.saidThrough ?? null,
+      askedAt,
+      report.pendingApprovals,
+      now,
+      needs && report.quietSince === undefined ? 1 : 0,
+      report.saidThrough ?? null,
+      now,
+      isNews ? 1 : 0,
+      report.saidThrough ?? null,
+      now,
+      report.saidThrough ?? null,
+      report.owed === true ? 1 : 0,
+      report.needsAnswer === true ? 1 : 0,
+      report.replies === undefined ? null : JSON.stringify(report.replies),
+      report.asks === undefined ? null : JSON.stringify(report.asks),
+      report.topics === undefined ? null : JSON.stringify(report.topics),
+      report.plan === undefined ? null : JSON.stringify(report.plan),
+      report.retry === undefined ? null : JSON.stringify(report.retry),
+      busy,
+      owner,
+      id,
+      owner,
+      id,
+    ).rowsWritten > 0
   );
 }
 
@@ -195,18 +199,20 @@ export function writeSeen(sql: Sql, owner: string, id: string, through: number, 
 }
 
 /** With an agent, its owner has read those below it, whose results came to it, save those they wrote to themselves. */
-export function writeSeenBelow(sql: Sql, owner: string, id: string): void {
-  sql.exec(
-    `WITH RECURSIVE below(id) AS (
+export function writeSeenBelow(sql: StoredSql, owner: string, id: string) {
+  return sql
+    .exec<{ id: string }>(
+      `WITH RECURSIVE below(id) AS (
        SELECT id FROM agents WHERE owner = ? AND parent_id = ?
        UNION SELECT a.id FROM agents a JOIN below ON a.parent_id = below.id WHERE a.owner = ?)
      UPDATE agents SET seen_through = said_through
      WHERE id IN (SELECT id FROM below) AND COALESCE(asked_at, 0) = 0 AND said_through IS NOT NULL
-       AND seen_through IS NOT said_through`,
-    owner,
-    id,
-    owner,
-  );
+       AND seen_through IS NOT said_through RETURNING id`,
+      owner,
+      id,
+      owner,
+    )
+    .toArray();
 }
 
 /** Restoring resets the seven-day quiet clock without claiming the owner has read a particular message. */

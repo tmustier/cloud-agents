@@ -4,7 +4,7 @@ import type {
   MarkdownInlineCodeProps,
   MarkdownLinkProps,
 } from "@earendil-works/elanor-markdown/react";
-import { createContext, useContext } from "react";
+import { createContext, use, useContext } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { AGENT_PATH, agentIdOf, isOnMachine } from "./agent-ids.ts";
@@ -13,6 +13,13 @@ export { linkAgents } from "./agent-ids.ts";
 
 /** Every agent, for rows that show another agent's name and state. */
 export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
+
+/** Stable across status updates, so they reach the chips but not every answer and code span. */
+export const AgentIdsContext = createContext<ReadonlyArray<Pick<AgentRow, "id">> | undefined>(
+  undefined,
+);
+
+export const useAgentIds = () => use(AgentIdsContext) ?? use(AgentsContext);
 
 function agentOfLink({ target }: Pick<MarkdownLinkProps, "target">): string | undefined {
   if (target.kind === "local") {
@@ -48,7 +55,7 @@ function Link(props: MarkdownLinkProps) {
 }
 
 function InlineCode(props: MarkdownInlineCodeProps) {
-  const id = agentIdOf(props.code, useContext(AgentsContext));
+  const id = agentIdOf(props.code, useAgentIds());
   const DefaultCode = markdownComponents.inlineCode;
   return id === undefined ? <DefaultCode {...props} /> : <AgentChip id={id} written={props.code} />;
 }

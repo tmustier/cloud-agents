@@ -1,3 +1,4 @@
+import { useMinute } from "./minute.ts";
 import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -6,7 +7,7 @@ import { isJsonObject } from "../src/parse.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { ago, lineOf, NodeSign } from "./agent-list.tsx";
 import { dayOf } from "./days.ts";
-import { useNow } from "./hooks.ts";
+
 import { SearchIcon } from "./icons.tsx";
 import { PanelHead } from "./panel.tsx";
 import { glideRow } from "./row-glide.ts";
@@ -39,11 +40,17 @@ function keepLeft({ text, kind, top }: Left): void {
 }
 
 /** Every agent below `of`, to look one up: those that need their owner and those at work first, then the rest by day. */
-export function StartedView({ of, agents }: { of: string; agents: ReadonlyArray<AgentRow> }) {
+export const StartedView = memo(function StartedView({
+  of,
+  agents,
+}: {
+  of: string;
+  agents: ReadonlyArray<AgentRow>;
+}) {
   const [before] = useState(leftBefore);
   const [text, setText] = useState(before.text);
   const [picked, setPicked] = useState(before.kind);
-  const clock = useNow();
+  const clock = useMinute();
   const now = clock - (clock % MINUTE);
   const scroller = useRef<HTMLDivElement>(null);
   const isBack = useRef(false);
@@ -55,11 +62,11 @@ export function StartedView({ of, agents }: { of: string; agents: ReadonlyArray<
     }
   }, [hasAgents, before]);
   const query = useDeferredValue(text.trim());
-  const kinds = useMemo(
-    () => byKind(query === "" ? agents : matching(agents, query), now),
-    [agents, query, now],
-  );
   const all = useMemo(() => byKind(agents, now), [agents, now]);
+  const kinds = useMemo(
+    () => (query === "" ? all : byKind(matching(agents, query), now)),
+    [agents, query, now, all],
+  );
   const kind = picked !== undefined && all.has(picked) ? picked : undefined;
   const pick = (next: StartedKind | undefined) => {
     setPicked(next);
@@ -111,7 +118,7 @@ export function StartedView({ of, agents }: { of: string; agents: ReadonlyArray<
       </div>
     </section>
   );
-}
+});
 
 const Groups = memo(function Groups({
   of,
@@ -130,10 +137,11 @@ const Groups = memo(function Groups({
 }) {
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));
   const own = Map.groupBy(agents, ({ parentId }) => parentId);
+  const today = new Date(now);
   const groups = KINDS.filter((one) => kind === undefined || one.kind === kind).flatMap((one) => {
     const nodes = kinds.get(one.kind) ?? [];
     return one.kind === "finished"
-      ? [...Map.groupBy(nodes, ({ agent }) => dayOf(agent.updatedAt, new Date(now)))]
+      ? [...Map.groupBy(nodes, ({ agent }) => dayOf(agent.updatedAt, today))]
       : nodes.length === 0
         ? []
         : [[one.heading, nodes] as const];
@@ -153,26 +161,38 @@ const Groups = memo(function Groups({
           const { agent } = node;
           const from = agent.parentId === of ? undefined : names.get(agent.parentId ?? "");
           const below = own.get(agent.id)?.length ?? 0;
-          return (
-            <li key={agent.id}>
-              <AgentLink agent={agent.id} className="started-row">
-                <NodeSign node={node} now={now} />
-                <span className="name">{agent.name}</span>
-                {agent.status !== "running" && <time>{ago(agent.updatedAt, now)}</time>}
-                <span className="line">
-                  {[
-                    ...lineOf(agent),
-                    ...(below === 0
-                      ? []
-                      : [below === 1 ? "Started 1 agent" : `Started ${below} agents`]),
-                  ].join(" · ")}
-                </span>
-                {from !== undefined && <span className="line">From {from}</span>}
-              </AgentLink>
-            </li>
-          );
+          return <StartedRow key={agent.id} agent={agent} from={from} below={below} now={now} />;
         })}
       </ul>
     </section>
   ));
+});
+
+const StartedRow = memo(function StartedRow({
+  agent,
+  from,
+  below,
+  now,
+}: {
+  agent: AgentRow;
+  from: string | undefined;
+  below: number;
+  now: number;
+}) {
+  return (
+    <li>
+      <AgentLink agent={agent.id} className="started-row">
+        <NodeSign node={{ agent, children: [] }} now={now} />
+        <span className="name">{agent.name}</span>
+        {agent.status !== "running" && <time>{ago(agent.updatedAt, now)}</time>}
+        <span className="line">
+          {[
+            ...lineOf(agent),
+            ...(below === 0 ? [] : [below === 1 ? "Started 1 agent" : `Started ${below} agents`]),
+          ].join(" · ")}
+        </span>
+        {from !== undefined && <span className="line">From {from}</span>}
+      </AgentLink>
+    </li>
+  );
 });

@@ -59,6 +59,8 @@ import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
+import { ListChanges } from "./list-changes";
+import { sessionAgent } from "./session-agents";
 import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
 import { SayingStore } from "./saying-store";
@@ -87,6 +89,8 @@ import { attentionOf } from "./outcome";
 import { LandingBook } from "./landing";
 import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
+import { fleetText } from "./fleet";
+import type { ForAgent } from "./fleet";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import { addedSince, archiveEnds } from "./archive";
@@ -100,7 +104,7 @@ import {
   writeSeenBelow,
   writeStep,
 } from "./agent-rows";
-import { prepareEgressLog, writeEgress } from "./egress-rows";
+import { EgressLog } from "./egress-rows";
 import {
   agentPage,
   deliverToOwner,
@@ -362,6 +366,14 @@ export class Control extends DurableObject<Env> {
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
+  readonly #listChanges = new ListChanges();
+  readonly #detailsChanged = new Set<string>();
+  #listed: { owner: string; cursor: string; rows: Map<string, AgentRecord> } | undefined;
+  #pending: Array<ApprovalRecord> | undefined;
+  #pendingRevision = 0;
+  readonly #sharedChanges = new ListChanges();
+  #sharedCursor: string | undefined;
+  readonly #sharedRows = new Map<string, AgentRecord>();
   readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
@@ -382,6 +394,7 @@ export class Control extends DurableObject<Env> {
   readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
+  readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
   readonly #projects: AgentProjects;
@@ -389,6 +402,7 @@ export class Control extends DurableObject<Env> {
   #readingCloudflare: Promise<void> | undefined;
   readonly #github: GitHubLedger;
   #readingGitHub: Promise<void> | undefined;
+  #nextCostCheck = 0;
 
   /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
@@ -409,17 +423,26 @@ export class Control extends DurableObject<Env> {
       (connector) => this.#ownApp(connector),
       () => this.connectorList(),
     );
-    const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
-    ctx.storage.kv.put("usageSince", since);
+    const existing = ctx.storage.kv.get<number>("usageSince");
+    const since = existing ?? Date.now();
+    if (existing === undefined) {
+      ctx.storage.kv.put("usageSince", since);
+    }
+    this.#egressLog = new EgressLog(ctx.storage.sql);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#github = new GitHubLedger(ctx.storage.sql);
+    const detailsChanged = (id: string) => {
+      this.#detailsChanged.add(id);
+      this.#listChanges.change(id);
+    };
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
       (repo, number, closure) => this.#landings.closed(repo, number, closure),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
+      detailsChanged,
     );
     this.#landings = new Landings(
       new LandingBook(
@@ -432,15 +455,19 @@ export class Control extends DurableObject<Env> {
           ctx.storage.sql
             .exec("SELECT 1 FROM agents WHERE id = ? AND archived_at IS NOT NULL", agentId)
             .toArray().length > 0,
+        detailsChanged,
       ),
     );
     this.#runnerWatches = new RunnerWatches(
       ctx.storage.sql,
       (runner) => exports.Runner.getByName(runnerDoName(this.#owner(), runner)).isOnline(),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("Runner", id, text),
+      detailsChanged,
     );
-    this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
-      exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
+    this.#workerWatches = new WorkerWatches(
+      ctx.storage.sql,
+      (agentId, id, text) => exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
+      detailsChanged,
     );
     this.#senders = new GmailSenders({
       kv: ctx.storage.kv,
@@ -488,7 +515,7 @@ export class Control extends DurableObject<Env> {
     this.#jobWatches = new JobWatches({
       storage: ctx.storage,
       read: async (name, cursor) =>
-        this.jobNames().includes(name)
+        ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE name = ?", name).toArray().length > 0
           ? exports.Job.getByName(`${this.#owner()}:${name}`).review(cursor)
           : undefined,
       send: async (text, signal, active) => {
@@ -524,6 +551,7 @@ export class Control extends DurableObject<Env> {
       .use(this.#slackCards)
       .use(this.#imagePacking);
     void ctx.blockConcurrencyWhile(async () => {
+      const ensureColumn = ensureColumns(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
 				PRIMARY KEY (owner, provider))`);
@@ -535,46 +563,46 @@ export class Control extends DurableObject<Env> {
 				name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
 				status TEXT, activity TEXT, sandbox INTEGER, pending_approvals INTEGER,
 				usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER)`);
-      ensureColumn(this.ctx.storage.sql, "agents", "requester", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "parent_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "request_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "status", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "activity", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sandbox", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "pending_approvals", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_input", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_output", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_cost", "REAL");
-      ensureColumn(this.ctx.storage.sql, "agents", "updated_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sandbox_provider", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sandbox_egress", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "owed", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "checkout_failed", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "said_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "told_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "asks", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "topics", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "plan", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "later", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "needs_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "project", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "requester", "TEXT");
+      ensureColumn("agents", "parent_id", "TEXT");
+      ensureColumn("agents", "request_id", "TEXT");
+      ensureColumn("agents", "status", "TEXT");
+      ensureColumn("agents", "activity", "TEXT");
+      ensureColumn("agents", "sandbox", "INTEGER");
+      ensureColumn("agents", "pending_approvals", "INTEGER");
+      ensureColumn("agents", "usage_input", "INTEGER");
+      ensureColumn("agents", "usage_output", "INTEGER");
+      ensureColumn("agents", "usage_cost", "REAL");
+      ensureColumn("agents", "updated_at", "INTEGER");
+      ensureColumn("agents", "allowed_domains", "TEXT");
+      ensureColumn("agents", "sandbox_provider", "TEXT");
+      ensureColumn("agents", "sandbox_egress", "TEXT");
+      ensureColumn("agents", "target", "TEXT");
+      ensureColumn("agents", "cwd", "TEXT");
+      ensureColumn("agents", "archived_at", "INTEGER");
+      ensureColumn("agents", "schedules", "TEXT");
+      ensureColumn("agents", "repo", "TEXT");
+      ensureColumn("agents", "owed", "INTEGER");
+      ensureColumn("agents", "checkout_failed", "INTEGER");
+      ensureColumn("agents", "said_through", "INTEGER");
+      ensureColumn("agents", "told_through", "INTEGER");
+      ensureColumn("agents", "seen_through", "INTEGER");
+      ensureColumn("agents", "needs_answer", "INTEGER");
+      ensureColumn("agents", "replies", "TEXT");
+      ensureColumn("agents", "asks", "TEXT");
+      ensureColumn("agents", "topics", "TEXT");
+      ensureColumn("agents", "plan", "TEXT");
+      ensureColumn("agents", "retry", "TEXT");
+      ensureColumn("agents", "pinned", "INTEGER");
+      ensureColumn("agents", "later", "TEXT");
+      ensureColumn("agents", "needs_at", "INTEGER");
+      ensureColumn("agents", "said_at", "INTEGER");
+      ensureColumn("agents", "portals", "TEXT");
+      ensureColumn("agents", "sharing", "TEXT");
+      ensureColumn("agents", "seen_at", "INTEGER");
+      ensureColumn("agents", "asked_at", "INTEGER");
+      ensureColumn("agents", "project", "TEXT");
+      ensureColumn("agents", "backups_deleted_at", "INTEGER");
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -589,25 +617,33 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
+      this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_backups_due ON agents(archived_at)
+        WHERE archived_at IS NOT NULL AND (backups_deleted_at IS NULL OR backups_deleted_at < archived_at)`);
+      this.ctx.storage.sql.exec(
+        `CREATE INDEX IF NOT EXISTS agents_children ON agents (parent_id,owner,id) WHERE parent_id IS NOT NULL`,
+      );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS approvals (
 				key TEXT NOT NULL, agent_id TEXT NOT NULL, task_id TEXT NOT NULL, tool TEXT NOT NULL, arguments TEXT NOT NULL,
 				until INTEGER NOT NULL, created_at INTEGER NOT NULL, decision TEXT, delivered_at INTEGER,
 				owner TEXT, requester TEXT,
 				PRIMARY KEY (agent_id, task_id, key))`);
-      ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "withdrawn_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "prompts", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "result_task_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "alert_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
+      ensureColumn("approvals", "delivered_at", "INTEGER");
+      ensureColumn("approvals", "withdrawn_at", "INTEGER");
+      ensureColumn("approvals", "owner", "TEXT");
+      ensureColumn("approvals", "requester", "TEXT");
+      ensureColumn("approvals", "draft", "TEXT");
+      ensureColumn("approvals", "prompts", "TEXT");
+      ensureColumn("approvals", "result_task_id", "TEXT");
+      ensureColumn("approvals", "alert_at", "INTEGER");
+      ensureColumn("approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
       this.ctx.storage.sql
         .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
         WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
-      ensureColumn(this.ctx.storage.sql, "approvals", "slack_actor", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "sent_at", "INTEGER");
+      this.ctx.storage.sql
+        .exec(`CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(until)
+        WHERE decision IS NULL AND withdrawn_at IS NULL`);
+      ensureColumn("approvals", "slack_actor", "TEXT");
+      ensureColumn("approvals", "sent_at", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -619,17 +655,16 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
 				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
-      ensureColumn(this.ctx.storage.sql, "push_devices", "until", "INTEGER");
+      ensureColumn("push_devices", "until", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
 				r2_key TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL)`);
-      ensureColumn(this.ctx.storage.sql, "files", "part_of", "TEXT");
+      ensureColumn("files", "part_of", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS slack_threads (
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
 				PRIMARY KEY (channel, thread_ts))`);
-      prepareEgressLog(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
       );
@@ -1519,6 +1554,9 @@ export class Control extends DurableObject<Env> {
   }
 
   #write(owner: string, provider: string, credential: Credential): void {
+    if (provider === CLOUDFLARE_KEY || provider === GITHUB_BILLING_KEY || provider === "github") {
+      this.#nextCostCheck = 0;
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO credentials (owner, provider, credential, updated_at) VALUES (?, ?, ?, ?)
 			 ON CONFLICT (owner, provider) DO UPDATE SET credential = excluded.credential, updated_at = excluded.updated_at`,
@@ -2331,7 +2369,7 @@ export class Control extends DurableObject<Env> {
 
   /** The number that the app's icon shows. */
   #needing(): number {
-    return countNeeding(this.listAgents(this.#owner()), Date.now());
+    return countNeeding(this.#activeAgents(this.#owner()), Date.now());
   }
 
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
@@ -2627,12 +2665,14 @@ export class Control extends DurableObject<Env> {
         key,
       ).rowsWritten === 0;
     if (!delivered) {
+      this.#pending = undefined;
       this.#slackCards.changed();
     }
     return delivered;
   }
 
   #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
+    this.#pending = undefined;
     const row = this.ctx.storage.sql
       .exec<{ count: number }>(
         "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
@@ -2651,6 +2691,7 @@ export class Control extends DurableObject<Env> {
       Date.now(),
       agentId,
     );
+    this.#listChanges.change(agentId);
   }
 
   /** The agent's current envd login, for Egress. Cleared when the machine is paused or removed. */
@@ -2838,6 +2879,7 @@ export class Control extends DurableObject<Env> {
         record.sandboxEgress ?? null,
       );
     });
+    this.#listChanges.change(record.id);
     return this.#registration(record, true);
   }
 
@@ -2867,29 +2909,32 @@ export class Control extends DurableObject<Env> {
     const pendingApprovals = Math.max(report.pendingApprovals, waiting.length);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
-    writeReport(
-      this.ctx.storage.sql,
-      owner,
-      id,
-      { ...report, status, pendingApprovals },
-      Date.now(),
-    );
-    const agent = this.ctx.storage.sql
-      .exec<{ created_at: number }>(
-        "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
+    if (
+      writeReport(
+        this.ctx.storage.sql,
         owner,
         id,
+        { ...report, status, pendingApprovals },
+        Date.now(),
       )
-      .toArray()[0];
-    if (agent !== undefined) {
-      this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+    ) {
+      this.#listChanges.change(id);
     }
-    this.ctx.waitUntil(
-      this.#readCosts(COSTS_STALE_MS.quiet).catch((error: unknown) => {
-        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.error(JSON.stringify({ event: "costs_read_failed", error: formatError(error) }));
-      }),
-    );
+    if (report.models !== undefined) {
+      const agent = this.ctx.storage.sql
+        .exec<{ created_at: number }>(
+          "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
+          owner,
+          id,
+        )
+        .toArray()[0];
+      if (agent !== undefined) {
+        this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+      }
+    }
+    if (Date.now() >= this.#nextCostCheck) {
+      this.ctx.waitUntil(this.#checkCosts());
+    }
     this.keepPlanLimits(owner, {
       ...(report.limits !== undefined && { anthropic: report.limits }),
       ...report.plans,
@@ -2962,7 +3007,7 @@ export class Control extends DurableObject<Env> {
 
   #costProjects(): Array<CostProject> {
     return this.#projects
-      .all()
+      .catalog()
       .map(({ id, name, repo }) => ({ id, name, ...(repo !== undefined && { repo }) }));
   }
 
@@ -3025,14 +3070,7 @@ export class Control extends DurableObject<Env> {
 
   /** What `id` and the agents below it have added to the owner's bills, as far as Control may read them. */
   billedOf(owner: string, id: string): Billed {
-    const agents = this.ctx.storage.sql
-      .exec<{ id: string; parent_id: string | null }>(
-        "SELECT id, parent_id FROM agents WHERE owner = ?",
-        owner,
-      )
-      .toArray()
-      .map((row) => ({ id: row.id, parentId: row.parent_id ?? undefined }));
-    const below = collectDescendants(agents, id).filter((one) => one !== id);
+    const below = this.agentTree(owner, id).filter((one) => one !== id);
     const sumBelow = (costOf: (one: string) => number | undefined) =>
       below.reduce((sum, one) => sum + (costOf(one) ?? 0), 0);
     const billed: Billed = {};
@@ -3089,6 +3127,23 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  async #checkCosts(): Promise<void> {
+    this.#nextCostCheck = Infinity;
+    try {
+      await this.#readCosts(COSTS_STALE_MS.quiet);
+      const first = Math.min(
+        this.#hasKey(CLOUDFLARE_KEY) ? (this.#cloudflare.readAt() ?? 0) : Infinity,
+        this.#hasKey(GITHUB_BILLING_KEY) ? (this.#github.readAt("usage") ?? 0) : Infinity,
+        this.#hasKey("github") ? (this.#github.readAt("checks") ?? 0) : Infinity,
+      );
+      this.#nextCostCheck = first + COSTS_STALE_MS.quiet;
+    } catch (error) {
+      this.#nextCostCheck = 0;
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "costs_read_failed", error: formatError(error) }));
+    }
+  }
+
   /** Reads what Cloudflare and GitHub charge again when what Control has is older than `stale`. */
   async #readCosts(stale: number): Promise<void> {
     await Promise.all([this.#readCloudflare(stale), this.#readGitHub(stale)]);
@@ -3138,7 +3193,7 @@ export class Control extends DurableObject<Env> {
   /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
   #readCloudflare(stale: number): Promise<void> {
     const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
-    if (key === undefined || !this.#isCloudflareOld(stale)) {
+    if (key === undefined || !isOlder(this.#cloudflare.readAt(), stale)) {
       return Promise.resolve();
     }
     this.#readingCloudflare ??= this.#readCloudflareResources()
@@ -3248,11 +3303,12 @@ export class Control extends DurableObject<Env> {
   /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */
   async planLimits(owner: string): Promise<Limits> {
     const now = Date.now();
+    const previous = this.#keptPlans(owner);
     await Promise.all(
       ASKED.map((provider) => {
-        const asked = this.#askLimits(owner, provider, now);
+        const asked = this.#askLimits(owner, provider, now, previous[provider]);
         this.ctx.waitUntil(asked);
-        return (this.#keptPlans(owner)[provider]?.windows.length ?? 0) > 0
+        return (previous[provider]?.windows.length ?? 0) > 0
           ? undefined
           : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
@@ -3265,9 +3321,14 @@ export class Control extends DurableObject<Env> {
     return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
   }
 
-  async #askLimits(owner: string, provider: Asked, now: number): Promise<void> {
+  async #askLimits(
+    owner: string,
+    provider: Asked,
+    now: number,
+    previous: PlanLimits | undefined,
+  ): Promise<void> {
     const key = `${provider}:${owner}`;
-    const { at = 0, windows = [] } = this.#keptPlans(owner)[provider] ?? {};
+    const { at = 0, windows = [] } = previous ?? {};
     const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
     if (now - last < PLAN_LIMITS_MS || this.#read(owner, provider)?.type !== "oauth") {
       return;
@@ -3289,13 +3350,21 @@ export class Control extends DurableObject<Env> {
 
   #keptPlans(owner: string): { [provider: string]: PlanLimits } {
     const { kv } = this.ctx.storage;
+    const saved = kv.get<Record<string, PlanLimits>>(`planLimits:${owner}`);
+    if (saved !== undefined) {
+      return saved;
+    }
     const claude = kv.get<PlanLimits>(`claudeLimits:${owner}`);
-    return kv.get(`planLimits:${owner}`) ?? (claude === undefined ? {} : { anthropic: claude });
+    return claude === undefined ? {} : { anthropic: claude };
   }
 
   keepPlanLimits(owner: string, heard: { [provider: string]: PlanLimits }): void {
+    const plans = Object.entries(heard);
+    if (plans.length === 0) {
+      return;
+    }
     const kept = this.#keptPlans(owner);
-    const newer = Object.entries(heard).filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
+    const newer = plans.filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
     if (newer.length > 0) {
       this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });
     }
@@ -3309,17 +3378,22 @@ export class Control extends DurableObject<Env> {
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
+    this.#listChanges.change(id);
   }
 
   /** Keeps when a person last wrote to or answered an agent, and what questions remain open. */
   noteAsked(owner: string, id: string, asks: ReadonlyArray<Ask> = []): void {
     writeAsked(this.ctx.storage.sql, owner, id, asks, Date.now());
+    this.#listChanges.change(id);
   }
 
   markSeen(owner: string, id: string, through: number): void {
     writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
+    this.#listChanges.change(id);
     if (through > 0) {
-      writeSeenBelow(this.ctx.storage.sql, owner, id);
+      for (const child of writeSeenBelow(this.ctx.storage.sql, owner, id)) {
+        this.#listChanges.change(child.id);
+      }
     }
   }
 
@@ -3330,10 +3404,35 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
     writeLater(this.ctx.storage.sql, owner, id, later);
+    this.#listChanges.change(id);
+  }
+
+  #listRows(owner: string, ids: ReadonlyArray<string> | undefined): Array<AgentSqlRow> {
+    if (ids?.length === 0) {
+      return [];
+    }
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? ${ids === undefined ? "" : "AND id IN (SELECT value FROM json_each(?))"}`,
+        owner,
+        ...(ids === undefined ? [] : [JSON.stringify(ids)]),
+      )
+      .toArray();
+  }
+
+  /** All agents for Sessions on first read, then only those that may have changed. */
+  sessionsAgents(owner: string, since?: string) {
+    const { cursor, ids } = this.#listChanges.since(since);
+    return {
+      cursor,
+      full: ids === undefined,
+      agents: this.#listRows(owner, ids).map((row) => sessionAgent(this.#agentRecord(row))),
+    };
   }
 
   querySessions(query: string) {
@@ -3341,30 +3440,76 @@ export class Control extends DurableObject<Env> {
     return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
-  /** Newest first; archived agents only when asked for. */
-  listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
-    const watched = this.#watches.addresses();
-    for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
+  #watched(ids?: ReadonlyArray<string>) {
+    const watched = this.#watches.addresses(ids);
+    for (const { agentId, url } of [
+      ...this.#workerWatches.all(ids),
+      ...this.#runnerWatches.all(ids),
+    ]) {
       watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
     }
-    const landed = this.#landings.book.all();
-    return this.ctx.storage.sql
-      .exec<AgentSqlRow>(
-        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC`,
-        owner,
-        includeArchived ? 1 : 0,
-      )
-      .toArray()
-      .map((row) => {
-        const record = this.#agentRecord(row);
-        const watches = watched.get(record.id);
-        const landings = landed.get(record.id);
-        return {
-          ...record,
+    return watched;
+  }
+
+  #rowsById(owner: string): Map<string, AgentRecord> {
+    const { cursor, ids } = this.#listChanges.since(
+      this.#listed?.owner === owner ? this.#listed.cursor : undefined,
+    );
+    if (ids === undefined || this.#listed === undefined) {
+      const watched = this.#watched();
+      const landed = this.#landings.book.all();
+      const rows = new Map<string, AgentRecord>();
+      for (const row of this.#listRows(owner, undefined)) {
+        const watches = watched.get(row.id);
+        const landings = landed.get(row.id);
+        rows.set(row.id, {
+          ...this.#agentRecord(row),
           ...(watches !== undefined && { watches }),
           ...(landings !== undefined && { landings }),
-        };
-      });
+        });
+      }
+      this.#listed = { owner, cursor, rows };
+    } else if (ids.length > 0) {
+      const { rows } = this.#listed;
+      const watched =
+        this.#detailsChanged.size === 0 ? undefined : this.#watched([...this.#detailsChanged]);
+      for (const row of this.#listRows(owner, ids)) {
+        const fresh = this.#detailsChanged.has(row.id);
+        const prior = rows.get(row.id);
+        const watches = fresh ? watched?.get(row.id) : prior?.watches;
+        const landings = fresh ? this.#landings.book.all(row.id).get(row.id) : prior?.landings;
+        rows.set(row.id, {
+          ...this.#agentRecord(row),
+          ...(watches !== undefined && watches.length > 0 && { watches }),
+          ...(landings !== undefined && { landings }),
+        });
+      }
+      this.#listed.cursor = cursor;
+    }
+    this.#detailsChanged.clear();
+    return this.#listed.rows;
+  }
+
+  #activeAgents(owner: string): Array<AgentRecord> {
+    return Array.from(this.#rowsById(owner).values()).filter(
+      (agent) => agent.archivedAt === undefined,
+    );
+  }
+
+  /** Newest first; archived agents only when asked for. */
+  listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
+    return (
+      includeArchived ? Array.from(this.#rowsById(owner).values()) : this.#activeAgents(owner)
+    ).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async fleetText(owner: string, forAgent?: ForAgent): Promise<string> {
+    const rows = this.listAgents(owner);
+    return fleetText(
+      rows,
+      forAgent,
+      forAgent === undefined ? undefined : await this.planLimits(owner),
+    );
   }
 
   /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */
@@ -3375,11 +3520,11 @@ export class Control extends DurableObject<Env> {
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
-    const archived = quietFamilies(this.listAgents(owner), this.#quietCheckedAt).flatMap(
-      (root) => this.archiveAgentTree(owner, root).archived,
-    );
-    for (const id of archived) {
-      if (this.agent(owner, id)?.portals !== undefined) {
+    const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
+    const archived = quiet.map(({ id }) => id);
+    this.#markArchived(owner, archived);
+    for (const { id, portals } of quiet) {
+      if (portals !== undefined) {
         await exports.Agent.getByName(id).closePortals();
       }
     }
@@ -3411,28 +3556,44 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
-  async pageList(
-    owner: string,
-    includeArchived = true,
-  ): Promise<{ agents: Array<AgentRecord>; approvals: Array<ApprovalRecord> }> {
+  async pageList(owner: string, includeArchived = true, since?: string) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
-    const agents = this.listAgents(owner, includeArchived);
-    const approvals = agents.some((agent) => agent.pendingApprovals > 0)
-      ? this.approvals(true)
-      : [];
-    return { agents, approvals };
+    const [from, approvalsAt] = since?.split("/") ?? [];
+    const { cursor, ids } = this.#listChanges.since(includeArchived ? from : undefined);
+    const rows = this.#rowsById(owner);
+    const agents =
+      ids === undefined
+        ? this.listAgents(owner, includeArchived)
+        : ids.flatMap((id) => rows.get(id) ?? []);
+    const now = Date.now();
+    if (this.#pending === undefined) {
+      this.#pending = this.approvals(true);
+      this.#pendingRevision++;
+    } else if (this.#pending.some(({ until }) => until <= now)) {
+      this.#pending = this.#pending.filter(({ until }) => until > now);
+      this.#pendingRevision++;
+    }
+    const sameApprovals = ids !== undefined && String(this.#pendingRevision) === approvalsAt;
+    return {
+      agents,
+      approvals: sameApprovals ? [] : this.#pending,
+      cursor: `${cursor}/${this.#pendingRevision}`,
+      delta: ids !== undefined,
+      sameApprovals,
+    };
   }
 
   /** Everything the web page needs from Control on first paint, in one call. */
   async pageBoot(owner: string): Promise<{
+    cursor: string;
     agents: Array<AgentRecord>;
     approvals: Array<ApprovalRecord>;
     models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
   }> {
-    const { agents, approvals } = await this.pageList(owner, true);
+    const { agents, approvals, cursor } = await this.pageList(owner, true);
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const models = {
       default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
@@ -3442,7 +3603,7 @@ export class Control extends DurableObject<Env> {
         await withOwn(modelProviders(), this.ownProviders(owner)),
       ),
     };
-    return { agents, approvals, models };
+    return { agents, approvals, models, cursor };
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
@@ -3454,6 +3615,36 @@ export class Control extends DurableObject<Env> {
       )
       .toArray()
       .map(toAgentRecord);
+  }
+
+  /** Only ids that were visible to members enter this separate change history. */
+  sharedChanges(owner: string, since?: string) {
+    const { cursor, ids } = this.#listChanges.since(this.#sharedCursor);
+    if (ids === undefined) {
+      for (const row of this.sharedAgents(owner)) {
+        this.#sharedRows.set(row.id, row);
+      }
+    } else {
+      for (const row of this.#listRows(owner, ids)) {
+        if (row.archived_at === null && (row.sharing === "view" || row.sharing === "prompt")) {
+          this.#sharedRows.set(row.id, toAgentRecord(row));
+          this.#sharedChanges.change(row.id);
+        } else if (this.#sharedRows.delete(row.id)) {
+          this.#sharedChanges.change(row.id);
+        }
+      }
+    }
+    this.#sharedCursor = cursor;
+    const changes = this.#sharedChanges.since(since);
+    return {
+      cursor: changes.cursor,
+      delta: changes.ids !== undefined,
+      removed: changes.ids?.filter((id) => !this.#sharedRows.has(id)) ?? [],
+      agents:
+        changes.ids === undefined
+          ? Array.from(this.#sharedRows.values()).sort((a, b) => b.createdAt - a.createdAt)
+          : changes.ids.flatMap((id) => this.#sharedRows.get(id) ?? []),
+    };
   }
 
   /** This owner's projects by name, each with how many agents no other agent started are in it. */
@@ -3491,7 +3682,14 @@ export class Control extends DurableObject<Env> {
         return undefined;
       }
       const { sharing } = change;
-      const agents = sharing === undefined || sharing === null ? [] : this.#projects.agents(id);
+      const affected =
+        change.name !== undefined || (sharing !== undefined && sharing !== null)
+          ? this.#projects.agents(id)
+          : [];
+      for (const agent of affected) {
+        this.#listChanges.change(agent);
+      }
+      const agents = sharing === undefined || sharing === null ? [] : affected;
       for (const agent of agents) {
         this.ctx.storage.sql.exec(
           "UPDATE agents SET sharing = ? WHERE id = ?",
@@ -3507,6 +3705,9 @@ export class Control extends DurableObject<Env> {
 
   /** Its agents stay as they are, in no project. */
   removeProject(id: string): boolean {
+    for (const agent of this.#projects.agents(id)) {
+      this.#listChanges.change(agent);
+    }
     return this.#projects.remove(id);
   }
 
@@ -3522,29 +3723,42 @@ export class Control extends DurableObject<Env> {
     workspaceSharing: Sharing,
   ): { agents: Array<string>; sharing: Sharing } | undefined {
     const project = projectId === undefined ? undefined : this.#projects.get(projectId);
-    const all = this.listAgents(owner, true);
-    const byId = new Map(all.map((agent) => [agent.id, agent]));
-    let top = byId.get(agentId);
-    if (top === undefined || (projectId !== undefined && project === undefined)) {
+    const passed = new Set<string>();
+    let next: string | null = agentId;
+    let root: string | undefined;
+    while (next !== null && !passed.has(next)) {
+      const row: { parent_id: string | null } | undefined = this.ctx.storage.sql
+        .exec<{ parent_id: string | null }>(
+          "SELECT parent_id FROM agents WHERE owner = ? AND id = ?",
+          owner,
+          next,
+        )
+        .toArray()[0];
+      if (row === undefined) {
+        break;
+      }
+      passed.add(next);
+      root = next;
+      next = row.parent_id;
+    }
+    if (root === undefined || (projectId !== undefined && project === undefined)) {
       return undefined;
     }
-    const passed = new Set([top.id]);
-    for (
-      let above = byId.get(top.parentId ?? "");
-      above !== undefined && !passed.has(above.id);
-      above = byId.get(top.parentId ?? "")
-    ) {
-      passed.add(above.id);
-      top = above;
-    }
     const sharing = project?.sharing ?? workspaceSharing;
-    this.#projects.put(collectDescendants(all, top.id), project?.id);
-    return { agents: this.shareAgentTree(owner, top.id, sharing), sharing };
+    const agents = this.agentTree(owner, root);
+    this.#projects.put(agents, project?.id);
+    this.#share(owner, agents, sharing);
+    return { agents, sharing };
   }
 
   /** Shares `rootId` and every agent below it as `sharing` says. */
   shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
     const tree = this.agentTree(owner, rootId);
+    this.#share(owner, tree, sharing);
+    return tree;
+  }
+
+  #share(owner: string, tree: ReadonlyArray<string>, sharing: Sharing): void {
     for (const id of tree) {
       this.ctx.storage.sql.exec(
         "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
@@ -3552,26 +3766,67 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
+      this.#listChanges.change(id);
     }
-    return tree;
   }
 
   /** What an archive of this family would stop, from the last reports. */
   archivePlan(owner: string, rootId: string) {
-    const all = this.listAgents(owner, true);
-    const byId = new Map(all.map((agent) => [agent.id, agent]));
-    const family = collectDescendants(all, rootId).flatMap((id) => byId.get(id) ?? []);
+    const tree = this.agentTree(owner, rootId);
+    const rows = this.ctx.storage.sql
+      .exec<
+        Pick<
+          AgentSqlRow,
+          "id" | "name" | "status" | "pending_approvals" | "schedules" | "portals" | "created_at"
+        >
+      >(
+        `SELECT id, name, status, pending_approvals, schedules, portals, created_at FROM agents
+        WHERE owner = ? AND id IN (SELECT value FROM json_each(?))`,
+        owner,
+        JSON.stringify(tree),
+      )
+      .toArray();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const watched = this.#watched(tree);
+    const family = tree.flatMap((id) => {
+      const row = byId.get(id);
+      if (row === undefined) {
+        return [];
+      }
+      return [
+        {
+          id,
+          name: row.name,
+          status: parseRunState(row.status),
+          pendingApprovals: row.pending_approvals ?? 0,
+          createdAt: row.created_at,
+          watches: watched.get(id) ?? [],
+          ...wakesOf(row.schedules, this.env.PORTAL_DOMAIN === "" ? null : row.portals),
+        },
+      ];
+    });
     const members = family.map(({ id, name, status, pendingApprovals }) => ({
       id,
       name,
       busy: isAgentBusy(status) || pendingApprovals > 0,
     }));
-    return { members, ends: archiveEnds(family) };
+    const waiting = family
+      .filter(({ watches, schedules = [] }) => watches.length + schedules.length > 0)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(({ name }) => name);
+    return { members, ends: archiveEnds(family), waiting };
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
-    const { members, ends } = this.archivePlan(owner, rootId);
+    return this.#applyArchive(owner, this.archivePlan(owner, rootId), expected);
+  }
+
+  #applyArchive(
+    owner: string,
+    { members, ends }: ReturnType<Control["archivePlan"]>,
+    expected?: ReadonlyArray<string>,
+  ): ArchiveResult {
     if (expected !== undefined && addedSince(expected, ends)) {
       return { archived: [], busy: [], changed: true };
     }
@@ -3580,6 +3835,11 @@ export class Control extends DurableObject<Env> {
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
+    this.#markArchived(owner, tree);
+    return { archived: tree, busy: [] };
+  }
+
+  #markArchived(owner: string, tree: ReadonlyArray<string>): void {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
@@ -3588,8 +3848,8 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
+      this.#listChanges.change(id);
     }
-    return { archived: [...tree], busy: [] };
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
@@ -3598,7 +3858,10 @@ export class Control extends DurableObject<Env> {
     rootId: string,
     expected?: ReadonlyArray<string>,
   ): Promise<ArchiveResult> {
-    const result = this.archiveAgentTree(owner, rootId, expected);
+    return this.#endWakes(owner, this.archiveAgentTree(owner, rootId, expected));
+  }
+
+  async #endWakes(owner: string, result: ArchiveResult): Promise<ArchiveResult> {
     for (const id of result.archived) {
       await this.unwatch(id);
       if (this.agent(owner, id)?.schedules !== undefined) {
@@ -3617,27 +3880,23 @@ export class Control extends DurableObject<Env> {
    * schedule, which archiving would end.
    */
   async archiveAtRest(owner: string, rootId: string): Promise<ArchiveResult & Waiting> {
-    const waiting = this.waitingIn(owner, rootId);
+    const plan = this.archivePlan(owner, rootId);
+    const { waiting } = plan;
     return waiting.length > 0
       ? { archived: [], busy: [], waiting }
-      : { ...(await this.archive(owner, rootId)), waiting };
+      : { ...(await this.#endWakes(owner, this.#applyArchive(owner, plan))), waiting };
   }
 
   /** The names of `rootId` and the agents below it that a watch or a schedule will wake. */
   waitingIn(owner: string, rootId: string): Array<string> {
-    const tree = new Set(this.agentTree(owner, rootId));
-    return this.listAgents(owner, true)
-      .filter(
-        ({ id, watches = [], schedules = [] }) =>
-          tree.has(id) && watches.length + schedules.length > 0,
-      )
-      .map(({ name }) => name);
+    return this.archivePlan(owner, rootId).waiting;
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
     const now = Date.now();
     for (const id of ids) {
       writeRestored(this.ctx.storage.sql, owner, id, now);
+      this.#listChanges.change(id);
     }
   }
 
@@ -3649,6 +3908,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   /** Keeps an agent's schedules for the list of agents. The agent itself runs them. */
@@ -3659,6 +3919,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   #agentRecord(row: AgentSqlRow): AgentRecord {
@@ -3678,6 +3939,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
     return isListed;
   }
 
@@ -3688,6 +3950,21 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
+  }
+
+  /** The identity, sharing and status fields the Worker needs before routing a call. */
+  agentForRoute(owner: string, id: string): RouteAgent | undefined {
+    const row = this.ctx.storage.sql
+      .exec<RouteRow>(
+        `SELECT id, owner, sandbox_provider, model, status, target, pending_approvals, sharing, archived_at,
+        needs_answer, CASE WHEN asks IS NOT NULL THEN '' END AS asks, owed, said_through, seen_through
+       FROM agents WHERE owner = ? AND id = ?`,
+        owner,
+        id,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : routeAgent(row);
   }
 
   agent(owner: string, id: string): AgentRecord | undefined {
@@ -3702,7 +3979,20 @@ export class Control extends DurableObject<Env> {
   }
 
   agentTree(owner: string, rootId: string): Array<string> {
-    return collectDescendants(this.listAgents(owner, true), rootId);
+    const family = this.ctx.storage.sql
+      .exec<{ id: string; parent_id: string | null }>(
+        `WITH RECURSIVE tree(id) AS (
+         VALUES(?) UNION SELECT a.id FROM agents a JOIN tree ON a.parent_id = tree.id WHERE a.owner = ?)
+       SELECT id, parent_id FROM agents WHERE owner = ? AND id IN (SELECT id FROM tree) ORDER BY created_at DESC`,
+        rootId,
+        owner,
+        owner,
+      )
+      .toArray();
+    return collectDescendants(
+      family.map(({ id, parent_id }) => ({ id, parentId: parent_id ?? undefined })),
+      rootId,
+    );
   }
 
   /** The files with these ids, in their order; undefined when one is missing. */
@@ -3823,7 +4113,7 @@ export class Control extends DurableObject<Env> {
   }
 
   recordEgress(entry: EgressLogEntry): void {
-    writeEgress(this.ctx.storage.sql, entry);
+    this.#egressLog.write(entry);
   }
 
   listEgress(owner: string, agentId?: string, limit = 100): Array<EgressLogEntry> {
@@ -3924,7 +4214,7 @@ export class Control extends DurableObject<Env> {
       }
       await this.#runnerWatches.add(agentId, runner.id, change.id, change.message);
     }
-    return this.#runnerWatches.all().filter((watch) => watch.agentId === agentId);
+    return this.#runnerWatches.all(agentId);
   }
 
   /** Starts a watch of a Worker; false when no alerts can arrive. */
@@ -3937,7 +4227,7 @@ export class Control extends DurableObject<Env> {
   }
 
   workerWatches(agentId: string): Array<{ url: string }> {
-    return this.#workerWatches.all().filter((watch) => watch.agentId === agentId);
+    return this.#workerWatches.all(agentId);
   }
 
   unwatchWorkers(agentId: string, url?: string): Array<{ url: string }> {
@@ -4445,27 +4735,55 @@ function parseRunState(value: string | null): AgentRunState {
 const AGENT_COLUMNS =
   "agents.*, (SELECT name FROM projects WHERE projects.id = agents.project) AS project_name";
 
-function toAgentRecord(row: AgentSqlRow): AgentRecord {
-  const record: AgentRecord = {
+type RouteRow = Pick<
+  AgentSqlRow,
+  | "id"
+  | "owner"
+  | "sandbox_provider"
+  | "model"
+  | "target"
+  | "status"
+  | "pending_approvals"
+  | "sharing"
+  | "archived_at"
+  | "needs_answer"
+  | "asks"
+  | "owed"
+  | "said_through"
+  | "seen_through"
+>;
+export type RouteAgent = Pick<
+  AgentRecord,
+  | "id"
+  | "owner"
+  | "sandboxProvider"
+  | "model"
+  | "target"
+  | "status"
+  | "pendingApprovals"
+  | "sharing"
+  | "archivedAt"
+  | "unread"
+  | "needsYou"
+>;
+
+function routeAgent(row: RouteRow): RouteAgent {
+  const status = parseRunState(row.status);
+  const pendingApprovals = row.pending_approvals ?? 0;
+  const sharing = parseSharing(row.sharing);
+  return {
     id: row.id,
     owner: row.owner,
     ...(row.sandbox_provider !== null && { sandboxProvider: row.sandbox_provider }),
-    ...(row.sandbox_egress === "proxy" && { sandboxEgress: row.sandbox_egress }),
-    requester: row.requester ?? row.owner,
-    name: row.name,
-    task: row.task,
     model: row.model,
-    createdAt: row.created_at,
-    status: parseRunState(row.status),
-    sandbox: row.sandbox === 1,
-    pendingApprovals: row.pending_approvals ?? 0,
-    usageInput: row.usage_input ?? 0,
-    usageOutput: row.usage_output ?? 0,
-    usageCost: row.usage_cost ?? 0,
-    updatedAt: row.updated_at ?? row.created_at,
+    status,
+    pendingApprovals,
+    ...(row.target !== null && { target: row.target }),
+    ...(row.archived_at !== null && { archivedAt: row.archived_at }),
+    ...(sharing !== undefined && sharing !== "private" && { sharing }),
     ...attentionOf({
-      status: parseRunState(row.status),
-      pendingApprovals: row.pending_approvals ?? 0,
+      status,
+      pendingApprovals,
       needsAnswer: row.needs_answer === 1,
       asks: row.asks !== null,
       owed: row.owed === 1,
@@ -4473,6 +4791,36 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       ...(row.said_through !== null && { saidThrough: row.said_through }),
       ...(row.seen_through !== null && { seenThrough: row.seen_through }),
     }),
+  };
+}
+
+function wakesOf(schedules: string | null, portals: string | null) {
+  const record: Pick<AgentRecord, "schedules" | "portals"> = {};
+  if (schedules !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
+    record.schedules = JSON.parse(schedules);
+  }
+  if (portals !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
+    record.portals = JSON.parse(portals);
+  }
+  return record;
+}
+
+function toAgentRecord(row: AgentSqlRow): AgentRecord {
+  const record: AgentRecord = {
+    ...routeAgent(row),
+    ...(row.sandbox_egress === "proxy" && { sandboxEgress: row.sandbox_egress }),
+    ...wakesOf(row.schedules, row.portals),
+    requester: row.requester ?? row.owner,
+    name: row.name,
+    task: row.task,
+    createdAt: row.created_at,
+    sandbox: row.sandbox === 1,
+    usageInput: row.usage_input ?? 0,
+    usageOutput: row.usage_output ?? 0,
+    usageCost: row.usage_cost ?? 0,
+    updatedAt: row.updated_at ?? row.created_at,
   };
   if (row.said_through !== null) {
     record.saidThrough = row.said_through;
@@ -4495,10 +4843,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.seen_at !== null) {
     record.seenAt = row.seen_at;
-  }
-  const sharing = parseSharing(row.sharing);
-  if (sharing !== undefined && sharing !== "private") {
-    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
@@ -4529,9 +4873,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.activity !== null) {
     record.activity = row.activity;
   }
-  if (row.target !== null) {
-    record.target = row.target;
-  }
   if (row.cwd !== null) {
     record.cwd = row.cwd;
   }
@@ -4540,17 +4881,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.project !== null && row.project_name !== null) {
     record.project = { id: row.project, name: row.project_name };
-  }
-  if (row.archived_at !== null) {
-    record.archivedAt = row.archived_at;
-  }
-  if (row.schedules !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
-    record.schedules = JSON.parse(row.schedules);
-  }
-  if (row.portals !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
-    record.portals = JSON.parse(row.portals);
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);
@@ -4670,14 +5000,24 @@ function connectedPage(said: string, domain: string): string {
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
 }
 
-function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {
-  const columns = sql
-    .exec<{ name: string }>(`PRAGMA table_info(${table})`)
-    .toArray()
-    .map((row) => row.name);
-  if (!columns.includes(column)) {
-    sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
+function ensureColumns(sql: SqlStorage) {
+  const tables = new Map<string, Set<string>>();
+  return (table: string, column: string, definition: string) => {
+    let columns = tables.get(table);
+    if (columns === undefined) {
+      columns = new Set(
+        sql
+          .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+          .toArray()
+          .map((row) => row.name),
+      );
+      tables.set(table, columns);
+    }
+    if (!columns.has(column)) {
+      sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      columns.add(column);
+    }
+  };
 }
 
 function storedPrompts(raw: string | null): Pick<ApprovalAsk, "prompts"> {

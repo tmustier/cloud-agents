@@ -1,18 +1,14 @@
 import { beforeEach, expect, it } from "vite-plus/test";
-import {
-  EGRESS_TRIM_EVERY,
-  MAX_EGRESS_LOG_ROWS,
-  prepareEgressLog,
-  writeEgress,
-} from "../src/egress-rows.ts";
+import { EGRESS_TRIM_EVERY, MAX_EGRESS_LOG_ROWS, EgressLog } from "../src/egress-rows.ts";
 import type { Sql } from "../src/sql.ts";
 import { nodeSql } from "./node-sql.ts";
 
 let sql: Sql;
+let log: EgressLog;
 
 beforeEach(() => {
   sql = nodeSql();
-  prepareEgressLog(sql);
+  log = new EgressLog(sql);
 });
 
 const entry = {
@@ -28,7 +24,7 @@ const entry = {
   durationMs: 1,
 };
 
-const write = (owner: string, ts: number) => writeEgress(sql, { ...entry, owner, ts });
+const write = (owner: string, ts: number) => log.write({ ...entry, owner, ts });
 
 const kept = (owner: string) =>
   sql
@@ -76,9 +72,8 @@ it("gives an older log its present shape, keeping its entries and their order", 
     );
   }
   old.exec("DELETE FROM egress_logs WHERE ts = 1");
-  prepareEgressLog(old);
-  prepareEgressLog(old);
-  writeEgress(old, { ...entry, owner: "ada", ts: 4, bytes: 9 });
+  new EgressLog(old);
+  new EgressLog(old).write({ ...entry, owner: "ada", ts: 4, bytes: 9 });
   expect(
     old.exec("SELECT name FROM sqlite_master WHERE name LIKE '%egress%' ORDER BY name").toArray(),
   ).toEqual([{ name: "egress_logs" }]);
@@ -92,4 +87,34 @@ it("gives an older log its present shape, keeping its entries and their order", 
     { id: 3, ts: 3, bytes: null },
     { id: 4, ts: 4, bytes: 9 },
   ]);
+});
+
+it("resumes a partly filled batch after eviction and reads only the excess to trim", () => {
+  for (let i = 1; i <= MAX_EGRESS_LOG_ROWS + 1; i++) {
+    write("ada", i);
+  }
+  const offsets: Array<string | number | null | undefined> = [];
+  let counts = 0;
+  log = new EgressLog({
+    exec: (query, ...values) => {
+      if (query.includes("OFFSET")) {
+        offsets.push(values.at(-1));
+      }
+      if (query.includes("COUNT(")) {
+        counts++;
+      }
+      return sql.exec(query, ...values);
+    },
+  });
+  const total = MAX_EGRESS_LOG_ROWS + 2 * EGRESS_TRIM_EVERY;
+  for (let i = MAX_EGRESS_LOG_ROWS + 2; i <= total; i++) {
+    write("ada", i);
+  }
+  expect(counts).toBe(1);
+  expect(offsets).toEqual([EGRESS_TRIM_EVERY - 1, EGRESS_TRIM_EVERY - 1]);
+  expect(kept("ada")).toEqual({
+    count: MAX_EGRESS_LOG_ROWS,
+    oldest: 2 * EGRESS_TRIM_EVERY + 1,
+    newest: total,
+  });
 });

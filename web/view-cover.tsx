@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useState } from "react";
-import { onDevice, storeOnDevice } from "./kept.ts";
+import { answerOnDevice, storeOnDevice } from "./kept.ts";
 
 /** A view whose first drawing will size the chat waits here until it has a size, before the chat is placed. */
 export const Sizing = createContext<(() => () => void) | undefined>(undefined);
@@ -39,7 +39,7 @@ export function useUnmeasured(isUnknown: boolean) {
 
 /** The last height of a view at this width, shared by its code cover and its data cover. */
 export function heightFor(key: string, width: number): number | undefined {
-  const saved = onDevice<{ width: number; height: number }>(`view-size/${key}`);
+  const saved = answerOnDevice<{ width: number; height: number }>(`view-size/${key}`);
   return saved?.width === width && Number.isFinite(saved.height) ? saved.height : undefined;
 }
 

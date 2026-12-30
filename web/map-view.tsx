@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { distanceMeters, formatDistance, googleMapsHref, mapAnswerText } from "../src/map-view.ts";
 import type { MapCategory, MapPlace } from "../src/map-view.ts";
@@ -137,7 +137,7 @@ function useUserLocation(onCenter: (coords: UserLocation) => void) {
 }
 
 /** A native interactive map, places explorer, or day-by-day itinerary rendered in the conversation. */
-export function MapView({
+function MapScreen({
   id,
   name,
   shared,
@@ -1325,3 +1325,5 @@ export function MapView({
     </>
   );
 }
+
+export const MapView = memo(MapScreen);

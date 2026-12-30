@@ -36,7 +36,7 @@ export function Projects({
   projects: Answered<Array<ProjectRow>>;
   agents: ReadonlyArray<AgentRow> | undefined;
 }) {
-  const { sections } = useSections(agents, undefined);
+  const { sections } = useSections(agents);
   const counts = new Map(projectsIn(sections).map(({ id, count }) => [id, count]));
   const { value: projects, refresh } = read;
   const shares = hasOthers(useWorkspace());

@@ -1,7 +1,9 @@
+import { updateRows } from "../clients/pi-roam/list-update.ts";
 import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -9,11 +11,18 @@ import {
 } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
+import {
+  joinKnown,
+  withBeforePrompt,
+  withPage,
+  withStepPage,
+} from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import type { TimelineGap } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
+import { onSecond } from "./seconds.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -25,6 +34,7 @@ import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
+  beginListRead,
   claimWarmStream,
   fetchAhead,
   forgetAll,
@@ -32,10 +42,10 @@ import {
   keep,
   kept,
   noteSignedIn,
-  storeAgents,
-  storeApprovals,
-  storedAgents,
-  storedApprovals,
+  onForget,
+  stillSignedInHere,
+  storeList,
+  storedList,
   storedModels,
   storeModels,
   wasBootedFresh,
@@ -348,13 +358,16 @@ export type ReplyHandle = {
 
 /** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
-  const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
+  const known = storedList();
+  const confirmed = useRef(known);
+  const optimistic = useRef(false);
+  const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(known?.agents);
   const [replying, setReplying] = useState<ReadonlyMap<string, { count: number; at: number }>>(
     () => new Map(),
   );
   const [listVersion, setListVersion] = useState(0);
   const [approvals, setApprovals] = useState<Approvals>(() => ({
-    waiting: storedApprovals(),
+    waiting: known?.approvals ?? [],
     problem: undefined,
   }));
   const [problem, setProblem] = useState<Problem>();
@@ -362,26 +375,36 @@ export function useAgents() {
   const lastRead = useRef<number>(0);
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
-  const agentsJson = useRef<string | undefined>(
-    agents === undefined ? undefined : JSON.stringify(agents),
-  );
-  const approvalsJson = useRef<string>(JSON.stringify(approvals.waiting));
-  const markRead = useCallback((id: string) => {
-    setAgents((previous) => {
-      if (previous === undefined || !previous.some((one) => one.id === id && one.unread === true)) {
-        return previous;
-      }
-      const next = previous.map((one) => (one.id === id ? { ...one, unread: false } : one));
-      agentsJson.current = JSON.stringify(next);
-      storeAgents(next);
-      return next;
-    });
+  const isSlow = useRef(false);
+  useEffect(() => {
+    const reset = () => {
+      latest.current++;
+      isAsking.current = false;
+      confirmed.current = undefined;
+      optimistic.current = false;
+      setAgents(undefined);
+      setApprovals({ waiting: [], problem: undefined });
+    };
+    const callbacks = onForget(reset);
+    return () => {
+      callbacks.delete(reset);
+    };
   }, []);
+  const markRead = useCallback((id: string) => {
+    if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
+      return;
+    }
+    optimistic.current = true;
+    setAgents((previous) =>
+      previous?.map((one) => (one.id === id ? { ...one, unread: false } : one)),
+    );
+  }, []);
+  const version = useRef(0);
   /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
   const read = useCallback(async (isAwaited: boolean) => {
     const request = ++latest.current;
     const withAge = (problem: Problem): Problem => {
-      if (problem.signedOut || agentsJson.current === undefined) {
+      if (problem.signedOut || confirmed.current === undefined) {
         return problem;
       }
       return stillShowing(
@@ -394,6 +417,7 @@ export function useAgents() {
     isAsking.current = true;
     const slow = setTimeout(() => {
       if (request === latest.current) {
+        isSlow.current = true;
         setProblem(
           (previous) =>
             previous ?? withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
@@ -401,55 +425,61 @@ export function useAgents() {
       }
     }, SLOW_MS);
     try {
-      const { agents: found, approvals: waiting } = await api.list();
-      if (request !== latest.current) {
+      const before = confirmed.current;
+      beginListRead();
+      const answer = await api.list(before?.cursor);
+      if (request !== latest.current || !stillSignedInHere()) {
         return;
       }
       lastRead.current = Date.now();
-      noteSignedIn();
-      if (hasFailed.current) {
+      noteSignedIn(answer.owner);
+      const recovered = hasFailed.current;
+      if (recovered) {
         hasFailed.current = false;
         saveDrafts();
       }
-      const nextAgentsJson = JSON.stringify(found);
-      const hasNewAgents = nextAgentsJson !== agentsJson.current;
-      agentsJson.current = nextAgentsJson;
-      const nextApprovalsJson = JSON.stringify(waiting);
-      const hasNewApprovals = nextApprovalsJson !== approvalsJson.current;
-      approvalsJson.current = nextApprovalsJson;
+      const found = updateRows(before?.agents, answer);
+      const waiting = answer.approvals ?? before?.approvals ?? [];
+      const hasNewAgents = found !== before?.agents || optimistic.current;
+      const hasNewApprovals = waiting !== before?.approvals;
+      optimistic.current = false;
+      if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
+        confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
+        storeList(confirmed.current);
+      }
+      const checked = ++version.current;
+      if (
+        !isAwaited &&
+        !isSlow.current &&
+        !recovered &&
+        !hasNewAgents &&
+        !hasNewApprovals &&
+        checked > 1
+      ) {
+        return;
+      }
+      isSlow.current = false;
       const show = () => {
         if (hasNewAgents) {
           setAgents(found);
         }
-        setApprovals((previous) =>
-          hasNewApprovals
-            ? { waiting, problem: undefined }
-            : previous.problem === undefined
-              ? previous
-              : { waiting: previous.waiting, problem: undefined },
-        );
-        setListVersion((version) => version + 1);
-        setProblem((previous) => (previous === undefined ? previous : undefined));
+        if (hasNewApprovals) {
+          setApprovals({ waiting, problem: undefined });
+        }
+        setListVersion(checked);
+        setProblem(undefined);
       };
       if (isAwaited) {
         show();
       } else {
         startTransition(show);
       }
-      if (hasNewAgents) {
-        storeAgents(found);
-      }
-      if (hasNewApprovals) {
-        storeApprovals(waiting);
-      }
     } catch (error) {
-      if (request !== latest.current) {
+      if (request !== latest.current || !stillSignedInHere()) {
         return;
       }
       const problem = problemOf(error);
       if (problem.signedOut) {
-        agentsJson.current = undefined;
-        approvalsJson.current = "[]";
         forgetAll();
       }
       hasFailed.current = true;
@@ -492,15 +522,8 @@ export function useAgents() {
         });
       };
       const delivered = () => {
-        setAgents((previous) => {
-          if (previous === undefined) {
-            return previous;
-          }
-          const next = previous.map((one) => (one.id === id ? asWorking(one, at) : one));
-          agentsJson.current = JSON.stringify(next);
-          storeAgents(next);
-          return next;
-        });
+        optimistic.current = true;
+        setAgents((previous) => previous?.map((one) => (one.id === id ? asWorking(one, at) : one)));
         void refresh().finally(release);
       };
       return { delivered, failed: release };
@@ -546,22 +569,22 @@ export function useAgents() {
  * before shows at once as it was then, and `isFromBefore` until it is read again.
  */
 export function useTimeline(id: string) {
-  const [timeline, setTimeline] = useState(() => kept(id)?.timeline);
-  const [known, setKnown] = useState(() => kept(id)?.known);
+  const [chat, setChat] = useState(() => kept(id));
+  const currentTimeline = useEffectEvent(() => chat?.timeline);
   const [problem, setProblem] = useState<Problem>();
   const [fresh, setFresh] = useState(() => isBootedChat(id));
-  const [isFromBefore, setFromBefore] = useState(() => kept(id) !== undefined && !isBootedChat(id));
+  const [isFromBefore, setFromBefore] = useState(() => chat !== undefined && !fresh);
   const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
-    if (timeline !== undefined && known !== undefined) {
-      keep(id, { timeline, known });
+    if (chat !== undefined) {
+      keep(id, chat);
     }
-  }, [id, timeline, known]);
+  }, [id, chat]);
 
   useEffect(() => {
     const ended = new AbortController();
     let attempt = new AbortController();
-    let current = kept(id)?.timeline;
+    let current = currentTimeline();
     let due: ReturnType<typeof setTimeout> | undefined;
     let wake = () => {};
     let warm = claimWarmStream(id);
@@ -569,9 +592,24 @@ export function useTimeline(id: string) {
       clearTimeout(due);
       due = undefined;
       if (current !== undefined && !ended.signal.aborted) {
-        const { entries, earlier } = current;
-        setTimeline(current);
-        setKnown((before) => joinKnown(before, { entries, earlier }));
+        const timeline = current;
+        const { entries, earlier, opening, prompt, beforePrompt } = timeline;
+        setChat((before) => ({
+          timeline,
+          known:
+            before?.timeline.entries === entries &&
+            before.timeline.opening === opening &&
+            before.timeline.prompt === prompt &&
+            before.timeline.beforePrompt === beforePrompt
+              ? before.known
+              : joinKnown(before?.known, {
+                  entries,
+                  ...(earlier !== undefined && { earlier }),
+                  ...(opening !== undefined && { opening }),
+                  ...(prompt !== undefined && { prompt }),
+                  ...(beforePrompt !== undefined && { beforePrompt }),
+                }),
+        }));
       }
     };
     const state = {
@@ -618,8 +656,8 @@ export function useTimeline(id: string) {
         );
         for await (const event of readTimelineEvents(heard)) {
           current = applyTimelineEvent(current, event);
-          setProblem(undefined);
           if (event.type === "snapshot") {
+            setProblem(undefined);
             draw();
             setFresh(!ended.signal.aborted);
             setFromBefore(false);
@@ -689,11 +727,52 @@ export function useTimeline(id: string) {
   const earlier = useCallback(
     async (through: number) => {
       const page = await api.earlier(id, through);
-      setKnown((now) => (now?.earlier === through ? withPage(now, page) : now));
+      setChat((now) =>
+        now?.known.earlier === through ? { ...now, known: withPage(now.known, page) } : now,
+      );
     },
     [id],
   );
-  return { live: timeline?.live, known, problem, earlier, fresh, isFromBefore };
+  const earlierBeforePrompt = useCallback(
+    async (through: number) => {
+      const page = await api.earlier(id, through);
+      setChat((now) =>
+        now?.known.beforePrompt === through
+          ? { ...now, known: withBeforePrompt(now.known, page) }
+          : now,
+      );
+    },
+    [id],
+  );
+  const earlierSteps = useCallback(
+    async (through: number, gap?: TimelineGap) => {
+      const page = await api.earlier(id, through);
+      setChat((now) => {
+        if (now === undefined) {
+          return now;
+        }
+        if (gap === undefined) {
+          return now.known.earlier === through
+            ? { ...now, known: withStepPage(now.known, page) }
+            : now;
+        }
+        return now.known.gaps?.some((one) => one.after === gap.after && one.through === gap.through)
+          ? { ...now, known: withStepPage(now.known, page, gap) }
+          : now;
+      });
+    },
+    [id],
+  );
+  return {
+    live: chat?.timeline.live,
+    known: chat?.known,
+    problem,
+    earlier,
+    earlierBeforePrompt,
+    earlierSteps,
+    fresh,
+    isFromBefore,
+  };
 }
 
 /**
@@ -860,9 +939,6 @@ export function useAction(report?: (problem: Problem) => void) {
 /** The time, told each second. */
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => onSecond(setNow), []);
   return now;
 }

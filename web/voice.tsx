@@ -3,13 +3,16 @@ import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { ticks } from "./haptics.ts";
 
 import { record, voiceSamples, wav } from "./record.ts";
-import { forgetRecording, leftRecording, wordsIn } from "./spoken.ts";
+import { forgetRecording, keepInterrupted, useLeftRecording, wordsIn } from "./spoken.ts";
+import { useHeld } from "./held.tsx";
+import { recordingOwner } from "./microphone-owner.ts";
+import type { useMicrophoneOwner } from "./microphone-owner.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
 import { liveCall, useLiveCall } from "./live-call.ts";
@@ -34,6 +37,7 @@ export type SpeechChat = {
 };
 
 type Voice = {
+  own: ReturnType<typeof useMicrophoneOwner>;
   model: string | undefined;
   pending: boolean;
   insert: (result: File | string) => void;
@@ -50,6 +54,8 @@ function phaseLabel(phase: SpeechPhase): string {
   switch (phase) {
     case "connecting":
       return "Connecting voice…";
+    case "paused":
+      return "Voice paused";
     case "listening":
       return "Listening";
     case "hearing":
@@ -206,19 +212,21 @@ export function useVoice(options: Voice) {
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;
-    liveCall.use(options);
   });
-  const call = useLiveCall();
+  const call = useLiveCall(latest, options.speech?.agentId);
+  const { report } = useHeld();
   const [words, setWords] = useState("");
   const transcript = useRef<HTMLDivElement>(null);
-  const [saved, setSaved] = useState<File | undefined>(
-    options.takesLeft ? leftRecording : undefined,
-  );
+  const boxId = useId();
+  const left = useLeftRecording(options.takesLeft, boxId);
+  const [recovered, setSaved] = useState<File>();
   const [active, setActive] = useState<Active>();
   const [speechState, setSpeechState] = useState<SpeechState>();
+  const saved = active || call || speechState ? undefined : (recovered ?? left);
   const orbRef = useRef<HTMLButtonElement>(null);
   const speechSession = useRef<SpeechSession>(undefined);
   const current = useRef<AbortController>(undefined);
+  const releaseSpeech = useRef<() => void>(undefined);
 
   useLayoutEffect(() => {
     const box = transcript.current;
@@ -232,6 +240,8 @@ export function useVoice(options: Voice) {
   }, [speechState?.level]);
 
   const stopSpeech = () => {
+    releaseSpeech.current?.();
+    releaseSpeech.current = undefined;
     speechSession.current?.stop();
     speechSession.current = undefined;
     setSpeechState(undefined);
@@ -244,16 +254,6 @@ export function useVoice(options: Voice) {
     setActive(undefined);
     setWords("");
   };
-
-  useLayoutEffect(() => {
-    window.addEventListener("pagehide", cancel);
-    return () => {
-      window.removeEventListener("pagehide", cancel);
-      speechSession.current?.stop();
-      speechSession.current = undefined;
-      current.current?.abort();
-    };
-  }, []);
 
   const speechEntries = options.speech?.entries;
   const speechLive = options.speech?.live;
@@ -269,6 +269,11 @@ export function useVoice(options: Voice) {
       return;
     }
     options.report(undefined);
+    const release = options.own("call", stopSpeech);
+    if (release === undefined) {
+      return;
+    }
+    releaseSpeech.current = release;
     const prefs = loadVoicePrefs();
     const lastId = target.entries.at(-1)?.id ?? 0;
     const session = new SpeechSession(
@@ -289,6 +294,11 @@ export function useVoice(options: Voice) {
         },
         onState: (next) => {
           if (speechSession.current === session) {
+            if (next.phase === "error") {
+              speechSession.current = undefined;
+              releaseSpeech.current = undefined;
+              release();
+            }
             setSpeechState(next);
           }
         },
@@ -303,15 +313,26 @@ export function useVoice(options: Voice) {
     if (current.current || speechSession.current) {
       return;
     }
+    const person = recordingOwner();
+    let interrupted = false;
+    const release = options.own("recording", () => {
+      interrupted = true;
+      cancel();
+    });
+    if (release === undefined) {
+      return;
+    }
     const controller = new AbortController();
     current.current = controller;
     const { signal } = controller;
+    signal.addEventListener("abort", release, { once: true });
     const update = (status: string) => {
       if (!signal.aborted) {
         setActive({ status });
       }
     };
     let samples: Float32Array | undefined;
+    let audio: Blob | undefined;
 
     options.report(undefined);
     try {
@@ -320,7 +341,6 @@ export function useVoice(options: Voice) {
       const live = liveDictation(signal, api.transcribe, setWords);
       const tap = attach ? undefined : await microphone(signal, live.feed);
       let streaming = false;
-      let audio: Blob;
       try {
         signal.throwIfAborted();
         audio = await record(
@@ -370,6 +390,9 @@ export function useVoice(options: Voice) {
       if (current.current === controller) {
         cancel();
       }
+      if (interrupted && audio !== undefined) {
+        keepInterrupted(person, audio, report, boxId);
+      }
     }
   };
 
@@ -391,7 +414,7 @@ export function useVoice(options: Voice) {
           <MicIcon />
         </IconButton>
         {options.speech !== undefined ? (
-          <CallButton onTap={startSpeech} onHold={() => void liveCall.start()} />
+          <CallButton onTap={startSpeech} onHold={() => void liveCall.start(latest)} />
         ) : (
           <IconButton
             ref={ticks}
@@ -399,7 +422,7 @@ export function useVoice(options: Voice) {
             className="call"
             aria-label="Start voice call"
             title="Talk to Codex Live, which hands tasks to the agent"
-            onClick={() => void liveCall.start()}
+            onClick={() => void liveCall.start(latest)}
           >
             <CallIcon />
           </IconButton>
@@ -425,7 +448,9 @@ export function useVoice(options: Voice) {
           hierarchy="tertiary"
           onClick={() => {
             setSaved(undefined);
-            forgetRecording();
+            if (saved === left) {
+              forgetRecording();
+            }
             options.report(undefined);
           }}
         >
@@ -492,16 +517,18 @@ export function useVoice(options: Voice) {
           <span role="status">
             {speechState.error ?? (speechState.muted ? "Muted" : phaseLabel(speechState.phase))}
           </span>
-          <IconButton
-            ref={ticks}
-            density="compact"
-            hierarchy="tertiary"
-            aria-label={speechState.muted ? "Unmute microphone" : "Mute microphone"}
-            aria-pressed={speechState.muted}
-            onClick={() => speechSession.current?.setMuted(!speechState.muted)}
-          >
-            {speechState.muted ? <MicOffIcon /> : <MicIcon />}
-          </IconButton>
+          {speechState.phase !== "error" && (
+            <IconButton
+              ref={ticks}
+              density="compact"
+              hierarchy="tertiary"
+              aria-label={speechState.muted ? "Unmute microphone" : "Mute microphone"}
+              aria-pressed={speechState.muted}
+              onClick={() => speechSession.current?.setMuted(!speechState.muted)}
+            >
+              {speechState.muted ? <MicOffIcon /> : <MicIcon />}
+            </IconButton>
+          )}
           <Button ref={ticks} density="compact" hierarchy="tertiary" onClick={stopSpeech}>
             End
           </Button>
