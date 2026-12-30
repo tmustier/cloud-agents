@@ -270,32 +270,51 @@ export function Menu({
   );
 }
 
+/** Ignores a touch button's late synthetic click when it lands on a newly exposed menu surface instead of the button. */
+function useMenuSurfaceClick(onPress: () => void) {
+  const pressedAt = useRef(-Infinity);
+  return {
+    onPointerDown: () => {
+      pressedAt.current = performance.now();
+    },
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (
+        performance.now() - menuButtonSettledAt < CLICK_MS &&
+        pressedAt.current < menuButtonSettledAt
+      ) {
+        event.preventDefault();
+        return;
+      }
+      onPress();
+    },
+  };
+}
+
 /** The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. */
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
-  const pressedAt = useRef(-Infinity);
   return (
     <button
       type="button"
       className="menu-cloud"
       aria-hidden="true"
       tabIndex={-1}
-      onPointerDown={() => {
-        pressedAt.current = performance.now();
-      }}
-      onClick={(event) => {
-        if (
-          performance.now() - menuButtonSettledAt < CLICK_MS &&
-          pressedAt.current < menuButtonSettledAt
-        ) {
-          event.preventDefault();
-          return;
-        }
-        onPress();
-      }}
+      {...useMenuSurfaceClick(onPress)}
     >
       <Cloud mood={use(MenuContext).mood} />
       {needs > 0 && <i />}
     </button>
+  );
+}
+
+/** The dimmed edge of the screen while the menu is open, which closes the menu when pressed. */
+export function PlaceShade({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      className="place-shade"
+      aria-label="Close menu"
+      {...useMenuSurfaceClick(onClose)}
+    />
   );
 }
 
@@ -416,8 +435,8 @@ function useMenuButton(onPress: () => void) {
       ended.abort();
       const now = performance.now();
       settledAt.current = now;
-      menuButtonSettledAt = now;
       if (pointerType === "touch") {
+        menuButtonSettledAt = now;
         handledTouch.current = true;
       }
       if (picked) {

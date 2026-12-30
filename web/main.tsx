@@ -47,7 +47,7 @@ import type { Item } from "./focus.ts";
 import { useMediaAhead } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
-import { Menu, MenuCloud, MenuContext, useMenu } from "./menu.tsx";
+import { Menu, MenuCloud, MenuContext, PlaceShade, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -513,14 +513,7 @@ function Page() {
             <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
           </div>
         )}
-        {menu.isOpen && (
-          <button
-            type="button"
-            className="place-shade"
-            aria-label="Close menu"
-            onClick={() => menu.close()}
-          />
-        )}
+        {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
         {route.id !== undefined && isStarting(route.id) ? (
           <StartingView id={route.id} task={name} />
         ) : route.id !== undefined ? (
