@@ -2790,7 +2790,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       await during(async () => {
         await press('.start [aria-label="Model"]');
-        const tab = ".picker-tabs button:nth-child(2)";
+        await press(".provider-row");
+        const tab = ".picker-tabs button:nth-child(3)";
         await until(`document.querySelector("${tab}") !== null`);
         await tapMoving(tab);
         await until(`document.querySelector("${tab}").ariaPressed === "true"`);
