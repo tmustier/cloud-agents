@@ -44,6 +44,7 @@ const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
 const LIST = `${PREFIX}list/1`;
 const SESSION = `${PREFIX}list-session`;
+const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
@@ -86,7 +87,7 @@ type ListSession = { id: string; owner?: string };
 let session: ListSession | undefined;
 
 function sessionHere(): boolean {
-  return readJson<ListSession>(SESSION)?.id === session?.id;
+  return session !== undefined && readJson<ListSession>(SESSION)?.id === session.id;
 }
 
 function startSession(owner: string | undefined): void {
@@ -100,6 +101,16 @@ function startSession(owner: string | undefined): void {
   if (session === undefined || owner === undefined || session.owner !== owner) {
     session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
     writeJson(SESSION, session);
+  }
+}
+
+/** Reserves the sign-in that a request started under, including the first one after signing back in. */
+export function beginListRead(): void {
+  if (session === undefined && hasDevice()) {
+    session = readJson<ListSession>(SESSION);
+    if (session === undefined) {
+      startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
+    }
   }
 }
 
@@ -466,7 +477,7 @@ export type SavedList = {
   cursor: string | undefined;
 };
 let savedList: SavedList | undefined;
-let changedList = false;
+let changedListAt: number | undefined;
 let readDeviceList = false;
 
 /** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
@@ -484,6 +495,7 @@ export function storedList(): SavedList | undefined {
     ) {
       savedList = saved.list;
     } else if (session === undefined) {
+      beginListRead();
       const agents = readJson<Array<AgentRow>>(AGENTS);
       if (Array.isArray(agents) && agents.every(isRow)) {
         const approvals = readJson<Array<Approval>>(APPROVALS);
@@ -499,25 +511,28 @@ export function storedList(): SavedList | undefined {
 }
 
 export function storeList(list: SavedList): void {
-  if (session === undefined && hasDevice() && sessionHere()) {
-    startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
-  }
   savedList = list;
-  changedList = true;
+  changedListAt = Date.now();
   if (hasDevice() && document.visibilityState === "hidden") {
     flushList();
   }
 }
 
 function flushList(): void {
-  if (!changedList || savedList === undefined || session === undefined || !sessionHere()) {
+  if (changedListAt === undefined || savedList === undefined || session === undefined) {
     return;
   }
-  changedList = false;
+  const current = readJson<number>(SAVED_AT);
+  const savedAt = changedListAt;
+  changedListAt = undefined;
+  if (!sessionHere() || (current !== undefined && current > savedAt)) {
+    return;
+  }
   try {
     localStorage.removeItem(AGENTS);
     localStorage.removeItem(APPROVALS);
     localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
+    writeJson(SAVED_AT, savedAt);
   } catch {
     // A full store only costs the head start.
   }
@@ -651,7 +666,7 @@ export function forgetAll(): void {
   wanted = [];
   savedList = undefined;
   session = undefined;
-  changedList = false;
+  changedListAt = undefined;
   readDeviceList = true;
   knownBills = undefined;
   knownUsage = undefined;

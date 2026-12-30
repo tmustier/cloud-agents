@@ -82,7 +82,10 @@ it("saves one snapshot with its cursor when hidden, not once per poll, then drop
   expect(storage.setItem).not.toHaveBeenCalled();
   tab.hide();
   tab.screen.dispatchEvent(new Event("pagehide"));
-  expect(storage.setItem).toHaveBeenCalledTimes(1);
+  expect(storage.setItem.mock.calls.map(([key]) => key)).toEqual([
+    "kept/list/1",
+    "kept/list-saved-at",
+  ]);
   const reopened = await page();
   expect(reopened.storedList()).toEqual(next);
   reopened.storeList(fresh);
@@ -130,4 +133,32 @@ it("rejects a hidden tab's writes after sign-out or a switch to another owner", 
   const switched = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
   expect(switched.storedList()?.cursor).toBe("fresh");
   expect((await page()).storedList()).toBeUndefined();
+});
+
+it("ignores a first request in flight across sign-out, even without a boot or a previous session", async () => {
+  const tab = await page();
+  tab.storedList();
+  (await page({ ...fresh, workspace: { me: { owner: "alice" } } })).storedList();
+  (await page()).forgetAll();
+  tab.noteSignedIn("alice");
+  tab.storeList(fresh);
+  tab.screen.dispatchEvent(new Event("pagehide"));
+  expect(device.size).toBe(0);
+  expect((await page()).storedList()).toBeUndefined();
+});
+
+it("doesn't let the last tab to hide displace a later answer already saved", async () => {
+  const workspace = { me: { owner: "alice" } };
+  const old = await page({ ...fresh, workspace });
+  old.storedList();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1);
+  try {
+    const recent = await page({ ...fresh, cursor: "later", workspace });
+    recent.storedList();
+    recent.screen.dispatchEvent(new Event("pagehide"));
+    old.screen.dispatchEvent(new Event("pagehide"));
+    expect((await page()).storedList()?.cursor).toBe("later");
+  } finally {
+    clock.mockRestore();
+  }
 });

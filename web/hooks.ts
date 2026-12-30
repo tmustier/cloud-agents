@@ -23,6 +23,7 @@ import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
+  beginListRead,
   claimWarmStream,
   fetchAhead,
   forgetAll,
@@ -461,6 +462,7 @@ export function useAgents() {
     }, SLOW_MS);
     try {
       const before = confirmed.current;
+      beginListRead();
       const answer = await api.list(before?.cursor);
       if (request !== latest.current) {
         return;
