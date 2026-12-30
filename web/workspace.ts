@@ -20,6 +20,16 @@ export function keepWorkspace(workspace: Workspace): void {
   }
 }
 
+/** Reads the workspace, once for each opening of the page and not if that brought it. */
+export function askWorkspace(): void {
+  if (!isAsked) {
+    isAsked = true;
+    api.workspace().then(keepWorkspace, () => {
+      isAsked = false;
+    });
+  }
+}
+
 /** Tells `heard` what the workspace is, now and whenever that changes. */
 export function followWorkspace(heard: (workspace: Workspace | undefined) => void): void {
   listeners.add(() => heard(known));
@@ -28,14 +38,7 @@ export function followWorkspace(heard: (workspace: Workspace | undefined) => voi
 
 /** Who is signed in and who the other members are, read once; undefined until then. */
 export function useWorkspace(): Workspace | undefined {
-  useEffect(() => {
-    if (!isAsked) {
-      isAsked = true;
-      api.workspace().then(keepWorkspace, () => {
-        isAsked = false;
-      });
-    }
-  }, []);
+  useEffect(askWorkspace, []);
   return useSyncExternalStore(
     (listener) => {
       listeners.add(listener);

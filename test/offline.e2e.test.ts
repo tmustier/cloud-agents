@@ -7753,6 +7753,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
         rows: [],
       });
+      // A phone opens the page it kept, which knows only what the last visit did: here that there is no such switch.
+      await until(`(async () => (await (await caches.open("page")).match("/")) !== undefined &&
+        navigator.serviceWorker.controller !== null)()`);
+      await page.run(`(() => {
+        const name = Object.keys(localStorage).find((one) => one.includes("workspace"));
+        const kept = JSON.parse(localStorage.getItem(name));
+        delete kept.me.recordsUse;
+        localStorage.setItem(name, JSON.stringify(kept));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(`window.isOld === undefined && document.querySelector("#boot") === null &&
+        performance.getEntriesByType("navigation")[0].workerStart > 0 &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
       await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
