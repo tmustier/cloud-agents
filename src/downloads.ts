@@ -1,6 +1,6 @@
 /** How the Worker sends what agents and people made. It is served beside the page, so none of it may run there. */
 
-import { isHeaderValue } from "./content-type";
+import { isHeaderValue } from "./content-type.ts";
 
 /** Pictures a browser only draws. SVG is not one: opened by itself, it can run scripts. */
 const DRAWN = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
