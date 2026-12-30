@@ -59,11 +59,17 @@ const WEEKDAYS = "1,2,3,4,5";
 const SUNDAY = Date.UTC(2026, 0, 4);
 const DAY_MS = 24 * 60 * 60_000;
 
+const local = new Intl.DateTimeFormat();
+const weekdays = {
+	en: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }),
+	de: new Intl.DateTimeFormat("de", { weekday: "short", timeZone: "UTC" }),
+};
+
 /** When it is due, short enough for a chip; the place only where its clock isn't the reader's. */
 export function scheduleLabel(
 	{ time }: Pick<ScheduleRow, "time">,
 	language: keyof typeof WORDS,
-	reader = Intl.DateTimeFormat().resolvedOptions().timeZone,
+	reader?: string,
 ): string {
 	const words = WORDS[language];
 	if ("once" in time) return moment(time.once, language, reader);
@@ -75,31 +81,36 @@ export function scheduleLabel(
 		return `${words.every} ${count} ${words.units[unit as 0 | 1 | 2]}`;
 	}
 	const { at, days, timeZone } = time;
-	const name = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+	const name = weekdays[language];
 	const when =
 		days === undefined || days.length === 7
 			? words.daily
 			: days.join() === WEEKDAYS
 				? words.weekdays
 				: days.map((day) => name.format(SUNDAY + day * DAY_MS)).join(", ");
-	const place = timeZone === reader ? "" : ` (${timeZone.split("/").at(-1)?.replaceAll("_", " ")})`;
+	const place =
+		timeZone === (reader ?? local.resolvedOptions().timeZone)
+			? ""
+			: ` (${timeZone.split("/").at(-1)?.replaceAll("_", " ")})`;
 	return `${when} ${words.at} ${at}${place}`;
 }
 
+let clock: { language: string; timeZone: string | undefined; format: Intl.DateTimeFormat } | undefined;
+
 /** A day and time on the reader's clock. */
-export function moment(
-	at: number,
-	language: string,
-	timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-): string {
-	return new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
-		weekday: "short",
-		day: "numeric",
-		month: "short",
-		hour: "2-digit",
-		minute: "2-digit",
-		timeZone,
-	}).format(at);
+export function moment(at: number, language: string, timeZone?: string): string {
+	if (clock?.language !== language || clock.timeZone !== timeZone) {
+		const format = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
+			weekday: "short",
+			day: "numeric",
+			month: "short",
+			hour: "2-digit",
+			minute: "2-digit",
+			timeZone,
+		});
+		clock = { language, timeZone, format };
+	}
+	return clock.format.format(at);
 }
 
 // agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.
@@ -112,8 +123,9 @@ export function isMissed({ nextAt, maxMinutes = 0, isPaused }: ScheduleRow, now:
 
 /** The time alone on the day it is, with the day on any other. */
 export function clockOf(at: number, now: number, timeZone?: string): string {
-	const [day, time] = moment(at, "en", timeZone).split(", ").slice(-2);
-	return moment(now, "en", timeZone).includes(`${day},`) && time !== undefined ? time : moment(at, "en", timeZone);
+	const when = moment(at, "en", timeZone);
+	const [day, time] = when.split(", ").slice(-2);
+	return moment(now, "en", timeZone).includes(`${day},`) && time !== undefined ? time : when;
 }
 
 /** What became of the last run, or that one was missed; undefined while there is nothing to say of it. */

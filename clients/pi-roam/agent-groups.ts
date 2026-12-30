@@ -92,7 +92,17 @@ function sleepsLong(family: readonly AgentRow[], now: number): boolean {
 	return !isWatching && due.length > 0 && Math.min(...due) - now > QUIET_MS;
 }
 
+const marks = new WeakMap<AgentNode, Mark>();
+
 export function signOf(node: AgentNode): Mark {
+	const found = marks.get(node);
+	if (found !== undefined) return found;
+	const mark = markOf(node);
+	marks.set(node, mark);
+	return mark;
+}
+
+function markOf(node: AgentNode): Mark {
 	const family = familyOf(node);
 	if (family.some(({ needsYou }) => needsYou === "question" || needsYou === "approval")) return "needsYou";
 	if (family.some(({ needsYou }) => needsYou === "failure")) return "failed";
@@ -112,13 +122,23 @@ export function isAwaiting(node: AgentNode): boolean {
 	});
 }
 
+const searched = new WeakMap<AgentRow, string>();
+
+function textOf(agent: AgentRow): string {
+	const known = searched.get(agent);
+	if (known !== undefined) return known;
+	const text =
+		`${agent.name} ${agent.task} ${agent.activity ?? ""} ${agent.project?.name ?? ""} ${agent.repo ?? ""}`.toLowerCase();
+	searched.set(agent, text);
+	return text;
+}
+
 /** The agents whose name, task, status line, project or repository holds every word of `search`. */
 export function matching(agents: readonly AgentRow[], search: string): AgentRow[] {
 	const words = search.toLowerCase().split(/\s+/);
 	return agents
 		.filter((agent) => {
-			const text =
-				`${agent.name} ${agent.task} ${agent.activity ?? ""} ${agent.project?.name ?? ""} ${agent.repo ?? ""}`.toLowerCase();
+			const text = textOf(agent);
 			return words.every((word) => text.includes(word));
 		})
 		.toSorted((a, b) => b.updatedAt - a.updatedAt);

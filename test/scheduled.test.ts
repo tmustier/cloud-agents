@@ -157,3 +157,18 @@ describe("what runs by itself", () => {
     }
   });
 });
+
+it("reuses the formatter for the same reader clock, switching zones without stale dates", async () => {
+  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const make = vi.spyOn(Intl, "DateTimeFormat");
+  try {
+    const noon = Date.UTC(2026, 10, 12, 12);
+    expect(clockOf(noon, noon, "Asia/Tokyo")).toBe("21:00");
+    expect(clockOf(noon + HOUR, noon, "Asia/Tokyo")).toBe("22:00");
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(clockOf(noon, noon, "UTC")).toBe("12:00");
+    expect(make).toHaveBeenCalledTimes(2);
+  } finally {
+    make.mockRestore();
+  }
+});
