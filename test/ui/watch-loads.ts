@@ -78,7 +78,12 @@ export const WATCH = `(() => {
     return bottom > 0 && top < innerHeight && right > 0 && left < innerWidth &&
       element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   };
+  let mounted = false;
   const look = () => {
+    if (!mounted && document.querySelector("#root main") !== null) {
+      mounted = true;
+      lastAt = performance.now();
+    }
     const now = [...document.querySelectorAll(".loading, .cover p.quiet")].filter((one) => isSeen(one) && one.closest(".updating") === null);
     if (now.length > loaders && !isOpening()) {
       loaders = now.length;
@@ -89,13 +94,17 @@ export const WATCH = `(() => {
   requestAnimationFrame(look);
   window.watching = {
     begin: () => { moved = []; loaders = 0; texts = []; lastAt = performance.now(); },
+    check: (selector) => {
+      const seen = [...document.querySelectorAll(selector)].some(isSeen);
+      if (!seen) throw new Error("Not visible on " + location.pathname + location.hash + ": " + selector);
+    },
     settled: async () => {
       const from = performance.now();
-      const isMounted = () => document.querySelector("#root main") !== null;
-      while ((!isMounted() || pending > 0 || performance.now() - lastAt < ${QUIET_MS}) && performance.now() - from < 6000) {
+      const sizing = () => document.querySelector(".chat .rows[data-sizing]") !== null;
+      while ((!mounted || sizing() || pending > 0 || performance.now() - lastAt < ${QUIET_MS}) && performance.now() - from < 6000) {
         await new Promise((done) => setTimeout(done, 50));
       }
-      if (!isMounted()) throw new Error("The app has not started");
+      if (!mounted) throw new Error("The app has not started");
       return { moved, loaders, texts };
     },
   };

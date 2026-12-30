@@ -1,13 +1,10 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  distanceMeters,
-  formatDistance,
-  googleMapsHref,
-  mapAnswerText,
-  parseMapView,
-} from "../src/map-view.ts";
-import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
+import { distanceMeters, formatDistance, googleMapsHref, mapAnswerText } from "../src/map-view.ts";
+import type { MapCategory, MapPlace } from "../src/map-view.ts";
+import { answers as known } from "./answers.ts";
+import { useAnswer } from "./hooks.ts";
+import { measureView, ViewCover } from "./view-cover.tsx";
 import { fileUrl } from "./api.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { open as openPicture } from "./pictures.tsx";
@@ -152,8 +149,7 @@ export function MapView({
   updatedBy?: string | undefined;
 }) {
   const answers = useContext(LiveAnswersContext);
-  const [spec, setSpec] = useState<MapViewSpec>();
-  const [problem, setProblem] = useState<string>();
+  const { value: spec, problem } = useAnswer(known.mapView(fileUrl(id, shared)));
   const [activeDay, setActiveDay] = useState<string>("all");
   const [activeTag, setActiveTag] = useState<string>("all");
   const [view, setView] = useState<"map" | "list">("map");
@@ -192,33 +188,6 @@ export function MapView({
       }
     };
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch(fileUrl(id, shared))
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Could not load map (${response.status})`);
-        }
-        const json: unknown = await response.json();
-        const parsed = parseMapView(json);
-        if ("error" in parsed) {
-          throw new Error(parsed.error);
-        }
-        if (!cancelled) {
-          setSpec(parsed.spec);
-          setSelectedId(parsed.spec.places[0]?.id);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setProblem(error instanceof Error ? error.message : "Could not load map");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [id, shared]);
 
   useEffect(() => {
     if (answers === undefined) {
@@ -459,16 +428,12 @@ export function MapView({
   if (problem !== undefined) {
     return (
       <section id={`view-${id}`} className="map-view map-view-empty" aria-label={name}>
-        <p className="quiet">{problem}</p>
+        <p className="quiet">{problem.text}</p>
       </section>
     );
   }
   if (spec === undefined) {
-    return (
-      <section id={`view-${id}`} className="map-view map-view-loading" aria-label={name}>
-        <div className="map-skeleton" />
-      </section>
-    );
+    return <ViewCover id={id} kind="map" />;
   }
 
   const jumpToLatest = () => {
@@ -1156,7 +1121,7 @@ export function MapView({
 
   return (
     <>
-      <section id={`view-${id}`} className="map-view" aria-label={spec.title}>
+      <section ref={measureView} id={`view-${id}`} className="map-view" aria-label={spec.title}>
         {updatedBy !== undefined && (
           <div className="map-older-banner">
             <span className="quiet">Older version · Updated below</span>

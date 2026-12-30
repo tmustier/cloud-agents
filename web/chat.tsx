@@ -1,5 +1,4 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
-import { problemOf, stillShowing } from "./problem.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Input } from "@earendil-works/elanor-react";
@@ -25,6 +24,7 @@ import { ChatCover, Loading, BusyCloud, PosingCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
+import { kept, setPlace } from "./kept.ts";
 import { placePath } from "./places.ts";
 import { DragStrip } from "./drag-strip.tsx";
 import { needsDragStrip } from "./haptics.ts";
@@ -106,6 +106,7 @@ import { useBringBack } from "./away.ts";
 import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
+import { problemOf, stillShowing } from "./problem.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead, Views } from "./panel.tsx";
@@ -121,6 +122,7 @@ import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
+import { Sizing, useSizing } from "./view-cover.tsx";
 import { Waits } from "./waits.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -183,6 +185,7 @@ type ActivePanel =
 export function Chat({
   id,
   agents,
+  listPending,
   rawAsks,
   approvals,
   models,
@@ -197,6 +200,7 @@ export function Chat({
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
+  listPending: boolean;
   rawAsks?: ReadonlyArray<AgentAsk> | undefined;
   approvals: Approvals;
   models: Models | undefined;
@@ -346,16 +350,32 @@ export function Chat({
   const atEnd = useRef(target === undefined);
   const scrolledTo = useRef(0);
   const end = useRef<HTMLDivElement>(null);
-  const newest = settledEntry(known, live, !fresh);
+  const displayed = settledEntry(known, live, false);
+  const newest = fresh ? displayed : undefined;
   useEffect(() => {
     if (known) {
       liveCall.read(known.entries);
     }
   }, [known]);
+  const [returnTo] = useState(() => kept(id)?.place);
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const [missing, setMissing] = useState<string>();
-  const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
+  const seeksEarlier =
+    isJumping && known?.earlier !== undefined && known.earlier >= Number.parseInt(target);
+  const isCovered =
+    (listPending || live === undefined || (seeksEarlier && action.problem === undefined)) &&
+    problem === undefined &&
+    onTheirWay.length === 0;
+  const { waiting: sizing, views } = useSizing();
+  const read = useEndSeen(end, isJumping || isCovered || sizing ? undefined : newest)
+    ? newest
+    : undefined;
+  const [opened, setOpened] = useState<{ end: number | undefined }>();
+  const lastOffered = useRetained(
+    read ?? (opened?.end === displayed ? displayed : undefined),
+    displayed !== undefined,
+  );
   const onOptimisticSeen = useCallback(() => markRead?.(id), [id, markRead]);
   useSeen(
     id,
@@ -488,6 +508,34 @@ export function Chat({
     }
     toEnd();
   }, [toEnd, rows, onTheirWay.length]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element === null) {
+      return undefined;
+    }
+    const save = () => {
+      if (element.clientHeight === 0 || element.querySelector(".rows[data-covered]") !== null) {
+        return;
+      }
+      if (atEnd.current || atAsk.current) {
+        setPlace(id, undefined);
+        return;
+      }
+      const top = element.getBoundingClientRect().top + underBar(element);
+      const anchor = [...element.querySelectorAll<HTMLElement>(".rows > [id^=m]")].find(
+        (row) => row.getBoundingClientRect().bottom > top,
+      );
+      setPlace(id, {
+        row: anchor?.id,
+        top: anchor === undefined ? element.scrollTop : anchor.getBoundingClientRect().top - top,
+      });
+    };
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [id]);
   // The list, which knows what is unread, may be read after the chat.
   const [wasUnread, setWasUnread] = useState(agent && agent.unread === true);
   if (wasUnread === undefined && agent !== undefined) {
@@ -496,7 +544,15 @@ export function Chat({
   const isPlaced = useRef(target !== undefined);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (isPlaced.current || newest === undefined || element === null || wasUnread === undefined) {
+    if (
+      isPlaced.current ||
+      known === undefined ||
+      element === null ||
+      element.clientHeight === 0 ||
+      wasUnread === undefined ||
+      isCovered ||
+      views.hasPending()
+    ) {
       return;
     }
     isPlaced.current = true;
@@ -505,6 +561,24 @@ export function Chat({
       atEnd.current = false;
       element.scrollTop += start - top - above;
     };
+    if (returnTo !== undefined && !wasUnread && returnTo.through === known.entries.at(-1)?.id) {
+      const anchor =
+        returnTo.row === undefined ? null : element.querySelector(`#${CSS.escape(returnTo.row)}`);
+      if (returnTo.row === undefined || anchor !== null) {
+        atAsk.current = false;
+        atEnd.current = false;
+        if (anchor === null) {
+          element.scrollTop = returnTo.top;
+        } else {
+          goTo(anchor.getBoundingClientRect().top, returnTo.top);
+        }
+        setAway(element.scrollHeight - element.scrollTop - element.clientHeight > AT_END);
+        return;
+      }
+    }
+    if (displayed === undefined) {
+      return;
+    }
     const ask = askTop(element);
     if (atAsk.current) {
       toEnd();
@@ -524,20 +598,32 @@ export function Chat({
     if (start !== undefined && start < top) {
       goTo(start);
     }
-  }, [newest, rows, toEnd, wasUnread]);
+  }, [
+    displayed,
+    known,
+    returnTo,
+    rows,
+    toEnd,
+    wasUnread,
+    isCovered,
+    seesChanges,
+    hasPanel,
+    sizing,
+    views,
+  ]);
   const { run } = action;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (target === undefined || target === reached.current) {
       reached.current = target;
       return;
     }
-    if (known === undefined || live === undefined) {
+    if (known === undefined || live === undefined || listPending || views.hasPending()) {
       return;
     }
     atEnd.current = false;
     atAsk.current = false;
     const { earlier: through } = known;
-    const element = document.querySelector(`#m${CSS.escape(target)}`);
+    const element = scroller.current?.querySelector(`#m${CSS.escape(target)}`) ?? null;
     if (element === null && !fresh) {
       return;
     }
@@ -546,10 +632,8 @@ export function Chat({
       return;
     }
     reached.current = target;
-    requestAnimationFrame(() => {
-      setArrived(target);
-      setMissing(element === null ? target : undefined);
-    });
+    setArrived(target);
+    setMissing(element === null ? target : undefined);
     if (element === null) {
       atAsk.current = false;
       atEnd.current = true;
@@ -557,7 +641,35 @@ export function Chat({
     } else {
       element.scrollIntoView({ block: "center" });
     }
-  }, [target, known, live, earlier, run, toEnd, fresh]);
+  }, [target, known, live, earlier, run, toEnd, fresh, listPending, sizing, views]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const last = end.current;
+    if (
+      opened !== undefined ||
+      views.hasPending() ||
+      isCovered ||
+      isJumping ||
+      element === null ||
+      last === null ||
+      element.clientHeight === 0
+    ) {
+      return;
+    }
+    const view = element.getBoundingClientRect();
+    const { top } = last.getBoundingClientRect();
+    setOpened({ end: top >= view.top && top <= view.bottom ? displayed : undefined });
+  }, [opened, isCovered, isJumping, displayed, seesChanges, hasPanel, sizing, views]);
+  const offered =
+    opened === undefined
+      ? target === undefined
+        ? live === undefined
+          ? agent?.saidThrough
+          : displayed
+        : undefined
+      : lastOffered === displayed
+        ? displayed
+        : undefined;
   useEffect(() => {
     const resized = new ResizeObserver((changes) => {
       // What someone writes in moves its cursor down, not the page up.
@@ -949,16 +1061,20 @@ export function Chat({
     models === undefined || live === undefined
       ? undefined
       : figureLine(chosen?.name ?? modelName(choice.model), choice.thinking, figures, choice.speed);
-  const pickers = models !== undefined && !narrow && (
-    <>
-      {isMine ? (
-        <ModelPicker models={models.models} agents={agents} value={choice} onChange={configure} />
-      ) : (
-        <span className="quiet">{modelName(choice.model)}</span>
-      )}
-      <Figures {...figures} />
-    </>
-  );
+  const pickers =
+    !narrow &&
+    (models === undefined || live === undefined ? (
+      <span aria-hidden="true" className="figures" />
+    ) : (
+      <>
+        {isMine ? (
+          <ModelPicker models={models.models} agents={agents} value={choice} onChange={configure} />
+        ) : (
+          <span className="quiet">{modelName(choice.model)}</span>
+        )}
+        <Figures {...figures} />
+      </>
+    ));
   const move =
     agent === undefined
       ? undefined
@@ -1022,7 +1138,7 @@ export function Chat({
   ];
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
-  const isRetrying = fresh && busy && (live?.retry !== undefined || lastKind === "error");
+  const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
   const waitsToRetry = busy && live?.retry !== undefined;
   const hasFailed = !busy && live?.failure !== undefined && live.failure.reason !== "aborted";
   const canRetry =
@@ -1031,34 +1147,22 @@ export function Chat({
     (waitsToRetry || (hasFailed && live.failure?.reason !== "nothing_to_answer"));
   const isCompacting = compacting || live?.compacting === true;
   const stale = !fresh && live !== undefined;
-  const isCovered = live === undefined && problem === undefined && onTheirWay.length === 0;
   const [wasCovered] = useState(isCovered);
-  const isBehind = useLasting(stale, BEHIND_MS);
+  const isBehind = useLasting(stale && problem === undefined, BEHIND_MS);
   const waitsForOwner = waitingForApproval && !isMine;
   const showsWorking =
-    isBehind ||
     waitsForOwner ||
     isCompacting ||
     (busy &&
       !isRetrying &&
       (lastKind !== "steps" || (live?.tools.length === 0 && live.partial.length === 0)));
-  const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
-  const workingLabel = useRetained(
-    isBehind
-      ? "Reconnecting…"
-      : showsWorking
-        ? isCompacting
-          ? "Compacting the conversation…"
-          : waitsForOwner
-            ? `Waiting for ${ownerName} to decide`
-            : "Working…"
-        : undefined,
-    workingPresence.mounted,
-  );
-  const showsSqueeze = useRetained(
-    showsWorking ? isCompacting && !isBehind : undefined,
-    workingPresence.mounted,
-  );
+  const workingLabel = showsWorking
+    ? isCompacting
+      ? "Compacting the conversation…"
+      : waitsForOwner
+        ? `Waiting for ${ownerName} to decide`
+        : "Working…"
+    : undefined;
   const toEndPresence = usePresence(away, TO_END_EXIT_MS);
   const hasAgent = agent !== undefined;
   const portalTitle =
@@ -1094,7 +1198,7 @@ export function Chat({
   return (
     <div className="agent" data-beside={seesPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
-        <header className="bar">
+        <header className="bar" data-pending={listPending ? "" : undefined}>
           <button
             type="button"
             className="icon only-narrow"
@@ -1119,10 +1223,9 @@ export function Chat({
           </div>
           {narrow && agent !== undefined && <Views tabs={tabs} />}
           <div className="tools">
-            {isMine && live !== undefined && !narrow && (
+            {isMine && !narrow && (
               <PlanRing
-                provider={providerIn(choice.model)}
-                readAgain={busy}
+                plan={subscription}
                 context={`${percentText(shareOf(figures))} full`}
                 onUsage={figures.onUsage}
               />
@@ -1207,6 +1310,9 @@ export function Chat({
           <div
             ref={content}
             className="rows"
+            data-covered={isCovered ? "" : undefined}
+            data-sizing={sizing && !isCovered ? "" : undefined}
+            inert={sizing && !isCovered}
             data-uncovered={wasCovered && !isCovered ? "" : undefined}
           >
             {known?.earlier !== undefined && (
@@ -1219,49 +1325,59 @@ export function Chat({
                 Show earlier messages
               </button>
             )}
-            {isCovered && <ChatCover name={agent?.name} line={move && moveLine(move)} />}
-            <LiveAnswersContext value={access === "view" ? undefined : answers}>
-              <AgentsContext value={agents}>
-                <AskedContext value={askedContext}>
-                  <NodesContext value={nodes}>
-                    <LiveDesktopContext value={liveDesktop}>
-                      <SupersededViewsContext value={supersededViews}>
-                        {rows.map((row, index) => (
-                          <ChatRow
-                            key={row.key}
-                            row={row}
-                            agent={id}
-                            reader={reader}
-                            onQuote={access === "view" ? undefined : quote}
-                            onChange={access === "view" ? undefined : change}
-                            going={fresh && busy && index === newestRow}
-                            whole={whole}
-                            target={target}
-                            part={row === leading ? "lead" : undefined}
-                            {...(index === newestRow && !busy && { landings: tracked })}
-                          />
-                        ))}
-                      </SupersededViewsContext>
-                    </LiveDesktopContext>
-                  </NodesContext>
-                </AskedContext>
-              </AgentsContext>
-            </LiveAnswersContext>
-            {agent !== undefined && <PlanCard agent={agent} />}
-            <ApprovalCards approvals={asked} />
-            {agent !== undefined && !archived && (
-              <Questions
-                agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
-                onAnswered={async () => {
-                  atAsk.current = false;
-                  atEnd.current = true;
-                  toEnd();
-                  await refresh();
-                }}
-                sent={guess}
-                onWords={sayMore}
-              />
-            )}
+            {isCovered &&
+              (!listPending || narrow) &&
+              (seeksEarlier ? (
+                <div className="cover" role="status" aria-label="Finding the linked message">
+                  <BusyCloud />
+                </div>
+              ) : (
+                <ChatCover name={agent?.name} line={move && moveLine(move)} />
+              ))}
+            <Sizing value={opened === undefined ? views.hold : undefined}>
+              <LiveAnswersContext value={access === "view" ? undefined : answers}>
+                <AgentsContext value={agents}>
+                  <AskedContext value={askedContext}>
+                    <NodesContext value={nodes}>
+                      <LiveDesktopContext value={liveDesktop}>
+                        <SupersededViewsContext value={supersededViews}>
+                          {rows.map((row, index) => (
+                            <ChatRow
+                              key={row.key}
+                              row={row}
+                              agent={id}
+                              reader={reader}
+                              onQuote={access === "view" ? undefined : quote}
+                              onChange={access === "view" ? undefined : change}
+                              going={busy && index === newestRow}
+                              whole={whole}
+                              target={target}
+                              part={row === leading ? "lead" : undefined}
+                              {...(index === newestRow && !busy && { landings: tracked })}
+                            />
+                          ))}
+                        </SupersededViewsContext>
+                      </LiveDesktopContext>
+                    </NodesContext>
+                  </AskedContext>
+                </AgentsContext>
+              </LiveAnswersContext>
+              {agent !== undefined && <PlanCard agent={agent} />}
+              <ApprovalCards approvals={asked} />
+              {agent !== undefined && !archived && (
+                <Questions
+                  agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
+                  onAnswered={async () => {
+                    atAsk.current = false;
+                    atEnd.current = true;
+                    toEnd();
+                    await refresh();
+                  }}
+                  sent={guess}
+                  onWords={sayMore}
+                />
+              )}
+            </Sizing>
             {leading !== undefined && (
               <AgentsContext value={agents}>
                 <ChatRow
@@ -1316,18 +1432,7 @@ export function Chat({
                 }
               />
             )}
-            {workingPresence.mounted && (
-              <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
-                <div className="reveal-inner">
-                  <p className="aside">
-                    <span className="sign">
-                      {showsSqueeze === true ? <PosingCloud pose="compacting" /> : <BusyCloud />}
-                    </span>
-                    {workingLabel}
-                  </p>
-                </div>
-              </div>
-            )}
+            {!isCovered && <Working label={workingLabel} compacting={isCompacting} />}
             {!isCompacting && live?.compactionFailure !== undefined && (
               <p className="aside failed" role="alert">
                 Couldn’t compact the conversation: {errorText(live.compactionFailure)}
@@ -1403,6 +1508,11 @@ export function Chat({
           }
         />
         <div className="dock">
+          {isBehind && (
+            <p className="updating" role="status">
+              Reconnecting…
+            </p>
+          )}
           {toEndPresence.mounted && (
             <button
               type="button"
@@ -1427,12 +1537,15 @@ export function Chat({
           )}
           {isMine && !archived && (
             <NextSteps
-              replies={repliesAt(read, agent, known?.entries)}
-              about={newest}
-              busy={busy || live === undefined || onTheirWay.length > 0}
+              key={opened === undefined ? "space" : "ready"}
+              replies={repliesAt(offered, agent, known?.entries)}
+              about={offered}
+              reserved={opened === undefined}
+              ready={read !== undefined}
+              busy={busy || onTheirWay.length > 0}
               onArchive={
                 isLanded &&
-                read !== undefined &&
+                offered !== undefined &&
                 plan !== undefined &&
                 !plan.busy &&
                 plan.ends.length === 0 &&
@@ -1500,7 +1613,7 @@ export function Chat({
               }
               sendsAtOnce
               onStop={busy ? stop : undefined}
-              footer={live !== undefined && pickers}
+              footer={pickers}
             />
           )}
         </div>
@@ -1668,6 +1781,30 @@ export function Chat({
           )}
         </div>
       </PanelContext>
+    </div>
+  );
+}
+
+function Working({ label, compacting }: { label: string | undefined; compacting: boolean }) {
+  const { mounted, shown } = usePresence(label !== undefined, WORKING_EXIT_MS);
+  const message = useMemo(
+    () => (label === undefined ? undefined : { label, compacting }),
+    [label, compacting],
+  );
+  const line = useRetained(message, mounted);
+  if (!mounted || line === undefined) {
+    return null;
+  }
+  return (
+    <div className="reveal" data-open={shown ? "" : undefined}>
+      <div className="reveal-inner">
+        <p className="aside">
+          <span className="sign">
+            {line.compacting ? <PosingCloud pose="compacting" /> : <BusyCloud />}
+          </span>
+          {line.label}
+        </p>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import type { FileView } from "../src/work-views.ts";
 import { answerComponents } from "./agent-mentions.tsx";
 import { answers } from "./answers.ts";
 import { desktopSocket, fileUrl } from "./api.ts";
-import { Loading } from "./cloud.tsx";
+import { measureView, ViewCover } from "./view-cover.tsx";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
 import { go, useAnswer } from "./hooks.ts";
@@ -49,11 +49,15 @@ export function DesktopShown({ agent, ...shown }: Shown & { agent: string }) {
     return <Earlier icon={<DesktopIcon />} name="Desktop" updatedBy={shown.updatedBy} />;
   }
   if (view === undefined) {
-    return problem === undefined ? <Loading what="desktop" /> : <Notice problem={problem} />;
+    return problem === undefined ? (
+      <ViewCover id={shown.id} kind="desktop" />
+    ) : (
+      <Notice problem={problem} />
+    );
   }
   const picture = <img src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure ref={measureView} id={`view-${shown.id}`} className="view">
       {shown.shared === undefined ? (
         <button
           type="button"
@@ -128,7 +132,11 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
   const { value: view, problem } = useAnswer(answers.fileView(fileUrl(shown.id, shown.shared)));
   const [isWhole, setWhole] = useState(false);
   if (view === undefined) {
-    return problem === undefined ? <Loading what="file" /> : <Notice problem={problem} />;
+    return problem === undefined ? (
+      <ViewCover id={shown.id} kind="file" />
+    ) : (
+      <Notice problem={problem} />
+    );
   }
   const name = view.path.split("/").at(-1) ?? view.path;
   if (shown.updatedBy !== undefined) {
@@ -147,7 +155,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
     </>
   );
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure ref={measureView} id={`view-${shown.id}`} className="view">
       {view.kind === "changes" ? (
         <button
           type="button"

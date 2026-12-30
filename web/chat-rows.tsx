@@ -1,4 +1,4 @@
-import { Loading, BusyCloud } from "./cloud.tsx";
+import { BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
@@ -57,6 +57,7 @@ import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
+import { ViewCover } from "./view-cover.tsx";
 import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
 import { NONE_ASKED, shownFor } from "./shown.ts";
@@ -490,7 +491,7 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
       {views.map(({ file: { id, name }, kind }) => {
         const shown = { id, shared, updatedBy: superseded.get(id) };
         return (
-          <Suspense key={id} fallback={<Loading what={kind} />}>
+          <Suspense key={id} fallback={<ViewCover kind={kind} id={id} />}>
             {kind === "map" ? (
               <MapView {...shown} name={name} />
             ) : kind === "desktop" ? (

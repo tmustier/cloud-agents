@@ -521,6 +521,7 @@ function Page() {
               key={route.id}
               id={route.id}
               agents={agents ?? []}
+              listPending={agents === undefined && problem === undefined}
               rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
               approvals={approvals}
               models={models}

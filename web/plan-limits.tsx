@@ -217,21 +217,17 @@ export function PlanLine({ plan: { limits, left, name } }: { plan: Plan }) {
 
 /** How much is left of the subscription a chat's model runs on, by its scarcest window, which a press spells out. */
 export function PlanRing({
-  provider,
-  readAgain,
+  plan,
   context,
   onUsage,
 }: {
-  provider: string;
-  /** Has it read again whenever this changes. */
-  readAgain: unknown;
+  plan: Plan | undefined;
   /** How full the conversation is, in words. */
   context: string;
   onUsage: () => void;
 }) {
-  const plan = usePlan(provider, readAgain);
   if (plan === undefined) {
-    return null;
+    return <span className="icon" aria-hidden="true" />;
   }
   const { limits, now, left, name } = plan;
   const percent = Math.round(left * 100);

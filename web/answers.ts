@@ -1,3 +1,4 @@
+import { parseMapView } from "../src/map-view.ts";
 import type { Bills } from "../src/bills.ts";
 import type { UsageReport } from "../src/usage.ts";
 import { parseSignedIn } from "../src/sign-in-view.ts";
@@ -66,7 +67,7 @@ const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) 
       }
       return view;
     };
-    return new Question(`${kind}${url}`, read, { isFinal: true });
+    return new Question(`${kind}${url}`, read, { isFinal: true, device: whole });
   });
 
 /** Everything screens ask the Worker, each kept so that no screen waits for it twice. */
@@ -108,6 +109,17 @@ export const answers = {
     const [agent = "", entry = ""] = at.split("/");
     return new Question(`decisions/${at}`, () => api.decisions(agent, Number(entry)));
   }),
+  mapView: viewsAt("map", (raw) => {
+    const parsed = parseMapView(raw);
+    if ("error" in parsed) {
+      throw new Error(parsed.error);
+    }
+    return parsed.spec;
+  }),
+  changesOf: each(
+    (agent: string) =>
+      new Question(`changes/${agent}`, () => api.changes(agent), { device: whole }),
+  ),
   desktopView: viewsAt("desktop", parseDesktopView),
   fileView: viewsAt("file", parseFileView),
   signedInView: viewsAt("signed-in", parseSignedIn),

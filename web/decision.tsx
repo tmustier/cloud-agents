@@ -9,6 +9,7 @@ import { ticks } from "./haptics.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
+import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { mediaNow } from "./media.ts";
 import { Picture } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
@@ -30,7 +31,15 @@ const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 const ratioOf = ({ width, height }: PictureSize): number => width / Math.max(height, 1);
 
 /** The shape of a picture before it is drawn, so that nothing moves when it is. */
-function knownRatio(file: ShownFile | undefined, agent: string | undefined): number | undefined {
+function knownRatio(
+  file: ShownFile | undefined,
+  agent: string | undefined,
+  label: string,
+): number | undefined {
+  if (file !== undefined && isLivePage(file.contentType)) {
+    const height = heightFor(`${file.id}/${label}`, PAGE.width);
+    return PAGE.width / (height ?? PAGE.least);
+  }
   const size =
     file?.width !== undefined && file.height !== undefined
       ? { width: file.width, height: file.height }
@@ -57,8 +66,14 @@ function Small({
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const [scale, setScale] = useState(0);
-  const [height, setHeight] = useState(PAGE.most);
   const isPage = isLivePage(file.contentType);
+  const [sized, setSized] = useState(
+    () => isPage || onRatio === undefined || knownRatio(file, agent, label) !== undefined,
+  );
+  useUnmeasured(!sized);
+  const [height, setHeight] = useState(() =>
+    isPage ? (heightFor(`${file.id}/${label}`, PAGE.width) ?? PAGE.least) : PAGE.least,
+  );
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null || !isPage) {
@@ -76,7 +91,11 @@ function Small({
         alt=""
         draggable={false}
         fetchPriority={isLooked ? "high" : "auto"}
-        onSize={(size) => onRatio?.(ratioOf(size))}
+        onErrorCapture={() => setSized(true)}
+        onSize={(size) => {
+          setSized(true);
+          onRatio?.(ratioOf(size));
+        }}
       />
     );
   }
@@ -92,7 +111,7 @@ function Small({
             onHeight={(tall) => {
               const shown = Math.min(Math.max(tall, PAGE.least), PAGE.most);
               setHeight(shown);
-              onRatio?.(PAGE.width / shown);
+              rememberHeight(`${file.id}/${label}`, PAGE.width, shown);
             }}
           />
         </LiveAnswersContext>
@@ -303,7 +322,9 @@ export function Views({
       <div ref={row} className="views" data-one={options.length === 1 ? "" : undefined}>
         {options.map(({ label, shows }, index) => {
           const ratio = Math.max(
-            ratios.get(index) ?? knownRatio(shows, agent) ?? (options.length === 1 ? 1.5 : 0.5),
+            ratios.get(index) ??
+              knownRatio(shows, agent, label) ??
+              (options.length === 1 ? 1.5 : 0.5),
             NARROWEST,
           );
           const style: CSSProperties & { "--ratio": number } = { "--ratio": ratio };

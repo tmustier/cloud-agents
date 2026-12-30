@@ -1,16 +1,17 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
-import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
 import { namesIn } from "./unsent.ts";
 
-export type KeptChat = { timeline: Timeline; known: Known };
+type Place = { row: string | undefined; top: number; through?: number | undefined };
+export type KeptChat = { timeline: Timeline; known: Known; place?: Place | undefined };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
-type DeviceChat = Known & { live: TimelineLive; updatedAt?: number };
+type DeviceChat = Known & { live: TimelineLive; updatedAt?: number; place?: Place };
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
 const MOST_CHATS = 40;
@@ -109,11 +110,11 @@ function writeJson(key: string, value: unknown): void {
 }
 
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
-export function endOf({ entries, earlier }: Known): Known {
-  let room = DEVICE_CHAT_CHARS;
+export function endOf({ entries, earlier }: Known, reserved = 0): Known {
+  let room = DEVICE_CHAT_CHARS - reserved;
   let from = entries.length;
   while (from > 0) {
-    room -= JSON.stringify(entries[from - 1]).length;
+    room -= JSON.stringify(entries[from - 1]).length + (from === entries.length ? 0 : 1);
     if (room < 0) {
       return { entries: entries.slice(from), earlier: entries[from - 1]?.id };
     }
@@ -133,12 +134,22 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const end = endOf(chat.known);
+    const { live } = chat.timeline;
+    const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
+    const envelope = JSON.stringify({
+      ...metadata,
+      entries: [],
+      earlier: chat.known.entries.at(-1)?.id,
+    }).length;
+    const end = endOf(chat.known, envelope);
     if (end.entries.length === 0 && chat.known.entries.length > 0) {
       return;
     }
-    const kept = { ...end, live: chat.timeline.live, updatedAt: chatVersions.get(id) };
-    localStorage.setItem(CHAT_PREFIX + id, JSON.stringify(kept));
+    const kept = JSON.stringify({ ...end, ...metadata });
+    if (kept.length > DEVICE_CHAT_CHARS) {
+      return;
+    }
+    localStorage.setItem(CHAT_PREFIX + id, kept);
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
     while (index.length > DEVICE_CHATS) {
@@ -213,7 +224,7 @@ function ensureBoot(): void {
       storeWorkspace(boot.workspace);
     }
     if (boot.chat !== undefined) {
-      const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
+      const timeline = applyTimelineEvent(kept(boot.chat.id)?.timeline, boot.chat.snapshot);
       if (timeline !== undefined) {
         const { entries, earlier } = timeline;
         const row = boot.agents?.find((one) => one.id === boot.chat?.id);
@@ -238,15 +249,6 @@ export function isBootedChat(id: string): boolean {
   return bootedChatId === id && wasBootedFresh();
 }
 
-function stripLive(chat: KeptChat): KeptChat {
-  const live = {
-    ...chat.timeline.live,
-    partial: [],
-    tools: chat.timeline.live.tools.map((tool) => ({ ...tool, output: "" })),
-  };
-  return { timeline: { ...chat.timeline, live }, known: chat.known };
-}
-
 /** A chat as it last showed on this device, or as `fetchAhead` found it. */
 export function kept(id: string): KeptChat | undefined {
   ensureBoot();
@@ -258,26 +260,40 @@ export function kept(id: string): KeptChat | undefined {
   if (Array.isArray(found?.entries) && found.live !== undefined) {
     const { entries, earlier, live } = found;
     const timeline = { entries, live, ...(earlier !== undefined && { earlier }) };
-    const clean = stripLive({ timeline, known: { entries, earlier } });
-    chats.set(id, clean);
+    const chat = { timeline, known: { entries, earlier }, place: found.place };
+    chats.set(id, chat);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
     }
-    return clean;
+    return chat;
   }
   return undefined;
 }
 
-/** Last known state, without partial text or tool output. */
+/** Where the person left the chat, against its last entry: newer work opens at its own place. */
+export function setPlace(id: string, place: Omit<Place, "through"> | undefined): void {
+  const chat = chats.get(id);
+  if (chat !== undefined && (place !== undefined || chat.place !== undefined)) {
+    chat.place = place && { ...place, through: chat.known.entries.at(-1)?.id };
+    persistChatNow(id);
+  }
+}
+
+/** Keeps what was on screen, including work in progress, until the live feed takes over. */
 export function keep(
   id: string,
   chat: KeptChat,
   updatedAt?: number,
   persists: "soon" | "now" | "never" = "soon",
 ): void {
-  const clean = stripLive(chat);
+  const place = chats.get(id)?.place;
   chats.delete(id);
-  chats.set(id, clean);
+  chats.set(
+    id,
+    place?.through !== undefined && place.through === chat.known.entries.at(-1)?.id
+      ? { ...chat, place }
+      : chat,
+  );
   if (updatedAt !== undefined) {
     chatVersions.set(id, updatedAt);
   }
@@ -318,11 +334,11 @@ export async function fetchAhead(
     try {
       const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
-      if (timeline !== undefined) {
+      if (timeline !== undefined && chats.get(id) === existing) {
         const { entries, earlier } = timeline;
         keep(
           id,
-          { timeline, known: { entries, earlier } },
+          { timeline, known: joinKnown(existing?.known, { entries, earlier }) },
           updatedAt,
           isPersisted ? "now" : "never",
         );

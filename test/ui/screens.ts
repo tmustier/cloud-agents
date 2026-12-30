@@ -5,6 +5,8 @@ export type Screen = {
   from?: string;
   /** Run in the page once there, to open what lies over it. */
   open?: string;
+  /** What must actually be in view once it has settled. */
+  shows?: string;
 };
 
 /** Presses, one after the other, what says one of these words. */
@@ -36,12 +38,25 @@ export const SCREENS: ReadonlyArray<Screen> = [
   { name: "Settings, platform keys", path: "/settings/platform" },
   { name: "Chat with a question", path: "/a/asks" },
   { name: "Chat with pictures", path: CRITIQUE },
-  { name: "Chat with a map", path: "/a/sydney-itinerary" },
-  { name: "Chat with a file", path: "/a/works" },
+  { name: "Chat with a map", path: "/a/sydney-itinerary", shows: ".map-view .slippy" },
+  { name: "Chat with a file", path: "/a/works", shows: ".reveal.tail-wrap" },
   { name: "Chat with an email", path: "/a/approval" },
   { name: "Chat that asks for a secret", path: "/a/secret" },
-  { name: "Chat with choices", path: "/a/choice" },
-  { name: "Chat with a page", path: "/a/forecast" },
+  { name: "Chat with choices", path: "/a/choice", shows: ".next-wrap .step:enabled" },
+  {
+    name: "Chat with a page in a question",
+    path: "/a/forecast",
+    shows: ".views .view[aria-current=true]",
+  },
+  {
+    name: "Chat with a page inline",
+    path: "/a/pushed",
+    shows: ".made > .live-page[data-drawn=true]",
+  },
+  { name: "Chat with three files and a desktop", path: "/a/parish", shows: "#view-shown-desktop" },
+  { name: "Chat with a message link", path: "/a/devloop#m2-0", shows: "#m2-0[data-linked]" },
+  { name: "Chat with a long history", path: "/a/long", shows: "#m600-0" },
+  { name: "Chat with an older message link", path: "/a/long#m301", shows: "#m301[data-linked]" },
   { name: "Another member's chat", path: "/a/theirs-read" },
   { name: "Files of an agent", path: "/a/works/changes" },
   { name: "Agents an agent started", path: "/a/works/agents" },
