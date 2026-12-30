@@ -381,22 +381,31 @@ it("gives a session its agent's later name, and leaves a name a person gave in P
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PlacementStore, {});
 		await store.set({ session, placement: { at: "cloud", connection, agent: "a1", archived: false } }, ctx);
-		const list = await ctx.get(SessionList, { connection });
-		const own = await ctx.get(Workspace, { workspace });
-		const named = (name: string) => until(own.info, (info) => info?.name === name, within(`the name ${name}`, ctx));
-		const call = async (name: string) => {
-			worker.agents = [{ ...agent("a1", 1), name }];
-			await list.look(ctx);
-		};
-		await own.setName!({ name: "Fix the rain rule so that" }, ctx);
-		await call("Fix the rain rule so that");
-		await call("Rain rule fixed");
-		await named("Rain rule fixed");
-		await own.setName!({ name: "Mine" }, ctx);
-		await call("Rain rule, again");
-		await call("Rain rule, a third time");
-		assert.equal((await named("Mine"))?.name, "Mine");
 	}, context);
+	// Each look holds the list anew, as the minute's look does: what it remembers has to outlive the hold.
+	const lookAt = (name: string) =>
+		k.host.root(async (ctx) => {
+			worker.agents = [{ ...agent("a1", 1), name }];
+			await (await ctx.get(SessionList, { connection })).look(ctx);
+		}, context);
+	const rename = (name: string) =>
+		k.host.root(
+			async (ctx) => void (await (await ctx.get(Workspace, { workspace })).setName!({ name }, ctx)),
+			context,
+		);
+	const name = () =>
+		k.host.root(async (ctx) => {
+			const own = await ctx.get(Workspace, { workspace });
+			return (await until(own.info, (info) => info !== undefined, within("the session's name", ctx))).name;
+		}, context);
+	await rename("Fix the rain rule so that");
+	await lookAt("Fix the rain rule so that");
+	await lookAt("Rain rule fixed");
+	assert.equal(await name(), "Rain rule fixed");
+	await rename("Mine");
+	await lookAt("Rain rule, again");
+	await lookAt("Rain rule, a third time");
+	assert.equal(await name(), "Mine");
 });
 
 it("answers the sessions of the agents at work, for Pi to keep connected, and no others", async () => {

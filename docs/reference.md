@@ -15,7 +15,9 @@ Detailed configuration, features, local development, testing, and deployment gui
 | Scheduled jobs in containers of their own          | `src/job.ts`, `src/job-spec.ts`, `container-jobs/`                            |
 | The page for phones and browsers                   | `web/`, `src/web.ts`                                                          |
 | Slack                                              | `src/slack.ts`, `slack-app-manifest.yaml`                                     |
-| Pi sessions on the Worker, and the Pi Roam plugin  | `src/pi-session/`, `clients/pi-roam` ([README](../clients/pi-roam/cloud/README.md)) |
+| What agents can do, as a list a deployment chooses  | `src/features/` ([Features](features.md))                                     |
+| Pi sessions on the Worker, and the Pi Roam plugins | `src/pi-session/`, `clients/pi-roam` ([README](../clients/pi-roam/README.md)) |
+| What the Worker, its page and the plugins share    | `clients/pi-roam/shared/`                                                     |
 | The command line                                   | `cli/cloud-agents.ts`                                                         |
 | Races, recovery and TLA+ models                    | [State checks](../specs/README.md)                                            |
 

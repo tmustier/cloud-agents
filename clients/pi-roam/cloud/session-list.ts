@@ -38,6 +38,17 @@ type Context = Ctx<PiRoamPrincipal>;
 
 const LOOK_MS = 60_000; // agent-default (not a user rule): 2026-12-23
 
+/**
+ * The name each agent had when Pi last gave it to its session, by connection. Kept for the plugin's life, as the
+ * object below lives only while something holds it.
+ */
+const givenNames = new Map<string, Map<string, string>>();
+function namesOf(connection: string): Map<string, string> {
+	const names = givenNames.get(connection) ?? new Map<string, string>();
+	givenNames.set(connection, names);
+	return names;
+}
+
 /** Keeps Pi's own session list equal to the agents in use, wherever they were started, archived or restored. */
 export const SessionList = cloudPlugin.local("session-list", {
 	version: 1,
@@ -65,8 +76,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		const runtime = self.registry(ServerRuntime);
 		const address = self.get(WorkerAddress, { connection });
 		let knownList: WorkerList | undefined;
-		/** The name each agent had when Pi last gave it to its session. */
-		const names = new Map<string, string>();
+		const names = namesOf(connection);
 		let turn: Promise<unknown> = Promise.resolve();
 		const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
 			const run = turn.then(fn);
