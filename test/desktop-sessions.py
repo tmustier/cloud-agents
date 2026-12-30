@@ -43,10 +43,14 @@ def pages():
         return {t['id']: t['url'] for t in json.load(response) if t['type'] == 'page'}
 
 
-def remaining(expected):
+def remaining(expected, *, all_closed=False):
     until = time.monotonic() + 5
-    while pages() != expected:
-        assert time.monotonic() < until, (pages(), expected)
+    while True:
+        current = pages()
+        records = list(Path(sockets).rglob('*.desktop')) if all_closed else []
+        if current == expected and not records:
+            return
+        assert time.monotonic() < until, (current, expected, records)
         time.sleep(.05)
 
 
@@ -105,8 +109,7 @@ def check():
     browser('--session', '短', '--namespace', 'other', 'open', root + 'Coral')
     browser('--namespace', 'other', 'close', '--all')
     browser('close', '--all')
-    remaining(initial)
-    assert not list(Path(sockets).rglob('*.desktop'))
+    remaining(initial, all_closed=True)
     print('Session tabs, shared cookie, switching, daemon kill, idle, close and close --all passed')
 
 
