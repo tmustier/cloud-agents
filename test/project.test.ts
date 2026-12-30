@@ -19,6 +19,7 @@ import {
   projectEnv,
   projectText,
   repoRefusal,
+  resolveRepository,
   RELEASE,
   SETTLE_IN,
   startProject,
@@ -49,6 +50,24 @@ it("reads the ways to name a repository", () => {
 });
 
 describe("opening a project", () => {
+  it("resolves a secret's repository without loading the user, instructions or skills", async () => {
+    const github = vi.fn<AskGitHub>(async (path) =>
+      path === "/repos/Me/shop"
+        ? Response.json({ full_name: "me/shop", default_branch: "main" })
+        : ask(path),
+    );
+    expect(await resolveRepository({ repo: "Me/shop" }, github)).toEqual({
+      repo: "me/shop",
+      branch: "main",
+    });
+    expect(github.mock.calls).toEqual([["/repos/Me/shop"]]);
+    github.mockClear();
+    await expect(resolveRepository({ repo: "Me/shop", branch: "fix/one" }, github)).rejects.toThrow(
+      "has no branch",
+    );
+    expect(github.mock.calls).toEqual([["/repos/Me/shop"], ["/repos/Me/shop/branches/fix%2Fone"]]);
+  });
+
   it("takes its branch, AGENTS.md, skills and whose commits they are", async () => {
     const project = await openProject({ repo: "me/shop" }, ask);
     expect(project).toEqual({
@@ -253,6 +272,52 @@ describe.runIf(isLinux)("setting up a machine", () => {
     expect(run("git -C workspace status --porcelain --branch")).toBe(
       "## main...origin/main\n?? installed\n",
     );
+  });
+
+  it("reuses only the declared inputs of a clean shared setup, without holding it again", () => {
+    const { run, commit, start } = machine();
+    const setup = "echo install >> installs";
+    run(`cd hub/me/shop.git
+      printf '%s\\n' 'client lock' 'deps' '.npmrc' > .agents/setup-inputs
+      echo 'echo resume >> resumes' > .agents/resume
+      touch 'client lock'`);
+    commit(setup);
+    start({});
+    expect(run(AWAIT_PROJECT)).toBe("");
+    run("touch hub/me/shop.git/source");
+    commit(setup);
+    start({ FROM: "a snapshot", PROJECT_HOLD: "1" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installs workspace/resumes")).toBe("install\nresume\nresume\n");
+    expect(run("test -e workspace/source && test ! -e run/project/expired")).toBe("");
+    for (const change of [
+      "echo lock >> 'client lock'",
+      "mkdir deps && touch deps/lock",
+      "touch .npmrc",
+      "echo source >> .agents/setup-inputs",
+    ]) {
+      run(`cd hub/me/shop.git && ${change}`);
+      commit(setup);
+      start({ FROM: "a snapshot" });
+      expect(run(AWAIT_PROJECT)).toBe("");
+    }
+    commit("echo changed >> installs");
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installs")).toBe("install\n".repeat(5) + "changed\n");
+  });
+
+  it("runs arbitrary setup on source changes without a declared input list", () => {
+    const { run, commit, start } = machine();
+    const setup = "echo install >> installed";
+    commit(setup);
+    start({});
+    expect(run(AWAIT_PROJECT)).toBe("");
+    run("touch hub/me/shop.git/source");
+    commit(setup);
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installed")).toBe("install\ninstall\n");
   });
 
   it("leaves what a setup changed in the code, until there is a new commit", () => {
