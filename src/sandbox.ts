@@ -425,7 +425,8 @@ export class Sandbox {
   /** Whether the running machine is known to prepare its project by itself. */
   #isLaunched = false;
   #launching: Promise<void> | undefined;
-  #isCheckoutTold = false;
+  #checkout: Promise<void> | undefined;
+  #setup: Promise<string> | undefined;
   #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
@@ -1514,7 +1515,8 @@ CHECK`);
         const begun = Date.now();
         this.#isPrepared = false;
         this.#isLaunched = false;
-        this.#isCheckoutTold = false;
+        this.#checkout = undefined;
+        this.#setup = undefined;
         this.#loadedSecrets = undefined;
         const hasLostWork = this.#unsaved.get();
         const machine = Symbol("machine");
@@ -1691,7 +1693,7 @@ CHECK`);
         const project =
           this.#project.get() === undefined
             ? Promise.resolve(undefined)
-            : this.#read(AWAIT_PROJECT).then(
+            : this.#awaitProject().then(
                 () => Date.now() - begun,
                 () => undefined,
               );
@@ -1997,11 +1999,34 @@ CHECK`);
   /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
   async #enter(reason: WakeReason): Promise<void> {
     await this.#start(this.#epoch, reason);
-    if (!this.#isCheckoutTold && this.#project.get() !== undefined) {
-      await this.#project.checkedOut((await this.#read(READ_CHECKOUT)) === "");
-      this.#isCheckoutTold = true;
+    if (this.#project.get() !== undefined) {
+      if (!this.#checkout) {
+        const checkout = this.#read(READ_CHECKOUT).then((result) =>
+          this.#project.checkedOut(result === ""),
+        );
+        this.#checkout = checkout;
+        void checkout.catch(() => {
+          if (this.#checkout === checkout) {
+            this.#checkout = undefined;
+          }
+        });
+      }
+      await this.#checkout;
     }
     await this.#refreshSecrets();
+  }
+
+  #awaitProject(): Promise<string> {
+    if (!this.#setup) {
+      const setup = this.#read(AWAIT_PROJECT);
+      this.#setup = setup;
+      void setup.catch(() => {
+        if (this.#setup === setup) {
+          this.#setup = undefined;
+        }
+      });
+    }
+    return this.#setup;
   }
 
   /** One at a time, as tools that run side by side all ask for it. */
@@ -2052,8 +2077,10 @@ CHECK`);
       }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
-        const problem = await this.#read(AWAIT_PROJECT);
-        this.#project.prepared(problem);
+        const problem = await this.#awaitProject();
+        if (!this.#isPrepared) {
+          this.#project.prepared(problem);
+        }
         if (problem && !this.#isPrepared) {
           this.#tellAgent(`Project preparation: ${problem}. See /run/project/log.`);
         }

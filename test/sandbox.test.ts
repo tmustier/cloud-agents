@@ -1537,6 +1537,22 @@ describe("the sandbox's environment", () => {
     }
   });
 
+  it("shares checkout and setup waits across telemetry and parallel first tools on each machine", async () => {
+    const { sandbox, state } = setUp();
+    state.project = PROJECT;
+    for (const times of [1, 2]) {
+      await Promise.all(Array.from({ length: 4 }, () => sandbox.ready()));
+      expect(state.commands.filter((c) => c.endsWith("cat /run/project/cloned"))).toHaveLength(
+        times,
+      );
+      expect(state.commands.filter((c) => c.endsWith("cat /run/project/result"))).toHaveLength(
+        times,
+      );
+      expect(state.checkedOut).toHaveLength(2 * times);
+      state.running = false;
+    }
+  });
+
   it("is loaded once for tools that start side by side", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
