@@ -269,13 +269,13 @@ export function backTo(path: string): void {
   }
 }
 
-let isGoingBack = false;
+let goingBack: { path: string; slides: boolean; left: string } | undefined;
 
 /** Back to where the page came from, or to `path` when it was opened here. Without `slides` when a swipe already moved the screen away. */
 export function back(path: string, slides = true): void {
   const state: unknown = history.state;
   if (state !== null && typeof state === "object" && "inside" in state) {
-    isGoingBack = slides;
+    goingBack = { path, slides, left: location.pathname + location.search };
     history.back();
   } else {
     history.replaceState(null, "", path);
@@ -284,12 +284,19 @@ export function back(path: string, slides = true): void {
 }
 
 // A phone's browser slides the page itself when a swipe goes back, so only the page's own way back slides here.
-window.addEventListener("popstate", () => {
-  tell("back", !isGoingBack);
-  isGoingBack = false;
+window.addEventListener("popstate", (event) => {
+  const way = goingBack;
+  goingBack = undefined;
+  const isSameScreen = way?.left === location.pathname + location.search;
+  if (way !== undefined && isSameScreen) {
+    event.stopImmediatePropagation();
+    back(way.path, way.slides);
+    return;
+  }
+  tell("back", way?.slides !== true);
 });
 window.addEventListener("pageshow", () => {
-  isGoingBack = false;
+  goingBack = undefined;
 });
 
 function onMove(listener: () => void) {

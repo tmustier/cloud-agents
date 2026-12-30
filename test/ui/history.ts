@@ -139,3 +139,47 @@ export async function swipeWhileLoading(url: string): Promise<string> {
     await page.close();
   }
 }
+
+/** A link in a chat adds an entry for the view it opens. Its tabs lead back to the chat, which then has two in a row. */
+export async function leaveAfterViews(url: string): Promise<string> {
+  const back = `document.querySelector('.agent .bar button[aria-label^="All agents"]')`;
+  const isChat = `location.pathname === '/a/parish' && document.querySelector('.agent .chat #view-shown-desktop')`;
+  for (const under of ["/scheduled", "/a/parish"]) {
+    const place = under === "/scheduled" ? under : "/";
+    for (const how of ["button", "swipe"]) {
+      const page = await openInChrome(`${url}${under}`, { width: 402, height: 812 }, "", false);
+      const until = waitFor(page);
+      try {
+        if (under === "/scheduled") {
+          await until(`document.querySelector('.place .scheduled')`);
+          await page.run(
+            `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{open:'/a/parish'}}))`,
+          );
+        }
+        await until(isChat);
+        await page.run(`document.querySelector('[aria-label="Open the desktop"]').click()`);
+        await until(`location.pathname === '/a/parish/desktop' && ${back}`);
+        await page.run(
+          `[...document.querySelectorAll('.agent .bar button')].find(one => one.textContent.trim() === 'Chat').click()`,
+        );
+        await until(isChat);
+        if (how === "button") {
+          await page.run(`${back}.click()`);
+        } else {
+          await page.enableTouch();
+          await page.touch("touchStart", 20, 400);
+          for (const x of [80, 180, 300]) {
+            await page.touch("touchMove", x, 400);
+          }
+          await page.touch("touchEnd");
+        }
+        await until(`location.pathname === '${place}' && !document.querySelector('main > .agent')`);
+      } catch (error) {
+        throw new Error(`Leaving by ${how} from a chat over ${under}`, { cause: error });
+      } finally {
+        await page.close();
+      }
+    }
+  }
+  return "One press or swipe leaves a chat after its views, over a place or opened by its address";
+}

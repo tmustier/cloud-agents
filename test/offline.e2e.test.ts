@@ -11675,7 +11675,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
-  it("goes back with a swipe from a chat that a link in it led to again", async () => {
+  it("goes back with a swipe from a view to its chat, and leaves a chat that is in the history twice", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");
     await worker.api("POST", `/agents/${id}/messages`, { text: `More in ${id}` });
@@ -11701,20 +11701,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("main > .agent").getBoundingClientRect().left`,
         ),
       ).toEqual({ value: 0 });
-      // An entry of its own for the same chat, as an older page left it.
-      await phone.page.run(
-        `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,
+      const swipe = async () => {
+        await phone.page.touch("touchStart", 100, 400);
+        for (const x of [130, 180, 240, 300]) {
+          await phone.page.touch("touchMove", x, 400);
+        }
+        await phone.page.touch("touchEnd");
+      };
+      const push = (path: string) =>
+        phone.page.run(`(() => {
+          history.pushState({ inside: true, from: location.pathname }, "", "${path}");
+          dispatchEvent(new PopStateEvent("popstate"));
+        })()`);
+      await push(`/a/${id}/changes`);
+      await phone.until(
+        `document.querySelector('.agent .bar button[aria-current="page"], .agent .bar [aria-pressed="true"], .agent .bar [aria-selected="true"]')?.textContent.trim() === "Files"`,
       );
-      await phone.page.touch("touchStart", 100, 400);
-      for (const x of [130, 180, 240, 300]) {
-        await phone.page.touch("touchMove", x, 400);
-      }
-      await phone.page.touch("touchEnd");
-      await phone.until(`history.state.from === "/" && (() => {
+      await swipe();
+      await phone.until(`location.pathname === "/a/${id}" && history.state.from === "/" && (() => {
         const chat = document.querySelector("main > .agent");
         return chat.style.translate === "" && document.querySelector("main").dataset.peek === undefined
           && chat.contains(document.elementFromPoint(200, 400));
       })()`);
+      // A second entry for the same chat, as its tabs leave one after a link opened a view.
+      await push(`/a/${id}`);
+      await swipe();
+      await phone.until(`location.pathname === "/" && document.querySelector("main > .agent") === null
+        && document.querySelector("main").dataset.peek === undefined`);
     });
   });
 

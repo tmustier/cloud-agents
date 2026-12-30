@@ -16,7 +16,7 @@ The address chooses the chat. The name and actions can arrive after the last con
 
 ### Ending at once
 
-Opening and dismissing More does not change the agent. The wide menu’s current action labels keep their places while it is open. An action that has become unavailable is disabled rather than replaced under a finger. Reopen for the current choices. Pin and Unpin update optimistically in the header, phone sheet and list. A topic can put words into the box; this does not send them. Going from one view to another replaces the address, so Back leaves the agent. From a view that a link in the conversation opened, Back returns to the conversation.
+Opening and dismissing More does not change the agent. The wide menu’s current action labels keep their places while it is open. An action that has become unavailable is disabled rather than replaced under a finger. Reopen for the current choices. Pin and Unpin update optimistically in the header, phone sheet and list. A topic can put words into the box; this does not send them. Going from one view to another replaces the address, so Back leaves the agent. From a view that a link in the conversation opened, Back returns to the conversation. Once “Chat” has led there already, Back and a swipe leave the agent.
 
 ### Becoming a change
 
