@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { expect, it } from "vite-plus/test";
-import { gmailDraft } from "../../src/ask-view.ts";
+import { askView, gmailDraft } from "../../src/ask-view.ts";
+import { editableMail, editedCall, mailChanges } from "../../src/mail-edit.ts";
+import { editOf, letterOf, LetterPreview } from "../../web/letter-editor.tsx";
 import { LetterHtml, pasted, tellLinks, wholeLink } from "../../web/letter-html.ts";
 import { fc } from "../property.ts";
 
@@ -96,4 +101,60 @@ it("shows exactly the original link after unwrapping a Google draft, whichever q
       },
     ),
   );
+});
+
+it("shows the edited subject, people, file and body that the Gmail call will use", async () => {
+  const box = document.createElement("div");
+  const root = createRoot(box);
+  try {
+    await fc.assert(
+      fc.property(
+        line,
+        line,
+        fc.subarray(["bee@example.com", "jay@example.net"]),
+        fc.boolean(),
+        (body, subject, cc, blind) => {
+          const args = {
+            to: ['"Lake, Ada" <ada@example.com>'],
+            cc,
+            bcc: blind ? ["guest@example.com"] : [],
+            subject: "Old",
+            body,
+            attachments: [{ filename: "lunch.txt" }],
+          };
+          const draft = { mail: "gmail", from: "host@example.net" };
+          const shown = editableMail(args, draft);
+          if (!shown) {
+            throw new Error("Missing letter");
+          }
+          const letter = { ...letterOf(shown), subject: `Re: ${subject.trim()}!` };
+          const fields = askView("work__send_message", args, draft).fields;
+          const value = (label: string) => fields.find(({ name }) => name === label)?.value;
+          flushSync(() =>
+            root.render(
+              createElement(LetterPreview, {
+                letter,
+                from: value("From"),
+                attached: value("Attached"),
+                onOpen: () => {},
+              }),
+            ),
+          );
+          const edit = mailChanges(args, draft, editOf(letter));
+          expect(edit).toEqual({ subject: letter.subject });
+          const call = editedCall("work__send_message", args, draft, edit ?? {});
+          expect(call.args).toEqual({ ...args, subject: letter.subject });
+          expect(box.querySelector("strong")?.textContent).toBe(call.args.subject);
+          expect(box.querySelector(".letter")?.textContent).toBe(call.args.body);
+          const people = box.querySelector(".letter-people")?.textContent;
+          for (const name of [draft.from, ...args.to, ...cc, ...args.bcc]) {
+            expect(people).toContain(name);
+          }
+          expect(box.querySelector(".letter-files")?.textContent).toContain("lunch.txt");
+        },
+      ),
+    );
+  } finally {
+    root.unmount();
+  }
 });
