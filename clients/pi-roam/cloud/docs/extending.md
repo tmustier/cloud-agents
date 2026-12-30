@@ -7,9 +7,11 @@ import it, a whole example, and what can't be done yet. Read this before changin
 
 - **A plugin of your own beside this one** adds to Pi's pages (a group in the rail, a tile on Home, a pane in a
   session, an app) from this plugin's contract. Nothing here changes, and turning yours off undoes it. Start here.
-- **This plugin itself** is a folder source: its files are in `clients/pi-roam` of the cloud-agents repository on This
-  device. Edit them and apply. Do that for what a second plugin can't reach: how a cloud session's chat, message box,
-  desktop or start screen works. See "Changing this plugin" at the end.
+- **The plugins themselves** are a folder source: `clients/pi-roam` of the cloud-agents repository on This device, with
+  this plugin in `cloud/` and its look for Pi's coding app in `cloud-coding/`. That look is a plugin like yours: it
+  imports only the contract described here, so read it as a second, larger example, and switch it off (`pi-roam plugin
+  off tmustier.cloudcoding`) if yours takes its place. Edit `cloud/` for what no second plugin can reach: what a
+  session's agent is, what is a request, what the contract holds. See "Changing this plugin" at the end.
 
 ## What the contract holds
 
@@ -93,8 +95,22 @@ Import them from `tmustier-cloud/requests`. A Participant of the session can ans
 
 What the default look adds on top, each a registration another plugin can make first or leave out by not drawing the
 slot: cards for the agents' tools in the transcript (`toolCard`: `ask_owner`, `plan`, `where_it_stands`,
-`send_file`, `agent_start`, `schedule`, `alert_owner`; `tool-cards.tsx`), likely replies as chips under the message
-box (`reply-chips.tsx`), and the cloud before a session's name, coloured while its agent waits for the reader.
+`send_file`, `agent_start`, `schedule`, `alert_owner`; `../cloud-coding/tool-cards.tsx`), likely replies as chips under the message
+box (`../cloud-coding/reply-chips.tsx`), and the cloud before a session's name, coloured while its agent waits for the reader.
+
+## What a page gets: `tmustier-cloud/contract.web`
+
+- `Connection` holds this Pi's one connection with its lists, and `OfSession` the agent a session shows with its row;
+  both take a function as children and `otherwise` for while there is none. `InCloud` finds a session's agent without
+  holding the lists, for a part that only calls (`use.send`, `use.decide`).
+- `useWaiting()` is what waits for the reader now: each request of a cloud agent in their Inbox, with its session.
+- `Approvals` is a component token: `<Approvals use={held.can.use} approvals={held.data.approvals} url={held.data.url} />`
+  draws the calls that wait for a yes with their buttons, as this plugin's request form does. Replace it with
+  `componentOf(Approvals, Yours, { replaces: true })` to draw them your way everywhere.
+- `DesktopPane` names the side pane of a session's desktop, for whoever draws one and whoever opens it.
+
+`tmustier-cloud/shared/*` has the Worker's own models, without Pi: `agent-row` (what a row says and whose move it is),
+`agent-tree` (families), `chat-model` (a conversation's rows from its entries), `schedule-label`, `watch-label`.
 
 ## A plugin of your own
 
@@ -111,8 +127,8 @@ box (`reply-chips.tsx`), and the cloud before a session's name, coloured while i
    ```
 
    `--install-links` matters: without it npm makes a link, and Pi refuses a package that "resolves outside the
-   node_modules its package.json installs to". Your plugin gets a copy of the contract; the kind is served by this
-   plugin, which must be on. When this plugin's kind changes, a plugin with an older copy draws nothing and Pi's log
+   node_modules its package.json installs to". Your plugin gets a copy of the contract; the kind is served by
+   `tmustier.cloud`, which must be on (name it in your `plugin.json`'s `requires`). When this plugin's kind changes, a plugin with an older copy draws nothing and Pi's log
    says `contract_mismatch: tmustier.cloud.connection`: remove `node_modules/tmustier-cloud`, install again and apply.
 3. Import from it, in any facet: `import { ConnectionKind } from "tmustier-cloud/contract";`
 4. Apply (`pi__control__plugins__apply({})`). The page reloads with your part in it.
@@ -292,7 +308,10 @@ There is no tool to approve a cloud agent's gated call or to answer its question
 - **A cloud session's own agent gets none of Pi's tools for things**: no widgets, documents, canvas, and not the
   tools above. Its worker runs in the cloud and serves only the session, its transcript and mentions.
 - **Cloud sessions' rows can't be styled through `CodingRailRows`**, which decides by kind, and theirs is Pi's own
-  session kind. This plugin marks them with a style sheet (`cloud-mark.ts`).
+  session kind. The look marks them with a style sheet (`../cloud-coding/cloud-mark.ts`), which matches nothing in a rail of
+  another make.
+- **A part of the start screen can't read or set where the new session will run.** The look's "Where it runs" reads
+  it from Pi's own Change location command (`../cloud-coding/start-where.tsx`).
 - **A file an agent sent shows only from this Pi's address** (`fileUrl`): Pi's page loads no frame, picture or
   recording from elsewhere, and a frame filled from text runs no script there. Files over 50 MB are not served.
 - **Reading an agent on the phone does not mark its session read in Pi.** Reading it in Pi does tell the Worker.
@@ -300,7 +319,8 @@ There is no tool to approve a cloud agent's gated call or to answer its question
 
 ## Changing this plugin
 
-Its code is `clients/pi-roam` in the cloud-agents repository, loaded from that folder. After an edit, apply. After a
+Its code is `clients/pi-roam/cloud` in the cloud-agents repository, loaded from `clients/pi-roam` with the look beside
+it. After an edit, apply. After a
 change to `package.json`, run `npm install --ignore-scripts` there and restart Pi. `npm run check` and `npm test` in
 that folder check it. From the repository's root, `npm run dev:pi` starts a second Pi with this plugin, signed in to
 a Worker that runs on this machine with a stand-in model, to try a change without the real agents. Changes belong in

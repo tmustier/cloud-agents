@@ -1,22 +1,26 @@
 # The Pi plugin
 
-How agents, runs, approvals, schedules, watches and archiving appear inside Pi (Pi Roam, the coding agent) through the plugin in `clients/pi-roam/`. Words in *italics* are defined in the [glossary](../glossary.md). States are in [agent-states](../foundations/agent-states.md), runs in [the turn model](../foundations/turn-model.md).
+How agents, runs, approvals, schedules, watches and archiving appear inside Pi (Pi Roam, the coding agent) through the two plugins in `clients/pi-roam/`. Words in *italics* are defined in the [glossary](../glossary.md). States are in [agent-states](../foundations/agent-states.md), runs in [the turn model](../foundations/turn-model.md).
 
 ## Summary
 
-The plugin does not add a cloud-agents screen to Pi. It makes each agent a **Pi session**, shown in Pi’s own session list with a small cloud before its name, opened in Pi’s own chat with Pi’s own message box. The plugin’s visible additions are few: a choice called “Where it runs” under the message box of Pi’s start screen (with a machine called “Cloud”); a block under a cloud session’s message box with approval cards and chips for watches and schedules; a “Desktop” button and pane; a replacement for Pi’s “Archive” fold that also lists archived agents; a settings form (“Cloud agents”) for the Worker’s address and token; and a renderer for messages that reached the agent from somewhere other than Pi.
+Two plugins in `clients/pi-roam/` put cloud agents in Pi, and neither adds a cloud-agents screen.
 
-Consequently Pi shows a different and much smaller state model than the page. Pi’s list has **no** *mark*, no *needs you*, no question, no *status line*, no family tree, no projects, no filters, no landings, no suggested replies, and its unread dot is Pi’s own and independent of the Worker’s *unread*. An agent waiting for an approval looks “Working”. A child agent is a session beside its parent. Reading an answer in Pi does not mark it seen on the Worker, so the page still shows it unread and needing you.
+**The core (`cloud/`, `tmustier.cloud`)** draws nothing in an app’s layout. It makes each agent a **Pi session**, in Pi’s own session list and Pi’s own chat with Pi’s own message box; adds a machine called “Cloud” to Pi’s machines; raises each question and each call that waits for a yes as a **request** of that session, which Pi’s Inbox counts and answers; serves the files agents send; gives Pi’s own agents tools to start and steer cloud agents; and has a settings form (“Cloud agents”) for the Worker’s address and token. Any plugin’s screen that shows Pi’s sessions and requests shows cloud agents with it.
 
-Three differences matter. “Archive” follows the agent’s family; if the Worker refuses because someone is busy, the session returns. “Delete…” removes the Pi session, not the agent. And reading a reply in Pi clears Pi’s dot, not the Worker’s unread mark.
+**The look (`cloud-coding/`, `tmustier.cloudcoding`)** is how they appear in Pi’s coding app, built on the core’s contract alone and optional: a small cloud before a session’s name, coloured while its agent waits for the reader; a choice called “Where it runs” under the message box of Pi’s start screen; cards in the chat for the agent’s questions, plan, topics, sent files, started agents and schedules; a block under a cloud session’s message box with likely replies, approval cards and chips for watches and schedules; a “Desktop” button and pane; archived agents in Pi’s “Archive” fold; and a renderer for messages that reached the agent from somewhere other than Pi.
 
-`agent-groups.ts`, `agent-tree.ts`, `agent-landing.ts` and most of `chat-model.ts` live in the plugin’s folder, shared with the web page; the plugin itself has no separate list or chat screen.
+Pi still shows a smaller state model than the page. Pi’s list has no *status line*, no family tree, no projects, no filters and no landings. A child agent is a session beside its parent. Pi’s unread dot is Pi’s own: showing a cloud session in Pi tells the Worker its owner has seen it, but reading it on the page or the phone does not clear Pi’s dot.
+
+Two more differences matter. “Archive” follows the agent’s family; if the Worker refuses because someone is busy, the session returns. “Delete…” removes the Pi session, not the agent.
+
+What an agent’s row, its family, a chat and a schedule are lives in `clients/pi-roam/shared/`, which the Worker, the web page and both plugins import; neither plugin has a separate list or chat screen.
 
 Source: `clients/pi-roam/cloud-coding/web.tsx`, `clients/pi-roam/cloud/CHANGELOG.md`, `clients/pi-roam/cloud/README.md`.
 
 ## The simple case
 
-The owner opens Pi. The left column (“Projects and sessions”) has “New”, “Search”, the sessions, and “Archive”. The start screen asks “What should the agent do?” (the plugin replaces Pi’s own wording), with “Work without a project”, a message box “Message Pi…”, and under it three controls: “This device” with a laptop icon, the model and the thinking level.
+The owner opens Pi. The left column (“Projects and sessions”) has “New”, “Search”, the sessions, and “Archive”. The start screen asks “What do you want to do?”, with “Work without a project”, a message box “Message Pi…”, and under it three controls: “This device” with a laptop icon, the model and the thinking level.
 
 The owner presses “This device”. A menu lists the machines: “Cloud” (cloud icon), “This device”, and last “Choose a folder…”. They pick “Cloud”; the control now reads “Cloud”, and the menu’s last item becomes “Choose a repository…”. They type “Hello from Pi” and press Enter.
 
