@@ -8,6 +8,8 @@ const SPEED_MS = 50;
 /** When a press last put back a row that a swipe had moved aside: a swipe that begins with it is about that row. */
 export const rowClosed = { at: 0 };
 
+export type SwipePoint = { readonly x: number; readonly y: number };
+
 export type Swipes<T> = {
   /** How far from the screen's sides a swipe has to start, where the browser has its own way back and forward. */
   edge?: number;
@@ -17,9 +19,9 @@ export type Swipes<T> = {
   start: (target: Element) => T | undefined;
   /** Whether `what` goes that way: `by` is below zero towards the left. */
   goes: (what: T, by: number) => boolean;
-  move: (what: T, by: number) => void;
+  move: (what: T, by: number, point: SwipePoint) => void;
   /** `speed` is that of the finger as it let go, in pixels per millisecond, below zero towards the left. */
-  end: (what: T, by: number, speed: number) => void;
+  end: (what: T, by: number, speed: number, point: SwipePoint | undefined) => void;
 };
 
 /** Whether a swipe to the right on `target` first scrolls something back, such as a block of code or a row of pills. */
@@ -71,7 +73,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     (event) => {
       const touch = event.touches[0];
       if (from !== undefined && isSwiping) {
-        swipes.end(from.what, 0, 0);
+        swipes.end(from.what, 0, 0, undefined);
       }
       from = undefined;
       isSwiping = false;
@@ -116,7 +118,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
         event.preventDefault();
       }
-      swipes.move(from.what, by);
+      swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY });
     },
     false,
   );
@@ -129,7 +131,12 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         isLetGo && since !== undefined
           ? (touch.clientX - since.x) / Math.max(event.timeStamp - since.at, 1)
           : 0;
-      swipes.end(from.what, isLetGo ? touch.clientX - from.x : 0, speed);
+      swipes.end(
+        from.what,
+        isLetGo ? touch.clientX - from.x : 0,
+        speed,
+        isLetGo ? { x: touch.clientX, y: touch.clientY } : undefined,
+      );
     }
     from = undefined;
     isSwiping = false;

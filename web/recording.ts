@@ -1,4 +1,7 @@
-import { followWorkspace } from "./workspace.ts";
+import { askWorkspace, followWorkspace } from "./workspace.ts";
+
+// agent-default (not a user rule): 2026-12-30 — how long the page first has its connection to itself.
+const ASK_MS = 2000;
 
 let stop: (() => void) | undefined;
 let wanted = false;
@@ -26,4 +29,6 @@ export function followRecording(): void {
       );
     }
   });
+  // A page kept on a phone knows what its last visit did, and not every screen asks for more.
+  setTimeout(askWorkspace, ASK_MS);
 }

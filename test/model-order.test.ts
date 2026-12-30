@@ -3,6 +3,7 @@ import type { ModelOption } from "../src/protocol.ts";
 import {
   byUsageThenName,
   compareNames,
+  groupByMaker,
   mainPicks,
   orderOlder,
   usageFrom,
@@ -211,4 +212,51 @@ it("builds main picks from usage and recent picks, skipping superseded versions 
     fitChoice,
   });
   expect(onlyOne).toEqual([]);
+
+  const singleIncluded = mainPicks({
+    models,
+    newestIds,
+    value: { model: "anthropic/claude-opus-5-6", thinking: "medium", speed: "standard" },
+    recent: [],
+    usage: usageFrom([]),
+    fitChoice,
+    includeSingle: true,
+  });
+  expect(singleIncluded.map(({ choice }) => choice.model)).toEqual(["anthropic/claude-opus-5-6"]);
+});
+
+it("groups large multi-maker providers by maker in usage-then-alphabetical order with Other last", () => {
+  const radius = [
+    option("radius/claude-opus-5-6", "Claude Opus 5.6", "Radius"),
+    option("radius/claude-sonnet-5-6", "Claude Sonnet 5.6", "Radius"),
+    option("radius/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "Radius"),
+    option("radius/gemini-4-neon", "Gemini 4 Neon", "Radius"),
+    option("radius/gpt-6.3-astra", "GPT-6.3 Astra", "Radius"),
+    option("radius/grok-4.7", "Grok 4.7", "Radius"),
+    option("radius/recursive/flint", "Flint", "Radius"),
+  ];
+  const usage = usageFrom([
+    run("radius/gpt-6.3-astra", 200),
+    run("radius/gpt-6.3-astra", 300),
+    run("radius/gemini-4-neon", 100),
+  ]);
+  const grouped = groupByMaker(radius, ({ id }) => id, usage.models);
+  expect(grouped?.map(({ label, items }) => [label, items.map(({ name }) => name)])).toEqual([
+    ["GPT", ["GPT-6.3 Astra"]],
+    ["Gemini", ["Gemini 4 Neon"]],
+    ["Claude", ["Claude Opus 5.6", "Claude Sonnet 5.6"]],
+    ["DeepSeek", ["DeepSeek V4.1 Flash"]],
+    ["Grok", ["Grok 4.7"]],
+    ["Other", ["Flint"]],
+  ]);
+
+  // Single-maker or small providers are left flat.
+  expect(
+    groupByMaker(
+      Array.from({ length: 8 }, (_, i) => option(`anthropic/claude-${i}`, `Claude ${i}`)),
+      ({ id }) => id,
+      usage.models,
+    ),
+  ).toBeUndefined();
+  expect(groupByMaker(radius.slice(0, 4), ({ id }) => id, usage.models)).toBeUndefined();
 });

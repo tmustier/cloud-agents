@@ -46,6 +46,8 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
     case "house.openai.azure.com":
     case "auth.x.ai":
     case "api.x.ai":
+    case "cli-chat-proxy.grok.com":
+    case "opencode.ai":
     case "radius.pi.dev":
     case "models.example.test":
       return answerProviders(request);
