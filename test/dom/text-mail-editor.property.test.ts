@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// jsdom keeps documents alive until its queued tasks get a turn between generated edits.
-import { setImmediate } from "node:timers/promises";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -27,26 +25,20 @@ const line = fc.array(word).map((words) => words.join(""));
 
 it("round-trips plain lines through the editor and leaves every other line alone on an edit", async () => {
   await fc.assert(
-    fc.asyncProperty(
-      fc.array(line, { minLength: 1 }),
-      fc.nat(),
-      line,
-      async (lines, index, insert) => {
-        await setImmediate();
-        const body = lines.join("\n");
-        const letter = new LetterHtml({ body });
-        const root = document.createElement("div");
-        root.append(...letter.show());
-        expect(letter.read(root)).toEqual({ body });
-        const at = index % lines.length;
-        const block = root.children.item(at);
-        if (block === null) {
-          throw new Error("Line missing");
-        }
-        block.replaceChildren(insert || document.createElement("br"));
-        expect(letter.read(root)).toEqual({ body: lines.with(at, insert).join("\n") });
-      },
-    ),
+    fc.property(fc.array(line, { minLength: 1 }), fc.nat(), line, (lines, index, insert) => {
+      const body = lines.join("\n");
+      const letter = new LetterHtml({ body });
+      const root = document.createElement("div");
+      root.append(...letter.show());
+      expect(letter.read(root)).toEqual({ body });
+      const at = index % lines.length;
+      const block = root.children.item(at);
+      if (block === null) {
+        throw new Error("Line missing");
+      }
+      block.replaceChildren(insert || document.createElement("br"));
+      expect(letter.read(root)).toEqual({ body: lines.with(at, insert).join("\n") });
+    }),
   );
 });
 
@@ -60,8 +52,7 @@ const parsed = (html: string) => new DOMParser().parseFromString(html, "text/htm
 
 it("keeps the original markup and links around an edit, not editor hints or pasted files", async () => {
   await fc.assert(
-    fc.asyncProperty(line, address, fc.boolean(), async (replacement, href, whole) => {
-      await setImmediate();
+    fc.property(line, address, fc.boolean(), (replacement, href, whole) => {
       const text = `<p style="color: red" dir="auto"><strong>Change</strong> <a href="${href}">Me</a><i><a href="${href}">nu</a></i><img alt="Dish" src="cid:menu"></p>`;
       const html = whole
         ? `<html><head><style>p {font-size:16px}</style></head><body>${text}</body></html>`
@@ -95,11 +86,10 @@ it("keeps the original markup and links around an edit, not editor hints or past
 
 it("shows exactly the original link after unwrapping a Google draft, whichever quotes surround it", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.constantFrom("'", '"'),
       fc.constantFrom("O'Neil", "a&b", '"tea"', "🍵", "a<b"),
-      async (quote, query) => {
-        await setImmediate();
+      (quote, query) => {
         const href = `https://example.org/menu?q=${query}`;
         const saved = encodeURIComponent(href).replaceAll("'", "%27");
         const wrapped = `https://www.google.com/url?q=${saved}&amp;source=gmail&amp;ust=1700000&amp;sa=E`;
@@ -118,13 +108,12 @@ it("shows the edited subject, people, file and body that the Gmail call will use
   const root = createRoot(box);
   try {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         line,
         line,
         fc.subarray(["bee@example.com", "jay@example.net"]),
         fc.boolean(),
-        async (body, subject, cc, blind) => {
-          await setImmediate();
+        (body, subject, cc, blind) => {
           const args = {
             to: ['"Lake, Ada" <ada@example.com>'],
             cc,
