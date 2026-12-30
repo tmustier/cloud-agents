@@ -543,6 +543,36 @@ function setupDeployFixture(): string {
   return dir;
 }
 
+/** Deploys with a cf that fails that many times before it succeeds. */
+function deployFailing(failures: number, says: string) {
+  const dir = setupDeployFixture();
+  writeFileSync(join(dir, ".env"), "CLOUDFLARE_ACCOUNT_ID=acct123\nCLOUD_AGENTS_OWNER=alice\n");
+  writeFileSync(join(dir, "says"), `${says}\n`);
+  writeFileSync(
+    join(dir, "node_modules/.bin/cf"),
+    [
+      "#!/bin/sh",
+      'echo "$*" >> runs',
+      "echo built",
+      `if [ "$(wc -l < runs)" -le ${failures} ]; then cat says >&2; exit 7; fi`,
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const { status, stdout, stderr } = spawnSync("bash", ["scripts/deploy.sh", "--flag", "a b"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      PATH: `${join(dir, "node_modules/.bin")}:${process.env["PATH"]}`,
+      DEPLOY_RETRY_SECONDS: "0",
+    },
+  });
+  const runs = readFileSync(join(dir, "runs"), "utf8").trim().split("\n");
+  expect(new Set(runs).size).toBe(1);
+  expect(runs[0]).toContain("--flag a b");
+  expect(stdout.match(/built/g)).toHaveLength(runs.length);
+  return { status, runs: runs.length, stderr };
+}
+
 describe("scripts/deploy.sh hardening", () => {
   it("refreshes Wrangler token after container builds, normalizes ACCESS_TEAM_DOMAIN, and allows non-git first deploys", () => {
     const dir = setupDeployFixture();
@@ -569,6 +599,21 @@ describe("scripts/deploy.sh hardening", () => {
     expect(trace).toContain("CF_TOKEN=wrangler-tok-2");
     expect(trace).toContain("ACCESS=myteam.cloudflareaccess.com");
     expect(trace).toContain("ORIGIN=https://cloud-agents.freshsub.workers.dev");
+  });
+
+  it("deploys again when Cloudflare left the containers out, and only then", () => {
+    const notApplied = [
+      "┌ Error",
+      "│ The Worker version was deployed, but its Durable Object-managed Container",
+      "│ application settings were not fully applied. Re-run the same `cf deploy`",
+      "└",
+    ].join("\n");
+    expect(deployFailing(0, "")).toMatchObject({ status: 0, runs: 1 });
+    expect(deployFailing(1, notApplied)).toMatchObject({ status: 0, runs: 2 });
+    const never = deployFailing(9, notApplied);
+    expect(never).toMatchObject({ status: 7, runs: 3 });
+    expect(never.stderr).toContain(notApplied);
+    expect(deployFailing(9, "Authentication error")).toMatchObject({ status: 7, runs: 1 });
   });
 
   it("allows first-time deploys from diverged git branches when Worker does not exist yet (404), and enforces ancestry once deployed (200)", () => {

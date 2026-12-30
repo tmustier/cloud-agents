@@ -178,4 +178,22 @@ fi
 export WORKER_REVISION
 node scripts/check-settings.mjs
 # --force: this script is the only way the Worker is deployed, so there is no remote change to protect.
-exec ./node_modules/.bin/cf deploy --force --tag "$tag" --message "$commit_msg" "$@"
+deploy() {
+  ./node_modules/.bin/cf deploy --force --tag "$tag" --message "$commit_msg" "$@"
+}
+said="$(mktemp)"
+trap 'rm -f "$said"' EXIT
+# agent-default (not a user rule): 2026-12-30
+attempts=3
+for ((attempt = 1; ; attempt++)); do
+  status=0
+  { deploy "$@" 2>&1 >&3 | tee "$said" >&2; } 3>&1 || status=$?
+  # cf looks up a new class's namespace once, and Cloudflare's list can lack it just after the upload. cf then leaves
+  # out the containers and the address, and its advice is to run it again: https://github.com/tmustier/cloud-agents/issues/82
+  if [ "$status" = 0 ] || [ "$attempt" = "$attempts" ] \
+    || ! tr -s ' │\n' ' ' <"$said" | grep -q 'application settings were not fully applied'; then
+    exit "$status"
+  fi
+  echo "Cloudflare did not take the containers' settings. Deploying again ($((attempt + 1)) of $attempts)." >&2
+  sleep "${DEPLOY_RETRY_SECONDS:-5}"
+done
