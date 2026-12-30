@@ -187,6 +187,7 @@ import {
   imageBytes,
   imageData,
   imagesExtension,
+  carriedBy,
   imagesOf,
   KEPT_IMAGES,
   providerWithImages,
@@ -2649,6 +2650,7 @@ export class Agent extends DurableObject<Env> {
       save() {},
       async *read() {},
       warm: async () => {},
+      carried() {},
     });
     const tools = [
       ...(images.tools ?? []),
@@ -5405,7 +5407,29 @@ export class Agent extends DurableObject<Env> {
   async coolImages(all: boolean): Promise<boolean> {
     const images = this.#images();
     await images.register(this.#entriesBack(), KEPT_IMAGES);
-    return images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);
+    if (!all && images.holdsAny()) {
+      const next = await this.#carriedNext();
+      if (next !== undefined) {
+        images.carried(next);
+      }
+    }
+    return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES);
+  }
+
+  /** The stored images this agent's next model request would carry; `undefined` when it has no model yet. */
+  async #carriedNext(): Promise<Array<string> | undefined> {
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      return undefined;
+    }
+    const pi = await this.harness.pi();
+    const ref = (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
+    const model = ref && this.#models.getModel(ref.provider, ref.modelId);
+    if (!model) {
+      return undefined;
+    }
+    const root = await pi.root(BACKGROUND_CONTEXT);
+    const { messages } = await root.context(BACKGROUND_CONTEXT);
+    return carriedBy(model, messages);
   }
 
   /** This agent's images, of which those no request will send again are kept in R2. */

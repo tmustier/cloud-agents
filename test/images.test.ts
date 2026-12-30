@@ -29,6 +29,7 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { int, obj, str } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  carriedBy,
   uncompressed,
   storedBlock,
   expandBody,
@@ -76,6 +77,7 @@ class MapStore implements ImageStore {
     }
   }
   async warm(): Promise<void> {}
+  carried(_ids: Iterable<string>): void {}
 }
 
 async function whole(store: ImageStore, id: string): Promise<string> {
@@ -209,6 +211,9 @@ describe("expandBody", () => {
   });
 });
 
+/** The id of stored image `n`. */
+const idOf = (n: number) => n.toString(16).padStart(16, "0");
+
 describe("providerWithImages", () => {
   it("leaves text-only turns with the original messages, fetch and payload hooks, even on Astra", () => {
     const codex = modelProviders().find((p) => p.id === "openai-codex");
@@ -232,6 +237,45 @@ describe("providerWithImages", () => {
     provider.streamSimple(model, context, options);
     expect(streamSimple.mock.calls[0]?.[1]).toBe(context);
     expect(streamSimple.mock.calls[0]?.[2]).toBe(options);
+  });
+
+  it("tells the store which images each request carries, and that one after a compaction carries none", () => {
+    const codex = modelProviders().find((p) => p.id === "openai-codex");
+    const model = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
+    if (!codex || !model) {
+      throw new Error("missing model");
+    }
+    const store = new MapStore();
+    const carried = vi.spyOn(store, "carried");
+    const provider = providerWithImages({ ...codex, streamSimple: vi.fn() }, store);
+    const results = Array.from({ length: 120 }, (_, n) => ({
+      role: "toolResult" as const,
+      timestamp: n,
+      toolCallId: String(n),
+      toolName: "read",
+      isError: false,
+      content: [{ type: "image" as const, mimeType: "image/png", data: `stored:${idOf(n)}:1000` }],
+    }));
+    const tools = {
+      role: "system" as const,
+      timestamp: 0,
+      content: "",
+      toolsAdded: [{ name: "read", description: "Reads.", parameters: {} }],
+    };
+    provider.streamSimple(model, normalizeContext({ messages: [tools, ...results] }), {});
+    const sent = carried.mock.calls[0]?.[0];
+    expect(sent).toEqual(Array.from({ length: 69 }, (_, n) => idOf(n + 51)));
+    expect(carriedBy(model, results)).toEqual(sent);
+
+    const summary = {
+      role: "user" as const,
+      timestamp: 1,
+      content: "Summary of what came before.",
+    };
+    provider.streamSimple(model, normalizeContext({ messages: [summary] }), {});
+    expect(carried).toHaveBeenCalledTimes(1);
+    provider.streamSimple(model, normalizeContext({ messages: [tools, summary] }), {});
+    expect(carried.mock.calls[1]?.[0]).toEqual([]);
   });
 
   const opencode = opencodeGoProvider();
