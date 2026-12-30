@@ -429,6 +429,25 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	assert.deepEqual(kinds(running), ["message", "steps", "made", "answer", "steps", "made"]);
 });
 
+it("folds an answer that a second reader sent back into the turn of the one that came of it", () => {
+	const note =
+		"[source=check author=Second reader requester=check]\n\nSay why it broke.\n\nA second reader went over it.";
+	const entries: TimelineEntry[] = [
+		said(1, "user", "fix it"),
+		said(2, "assistant", "Fixed.\n\n**Checked:** the page."),
+		{ ...said(3, "user", note), source: "check", author: "Second reader" },
+		said(4, "assistant", "Fixed. The cache was stale."),
+	];
+	const rows = withTurns(rowsOf(entries, IDLE), false);
+	assert.deepEqual(kinds(rows), ["message", "turn", "answer"]);
+	const [, turn, answer] = rows;
+	assert.equal(answer?.kind === "answer" && answer.text, "Fixed. The cache was stale.");
+	const inside = turn?.kind === "turn" ? turn.rows : [];
+	assert.deepEqual(kinds(inside), ["answer", "event"]);
+	const [, event] = inside;
+	assert.deepEqual(event?.kind === "event" && [event.from, event.title], ["Second reader", "Say why it broke."]);
+});
+
 it("shows news as one line with its address, which starts a turn of its own", () => {
 	const news = (id: number, source: string, author: string, text: string): TimelineEntry => ({
 		...said(id, "user", `[source=${source} author=${author} requester=${author.toLowerCase()}]\n\n${text}`),

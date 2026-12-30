@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { bindings } from "cf/config";
 import type { CloudflareConfig, PluginConfig } from "@cloudflare/vite-plugin";
 import type { Plugin } from "vite-plus";
 
@@ -35,7 +36,12 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   return {
     ...config,
     containers: [],
-    worker: { ...worker, env, entrypoint: "offline/worker.ts", exports },
+    worker: {
+      ...worker,
+      env: { ...env, ANSWER_CHECK_REPOS: bindings.text("offline/site") },
+      entrypoint: "offline/worker.ts",
+      exports,
+    },
   };
 }
 

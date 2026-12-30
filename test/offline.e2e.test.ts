@@ -5913,6 +5913,60 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("reads an answer before its owner does, and sends the agent back once over what it lacks", async () => {
+    await worker.api("PUT", "/credentials/github", { type: "api_key", key: "t" });
+    const id = await start("The button is broken", { repo: "offline/site" });
+    await says(id, "assistant", "The cable was loose. I was asked: Say why it broke.");
+    const done = await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === id && row["unread"] === true),
+      WAIT,
+    );
+    const lines = await rows(`/agents/${id}/transcript`);
+    expect(lines.map(({ role }) => role)).toEqual([
+      "user",
+      "assistant",
+      "message (check:Second reader)",
+      "assistant",
+    ]);
+    const { json: kept } = await worker.api(
+      "GET",
+      `/agents/${id}/entries?through=${String(done["saidThrough"])}`,
+    );
+    const entries = isJsonObject(kept) && Array.isArray(kept["entries"]) ? kept["entries"] : [];
+    expect(entries.at(-1)).toMatchObject({ id: done["saidThrough"], role: "assistant" });
+    const elsewhere = await start("The door is broken", { repo: "offline/shop" });
+    const fine = await start("Paint the door", { repo: "offline/site" });
+    for (const [one, text] of [
+      [elsewhere, "The door is broken"],
+      [fine, "Paint the door"],
+    ] as const) {
+      await says(one, "assistant", `You said: ${text}`);
+      await vi.waitUntil(
+        async () => (await rows("/agents")).some((row) => row["id"] === one && row["unread"]),
+        WAIT,
+      );
+      expect(JSON.stringify(await rows(`/agents/${one}/transcript`))).not.toContain("source=check");
+    }
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector(".chat details.fold") !== null`);
+      const seen = async () =>
+        String((await page.run(`document.querySelector(".chat").innerText`)).value);
+      expect(await seen()).toContain("sent back once");
+      expect(await seen()).not.toContain("You said: The button is broken");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "check-folded.png"), await page.picture());
+      }
+      await page.run(`document.querySelector(".chat details.fold").open = true`);
+      await until(
+        `document.querySelector(".chat details.fold").innerText.includes("Second reader: Say why it broke.")`,
+      );
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "check-open.png"), await page.picture());
+      }
+    });
+  });
+
   it("loads the page of a newer release once all of it is on the device, and never half a one", async () => {
     const { page, until, shows, during } = await openPage("/new?project=none");
     const cache = `const cache = await caches.open("page"); const html = await (await cache.match("/"))?.text();`;

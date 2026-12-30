@@ -361,7 +361,12 @@ function workedFor(turn: Turn): string {
   const { failed } = didOf(steps);
   const title =
     turn.ms === undefined || turn.ms < 1000 ? didWords(steps) : `Worked for ${spanWords(turn.ms)}`;
-  return failed > 0 ? `${title} · ${failed} failed` : title;
+  const isSentBack = turn.rows.some((row) => row.kind === "event" && row.within === true);
+  return [
+    title,
+    ...(failed > 0 ? [`${failed} failed`] : []),
+    ...(isSentBack ? ["sent back once"] : []),
+  ].join(" · ");
 }
 
 const two = (value: number) => String(value).padStart(2, "0");

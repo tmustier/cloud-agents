@@ -121,6 +121,10 @@ export default defineConfig({
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       SHARED_INSTRUCTIONS_URL: bindings.text(process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
+      // agent-default (not a user rule): 2026-12-30 — the repositories whose answers are read before their owner sees them, to try it out; he picked "Check before you see it", which said cloud-agents threads only.
+      ANSWER_CHECK_REPOS: bindings.text(
+        process.env["ANSWER_CHECK_REPOS"] ?? "tmustier/cloud-agents",
+      ),
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
       // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
       SANDBOX_INSTANCE: bindings.text(live ? "compact" : "basic"),

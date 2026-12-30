@@ -24,6 +24,7 @@ export const MESSAGE_SOURCES = [
   "schedule",
   "webhook",
   "watchdog",
+  "check",
 ] as const;
 
 /** The id of the message that gives the agent `id` its first task. */
