@@ -4840,9 +4840,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
         })()`);
       await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
       await see("Files");
-      await phone.until(`document.querySelector(".sent a")?.download === "results.txt"`);
+      await phone.until(
+        `document.querySelector(".sent a")?.innerText.startsWith("results") === true`,
+      );
       await see("Chat");
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
+    });
+  });
+
+  it("reads a sent file in the page on a phone, and sends comments on it", async () => {
+    const file = {
+      name: "plan.md",
+      content: "# Plan\n\nFirst we **measure**.\n\n## Later\n\nThen we build.",
+    };
+    const id = await start(`/send_file ${JSON.stringify(file)}`);
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      const dock = (name: string) =>
+        phone.until(`(() => {
+          const button = [...document.querySelectorAll(".file-dock button")].find(
+            (one) => one.innerText === "${name}" && !one.disabled,
+          );
+          button?.click();
+          return button !== undefined;
+        })()`);
+      const comment = async (paragraph: number, text: string) => {
+        await phone.until(
+          `(document.querySelectorAll(".file-text p")[${paragraph}].click(), true)`,
+        );
+        await dock("Comment");
+        await phone.until('document.activeElement?.matches(".file-dock textarea") === true');
+        await phone.page.type(text);
+        await dock("Add to message");
+      };
+      await phone.press(".made a");
+      await phone.until('document.querySelector(".file-text h2")?.innerText === "Later"');
+      await comment(0, "With what?");
+      await comment(1, "By when?");
+      await phone.until(
+        `document.querySelector(".file-dock")?.innerText.startsWith("2 comments added") === true`,
+      );
+      await phone.press('.file-page button[aria-label="Back"]');
+      await phone.until(`location.pathname === "/a/${id}"`);
+      await phone.press('button[aria-label="Send"]');
+      await says(
+        id,
+        "user",
+        "On `plan.md`, under “Plan”:\n> First we measure.\n\nWith what?\n\nOn `plan.md`, under “Later”:\n> Then we build.\n\nBy when?",
+      );
+    });
+  });
+
+  it("has a way back from a file that isn't text", async () => {
+    const id = await start(`/send_file ${JSON.stringify({ name: "tree.pdf", content: "a\0b" })}`);
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      await phone.press(".made a");
+      await phone.until('document.querySelector(".file-other .name")?.innerText === "tree.pdf"');
+      await phone.press('.file-page button[aria-label="Back"]');
+      await phone.until(
+        `location.pathname === "/a/${id}" && document.querySelector(".file-page") === null`,
+      );
     });
   });
 

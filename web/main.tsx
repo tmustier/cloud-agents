@@ -400,7 +400,11 @@ function Page() {
   useSwipeBack(
     main,
     route.id !== undefined &&
-      (route.changes || route.desktop || route.started || route.portal !== undefined)
+      (route.changes ||
+        route.desktop ||
+        route.started ||
+        route.portal !== undefined ||
+        route.file !== undefined)
       ? `/a/${route.id}`
       : isOver
         ? PLACE_PATHS[under]
@@ -540,6 +544,7 @@ function Page() {
               showDesktop={route.desktop}
               showStarted={route.started}
               portal={route.portal}
+              file={route.file}
               refresh={refresh}
               markRead={markRead}
               onReply={beginReply}
