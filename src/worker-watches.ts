@@ -21,18 +21,19 @@ export class WorkerWatches {
     );
   }
 
-  all(): Array<{ agentId: string; worker: string; url: string }> {
+  all(agentId?: string): Array<{ agentId: string; worker: string; url: string }> {
     return this.#sql
-      .exec<{ agent_id: string; worker: string }>("SELECT * FROM worker_watches ORDER BY rowid")
+      .exec<{ agent_id: string; worker: string }>(
+        `SELECT * FROM worker_watches ${agentId === undefined ? "" : "WHERE agent_id = ?"} ORDER BY rowid`,
+        ...(agentId === undefined ? [] : [agentId]),
+      )
       .toArray()
       .map(({ agent_id: agentId, worker }) => ({ agentId, worker, url: workerIssuesUrl(worker) }));
   }
 
   /** Ends the agent's watch of `url`, or all of them. */
   remove(agentId: string, url?: string): Array<{ url: string }> {
-    const ended = this.all().filter(
-      (watch) => watch.agentId === agentId && (url === undefined || watch.url === url),
-    );
+    const ended = this.all(agentId).filter((watch) => url === undefined || watch.url === url);
     for (const { worker } of ended) {
       this.#sql.exec(
         "DELETE FROM worker_watches WHERE agent_id = ? AND worker = ?",

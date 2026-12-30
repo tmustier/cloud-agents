@@ -155,7 +155,13 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   list(agentId: string): Array<Watch> {
-    return this.#all().filter((watch) => watch.agentId === agentId);
+    return this.#sql
+      .exec<WatchRow>(
+        "SELECT * FROM github_watches WHERE agent_id = ? ORDER BY created_at",
+        agentId,
+      )
+      .toArray()
+      .map(watchOf);
   }
 
   /** Ends the agent's watch of `url`, or all of them. */

@@ -27,9 +27,12 @@ export class RunnerWatches extends LifecycleCapability {
       UNIQUE(agent_id, runner))`);
   }
 
-  all() {
+  all(agentId?: string) {
     return this.#sql
-      .exec<Omit<Row, "message">>("SELECT id, agent_id, runner FROM runner_watches ORDER BY rowid")
+      .exec<Omit<Row, "message">>(
+        `SELECT id, agent_id, runner FROM runner_watches ${agentId === undefined ? "" : "WHERE agent_id = ?"} ORDER BY rowid`,
+        ...(agentId === undefined ? [] : [agentId]),
+      )
       .toArray()
       .map(({ id, agent_id: agentId, runner }) => ({
         id,
@@ -52,9 +55,7 @@ export class RunnerWatches extends LifecycleCapability {
   }
 
   remove(agent: string, url?: string) {
-    const ended = this.all().filter(
-      (watch) => watch.agentId === agent && (url === undefined || url === watch.url),
-    );
+    const ended = this.all(agent).filter((watch) => url === undefined || url === watch.url);
     for (const { id } of ended) {
       this.#forget(id);
     }
@@ -66,8 +67,8 @@ export class RunnerWatches extends LifecycleCapability {
   }
 
   async check(runner: string, agent?: string): Promise<void> {
-    for (const watch of this.all()) {
-      if (watch.runner === runner && (agent === undefined || watch.agentId === agent)) {
+    for (const watch of this.all(agent)) {
+      if (watch.runner === runner) {
         await this.lifecycle.jobs.push({
           id: watch.id,
           fn: "wake",

@@ -400,9 +400,9 @@ export class LandingBook {
   }
 
   /** What is known of each agent's branches, by agent. */
-  all(): Map<string, Array<Landing>> {
+  all(agentId?: string): Map<string, Array<Landing>> {
     const found = new Map<string, Array<Landing>>();
-    for (const row of this.#rows()) {
+    for (const row of this.#rows(agentId)) {
       if (isStage(row.stage)) {
         const landing: Landing = {
           repo: row.repo,
@@ -530,20 +530,20 @@ export class LandingBook {
 
   /** The branches GitHub may yet say something new about. One it said it lacks changes only when its agent works again. */
   #open(): Array<LandingRow> {
-    return this.#rows().filter(
-      (row) =>
-        row.over === 0 &&
-        (row.pushed === 1 || row.checked_at === null || row.stage === null) &&
-        !this.#isArchived(row.agent_id),
-    );
+    return this.#sql
+      .exec<LandingRow>(
+        `SELECT * FROM landings WHERE over = 0 AND (pushed = 1 OR checked_at IS NULL OR stage IS NULL)
+       ORDER BY reported_at, repo, branch`,
+      )
+      .toArray()
+      .filter((row) => !this.#isArchived(row.agent_id));
   }
 
   #rows(agentId?: string): Array<LandingRow> {
     return this.#sql
       .exec<LandingRow>(
-        "SELECT * FROM landings WHERE (? IS NULL OR agent_id = ?) ORDER BY reported_at, repo, branch",
-        agentId ?? null,
-        agentId ?? null,
+        `SELECT * FROM landings ${agentId === undefined ? "" : "WHERE agent_id = ?"} ORDER BY reported_at, repo, branch`,
+        ...(agentId === undefined ? [] : [agentId]),
       )
       .toArray();
   }

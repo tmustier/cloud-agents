@@ -3600,7 +3600,7 @@ export class Control extends DurableObject<Env> {
       }
       await this.#runnerWatches.add(agentId, runner.id, change.id, change.message);
     }
-    return this.#runnerWatches.all().filter((watch) => watch.agentId === agentId);
+    return this.#runnerWatches.all(agentId);
   }
 
   /** Starts a watch of a Worker; false when no alerts can arrive. */
@@ -3613,7 +3613,7 @@ export class Control extends DurableObject<Env> {
   }
 
   workerWatches(agentId: string): Array<{ url: string }> {
-    return this.#workerWatches.all().filter((watch) => watch.agentId === agentId);
+    return this.#workerWatches.all(agentId);
   }
 
   unwatchWorkers(agentId: string, url?: string): Array<{ url: string }> {
