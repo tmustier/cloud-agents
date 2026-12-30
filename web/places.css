@@ -239,9 +239,13 @@ main > .place {
   color: var(--quiet);
   font-size: var(--text-label);
   text-align: center;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.flyer > :is(.busy, .flyer-name) {
+  pointer-events: auto;
 }
 
 .flyer[data-flying] {
@@ -255,6 +259,7 @@ main > .place {
 
 .flyer[data-flying] > .flyer-name {
   opacity: 0;
+  pointer-events: none;
 }
 
 .flyer[data-held] {
@@ -267,6 +272,7 @@ main > .place {
 }
 
 .flyer-name {
+  position: relative;
   overflow: hidden;
   max-inline-size: 100%;
   text-overflow: ellipsis;
@@ -498,8 +504,9 @@ main > .place {
   }
 
   .sky > :nth-child(2) {
+    /* WebKit can't accelerate alternate-reverse. Start one leg into alternate instead. */
     animation-duration: 18s;
-    animation-direction: alternate-reverse;
+    animation-delay: -18s;
   }
 
   .sky > :nth-child(3) {
