@@ -1,0 +1,269 @@
+import { isJsonObject, parseJsonObject } from "./parse";
+import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
+
+type RequestEnvd = (path: string, init: RequestInit) => Promise<Response>;
+
+// https://connectrpc.com/docs/protocol/#streaming-rpcs
+function envelope(json: string): Uint8Array {
+  const data = new TextEncoder().encode(json);
+  const frame = new Uint8Array(5 + data.length);
+  new DataView(frame.buffer).setUint32(1, data.length);
+  frame.set(data, 5);
+  return frame;
+}
+
+async function* events(body: ReadableStream<unknown>) {
+  const header = Buffer.alloc(5);
+  let filled = 0;
+  let remaining = 0;
+  const parts: Array<Uint8Array> = [];
+  for await (const value of body) {
+    if (!ArrayBuffer.isView(value)) {
+      throw new Error("Invalid E2B response bytes");
+    }
+    const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (filled < 5) {
+        const n = Math.min(5 - filled, chunk.length - offset);
+        header.set(chunk.subarray(offset, offset + n), filled);
+        filled += n;
+        offset += n;
+        if (filled < 5) {
+          break;
+        }
+        remaining = header.readUInt32BE(1);
+      }
+      const n = Math.min(remaining, chunk.length - offset);
+      parts.push(chunk.subarray(offset, offset + n));
+      offset += n;
+      remaining -= n;
+      if (remaining !== 0) {
+        break;
+      }
+      const frame = parseJsonObject(Buffer.concat(parts).toString());
+      parts.length = 0;
+      filled = 0;
+      if (header[0] === 2) {
+        const error = frame.error;
+        if (isJsonObject(error)) {
+          throw new Error(`E2B Start: ${error.code}: ${error.message}`);
+        }
+        return;
+      }
+      if (header[0] !== 0 || !isJsonObject(frame.event)) {
+        throw new Error("Invalid E2B process event");
+      }
+      yield frame.event;
+    }
+  }
+  throw new Error("Truncated E2B process stream");
+}
+
+function outputPipe() {
+  let sink: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let resume: (() => void) | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      sink = controller;
+    },
+    pull() {
+      resume?.();
+    },
+    cancel() {
+      sink = undefined;
+      resume?.();
+    },
+  });
+  return {
+    stream,
+    async write(data: string) {
+      sink?.enqueue(Buffer.from(data, "base64"));
+      if (stream.locked && sink?.desiredSize === 0) {
+        await new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+        resume = undefined;
+      }
+    },
+    close() {
+      sink?.close();
+    },
+    fail(error: unknown) {
+      sink?.error(error);
+      resume?.();
+    },
+  };
+}
+
+// agent-default (not a user rule): 2026-12-30 — bound the base64 working set per unary SendInput request.
+const INPUT_BYTES = 1024 * 1024;
+
+export async function e2bExec(
+  request: RequestEnvd,
+  argv: Array<string>,
+  options: ProcessOptions = {},
+): Promise<MachineProcess> {
+  const [cmd, ...args] = argv;
+  if (!cmd) {
+    throw new Error("Missing E2B executable");
+  }
+  const { env, cwd, signal, stdin } = options;
+  signal?.throwIfAborted();
+  const abort = new AbortController();
+  async function rpc(
+    method: "Start" | "SendInput" | "SendSignal" | "CloseStdin",
+    payload:
+      | {
+          process: { cmd: string; args: Array<string>; envs?: ProcessOptions["env"]; cwd?: string };
+          stdin: boolean;
+        }
+      | { process: { pid: number }; input?: { stdin: string }; signal?: number },
+  ) {
+    const start = method === "Start";
+    const json = JSON.stringify(payload);
+    const response = await request(`/process.Process/${method}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${btoa("root:")}`,
+        "Connect-Protocol-Version": "1",
+        "Content-Type": start ? "application/connect+json" : "application/json",
+        // E2B's SDK requests pings to keep idle Start streams open across proxies.
+        ...(start && { "Keepalive-Ping-Interval": "50" }),
+      },
+      body: start ? envelope(json) : json,
+      signal: method === "SendSignal" ? undefined : abort.signal,
+    });
+    if (!response.ok && !(method === "SendSignal" && response.status === 404)) {
+      throw new Error(`E2B ${method} (${response.status}): ${await response.text()}`);
+    }
+    if (!start) {
+      await response.arrayBuffer();
+    }
+    return response;
+  }
+  const response = await rpc("Start", {
+    process: { cmd, args, envs: env, cwd },
+    stdin: stdin !== undefined,
+  });
+  if (!response.body) {
+    throw new Error("Missing E2B process stream");
+  }
+  const messages = events(response.body);
+  const first = await messages.next();
+  const start = first.value?.start;
+  if (
+    !isJsonObject(start) ||
+    typeof start.pid !== "number" ||
+    !Number.isSafeInteger(start.pid) ||
+    start.pid <= 0
+  ) {
+    await messages.return();
+    throw new Error("Missing E2B process ID");
+  }
+  const process = { pid: start.pid };
+  const out = outputPipe();
+  const err = options.stderr === "ignore" ? undefined : outputPipe();
+  let killed = false;
+  let finished = false;
+  function fail(error: unknown) {
+    if (finished) {
+      return;
+    }
+    out.fail(error);
+    err?.fail(error);
+    abort.abort(error);
+    kill();
+  }
+  function kill() {
+    if (killed || finished) {
+      return;
+    }
+    killed = true;
+    void rpc("SendSignal", { process, signal: 9 }).catch(fail);
+  }
+  async function readOutput() {
+    let code: number | undefined;
+    try {
+      for await (const event of messages) {
+        if (isJsonObject(event.data)) {
+          if (typeof event.data.stdout === "string") {
+            await out.write(event.data.stdout);
+          } else if (typeof event.data.stderr === "string") {
+            await err?.write(event.data.stderr);
+          } else {
+            throw new Error("Invalid E2B output");
+          }
+        } else if (isJsonObject(event.end)) {
+          // Protobuf JSON omits zero-valued fields.
+          const status = event.end.exitCode ?? 0;
+          if (typeof status !== "number" || !Number.isInteger(status)) {
+            throw new Error("Invalid E2B exit code");
+          }
+          code = status;
+        } else if (!isJsonObject(event.keepalive)) {
+          throw new Error("Unexpected E2B process event");
+        }
+      }
+      abort.signal.throwIfAborted();
+      if (code === undefined) {
+        throw new Error("Missing E2B process exit");
+      }
+      out.close();
+      err?.close();
+      return code;
+    } catch (error) {
+      fail(error);
+      throw abort.signal.reason ?? error;
+    } finally {
+      finished = true;
+      signal?.removeEventListener("abort", kill);
+      if (stdin !== "pipe") {
+        abort.abort();
+      }
+    }
+  }
+  const input =
+    stdin === undefined
+      ? null
+      : new WritableStream<Uint8Array>({
+          async write(bytes: Uint8Array) {
+            if (finished) {
+              throw new Error("E2B stdin closed");
+            }
+            for (let i = 0; i < bytes.length; i += INPUT_BYTES) {
+              const data = Buffer.from(bytes.subarray(i, i + INPUT_BYTES)).toString("base64");
+              await rpc("SendInput", { process, input: { stdin: data } });
+            }
+          },
+          async close() {
+            if (!finished) {
+              await rpc("CloseStdin", { process });
+            }
+          },
+          abort: kill,
+        });
+  signal?.addEventListener("abort", kill, { once: true });
+  if (signal?.aborted) {
+    kill();
+  }
+  const exitCode = readOutput();
+  if (stdin && stdin !== "pipe" && input) {
+    void stdin.pipeTo(input, { signal: abort.signal }).catch(fail);
+  }
+  return {
+    stdin: stdin === "pipe" ? input : null,
+    stdout: out.stream,
+    stderr: err?.stream ?? null,
+    exitCode,
+    kill,
+    async output() {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(out.stream).arrayBuffer(),
+        new Response(err?.stream).arrayBuffer(),
+        exitCode,
+      ]);
+      return { stdout, stderr, exitCode: code };
+    },
+  };
+}
