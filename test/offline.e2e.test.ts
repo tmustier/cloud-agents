@@ -5297,6 +5297,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("tucks the dot into the cloud under a finger that opens the menu, and has the count of Focus pop in at the end", async () => {
+    const id = await start(ask({ question: "Proceed?" }));
+    await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    const sizes = async () => {
+      const { value } = await page.run(
+        `[".menu-cloud > i", ".place-menu .count[data-asks]"].map((one) => Math.round(getComputedStyle(document.querySelector(one)).scale * 100) / 100 + 0)`,
+      );
+      return value;
+    };
+    const areSizes = (dot: number, count: number) =>
+      vi.waitFor(async () => expect(await sizes()).toEqual([dot, count]), WAIT);
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector(".place-menu .count[data-asks]") !== null`);
+      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      await until(
+        `document.querySelector(".list .cloud-button > i") !== null && document.querySelector("main").dataset.cloudOut === undefined`,
+      );
+      await areSizes(1, 0);
+      await page.touch("touchStart", 40, 600);
+      for (const x of [80, 110]) {
+        await page.touch("touchMove", x, 600);
+      }
+      await until(`document.querySelector("main").hasAttribute("data-menu-peek")`);
+      await until(`(() => {
+        const [dot, count] = [".menu-cloud > i", ".place-menu .count[data-asks]"].map((one) =>
+          Number(getComputedStyle(document.querySelector(one)).scale));
+        return dot > 0.05 && dot < 0.95 && Math.abs(count) < 0.01;
+      })()`);
+      for (const x of [200, 380]) {
+        await page.touch("touchMove", x, 600);
+      }
+      await areSizes(0, 1);
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await areSizes(0, 1);
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await areSizes(1, 0);
+    });
+  });
+
   it("opens the phone menu on Focus and Home even when an iOS switch tap fires click with detail 0", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

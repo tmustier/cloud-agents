@@ -623,6 +623,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       activeHold = undefined;
     };
     let width = 1;
+    let menu: HTMLElement | null = null;
     let cloud: HTMLElement | null = null;
     let sliding: HTMLElement | undefined;
     const endPeek = () => {
@@ -630,7 +631,10 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       sliding?.style.removeProperty("transition");
       sliding?.style.removeProperty("translate");
       sliding = undefined;
-      cloud?.style.removeProperty("--menu-out");
+      for (const one of [menu, cloud]) {
+        one?.style.removeProperty("--menu-out");
+      }
+      menu = null;
       cloud = null;
     };
     const engagePicking = (swipe: Swipe, y: number) => {
@@ -665,7 +669,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           return;
         }
         if (element.dataset["menuPeek"] === undefined) {
-          width = element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
+          menu = element.querySelector<HTMLElement>(":scope > .place-menu");
+          width = menu?.offsetWidth ?? 1;
           cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
           cancelScreenSlide(element);
           element.dataset["menuPeek"] = "";
@@ -676,7 +681,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const from = swipe.wasOpen ? width : 0;
         const out = Math.min(Math.max(from + by, 0), width);
         swipe.screen.style.translate = `${out}px 0`;
-        cloud?.style.setProperty("--menu-out", String(out / width));
+        for (const one of [menu, cloud]) {
+          one?.style.setProperty("--menu-out", String(out / width));
+        }
         if (!swipe.wasOpen) {
           if (out >= width * FAR) {
             swipe.revealedAt ??= point;
