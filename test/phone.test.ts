@@ -3,15 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { api } from "../web/api.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
-import {
-  claimWarmStream,
-  endOf,
-  fetchAhead,
-  forgetAll,
-  keep,
-  kept,
-  warmStream,
-} from "../web/kept.ts";
+import { claimWarmStream, endOf, fetchAhead, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { byKind, childOrder, startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
@@ -172,7 +164,7 @@ describe("chats kept for another visit", () => {
     });
   });
 
-  it("hands off a stream warmed on touch-down and aborts superseded ones", () => {
+  it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = () => new Promise(() => {});
     try {
@@ -189,9 +181,12 @@ describe("chats kept for another visit", () => {
       expect(third?.id).toBe("w3");
       third?.controller.abort();
 
-      warmStream("w4");
-      forgetAll();
-      expect(claimWarmStream("w4")).toBeUndefined();
+      // Signing out ends a page for good, so it has one of its own here.
+      vi.resetModules();
+      const page = await import("../web/kept.ts");
+      page.warmStream("w4");
+      page.forgetAll();
+      expect(page.claimWarmStream("w4")).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -307,7 +302,6 @@ describe("chats that are ready before they are opened", () => {
       expect(snapshot).toHaveBeenCalledTimes(3);
     } finally {
       snapshot.mockRestore();
-      forgetAll();
     }
   });
 });
