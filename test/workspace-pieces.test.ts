@@ -129,7 +129,7 @@ describe("larger files kept apart", () => {
       expect(header).toEqual(
         restoreOrder(list).map((file) => [...file.slice(0, 7), ...file.slice(9)]),
       );
-      expect(read.subarray(8 + length)).toEqual(new Uint8Array(Buffer.concat([big, small])));
+      expect(Buffer.concat([big, small]).equals(read.subarray(8 + length))).toBe(true);
     },
   );
 
