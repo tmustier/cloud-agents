@@ -1479,7 +1479,11 @@ export function Chat({
                                   reader={reader}
                                   onQuote={access === "view" ? undefined : quote}
                                   onChange={access === "view" ? undefined : change}
-                                  going={fresh && busy && index === newestRow}
+                                  going={
+                                    (fresh || agent?.status === "running") &&
+                                    busy &&
+                                    index === newestRow
+                                  }
                                   whole={whole}
                                   target={target}
                                   part={row === leading ? "lead" : undefined}

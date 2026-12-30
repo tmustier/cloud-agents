@@ -3734,7 +3734,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const opened = await openPage("/archive", size);
     await opened.press(".place .cloud-button");
     await opened.press('.place-menu a[href="/"]');
-    await opened.until(`location.pathname === "/" && document.querySelector(".place") === null`);
+    await opened.until(
+      `location.pathname === "/" && document.querySelector(".place") === null && document.querySelector("main > .list")?.getBoundingClientRect().left === 0`,
+    );
     return opened;
   };
 
@@ -4050,10 +4052,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await page.touch("touchStart", 20.8, 41);
       await page.touch("touchEnd");
-      await until(
-        `document.elementFromPoint(237.69, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
-      );
-      await page.touch("touchStart", 237.69, 41);
+      await until(`(() => {
+        const button = document.querySelector('${menu}');
+        if (button === null || button.ariaExpanded !== "true") return false;
+        const { left, width } = button.getBoundingClientRect();
+        return left > 60 && left + width < 300;
+      })()`);
+      const { value: midX } = await page.run(`(() => {
+        const { left, width } = document.querySelector('${menu}').getBoundingClientRect();
+        return left + width / 2;
+      })()`);
+      expect(
+        (
+          await page.run(
+            `document.elementFromPoint(${Number(midX)}, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
+          )
+        ).value,
+      ).toBe(true);
+      await page.touch("touchStart", Number(midX), 41);
       await page.touch("touchEnd");
       await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
     });
@@ -4089,6 +4105,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
 
       const scheduledY = await rowY("/scheduled");
+      await until(
+        `(() => { const box = document.querySelector(".list .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
       const { value: btn } = await page.run(`(() => {
         const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -4127,6 +4146,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`document.querySelector(".menu-cloud")?.click()`);
       await page.run(`document.querySelector(".place-shade")?.click()`);
       expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
+      await until(`document.querySelector("main > .place").getBoundingClientRect().left > 120`);
       await page.touch("touchStart", 120, archiveY);
       for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
         await page.touch("touchMove", 120, y);
