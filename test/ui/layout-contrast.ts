@@ -86,6 +86,14 @@ export function checkContrast(): Array<string> {
     // agent-default (not a user rule): 2026-12-30 — WCAG AA, including the large type exception.
     const minimum = large ? 3 : 4.5;
     const ink = style.webkitTextFillColor;
+    // Elanor’s SearchableDropdown draws the hint beside the input, hiding its native copy.
+    if (
+      placeholder &&
+      ink === "rgba(0, 0, 0, 0)" &&
+      el.parentElement?.innerText.trim() === sample
+    ) {
+      return;
+    }
     const alpha = placeholder ? Number(style.opacity) : 1;
     const key = JSON.stringify([ink, alpha, minimum, layers]);
     if (seen.has(key)) {
