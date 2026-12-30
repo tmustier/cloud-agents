@@ -153,6 +153,14 @@ export function onMoved(heard: () => void): () => void {
   return () => moved.removeEventListener("move", heard);
 }
 
+/** Closes what lies over every screen, such as Search, when the browser goes back or forward to another one. */
+export function useClosedByBack(close: () => void): void {
+  useEffect(() => {
+    moved.addEventListener("back", close);
+    return () => moved.removeEventListener("back", close);
+  }, [close]);
+}
+
 const told = () => {
   arriveAt(location.pathname);
   moved.dispatchEvent(new Event("move"));
@@ -293,6 +301,7 @@ window.addEventListener("popstate", (event) => {
     back(way.path, way.slides);
     return;
   }
+  moved.dispatchEvent(new Event("back"));
   tell("back", way?.slides !== true);
 });
 window.addEventListener("pageshow", () => {

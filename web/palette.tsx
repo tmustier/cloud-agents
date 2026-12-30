@@ -10,7 +10,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { parentOf } from "../clients/pi-roam/agent-tree.ts";
 import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
-import { go, MODELS_PATH, newIn, useNarrow } from "./hooks.ts";
+import { go, MODELS_PATH, newIn, useClosedByBack, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
 import { SETTINGS_PARTS } from "./settings-parts.ts";
@@ -228,6 +228,7 @@ export function Palette({
 }) {
   const [text, setText] = useState("");
   const narrow = useNarrow();
+  useClosedByBack(closeSearch);
   useEffect(() => {
     window.addEventListener("keydown", onKey, { capture: true });
     window.addEventListener("keydown", onEscape);

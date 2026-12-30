@@ -6,6 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { useArchive, usePutOff } from "./away.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { lossOf } from "./archive.ts";
+import { useClosedByBack } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { dueWords, fieldTime, untilChoices } from "./later.ts";
 
@@ -24,6 +25,8 @@ function show(next: Asked | undefined): void {
     listener();
   }
 }
+
+const close = () => show(undefined);
 
 /** Asks until when to hide `agent`; `onDone` runs once that is said. */
 export function askLater(agent: Asked["agent"], onDone?: () => void): void {
@@ -51,6 +54,7 @@ export function useAskArchive() {
 }
 
 export function LaterDialog() {
+  useClosedByBack(close);
   const open = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
@@ -80,7 +84,7 @@ function Sheet({ title, children }: { title: string; children: ReactNode }) {
       }}
       className="later"
       aria-label={title}
-      onClose={() => show(undefined)}
+      onClose={close}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           show(undefined);

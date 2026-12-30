@@ -1,5 +1,6 @@
 import { Button, KeyboardKey, KeyboardShortcut, Modal } from "@earendil-works/elanor-react";
 import { useSyncExternalStore } from "react";
+import { useClosedByBack } from "./hooks.ts";
 import { keyNames, SINGLE } from "./shortcuts.ts";
 import type { Keys } from "./shortcuts.ts";
 
@@ -28,6 +29,8 @@ export function showKeys(shows: boolean): void {
     listener();
   }
 }
+
+const hideKeys = () => showKeys(false);
 
 const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [string, string]> }> = [
   {
@@ -65,6 +68,7 @@ const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [strin
 
 /** Every key, shown by "?". They work while nothing is being written. */
 export function AllKeys() {
+  useClosedByBack(hideKeys);
   const shows = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);

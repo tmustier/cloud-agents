@@ -11829,6 +11829,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("closes what lies over every screen when the browser goes back or forward", async () => {
+    const id = await start("Left on the way back");
+    await says(id, "assistant", "You said: Left on the way back");
+    const { page, press, until, during } = await openPage("/new", { width: 1200, height: 800 });
+    const row = `.list li:has(a[href^="/a/${id}"])`;
+    await during(async () => {
+      await until(`document.querySelector(${JSON.stringify(row)}) !== null`);
+      await press('.list a[href="/archive"]');
+      await until(`document.querySelector(".place .rows.archive") !== null`);
+      const overlays = [
+        { shows: ".palette input", open: () => press(".list button.search") },
+        {
+          shows: ".keys",
+          open: () =>
+            page.run(`(() => {
+              document.activeElement?.blur();
+              document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", shiftKey: true, bubbles: true, cancelable: true }));
+            })()`),
+        },
+        { shows: "dialog.later", open: () => press(`${row} [aria-label^="Later"]`) },
+      ];
+      for (const { shows, open } of overlays) {
+        await open();
+        await until(`document.querySelector("${shows}") !== null`);
+        await page.run("history.back()");
+        await until(
+          `location.pathname === "/new" && document.querySelector("${shows}") === null && document.activeElement.matches("main [role=textbox]")`,
+        );
+        await open();
+        await until(`document.querySelector("${shows}") !== null`);
+        await page.run("history.forward()");
+        await until(
+          `location.pathname === "/archive" && document.querySelector("${shows}") === null`,
+        );
+      }
+    });
+  });
+
   it("combines task and transcript search in one palette request", async () => {
     const id = await start(`${"Opening. ".repeat(80)}sundew`, { name: "Garden work" });
     await says(id, "assistant", "You said: Opening.");
