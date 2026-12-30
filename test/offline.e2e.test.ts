@@ -328,6 +328,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
 
+  it("stops an interrupted start even without an Agent record", async () => {
+    await expect(start("hello", { requestId: "interrupt-start" })).rejects.toThrow(
+      "Start interrupted",
+    );
+    const [id] = await listed();
+    expect(typeof id).toBe("string");
+    for (const _ of [1, 2]) {
+      await worker.api("POST", `/agents/${id}/stop`);
+      expect(await rows("/agents?all=1")).toMatchObject([
+        { id, status: "stopped", sandbox: false },
+      ]);
+    }
+  });
+
+  it.each(["reset-start", "reset-after-task"])(
+    "recovers an interrupted start exactly once: %s",
+    async (requestId) => {
+      const id = await start("hello", { requestId });
+      await says(id, "user", "hello");
+      expect(await listed()).toEqual([id]);
+      expect(
+        (await rows(`/agents/${id}/transcript`)).filter((line) => line["role"] === "user"),
+      ).toHaveLength(1);
+    },
+  );
+
   it("reads stable choice metadata over the public registry Worker RPC", async () => {
     const { json } = await worker.api("GET", "/offline/choice");
     expect(json).toEqual({

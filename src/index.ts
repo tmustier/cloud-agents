@@ -1,3 +1,4 @@
+import { startAgent, startIdleAgent } from "./start-agent";
 import {
   E2B_NO_KEY,
   E2B_UNSUPPORTED,
@@ -191,7 +192,7 @@ function threadsOf(
         files.map(({ id }) => id),
         record.id,
       );
-      await exports.Agent.getByName(record.id).start(record, undefined, {
+      await startAgent(record, undefined, {
         ...said.modes,
         ...(opened !== undefined && { project: opened.project }),
         ...(files.length > 0 && { files }),
@@ -1673,7 +1674,7 @@ async function answerApi(
             ...spawnInput,
             status: "idle",
           });
-          await exports.Agent.getByName(record.id).startIdle(record, project, usesSandboxSettings);
+          await startIdleAgent(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
         }
         const files = await filesOf(body, control, owner);
@@ -1699,11 +1700,7 @@ async function answerApi(
           record.id,
         );
         first.usesSandboxSettings = usesSandboxSettings;
-        const { operationId } = await exports.Agent.getByName(record.id).start(
-          record,
-          undefined,
-          first,
-        );
+        const { operationId } = await startAgent(record, undefined, first);
         if (body["sendsDraft"] === true) {
           const revision = body["draftRevision"];
           if (revision === undefined || isRevision(revision)) {
@@ -2589,7 +2586,7 @@ async function dispatchSlackMessage(
     }
     const ids = command.tree ? await control.agentTree(owner, boundAgentId) : [boundAgentId];
     for (const targetId of ids) {
-      await exports.Agent.getByName(targetId).stop("Slack");
+      await exports.Agent.getByName(targetId).stop("Slack", owner);
     }
     await reply(
       `Stopped ${ids.length} agent(s): ${ids.map((i) => `\`${i.slice(0, 8)}\``).join(", ")}`,
@@ -2623,7 +2620,7 @@ async function dispatchSlackMessage(
     task: command.text,
     model: DEFAULT_MODEL,
   });
-  await exports.Agent.getByName(record.id).start(record, replyTo, { message });
+  await startAgent(record, replyTo, { message });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);
   if (created) {
     await reply(

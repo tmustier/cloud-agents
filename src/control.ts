@@ -1,3 +1,4 @@
+import { startAgent } from "./start-agent";
 import type { E2bAccess } from "./e2b-api";
 import {
   E2B_NO_KEY,
@@ -3604,7 +3605,7 @@ export class Control extends DurableObject<Env> {
       model: DEFAULT_MODEL,
     });
     if (created) {
-      await exports.Agent.getByName(record.id).start(record);
+      await startAgent(record);
     }
     const text = `${jump.text} An agent is finding out why: ${origin}/a/${record.id}`;
     const delivery = await this.#messageInSlack(record.id, text);

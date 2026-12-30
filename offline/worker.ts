@@ -29,6 +29,27 @@ const WATCHDOG = {
 };
 
 export class Agent extends LiveAgent {
+  override async start(...args: Parameters<LiveAgent["start"]>) {
+    const [record] = args;
+    if (record.requestId === "interrupt-start") {
+      throw new Error("Start interrupted");
+    }
+    if (
+      (record.requestId === "reset-start" || record.requestId === "reset-after-task") &&
+      !this.ctx.storage.kv.get("reset")
+    ) {
+      if (record.requestId === "reset-after-task") {
+        await super.start(...args);
+      }
+      this.ctx.storage.kv.put("reset", true);
+      await this.ctx.storage.sync();
+      this.ctx.abort(
+        "Internal error in Durable Object storage caused object to be reset; reference = offline",
+      );
+    }
+    return super.start(...args);
+  }
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env, new NoContainer(), WATCHDOG);
   }

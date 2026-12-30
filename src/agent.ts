@@ -1,3 +1,4 @@
+import { startAgent } from "./start-agent";
 import { SailboxMachine } from "./sailbox-machine";
 import type { RemoteLease } from "./remote-machine";
 import { E2bMachine } from "./e2b-machine";
@@ -3218,7 +3219,7 @@ export class Agent extends DurableObject<Env> {
           const replyTo: ReplyTarget = wait
             ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
             : { agentId: self };
-          await exports.Agent.getByName(record.id).start(record, replyTo, first);
+          await startAgent(record, replyTo, first);
           if (wait) {
             const state = await api.readSignal(ChildResult, requestId, context);
             if (state !== undefined) {
@@ -3917,7 +3918,7 @@ export class Agent extends DurableObject<Env> {
             if (targetId === self) {
               continue;
             }
-            await exports.Agent.getByName(targetId).stop(self);
+            await exports.Agent.getByName(targetId).stop(self, owner);
             stopped.push(targetId);
           }
           return {
@@ -4346,7 +4347,7 @@ export class Agent extends DurableObject<Env> {
       if (first.usesSandboxSettings) {
         this.ctx.storage.kv.put("usesSandboxSettings", true);
       }
-      await this.ctx.storage.put("record", record);
+      this.ctx.storage.kv.put("record", record);
       this.#takeProject(first.project);
     }
     this.#ownerCache = activeRecord.owner;
@@ -5076,8 +5077,20 @@ export class Agent extends DurableObject<Env> {
     return changed;
   }
 
-  async stop(by: string): Promise<string | undefined> {
+  async stop(by: string, owner = by): Promise<string | undefined> {
     const warning = await this.#settleInOrder(async () => {
+      if (!this.ctx.storage.kv.get("record")) {
+        await this.#controlFor(owner).reportAgentState(owner, this.#selfId(), {
+          status: "stopped",
+          sandbox: false,
+          pendingApprovals: 0,
+          usageInput: 0,
+          usageOutput: 0,
+          usageCost: 0,
+          updatedAt: 0,
+        });
+        return undefined;
+      }
       this.ctx.storage.kv.put("stopped", true);
       await this.#abortRun(by);
       await this.#runnerTarget?.stop();
