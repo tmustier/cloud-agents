@@ -183,3 +183,41 @@ export async function leaveAfterViews(url: string): Promise<string> {
   }
   return "One press or swipe leaves a chat after its views, over a place or opened by its address";
 }
+
+/** Back from a question of the new agent screen to a chat whose code is still on its way. */
+export async function backWhileLoading(url: string): Promise<string> {
+  const page = await openInChrome(
+    `${url}/new`,
+    { width: 402, height: 812 },
+    `Object.defineProperty(navigator.serviceWorker, "controller", {value: null})`,
+    false,
+  );
+  const until = waitFor(page);
+  try {
+    const project = `document.querySelector('.start [aria-label="Project"]')`;
+    const asked = `document.querySelector('dialog[aria-label="New project"]')`;
+    await until(project);
+    await page.run(`{
+      history.replaceState(null, '', '/a/merged');
+      history.pushState({ inside: true, from: '/a/merged' }, '', '/new');
+      ${project}.click();
+    }`);
+    await until(`document.querySelector('.picker-new')`);
+    await page.run(`document.querySelector('.picker-new').click()`);
+    await until(`${asked}?.matches(':modal')`);
+    const release = await page.holdScripts();
+    await page.run("history.back()");
+    await until(`document.querySelector('main > .chat .cover')?.checkVisibility()`);
+    const { value: left } = await page.run(
+      `document.querySelector('dialog:modal')?.outerHTML.slice(0, 140) ?? null`,
+    );
+    if (left !== null) {
+      throw new Error(`An open dialog holds the page while the chat loads: ${String(left)}`);
+    }
+    await release();
+    await until(`document.querySelector('main > .agent')`);
+    return "Back from New project leaves no dialog over a chat that is still loading";
+  } finally {
+    await page.close();
+  }
+}

@@ -538,7 +538,10 @@ function Page() {
           {under !== "threads" && (
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
               <MediaShown value={!isOver}>
-                <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+                {/* React keeps the last screen of a Suspense, hidden with its open dialog, while the next one loads. */}
+                <Suspense key={under} fallback={<LoadingView title={title} />}>
+                  {placeShown()}
+                </Suspense>
               </MediaShown>
             </div>
           )}
@@ -547,6 +550,7 @@ function Page() {
             <StartingView id={route.id} task={name} />
           ) : route.id !== undefined ? (
             <Suspense
+              key="chat"
               fallback={
                 <LoadingView title={name ?? "Agent"}>
                   <div className="rows">
@@ -576,19 +580,19 @@ function Page() {
               />
             </Suspense>
           ) : route.models ? (
-            <Suspense fallback={<LoadingView title="Models" />}>
+            <Suspense key="models" fallback={<LoadingView title="Models" />}>
               <ModelsPage list={{ value: agents, problem }} />
             </Suspense>
           ) : route.cost ? (
-            <Suspense fallback={<LoadingView title="Cost" />}>
+            <Suspense key="cost" fallback={<LoadingView title="Cost" />}>
               <Cost list={{ value: agents, problem }} />
             </Suspense>
           ) : route.settings ? (
-            <Suspense fallback={<LoadingView title="Settings" />}>
+            <Suspense key="settings" fallback={<LoadingView title="Settings" />}>
               <Settings part={route.settingsPart} agents={agents} />
             </Suspense>
           ) : route.fresh || (!narrow && under === "threads") ? (
-            <Suspense fallback={<LoadingView title="New agent" />}>
+            <Suspense key="new" fallback={<LoadingView title="New agent" />}>
               <NewAgent
                 key={newKey}
                 models={models}
