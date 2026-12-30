@@ -609,6 +609,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".used button", "Costly");
       await until(`document.querySelector('.total').innerText.includes("$24.00 in")`);
       await until(`document.querySelector('.total').innerText.includes("in Costly")`);
+      await press(".used button", "D1 databases");
+      await until(`document.querySelector('.total').innerText.includes("for D1 databases")`);
+      expect(
+        (await page.run(`document.querySelector(".used .within button") === null`)).value,
+      ).toBe(true);
+      await press(".usage button", "Show every service");
+      await until(`document.querySelector('.used .within button')?.innerText === "D1 databases"`);
     });
     await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
     await worker.api("DELETE", `/projects/${project}`);
