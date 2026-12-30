@@ -187,6 +187,8 @@ const PANEL_EXIT_MS = 300;
 const WORKING_EXIT_MS = 180;
 const TO_END_EXIT_MS = 160;
 const TO_END_SPACE = 52 + 4;
+// agent-default (not a user rule): 2026-12-30 — a phone on its side with its keyboard up: suggestions there would leave no line of the chat.
+const SHORT_CHAT = 320;
 // agent-default (not a user rule): 2026-12-29 — how long a chat may be behind before it says so; most opens and returns catch up sooner.
 const BEHIND_MS = 2000;
 
@@ -297,6 +299,7 @@ export function Chat({
   );
   const [away, setAway] = useState(false);
   const [roomForArrow, setRoomForArrow] = useState(false);
+  const [isShort, setIsShort] = useState(false);
   const [isOpen, setOpen] = useState(busy);
   if (isOpen !== busy && (busy || !away)) {
     setOpen(busy);
@@ -794,6 +797,8 @@ export function Chat({
       const viewport = changes.find((change) => change.target === view);
       if (viewport !== undefined) {
         setRoomForArrow(viewport.contentRect.height >= TO_END_SPACE);
+        const height = viewport.target.closest(".chat")?.clientHeight ?? 0;
+        setIsShort(height > 0 && height < SHORT_CHAT);
       }
       if (view?.clientHeight === 0) {
         coveredAt.current ??= atEnd.current ? undefined : scrolledTo.current;
@@ -1919,7 +1924,7 @@ export function Chat({
               reserved={opened === undefined}
               ready={read !== undefined}
               catchingUp={stale && problem === undefined}
-              busy={busy || onTheirWay.length > 0}
+              busy={busy || isShort || onTheirWay.length > 0}
               onArchive={
                 isLanded &&
                 offered !== undefined &&

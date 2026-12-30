@@ -6390,6 +6390,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("offers what the owner may write next, and nothing under an answer to another agent", async () => {
+    const id = await start("Moved the backups. Left open: the second backup. Done");
+    const offered = ["now do the second backup too", "why is the second backup left open?"];
+    await vi.waitFor(async () => expect((await listing(id))?.["replies"]).toEqual(offered), WAIT);
+    const { page, press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelectorAll(".chat .next .step").length === 2`);
+      await page.resize({ width: 874, height: 201 });
+      await until(`document.querySelector(".chat .next .step") === null`);
+      await page.resize({ width: 402, height: 780 });
+      await until(`document.querySelectorAll(".chat .next .step").length === 2`);
+      await press(".chat .next .step");
+      await until(`document.querySelector(".dock .field")?.innerText.includes("${offered[0]}")`);
+    });
+    const before = Number((await listing(id))?.["saidThrough"]);
+    const text = "Left open: the release. Do I release it myself?";
+    await start(`/agent_send ${JSON.stringify({ id, text })}`);
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(Number(row?.["saidThrough"])).toBeGreaterThan(before);
+      expect(row).toMatchObject({ status: "idle", replies: [] });
+      expect(String(row?.["activity"])).toContain("source=agent");
+    }, WAIT);
+  });
+
   it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
     const id = await start(
       ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),

@@ -70,7 +70,7 @@ export function noteOf(gap: string, owner: string, asks: boolean): string {
   });
 }
 
-type Entry = Pick<EntryRecord, "kind" | "data" | "model">;
+export type Entry = Pick<EntryRecord, "kind" | "data" | "model">;
 
 /** Pi keeps what sends an agent back as a user's message without data; this says whose it is. */
 export function checkerOf({ kind, model }: Entry): { source: "check"; author: string } | undefined {
@@ -110,7 +110,7 @@ const clip = (text: string) =>
 /** Keeps what a conversation says from closing the tag it stands in. */
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
 
-const part = (name: string, text: string) => `<${name}>\n${quoted(text)}\n</${name}>`;
+export const part = (name: string, text: string) => `<${name}>\n${quoted(text)}\n</${name}>`;
 
 const SHOWS: ReadonlySet<string> = new Set(["send_file", "ui"]);
 
@@ -125,11 +125,19 @@ function shownIn(message: AssistantMessage): Array<string> {
   });
 }
 
-/** What the reader gets of a conversation, from its newest entry back; undefined when its end is no answer. */
-export async function readingOf(
+export type Exchange = {
+  /** The last few messages before the one the agent was woken with, oldest first. */
+  before: Array<string>;
+  woken: string;
+  answer: string;
+  /** What the agent sent beside its answer. */
+  shown: Array<string>;
+};
+
+/** The end of a conversation, from its newest entry back; undefined when that is no answer. */
+export async function lastExchange(
   newestFirst: AsyncIterable<Entry>,
-  asks: string,
-): Promise<Context | undefined> {
+): Promise<Exchange | undefined> {
   const before: Array<string> = [];
   const shown: Array<string> = [];
   let answer: string | undefined;
@@ -173,9 +181,21 @@ export async function readingOf(
       break;
     }
   }
-  if (answer === undefined || answer === "" || woken === undefined) {
+  return answer === undefined || answer === "" || woken === undefined
+    ? undefined
+    : { before, woken, answer, shown };
+}
+
+/** What the reader gets of a conversation; undefined when its end is no answer. */
+export async function readingOf(
+  newestFirst: AsyncIterable<Entry>,
+  asks: string,
+): Promise<Context | undefined> {
+  const exchange = await lastExchange(newestFirst);
+  if (exchange === undefined) {
     return undefined;
   }
+  const { before, woken, answer, shown } = exchange;
   const text = [
     ...(before.length === 0 ? [] : [part("conversation", before.join("\n\n"))]),
     part("woken_with", woken),

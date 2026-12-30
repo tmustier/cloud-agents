@@ -36,6 +36,7 @@ export async function answerModel(request: Request): Promise<Response> {
     named(body["messages"]) ??
     refreshed(body["messages"]) ??
     judged(body["messages"]) ??
+    suggested(body["messages"]) ??
     checked(body["messages"]) ??
     sorted(body["messages"]) ??
     told(body) ??
@@ -149,10 +150,29 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   ) {
     return undefined;
   }
-  const replies = needsAnswer ? ["Yes", "No"] : [];
   const first = /<first_message>\n([\s\S]*)\n<\/first_message>/.exec(asked)?.[1];
   const title = titleIn(first);
-  return { text: JSON.stringify({ title, status: answer, needsAnswer, replies, stillOpen: true }) };
+  return {
+    text: JSON.stringify({
+      title,
+      status: answer,
+      needsAnswer,
+      yesNo: needsAnswer,
+      stillOpen: true,
+    }),
+  };
+}
+
+/** What a model that writes the owner's next messages offers: more of an answer that says what is left open. */
+function suggested(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  const answer = /<last_answer>\n([\s\S]*)\n<\/last_answer>/.exec(asked)?.[1];
+  if (answer === undefined) {
+    return undefined;
+  }
+  const left = /Left open: ([^.]+)\./.exec(answer)?.[1];
+  const replies = left === undefined ? [] : [`now do ${left} too`, `why is ${left} left open?`];
+  return { text: JSON.stringify({ replies }) };
 }
 
 /** What a model that reads an answer before its owner does finds missing: why, where the owner asked for something broken. */

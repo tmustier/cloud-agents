@@ -488,7 +488,11 @@ const agents = [
     needsYou: "question",
     seenAt: now - 4 * HOUR,
     activity: "Offers three fonts to choose from",
-    replies: ["Use Inter", "Use Literata", "Show me both"],
+    replies: [
+      "show me the three side by side on a phone",
+      "drop the old font from those two pages too",
+      "why does Inter get hard to read in the small headings?",
+    ],
   }),
   agent("typo", "Typos on the about page", DAY, {
     repo: SITE,
@@ -1394,6 +1398,16 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       ),
       said(3, "rather not. beaches, a bit of reef, nothing touristy", start + 2 * MINUTE),
       answered(4, ROUTE, updatedAt),
+    ];
+  }
+  if (id === "choice") {
+    return [
+      said(1, task, start),
+      answered(
+        2,
+        "Inter, Literata and Newsreader all fit the page. I'd take **Literata**, as Inter gets hard to read in the small headings.\n\n**Left open:** the old font still loads on two pages, about 90 KB each.\n\nWhich of the three do you want?",
+        updatedAt,
+      ),
     ];
   }
   if (id === "sydney-dinner" || id === "sydney-itinerary") {

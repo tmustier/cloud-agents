@@ -169,6 +169,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
+import { nextMessagesContext, parseNextMessages } from "./next-messages";
 import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
 import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
@@ -766,6 +767,7 @@ export class Agent extends DurableObject<Env> {
   readonly #postingApprovals = new Map<string, string>();
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
+  readonly #suggesting = new Judging();
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
   readonly #antigravity: BridgeMachine;
   readonly #watchdog: Watchdog<TaskId>;
@@ -5120,6 +5122,19 @@ export class Agent extends DurableObject<Env> {
       }
       kv.delete("stopped");
       const record = kv.get<AgentRecord>("record");
+      const offered = kv.get<Outcome>("outcome")?.replies ?? [];
+      if (byOwner && offered.length > 0) {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({
+            event: "replies_followed",
+            agentId: record?.id,
+            count: offered.length,
+            used: offered.findIndex((reply) => text.startsWith(reply)),
+            isWhole: offered.includes(text.trim()),
+          }),
+        );
+      }
       this.#runAsked(
         text,
         isUser || (source !== "agent" && record?.parentId === undefined),
@@ -7243,10 +7258,17 @@ export class Agent extends DurableObject<Env> {
         // Only now: the owner was told of this question when it was asked.
         const before =
           asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
-        kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
+        const outcome = withOpenQuestion(kept, before);
+        // An answer to another agent stands last in the chat: a "Yes" under it would seem to go to that.
+        kv.put<Outcome>("outcome", outcome.owed ? outcome : { ...outcome, replies: [] });
       }
       await this.#takeTitle(title);
       await this.#report(record);
+      this.#suggesting.start(
+        ended.through,
+        (suggesting) => this.#suggestNext(record, suggesting),
+        () => {},
+      );
     };
     if (
       answer !== undefined &&
@@ -7335,6 +7357,52 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     await applyVerdict(judged, title, isStillOpen, open, now, answer?.text ?? "", asked.at);
+  }
+
+  /** Has the agent's own model write what its owner may want to send next, where the answer to them leaves that open. */
+  async #suggestNext(record: AgentRecord, signal: AbortSignal): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const isOpen = (outcome: Outcome | undefined): outcome is Outcome =>
+      outcome?.owed === true &&
+      outcome.replies.length === 0 &&
+      (kv.get<Array<Ask>>("asks")?.length ?? 0) === 0;
+    const before = kv.get<Outcome>("outcome");
+    const { answer } = await this.#lastSaid.get();
+    if (!isOpen(before) || answer === undefined) {
+      return;
+    }
+    const { provider, model: id } = answer.message;
+    const from =
+      provider === ANTIGRAVITY ? await this.#judgeOf(answer.message, record) : { provider, id };
+    const model = from === undefined ? undefined : this.#models.getModel(from.provider, from.id);
+    const context = await nextMessagesContext(this.#entriesBack());
+    if (model === undefined || context === undefined) {
+      return;
+    }
+    const message = await this.#models.completeSimple(model, context, {
+      reasoning: "low",
+      cacheRetention: "none",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+    });
+    await this.#bookUsage(model, message.usage);
+    const replies = message.stopReason === "stop" ? parseNextMessages(answerText(message)) : [];
+    const outcome = kv.get<Outcome>("outcome");
+    const isSame = isOpen(outcome) && outcome.through === before.through;
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "replies_suggested",
+        agentId: record.id,
+        count: replies.length,
+        isSame,
+        stopReason: message.stopReason,
+        ms: message.durationMs,
+      }),
+    );
+    if (isSame && replies.length > 0) {
+      kv.put<Outcome>("outcome", { ...outcome, replies });
+      await this.#report(record);
+    }
   }
 
   #keepOutcome(

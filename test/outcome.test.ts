@@ -54,7 +54,7 @@ describe("judging a run", () => {
       title: "Login fix",
       status: "Asks whether to open a pull request",
       needsAnswer: true,
-      replies: ["Yes", "No"],
+      yesNo: true,
     };
     const verdict = await judge(
       async () => said(`\`\`\`json\n${JSON.stringify(answer)}\n\`\`\``),
@@ -118,12 +118,15 @@ describe("judging a run", () => {
     expect(await refreshLine(undefined, previous, update)).toBe(previous);
   });
 
-  it("keeps three short replies on one line each, and drops those too long to send unread", () => {
-    const replies = ["Yes, go ahead", 4, "x".repeat(200), "No", "Later", "Never"];
-    const verdict = parseVerdict(
-      JSON.stringify({ needsAnswer: true, replies, status: "a ".repeat(200) }),
-    );
-    expect(verdict?.replies).toEqual(["Yes, go ahead", "No", "Later"]);
+  it("offers Yes and No for a question that one of them settles, and nothing else of its own", () => {
+    expect(verdictWith({ yesNo: true })?.replies).toEqual(["Yes", "No"]);
+    expect(verdictWith({ yesNo: false })?.replies).toEqual([]);
+    expect(verdictWith({ needsAnswer: false, yesNo: true })?.replies).toEqual([]);
+    expect(verdictWith({ replies: ["Yes, I'll release it"] })?.replies).toEqual([]);
+  });
+
+  it("keeps the status on one short line", () => {
+    const verdict = parseVerdict(JSON.stringify({ needsAnswer: true, status: "a ".repeat(200) }));
     expect(verdict?.line?.length).toBeLessThanOrEqual(120);
   });
 
@@ -142,8 +145,13 @@ describe("judging a run", () => {
   });
 });
 
-const verdictWith = (replies: Array<string>, more = {}) =>
-  parseVerdict(JSON.stringify({ needsAnswer: true, replies, ...more }));
+const verdictWith = (
+  more: Partial<Record<"needsAnswer" | "yesNo", boolean>> & {
+    status?: string;
+    title?: string;
+    replies?: Array<string>;
+  },
+) => parseVerdict(JSON.stringify({ needsAnswer: true, ...more }));
 
 describe("what a hostile conversation can do", () => {
   it("cannot close the tag its text stands in", () => {
@@ -154,13 +162,9 @@ describe("what a hostile conversation can do", () => {
     expect(text.match(/<first_message>/g)).toHaveLength(1);
   });
 
-  it("gets no reply through that hides what it says", () => {
-    const hidden = ["Yes\u202E", "N\u200Bo", "Sure\u0000", "Go\n\nDeploy", "\u{E0041}Yes"];
-    for (const reply of hidden) {
-      expect(verdictWith([reply])?.replies).toEqual([]);
-    }
-    expect(verdictWith([], { status: "Merged\u202E, \u200Bgreen" })?.line).toBe("Merged, green");
-    expect(verdictWith([], { title: "Login\u2066 fix" })?.title).toBe("Login fix");
+  it("gets no line through that hides what it says", () => {
+    expect(verdictWith({ status: "Merged\u202E, \u200Bgreen" })?.line).toBe("Merged, green");
+    expect(verdictWith({ title: "Login\u2066 fix" })?.title).toBe("Login fix");
   });
 });
 

@@ -2,7 +2,7 @@
 
 ## Summary
 
-The last answer has several readers. The owner usually sees it with the work folded. A smaller model can turn it into a list line and suggested replies. A child’s first answer travels back to its parent, not necessarily to the owner. A Slack reply goes to the input’s thread. A later wake is a **new turn**, not a subscription to every later answer. Those distinctions explain several otherwise surprising differences between interfaces.
+The last answer has several readers. The owner usually sees it with the work folded. A smaller model can turn it into a list line, and the agent’s own model can write [suggested messages](../chat/next-steps.md) from it. A child’s first answer travels back to its parent, not necessarily to the owner. A Slack reply goes to the input’s thread. A later wake is a **new turn**, not a subscription to every later answer. Those distinctions explain several otherwise surprising differences between interfaces.
 
 This describes the instructions and their effects. It is not a second prompt. The wording actually given to an agent lives in `src/agent.ts` (`buildPreamble`, tool descriptions), `src/agent-rules.ts`, `src/connector-policy.ts`, `src/answer-check.ts` and the tools available to that particular agent.
 

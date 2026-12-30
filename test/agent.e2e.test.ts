@@ -1068,6 +1068,27 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
 
+  it("offers messages of its own to send next after an answer that leaves something open", async ({
+    expect,
+  }) => {
+    const { agentId } = await runAgent(
+      "Don't use any tool. Reply with exactly this: The login page works again. **Left open:** the signup page fails the same way, and I don't know the cause yet.",
+      { model: SONNET },
+    );
+    await vi.waitFor(
+      async () => {
+        const { json } = await api("GET", "/agents");
+        const row = Array.isArray(json)
+          ? json.filter(isJsonObject).find(({ id }) => id === agentId)
+          : undefined;
+        const replies = Array.isArray(row?.["replies"]) ? row["replies"] : [];
+        expect(replies.length).toBeGreaterThan(0);
+        expect(replies.join("\n")).toMatch(/signup|login|cause/i);
+      },
+      { timeout: 60_000, interval: 2000 },
+    );
+  });
+
   it("asks its owner two things with answers to press, and goes on with both", async ({
     expect,
   }) => {

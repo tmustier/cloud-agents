@@ -2,7 +2,7 @@
 
 ## Summary
 
-An agent can put a specific decision to its owner with `ask_owner`. This makes a **question**, with a place to answer it in the chat (and in Focus), and a reason for it to stay in Needs you—even above a later failure so quiet sweeps spare the chat. An agent can also publish a live **plan** checklist (`plan`) while working, and maintain a **topics** strip (`where_it_stands`) when a conversation spans several ongoing threads. Finally, an agent can simply write a question in prose; a second model may suggest replies, and reading the answer clears that inference even if the owner does nothing else. Neither kind of question approves a waiting tool—see [Approvals](approvals.md).
+An agent can put a specific decision to its owner with `ask_owner`. This makes a **question**, with a place to answer it in the chat (and in Focus), and a reason for it to stay in Needs you—even above a later failure so quiet sweeps spare the chat. An agent can also publish a live **plan** checklist (`plan`) while working, and maintain a **topics** strip (`where_it_stands`) when a conversation spans several ongoing threads. Finally, an agent can simply write a question in prose; the page may offer replies, and reading the answer clears that inference even if the owner does nothing else. Neither kind of question approves a waiting tool—see [Approvals](approvals.md).
 
 | Where it came from | What you see | What one press does |
 | --- | --- | --- |
@@ -16,7 +16,8 @@ An agent can put a specific decision to its owner with `ask_owner`. This makes a
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The agent’s `plan` | A compact checklist (“Plan · 2 of 5”) while working or waiting on an open question | Read-only progress; disappears once work ends with no remaining steps. |
 | The agent’s `where_it_stands` | A “Topics” strip at the top of the chat (from two topics on) | Opens a panel grouped by state with “Reply” buttons on active topics. |
-| The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
+| An answer that ends on a yes/no question | “Yes” and “No” above the message box | Sends at once. |
+| Any other answer to the owner | Up to three messages they may want to send next, above the message box, written as they write | Goes into the message box to edit or send. |
 | Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
 
 There are no reply buttons in the list. A list row can say what is being asked; open the chat or Focus to answer.
@@ -114,9 +115,11 @@ Answering is sending a message, not an interruption of a tool call. The agent ca
 
 ### When it ends
 
-If there is no explicit question, the small model’s suggestions can arrive after the answer. They require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
+If there is no explicit question, suggestions can arrive a few seconds after the answer. A small model says what the answer came to, and whether a bare “Yes” or “No” settles what it asks. Otherwise the agent’s own model, at low effort, reads the last few messages and the answer, not the work, and writes up to three messages: a question about something the answer leaves unexplained, something it left open, or a step further. It may write none. An answer to another agent gets no suggestions, as that agent is the one it speaks to; an earlier question to the owner stays in the list without its buttons. After a wake that ended without a word, the suggestions for the answer before it stay.
 
-Source: `web/settled.ts`, `web/next-steps.tsx`, `src/outcome.ts` (`judge`, `attentionOf`), `src/agent.ts` (`#judgeRun`).
+Suggestions require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. So does a chat less than 320 pixels high, such as on a phone on its side with the keyboard up. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
+
+Source: `web/settled.ts`, `web/next-steps.tsx`, `src/next-messages.ts`, `src/outcome.ts` (`judge`, `attentionOf`), `src/agent.ts` (`#judgeRun`, `#suggestNext`).
 
 ## Variants
 

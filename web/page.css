@@ -6521,12 +6521,15 @@ img[data-awaited] {
 }
 
 .steps .step {
+  max-inline-size: min(100%, 420px);
   padding-block: 6px;
   border-radius: var(--round-card);
 }
 
 .step .gist {
   white-space: normal;
+  text-align: start;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 
@@ -6546,10 +6549,6 @@ img[data-awaited] {
   transition:
     var(--press),
     color var(--semantic-transition-feedback);
-}
-
-.steps > .step:last-child {
-  margin-inline-end: 12px;
 }
 
 .step::after {
