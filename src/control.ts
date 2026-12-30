@@ -1446,10 +1446,14 @@ export class Control extends DurableObject<Env> {
   }
 
   /** For an `Agent` that has its sandbox take a secret off a page: what the sandbox hands it in with. */
-  keepTicket(agentId: string, to: KeepIn): { ticket: string } | { error: string } {
+  keepTicket(
+    agentId: string,
+    to: KeepIn,
+    approved = false,
+  ): { ticket: string } | { error: string } {
     const problem = this.#cannotKeep(agentId, to);
     return problem === undefined
-      ? { ticket: this.#keepTickets.issue(agentId, to, Date.now()) }
+      ? { ticket: this.#keepTickets.issue(agentId, to, Date.now(), approved) }
       : { error: problem };
   }
 
@@ -1510,11 +1514,16 @@ export class Control extends DurableObject<Env> {
     ticket: string,
     kept: Kept,
   ): Promise<{ said: string } | { error: string }> {
-    const to = this.#keepTickets.redeem(agentId, ticket, Date.now());
-    if (to === undefined) {
+    const redeemed = this.#keepTickets.redeem(agentId, ticket, Date.now());
+    if (redeemed === undefined) {
       return { error: "This took too long, or was done already." };
     }
-    const problem = this.#cannotKeep(agentId, to);
+    const { to, approved } = redeemed;
+    const problem =
+      this.#cannotKeep(agentId, to) ??
+      (!approved && this.keepNeedsApproval(agentId, to)
+        ? "This now requires owner approval because a matching secret or app already exists. Call keep_secret again."
+        : undefined);
     const result =
       problem === undefined
         ? to.kind === "secret"
@@ -4826,6 +4835,8 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     const cleanName = name && name.trim() !== "" ? name.trim() : id;
     const cleanCwd = defaultCwd && defaultCwd.trim() !== "" ? defaultCwd.trim() : null;
+    const existing = this.getRunner(owner, id);
+    const rotating = existing !== undefined && existing.revokedAt === undefined;
     this.ctx.storage.sql.exec(
       `INSERT INTO runners (id, owner, name, token_hash, default_cwd, online, created_at, revoked_at)
        VALUES (?, ?, ?, ?, ?, 0, ?, NULL)
@@ -4842,11 +4853,28 @@ export class Control extends DurableObject<Env> {
       now,
     );
     await exports.Directory.getByName("directory").registerRunnerToken(owner, id, tokenHash);
+    if (rotating) {
+      await exports.Runner.getByName(runnerDoName(owner, id))
+        .disconnect("runner token rotated")
+        .catch(() => {});
+    }
     const saved = this.getRunner(owner, id);
     if (saved === undefined) {
       throw new Error(`Failed to save runner ${id}`);
     }
     return { runner: saved, token };
+  }
+
+  /** Active runner token hash while not revoked; undefined when unknown or revoked. */
+  runnerTokenHash(owner: string, id: string): string | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ token_hash: string }>(
+        "SELECT token_hash FROM runners WHERE owner = ? AND id = ? AND revoked_at IS NULL",
+        owner,
+        id,
+      )
+      .toArray()[0];
+    return row?.token_hash;
   }
 
   /** Starts a watch for an agent. Refusals come back as text, for the agent to read. */

@@ -31,8 +31,13 @@ export function LivePage({
   );
   const [height, setHeight] = useState<number>();
   const ready = useRef(false);
+  const interacted = useRef(false);
+  const loads = useRef(0);
   const [failed, setFailed] = useState(false);
-  useUnmeasured(option === undefined && !failed && height === undefined && held === undefined);
+  const [stopped, setStopped] = useState(false);
+  useUnmeasured(
+    option === undefined && !failed && !stopped && height === undefined && held === undefined,
+  );
   const latest = useRef({ option, onHeight });
   const [tell] = useState(
     () =>
@@ -51,8 +56,13 @@ export function LivePage({
   useEffect(() => tell({ kind: "scheme", scheme }), [scheme, tell]);
   // Not once painted: a frame that loads fast would speak before anyone listens.
   useLayoutEffect(() => {
+    const noteFocus = () => {
+      if (document.activeElement === frame.current) {
+        interacted.current = true;
+      }
+    };
     const hear = (event: MessageEvent<unknown>) => {
-      if (event.source === null || event.source !== frame.current?.contentWindow) {
+      if (stopped || event.source === null || event.source !== frame.current?.contentWindow) {
         return;
       }
       const message = said(event.data);
@@ -64,6 +74,14 @@ export function LivePage({
         }
         latest.current.onHeight?.(message.height);
       } else if (message?.kind === "answer") {
+        noteFocus();
+        if (
+          message.answer !== undefined &&
+          message.answer.text.trim() !== "" &&
+          !interacted.current
+        ) {
+          return;
+        }
         answers?.offer(id, message.answer);
       } else if (message?.kind === "ready") {
         ready.current = true;
@@ -73,13 +91,22 @@ export function LivePage({
         answers?.loaded(id);
       }
     };
+    window.addEventListener("blur", noteFocus);
     window.addEventListener("message", hear);
     const leave = answers?.join(id, tell);
     return () => {
+      window.removeEventListener("blur", noteFocus);
       window.removeEventListener("message", hear);
       leave?.();
     };
-  }, [answers, id, src, tell]);
+  }, [answers, id, src, stopped, tell]);
+  if (stopped) {
+    return (
+      <div className="live-page" role="status">
+        This page tried to navigate elsewhere and was stopped.
+      </div>
+    );
+  }
   return (
     <iframe
       ref={frame}
@@ -90,13 +117,21 @@ export function LivePage({
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       data-drawn={height !== undefined}
-      onLoad={() =>
+      onFocus={() => {
+        interacted.current = true;
+      }}
+      onLoad={() => {
+        loads.current += 1;
+        if (loads.current > 1) {
+          setStopped(true);
+          return;
+        }
         requestAnimationFrame(() => {
           if (!ready.current) {
             setFailed(true);
           }
-        })
-      }
+        });
+      }}
       style={{ blockSize: height ?? held }}
     />
   );

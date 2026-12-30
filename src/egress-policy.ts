@@ -125,6 +125,9 @@ export function buildsRequestAllowed(method: string, path: string): boolean {
   }
   return (
     /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(path) ||
+    /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/workers\/[a-zA-Z0-9_-]+\/builds\/[a-zA-Z0-9_-]+\/retry$/i.test(
+      path,
+    ) ||
     /^\/client\/v4\/accounts\/[a-f0-9]+\/builds\/triggers\/[a-zA-Z0-9_-]+\/builds$/i.test(path)
   );
 }
@@ -157,6 +160,64 @@ function decodePath(rawPath: string): string | undefined {
     decoded.push(segment);
   }
   return decoded.join("/").toLowerCase();
+}
+
+const GITHUB_PROTECTED_GRAPHQL_MUTATIONS =
+  /\b(?:createCommitOnBranch|updateRef|updateRefs|createRef|deleteRef|createBranchProtectionRule|updateBranchProtectionRule|deleteBranchProtectionRule|createRepositoryRuleset|updateRepositoryRuleset|deleteRepositoryRuleset|updateRepository|deleteRepository|transferRepository|createDeployment|createEnvironment|updateEnvironment|deleteEnvironment|mergeBranch|mergePullRequest|updatePullRequestBranch|enablePullRequestAutoMerge)\b/i;
+
+/** Strips GraphQL comments and string literals so operation/mutation field checks cannot be fooled by strings. */
+function stripGraphQLCommentsAndStrings(query: string): string {
+  return query
+    .replaceAll(/"""[\s\S]*?"""/g, '""')
+    .replaceAll(/"(?:\\.|[^"\\\r\n])*"/g, '""')
+    .replaceAll(/#[^\r\n]*/g, "");
+}
+
+/** Whether `request` targets GitHub's GraphQL endpoint (`POST https://api.github.com/graphql`). */
+export function isGitHubGraphQLRequest(method: string, host: string, path: string): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    host.toLowerCase().replace(/\.+$/, "") === "api.github.com" &&
+    decodePath(path) === "/graphql"
+  );
+}
+
+/**
+ * Whether a GitHub GraphQL request from an unrelated sandbox could mutate a protected repository.
+ * Fails closed on malformed JSON; allows read-only queries and non-git/non-protected mutations (e.g. PR/issue creation on other repos).
+ */
+export function isGitHubGraphQLWriteBlocked(
+  bodyText: string,
+  protectedRepos: ReadonlyArray<string>,
+): boolean {
+  if (protectedRepos.length === 0) {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return true;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return true;
+  }
+  const query = "query" in parsed ? parsed.query : undefined;
+  if (typeof query !== "string" || query.trim() === "") {
+    return true;
+  }
+  const stripped = stripGraphQLCommentsAndStrings(query);
+  if (!/\bmutation\b/i.test(stripped)) {
+    return false;
+  }
+  if (GITHUB_PROTECTED_GRAPHQL_MUTATIONS.test(stripped)) {
+    return true;
+  }
+  const lowerBody = bodyText.toLowerCase();
+  return protectedRepos.some((repo) => {
+    const target = repo.trim().toLowerCase();
+    return target !== "" && lowerBody.includes(target);
+  });
 }
 
 /** Whether `request` writes to `repo` on github.com or api.github.com. */

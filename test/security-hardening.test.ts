@@ -104,11 +104,15 @@ describe("live-service security hardening", () => {
     expect(
       c.keepNeedsApproval(withRepo, { kind: "app", connector: "gmail", purpose: "send" }),
     ).toBe(true);
-    const secondTicket = c.keepTicket(withRepo, {
-      kind: "app",
-      connector: "gmail",
-      purpose: "send",
-    });
+    const secondTicket = c.keepTicket(
+      withRepo,
+      {
+        kind: "app",
+        connector: "gmail",
+        purpose: "send",
+      },
+      true,
+    );
     expect("ticket" in secondTicket).toBe(true);
     if ("ticket" in secondTicket) {
       expect(

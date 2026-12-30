@@ -4,6 +4,7 @@ import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { formatError, isJsonObject } from "./parse";
+import { missingMethod } from "./session-queries";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,
@@ -19,6 +20,7 @@ type DaemonAttachment = {
   epoch: number;
   owner: string;
   runnerId: string;
+  tokenHash?: string;
   connectedAt: number;
   network?: boolean;
   connect?: boolean;
@@ -68,7 +70,41 @@ export class Runner extends DurableObject<Env> {
     return this.#sharing(tunnel) !== undefined;
   }
 
+  async #daemonIfAuthorized(meta: RunnerMeta): Promise<WebSocket | undefined> {
+    const daemon = meta.epoch > 0 ? this.#activeDaemon(meta.epoch) : undefined;
+    if (daemon === undefined) {
+      return undefined;
+    }
+    const control = exports.Control.getByName(controlNameForOwner(meta.owner, this.env.OWNER));
+    const activeHash = await control
+      .runnerTokenHash(meta.owner, meta.runnerId)
+      .catch((error: unknown) => {
+        if (missingMethod(error, "runnerTokenHash")) {
+          return "unknown" as const;
+        }
+        throw error;
+      });
+    if (activeHash === "unknown") {
+      return daemon;
+    }
+    const attachment = readAttachment(daemon);
+    if (
+      activeHash === undefined ||
+      (attachment?.role === "daemon" &&
+        attachment.tokenHash !== undefined &&
+        attachment.tokenHash !== activeHash)
+    ) {
+      await this.disconnect("runner token invalid");
+      return undefined;
+    }
+    return daemon;
+  }
+
   async route(request: Request): Promise<Response> {
+    const meta = this.#meta();
+    if ((await this.#daemonIfAuthorized(meta)) === undefined) {
+      return new Response("Runner isn't sharing its network", { status: 503 });
+    }
     const daemon = this.#sharing();
     if (daemon === undefined) {
       return new Response("Runner isn't sharing its network", { status: 503 });
@@ -134,6 +170,9 @@ export class Runner extends DurableObject<Env> {
         return new Response(null, { status: 400 });
       }
       const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+      if ((await this.#daemonIfAuthorized(this.#meta())) === undefined) {
+        return new Response(null, { status: 503 });
+      }
       const { runners } = await control.forwarding(agentId);
       const daemon = this.#sharing(true);
       if (!daemon || !runners.includes(runnerId)) {
@@ -153,6 +192,7 @@ export class Runner extends DurableObject<Env> {
     if (url.pathname === "/connect") {
       const owner = request.headers.get("x-runner-owner") ?? this.#meta().owner;
       const runnerId = request.headers.get("x-runner-id") ?? this.#meta().runnerId;
+      const tokenHash = request.headers.get("x-runner-token-hash") ?? undefined;
       const prev = this.#meta();
       const nextEpoch = prev.epoch + 1;
       const nextMeta: RunnerMeta = { owner, runnerId, epoch: nextEpoch };
@@ -176,6 +216,7 @@ export class Runner extends DurableObject<Env> {
         epoch: nextEpoch,
         owner,
         runnerId,
+        ...(tokenHash !== undefined && tokenHash !== "" && { tokenHash }),
         connectedAt: Date.now(),
       };
       this.ctx.acceptWebSocket(server, ["daemon", `daemon:${nextEpoch}`]);
@@ -186,7 +227,7 @@ export class Runner extends DurableObject<Env> {
 
     if (url.pathname === "/session") {
       const meta = this.#meta();
-      const daemon = meta.epoch > 0 ? this.#activeDaemon(meta.epoch) : undefined;
+      const daemon = await this.#daemonIfAuthorized(meta);
       if (daemon === undefined) {
         return new Response(`Runner ${meta.runnerId} is offline`, { status: 503 });
       }

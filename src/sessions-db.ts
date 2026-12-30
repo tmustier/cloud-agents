@@ -1,6 +1,7 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
+import { objectName } from "./object-name";
 import { formatError } from "./parse";
 import { MAX_ROWS } from "./session-query";
 import { missingMethod } from "./session-queries";
@@ -25,15 +26,21 @@ const ARCHIVE_CHARS = 8_000_000;
 const ROLLBACK = new Error("Every query is rolled back");
 
 /** Whole texts from an agent's transcript; none from an agent on a release before it could give them. */
-const fetchTexts: FetchTexts = (agentId, refs) =>
-  exports.Agent.getByName(agentId)
-    .sessionTexts(refs)
-    .catch((error: unknown) => {
-      if (missingMethod(error, "sessionTexts")) {
-        return refs.map(() => null);
-      }
-      throw error;
-    });
+const fetchTextsFor =
+  (owns: (agentId: string) => boolean, expectedOwner?: string): FetchTexts =>
+  (agentId, refs) => {
+    if (!owns(agentId)) {
+      return Promise.resolve(refs.map(() => null));
+    }
+    return exports.Agent.getByName(agentId)
+      .sessionTexts(refs, expectedOwner)
+      .catch((error: unknown) => {
+        if (missingMethod(error, "sessionTexts")) {
+          return refs.map(() => null);
+        }
+        throw error;
+      });
+  };
 
 type Copying = {
   owner: string;
@@ -56,7 +63,13 @@ export class Sessions extends DurableObject<Env> {
   }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    objectName(ctx);
     this.#store = new SessionStore(ctx.storage.sql);
+  }
+
+  #fetchTexts(owner?: string): FetchTexts {
+    const expectedOwner = owner ?? objectName(this.ctx);
+    return fetchTextsFor((agentId) => this.#store.ownsAgent(agentId), expectedOwner);
   }
 
   keepSandboxEvent(agentId: string, at: number, event: SandboxEvent): void {
@@ -88,7 +101,11 @@ export class Sessions extends DurableObject<Env> {
   /** A page of `table` after `after`, with each trimmed text fetched whole from its agent's transcript. */
   async exportPage(table: string, after: Array<SqlValue> | undefined) {
     const page = this.#store.exportPage(table, after, EXPORT_PAGE_CHARS);
-    const { rows, notFetched } = await wholeTexts(page.rows, fetchTexts, Number.POSITIVE_INFINITY);
+    const { rows, notFetched } = await wholeTexts(
+      page.rows,
+      this.#fetchTexts(),
+      Number.POSITIVE_INFINITY,
+    );
     return { ...page, rows, notFetched };
   }
 
@@ -149,7 +166,7 @@ export class Sessions extends DurableObject<Env> {
     }
     const { rows, notFetched } = await wholeTexts(
       batch.messages.rows,
-      fetchTexts,
+      this.#fetchTexts(owner),
       Number.POSITIVE_INFINITY,
     );
     const put = async (table: string, page: typeof batch.messages) =>
@@ -259,7 +276,7 @@ export class Sessions extends DurableObject<Env> {
     if (found === undefined) {
       throw new Error("The query gave no result");
     }
-    const { rows, notFetched } = await wholeTexts(found.rows, fetchTexts, FETCHED_TEXTS);
+    const { rows, notFetched } = await wholeTexts(found.rows, this.#fetchTexts(), FETCHED_TEXTS);
     return { ...found, rows: shownCells(rows), ...(notFetched > 0 && { notFetched }) };
   }
 }

@@ -78,8 +78,9 @@ describe("taking a secret off a page", () => {
     const to: KeepIn = { kind: "secret", name: "KEY", use: { kind: "env" } };
     const ticket = tickets.issue("a", to, 0);
     expect(tickets.redeem("b", ticket, 1)).toBeUndefined();
-    expect(tickets.redeem("a", ticket, 1)).toEqual(to);
+    expect(tickets.redeem("a", ticket, 1)).toEqual({ to, approved: false });
     expect(tickets.redeem("a", ticket, 1)).toBeUndefined();
+    expect(tickets.redeem("a", tickets.issue("a", to, 0, true), 1)).toEqual({ to, approved: true });
     expect(tickets.redeem("a", tickets.issue("a", to, 0), 120_000)).toBeUndefined();
     tickets.note("a", to);
     tickets.note("a", to);

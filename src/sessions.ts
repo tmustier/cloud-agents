@@ -530,6 +530,14 @@ export class SessionStore {
     this.#sql.exec("PRAGMA optimize(0x10002)").toArray();
   }
 
+  ownsAgent(agentId: string): boolean {
+    return (
+      this.#sql
+        .exec<{ ok: number }>("SELECT 1 AS ok FROM agents WHERE agent_id = ? LIMIT 1", agentId)
+        .toArray().length > 0
+    );
+  }
+
   addSandboxEvent(
     agentId: string,
     at: number,

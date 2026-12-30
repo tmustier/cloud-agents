@@ -12,7 +12,14 @@ vi.mock("cloudflare:workers", () => ({
       readonly env: unknown,
     ) {}
   },
-  exports: { Control: { getByName: () => ({ updateRunnerPresence: presence }) } },
+  exports: {
+    Control: {
+      getByName: () => ({
+        updateRunnerPresence: presence,
+        runnerTokenHash: async () => "valid-hash",
+      }),
+    },
+  },
 }));
 
 function fake<T>(parts: unknown): T {

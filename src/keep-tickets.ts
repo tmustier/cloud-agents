@@ -28,35 +28,49 @@ export class KeepTickets {
   constructor(sql: Sql) {
     this.#sql = sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS keep_tickets (
-      ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, goes TEXT NOT NULL, until INTEGER NOT NULL)`);
+      ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, goes TEXT NOT NULL, until INTEGER NOT NULL,
+      approved INTEGER NOT NULL DEFAULT 0)`);
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(keep_tickets)").toArray();
+    if (!columns.some(({ name }) => name === "approved")) {
+      sql.exec("ALTER TABLE keep_tickets ADD COLUMN approved INTEGER NOT NULL DEFAULT 0");
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS kept_by (
       agent_id TEXT NOT NULL, goes TEXT NOT NULL, PRIMARY KEY (agent_id, goes))`);
   }
 
   /** What the agent's sandbox hands in the value with, once. */
-  issue(agentId: string, to: KeepIn, now: number): string {
+  issue(agentId: string, to: KeepIn, now: number, approved = false): string {
     this.#sql.exec("DELETE FROM keep_tickets WHERE until <= ?", now);
     const ticket = crypto.randomUUID();
     this.#sql.exec(
-      "INSERT INTO keep_tickets (ticket, agent_id, goes, until) VALUES (?, ?, ?, ?)",
+      "INSERT INTO keep_tickets (ticket, agent_id, goes, until, approved) VALUES (?, ?, ?, ?, ?)",
       ticket,
       agentId,
       JSON.stringify(to),
       now + TICKET_MS,
+      approved ? 1 : 0,
     );
     return ticket;
   }
 
-  redeem(agentId: string, ticket: string, now: number): KeepIn | undefined {
+  redeem(
+    agentId: string,
+    ticket: string,
+    now: number,
+  ): { to: KeepIn; approved: boolean } | undefined {
     const [row] = this.#sql
-      .exec<{ goes: string }>(
-        "DELETE FROM keep_tickets WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING goes",
+      .exec<{ goes: string; approved: number }>(
+        "DELETE FROM keep_tickets WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING goes, approved",
         ticket,
         agentId,
         now,
       )
       .toArray();
-    return row === undefined ? undefined : parseKeepIn(row.goes);
+    if (row === undefined) {
+      return undefined;
+    }
+    const to = parseKeepIn(row.goes);
+    return to === undefined ? undefined : { to, approved: row.approved === 1 };
   }
 
   note(agentId: string, to: KeepIn): void {

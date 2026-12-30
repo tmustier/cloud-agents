@@ -17,6 +17,13 @@ const MAX_ZOOM = 19;
 // agent-default (not a user rule): 2026-12-27 — map tiles change rarely; cache for a week (also satisfies OSM's >=7d policy).
 const TILE_CACHE = "private, max-age=604800, immutable";
 const TILE_USER_AGENT = "cloud-agents/1.0 (+https://github.com/tmustier/cloud-agents-oss)";
+const RASTER_TILE_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/avif",
+  "image/gif",
+]);
 
 /** Parses `/tiles/:style/:z/:x/:y` path parts; returns undefined when any coordinate is out of bounds. */
 export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | undefined {
@@ -119,13 +126,19 @@ export async function tileAnswer(
       headers: { "cache-control": "no-store" },
     });
   }
-  const contentType = response.headers.get("content-type")?.startsWith("image/")
-    ? (response.headers.get("content-type") ?? "image/png")
-    : "image/png";
+  const rawType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (rawType !== "" && !RASTER_TILE_TYPES.has(rawType)) {
+    return new Response("unsupported tile type", {
+      status: 502,
+      headers: { "cache-control": "no-store" },
+    });
+  }
+  const contentType = rawType === "" ? "image/png" : rawType;
   const answer = new Response(response.body, {
     headers: {
       "cache-control": TILE_CACHE,
       "content-type": contentType,
+      "content-security-policy": "default-src 'none'; sandbox",
       "x-content-type-options": "nosniff",
     },
   });

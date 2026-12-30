@@ -1263,13 +1263,15 @@ export class Agent extends DurableObject<Env> {
                 return true;
               }
               // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
-              if (
-                tool === "agent_start" &&
-                typeof args["target"] === "string" &&
-                args["target"].startsWith("runner:")
-              ) {
-                const current = await this.ctx.storage.get<AgentRecord>("record");
-                return usesAntigravity(owner, agentId, current);
+              if (tool === "agent_start" && typeof args["target"] === "string") {
+                try {
+                  if (parseAgentTarget(args["target"]).kind === "runner") {
+                    const current = await this.ctx.storage.get<AgentRecord>("record");
+                    return usesAntigravity(owner, agentId, current);
+                  }
+                } catch {
+                  // Invalid targets are rejected by agent_start itself without an approval card.
+                }
               }
               return false;
             },
@@ -2991,12 +2993,17 @@ export class Agent extends DurableObject<Env> {
   #keepSecretTool(self: string): ToolRegistration {
     return {
       ...KEEP_SECRET_TOOL,
-      execute: async (args) => {
+      execute: async (args, api, context) => {
         const keeping = parseKeeping(args);
         if (keeping instanceof Error) {
           return toolSays(`${keeping.message} Nothing was pressed.`, true);
         }
-        const made = await (await this.#control()).keepTicket(self, keeping.to);
+        const normalizedArgs = isJsonObject(args)
+          ? { ...args, site: keeping.from.site }
+          : { site: keeping.from.site };
+        const { key } = await approvalVersion(api, context, KEEP_SECRET, normalizedArgs);
+        const approved = this.#approvalReceipts.has(String(api.taskId), key);
+        const made = await (await this.#control()).keepTicket(self, keeping.to, approved);
         if ("error" in made) {
           return toolSays(`${made.error} Nothing was pressed.`, true);
         }
@@ -6271,8 +6278,10 @@ export class Agent extends DurableObject<Env> {
   /** The whole text of each message at `refs` in this transcript, as the sessions database had it; null where none is. */
   async sessionTexts(
     refs: ReadonlyArray<{ entry: number; seq: number }>,
+    expectedOwner?: string,
   ): Promise<Array<string | null>> {
-    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined || (expectedOwner !== undefined && record.owner !== expectedOwner)) {
       return refs.map(() => null);
     }
     const session = this.harness.session();

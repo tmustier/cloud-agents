@@ -42,6 +42,7 @@ import {
 import {
   controlNameForOwner,
   extractBearerToken,
+  hashToken,
   searchNameForOwner,
   timingSafeEqualStrings,
 } from "./auth";
@@ -334,8 +335,16 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (isPortalHost(url.hostname, env.PORTAL_DOMAIN)) {
-      return answerPortal(request, await portalSettings(env), ({ agent }, asked) =>
-        exports.Agent.getByName(agent).fetch(asked),
+      return answerPortal(
+        request,
+        await portalSettings(env),
+        ({ agent }, asked) => exports.Agent.getByName(agent).fetch(asked),
+        async (portalOwner) => {
+          const user = await getDirectory().user(portalOwner);
+          return portalOwner === env.OWNER
+            ? user?.disabledAt === undefined
+            : user !== undefined && user.disabledAt === undefined;
+        },
       );
     }
     // OAuth providers redirect here; Directory routes the state parameter to the initiating owner's Control DO.
@@ -445,7 +454,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   if (web.kind === "portal") {
     const { owner } = principal;
     const agent = await controlForOwner(owner, env.OWNER).agent(owner, web.place.agent);
-    const opened = await portalEntrance(agent, web.place.port, web.path, env);
+    const opened = await portalEntrance(agent, web.place.port, web.path, env, owner);
     return opened === undefined
       ? notePage(
           404,
@@ -2458,7 +2467,7 @@ async function answerApi(
         const { open, close } = await readJsonObject(request);
         if (typeof open === "number" && isPort(open)) {
           const record = await control.agent(owner, id);
-          const opened = await portalEntrance(record, open, undefined, env);
+          const opened = await portalEntrance(record, open, undefined, env, owner);
           return opened === undefined
             ? json({ error: "This portal is closed." }, 404)
             : json(opened);
@@ -2701,6 +2710,7 @@ async function handleRunnerConnect(
   headers.delete("authorization");
   headers.set("x-runner-owner", runnerAuth.owner);
   headers.set("x-runner-id", runnerAuth.runnerId);
+  headers.set("x-runner-token-hash", await hashToken(token));
   return runner.fetch(new Request("https://runner.internal/connect", { headers }));
 }
 

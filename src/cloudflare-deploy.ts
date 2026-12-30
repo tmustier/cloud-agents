@@ -299,6 +299,12 @@ function checkObservabilityQuery(operation: string, body: JsonObject): void {
     Array.isArray(filters),
     "Observability queries must filter by an unprotected service",
   );
+  const combination = isJsonObject(params) ? params["filterCombination"] : undefined;
+  ensureAllowed(
+    combination === undefined ||
+      (typeof combination === "string" && combination.toLowerCase() === "and"),
+    "Observability queries must use AND filterCombination",
+  );
   let hasUnprotectedService = false;
   for (const filter of filters) {
     ensureAllowed(isJsonObject(filter), "Invalid observability filter");
@@ -306,6 +312,12 @@ function checkObservabilityQuery(operation: string, body: JsonObject): void {
     const op = filter["operation"];
     const value = filter["value"];
     if (typeof value === "string" && isProtected(value.toLowerCase())) {
+      throw new Refused("Cannot query logs of protected cloud-agents Workers");
+    }
+    if (
+      Array.isArray(value) &&
+      value.some((item) => typeof item === "string" && isProtected(item.toLowerCase()))
+    ) {
       throw new Refused("Cannot query logs of protected cloud-agents Workers");
     }
     if (
