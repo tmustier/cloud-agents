@@ -158,8 +158,11 @@ async function answerOf<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-async function read<T>(path: string): Promise<T> {
-  const response = await call(path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const response = await call(path, {
+    signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+  });
   return answerOf<T>(response);
 }
 
@@ -382,7 +385,8 @@ export const api = {
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
-  search: (text: string) => read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`),
+  search: (text: string, signal: AbortSignal) =>
+    read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`, signal),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {
     task: string;
