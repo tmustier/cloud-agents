@@ -23,6 +23,7 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { onSecond } from "./seconds.ts";
+import { ownerSignal } from "./owner.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -31,16 +32,12 @@ import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
-  beginListRead,
   claimWarmStream,
   fetchAhead,
-  forgetAll,
   isBootedChat,
   keep,
   kept,
   noteSignedIn,
-  onForget,
-  stillSignedInHere,
   storeList,
   storedList,
   storedModels,
@@ -498,20 +495,6 @@ export function useAgents() {
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
   const isSlow = useRef(false);
-  useEffect(() => {
-    const reset = () => {
-      latest.current++;
-      isAsking.current = false;
-      confirmed.current = undefined;
-      optimistic.current = false;
-      setAgents(undefined);
-      setApprovals({ waiting: [], problem: undefined });
-    };
-    const callbacks = onForget(reset);
-    return () => {
-      callbacks.delete(reset);
-    };
-  }, []);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
       return;
@@ -548,13 +531,15 @@ export function useAgents() {
     }, SLOW_MS);
     try {
       const before = confirmed.current;
-      beginListRead();
       const answer = await api.list(before?.cursor);
-      if (request !== latest.current || !stillSignedInHere()) {
+      if (request !== latest.current || ownerSignal.aborted) {
         return;
       }
       lastRead.current = Date.now();
       noteSignedIn(answer.owner);
+      if (ownerSignal.aborted) {
+        return;
+      }
       const recovered = hasFailed.current;
       if (recovered) {
         hasFailed.current = false;
@@ -597,13 +582,10 @@ export function useAgents() {
         startTransition(show);
       }
     } catch (error) {
-      if (request !== latest.current || !stillSignedInHere()) {
+      if (request !== latest.current || ownerSignal.aborted) {
         return;
       }
       const problem = problemOf(error);
-      if (problem.signedOut) {
-        forgetAll();
-      }
       hasFailed.current = true;
       setProblem(withAge(problem));
     } finally {
