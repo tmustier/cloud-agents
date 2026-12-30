@@ -68,6 +68,11 @@ export function isRowUnread(node: AgentNode, now: number): boolean {
   return agent.unread === true || (agent.later !== undefined && isBack(agent, familyOf(node), now));
 }
 
+/** Whether the family has something unread, including a return timed by its owner. */
+export function isReady(node: AgentNode, now: number): boolean {
+  return signOf(node) === "unread" || isBack(node.agent, familyOf(node), now);
+}
+
 function sectionOf(
   node: AgentNode,
   now: number,
@@ -93,10 +98,10 @@ function sectionOf(
   if (needsOwner(node, now)) {
     return "needsYou";
   }
-  const sign = signOf(node);
-  if (sign === "unread" || isBack(agent, family, now)) {
+  if (isReady(node, now)) {
     return "ready";
   }
+  const sign = signOf(node);
   if (sign === "working" || sign === "retrying") {
     return "working";
   }

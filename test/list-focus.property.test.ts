@@ -243,6 +243,27 @@ it("a second timed return gets its own card, even when the thread has not spoken
   );
 });
 
+it("pinning any member leaves the same timed reminder in Focus until it is read", async () => {
+  await fc.assert(
+    fc.property(
+      fc.boolean(),
+      fc.integer({ min: -day, max: day }),
+      fc.boolean(),
+      (pinHead, ago, seen) => {
+        const until = now - ago;
+        const rows = [
+          row("head", { later: { at: now - day - 1, until }, seenAt: seen ? now : now - day - 2 }),
+          row("helper", { parentId: "head" }),
+        ];
+        const before = deck(rows).map(({ key }) => key);
+        const pinned = rows.map((agent, i) => ({ ...agent, pinned: (i === 0) === pinHead }));
+        expect(before).toHaveLength(Number(!seen && until <= now));
+        expect(deck(pinned).map(({ key }) => key)).toEqual(before);
+      },
+    ),
+  );
+});
+
 it("marking a result unread after Got it makes it visible in Focus again", async () => {
   await fc.assert(
     fc.property(fc.integer({ min: 1, max: 40 }), fc.nat(day), (saidThrough, ago) => {
