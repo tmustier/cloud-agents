@@ -7363,6 +7363,7 @@ dialog.later {
 }
 
 .setup-line > svg {
+  --provider-mark-size: 20px;
   flex: none;
   inline-size: 20px;
   block-size: 20px;
@@ -7767,8 +7768,22 @@ button.setup-line:is(:active, [data-popup-open]) {
 .picker-list [role="group"] > :first-child {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding-inline: 12px;
+}
+
+.picker-list [role="group"] > :first-child > svg {
+  --provider-mark-size: 16px;
+  --radius-symbol-inset: 0;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 2px;
+}
+
+.picker-list [data-indented] > :first-child:not(:has(> svg)),
+.picker-list [data-indented] > .pick-row {
+  padding-inline-start: 44px;
 }
 
 .pick-row {

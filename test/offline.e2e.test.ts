@@ -3813,6 +3813,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets the big cloud on Focus be pressed to squish and released to pop and scatter flyers", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const hero = `document.querySelector(".hero")`;
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${hero}?.checkVisibility() && ${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${hero}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No big cloud on Focus");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      await page.touch("touchMove", x + 36, y + 6);
+      await page.touch("touchEnd");
+      await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      await until(
+        `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
+      );
+      await until(`${flyer}.dataset.flying === undefined`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

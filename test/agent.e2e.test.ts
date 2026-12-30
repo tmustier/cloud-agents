@@ -2048,36 +2048,42 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(
       (await api("POST", `/agents/${agentId}/voice`, { active: true, language: "en" })).status,
     ).toBe(200);
-    expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
+    try {
+      expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
 
-    const socket = openAuthenticatedWebSocket(
-      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
-      apiToken,
-    );
-    socket.binaryType = "arraybuffer";
-    let welcomed = false;
-    let audioFrames = 0;
-    let done = false;
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data === "string") {
-        const msg: unknown = JSON.parse(event.data);
-        if (isJsonObject(msg) && msg["type"] === "welcome") {
-          welcomed = true;
-          socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
-        } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
-          done = true;
-        }
-      } else {
-        audioFrames += 1;
+      const socket = openAuthenticatedWebSocket(
+        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
+        apiToken,
+      );
+      try {
+        socket.binaryType = "arraybuffer";
+        let welcomed = false;
+        let audioFrames = 0;
+        let done = false;
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data === "string") {
+            const msg: unknown = JSON.parse(event.data);
+            if (isJsonObject(msg) && msg["type"] === "welcome") {
+              welcomed = true;
+              socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
+            } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
+              done = true;
+            }
+          } else {
+            audioFrames += 1;
+          }
+        });
+        await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
+        await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
+          timeout: 60_000,
+          interval: 200,
+        });
+      } finally {
+        socket.close(1000, "voice test finished");
       }
-    });
-    await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
-    await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
-      timeout: 60_000,
-      interval: 200,
-    });
-    socket.close();
-    expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    } finally {
+      expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    }
   });
 
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {
