@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { formatTrial } from "../scripts/sandbox-trial.ts";
+import { formatSandboxReport } from "../src/sandbox-report.ts";
 
 const agentId = "a";
 const provider = "sailbox";
@@ -55,14 +56,14 @@ describe("sandbox trial report", () => {
     expect(result).toContain("ready including setup: n=1 p50=4.000s");
     expect(result).toContain("npm test: n=2 p50=7.000s p90=9.000s, failed=1");
   });
-  it("withholds rates on stale, absent or partial data and when there are no hours", () => {
+  it("withholds rates on stale or absent data and when there are no hours", () => {
     for (const changes of [
       { notCopied: [agentId] },
       { meters: [] },
-      { meters: [{ ...meter, complete: false, problem: "lag" }] },
+      { meters: [{ ...meter, complete: false }], notCopied: [agentId] },
       { meters: [{ ...meter, cost: null }] },
       { agents: [{ ...agent, activeMs: 0 }] },
-      { events: [{ ...sample, provider: "e2b", event: "started" }] },
+      { meters: [{ ...meter, complete: false }], agents: [{ ...agent, activeMs: 0 }] },
     ]) {
       expect(formatTrial({ ...data, ...changes })).toContain("per active agent-hour: unavailable");
     }
@@ -74,5 +75,73 @@ describe("sandbox trial report", () => {
     expect(() => formatTrial({ ...data, agents: [{ ...agent, activeMs: -10 }] })).toThrow(
       "Invalid trial report",
     );
+  });
+});
+
+describe("shared sandbox report", () => {
+  it("groups all activity by arm without claiming all agents were randomized", () => {
+    const value = {
+      ...data,
+      agents: [
+        { ...agent, provider: "cloudflare" },
+        { ...agent, agentId: "second" },
+      ],
+    };
+    const result = formatSandboxReport(value, "all");
+    expect(result).toContain("sailbox: 2 agents, 1 switched");
+    expect(result).not.toContain("randomized");
+    expect(formatSandboxReport(value, "trial")).toEqual(formatTrial(value));
+  });
+  it("joins unresolved attempts by agent, provider and launch, even out of order", () => {
+    const start = { ...sample, event: "starting", startedAt: 11 };
+    const result = formatSandboxReport(
+      {
+        ...data,
+        agents: [agent, { ...agent, agentId: "b" }],
+        events: [
+          { ...start, event: "ready" },
+          start,
+          { ...start, agentId: "b" },
+          { ...start, provider: "cloudflare" },
+          { ...start, startedAt: 20 },
+          { ...start, startedAt: 20, event: "failed" },
+          { ...start, startedAt: 9 },
+          { ...start, startedAt: 9, event: "started" },
+          { ...sample, event: "starting" },
+        ],
+      },
+      "all",
+    );
+    expect(result).toContain("ready=1, failures=1");
+    expect(result).toContain(
+      "unresolved=3 (in progress or interrupted; oldest start 1970-01-01T00:00:00.009Z)",
+    );
+  });
+  it("reports a lower bound on fresh partial costs, rounding down", () => {
+    for (const changes of [
+      { meters: [{ ...meter, complete: false }] },
+      { meters: [meter, { ...meter, provider: "e2b", cost: null }] },
+      { events: [{ ...sample, provider: "cloudflare", event: "started" }] },
+    ]) {
+      const result = formatSandboxReport(
+        { ...data, ...changes, agents: [{ ...agent, activeMs: 2_160_000 }] },
+        "all",
+      );
+      expect(result).toContain("per active agent-hour: $0.1666 (lower bound from known subtotal)");
+    }
+  });
+  it("keeps raw tool and provider text and machine identifiers out of reports", () => {
+    const result = formatSandboxReport(
+      {
+        ...data,
+        meters: [{ ...meter, problem: "private billing detail", complete: false }],
+        events: [{ ...sample, event: "failed", stage: "private text", machineId: "private id" }],
+        tests: [{ ...sample, command: "npm test -- private", ms: 123, failed: true }],
+      },
+      "all",
+    );
+    expect(result).not.toContain("private");
+    expect(result).toContain("other test: n=0, failed=1");
+    expect(result).toContain("failed sailbox/unknown: 1");
   });
 });
