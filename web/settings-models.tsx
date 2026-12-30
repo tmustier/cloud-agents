@@ -241,6 +241,7 @@ function OtherProviders({
 }) {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string>();
+  const [starting, setStarting] = useState(false);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = rows
     .filter(({ provider, name, subscription = "" }) => {
@@ -270,12 +271,15 @@ function OtherProviders({
                 hierarchy="secondary"
                 aria-label={`${firstStep(row)}: ${namesOf(row).name}`}
                 aria-expanded={picked === row.provider}
+                disabled={picked === row.provider && starting}
                 onClick={() => setPicked(picked === row.provider ? undefined : row.provider)}
               >
                 {firstStep(row)}
               </Button>
             </div>
-            {picked === row.provider && <Provider row={row} onClose={onAdded} />}
+            {picked === row.provider && (
+              <Provider row={row} onClose={onAdded} onStarting={setStarting} />
+            )}
           </li>
         ))}
       </ul>
@@ -384,7 +388,15 @@ function NewProvider({ onAdded }: { onAdded: () => void }) {
 }
 
 /** One provider: at once its sign-in when there is none yet, else the ways to change it. */
-function Provider({ row, onClose }: { row: SignInRow; onClose: () => void }) {
+function Provider({
+  row,
+  onClose,
+  onStarting,
+}: {
+  row: SignInRow;
+  onClose: () => void;
+  onStarting?: (starting: boolean) => void;
+}) {
   const { provider, subscription, signsIn, takesKey, signedIn, isCustom } = row;
   const [form, setForm] = useState<"sign-in" | "key" | undefined>(() =>
     signedIn !== undefined ? undefined : signsIn ? "sign-in" : "key",
@@ -412,6 +424,7 @@ function Provider({ row, onClose }: { row: SignInRow; onClose: () => void }) {
           {...(isKey && { by: BY_KEY })}
           beside={isKey ? toSignIn : toKey}
           onDone={onClose}
+          onStarting={onStarting}
         />
       </>
     );
@@ -449,6 +462,7 @@ function SignIn({
   by,
   beside,
   onDone,
+  onStarting,
 }: {
   provider: string;
   /** The way to begin with, when not the provider's usual one. */
@@ -456,11 +470,16 @@ function SignIn({
   /** Another way to use the provider. */
   beside: ReactNode;
   onDone: () => void;
+  onStarting: ((starting: boolean) => void) | undefined;
 }) {
   const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
   const [retryKey, setRetryKey] = useState<{ message: string; text: string }>();
   const [{ step, problem }, setShown] = useState<{ step?: LoginStep; problem?: Problem }>({});
+  const starting = step === undefined && problem === undefined;
+  useEffect(() => {
+    onStarting?.(starting);
+  }, [onStarting, starting]);
   useEffect(() => {
     let isShown = true;
     let started: string | undefined;
@@ -547,7 +566,11 @@ function SignIn({
     );
   }
   if (step === undefined || step.state === "done") {
-    return <p className="quiet">{step === undefined ? "Asking the provider…" : "Signed in"}</p>;
+    return (
+      <p className="quiet" role="status">
+        {step === undefined ? "Asking the provider…" : "Signed in"}
+      </p>
+    );
   }
   return (
     <div className="fields">
