@@ -6791,6 +6791,7 @@ img[data-awaited] {
   position: absolute;
   z-index: 1;
   inset: 0;
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;

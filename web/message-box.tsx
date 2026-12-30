@@ -7,7 +7,7 @@ import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -64,6 +64,8 @@ const NO_COMMANDS: ReadonlyArray<Command> = [];
 // agent-default (not a user rule): 2026-12-28 — how long Send is held before the queue menu opens, and how far a finger may drift.
 const HOLD_MS = 380;
 const HOLD_MOVE_PX = 10;
+// agent-default (not a user rule): 2026-12-30 — how long after releasing a held Send press a trailing click is ignored before clearing itself.
+const SUPPRESS_CLICK_MS = 400;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
 export type Sent = {
@@ -302,18 +304,56 @@ export function MessageBox({
   useRoomy(field, message, onStop !== undefined, Boolean(voice.buttons));
   const [menuOpen, setMenuOpen] = useState(false);
   const [holding, setHolding] = useState(false);
-  const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number }>(undefined);
-  const suppressClick = useRef(false);
+  const hold = useRef<{
+    timer: ReturnType<typeof setTimeout> | undefined;
+    stop: AbortController;
+    opened: boolean;
+  }>(undefined);
+  const suppressClick = useRef<{
+    timer: ReturnType<typeof setTimeout>;
+    stop: AbortController;
+  }>(undefined);
   const isMenuOpen = menuOpen && canQueue;
 
   const clearHold = () => {
-    if (hold.current !== undefined) {
-      clearTimeout(hold.current.timer);
+    const current = hold.current;
+    if (current !== undefined) {
+      if (current.timer !== undefined) {
+        clearTimeout(current.timer);
+      }
+      current.stop.abort();
       hold.current = undefined;
     }
     setHolding(false);
   };
-  useEffect(() => clearHold, [canQueue]);
+  const clearSuppress = () => {
+    const current = suppressClick.current;
+    if (current !== undefined) {
+      clearTimeout(current.timer);
+      current.stop.abort();
+      suppressClick.current = undefined;
+    }
+  };
+  const armSuppress = () => {
+    clearSuppress();
+    const stop = new AbortController();
+    window.addEventListener("pointerdown", clearSuppress, {
+      capture: true,
+      once: true,
+      signal: stop.signal,
+    });
+    suppressClick.current = {
+      timer: setTimeout(clearSuppress, SUPPRESS_CLICK_MS),
+      stop,
+    };
+  };
+  useEffect(
+    () => () => {
+      clearHold();
+      clearSuppress();
+    },
+    [canQueue],
+  );
 
   const submit = async (deliver: (sent: Sent) => Promise<void> = send) => {
     if (text === "" || waiting) {
@@ -321,6 +361,7 @@ export function MessageBox({
     }
     setMenuOpen(false);
     clearHold();
+    clearSuppress();
     const written = message;
     const said = saidIn(written);
     const files = () => arrivedIds(written);
@@ -374,6 +415,10 @@ export function MessageBox({
       release();
     }
   };
+  const latestHold = useRef({ queue, submit });
+  useLayoutEffect(() => {
+    latestHold.current = { queue, submit };
+  });
   const queueHint = touch.matches
     ? "Hold to queue"
     : `Send now (hold or ${keyNames(QUEUE_SHORTCUT).join("+")} to queue)`;
@@ -484,60 +529,108 @@ export function MessageBox({
             disabled={sendDisabled}
             title={canQueue ? queueHint : undefined}
             onPointerDown={(event) => {
-              suppressClick.current = false;
-              if (!canQueue || event.button !== 0) {
+              clearSuppress();
+              clearHold();
+              if (!canQueue || event.button !== 0 || isMenuOpen) {
                 return;
               }
-              clearHold();
-              const x = event.clientX;
-              const y = event.clientY;
-              const timer = setTimeout(() => {
-                hold.current = undefined;
+              const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
+              const button = event.currentTarget;
+              const fromTop = button.getBoundingClientRect().top;
+              const stop = new AbortController();
+              const { signal } = stop;
+              const entry: NonNullable<typeof hold.current> = {
+                timer: undefined,
+                stop,
+                opened: false,
+              };
+              const onMove = (moved: PointerEvent) => {
+                if (moved.pointerId !== pointerId || entry.opened) {
+                  return;
+                }
+                if (Math.hypot(moved.clientX - fromX, moved.clientY - fromY) > HOLD_MOVE_PX) {
+                  clearHold();
+                }
+              };
+              const onUp = (up: PointerEvent) => {
+                if (up.pointerId !== pointerId) {
+                  return;
+                }
+                const wasOpened = entry.opened;
+                clearHold();
+                if (!wasOpened) {
+                  return;
+                }
+                const under = document.elementFromPoint(up.clientX, up.clientY);
+                const { queue: currentQueue, submit: currentSubmit } = latestHold.current;
+                if (
+                  under?.closest('[data-send-action="queue"]') !== null &&
+                  currentQueue !== undefined
+                ) {
+                  setMenuOpen(false);
+                  void currentSubmit(currentQueue);
+                }
+                armSuppress();
+              };
+              const onCancel = (cancelled: PointerEvent) => {
+                if (cancelled.pointerId === pointerId) {
+                  clearHold();
+                }
+              };
+              window.addEventListener("pointermove", onMove, { capture: true, signal });
+              window.addEventListener("pointerup", onUp, { capture: true, signal });
+              window.addEventListener("pointercancel", onCancel, { capture: true, signal });
+              window.addEventListener("blur", clearHold, { signal });
+              document.addEventListener("visibilitychange", clearHold, { signal });
+              if (pointerType === "touch") {
+                const onTouchEnd = (ended: TouchEvent) => {
+                  if (ended.touches.length === 0 && !entry.opened) {
+                    clearHold();
+                  }
+                };
+                window.addEventListener("touchend", onTouchEnd, { capture: true, signal });
+                window.addEventListener("touchcancel", onTouchEnd, { capture: true, signal });
+              }
+              window.visualViewport?.addEventListener(
+                "resize",
+                () => {
+                  if (
+                    !entry.opened &&
+                    Math.abs(button.getBoundingClientRect().top - fromTop) > HOLD_MOVE_PX
+                  ) {
+                    clearHold();
+                  }
+                },
+                { signal },
+              );
+              entry.timer = setTimeout(() => {
+                entry.timer = undefined;
+                entry.opened = true;
                 setHolding(false);
-                suppressClick.current = true;
                 navigator.vibrate?.(10);
                 setMenuOpen(true);
               }, HOLD_MS);
-              hold.current = { timer, x, y };
+              hold.current = entry;
               setHolding(true);
             }}
-            onPointerMove={(event) => {
-              const current = hold.current;
-              if (current === undefined) {
-                return;
-              }
-              if (Math.hypot(event.clientX - current.x, event.clientY - current.y) > HOLD_MOVE_PX) {
-                clearHold();
-              }
-            }}
-            onPointerUp={(event) => {
-              clearHold();
-              if (!suppressClick.current) {
-                return;
-              }
-              const under = document.elementFromPoint(event.clientX, event.clientY);
-              if (under?.closest('[data-send-action="queue"]') !== null && queue !== undefined) {
-                suppressClick.current = false;
-                setMenuOpen(false);
-                void submit(queue);
-              }
-            }}
-            onPointerCancel={clearHold}
-            onPointerLeave={clearHold}
             onContextMenu={(event) => {
               if (!canQueue) {
                 return;
               }
               event.preventDefault();
               clearHold();
+              clearSuppress();
               setMenuOpen(true);
             }}
             onClick={(event) => {
-              if (suppressClick.current) {
+              if (suppressClick.current !== undefined) {
                 event.preventDefault();
-                queueMicrotask(() => {
-                  suppressClick.current = false;
-                });
+                queueMicrotask(clearSuppress);
+                return;
+              }
+              if (hold.current !== undefined) {
+                clearHold();
+                setMenuOpen(false);
               }
             }}
           />
@@ -545,26 +638,31 @@ export function MessageBox({
             open={isMenuOpen}
             modal={false}
             onOpenChange={(open, details) => {
-              if (!open && suppressClick.current && details.reason === "outside-press") {
+              if (
+                !open &&
+                (hold.current?.opened === true || suppressClick.current !== undefined) &&
+                details.reason === "outside-press"
+              ) {
                 return;
+              }
+              if (!open) {
+                clearSuppress();
               }
               setMenuOpen(open);
             }}
           >
             <Menu.Portal>
               <Menu.Positioner anchor={field} side="top" align="end" sideOffset={8}>
-                <Menu.Popup className="send-menu">
+                <Menu.Popup className="send-menu" finalFocus={!touch.matches}>
                   <Menu.Item
                     data-send-action="queue"
                     icon={<ScheduleSendIcon />}
-                    onPointerUp={() => {
-                      if (suppressClick.current && queue !== undefined) {
-                        suppressClick.current = false;
-                        setMenuOpen(false);
-                        void submit(queue);
-                      }
-                    }}
+                    onPointerDown={clearSuppress}
                     onClick={() => {
+                      if (suppressClick.current !== undefined) {
+                        clearSuppress();
+                        return;
+                      }
                       if (queue !== undefined) {
                         void submit(queue);
                       }
