@@ -7,7 +7,7 @@ import { api } from "./api.ts";
 import { CostAsk } from "./cost-ask.tsx";
 import { CostControls } from "./cost-settings.tsx";
 import { costText, countText } from "./figure-text.ts";
-import { GITHUB_BILLING, NEW_BILLING_TOKEN } from "./settings-keys.tsx";
+import { GITHUB_BILLING, NEW_BILLING_TOKEN, saveKey } from "./settings-keys.tsx";
 import { Act, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
 import { BillsCover, TableCover } from "./usage-cover.tsx";
 import { Choices } from "./usage-choices.tsx";
@@ -359,12 +359,25 @@ function ByAgent({
 
 /** What only the owner can add: a key to GitHub's charges, and the prices of subscriptions. */
 function Fixed({ bills, refresh }: { bills: Bills; refresh: () => Promise<void> }) {
+  const [keySaved, setKeySaved] = useState(false);
   return (
     <>
       {bills.github === undefined && (
         <Group label="GitHub">
-          <Item name="GitHub Actions and storage" value="Add key" isToDo>
-            {(close) => <GitHubKey refresh={refresh} onSaved={close} />}
+          <Item
+            name="GitHub Actions and storage"
+            value={keySaved ? "Key saved" : "Add key"}
+            isToDo={!keySaved}
+          >
+            {(close) => (
+              <GitHubKey
+                refresh={refresh}
+                onSaved={() => {
+                  setKeySaved(true);
+                  close();
+                }}
+              />
+            )}
           </Item>
         </Group>
       )}
@@ -392,8 +405,8 @@ function GitHubKey({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved
       <ValueForm
         label="GitHub billing key"
         save={async (key) => {
-          await api.setKey(GITHUB_BILLING, key);
-          await refresh();
+          await saveKey(GITHUB_BILLING, key);
+          void refresh();
         }}
         onSaved={onSaved}
       />

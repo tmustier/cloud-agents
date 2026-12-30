@@ -2,6 +2,7 @@ import { ButtonLink, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { SignInRow } from "../src/models.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { Notice } from "./notice.tsx";
 import { Act, dayOf, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
@@ -77,14 +78,38 @@ export function platformKeys(
     .toSorted((a, b) => labelOf(a.provider).localeCompare(labelOf(b.provider)));
 }
 
-function RemoveKey({ provider, refresh }: { provider: string; refresh: () => Promise<void> }) {
+function changedKey(provider: string, saved: CredentialSummary | null | undefined): void {
+  if (saved !== undefined) {
+    answers.credentials.change((all) => {
+      const others = all.filter((one) => one.provider !== provider);
+      return saved === null ? others : [...others, saved];
+    });
+  }
+  void answers.credentials.refresh();
+  if (provider === "e2b" || provider === "sailbox") {
+    answers.sandbox.change((settings) => ({
+      ...settings,
+      [provider === "e2b" ? "hasKey" : "hasSailboxKey"]: saved !== null,
+    }));
+    void answers.sandbox.refresh();
+  }
+}
+
+/** Keeps the summary, not the key, everywhere that uses it. */
+export async function saveKey(provider: string, key: string): Promise<void> {
+  const { credential } = await api.setKey(provider, key);
+  changedKey(provider, credential);
+}
+
+function RemoveKey({ provider, onRemoved }: { provider: string; onRemoved?: () => void }) {
   return (
     <Act
       label="Remove"
       isRisky
       run={async () => {
         await api.removeCredential(provider);
-        await refresh();
+        changedKey(provider, null);
+        onRemoved?.();
       }}
     />
   );
@@ -92,7 +117,7 @@ function RemoveKey({ provider, refresh }: { provider: string; refresh: () => Pro
 
 /** The token agents reach GitHub with, among the connections. */
 export function GitHub({ credentials }: { credentials: Answered<Array<CredentialSummary>> }) {
-  const { value: stored, refresh } = credentials;
+  const { value: stored } = credentials;
   if (stored === undefined) {
     return null;
   }
@@ -117,12 +142,9 @@ export function GitHub({ credentials }: { credentials: Answered<Array<Credential
           </ButtonLink>
           <ValueForm
             label={token === undefined ? "GitHub token" : "New GitHub token"}
-            save={async (key) => {
-              await api.setKey(GITHUB, key);
-              await refresh();
-            }}
+            save={(key) => saveKey(GITHUB, key)}
             onSaved={close}
-            beside={token !== undefined && <RemoveKey provider={GITHUB} refresh={refresh} />}
+            beside={token !== undefined && <RemoveKey provider={GITHUB} onRemoved={close} />}
           />
         </>
       )}
@@ -146,7 +168,6 @@ export function PlatformKeys({
   credentials: Answered<Array<CredentialSummary>>;
   signIns: Answered<Array<SignInRow>>;
 }) {
-  const { refresh } = credentials;
   const keys =
     credentials.value === undefined || signIns.value === undefined
       ? undefined
@@ -165,12 +186,9 @@ export function PlatformKeys({
                   </p>
                   <ValueForm
                     label="New value"
-                    save={async (key) => {
-                      await api.setKey(provider, key);
-                      await refresh();
-                    }}
+                    save={(key) => saveKey(provider, key)}
                     onSaved={close}
-                    beside={<RemoveKey provider={provider} refresh={refresh} />}
+                    beside={<RemoveKey provider={provider} />}
                   />
                 </>
               )}
@@ -187,7 +205,6 @@ export function PlatformKeys({
                     ...(credentials.value ?? []).map(({ provider }) => provider),
                   ])
                 }
-                refresh={refresh}
                 onSaved={close}
               />
             )}
@@ -200,15 +217,7 @@ export function PlatformKeys({
 
 const OTHER = "";
 
-function NewKey({
-  taken,
-  refresh,
-  onSaved,
-}: {
-  taken: ReadonlySet<string>;
-  refresh: () => Promise<void>;
-  onSaved: () => void;
-}) {
+function NewKey({ taken, onSaved }: { taken: ReadonlySet<string>; onSaved: () => void }) {
   const offered = [...KNOWN].filter(([provider]) => !taken.has(provider));
   const [picked, setPicked] = useState(offered[0]?.[0] ?? OTHER);
   const [typed, setTyped] = useState("");
@@ -226,10 +235,7 @@ function NewKey({
   return (
     <SaveForm
       isReady={name !== "" && why === undefined && value.trim() !== ""}
-      save={async () => {
-        await api.setKey(name, value.trim());
-        await refresh();
-      }}
+      save={() => saveKey(name, value.trim())}
       onSaved={onSaved}
     >
       <label>

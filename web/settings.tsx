@@ -277,17 +277,7 @@ export function Settings({
       case "voice":
         return <VoiceSettings />;
       case "platform":
-        return (
-          <PlatformKeys
-            credentials={{
-              ...inPart(credentials),
-              refresh: async () => {
-                await Promise.all([credentials.refresh(), sandbox.refresh()]);
-              },
-            }}
-            signIns={inPart(signIns)}
-          />
-        );
+        return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
     }
   };
 

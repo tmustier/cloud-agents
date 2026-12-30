@@ -770,7 +770,12 @@ export const api = {
   removeProvider: (id: string) => remove(`/providers/${encodeURIComponent(id)}`),
   credentials: () => read<Array<CredentialSummary>>("/credentials"),
   setKey: (name: string, key: string) =>
-    change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),
+    write<{ credential?: CredentialSummary }>(
+      `/credentials/${encodeURIComponent(name)}`,
+      { type: "api_key", key },
+      TIMEOUT_MS,
+      "PUT",
+    ),
   removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
   connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
   directory: () => read<Directory>("/connectors/directory"),
