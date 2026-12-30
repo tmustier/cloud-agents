@@ -1,4 +1,5 @@
 import { KEPT, SPEED_MS, STILL, TAP_MS } from "./glide.ts";
+import { note } from "./note.ts";
 import { SLOP } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how much of a finger's way a row follows past its end, and how fast it springs back, as iOS has it.
@@ -115,8 +116,9 @@ export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
 
   row.addEventListener(
     "pointerdown",
-    ({ pointerId, pointerType, clientX: x, clientY: y, timeStamp }) => {
-      if (finger !== undefined) {
+    ({ pointerId, pointerType, isPrimary, clientX: x, clientY: y, timeStamp }) => {
+      // The first finger of a new touch says that the one before has left, though iOS may not have.
+      if (finger !== undefined && !isPrimary) {
         return;
       }
       isClickSpent = false;
@@ -184,6 +186,15 @@ export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
     "click",
     (event) => {
       const isFromFinger = event.detail !== 0;
+      if (finger !== undefined && !finger.drags && isFromFinger) {
+        const { button } = finger;
+        finger = undefined;
+        note("lost lift", { by: "click" });
+        event.preventDefault();
+        event.stopPropagation();
+        button?.click();
+        return;
+      }
       if (isClickSpent && isFromFinger) {
         event.preventDefault();
         event.stopPropagation();

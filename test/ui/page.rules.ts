@@ -61,12 +61,16 @@ const fingerPress = registerCustomAction(
     down: number,
     dx: number,
     dy: number,
+    lift: string,
   ) => {
     // A device's files, microphone, voice and place, which a test browser has none of, its own dialog, and what may be where it leads already.
     const MOOT =
       ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Share or save'], [aria-label='Share'], [href^='tel:'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
+    // iOS 27 at times clicks this long after a finger landed and never says that it left, as Thomas's iPhone recorded on
+    // 30 December 2026: `pointerdown`, `touchstart`, 410 ms later `mousedown` and `click`.
+    const LOST_AFTER_MS = 362;
     delete window.lastPress;
     const wanted = buttons(document).find((one) => one.label === label && one.which === which);
     if (wanted === undefined) {
@@ -180,7 +184,13 @@ const fingerPress = registerCustomAction(
       });
       touch("pointermove", x + dx * part, y + dy * part);
     }
-    touch("pointerup", x + dx, y + dy);
+    if (lift === "lost") {
+      await new Promise((resolve) => {
+        setTimeout(resolve, LOST_AFTER_MS);
+      });
+    } else {
+      touch("pointerup", x + dx, y + dy);
+    }
     if (Math.hypot(dx, dy) < TAP_PX) {
       // What browsers make of a tap. WebKit activates <input type="checkbox" switch> with detail 0.
       const isSwitch = target.matches("input[type=checkbox][switch]");
@@ -253,17 +263,18 @@ const fresh: ActionGenerator<ActionTemplate> = actions(() => {
   const [here] = visit.current.path.split("#");
   return pressable.current
     .filter(({ label }) => !tried.has(`${here}: ${label}`))
-    .map(({ label, which }) => fingerPress(label, which, 0.5, 0.5, 0, 0));
+    .map(({ label, which }) => fingerPress(label, which, 0.5, 0.5, 0, 0, "heard"));
 });
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>
-  pressable.current.flatMap(({ label, which, isPlus, isMenu }) =>
-    PLACES.flatMap((place) =>
+  pressable.current.flatMap(({ label, which, isPlus, isMenu }) => [
+    ...PLACES.flatMap((place) =>
       (isPlus ? SLIDES : isMenu ? MENU_TAPS : STILL).map((slide) =>
-        fingerPress(label, which, place.x, place.y, slide.x, slide.y),
+        fingerPress(label, which, place.x, place.y, slide.x, slide.y, "heard"),
       ),
     ),
-  ),
+    fingerPress(label, which, 0.5, 0.5, 0, 0, "lost"),
+  ]),
 );
 
 const lift = registerCustomAction(

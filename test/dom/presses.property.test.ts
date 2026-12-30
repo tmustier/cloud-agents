@@ -352,7 +352,7 @@ const swipe = fc.record({
   rests: fc.integer({ min: 60, max: 250 }),
   late: fc.nat(1500),
   // What tells of the lift.
-  told: fc.constantFrom("touchend", "pointerup", "click", "hidden"),
+  told: fc.constantFrom("touchend", "pointerup", "click", "hidden", "nothing"),
 });
 
 it.each(["menu", "back"] as const)(
@@ -395,14 +395,14 @@ it.each(["menu", "back"] as const)(
             hear(target, new PointerEvent("pointerup", finger), late);
           } else if (told === "click") {
             hear(target, new MouseEvent("click", FINGER));
-          } else {
+          } else if (told === "hidden") {
             Object.defineProperty(document, "visibilityState", {
               configurable: true,
               value: "hidden",
             });
             document.dispatchEvent(new Event("visibilitychange"));
           }
-          wait(1500);
+          wait(2500);
           expect(main.dataset["menuPeek"]).toBeUndefined();
           expect(screen.style.transition).not.toBe("none");
           const isFar = by > 120;
@@ -411,7 +411,8 @@ it.each(["menu", "back"] as const)(
             expect(went).toEqual(isFar && isLift ? ["back"] : []);
           } else {
             expect(went).toEqual([]);
-            expect(isOpen).toBe(isFar && (isLift || rests + late >= 260));
+            // Rested there, the finger chooses in the menu, which is open then.
+            expect(isOpen).toBe(isFar && (isLift || told === "nothing" || rests + late >= 260));
           }
         } finally {
           Reflect.deleteProperty(document, "visibilityState");
@@ -421,3 +422,46 @@ it.each(["menu", "back"] as const)(
     );
   },
 );
+
+it("a finger that rested midway for longer than a lift takes swipes on from where it is", async () => {
+  const main = document.createElement("main");
+  main.innerHTML = `<section class="chat"><div class="scroll"></div></section>`;
+  const [screen, target] = ["section", ".scroll"].map((selector) =>
+    main.querySelector<HTMLElement>(selector),
+  );
+  if (!screen || !target) {
+    throw new Error("Missing screen");
+  }
+  Object.defineProperty(screen, "clientWidth", { value: 390 });
+  const ref = { current: main };
+  function App() {
+    useSwipeBack(ref, "/", "/a/rain");
+    return null;
+  }
+  await fc.assert(
+    fc.property(
+      fc.integer({ min: 25, max: 150 }),
+      fc.integer({ min: 2000, max: 9000 }),
+      fc.integer({ min: 12, max: 200 }),
+      (first, rests, then) => {
+        document.body.append(main);
+        const unmount = mount(App);
+        try {
+          touch(target, "touchstart", 40);
+          touch(target, "touchmove", 40 + first);
+          wait(rests);
+          expect(Number.parseFloat(screen.style.translate || "0")).toBe(0);
+          wait(500);
+          touch(target, "touchmove", 40 + first + then);
+          expect(Number.parseFloat(screen.style.translate)).toBe(then);
+          wait(100);
+          touch(target, "touchend", 40 + first + then);
+          wait(500);
+          expect(went).toEqual(then > 117 ? ["back"] : []);
+        } finally {
+          unmount();
+        }
+      },
+    ),
+  );
+});

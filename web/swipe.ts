@@ -7,6 +7,8 @@ export const SLOP = 10;
 const SPEED_MS = 50;
 // agent-default (not a user rule): 2026-12-30 — how long after a finger's `pointerup` its `touchend` counts as lost.
 const LOST_MS = 100;
+// agent-default (not a user rule): 2026-12-30 — how long nothing is heard of a finger before what it left midway goes back.
+const STILL_MS = 2000;
 // agent-default (not a user rule): 2026-12-30 — how long after a press acted a click still comes of it.
 const CLICK_MS = 1000;
 
@@ -28,6 +30,8 @@ export type Swipes<T> = {
   /** Whether `what` goes that way: `by` is below zero towards the left. */
   goes: (what: T, by: number) => boolean;
   move: (what: T, by: number, point: SwipePoint) => void;
+  /** Whether nothing is midway while the finger rests, so that it may do so for as long as it likes. */
+  canRest?: (what: T) => boolean;
   /** `speed` is that of the finger as it let go, in pixels per millisecond, below zero towards the left. */
   end: (what: T, by: number, speed: number, point: SwipePoint | undefined) => void;
 };
@@ -70,24 +74,42 @@ function isTouchEvent(event: Event): event is TouchEvent {
 /** Follows one finger's sideways swipes on `element`, leaving scrolling alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
   const { edge = 0, sideways = 1 } = swipes;
-  let from: { x: number; y: number; at: number; within: number; what: T } | undefined;
+  let from:
+    | { x: number; y: number; at: number; within: number; target: Element; what: T }
+    | undefined;
   let trail: Array<{ x: number; at: number }> = [];
   let isSwiping = false;
   const ended = new AbortController();
   let touchEnded: AbortController | undefined;
   let lost: ReturnType<typeof setTimeout> | undefined;
+  let still: ReturnType<typeof setTimeout> | undefined;
+  let hasRested = false;
   const release = () => {
     clearTimeout(lost);
+    clearTimeout(still);
+    hasRested = false;
     touchEnded?.abort();
     touchEnded = undefined;
     from = undefined;
     isSwiping = false;
+  };
+  /** iOS at times says nothing of a lift. Should the finger only have rested, it swipes on from where it is. */
+  const rest = (x: number, y: number) => {
+    if (from === undefined || swipes.canRest?.(from.what) === true) {
+      return;
+    }
+    note("lost lift", { by: "stillness" });
+    swipes.end(from.what, 0, 0, undefined);
+    isSwiping = false;
+    hasRested = true;
+    from = { ...from, x, y, within: Infinity };
   };
   const move = (event: Event) => {
     if (!isTouchEvent(event)) {
       return;
     }
     clearTimeout(lost);
+    clearTimeout(still);
     const touch = event.touches[0];
     if (from === undefined || touch === undefined) {
       return;
@@ -110,6 +132,14 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
         return;
       }
+      if (hasRested) {
+        const what = swipes.start(from.target);
+        if (what === undefined) {
+          release();
+          return;
+        }
+        from.what = what;
+      }
       if (
         Math.abs(by) < Math.abs(down) * sideways ||
         event.timeStamp - from.at > from.within ||
@@ -123,7 +153,9 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
       event.preventDefault();
     }
-    swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY, at: event.timeStamp });
+    const { clientX: x, clientY: y } = touch;
+    swipes.move(from.what, by, { x, y, at: event.timeStamp });
+    still = setTimeout(() => rest(x, y), STILL_MS);
   };
   /** Ends the swipe where the finger let go, or takes it back where it didn't. */
   const settle = (letGo?: SwipePoint) => {
@@ -172,6 +204,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
           y: touch.clientY,
           at: event.timeStamp,
           within: swipes.within?.(target, touch.clientX) ?? Infinity,
+          target,
           what,
         };
         trail = [{ x: touch.clientX, at: event.timeStamp }];

@@ -394,6 +394,7 @@ it("drops the + where it lifts, never on a stale project or after cancellation",
 const actions = fc.array(
   fc.constantFrom(
     "tap",
+    "lost lift",
     "cancel",
     "other finger",
     "two move",
@@ -444,16 +445,20 @@ it("taps through the haptic strip once, but not to stop a glide or after another
           } else {
             touch(strip, "touchmove", t + 5, 55 + slip, 150 + slip, act === "two move");
           }
-          touch(
-            strip,
-            act === "cancel" ? "touchcancel" : "touchend",
-            t + (act === "hold" ? 500 : 20),
-            55,
-            act === "flick" ? 95 : 150,
-            act === "other finger",
-          );
+          if (act === "lost lift") {
+            fire(strip, new MouseEvent("click", { bubbles: true, detail: 0 }), t + 420);
+          } else {
+            touch(
+              strip,
+              act === "cancel" ? "touchcancel" : "touchend",
+              t + (act === "hold" ? 500 : 20),
+              55,
+              act === "flick" ? 95 : 150,
+              act === "other finger",
+            );
+          }
         }
-        if (act === "tap" && !gliding) {
+        if ((act === "tap" || act === "lost lift") && !gliding) {
           wanted++;
         }
         gliding = act === "flick";
@@ -530,5 +535,44 @@ it("a flick never presses a pill, and the next tap hits the pill under it, not a
         expect(vi.getTimerCount()).toBe(0);
       },
     ),
+  );
+});
+
+it("a row that glides hears each tap whose lift got lost, and the taps after it", async () => {
+  await fc.assert(
+    fc.property(fc.array(fc.constantFrom("lost", "heard", "nothing"), { minLength: 1 }), (taps) => {
+      const row = document.createElement("div");
+      const button = document.createElement("button");
+      button.getBoundingClientRect = () => new DOMRect(0, 0, 100, 35);
+      let presses = 0;
+      button.addEventListener("click", () => presses++);
+      row.append(button);
+      const glide = glidesUnderFinger(row, "direct");
+      let expected = 0;
+      for (const [pointerId, tap] of taps.entries()) {
+        const at = pointerId * 1000;
+        const finger = {
+          pointerId,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: 50,
+          clientY: 15,
+        };
+        fire(row, new PointerEvent("pointerdown", finger), at);
+        if (tap === "heard") {
+          fire(window, new PointerEvent("pointerup", finger), at + 60);
+        }
+        if (tap !== "nothing") {
+          fire(
+            button,
+            new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+            at + 410,
+          );
+          expected += 1;
+        }
+        expect(presses).toBe(expected);
+      }
+      glide.stop();
+    }),
   );
 });

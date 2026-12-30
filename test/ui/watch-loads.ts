@@ -62,11 +62,29 @@ export const WATCH = `(() => {
     const element = node instanceof Element ? node : node?.parentElement;
     return !element || element.closest("[aria-hidden=true]") !== null || element.matches(":has(> [aria-hidden=true]:only-child)");
   };
+  // For a row that glides, a busy Chrome at times gives the way its place in the layout went, though it was drawn where
+  // it stood. So such a row moved only if it was drawn that far from where the frame before had it.
+  let frames = [];
+  const noteFrame = (at) => {
+    const rows = new Map();
+    for (const row of document.querySelectorAll("[data-flip-id]")) {
+      rows.set(row, { top: row.getBoundingClientRect().top, glides: row.hasAttribute("data-gliding") });
+    }
+    frames = [...frames.slice(-60), { at, rows }];
+  };
+  const isGliding = (element, by, at) => {
+    const row = element?.closest("[data-flip-id]");
+    const index = frames.findLastIndex((frame) => frame.at <= at);
+    const is = frames[index]?.rows.get(row);
+    const was = frames[index - 1]?.rows.get(row);
+    return is?.glides === true && was !== undefined && Math.abs(is.top - was.top) < by - ${SEEN_PX};
+  };
   new PerformanceObserver((list) => {
     for (const { sources, hadRecentInput, startTime } of list.getEntries()) {
       for (const { node, previousRect: was, currentRect: is } of hadRecentInput || isOpening() ? [] : sources) {
         const by = Math.round(Math.max(Math.abs(is.top - was.top), Math.abs(is.left - was.left)));
-        if (by >= ${SEEN_PX} && !isStandIn(node) && was.width > 0 && is.width > 0) {
+        const element = node instanceof Element ? node : node?.parentElement;
+        if (by >= ${SEEN_PX} && !isStandIn(node) && was.width > 0 && is.width > 0 && !isGliding(element, by, startTime)) {
           moved.push({ what: nameOf(node), by, at: Math.round(startTime) });
           lastAt = performance.now();
         }
@@ -80,6 +98,7 @@ export const WATCH = `(() => {
   };
   let mounted = false;
   const look = () => {
+    noteFrame(performance.now());
     if (!mounted && document.querySelector("#root main") !== null) {
       mounted = true;
       lastAt = performance.now();

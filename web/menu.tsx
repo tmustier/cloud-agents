@@ -643,6 +643,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           ? { screen, target, wasOpen, isPicking: false, hasSlid: false }
           : undefined;
       },
+      canRest: ({ isPicking }) => isPicking,
       goes: ({ screen, target, wasOpen }, by) =>
         wasOpen ? by < 0 : by > 0 && !scrollsBack(target, screen),
       move: (swipe, by, point) => {
