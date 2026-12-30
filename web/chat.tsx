@@ -1625,17 +1625,6 @@ export function Chat({
             onClose={() => setMoving(false)}
           />
         )}
-        {choosingProfile && (
-          <ProfileDialog
-            agent={id}
-            onChanged={(warning) => {
-              if (warning !== undefined) {
-                report({ text: warning, signedOut: false });
-              }
-            }}
-            onClose={() => setChoosingProfile(false)}
-          />
-        )}
         {renaming && agent !== undefined && (
           <Rename
             name={agent.name}
@@ -1647,6 +1636,17 @@ export function Chat({
           />
         )}
       </section>
+      {choosingProfile && (
+        <ProfileDialog
+          agent={id}
+          onChanged={(warning) => {
+            if (warning !== undefined) {
+              report({ text: warning, signedOut: false });
+            }
+          }}
+          onClose={() => setChoosingProfile(false)}
+        />
+      )}
       <PictureViewer />
       <PanelContext value={{ tabs, close: isRoomy ? () => showWork(false) : undefined }}>
         <div className="beside-slot" inert={!seesPanel && isRoomy}>
