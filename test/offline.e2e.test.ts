@@ -38,6 +38,7 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { wav } from "../web/record.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
@@ -3945,19 +3946,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
-    const id = await start("Desktop phone");
-    const { page, press, until, during } = await openPage(
-      `/a/${id}/desktop`,
-      { width: 390, height: 844 },
-      `(() => {
+  const desktopRoom = `(() => {
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
         window.starts = 0;
         window.opened = [];
+        window.sockets = [];
         window.fetch = (url, init) => {
           if (!String(url).endsWith('/desktop')) return request(url, init);
           window.starts++;
+          window.wakeSignal = init.signal;
           if (window.starts === 1) return new Promise(resolve => { window.release = () => resolve(Response.json({ok:true})); });
           return Promise.resolve(Response.json({ok:true}));
         };
@@ -3970,6 +3968,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           constructor(url, ...rest) {
             super();
             if (!String(url).includes('/desktop/')) return new Real(url, ...rest);
+            window.sockets.push(this);
             window.opened.push(new URL(url).pathname.split("/").at(-1) + new URL(url).search);
             this.readyState = 0;
             setTimeout(() => {
@@ -3977,6 +3976,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               this.readyState = 1;
               this.dispatchEvent(new Event('open'));
               if (new URL(url).pathname.endsWith('/control')) {
+                if (window.sleepOnOpen) return this.tell({type:"desktop-asleep"});
                 window.asleep = () => this.tell({type:"desktop-asleep"});
                 window.drop = code => {this.close(); this.dispatchEvent(new CloseEvent('close', {code}));};
                 window.grant = () => this.tell({type:'control-state', state:'active'});
@@ -4001,7 +4001,116 @@ describe("the Worker and its page, without containers and with a stand-in model"
           }
           close() { this.readyState = 3; }
         };
-      })()`,
+      })()`;
+
+  it("resumes a canceled desktop start without waking twice, then waits for Wake if it slept", async () => {
+    const id = await start("Desktop on a train");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      `Object.defineProperty(navigator, 'onLine', {value:false,configurable:true}); ${desktopRoom}`,
+    );
+    await during(async () => {
+      await until(`document.querySelector(".desktop canvas") !== null`);
+      expect((await page.run("starts")).value).toBe(0);
+      const offline = 'window.dispatchEvent(new Event("offline"))';
+      const online = 'window.dispatchEvent(new Event("online"))';
+      await page.run(`delete navigator.onLine; ${online}`);
+      await until(`typeof window.release === "function"`);
+      await page.run(`window.sleepOnOpen = true; ${offline}`);
+      expect((await page.run("wakeSignal.aborted && opened.length === 0")).value).toBe(true);
+      await page.run(online);
+      const asleep = `document.querySelector('.desktop .note button')?.textContent === 'Wake desktop'`;
+      await until(asleep);
+      expect((await page.run("opened.toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      await page.run(`window.sleepOnOpen = false; release(); ${offline}; ${online}`);
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      expect((await page.run(`starts === 1 && opened.length === 2 && ${asleep}`)).value).toBe(true);
+      await press(".desktop .note button");
+      const live = `document.querySelector(".desktop .screen:not([data-dim])") !== null && window.offered === true`;
+      await until(live);
+      expect((await page.run("starts")).value).toBe(2);
+      await page.run(`window.screenBefore = document.querySelector('.desktop canvas');
+        const context = screenBefore.getContext('2d');
+        context.fillStyle = '#123456'; context.fillRect(0,0,1,1);
+        window.offered = false; ${offline}`);
+      expect((await page.run("sockets.every(s => s.readyState === 3)")).value).toBe(true);
+      await page.run(visibility(true));
+      await page.run(online);
+      expect((await page.run("opened.length")).value).toBe(4);
+      await page.run(visibility(false));
+      await page.run(online);
+      await until(live);
+      expect((await page.run("opened.slice(4).toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      expect((await page.run("starts")).value).toBe(2);
+      expect(
+        (
+          await page.run(
+            `screenBefore.isConnected && [...screenBefore.getContext('2d').getImageData(0,0,1,1).data]`,
+          )
+        ).value,
+      ).toEqual([0x12, 0x34, 0x56, 255]);
+    });
+  });
+
+  it("holds the last inline desktop frame offline and never wakes a sandbox for a preview", async () => {
+    const upload = await fetch(`${worker.url}/files?name=dot.png`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "image/png" },
+      body: DOT,
+    });
+    const file: unknown = await upload.json();
+    if (!isJsonObject(file) || typeof file["id"] !== "string") {
+      throw new Error("Upload failed");
+    }
+    const view = {
+      name: "desktop.json",
+      contentType: DESKTOP_VIEW_TYPE,
+      content: JSON.stringify({ picture: file["id"], at: Date.now() }),
+    };
+    const id = await start(`/send_file ${JSON.stringify(view)}\n${mail("preview@example.com")}`);
+    const key = await approval(id);
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 1280, height: 1200 },
+      desktopRoom,
+    );
+    await during(async () => {
+      const showing = `document.querySelector('.view-screen canvas[data-live]')`;
+      await until(`${showing} !== null`);
+      await page.run(`window.frameBefore = ${showing}; window.dispatchEvent(new Event('offline'))`);
+      expect((await page.run("sockets.every(s => s.readyState === 3)")).value).toBe(true);
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      expect((await page.run("opened.length")).value).toBe(2);
+      expect((await page.run(`${showing} === frameBefore`)).value).toBe(true);
+      await page.run(`window.dispatchEvent(new Event('online'))`);
+      await until("sockets.length === 4 && sockets.slice(2).every(s => s.readyState === 1)");
+      expect((await page.run("starts")).value).toBe(0);
+      expect((await page.run("opened.slice(2).toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      await decline(key);
+      await until(
+        `document.querySelector('.view-screen canvas') === null && sockets.every(s => s.readyState === 3)`,
+      );
+    });
+  });
+
+  it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
+    const id = await start("Desktop phone");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      desktopRoom,
     );
     await during(async () => {
       await page.enableTouch();

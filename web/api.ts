@@ -352,8 +352,8 @@ export const api = {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   },
-  startDesktop: async (id: string): Promise<void> => {
-    await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
+  startDesktop: async (id: string, signal: AbortSignal): Promise<void> => {
+    await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS, "POST", false, signal);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   list: (cursor?: string, signal?: AbortSignal) =>
@@ -694,10 +694,12 @@ export async function desktopSocket(
   id: string,
   channel: DesktopChannel,
   wake: boolean,
+  signal: AbortSignal,
 ): Promise<WebSocket> {
   if (wake) {
-    await api.startDesktop(id);
+    await api.startDesktop(id, signal);
   }
+  signal.throwIfAborted();
   const url = new URL(`/api/agents/${id}/desktop/${channel}?resume=1`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   checkOwner();

@@ -7,6 +7,7 @@ import type {
   TrackpadPointer,
 } from "../clients/pi-roam/desktop-session.ts";
 import { desktopSocket } from "./api.ts";
+import { whileReading } from "./reading.ts";
 import { KeyboardIcon, ProfilesIcon, TrackpadIcon } from "./icons.tsx";
 
 const TOUCH_MODE_KEY = "cloud-agents.desktop-touch-mode";
@@ -51,9 +52,10 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
     }
     const started = new DesktopSession(
       canvas.current,
-      (channel, wake) => desktopSocket(id, channel, wake),
+      (channel, wake, signal) => desktopSocket(id, channel, wake, signal),
       setState,
       {
+        whileReading,
         onPointer: (next) => {
           setPointer(next);
           if (!next.dragging) {
