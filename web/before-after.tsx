@@ -48,7 +48,6 @@ export function BeforeAfter({
               <Recording
                 src={urlOf(file)}
                 label={`${label}: ${change.what}`}
-                weight={file.size}
                 size={sizeIn(file)}
                 onSize={sized}
               />

@@ -11,7 +11,7 @@ import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
 import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { mediaNow } from "./media.ts";
-import { Picture } from "./pictures.tsx";
+import { Picture, VisibleImage } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a phone's screen, which a page is drawn at before it is made small.
@@ -70,7 +70,7 @@ function Small({
   const [sized, setSized] = useState(
     () => isPage || onRatio === undefined || knownRatio(file, agent, label) !== undefined,
   );
-  useUnmeasured(!sized);
+  useUnmeasured(!sized && isLooked === true);
   const [height, setHeight] = useState(() =>
     isPage ? (heightFor(`${file.id}/${label}`, PAGE.width) ?? PAGE.least) : PAGE.least,
   );
@@ -91,7 +91,7 @@ function Small({
         alt=""
         draggable={false}
         fetchPriority={isLooked ? "high" : "auto"}
-        onErrorCapture={() => setSized(true)}
+        onMissing={() => setSized(true)}
         onSize={(size) => {
           setSized(true);
           onRatio?.(ratioOf(size));
@@ -689,8 +689,8 @@ function Large({ src, alt }: { src: string; alt: string }) {
         setFit(other === undefined ? { fit, isPressed: true } : { fit: other, other: fit })
       }
     >
-      <img
-        src={mediaNow(src)?.url ?? src}
+      <VisibleImage
+        src={src}
         alt={alt}
         draggable={false}
         onLoad={({ currentTarget: image }) => {

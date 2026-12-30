@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AppEvent } from "../src/app-events.ts";
 import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
-import { keptHeight, WRITTEN } from "./keyboard.ts";
+import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { hearNotes } from "./note.ts";
 import { challenged, fetchForOwner, stillSignedInHere } from "./owner.ts";
 import { scriptIn } from "./page-script.ts";
@@ -309,6 +309,7 @@ export function record(): () => void {
     page: [root.clientWidth, root.clientHeight],
     scrolled: whole(window.scrollY),
     kept: keptHeight() ?? null,
+    wasTurned: wasTurned(),
     focused: describe(document.activeElement),
     focusedAt: place(document.activeElement),
     boxAt: place(document.querySelector(".field")),
@@ -353,8 +354,12 @@ export function record(): () => void {
         odd("keyboard that is not there");
       }
     } else if (isWriting) {
+      const given = Number.parseFloat(root.style.getPropertyValue("--page-height"));
+      if (given > 0 && Math.abs(given - left) > 1) {
+        odd("keyboard not believed");
+      }
       const [, top = 0, , bottom = 0] = place(document.activeElement) ?? [];
-      if (top > viewport.offsetTop + left || bottom < viewport.offsetTop) {
+      if (top > viewport.offsetTop + Math.min(left, given || left) || bottom < viewport.offsetTop) {
         odd("box out of sight");
       }
     }
@@ -476,6 +481,14 @@ export function record(): () => void {
       heard,
     );
   }
+  window.addEventListener(
+    "orientationchange",
+    () => {
+      add("turned", { ...measured(), window: [window.innerWidth, window.innerHeight] });
+      lookSoon();
+    },
+    heard,
+  );
   for (const type of ["online", "offline"] as const) {
     window.addEventListener(
       type,

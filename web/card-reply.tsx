@@ -19,6 +19,8 @@ import { withArrived } from "./uploads.ts";
 
 // agent-default (not a user rule): 2026-12-29 — how long the box stays after a press beside it, so that the press lands where it was meant.
 const SHUT_MS = 300;
+const CONTROLS =
+  ".hold-new, a, button, summary, label, input, textarea, select, [role='button'], [contenteditable]";
 
 export type BeginReply = (id: string) => ReplyHandle;
 
@@ -115,7 +117,9 @@ export function ReplyBox({
     // A finger that scrolls the card to read it again makes no `pointerup`.
     const pressed = ({ target }: PointerEvent) => {
       const at = elementOf(target);
-      const isBeside = at?.matches(".focus :not(.reply-box, .reply-box *)") === true;
+      const isBeside =
+        at?.matches(".focus :not(.reply-box, .reply-box *)") === true &&
+        at.closest(CONTROLS) === null;
       if (isBeside && box.current?.querySelector(".voice") === null) {
         clearTimeout(shutting);
         shutting = setTimeout(() => latest.current(), SHUT_MS);

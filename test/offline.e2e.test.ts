@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
+import { crc32, deflateSync } from "node:zlib";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Observation } from "everystate";
 import {
@@ -119,7 +120,37 @@ const askSignIn = (purpose: string) =>
 /** A script that an agent's sandbox runs. */
 const scriptNamed = (name: string) => readFileSync(join(ROOT, "src", name), "utf8");
 
+function pngChunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+  length.writeUInt32BE(data.length);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+}
+
+/** A picture of one shade of grey, of the size a phone's screenshot has. */
+function greyPng(width: number, height: number, shade: number): Buffer {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8;
+  const row = Buffer.alloc(width + 1, shade);
+  row[0] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", head),
+    pngChunk(
+      "IDAT",
+      deflateSync(Buffer.concat(Array.from({ length: height }, () => row)), { level: 0 }),
+    ),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const sendPair = (after: string, before: string) =>
+  `/send_file ${JSON.stringify({ path: after, before, note: after })}`;
+
 const dotted = (...labels: Array<string>) => ({
   options: labels.map((label) => ({ label, shows: "dot.png" })),
 });
@@ -349,6 +380,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(
       await ask("POST", "/api/agents", { ...elsewhere, ...page, origin: elsewhere.origin }),
     ).toBe(403);
+  });
+
+  it("keeps which agents were started in the page", async () => {
+    const answer = await fetch(`${worker.url}/api/agents`, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", origin: worker.url },
+      body: JSON.stringify({ task: "Started in the page" }),
+    });
+    const inPage: unknown = await answer.json();
+    if (!isJsonObject(inPage)) {
+      throw new Error(`Unexpected answer: ${JSON.stringify(inPage)}`);
+    }
+    const withToken = await start("Started by a script");
+    const startedIn = Object.fromEntries(
+      (await rows("/agents?all=1")).map((one) => [one["id"], one["startedIn"]]),
+    );
+    expect(startedIn[String(inPage["id"])]).toBe("page");
+    expect(withToken in startedIn).toBe(true);
+    expect(startedIn[withToken]).toBeUndefined();
   });
 
   it("does not take a server that already runs for its own", async () => {
@@ -5828,10 +5878,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `["Send this email?", "40 of us & a dog"].every((text) => ${card}.innerText.includes(text))`,
     );
     expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
+    const listed = (section: string) =>
+      until(
+        `document.querySelector('.group[data-section="${section}"] a[data-agent="${id}"]') !== null`,
+      );
+    await listed("needsYou");
     await pressed("Approve");
     await until(`${card}?.innerText.startsWith("Approved")`);
+    await until(
+      `(() => { const head = document.querySelector('.group[data-section="done"] .head button'); if (head?.ariaExpanded === "false") head.click(); return head !== null; })()`,
+    );
+    await listed("done");
     await pressed("Undo");
     await until(`${card}?.innerText.includes("Send this email?")`);
+    await listed("needsYou");
     expect(await approval(id)).toBeTypeOf("string");
     await pressed("Approve");
     await says(id, "assistant", "It returned: Sent draft1");
@@ -7393,7 +7453,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
         );
+        await until(
+          `document.querySelector('[role=dialog] [data-current] img')?.naturalWidth === 1`,
+        );
+        expect(
+          (
+            await page.run(`(() => {
+          const files = performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/"));
+          return {requests: files.length, bytes: files.reduce((sum,file) => sum + file.encodedBodySize, 0)};
+        })()`)
+          ).value,
+        ).toEqual({ requests: 2, bytes: 2 * DOT.byteLength });
+        await press('[role=dialog] button[aria-label="Close"]');
+        await until(`document.querySelector("[role=dialog]") === null`);
+        await page.run(
+          `history.pushState(null,"","/a/${id}/file/${before}"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+        await until(`document.querySelector(".file-picture")?.naturalWidth === 1`);
+        await page.run(`(() => {
+          const create = URL.createObjectURL;
+          URL.createObjectURL = (blob) => { window.saving = blob; return create(blob); };
+          HTMLAnchorElement.prototype.click = async function () {
+            const bytes = new Uint8Array(await window.saving.arrayBuffer());
+            window.saved = { name: this.download, bytes: btoa(String.fromCharCode(...bytes)) };
+          };
+        })()`);
+        await press('.file-page [aria-label="Download"]');
+        await until(`window.saved !== undefined`);
+        expect((await page.run("window.saved")).value).toEqual({
+          name: "before.png",
+          bytes: DOT.toString("base64"),
+        });
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(2);
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
+    });
+  });
+
+  it("reads on a phone only the pictures in view, each once, and in Focus then those of one more card", async () => {
+    await onRunner("unseen", async (cwd) => {
+      const names = Array.from({ length: 6 }, (_, at) => `tall-${at}.png`);
+      for (const [at, name] of names.entries()) {
+        writeFileSync(join(cwd, name), greyPng(402, 874, at * 40));
+      }
+      const size = greyPng(402, 874, 0).byteLength;
+      const [a = "", b = "", c = "", d = "", e = "", f = ""] = names;
+      for (const _card of ["now", "next", "later"]) {
+        const other = await start(sendPair(b, a), { target: "runner:unseen", cwd });
+        await says(other, "assistant", "Shown before and after");
+      }
+      const long = await start([sendPair(b, a), sendPair(d, c), sendPair(f, e)].join("\n"), {
+        target: "runner:unseen",
+        cwd,
+      });
+      await says(long, "assistant", f);
+
+      const phone = { width: 402, height: 780 };
+      const reads = `performance.getEntriesByType("resource").filter(({ name }) => name.includes("/api/files/")).map(({ name, encodedBodySize }) => [name, encodedBodySize])`;
+      const drawn = `[...document.querySelectorAll(".change img")].filter((image) => {
+        const { top, bottom } = image.getBoundingClientRect();
+        return bottom > 0 && top < innerHeight;
+      })`;
+      const settled = `(() => { const seen = ${drawn}; return seen.length > 0 && seen.every((image) => image.naturalWidth === 402); })()`;
+      const readNow = async (page: {
+        run: (expression: string) => Promise<{ value?: unknown }>;
+      }) => {
+        const { value } = await page.run(reads);
+        const list = Array.isArray(value) ? value : [];
+        const addresses = list.map(([name]) => String(name));
+        expect(new Set(addresses).size).toBe(addresses.length);
+        expect(list.every(([, bytes]) => bytes === size)).toBe(true);
+        return list.length;
+      };
+
+      const chat = await openPage(`/a/${long}`, phone);
+      await chat.during(async () => {
+        await chat.until(`document.querySelectorAll(".change img").length === 6`);
+        await chat.until(settled);
+        await setTimeout(500);
+        const seen = (await chat.page.run(`${drawn}.length`)).value;
+        expect(seen).toBeLessThan(6);
+        expect(await readNow(chat.page)).toBe(seen);
+        for (const end of ["0", "1e6", "0"]) {
+          await chat.page.run(
+            `document.querySelector(".change").closest(".scroll").scrollTop = ${end}`,
+          );
+          await chat.until(settled);
+        }
+        await setTimeout(300);
+        expect(await readNow(chat.page)).toBeLessThanOrEqual(6);
+      });
+
+      await worker.api("POST", `/agents/${long}/archive`);
+      const focus = await openPage("/focus", phone);
+      await focus.during(async () => {
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 4`);
+        await setTimeout(1500);
+        expect(await readNow(focus.page)).toBe(4);
+        await focus.press('.pager [aria-label="Next card"]');
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 6`);
+        await setTimeout(1000);
+        expect(await readNow(focus.page)).toBe(6);
       });
     });
   });
@@ -7408,14 +7576,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const lateStills = `document.addEventListener("error", (event) => {
-        const image = event.target;
-        if (event.isTrusted && image.matches?.(".change .recording img")) {
-          event.stopImmediatePropagation();
-          image.dataset.missing = "";
-          document.addEventListener("play", () => image.dispatchEvent(new Event("error")), { capture: true, once: true });
-        }
-      }, true);`;
+      const lateStills = `(() => {
+        const ask = window.fetch;
+        window.waiting = 0;
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("as=still")) {
+            window.waiting++;
+            await new Promise(resolve => document.addEventListener("play", resolve, { capture: true, once: true }));
+            return new Response(null, { status: 404 });
+          }
+          return ask(input, init);
+        };
+      })();`;
       const { page, until, press, during } = await openPage(`/a/${id}`, undefined, lateStills);
       await during(async () => {
         await until(
@@ -7430,10 +7602,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
             );
           })()`,
         );
-        await until(
-          `document.querySelectorAll(".change img[data-missing]").length === 2 &&
-            [...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
-        );
+        await until(`window.waiting === 2`);
+        expect(
+          (
+            await page.run(
+              `Array.from(document.querySelectorAll(".change video"), video => video.preload)`,
+            )
+          ).value,
+        ).toEqual(["none", "none"]);
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(0);
         const played = `document.querySelector(".change .side:last-child video").src`;
         const source = (await page.run(played)).value;
         await press(".change .side:last-child .plays");
@@ -8485,6 +8668,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-reply.png"), await page.picture());
       }
+      const isStillOpen = async () => {
+        await page.run(`new Promise((resolve) => setTimeout(resolve, 600))`);
+        await until(
+          `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the plums"`,
+        );
+      };
+      const plus = `.focus .hold-new .new`;
+      await page.run(`document.activeElement.blur()`);
+      await until(`getComputedStyle(document.querySelector("${plus}")).visibility === "visible"`);
+      await page.pressAt(plus, 28);
+      await until(`location.pathname === "/new"`);
+      await isStillOpen();
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      await isStillOpen();
+      await page.run(
+        `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+      );
+      await isStillOpen();
       await page.run(
         `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
@@ -8876,6 +9078,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await isShown("visible")).toEqual({ value: "488px" });
       // One that stays away gives the page its height back.
       await endsBy(741, 874);
+      // An iPhone that had been turned on its side and back took its open keyboard for the bar above the keys alone.
+      await leaves(488);
+      await endsBy(400, 488);
+      await until(`localStorage.getItem("keyboard/402x874") === "386"`);
+      await leaves(806);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(400, 488);
+      // A height that iOS says on the way is not kept.
+      await leaves(48);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await leaves(806);
+      await endsBy(400, 488);
+      expect(await page.run(`localStorage.getItem("keyboard/402x874")`)).toEqual({ value: "386" });
+      // A keyboard with keys of its own does show that bar alone.
+      await page.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta" }))`);
+      await endsBy(741, 806);
+      await leaves(488);
+      await endsBy(400, 488);
+      await leaves(806);
+      await endsBy(400, 488);
+      // Once turned, it may count with the lower keyboard of its other side.
+      await page.run(`window.dispatchEvent(new Event("orientationchange"))`);
+      await leaves(582);
+      await endsBy(400, 488);
+      await page.run(`sessionStorage.removeItem("keyboard/turned")`);
+      await endsBy(488, 582);
+      await leaves(874);
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8904,6 +9134,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard as high as the screen'",
       );
       expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
+      await page.run(`(() => {
+        localStorage.setItem("keyboard/402x874", "386");
+        Object.defineProperty(visualViewport, "height", { configurable: true, value: 806 });
+        visualViewport.dispatchEvent(new Event("resize"));
+      })()`);
+      const [[overruled = ""] = []] = await found(
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard not believed'",
+      );
+      expect(JSON.parse(String(overruled))).toMatchObject({
+        left: 806,
+        pageHeight: "488px",
+        kept: 386,
+        wasTurned: false,
+      });
       const events = await found("SELECT DISTINCT kind FROM app_events");
       expect(events.flat()).toEqual(expect.arrayContaining(["opened", "focused", "room", "odd"]));
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({

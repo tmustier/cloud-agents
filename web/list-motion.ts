@@ -2,6 +2,8 @@ import { Component } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { Approval } from "./api.ts";
+import { callOf } from "./call-key.ts";
 import { SECTIONS } from "./sections.ts";
 import type { SectionName } from "./sections.ts";
 
@@ -33,6 +35,9 @@ export type PendingAnswer = {
   readonly ids: ReadonlyArray<string>;
   readonly at: number;
 };
+
+/** How long a press can be taken back, and until when. */
+export type HeldFor = { readonly ms: number; readonly until: number };
 
 /**
  * Holds incoming list snapshots while the user has a pointer pressed or a row swipe active,
@@ -197,6 +202,55 @@ export function applyPendingAnswers(
       : { ...agent, asks: remaining, askedAt: Math.max(agent.askedAt ?? 0, pending.at) };
   });
   return changed ? next : agents;
+}
+
+/**
+ * Applies decided calls ahead of the list's next poll. An agent with none left to decide no longer needs its owner:
+ * it rests while the last of them can be taken back, and works again once they are sent.
+ */
+export function applyDecisions(
+  agents: ReadonlyArray<AgentRow>,
+  waiting: ReadonlyArray<Approval>,
+  held: Pick<ReadonlyMap<string, HeldFor>, "get">,
+  sent: Pick<ReadonlySet<string>, "has">,
+): ReadonlyArray<AgentRow> {
+  const decided = new Map<string, { calls: number; heldAt: number | undefined }>();
+  for (const approval of waiting) {
+    const key = callOf(approval);
+    const press = held.get(key);
+    if (press === undefined && !sent.has(key)) {
+      continue;
+    }
+    const before = decided.get(approval.agentId);
+    const pressedAt = press && press.until - press.ms;
+    decided.set(approval.agentId, {
+      calls: (before?.calls ?? 0) + 1,
+      heldAt:
+        pressedAt === undefined ? before?.heldAt : Math.max(pressedAt, before?.heldAt ?? pressedAt),
+    });
+  }
+  if (decided.size === 0) {
+    return agents;
+  }
+  return agents.map((agent) => {
+    const one = decided.get(agent.id);
+    if (one === undefined || agent.pendingApprovals === 0) {
+      return agent;
+    }
+    const pendingApprovals = Math.max(0, agent.pendingApprovals - one.calls);
+    if (pendingApprovals > 0) {
+      return { ...agent, pendingApprovals };
+    }
+    const { needsYou: _needsYou, ...rest } = agent;
+    return {
+      ...rest,
+      pendingApprovals,
+      ...((agent.asks?.length ?? 0) > 0 && { needsYou: "question" as const }),
+      ...(one.heldAt === undefined
+        ? agent.status === "waiting_approval" && { status: "running" as const }
+        : { updatedAt: Math.max(agent.updatedAt, one.heldAt) }),
+    };
+  });
 }
 
 /** Applies an open chat's live busy state ahead of the list's next poll without dropping pending approvals. */
