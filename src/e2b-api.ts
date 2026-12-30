@@ -158,3 +158,8 @@ export async function e2bRequest(
   }
   return new Response(null, { status: 204 });
 }
+
+// https://e2b.dev/pricing
+export function e2bHourly({ cpu, memory }: { cpu: number; memory: number }) {
+  return cpu * 0.0504 + (memory / 1024) * 0.0162;
+}

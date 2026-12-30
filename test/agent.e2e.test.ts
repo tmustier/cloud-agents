@@ -1631,7 +1631,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     await vi.waitUntil(
       async () => {
         const { json } = await api("POST", "/sessions/sql", { query });
-        return JSON.stringify(json).includes("started,stopped,usage");
+        return JSON.stringify(json).includes("started,starting,stopped,usage");
       },
       // agent-default (not a user rule): 2026-12-28
       { timeout: 60_000, interval: 3000 },

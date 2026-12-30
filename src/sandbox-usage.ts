@@ -1,3 +1,5 @@
+import type { SandboxProvider } from "./sandbox-provider";
+import type { TrialFeature } from "./sandbox-trial";
 import type { Cause, Size } from "./sandbox-size";
 
 /** What started a sandbox. */
@@ -57,20 +59,34 @@ export function parseUsage(output: string): SandboxUsage {
 
 type Allocation = { startedAt?: number; allocationUsd?: number };
 
+type Attempt = { startedAt: number; instance: string; reason: WakeReason };
+export type StartStage = "prepare" | "start" | "restore" | "profile" | "launch" | "project";
+
 /** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
-export type SandboxEvent =
+export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvider } & (
+  | { event: "sandbox_assigned"; instance: string }
+  | { event: "sandbox_fallback"; instance: string; feature: TrialFeature }
+  | ({ event: "sandbox_starting" } & Attempt)
+  | ({
+      event: "sandbox_failed";
+      stage: StartStage;
+      from?: SandboxStart["from"];
+      machineId?: string;
+      totalMs: number;
+    } & Attempt)
   | ({ event: "sandbox_started" } & SandboxStart)
-  | {
+  | ({
       /** How long after a start its project was set up. */
       event: "sandbox_ready";
-      instance: string;
-      reason: WakeReason;
+      from: SandboxStart["from"];
+      machineId?: string;
+      totalMs: number;
       /** How long the machine waited for its requests to reach Egress before it let anything run. */
       networkMs: number | undefined;
       /** What its failed attempts met meanwhile: curl's exit code, the HTTP status and how often, as `6:000x12`. */
       networkFails?: string;
       projectMs: number | undefined;
-    }
+    } & Attempt)
   | {
       event: "sandbox_kb";
       instance: string;
@@ -96,16 +112,15 @@ export type SandboxEvent =
       instance: string;
       why: "lost";
       reason: string;
-    } & Allocation);
+    } & Allocation)
+);
 
-export type SandboxStart = {
+export type SandboxStart = Attempt & {
+  machineId?: string;
   preferred?: { own: Size; project?: Size };
   memoryMib?: number;
   diskMb?: number;
   vcpu?: number;
-  startedAt: number;
-  instance: string;
-  reason: WakeReason;
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
   from: "snapshot" | "setup" | "image" | "memory";
   hasBackup: boolean;

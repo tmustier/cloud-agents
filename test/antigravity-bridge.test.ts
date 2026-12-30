@@ -280,7 +280,7 @@ describe("the Antigravity bridge", () => {
     const first = await bridge(dir);
     await first.turn("one", [{ text: "before" }, { hold: true }]);
     const before = await first.until((event) => event["text"] === "before");
-    first.child.kill("SIGKILL");
+    await first.stopMachine();
 
     const second = await bridge(dir);
     const after = await second.events();
@@ -317,7 +317,7 @@ describe("the Antigravity bridge", () => {
     const first = await bridge(dir);
     await first.turn("one", "hi", { history: "" });
     expect(without(await first.untilEnd())[0]).toEqual({ type: "text", text: "You said: hi" });
-    first.child.kill("SIGKILL");
+    await first.stopMachine();
     rmSync(join(dir, "sessions.json"));
     rmSync(join(dir, ".gemini"), { recursive: true });
 
@@ -337,7 +337,7 @@ describe("the Antigravity bridge", () => {
     const first = await bridge(dir, { STAND_IN_NO_RESUME: "1" });
     await first.turn("one", "hi");
     await first.untilEnd();
-    first.child.kill("SIGKILL");
+    await first.stopMachine();
 
     const second = await bridge(dir, { STAND_IN_NO_RESUME: "1" });
     await second.turn("two", "more");

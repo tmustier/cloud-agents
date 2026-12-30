@@ -84,6 +84,45 @@ function textOf(content: string | ReadonlyArray<{ type: string; text?: string }>
         .join("\n");
 }
 
+type TrialEvent = {
+  agentId: string;
+  at: number;
+  event: string;
+  provider: "cloudflare" | "e2b" | "sailbox";
+  startedAt?: number;
+  totalMs?: number;
+  from?: string;
+  stage?: string;
+  machineId?: string;
+  first?: boolean;
+};
+
+export type TrialMetrics = {
+  e2bIds: Array<{ agentId: string; machineId: string }>;
+  active: Array<{ agentId: string; activeMs: number }>;
+  events: Array<TrialEvent>;
+  tests: Array<{ agentId: string; at: number; command: string; ms: number; failed: boolean }>;
+};
+
+function foregroundTest(shell: string): string | undefined {
+  const line = shell.trim().replaceAll(/>&\d+/g, " ");
+  if (/^npm\s+run\s+check\s*&&\s*npm\s+test$/.test(line)) {
+    return "npm run check && npm test";
+  }
+  if (/[;&|`\n\r]|\$\(/.test(line)) {
+    return undefined;
+  }
+  const match =
+    /^(?:time\s+)?npm\s+(?:run\s+)?(test(?::(?:state|offline|ui|loads|e2e(?::smoke)?))?|check(?::(?:rpc|specs|clients))?)(?=\s|>|$)/.exec(
+      line,
+    );
+  const script = match?.[1];
+  if (script === undefined) {
+    return undefined;
+  }
+  return script === "test" ? "npm test" : `npm run ${script}`;
+}
+
 const EMPTY = {
   source: null,
   author: null,
@@ -479,6 +518,105 @@ export class SessionStore {
       instance,
       JSON.stringify(details),
     );
+  }
+
+  /** Metrics from the last transcript copy, for the owner's selected trial agents in [from, to). */
+  trialMetrics(from: number, to: number, agentIds: Array<string>): TrialMetrics {
+    const active = new Map(agentIds.map((id) => [id, 0]));
+    const events: TrialMetrics["events"] = [];
+    const tests: TrialMetrics["tests"] = [];
+    const args = [JSON.stringify(agentIds), from, to];
+    const turns = this.#sql.exec<{ agentId: string; start: number; end: number }>(
+      `SELECT agent_id AS agentId, MAX(started_at, ?2) AS start, MIN(ended_at, ?3) AS end
+       FROM turns WHERE agent_id IN (SELECT value FROM json_each(?1)) AND ended_at > ?2 AND started_at < ?3
+       ORDER BY agent_id, started_at`,
+      ...args,
+    );
+    let last: string | undefined;
+    let through = from;
+    for (const { agentId, start, end } of turns) {
+      if (last !== agentId) {
+        through = from;
+        last = agentId;
+      }
+      active.set(agentId, (active.get(agentId) ?? 0) + Math.max(0, end - Math.max(start, through)));
+      through = Math.max(through, end);
+    }
+
+    const started = new Set<string>();
+    const e2b = new Map<string, string>();
+    const history = this.#sql.exec<{
+      agentId: string;
+      at: number;
+      event: string;
+      instance: string;
+      details: string;
+    }>(
+      `SELECT agent_id AS agentId, at, event, instance, details FROM sandbox_events
+       WHERE at < ?2 AND agent_id IN (SELECT value FROM json_each(?1))
+       ORDER BY at, rowid`,
+      JSON.stringify(agentIds),
+      to,
+    );
+    for (const { agentId, at, event, instance, details } of history) {
+      const first = !started.has(agentId);
+      if (event === "started") {
+        started.add(agentId);
+      }
+      const data: unknown = JSON.parse(details);
+      if (!isJsonObject(data)) {
+        continue;
+      }
+      const { provider = instance, startedAt, totalMs, from: origin, stage, machineId } = data;
+      if (provider === "e2b" && typeof machineId === "string") {
+        e2b.set(machineId, agentId);
+      }
+      if (at < from) {
+        continue;
+      }
+      events.push({
+        agentId,
+        at,
+        event,
+        provider: provider === "e2b" || provider === "sailbox" ? provider : "cloudflare",
+        ...(event === "started" && { first }),
+        ...(typeof startedAt === "number" && { startedAt }),
+        ...(typeof totalMs === "number" && { totalMs }),
+        ...(typeof origin === "string" && { from: origin }),
+        ...(typeof stage === "string" && { stage }),
+        ...(typeof machineId === "string" && { machineId }),
+      });
+    }
+
+    const calls = this.#sql.exec<{
+      agentId: string;
+      at: number;
+      command: string | null;
+      ms: number;
+      failed: number;
+    }>(
+      `SELECT m.agent_id AS agentId, m.at, m.duration_ms AS ms, m.is_error AS failed,
+        CASE WHEN json_valid(c.arguments) THEN json_extract(c.arguments, '$.command') END AS command
+       FROM messages m JOIN tool_calls c ON c.agent_id = m.agent_id AND c.call_id = m.tool_call_id
+         AND c.entry = (SELECT MAX(entry) FROM tool_calls WHERE agent_id = m.agent_id
+           AND call_id = m.tool_call_id AND entry < m.entry AND name = 'bash')
+       WHERE m.agent_id IN (SELECT value FROM json_each(?1)) AND m.at >= ?2 AND m.at < ?3
+         AND m.role = 'tool_result' AND m.tool_name = 'bash' AND m.duration_ms IS NOT NULL
+       ORDER BY m.at`,
+      ...args,
+    );
+    for (const row of calls) {
+      const command = typeof row.command === "string" ? foregroundTest(row.command) : undefined;
+      if (command !== undefined) {
+        tests.push({ ...row, command, failed: Boolean(row.failed) });
+      }
+    }
+    return {
+      e2bIds: Array.from(e2b, ([machineId, agentId]) => ({ agentId, machineId })),
+      active: Array.from(active, ([agentId, activeMs]) => ({ agentId, activeMs })),
+      events,
+      tests,
+    };
   }
 
   e2bCosts(month: string) {

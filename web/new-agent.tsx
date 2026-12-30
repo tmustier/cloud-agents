@@ -29,6 +29,7 @@ import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { RunnerFolderPicker, SandboxPicker } from "./sandbox-picker.tsx";
+import { useMinute } from "./minute.ts";
 import { activeRunners, isRunnerChoice, runnerIdOf, sandboxChoice } from "./sandbox-choice.ts";
 import type { MachineChoice } from "./sandbox-choice.ts";
 import { ProfilePicker } from "./profile-picker.tsx";
@@ -177,6 +178,7 @@ export function NewAgent({
     runnerTarget === undefined ? profile : undefined,
     choice?.model,
     hasRepo,
+    useMinute(),
   );
   const pickPlace = (next: Place) => {
     setPicks(next);

@@ -221,3 +221,43 @@ export async function sailboxRequest(
   }
   return Response.json({ id, cpu, memory });
 }
+
+export async function sailboxInputSocket(
+  agentId: string,
+  id: string,
+  exec: string,
+  control: Authority,
+  send: typeof fetch = fetch,
+): Promise<WebSocket | undefined> {
+  if (
+    !/^sb_[a-z0-9-]+$/.test(id) ||
+    !/^[a-f0-9-]+$/.test(exec) ||
+    (await control.sailboxAccess(agentId)) !== id
+  ) {
+    return undefined;
+  }
+  const key = await control.sailboxKey();
+  if (!key) {
+    return undefined;
+  }
+  const protocol = "sail.stdin.v2";
+  const response = await send(`${api}/${id}/exec/${exec}/stdin/stream`, {
+    headers: {
+      Authorization: `Bearer ${key}`,
+      Upgrade: "websocket",
+      "Sec-WebSocket-Protocol": protocol,
+    },
+    redirect: "manual",
+  });
+  const socket = response.webSocket;
+  if (!socket) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  if (response.headers.get("Sec-WebSocket-Protocol") !== protocol) {
+    socket.accept();
+    socket.close();
+    return undefined;
+  }
+  return socket;
+}

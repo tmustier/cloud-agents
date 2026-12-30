@@ -1,4 +1,7 @@
 import { startAgent } from "./start-agent";
+import { needsFullImage, trialArm } from "./sandbox-trial";
+import { trialMeters } from "./trial-meters";
+import type { TrialMeterRequest } from "./trial-meters";
 import type { E2bAccess } from "./e2b-api";
 import {
   E2B_NO_KEY,
@@ -616,6 +619,8 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "allowed_domains", "TEXT");
       ensureColumn("agents", "sandbox_provider", "TEXT");
       ensureColumn("agents", "sandbox_egress", "TEXT");
+      ensureColumn("agents", "sandbox_trial", "TEXT");
+      ensureColumn("agents", "sandbox_switched_at", "INTEGER");
       ensureColumn("agents", "target", "TEXT");
       ensureColumn("agents", "cwd", "TEXT");
       ensureColumn("agents", "archived_at", "INTEGER");
@@ -3012,8 +3017,31 @@ export class Control extends DurableObject<Env> {
     return migrated;
   }
 
+  #trialUntil(): number | undefined {
+    const until = this.ctx.storage.kv.get<number>("sandboxTrialUntil");
+    return until !== undefined && until > Date.now() ? until : undefined;
+  }
+
+  setSandboxTrial(until: number | null): SandboxProviderSettings | { error: string } {
+    if (until === null) {
+      this.ctx.storage.kv.delete("sandboxTrialUntil");
+    } else {
+      if (until <= Date.now()) {
+        return { error: "Choose an end date in the future." };
+      }
+      const error = this.#missingProviderKey("e2b") ?? this.#missingProviderKey("sailbox");
+      if (error) {
+        return { error };
+      }
+      this.ctx.storage.kv.put("sandboxTrialUntil", until);
+    }
+    return this.sandboxProvider();
+  }
+
   sandboxProvider(): SandboxProviderSettings {
+    const trialUntil = this.#trialUntil();
     return {
+      ...(trialUntil !== undefined && { trialUntil }),
       provider: this.ctx.storage.kv.get<SandboxProvider>("sandboxProvider") ?? "cloudflare",
       hasKey: this.e2bKey() !== undefined,
       ...(this.sailboxKey() !== undefined && { hasSailboxKey: true }),
@@ -3044,7 +3072,7 @@ export class Control extends DurableObject<Env> {
     return this.#missingProviderKey(provider) ? "cloudflare" : provider;
   }
 
-  #providerFor(input: SpawnAgentInput): SandboxProvider | undefined {
+  #providerFor(input: SpawnAgentInput): Pick<AgentRecord, "sandboxProvider" | "sandboxTrial"> {
     const runner = input.target?.startsWith("runner:");
     const incompatible =
       runner ||
@@ -3058,16 +3086,95 @@ export class Control extends DurableObject<Env> {
       if (input.sandboxProvider === "e2b") {
         throw new Error(E2B_UNSUPPORTED);
       }
-      return runner ? undefined : "cloudflare";
+      return runner ? {} : { sandboxProvider: "cloudflare" };
     }
     if (!input.sandboxProvider) {
-      return this.defaultSandboxProvider();
+      if (this.#trialUntil() !== undefined) {
+        if (needsFullImage(input.task) || !this.e2bKey() || !this.sailboxKey()) {
+          return { sandboxProvider: "cloudflare" };
+        }
+        const arm = trialArm();
+        return { sandboxProvider: arm, sandboxTrial: arm };
+      }
+      return { sandboxProvider: this.defaultSandboxProvider() };
     }
     const missing = this.#missingProviderKey(input.sandboxProvider);
     if (missing) {
       throw new Error(missing);
     }
-    return input.sandboxProvider;
+    return { sandboxProvider: input.sandboxProvider };
+  }
+
+  moveTrialToCloudflare(id: string, at: number): void {
+    const matched = this.ctx.storage.sql
+      .exec(
+        `UPDATE agents SET sandbox_provider = 'cloudflare', sandbox_egress = NULL,
+       sandbox_switched_at = COALESCE(sandbox_switched_at, ?)
+       WHERE owner = ? AND id = ? AND sandbox_trial IN ('e2b','sailbox') RETURNING id`,
+        at,
+        this.#owner(),
+        id,
+      )
+      .toArray();
+    if (matched.length === 0) {
+      throw new Error("Not a trial machine");
+    }
+    this.#listChanges.change(id);
+  }
+
+  async sandboxTrialReport(from: number, to: number) {
+    const owner = this.#owner();
+    const cohort = this.ctx.storage.sql
+      .exec<{
+        agentId: string;
+        arm: SandboxProvider;
+        provider: SandboxProvider;
+        switchedAt: number | null;
+      }>(
+        `SELECT id AS agentId, sandbox_trial AS arm, sandbox_provider AS provider, sandbox_switched_at AS switchedAt
+         FROM agents WHERE owner = ? AND sandbox_trial IS NOT NULL AND created_at >= ? AND created_at < ?`,
+        owner,
+        from,
+        to,
+      )
+      .toArray();
+    if (cohort.length === 0) {
+      return { from, to, agents: [], events: [], tests: [], meters: [], notCopied: [] };
+    }
+    const sessions = exports.Sessions.getByName(owner);
+    const selected = new Set(cohort.map(({ agentId }) => agentId));
+    const notCopied = (await sessions.copy(owner)).filter((id) => selected.has(id));
+    const { events, tests, active, e2bIds } = await sessions.trialMetrics(from, to, [...selected]);
+    const activity = new Map(active.map(({ agentId, activeMs }) => [agentId, activeMs]));
+    const agents = cohort.map(({ agentId, arm, provider, switchedAt }) => ({
+      agentId,
+      arm,
+      activeMs: activity.get(agentId) ?? 0,
+      provider: switchedAt !== null && switchedAt >= to ? arm : provider,
+      ...(switchedAt !== null && switchedAt < to && { switchedAt }),
+    }));
+    const expected = new Map<string, TrialMeterRequest["agents"][number]>();
+    for (const { agentId, event, provider } of events) {
+      if (event !== "assigned" && event !== "fallback") {
+        expected.set(`${agentId}:${provider}`, { agentId, provider });
+      }
+    }
+    for (const { agentId, machineId } of e2bIds) {
+      const target = expected.get(`${agentId}:e2b`);
+      if (target) {
+        (target.sandboxIds ??= []).push(machineId);
+      }
+    }
+    const meters = await trialMeters(
+      { from, to, agents: [...expected.values()] },
+      {
+        account: this.env.ACCOUNT_ID,
+        cloudflare: this.secret(owner, CLOUDFLARE_KEY),
+        e2b: this.e2bKey(),
+        sailbox: this.sailboxKey(),
+      },
+    );
+    return { from, to, agents, events, tests, meters, notCopied };
   }
 
   /** Idempotently registers a new agent. Replaying with the same `(owner, requestId)` returns the existing record. */
@@ -3090,10 +3197,11 @@ export class Control extends DurableObject<Env> {
         return this.#registration(kept, false);
       }
     }
-    const sandboxProvider = this.#providerFor(input);
+    const { sandboxProvider, sandboxTrial } = this.#providerFor(input);
     const now = Date.now();
     const record: AgentRecord = {
       ...(sandboxProvider !== undefined && { sandboxProvider }),
+      ...(sandboxTrial && { sandboxTrial }),
       ...(sandboxProvider && sandboxProvider !== "cloudflare" && { sandboxEgress: "proxy" }),
       id: input.id ?? crypto.randomUUID(),
       owner: input.owner,
@@ -3156,8 +3264,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project, sandbox_provider, sandbox_egress, started_in
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider, sandbox_egress, started_in, sandbox_trial
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -3184,6 +3292,7 @@ export class Control extends DurableObject<Env> {
         record.sandboxProvider ?? null,
         record.sandboxEgress ?? null,
         record.startedIn ?? null,
+        record.sandboxTrial ?? null,
       );
     });
     this.#listChanges.change(record.id);
@@ -3935,6 +4044,13 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  /** The ids of the agents that no other agent started. */
+  threadIds(owner: string): Array<string> {
+    return [...this.#rowsById(owner).values()].flatMap(({ id, parentId }) =>
+      parentId === undefined ? [id] : [],
+    );
+  }
+
   matchingAgents(owner: string, query: string) {
     return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
   }
@@ -4352,7 +4468,7 @@ export class Control extends DurableObject<Env> {
   agentForRoute(owner: string, id: string): RouteAgent | undefined {
     const row = this.ctx.storage.sql
       .exec<RouteRow>(
-        `SELECT id, owner, sandbox_provider, model, status, target, pending_approvals, sharing, archived_at,
+        `SELECT id, owner, sandbox_provider, sandbox_trial, model, status, target, pending_approvals, sharing, archived_at,
         needs_answer, CASE WHEN asks IS NOT NULL THEN '' END AS asks, owed, said_through, seen_through
        FROM agents WHERE owner = ? AND id = ?`,
         owner,
@@ -5033,6 +5149,7 @@ type AgentSqlRow = {
   repo: string | null;
   allowed_domains: string | null;
   sandbox_provider: SandboxProvider | null;
+  sandbox_trial: SandboxProvider | null;
   sandbox_egress: "proxy" | null;
   created_at: number;
   status: string | null;
@@ -5133,6 +5250,7 @@ type RouteRow = Pick<
   | "id"
   | "owner"
   | "sandbox_provider"
+  | "sandbox_trial"
   | "model"
   | "target"
   | "status"
@@ -5150,6 +5268,7 @@ export type RouteAgent = Pick<
   | "id"
   | "owner"
   | "sandboxProvider"
+  | "sandboxTrial"
   | "model"
   | "target"
   | "status"
@@ -5168,6 +5287,7 @@ function routeAgent(row: RouteRow): RouteAgent {
     id: row.id,
     owner: row.owner,
     ...(row.sandbox_provider !== null && { sandboxProvider: row.sandbox_provider }),
+    ...(row.sandbox_trial && { sandboxTrial: row.sandbox_trial }),
     model: row.model,
     status,
     pendingApprovals,

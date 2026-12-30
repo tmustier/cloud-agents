@@ -3,6 +3,7 @@ export type SandboxProviderSettings = {
   provider: SandboxProvider;
   hasKey: boolean;
   hasSailboxKey?: boolean;
+  trialUntil?: number;
 };
 
 export function isSandboxProvider(value: unknown): value is SandboxProvider {

@@ -60,6 +60,10 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addSandboxEvent(agentId, at, event);
   }
 
+  trialMetrics(from: number, to: number, agentIds: Array<string>) {
+    return this.#store.trialMetrics(from, to, agentIds);
+  }
+
   e2bCosts(month: string) {
     return this.#store.e2bCosts(month);
   }

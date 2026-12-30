@@ -451,6 +451,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
   });
 
+  it("assigns a trial agent once, turns off future draws and moves a skill request to Cloudflare", async () => {
+    const path = "/sandbox-provider/trial";
+    const from = Date.now() - 1000;
+    const until = from + 60_000;
+    const armOf = (id: string) => worker.api("GET", `/agents/${id}`).then(({ json }) => json);
+    await expect(worker.api("PUT", path, { until })).rejects.toThrow("answered 400");
+    for (const provider of ["e2b", "sailbox"]) {
+      await worker.api("PUT", `/credentials/${provider}`, { type: "api_key", key: "fixture" });
+    }
+    await expect(worker.api("PUT", path, { until: "forever" })).rejects.toThrow("answered 400");
+    expect((await worker.api("PUT", path, { until })).json).toMatchObject({ trialUntil: until });
+    const id = await start("hello");
+    const before = await armOf(id);
+    if (!isJsonObject(before) || typeof before["sandboxTrial"] !== "string") {
+      throw new Error(`No arm: ${JSON.stringify(before)}`);
+    }
+    const arm = before["sandboxTrial"];
+    expect(before["sandboxProvider"]).toBe(arm);
+    expect(await armOf(await start("hello", { sandboxProvider: "cloudflare" }))).not.toHaveProperty(
+      "sandboxTrial",
+    );
+    expect(await armOf(await start("Use the browser"))).not.toHaveProperty("sandboxTrial");
+    expect((await worker.api("PUT", path, { until: null })).json).not.toHaveProperty("trialUntil");
+    expect(await armOf(await start("hello"))).not.toHaveProperty("sandboxTrial");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: '/read {"path":"/opt/skills/visual-verify/SKILL.md"}',
+    });
+    await says(id, "tool error", "This Worker runs without containers");
+    await worker.api("PUT", `/agents/${id}/network`, { route: "on" });
+    expect(await armOf(id)).toMatchObject({ sandboxTrial: arm, sandboxProvider: "cloudflare" });
+    await found(`SELECT agent_id FROM sandbox_events WHERE agent_id='${id}' AND event='assigned'`);
+    const report = (await worker.api("GET", `${path}/report?from=${from}&to=${Date.now()}`)).json;
+    expect(report).toMatchObject({
+      agents: [{ agentId: id, arm, provider: "cloudflare" }],
+      meters: [{ agentId: id, provider: "cloudflare", cost: null, complete: false }],
+    });
+    if (arm !== "cloudflare") {
+      expect(report).toMatchObject({
+        events: expect.arrayContaining([
+          expect.objectContaining({ agentId: id, event: "fallback", provider: "cloudflare" }),
+        ]),
+      });
+    }
+  });
+
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
   });
@@ -11288,12 +11333,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await phone.page.type("sundew");
       await phone.until(
-        `document.querySelector('.palette [aria-label="Agents"] a[href="/a/${id}"]') !== null && document.querySelector('.palette [aria-label="Said in"] a') !== null`,
+        `document.querySelector('.palette [aria-label="Said in"] a[href^="/a/${id}#m"]') !== null`,
       );
       expect((await phone.page.run("window.searches")).value).toEqual([
         "/api/search?q=sundew&tasks=include",
       ]);
+      expect(
+        (await phone.page.run(`document.querySelectorAll('.palette a[href^="/a/${id}"]').length`))
+          .value,
+      ).toBe(1);
+      expect(
+        (
+          await phone.page.run(`(() => {
+            const { bottom, height } = document.querySelector(".palette").getBoundingClientRect();
+            const inside = document.elementFromPoint(200, innerHeight - 20)?.closest(".palette");
+            return [height === innerHeight, bottom === innerHeight, inside !== null];
+          })()`)
+        ).value,
+      ).toEqual([true, true, true]);
     });
+  });
+
+  it("corrects a typo in a search", async () => {
+    const ids: Array<string> = [];
+    for (const task of ["A gentian", "Two gentians", "Water the gentian"]) {
+      const id = await start(task);
+      await says(id, "assistant", "You said:");
+      ids.push(id);
+    }
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", "/search?q=genitan&tasks=include");
+      expect(json).toMatchObject({
+        corrected: "gentian",
+        found: expect.objectContaining({ length: ids.length }),
+      });
+    }, WAIT);
   });
 
   it("keeps a chat straight that search opens at a message while it slides in", async () => {

@@ -31,6 +31,7 @@ import {
 } from "./auth";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
+import type { Search } from "./said";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
 import { readMailEdit } from "./mail-edit";
@@ -452,6 +453,24 @@ async function matchingOwn(
       throw error;
     }
     return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
+}
+
+/** Searches what was said, putting the owner's own threads before those of the agents they started. */
+async function searchThreads(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+  mayCorrect: boolean,
+): Promise<Search> {
+  const index = exports.Directory.getByName(searchNameForOwner(owner));
+  try {
+    return await index.searchThreads(query, await control.threadIds(owner), mayCorrect);
+  } catch (error) {
+    if (!missingMethod(error, "searchThreads") && !missingMethod(error, "threadIds")) {
+      throw error;
+    }
+    return { found: await index.searchSaid(query) };
   }
 }
 
@@ -1264,17 +1283,26 @@ async function answerApi(
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
       const query = url.searchParams.get("q") ?? "";
       const tasks = url.searchParams.get("tasks");
-      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
       if (tasks !== "only" && tasks !== "include") {
-        return json(await said());
+        return json((await searchThreads(control, owner, query, false)).found);
       }
-      const [ids, sharers, found] = await Promise.all([
-        matchingOwn(control, owner, query),
-        directory.sharers(owner),
-        tasks === "only" ? [] : said(),
+      const shared = async () =>
+        (await sharedWith(owner, await directory.sharers(owner), env.OWNER)).agents;
+      const inTasks = async (words: string) => {
+        const [ids, others] = await Promise.all([matchingOwn(control, owner, words), shared()]);
+        return [...ids, ...matching(others, words).map(({ id }) => id)];
+      };
+      if (tasks === "only") {
+        return json({ found: [], ids: await inTasks(query) });
+      }
+      const [ids, said] = await Promise.all([
+        inTasks(query),
+        searchThreads(control, owner, query, true),
       ]);
-      const shared = await sharedWith(owner, sharers, env.OWNER);
-      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
+      if (ids.length > 0 || said.corrected === undefined) {
+        return json({ found: said.corrected === undefined ? said.found : [], ids });
+      }
+      return json({ ...said, ids: await inTasks(said.corrected) });
     }
     if (
       parts[0] === "sessions" &&
@@ -1388,6 +1416,36 @@ async function answerApi(
     }
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
+    }
+    if (url.pathname === "/sandbox-provider/trial" && request.method === "PUT") {
+      const until = (await readJsonObject(request))?.["until"];
+      if (
+        until !== null &&
+        (typeof until !== "number" ||
+          !Number.isSafeInteger(until) ||
+          !Number.isFinite(new Date(until).getTime()))
+      ) {
+        return json(
+          { error: "Supply an end date in Unix milliseconds, or null to turn off the trial." },
+          400,
+        );
+      }
+      const settings = await control.setSandboxTrial(until);
+      return json(settings, "error" in settings ? 400 : 200);
+    }
+    if (url.pathname === "/sandbox-provider/trial/report" && request.method === "GET") {
+      const from = Number(url.searchParams.get("from"));
+      const to = Number(url.searchParams.get("to"));
+      if (
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from <= 0 ||
+        to <= from ||
+        to > Date.now()
+      ) {
+        return json({ error: "Use from and to in Unix milliseconds through the present." }, 400);
+      }
+      return json(await control.sandboxTrialReport(from, to));
     }
     if (url.pathname === "/sandbox-provider") {
       if (request.method === "GET") {
@@ -1785,7 +1843,11 @@ async function answerApi(
           return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
             return json(
               {
                 error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} has no Chrome profiles`,
@@ -1816,7 +1878,11 @@ async function answerApi(
           return json(await control.network(id));
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
             return json(
               {
                 error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} cannot route network requests through a paired runner`,
@@ -1834,6 +1900,7 @@ async function answerApi(
         return json({
           ...(await agent.status()),
           sandboxProvider: agentRecord.sandboxProvider,
+          ...(agentRecord.sandboxTrial && { sandboxTrial: agentRecord.sandboxTrial }),
           status: agentRecord.status,
           pendingApprovals: agentRecord.pendingApprovals,
           needsYou: agentRecord.needsYou,

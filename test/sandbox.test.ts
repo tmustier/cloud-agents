@@ -1402,6 +1402,49 @@ describe("workspace backups", () => {
     expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 9000 });
   });
 
+  it("tracks one attempt per start, separating even same-millisecond retries from shared waits", async () => {
+    let reject = true;
+    const { sandbox, state } = setUp({
+      loadOwner: async () => {
+        if (reject) {
+          throw new Error("private details");
+        }
+        return "ada";
+      },
+    });
+    const startedAt = Date.now();
+    await expect(sandbox.ready()).rejects.toThrow("private details");
+    reject = false;
+    await Promise.all([sandbox.ready(), sandbox.ready()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.events).toMatchObject([
+      { event: "sandbox_starting", startedAt },
+      { event: "sandbox_failed", startedAt, stage: "prepare", totalMs: 0 },
+      { event: "sandbox_starting", startedAt: startedAt + 1 },
+      { event: "sandbox_started", startedAt: startedAt + 1, from: "image" },
+      { event: "sandbox_ready", startedAt: startedAt + 1, from: "image", totalMs: 0 },
+    ]);
+    expect(JSON.stringify(state.events)).not.toContain("private details");
+  });
+
+  it("records project failure instead of readiness without copying the project log", async () => {
+    const { sandbox, state } = setUp();
+    const startedAt = Date.now();
+    state.project = PROJECT;
+    state.cloneProblem = "sensitive repo name";
+    state.whileStarting = async () => {
+      vi.setSystemTime(startedAt + 123);
+    };
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.events).toMatchObject([
+      { event: "sandbox_starting", startedAt },
+      { event: "sandbox_started", startedAt },
+      { event: "sandbox_failed", stage: "project", startedAt, totalMs: 123, from: "image" },
+    ]);
+    expect(JSON.stringify(state.events)).not.toContain(state.cloneProblem);
+  });
+
   it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
     const { sandbox, state, restart } = setUp();
     const ends = () => state.events.filter((event) => event.event === "sandbox_stopped");
@@ -1615,6 +1658,27 @@ describe("workspace backups", () => {
       }
     },
   );
+
+  it("hands over only after a successful R2 save and never restarts the old machine", async () => {
+    const { sandbox, state, r2, restart } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = false;
+    state.files = "uncommitted";
+    state.whileUploading = () => {
+      throw new Error("R2 unavailable");
+    };
+    await expect(sandbox.retireForHandoff()).rejects.toThrow("R2 unavailable");
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.retireForHandoff();
+    expect(sandbox.running).toBe(false);
+    expect(archives(r2)).toContain("uncommitted");
+    await expect(sandbox.ready()).rejects.toThrow("stopped");
+    state.image = "different-provider";
+    const next = await restart();
+    await next.ready();
+    expect(state.files).toBe("uncommitted");
+  });
 
   it("keeps the container when a deploy interrupts saving it on stop-sandbox", async () => {
     const { sandbox, state, r2 } = setUp();
