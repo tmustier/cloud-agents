@@ -51,7 +51,8 @@ import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
-import { formatFleetTree, isMessageSource } from "./protocol";
+import { readFleet } from "./fleet";
+import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
@@ -2277,15 +2278,7 @@ async function dispatchSlackMessage(
     return;
   }
   if (command.kind === "fleet") {
-    const rows = await control.listAgents(owner);
-    const lines = formatFleetTree(rows)
-      .slice(0, 25)
-      .map(({ agent: a, depth }) => {
-        const indent = "  ".repeat(depth);
-        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
-        return `${indent}• *${slackEscape(a.name)}* \`${a.id.slice(0, 8)}\`${cost}\n${indent}  ${slackEscape(moveLine(moveOf(a)))}`;
-      });
-    await reply(lines.length > 0 ? lines.join("\n") : "No cloud agents yet.");
+    await reply(await readFleet(control, owner));
     return;
   }
 

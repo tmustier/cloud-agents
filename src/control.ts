@@ -70,6 +70,8 @@ import { attentionOf } from "./outcome";
 import { LandingBook } from "./landing";
 import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
+import { fleetText } from "./fleet";
+import type { ForAgent } from "./fleet";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import { addedSince, archiveEnds } from "./archive";
@@ -3076,6 +3078,15 @@ export class Control extends DurableObject<Env> {
           ...(landings !== undefined && { landings }),
         };
       });
+  }
+
+  async fleetText(owner: string, forAgent?: ForAgent): Promise<string> {
+    const rows = this.listAgents(owner);
+    return fleetText(
+      rows,
+      forAgent,
+      forAgent === undefined ? undefined : await this.planLimits(owner),
+    );
   }
 
   /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */

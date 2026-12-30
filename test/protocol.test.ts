@@ -19,6 +19,7 @@ import {
   parseBefore,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
+import { readFleet, fleetText } from "../src/fleet";
 import { IDLE } from "../src/timeline";
 
 function makeAgent(overrides: Partial<AgentRecord> & { id: string }): AgentRecord {
@@ -300,6 +301,27 @@ describe("protocol helpers", () => {
       ["busy", 0],
       ["written-to", 0],
     ]);
+  });
+
+  it("renders the same short fleet with an older Control and counts a wide finished subtree once", async () => {
+    const rows = [
+      makeAgent({ id: "root" }),
+      ...Array.from({ length: 905 }, (_, i) => makeAgent({ id: `child-${i}`, parentId: "root" })),
+    ];
+    const old = {
+      fleetText: async () => {
+        throw new Error('The RPC receiver does not implement the method "fleetText".');
+      },
+      listAgents: async () => rows,
+      planLimits: async () => ({ at: 0, windows: [], plans: {} }),
+    };
+    const forAgent = { self: "child-0", finished: false };
+    const result = await readFleet(old, "ada", forAgent);
+    expect(result).toBe(fleetText(rows, forAgent));
+    expect(result).toContain("904 finished");
+    expect(result).toContain("child-0 (you)");
+    expect(result).not.toContain("child-1");
+    expect(await readFleet(old, "ada")).toBe(fleetText(rows));
   });
 
   it("collects descendants post-order (deepest children first) without looping on cycles", () => {

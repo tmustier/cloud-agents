@@ -1,5 +1,5 @@
 import { isPutOff } from "../clients/pi-roam/later.ts";
-import { collectDescendants, isAgentBusy } from "./protocol.ts";
+import { familiesOf, isAgentBusy } from "./protocol.ts";
 import type { AgentRecord } from "./protocol.ts";
 
 // The owner's number: "auto archive after 7".
@@ -52,12 +52,13 @@ function keeps({
  * are read, at rest, not put off, ask and wait for nothing, and have neither done anything nor been looked at for seven days.
  */
 export function quietFamilies(agents: ReadonlyArray<Resting>, now: number): Array<string> {
+  const descendants = familiesOf(agents);
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
   return agents.flatMap(({ id, parentId }) => {
     if (parentId !== undefined && parentId !== id && byId.has(parentId)) {
       return [];
     }
-    const family = collectDescendants(agents, id).flatMap((member) => byId.get(member) ?? []);
+    const family = descendants(id).flatMap((member) => byId.get(member) ?? []);
     const last = Math.max(
       ...family.flatMap(({ updatedAt, seenAt = 0, later }) => [
         updatedAt,

@@ -140,8 +140,8 @@ import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./out
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { DESKTOP_ASLEEP, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import { readFleet } from "./fleet";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
@@ -210,7 +210,7 @@ import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { agyLimits, limitsIn, plansLine, providerWithHeaders } from "./plan-limits";
+import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
 import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
@@ -256,8 +256,6 @@ import {
   explainReason,
   explainRunFailure,
   hostKeptStopping,
-  formatFleetTree,
-  withoutFinished,
   taskMessageId,
 } from "./protocol";
 import type {
@@ -2331,31 +2329,10 @@ export class Agent extends DurableObject<Env> {
         execute: async (rawArgs) => {
           const owner = await this.#owner();
           const control = this.#controlFor(owner);
-          const [rows, { plans }] = await Promise.all([
-            control.listAgents(owner),
-            control.planLimits(owner),
-          ]);
-          const all = formatFleetTree(rows);
-          const listsAll = isJsonObject(rawArgs) && rawArgs["finished"] === true;
-          const tree = listsAll
-            ? all.map((entry) => ({ ...entry, finished: 0 }))
-            : withoutFinished(all, self);
-          const agents = tree
-            .map(({ agent: a, depth, finished }) => {
-              const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
-              const indent = "  ".repeat(depth);
-              const sandboxTag = a.sandbox ? " sandbox:on" : "";
-              const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
-              const selfTag = a.id === self ? " (you)" : "";
-              const wakeTag = [
-                a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
-                a.watches === undefined ? "" : ` watches:${a.watches.length}`,
-              ].join("");
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}${over}`;
-            })
-            .join("\n");
-          const left = plansLine(plans);
-          const text = [left, agents || "No agents."].filter(Boolean).join("\n\n");
+          const text = await readFleet(control, owner, {
+            self,
+            finished: isJsonObject(rawArgs) && rawArgs["finished"] === true,
+          });
           return { output: [{ type: "text", text }] };
         },
       },
