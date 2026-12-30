@@ -63,6 +63,7 @@ import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
 import { ListChanges } from "./list-changes";
+import { listDigest, PublishedList } from "./published-list";
 import { sessionAgent } from "./session-agents";
 import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
@@ -72,6 +73,7 @@ import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
+import { signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
@@ -99,6 +101,8 @@ import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import { addedSince, archiveEnds } from "./archive";
 import {
+  markPageStartsByRequestId,
+  PAGE_STARTS_MARKED,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -231,6 +235,7 @@ export type SpawnAgentInput = {
   requester: string;
   parentId?: string;
   requestId?: string;
+  startedIn?: "page";
   name: string;
   task: string;
   model: string;
@@ -368,8 +373,9 @@ export class Control extends DurableObject<Env> {
   readonly #detailsChanged = new Set<string>();
   #listed: { owner: string; cursor: string; rows: Map<string, AgentRecord> } | undefined;
   #pending: Array<ApprovalRecord> | undefined;
-  #pendingRevision = 0;
-  readonly #sharedChanges = new ListChanges();
+  #pendingRevision = "-";
+  readonly #published = new PublishedList("own");
+  readonly #sharedChanges = new PublishedList("shared");
   #sharedCursor: string | undefined;
   readonly #sharedRows = new Map<string, AgentRecord>();
   readonly #sessionQueries = new SessionQueries();
@@ -481,7 +487,7 @@ export class Control extends DurableObject<Env> {
       accountOf: (connector) => this.#gmailAddress(connector),
       tell: (by, news) => this.#tellSignIn(by, news),
       callbackUrl: () => this.connectors.callbackUrl(),
-      page: (said) => connectedPage(said, env.DOMAIN),
+      settings: settingsPage(env.DOMAIN),
       locked: (key, work) => this.#locked(key, work),
     });
     this.connectors.mcp.configureOAuthCallback({
@@ -498,18 +504,19 @@ export class Control extends DurableObject<Env> {
           this.ctx.storage.kv.delete(`connectorReturn:${serverId}`);
           return new Response(null, { status: 303, headers: { location: settings } });
         }
-        return new Response(
-          connectedPage(
-            authSuccess
-              ? `${serverId} is connected.`
-              : `${serverId} could not be connected: ${connectionFailure(authError, "oauth").error}`,
-            env.DOMAIN,
-          ),
-          {
-            status: authSuccess ? 200 : 400,
-            headers: { "content-type": "text/html; charset=utf-8" },
-          },
-        );
+        const connector = serverId === undefined ? undefined : this.connector(serverId);
+        const name = connector === undefined ? "The service" : accountName(connector);
+        return signInAnswer({
+          worked: authSuccess,
+          title: authSuccess ? `${name} is connected` : `${name} isn’t connected`,
+          detail: authSuccess
+            ? by === undefined
+              ? "New agents can use it."
+              : "The agent that asked has been told."
+            : connectionFailure(authError, "oauth").error,
+          settings: settingsPage(env.DOMAIN),
+          isOver: settings === undefined,
+        });
       },
     });
     this.#jobWatches = new JobWatches({
@@ -607,6 +614,13 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "asked_at", "INTEGER");
       ensureColumn("agents", "project", "TEXT");
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "started_in", "TEXT");
+      if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
+        this.ctx.storage.transactionSync(() => {
+          markPageStartsByRequestId(this.ctx.storage.sql);
+          this.ctx.storage.kv.put(PAGE_STARTS_MARKED, true);
+        });
+      }
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -2930,6 +2944,9 @@ export class Control extends DurableObject<Env> {
     if (input.requestId !== undefined) {
       record.requestId = input.requestId;
     }
+    if (input.startedIn !== undefined && input.parentId === undefined) {
+      record.startedIn = input.startedIn;
+    }
     if (input.allowedDomains !== undefined) {
       record.allowedDomains = [...input.allowedDomains];
     }
@@ -2967,8 +2984,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project, sandbox_provider, sandbox_egress
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider, sandbox_egress, started_in
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -2994,6 +3011,7 @@ export class Control extends DurableObject<Env> {
         record.project?.id ?? null,
         record.sandboxProvider ?? null,
         record.sandboxEgress ?? null,
+        record.startedIn ?? null,
       );
     });
     this.#listChanges.change(record.id);
@@ -3704,8 +3722,11 @@ export class Control extends DurableObject<Env> {
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const [from, approvalsAt] = since?.split("/") ?? [];
-    const { cursor, ids } = this.#listChanges.since(includeArchived ? from : undefined);
     const rows = this.#rowsById(owner);
+    const { cursor, ids: changed } = includeArchived
+      ? this.#published.since(this.ctx.storage, owner, rows, this.#listChanges, from)
+      : this.#listChanges.since();
+    const ids = changed?.every((id) => rows.has(id)) ? changed : undefined;
     const agents =
       ids === undefined
         ? this.listAgents(owner, includeArchived)
@@ -3713,12 +3734,12 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     if (this.#pending === undefined) {
       this.#pending = this.approvals(true);
-      this.#pendingRevision++;
+      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
     } else if (this.#pending.some(({ until }) => until <= now)) {
       this.#pending = this.#pending.filter(({ until }) => until > now);
-      this.#pendingRevision++;
+      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
     }
-    const sameApprovals = ids !== undefined && String(this.#pendingRevision) === approvalsAt;
+    const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
       agents,
       approvals: sameApprovals ? [] : this.#pending,
@@ -3770,14 +3791,19 @@ export class Control extends DurableObject<Env> {
       for (const row of this.#listRows(owner, ids)) {
         if (row.archived_at === null && (row.sharing === "view" || row.sharing === "prompt")) {
           this.#sharedRows.set(row.id, toAgentRecord(row));
-          this.#sharedChanges.change(row.id);
-        } else if (this.#sharedRows.delete(row.id)) {
-          this.#sharedChanges.change(row.id);
+        } else {
+          this.#sharedRows.delete(row.id);
         }
       }
     }
     this.#sharedCursor = cursor;
-    const changes = this.#sharedChanges.since(since);
+    const changes = this.#sharedChanges.since(
+      this.ctx.storage,
+      owner,
+      this.#sharedRows,
+      this.#listChanges,
+      since,
+    );
     return {
       cursor: changes.cursor,
       delta: changes.ids !== undefined,
@@ -4771,6 +4797,7 @@ type AgentSqlRow = {
   requester: string | null;
   parent_id: string | null;
   request_id: string | null;
+  started_in: "page" | null;
   name: string;
   task: string;
   model: string;
@@ -5009,6 +5036,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.request_id !== null) {
     record.requestId = row.request_id;
   }
+  if (row.started_in !== null) {
+    record.startedIn = row.started_in;
+  }
   if (row.activity !== null) {
     record.activity = row.activity;
   }
@@ -5127,17 +5157,8 @@ const gmailProfile = async (token: string | undefined): Promise<Response | undef
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));
 
-const escapeHtml = (text: string): string =>
-  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-/** What a connector's sign-in ends on, legible on a phone, with the way back to the page when there is one. */
-function connectedPage(said: string, domain: string): string {
-  const back =
-    domain === ""
-      ? "You can close this tab."
-      : `<a href="https://${escapeHtml(domain)}/settings">Back to Settings</a>`;
-  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
-}
+const settingsPage = (domain: string): string | undefined =>
+  domain === "" ? undefined : `https://${domain}/settings`;
 
 function ensureColumns(sql: SqlStorage) {
   const tables = new Map<string, Set<string>>();

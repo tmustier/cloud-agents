@@ -3,7 +3,7 @@ import type { CSSProperties, PointerEvent, SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import type { PictureSize } from "../src/picture-size.ts";
 import { GrowIcon, PlayIcon, ShrinkIcon } from "./icons.tsx";
-import { MOST_AHEAD, mediaNow, readMedia, stillUrl, useHeld, useMedia } from "./media.ts";
+import { mediaNow, stillUrl, useHeld, useMedia, useVisible } from "./media.ts";
 
 // agent-default (not a user rule): 2026-12-30 — the room for a recording whose size nobody knows yet: a phone's screen, as most are.
 const USUAL: PictureSize = { width: 402, height: 874 };
@@ -95,8 +95,6 @@ function follow(video: HTMLVideoElement, line: HTMLInputElement): () => void {
 type Given = {
   src: string;
   label: string;
-  /** In bytes. */
-  weight: number;
   size: PictureSize | undefined;
   onSize?: ((size: PictureSize) => void) | undefined;
 };
@@ -109,13 +107,14 @@ export function Recording(given: Given) {
   return <Player key={given.src} {...given} />;
 }
 
-function Player({ src, label, weight, size: told, onSize }: Given) {
+function Player({ src, label, size: told, onSize }: Given) {
   const box = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const line = useRef<HTMLInputElement>(null);
   const still = stillUrl(src);
   const [hasStill, setHasStill] = useState(still !== undefined);
-  const [source, setSource] = useState(() => mediaNow(src)?.url ?? src);
+  const visible = useVisible(box);
+  const [source] = useState(() => mediaNow(src)?.url ?? src);
   const [found, setFound] = useState(told);
   const [length, setLength] = useState(0);
   const [state, setState] = useState<"new" | "starting" | "playing" | "paused">("new");
@@ -138,28 +137,6 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
       element.src = preview;
     }
   }, [preview]);
-  useEffect(() => {
-    const element = box.current;
-    if (element === null || source !== src || src.startsWith("blob:") || weight > MOST_AHEAD) {
-      return undefined;
-    }
-    let isLeft = false;
-    const seen = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting === true) {
-        seen.disconnect();
-        void readMedia(src).then((media) => {
-          if (!isLeft && !hasBegun.current && media !== undefined) {
-            setSource(media.url);
-          }
-        });
-      }
-    });
-    seen.observe(element);
-    return () => {
-      isLeft = true;
-      seen.disconnect();
-    };
-  }, [src, source, weight]);
   useLayoutEffect(() => {
     setTiny((box.current?.clientWidth ?? LEAST_PX) < LEAST_PX);
   }, []);
@@ -183,6 +160,7 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
   };
   const isRunning = state === "playing" || state === "starting";
   const isNew = state === "new" || state === "starting";
+  const forSafari = isTiny && typeof HTMLVideoElement.prototype.requestFullscreen !== "function";
   const press = () => {
     const element = video.current;
     if (element === null) {
@@ -222,9 +200,10 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
         }
       }}
     >
-      {hasStill && still !== undefined && (
+      {isNew && hasStill && still !== undefined && (
         <StillOf
           src={still}
+          visible={visible}
           onSize={sized}
           // Where there is no still, a browser may still draw the first frame by itself.
           onNone={() => setHasStill(false)}
@@ -236,7 +215,7 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
         aria-label={label}
         muted
         playsInline
-        preload={source !== src ? "auto" : hasStill && !isTiny ? "none" : "metadata"}
+        preload={visible && (!hasStill || forSafari) ? "metadata" : "none"}
         onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight, duration } }) => {
           sized({ width: videoWidth, height: videoHeight });
           setLength(Number.isFinite(duration) ? duration : 0);
@@ -311,14 +290,21 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
 
 function StillOf({
   src,
+  visible,
   onSize,
   onNone,
 }: {
   src: string;
+  visible: boolean;
   onSize: (size: PictureSize) => void;
   onNone: () => void;
 }) {
-  const media = useMedia(src);
+  const media = useMedia(src, visible);
+  useEffect(() => {
+    if (media === null) {
+      onNone();
+    }
+  }, [media, onNone]);
   const [isDrawn, setDrawn] = useState(media?.size !== undefined);
   return (
     <img

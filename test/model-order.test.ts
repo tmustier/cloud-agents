@@ -22,6 +22,7 @@ const option = (id: string, name: string, provider = "Provider"): ModelOption =>
 const run = (model: string, createdAt: number, more: Partial<UsedAgent> = {}): UsedAgent => ({
   model,
   createdAt,
+  startedIn: "page",
   ...more,
 });
 
@@ -50,12 +51,13 @@ it("sorts names in natural alphabetical order", () => {
   ]);
 });
 
-it("counts only the user's own top-level agents", () => {
+it("counts only the agents the user started in the page", () => {
   const usage = usageFrom([
     run("anthropic/claude-opus-5-6", 100),
     run("anthropic/claude-opus-5-6", 200),
     run("antigravity/gemini-4-neon", 300),
-    run("openai-codex/gpt-6.3-astra", 400, { parentId: "parent-1" }),
+    run("openai-codex/gpt-6.3-astra", 400, { startedIn: undefined }),
+    run("anthropic/claude-sonnet-5-6", 450, { startedIn: undefined }),
     run("xai/grok-4.7", 500, { access: "prompt" }),
   ]);
   expect([...usage.models]).toEqual([

@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
+import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
@@ -61,26 +62,103 @@ const reader = {
   },
 };
 
-/** Names every built file in the page, for the service worker that keeps them all on the device. */
+const pageChunks: Array<CodeSplittingGroup> = [
+  { name: "page", test: /\/web\/.*\.css$/, tags: ["$initial"] },
+  { name: "controls", test: "/node_modules/", tags: ["$initial"] },
+  { name: "copy", test: "/elanor-react/dist/copy-button/" },
+  { name: "editor", test: /\/elanor-react\/dist\/(?:composer|image-viewer|image-grid)\// },
+  { name: "markdown", test: "/elanor-markdown/dist/core/" },
+  {
+    name: "shared",
+    // Vite's helper for dynamic imports would otherwise make lazy screens import the entry, which names every screen.
+    test: /vite\/preload-helper|\/web\/(?!main\.tsx)/,
+    tags: ["$initial"],
+  },
+];
+
+const loadOrder = (tag: string) =>
+  tag.startsWith("<script") ? 2 : tag.includes("/assets/controls-") ? 1 : 0;
+
+const readers = join(import.meta.dirname, "node_modules");
+const versionOf = (name: string): string =>
+  /"version": "([^"]+)"/.exec(readFileSync(join(readers, name, "package.json"), "utf8"))?.[1] ??
+  "0";
+const READERS = {
+  pdf: `assets/pdf-${versionOf("pdfjs-dist")}`,
+  word: `assets/word-${versionOf("mammoth")}`,
+};
+
+/**
+ * The libraries that draw PDFs and Word files, as they come, under their own versions: a page from before a release still
+ * finds them, and devices need not keep them.
+ */
+const fileReaders: Plugin = {
+  name: "file-readers",
+  apply: "build",
+  generateBundle() {
+    if (this.environment.name !== "client") {
+      return;
+    }
+    const emit = (folder: string, from: string, files: ReadonlyArray<string>) => {
+      for (const file of files) {
+        this.emitFile({
+          type: "asset",
+          fileName: `${folder}/${file}`,
+          source: readFileSync(join(readers, from, file)),
+        });
+      }
+    };
+    emit(READERS.pdf, "pdfjs-dist/legacy/build", ["pdf.min.mjs", "pdf.worker.min.mjs"]);
+    for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
+      const files = readdirSync(join(readers, "pdfjs-dist", folder));
+      emit(
+        READERS.pdf,
+        `pdfjs-dist/${folder}`,
+        files.filter((file) => /\.(?:bcmap|pfb|ttf)$|_nowasm_fallback\.js$/.test(file)),
+      );
+    }
+    emit(READERS.word, "mammoth", ["mammoth.browser.min.js"]);
+  },
+};
+
+/** Files the service worker needs for a complete page, without the readers. The browser picks fallback fonts by glyph and device. */
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
   transformIndexHtml: {
     order: "post",
-    handler: (_html, { bundle = {} }) => {
+    handler: (html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        file.startsWith("assets/") && !file.endsWith(".map") ? [`/${file}`] : [],
+        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") && !file.endsWith(".woff2")
+          ? [`/${file}`]
+          : [],
       );
-      return [
-        { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
-      ];
+      // Vite hoists these above the opening cloud and emits dependency styles first. Keep the import
+      // order from main.tsx, and the script last: WebKit can run it before a later stylesheet arrives.
+      const assets = /<link rel="stylesheet"[^>]*>|<script type="module"[^>]*><\/script>/g;
+      const app = (html.match(assets) ?? []).sort((a, b) => loadOrder(a) - loadOrder(b)).join("\n");
+      return {
+        html: html.replaceAll(assets, "").replace("</body>", () => `${app}</body>`),
+        tags: [
+          { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
+        ],
+      };
     },
   },
 };
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
-  define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
+  environments: {
+    client: {
+      build: { rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } } },
+    },
+  },
+  define: {
+    WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local"),
+    PDF_READER: JSON.stringify(`/${READERS.pdf}/`),
+    WORD_READER: JSON.stringify(`/${READERS.word}/mammoth.browser.min.js`),
+  },
   resolve: {
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },
@@ -115,6 +193,7 @@ export default defineConfig((run) => ({
         }
       },
     },
+    fileReaders,
     namedFiles,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],

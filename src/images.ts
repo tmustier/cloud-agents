@@ -70,8 +70,9 @@ export const KEPT_IMAGES: ImageLimits = requestLimits({
   provider: "anthropic",
   contextWindow: Infinity,
 });
-// agent-default (not a user rule): 2026-12-30 — the most base64 characters of images put in one R2 object, about 25
-// pictures, when many go at once: R2 bills each write, and a range of an object reads as fast as an object of its own.
+// agent-default (not a user rule): 2026-12-30 — base64 characters of images put in one R2 object, about 25 pictures:
+// images a request no longer carries wait in SQLite until there are this many, as R2 bills each write ($4.50 a
+// million) and a range of an object reads as fast as an object of its own.
 const COLD_BATCH = 16_000_000;
 // agent-default (not a user rule): 2026-12-30 — images a batch takes at most, however small.
 const COLD_BATCH_COUNT = 256;
@@ -182,8 +183,15 @@ type Place = {
 /** What the last request carried: images among those saved up to `through` that it left out are not sent again. */
 type Carried = { through: number; ids: ReadonlySet<string> };
 
-/** Pieces of base64 from the bytes of `body`, which start at a piece of an image kept as bytes or as `text`. */
-async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): AsyncIterable<string> {
+/**
+ * Pieces of base64 from the `length` bytes of `body`, which start at a piece of an image kept as bytes or as `text`.
+ * Fails on fewer or more bytes.
+ */
+async function* piecesOf(
+  body: ReadableStream<Uint8Array>,
+  length: number,
+  text: boolean,
+): AsyncIterable<string> {
   const unit = text ? CHUNK : PIECE_BYTES;
   const encode = (bytes: Uint8Array) =>
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
@@ -191,7 +199,12 @@ async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): Async
     );
   let held: Array<Uint8Array> = [];
   let heldSize = 0;
+  let read = 0;
   for await (const chunk of body) {
+    read += chunk.byteLength;
+    if (read > length) {
+      throw new Error(`R2 gave more than the ${length} bytes asked for`);
+    }
     held.push(chunk);
     heldSize += chunk.byteLength;
     if (heldSize < unit) {
@@ -204,6 +217,9 @@ async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): Async
     }
     held = at < all.length ? [all.subarray(at)] : [];
     heldSize = all.length - at;
+  }
+  if (read < length) {
+    throw new Error(`R2 gave ${read} of ${length} bytes`);
   }
   if (heldSize > 0) {
     yield encode(Buffer.concat(held));
@@ -280,7 +296,8 @@ export class SqlImageStore implements ImageStore {
   }
 
   async *read(id: string): AsyncIterable<string> {
-    const pieces = Math.ceil((this.#place(id)?.size ?? Infinity) / CHUNK);
+    const place = this.#place(id);
+    const pieces = Math.ceil((place?.size ?? Infinity) / CHUNK);
     for (let seq = 0; seq < pieces; seq++) {
       const [chunk] = this.#storage.sql
         .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
@@ -289,7 +306,9 @@ export class SqlImageStore implements ImageStore {
         // It may have gone to R2 since the last piece.
         const cold = this.#place(id)?.cold;
         if (cold !== undefined) {
-          yield* this.#readCold(cold, seq);
+          yield* this.#readCold(id, cold, seq);
+        } else if (place !== undefined) {
+          throw new Error(`Stored image ${id} lacks piece ${seq}`);
         }
         return;
       }
@@ -308,23 +327,38 @@ export class SqlImageStore implements ImageStore {
         return;
       }
       const place = this.#place(id);
-      if (place?.cold !== undefined) {
+      if (place?.cold !== undefined && !place.hot) {
+        const clear = () =>
+          this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+        clear();
         let seq = 0;
-        for await (const piece of this.#readCold(place.cold, 0)) {
-          this.#storage.sql.exec(
-            "INSERT OR IGNORE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
-            id,
-            seq++,
-            packed(piece),
-          );
+        let size = 0;
+        try {
+          for await (const piece of this.#readCold(id, place.cold, 0)) {
+            this.#storage.sql.exec(
+              "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+              id,
+              seq++,
+              packed(piece),
+            );
+            size += piece.length;
+          }
+          if (size !== place.size) {
+            throw new Error(
+              `Image ${id} came back from R2 with ${size} of ${place.size} characters`,
+            );
+          }
+        } catch (error: unknown) {
+          if (this.#place(id)?.hot !== true) {
+            clear();
+          }
+          throw error;
         }
-        if (seq === Math.ceil(place.size / CHUNK)) {
-          this.#storage.sql.exec(
-            "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
-            this.#nextUse(),
-            id,
-          );
-        }
+        this.#storage.sql.exec(
+          "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
+          this.#nextUse(),
+          id,
+        );
       }
       return next();
     };
@@ -353,15 +387,24 @@ export class SqlImageStore implements ImageStore {
     };
   }
 
-  async *#readCold(cold: NonNullable<Place["cold"]>, from: number): AsyncIterable<string> {
+  async *#readCold(
+    id: string,
+    cold: NonNullable<Place["cold"]>,
+    from: number,
+  ): AsyncIterable<string> {
     const skipped = from * (cold.text ? CHUNK : PIECE_BYTES);
-    if (this.#cold === undefined || skipped >= cold.length) {
+    if (skipped >= cold.length) {
       return;
     }
-    const body = await this.#cold.get(cold.object, cold.start + skipped, cold.length - skipped);
-    if (body !== undefined) {
-      yield* piecesOf(body, cold.text);
+    if (this.#cold === undefined) {
+      throw new Error(`Image ${id} is in R2, which this store can't reach`);
     }
+    const length = cold.length - skipped;
+    const body = await this.#cold.get(cold.object, cold.start + skipped, length);
+    if (body === undefined) {
+      throw new Error(`R2 lacks object ${cold.object}, which holds image ${id}`);
+    }
+    yield* piecesOf(body, length, cold.text);
   }
 
   #nextUse(): number {
@@ -372,8 +415,8 @@ export class SqlImageStore implements ImageStore {
   }
 
   /**
-   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 straight away: the
-   * next request carries the same, and the ones that came since.
+   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 once there are a
+   * batch of them: the next request carries the same, and the ones that came since.
    */
   carried(ids: Iterable<string>): void {
     this.#carried = { through: this.#nextUse() - 1, ids: new Set(ids) };
@@ -407,7 +450,7 @@ export class SqlImageStore implements ImageStore {
           let more = true;
           while (more) {
             this.#isAskedAgain = false;
-            more = (await this.cool(KEPT_IMAGES)) || this.#isAskedAgain;
+            more = (await this.cool(KEPT_IMAGES, false)) || this.#isAskedAgain;
           }
         } catch (error: unknown) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -421,15 +464,15 @@ export class SqlImageStore implements ImageStore {
 
   /**
    * Moves a batch of the images no request will send again to R2: those the last request left out of what came before
-   * it, and any older than the most recent `keep`. Answers whether there are more.
+   * it, and any older than the most recent `keep`; with `flush`, even fewer than a batch. Answers whether there are more.
    */
-  cool(keep: ImageLimits): Promise<boolean> {
-    const done = this.#queue.then(() => this.#coolOnce(keep));
+  cool(keep: ImageLimits, flush: boolean): Promise<boolean> {
+    const done = this.#queue.then(() => this.#coolOnce(keep, flush));
     this.#queue = done.catch(() => {});
     return done;
   }
 
-  async #coolOnce(keep: ImageLimits): Promise<boolean> {
+  async #coolOnce(keep: ImageLimits, flush: boolean): Promise<boolean> {
     if (this.#cold === undefined) {
       return false;
     }
@@ -465,7 +508,7 @@ export class SqlImageStore implements ImageStore {
       batch.push(image);
       total += image.size;
     }
-    if (batch.length === 0) {
+    if (batch.length === 0 || (!flush && total < COLD_BATCH && batch.length < COLD_BATCH_COUNT)) {
       return false;
     }
     await this.#putCold(batch, carried);
