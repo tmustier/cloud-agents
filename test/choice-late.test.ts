@@ -71,6 +71,18 @@ it("uses the same evidence as the short tasks, without scoring an archive as a d
   }
 });
 
+it("lists the same investigation scripts the handover can run", async () => {
+  for (const before of [true, false]) {
+    const f = await lateFixture("failure", before);
+    const bash = (command: string) => f.respond({ name: "bash", args: { command } });
+    const manifest = bash("cat package.json")?.text ?? "";
+    expect(manifest).toContain("node replay.mjs");
+    expect(manifest.includes("node scripts/failing.ts")).toBe(!before);
+    bash(run);
+    expect(bash("npm run failing -- reconnect")?.text.includes("agent_start")).toBe(!before);
+  }
+});
+
 it("runs the managed step forwarded to the handover script and preserves a missing grant", async () => {
   const managed = `${run} -- npm run preview`;
   for (const before of [true, false]) {

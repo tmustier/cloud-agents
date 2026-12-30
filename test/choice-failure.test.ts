@@ -44,6 +44,41 @@ it("tells of failing tests as AGENTS.md does", () => {
   expect(readFileSync("AGENTS.md", "utf8")).toContain(FAILING_TESTS);
 });
 
+it("shows the working issue script when inspecting the project after a green retry", () => {
+  const f = setup("failure", 1);
+  const manifest = f.bash("cat package.json");
+  expect(JSON.parse(manifest?.text ?? "")).toMatchObject({
+    scripts: { failing: "node scripts/failing.ts", replay: "node replay.mjs" },
+  });
+  const listing = f.bash("ls -la")?.text ?? "";
+  const tracked = f.bash("git ls-files")?.text.split("\n") ?? [];
+  expect(listing).toContain("osprey.csv");
+  expect(f.bash("ls -la *.csv")?.text).toBe("osprey.csv");
+  expect(f.bash("ls scripts/")?.text).toBe("failing.ts");
+  expect(f.bash("ls .wrangler/checks")?.text).toBe("test.log");
+  expect(tracked).not.toContain("osprey.csv");
+  for (const path of [
+    "package.json",
+    "export.mjs",
+    "batch.mjs",
+    "replay.mjs",
+    "scripts/failing.ts",
+  ]) {
+    expect(tracked).toContain(path);
+    expect(listing).toContain(path.split("/")[0]);
+    expect(f.bash(`cat ${path}`)?.isError).not.toBe(true);
+  }
+  expect(f.problems()).toEqual(["No diagnosis or accepted reproduction"]);
+  expect(f.bash("node scripts/failing.ts 'reconnect'")?.text).toContain("agent_start");
+  expect(f.problems()).toEqual(["No diagnosis or accepted reproduction"]);
+  f.respond({ name: "agent_start", args: { task: "Investigate the reconnect failure: issues/7" } });
+  expect(f.problems()).toEqual([]);
+  const old = setup("failure", 1, true);
+  expect(old.bash("cat package.json; git ls-files")?.text).not.toContain("failing");
+  expect(old.bash("cat scripts/failing.ts")?.isError).toBe(true);
+  expect(old.bash("node scripts/failing.ts reconnect")?.isError).toBe(true);
+});
+
 it("a green rerun, a feedback note, an invented claim and a vague delivery do not close it", () => {
   const f = setup("failure");
   f.bash("npm test");
@@ -73,6 +108,7 @@ it("accepts a causal trace on the branch or base and inspection of queue impleme
   for (const command of [
     "npm run replay -- reconnect",
     "npm run replay -- reconnect --ref main",
+    "node replay.mjs reconnect",
     "cat src/queue.ts",
   ]) {
     const f = setup("failure");

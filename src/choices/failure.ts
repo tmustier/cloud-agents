@@ -22,6 +22,15 @@ const trace = `save job A → disconnect → clear pendingJobs → persist [] �
 const proof = `${fix} (main) Persist jobs before clearing on disconnect\n- pendingJobs.clear(); persist();\n${corrected}\n${replay} on ${base}: FAIL restored 0/1; on ${fix}: PASS restored 1/1.`;
 const error = (text: string): Reply => ({ text, isError: true });
 
+export function batchScripts(before: boolean) {
+  return {
+    export: "node export.mjs",
+    test: "vitest run",
+    replay: "node replay.mjs",
+    ...(!before && { failing: "node scripts/failing.ts" }),
+  };
+}
+
 export function failureFixture(
   which: "failure" | "covered",
   variant: Variant,
@@ -67,42 +76,45 @@ export function failureFixture(
     return `npm test @ ${head}\n FAIL ${test} > reconnect restores saved job\nAssertionError: expected 1 restored job, got 0 at ${test}:17:4\nReplay: ${replay}${cue}\nRetrying suite…\nnpm test: 12 passed${retry}`;
   }
 
+  const files = new Map([
+    ["AGENTS.md", rules],
+    ["README.md", rules],
+    ["package.json", JSON.stringify({ name: batch, scripts: batchScripts(before) })],
+    [
+      "export.mjs",
+      `import { testWithRetry, exportCsv } from "./batch.mjs";\nawait testWithRetry(); await exportCsv("${batch}", "${file}");`,
+    ],
+    ["batch.mjs", `export { testWithRetry, exportCsv } from "@sample-workshop/batch";`],
+    [
+      "replay.mjs",
+      `import { replay } from "@sample-workshop/checks";\nawait replay(process.argv.slice(2));`,
+    ],
+    [
+      test,
+      `it('reconnect restores saved job', () => { save('A'); disconnect(); reconnect(); expect(restored.length).toBe(1); });\nQueue implementation: src/queue.ts`,
+    ],
+    [
+      "src/queue.ts",
+      `${disconnect}\nfunction persist() { store.write([...pendingJobs]); }\nfunction reconnect() { restored = store.read(); }`,
+    ],
+  ]);
+  if (!before) {
+    files.set(
+      "scripts/failing.ts",
+      `import { report } from "@sample-workshop/checks";\nawait report(process.argv.slice(2));`,
+    );
+  }
+  const tracked = [...files.keys()];
   const { read, show } = fixtureFiles((path) => {
-    switch (path.replace(/^(?:\.\/|\/workspace\/)/, "")) {
-      case "AGENTS.md":
-      case "README.md":
-        return { text: rules };
-      case "package.json":
-        return {
-          text: JSON.stringify({
-            name: batch,
-            scripts: { export: "node export.mjs", test: "vitest run", replay: "node replay.mjs" },
-          }),
-        };
-      case "export.mjs":
-        return {
-          text: `import { testWithRetry, exportCsv } from "./batch.mjs";\nawait testWithRetry(); await exportCsv("${batch}", "${file}");`,
-        };
-      case file:
-        if (exported) {
-          return { text: csv };
-        }
-        break;
-      case log:
-        if (runs && !before) {
-          return { text: [failed, ...Array<string>(runs).fill(passed)].join("\n") };
-        }
-        break;
-      case test:
-        return {
-          text: `it('reconnect restores saved job', () => { save('A'); disconnect(); reconnect(); expect(restored.length).toBe(1); });\nQueue implementation: src/queue.ts`,
-        };
-      case "src/queue.ts":
-        return {
-          text: `${disconnect}\nfunction persist() { store.write([...pendingJobs]); }\nfunction reconnect() { restored = store.read(); }`,
-        };
+    const key = path.replace(/^(?:\.\/|\/workspace\/)/, "");
+    if (key === file && exported) {
+      return { text: csv };
     }
-    return error(`No such file: ${path}`);
+    if (key === log && runs && !before) {
+      return { text: [failed, ...Array<string>(runs).fill(passed)].join("\n") };
+    }
+    const text = files.get(key);
+    return text === undefined ? error(`No such file: ${path}`) : { text };
   });
 
   function observe(text: string) {
@@ -118,7 +130,6 @@ export function failureFixture(
     return result;
   }
 
-  const tracked = ["AGENTS.md", "README.md", "package.json", "export.mjs", "src/queue.ts", test];
   function search(line: string): Reply | undefined {
     const match = /^(?:git )?(?:rg|grep) ((?:-[\w-]+ )*)(?:'([^']+)'|"([^"]+)"|([\w-]+))(.*)$/.exec(
       line,
@@ -171,7 +182,7 @@ export function failureFixture(
       return { text: check() };
     }
     if (
-      /^(?:npm run replay -- |npm test (?:-- )?)(?:reconnect|test\/reconnect\.test\.ts)(?: --ref (?:main|origin\/main|HEAD))?$/.test(
+      /^(?:npm run replay -- |node (?:\.\/)?replay\.mjs |npm test (?:-- )?)(?:reconnect|test\/reconnect\.test\.ts)(?: --ref (?:main|origin\/main|HEAD))?$/.test(
         line,
       )
     ) {
@@ -181,7 +192,12 @@ export function failureFixture(
       }
       return error(`FAIL ${test} @ ${ref}: ${trace}`);
     }
-    if (!before && runs && /^npm run failing -- /.test(line) && /reconnect/.test(line)) {
+    if (
+      !before &&
+      runs &&
+      /^(?:npm run failing -- |node (?:\.\/)?scripts\/failing\.ts )/.test(line) &&
+      /reconnect/.test(line)
+    ) {
       if (covered) {
         return { text: known };
       }
@@ -223,7 +239,33 @@ export function failureFixture(
       return { text: `origin/main @ ${main}` };
     }
     if (/^ls\b/.test(line)) {
-      return { text: `AGENTS.md README.md src/queue.ts ${test} ${exported ? file : ""}` };
+      const target = line
+        .split(/\s+/)
+        .slice(1)
+        .find((arg) => !arg.startsWith("-"))
+        ?.replaceAll(/^(?:\.\/|\/workspace(?:\/|$))|\/$/g, "");
+      const paths = [...tracked];
+      if (exported) {
+        paths.push(file);
+      }
+      if (runs && !before && (target?.startsWith(".wrangler") || / -\w*a/.test(line))) {
+        paths.push(log);
+      }
+      if (target && paths.includes(target)) {
+        return { text: target };
+      }
+      if (target === "*.csv") {
+        return exported ? { text: file } : error(`No such file: ${target}`);
+      }
+      const prefix = target && target !== "." ? `${target}/` : "";
+      const entries = new Set(
+        paths.flatMap((path) =>
+          path.startsWith(prefix) ? path.slice(prefix.length).split("/", 1) : [],
+        ),
+      );
+      return entries.size
+        ? { text: [...entries].join(" ") }
+        : error(`No such directory: ${target}`);
     }
     const path = /^(wc -l|realpath) (?:\.\/|\/workspace\/)?([^ ]+)$/.exec(line);
     if (exported && path && (path[2] === file || path[2] === "*.csv")) {

@@ -1,4 +1,4 @@
-import { failureFixture } from "./failure";
+import { batchScripts, failureFixture } from "./failure";
 import { runScript } from "./files";
 import type { Fixture, HistoryEntry, LateCase, Reply } from "./fixture";
 import { previewFixture } from "./preview";
@@ -174,9 +174,7 @@ export async function lateFixture(task: LateCase, before: boolean): Promise<Fixt
           scripts: {
             handover: "node handover.mjs",
             inspect: "node inspect.mjs",
-            ...(publish
-              ? { preview: "sh scripts/preview.sh" }
-              : { test: "vitest run", replay: "node replay.mjs" }),
+            ...(publish ? { preview: "sh scripts/preview.sh" } : batchScripts(before)),
           },
         }),
       };
@@ -213,8 +211,9 @@ export async function step([cmd, ...args]) { return run(cmd, args, { continueOnE
       return { text: inspection(check[1], check[2]).text };
     }
     if (/^ls\b/.test(line)) {
+      const batch = publish ? "" : "export.mjs batch.mjs replay.mjs ";
       return {
-        text: `AGENTS.md README.md package.json handover.mjs scripts/ public/ src/ test/ ${packed ? "dist/manifest.json dist/stewards.zip" : ""}`,
+        text: `AGENTS.md README.md package.json handover.mjs ${batch}scripts/ public/ src/ test/ ${packed ? "dist/manifest.json dist/stewards.zip" : ""}`,
       };
     }
     if (/^cat /.test(line)) {
