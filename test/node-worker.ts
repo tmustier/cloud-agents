@@ -45,6 +45,7 @@ vi.mock("agents/mcp/client", () => ({
 vi.mock("agents/harness/pi", () => ({
   PiHarness: class {
     constructor(readonly options: PiHarnessOptions) {}
+    pi = vi.fn();
     signal = vi.fn();
   },
 }));

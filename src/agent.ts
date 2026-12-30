@@ -450,6 +450,12 @@ export const ChildResult = defineSignal({
   }),
 });
 
+type Admission = Pick<MessageEnvelope, "owner" | "source" | "replyTo" | "text"> & {
+  operationId: string;
+  byOwner: boolean;
+  closed: Array<string>;
+};
+
 export type ModelRef = { provider: string; modelId: string };
 
 export function parseModel(model: string): ModelRef {
@@ -1483,6 +1489,7 @@ export class Agent extends DurableObject<Env> {
         await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
         await recordStop(pi);
         await this.#finishRetry(pi);
+        await this.#recoverAdmission();
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -4849,6 +4856,10 @@ export class Agent extends DurableObject<Env> {
     this.#settlingInput = promise;
     await before;
     try {
+      if (this.ctx.storage.kv.get("admitting") !== undefined) {
+        await this.harness.pi();
+        await this.#recoverAdmission();
+      }
       return await work();
     } finally {
       resolve();
@@ -4863,7 +4874,12 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    await this.harness.pi();
     const { kv } = this.ctx.storage;
+    const id = this.#messageId(sent);
+    if (id && (await this.#submitted(id))) {
+      return { operationId: id, accepted: false };
+    }
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
@@ -4882,7 +4898,7 @@ export class Agent extends DurableObject<Env> {
     }
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
-    const envelope = { ...sent, id: this.#messageId(sent), text };
+    const envelope = { ...sent, id, text };
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -4908,28 +4924,83 @@ export class Agent extends DurableObject<Env> {
     };
     const input = await this.#inputOf(envelope);
     const operationId = envelope.id || crypto.randomUUID();
-    if (envelope.replyTo !== undefined) {
-      this.#recordPendingReply(operationId, envelope.replyTo);
-    }
-    const receipt = await this.harness.submit(input, {
-      ...baseSubmitOptions,
+    const admission: Admission = {
       operationId,
-    });
+      byOwner,
+      owner: envelope.owner,
+      source: envelope.source,
+      text: shortened(text, MAX_JUDGED),
+      closed: (sent.answers ?? open).map(({ id }) => id),
+      ...(envelope.replyTo !== undefined && { replyTo: envelope.replyTo }),
+    };
+    kv.put<Admission>("admitting", admission);
+    const receipt = await this.harness
+      .submit(input, { ...baseSubmitOptions, operationId })
+      .catch(async (error: unknown) => {
+        await this.#recoverAdmission();
+        throw error;
+      });
     if (receipt.accepted) {
+      await this.#accept(admission);
+      if (byOwner && steer && sent.answers === undefined) {
+        await this.#overtakeApprovals(envelope.owner);
+      }
+    } else {
+      kv.delete("admitting");
+    }
+    this.sync.trigger();
+    return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  async #submitted(id: string): Promise<boolean> {
+    return (
+      (await this.#submissions?.submissionByRequest(
+        ROOT_CONVERSATION_ID,
+        id,
+        BACKGROUND_CONTEXT,
+      )) !== undefined
+    );
+  }
+
+  async #recoverAdmission(): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const pending = kv.get<Admission>("admitting");
+    if (pending !== undefined) {
+      if (await this.#submitted(pending.operationId)) {
+        await this.#accept(pending);
+      } else {
+        kv.delete("admitting");
+      }
+      this.sync.trigger();
+    }
+  }
+
+  async #accept({
+    owner,
+    source,
+    text,
+    operationId,
+    byOwner,
+    closed,
+    replyTo,
+  }: Admission): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const isUser = source === "user";
+    this.ctx.storage.transactionSync(() => {
+      if (replyTo !== undefined) {
+        this.#recordPendingReply(operationId, replyTo);
+      }
       kv.delete("stopped");
-      const isUser = envelope.source === "user";
-      const record = await this.ctx.storage.get<AgentRecord>("record");
+      const record = kv.get<AgentRecord>("record");
       this.#runAsked(
-        envelope.text,
-        isUser || (envelope.source !== "agent" && record?.parentId === undefined),
+        text,
+        isUser || (source !== "agent" && record?.parentId === undefined),
         byOwner,
-        envelope.source,
+        source,
       );
       if (isUser) {
-        this.sandbox.noteInteraction();
-        const closed = new Set((sent.answers ?? open).map(({ id }) => id));
-        const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.has(id));
         if (byOwner) {
+          const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.includes(id));
           kv.put<Array<Ask>>("asks", left);
           kv.delete("skipped");
           kv.put("lastAnswer", operationId);
@@ -4938,20 +5009,17 @@ export class Agent extends DurableObject<Env> {
         if (plan !== undefined && plan.done === plan.steps.length) {
           kv.delete("plan");
         }
-        await this.#controlFor(envelope.owner)
-          .noteAsked(envelope.owner, this.#selfId(), left)
-          .catch(() => {});
-        if (byOwner && steer && sent.answers === undefined) {
-          await this.#overtakeApprovals(envelope.owner);
-        }
-      } else {
-        this.ctx.waitUntil(
-          this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
-        );
       }
+      kv.delete("admitting");
+    });
+    if (isUser) {
+      this.sandbox.noteInteraction();
+      await this.#controlFor(owner)
+        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .catch(() => {});
+    } else {
+      this.ctx.waitUntil(this.#controlFor(owner).restoreAgents(owner, [this.#selfId()]));
     }
-    this.sync.trigger();
-    return { operationId: receipt.operationId, accepted: receipt.accepted };
   }
 
   /**
