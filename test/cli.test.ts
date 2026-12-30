@@ -113,3 +113,31 @@ it("leaves a shell whose socket stays closing, even before the first frame", () 
   expect(exited.stdout).toContain("raw=true\nraw=false");
   expect(exited.stderr).not.toContain("lost");
 });
+
+it("sends card approval only when explicitly passed so the server defaults new cards and preserves existing ones", () => {
+  const card = JSON.stringify({
+    number: "4242 4242 4242 4242",
+    expiry: "03/30",
+    code: "737",
+    name: "Ada",
+  });
+  const reply = { name: "CARD", how: "Visa ending 4242", updatedAt: 1 };
+  const bodyOf = (args: Array<string>) => {
+    const result = run(args, reply, card);
+    expect(result.status, result.stderr).toBe(0);
+    const line: unknown = JSON.parse(result.stdout.split("\n")[0] ?? "{}");
+    return line;
+  };
+  expect(bodyOf(["secrets", "set", "CARD", "--card"])).toMatchObject({
+    body: { use: { kind: "typed", form: "card" } },
+  });
+  expect(bodyOf(["secrets", "set", "CARD", "--card"])).not.toMatchObject({
+    body: { use: { approve: expect.anything() } },
+  });
+  expect(bodyOf(["secrets", "set", "CARD", "--card", "--no-approve"])).toMatchObject({
+    body: { use: { kind: "typed", form: "card", approve: false } },
+  });
+  expect(bodyOf(["secrets", "set", "CARD", "--card", "--approve"])).toMatchObject({
+    body: { use: { kind: "typed", form: "card", approve: true } },
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { plain } from "../clients/pi-roam/letter.ts";
 import { askView } from "../src/ask-view.ts";
+import { connectorById, withAccess } from "../src/connector-policy.ts";
 import {
   buildsRequestAllowed,
   isCloudflareBuildsPath,
@@ -147,6 +148,33 @@ describe("live-service security hardening", () => {
     expect(c.connectorToolGate("notes", "create_note", false)).toBeUndefined();
     expect(c.connectorToolGate("notes", "list_notes", true)).toBe("run");
     expect(c.connectorToolGate("removed", "create_note", false)).toBeUndefined();
+
+    const linear = connectorById("linear");
+    const superhuman = connectorById("superhuman");
+    expect(linear).toBeDefined();
+    expect(superhuman).toBeDefined();
+    if (linear !== undefined && superhuman !== undefined) {
+      expect(c.connectorToolGate("linear", "CreateIssue", false)).toBe("run");
+      c.addConnector(withAccess(linear, "read"));
+      expect(c.connector("linear")?.access).toBe("read");
+      expect(c.connectorList().filter(({ id }) => id === "linear")).toHaveLength(1);
+      expect(c.connectorToolGate("linear", "CreateIssue", false)).toBeUndefined();
+      expect(c.connectorToolGate("linear", "list_issues", true)).toBe("run");
+
+      c.addConnector(withAccess(linear, "write"));
+      expect(c.connectorToolGate("linear", "CreateIssue", false)).toBe("approve");
+
+      c.addConnector(withAccess(superhuman, "open"));
+      expect(c.connectorToolGate("superhuman", "send_draft", false)).toBe("run");
+      expect(c.connectorToolGate("superhuman", "remove_account", false)).toBeUndefined();
+
+      // Reloading Control preserves built-in access overrides without duplicating connectors.
+      const reloaded = new Control(state, env);
+      expect(reloaded.connector("linear")?.access).toBe("write");
+      expect(reloaded.connector("superhuman")?.access).toBe("open");
+      expect(reloaded.connectorList().filter(({ id }) => id === "linear")).toHaveLength(1);
+      expect(reloaded.connectorToolGate("linear", "CreateIssue", false)).toBe("approve");
+    }
   });
 
   it("tracks test copy owner activity for inactive cleanup", async () => {

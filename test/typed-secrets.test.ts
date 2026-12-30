@@ -129,7 +129,7 @@ describe("a secret that is typed into pages", () => {
     expect(() => set({ use: { ...use, address: { city: "York" } } })).toThrow("load this page");
   });
 
-  it("defaults approval to off, and keeps or clears it per secret", () => {
+  it("defaults approval to on for new cards and off for text, and keeps or clears it per secret", () => {
     const secrets = withCard();
     const useOf = (name: string) => {
       const found = secrets.forAgent("trip").find((one) => one.name === name);
@@ -138,17 +138,6 @@ describe("a secret that is typed into pages", () => {
       }
       return found.use;
     };
-    expect(useOf("CARD")).not.toHaveProperty("approve");
-    expect(describeUse(useOf("CARD"))).toBe(
-      "Visa ending 4242, typed into payment forms; agents cannot read it",
-    );
-    expect(secretsText(secrets.forAgent("trip"), "me/trip")).not.toContain("asks your owner first");
-
-    secrets.set(
-      parseSecretChange("CARD", ["me/trip"], {
-        use: { kind: "typed", form: "card", approve: true },
-      }),
-    );
     expect(useOf("CARD")).toMatchObject({ approve: true });
     expect(describeUse(useOf("CARD"))).toBe(
       "Visa ending 4242, typed into payment forms when you approve; agents cannot read it",
@@ -175,7 +164,29 @@ describe("a secret that is typed into pages", () => {
       }),
     );
     expect(useOf("CARD")).not.toHaveProperty("approve");
+    expect(describeUse(useOf("CARD"))).toBe(
+      "Mastercard ending 4444, typed into payment forms; agents cannot read it",
+    );
+    expect(secretsText(secrets.forAgent("trip"), "me/trip")).not.toContain("asks your owner first");
 
+    secrets.set(
+      parseSecretChange("CARD", ["me/trip"], {
+        value: card(),
+        use: { kind: "typed", form: "card", billing: "home" },
+      }),
+    );
+    expect(useOf("CARD")).not.toHaveProperty("approve");
+    expect(useOf("CARD")).toMatchObject({ card: "Visa ending 4242", billing: "home" });
+
+    secrets.set(
+      parseSecretChange("NO_ASK_CARD", ["me/trip"], {
+        value: card(),
+        use: { kind: "typed", form: "card", approve: false },
+      }),
+    );
+    expect(useOf("NO_ASK_CARD")).not.toHaveProperty("approve");
+
+    expect(useOf("PASSPORT")).toEqual({ kind: "typed", form: "text" });
     secrets.set(
       parseSecretChange("PASSPORT", undefined, {
         use: { kind: "typed", form: "text", approve: true },

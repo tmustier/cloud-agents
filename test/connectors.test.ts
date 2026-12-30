@@ -315,11 +315,37 @@ describe("a service of the directory", () => {
     }
   });
 
-  it("keeps all but its access when that is changed", () => {
+  it("keeps all but its access when that is changed, including built-in connectors", () => {
     const gmail = parseAddedConnector("gmail", { service: "gmail" });
     expect(withAccess(gmail, "read")).toEqual({ ...gmail, access: "read" });
     expect(() => withAccess(gmail, "all")).toThrow();
-    expect(() => withAccess(parseLinear(), "read")).toThrow("fixed");
+
+    const linear = parseLinear();
+    const linearRead = withAccess(linear, "read");
+    expect(linearRead).toEqual({ ...linear, access: "read" });
+    expect(gate(linearRead, { name: "list_issues" })).toBe("run");
+    expect(gate(linearRead, { name: "CreateIssue" })).toBeUndefined();
+    expect(gate(withAccess(linear, "write"), { name: "CreateIssue" })).toBe("approve");
+
+    const superhuman = connectorById("superhuman");
+    expect(superhuman).toBeDefined();
+    if (superhuman !== undefined) {
+      const shRead = withAccess(superhuman, "read");
+      expect(gate(shRead, { name: "list_threads" })).toBe("run");
+      expect(gate(shRead, { name: "create_or_update_draft" })).toBeUndefined();
+      expect(gate(shRead, { name: "send_draft" })).toBeUndefined();
+      const shOpen = withAccess(superhuman, "open");
+      expect(gate(shOpen, { name: "send_draft" })).toBe("run");
+      expect(gate(shOpen, { name: "remove_account" })).toBeUndefined();
+    }
+
+    const monaco = connectorById("monaco");
+    expect(monaco).toBeDefined();
+    if (monaco !== undefined) {
+      expect(gate(withAccess(monaco, "write"), { name: "list_deals" })).toBe("run");
+      expect(gate(withAccess(monaco, "write"), { name: "create_deal" })).toBe("approve");
+      expect(gate(withAccess(monaco, "open"), { name: "create_deal" })).toBe("run");
+    }
   });
 });
 

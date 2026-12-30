@@ -74,9 +74,9 @@ export function SecretForm({
   const replaced = had?.repos !== undefined || repos === null ? had : undefined;
   const approve =
     chosenApprove ??
-    (replaced === undefined
-      ? kind === "card"
-      : replaced.use.kind === "typed" && replaced.use.approve === true);
+    (replaced?.use.kind === "typed" && replaced.use.form === kind
+      ? replaced.use.approve === true
+      : kind === "card");
   const named = hosts.split(/[\s,]+/).filter((host) => host !== "");
   const isTyped = kind === "card" || kind === "text";
   const chosenUse = (): SecretUse => {

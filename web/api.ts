@@ -824,7 +824,7 @@ export const api = {
   accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
   addAccount: (id: string) =>
     write<Pick<ConnectResult, "authUrl">>(`/connectors/${id}/accounts`, {}, PROVIDER_TIMEOUT_MS),
-  /** Adds a service of the directory or an MCP server by its address, or changes what agents may do with one added. */
+  /** Adds a service of the directory or an MCP server by its address, or changes what agents may do with a connector. */
   addConnector: (
     id: string,
     of:
