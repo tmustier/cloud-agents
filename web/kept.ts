@@ -42,6 +42,7 @@ const NOTED_MS = 60_000;
 
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
+const LIST = `${PREFIX}list/1`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
@@ -65,6 +66,7 @@ let fetching = 0;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
+  cursor?: string;
   agents?: Array<AgentRow>;
   approvals?: Array<Approval>;
   models?: Models;
@@ -176,6 +178,7 @@ function schedulePersistChat(id: string): void {
 
 if (typeof document !== "undefined") {
   const flushChats = () => {
+    flushList();
     for (const id of pendingPersist.keys()) {
       persistChatNow(id);
     }
@@ -209,12 +212,13 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
-      storeAgents(boot.agents);
+      storeList({
+        agents: boot.agents,
+        approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
+        cursor: Array.isArray(boot.approvals) ? boot.cursor : undefined,
+      });
       noteSignedIn();
       bootedAt = Date.now();
-    }
-    if (Array.isArray(boot.approvals)) {
-      storeApprovals(boot.approvals);
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -427,57 +431,62 @@ function isRow(row: unknown): row is AgentRow {
   return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
 }
 
-function readList(json: string | null | undefined): ReadonlyArray<AgentRow> | undefined {
-  try {
-    const list: unknown = JSON.parse(json ?? "null");
-    return Array.isArray(list) && list.every(isRow) ? list : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export type SavedList = {
+  agents: Array<AgentRow>;
+  approvals: Array<Approval>;
+  cursor: string | undefined;
+};
+let savedList: SavedList | undefined;
+let changedList = false;
+let readDeviceList = false;
 
-/**
- * The list to show until it is read again: the one the page came with, or else as it was last read on this device,
- * which goes when the sign-in ends.
- */
-export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
+/** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
+export function storedList(): SavedList | undefined {
   ensureBoot();
-  return hasDevice() ? readList(localStorage.getItem(AGENTS)) : undefined;
+  if (!readDeviceList && savedList === undefined) {
+    readDeviceList = true;
+    const saved = readJson<SavedList>(LIST);
+    if (
+      Array.isArray(saved?.agents) &&
+      saved.agents.every(isRow) &&
+      Array.isArray(saved.approvals)
+    ) {
+      savedList = saved;
+    } else {
+      const agents = readJson<Array<AgentRow>>(AGENTS);
+      if (Array.isArray(agents) && agents.every(isRow)) {
+        const approvals = readJson<Array<Approval>>(APPROVALS);
+        savedList = {
+          agents,
+          approvals: Array.isArray(approvals) ? approvals : [],
+          cursor: undefined,
+        };
+      }
+    }
+  }
+  return savedList;
 }
 
-let storedAgentsJson: string | undefined;
+export function storeList(list: SavedList): void {
+  savedList = list;
+  changedList = true;
+  if (hasDevice() && document.visibilityState === "hidden") {
+    flushList();
+  }
+}
 
-export function storeAgents(agents: ReadonlyArray<AgentRow>): void {
-  const next = JSON.stringify(agents);
-  if (next === storedAgentsJson) {
+function flushList(): void {
+  if (!changedList || savedList === undefined) {
     return;
   }
-  storedAgentsJson = next;
-  if (!hasDevice()) {
-    return;
-  }
+  changedList = false;
   try {
-    localStorage.setItem(AGENTS, next);
+    localStorage.removeItem(AGENTS);
+    localStorage.removeItem(APPROVALS);
+    localStorage.setItem(LIST, JSON.stringify(savedList));
   } catch {
     // A full store only costs the head start.
   }
-}
-
-let storedApprovalsJson: string | undefined;
-
-export function storedApprovals(): ReadonlyArray<Approval> {
-  ensureBoot();
-  const list = readJson<Array<Approval>>(APPROVALS);
-  return Array.isArray(list) ? list : [];
-}
-
-export function storeApprovals(approvals: ReadonlyArray<Approval>): void {
-  const next = JSON.stringify(approvals);
-  if (next === storedApprovalsJson) {
-    return;
-  }
-  storedApprovalsJson = next;
-  writeJson(APPROVALS, approvals);
 }
 
 export function storedModels(): Models | undefined {
@@ -606,8 +615,9 @@ export function forgetAll(): void {
   }
   pendingPersist.clear();
   wanted = [];
-  storedAgentsJson = undefined;
-  storedApprovalsJson = undefined;
+  savedList = undefined;
+  changedList = false;
+  readDeviceList = true;
   knownBills = undefined;
   knownUsage = undefined;
   bootedAt = 0;

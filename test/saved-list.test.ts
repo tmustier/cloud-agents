@@ -1,0 +1,109 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { updateRows } from "../clients/pi-roam/list-update.ts";
+
+const first: AgentRow = {
+  id: "first",
+  name: "First",
+  task: "task",
+  model: "test",
+  status: "idle",
+  pendingApprovals: 0,
+  usageCost: 0,
+  createdAt: 20,
+  updatedAt: 20,
+};
+const other: AgentRow = { ...first, id: "other", createdAt: 10, access: "view" };
+const before = [first, other];
+
+it("keeps unchanged rows by identity, including when the old Worker replies with a full list", () => {
+  expect(updateRows(before, { agents: [], delta: true })).toBe(before);
+  expect(updateRows(before, { agents: structuredClone(before) })).toBe(before);
+  const after = updateRows(before, { agents: [{ ...other, status: "running" }], delta: true });
+  expect(after[0]).toBe(first);
+  expect(after[1]?.status).toBe("running");
+  expect(updateRows(before, { agents: [], delta: true, removed: ["other"] })).toEqual([first]);
+  expect(
+    updateRows(before, {
+      agents: [{ ...first, id: "latest", createdAt: 40 }],
+      delta: true,
+      replaceShared: true,
+    }),
+  ).toEqual([{ ...first, id: "latest", createdAt: 40 }, first]);
+  expect(updateRows(after, { agents: [first] })).toEqual([first]);
+});
+
+const device = new Map<string, string>();
+const storage = {
+  get length() {
+    return device.size;
+  },
+  key: (i: number) => [...device.keys()][i] ?? null,
+  setItem: vi.fn((key: string, value: string) => void device.set(key, value)),
+  getItem: (key: string) => device.get(key) ?? null,
+  removeItem: (key: string) => void device.delete(key),
+};
+const fresh = { agents: before, approvals: [], cursor: "fresh" };
+async function page(boot?: typeof fresh) {
+  vi.resetModules();
+  vi.stubGlobal("localStorage", storage);
+  vi.stubGlobal("sessionStorage", storage);
+  const screen = new EventTarget();
+  vi.stubGlobal("window", screen);
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    querySelector: () =>
+      boot === undefined ? null : { textContent: JSON.stringify(boot), remove() {} },
+  });
+  vi.stubGlobal("document", doc);
+  const kept = await import("../web/kept.ts");
+  return {
+    ...kept,
+    screen,
+    hide: () => {
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  device.clear();
+  storage.setItem.mockClear();
+});
+
+it("saves one snapshot with its cursor when hidden, not once per poll, then drops it on sign-out", async () => {
+  const tab = await page(fresh);
+  expect(tab.storedList()).toEqual(fresh);
+  storage.setItem.mockClear();
+  const next = { ...fresh, agents: [first], cursor: "next" };
+  tab.storeList(next);
+  expect(storage.setItem).not.toHaveBeenCalled();
+  tab.hide();
+  tab.screen.dispatchEvent(new Event("pagehide"));
+  expect(storage.setItem).toHaveBeenCalledTimes(1);
+  const reopened = await page();
+  expect(reopened.storedList()).toEqual(next);
+  reopened.storeList(fresh);
+  reopened.forgetAll();
+  reopened.hide();
+  expect(reopened.storedList()).toBeUndefined();
+  expect((await page()).storedList()).toBeUndefined();
+});
+
+it("reads legacy rows without a cursor, and a full device doesn't displace live boot rows", async () => {
+  device.set("kept/signed-in-at", String(Date.now()));
+  device.set("kept/agents/2", JSON.stringify([first]));
+  expect((await page()).storedList()).toEqual({
+    agents: [first],
+    approvals: [],
+    cursor: undefined,
+  });
+  const tab = await page(fresh);
+  storage.setItem.mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  expect(tab.storedList()).toEqual(fresh);
+  expect(tab.wasBootedFresh()).toBe(true);
+});

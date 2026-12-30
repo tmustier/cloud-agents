@@ -1,3 +1,4 @@
+import { updateRows } from "../clients/pi-roam/list-update.ts";
 import {
   startTransition,
   useCallback,
@@ -29,10 +30,8 @@ import {
   keep,
   kept,
   noteSignedIn,
-  storeAgents,
-  storeApprovals,
-  storedAgents,
-  storedApprovals,
+  storeList,
+  storedList,
   storedModels,
   storeModels,
   wasBootedFresh,
@@ -393,13 +392,16 @@ export type ReplyHandle = {
 
 /** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
-  const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
+  const known = storedList();
+  const confirmed = useRef(known);
+  const optimistic = useRef(false);
+  const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(known?.agents);
   const [replying, setReplying] = useState<ReadonlyMap<string, { count: number; at: number }>>(
     () => new Map(),
   );
   const [listVersion, setListVersion] = useState(0);
   const [approvals, setApprovals] = useState<Approvals>(() => ({
-    waiting: storedApprovals(),
+    waiting: known?.approvals ?? [],
     problem: undefined,
   }));
   const [problem, setProblem] = useState<Problem>();
@@ -407,26 +409,22 @@ export function useAgents() {
   const lastRead = useRef<number>(0);
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
-  const agentsJson = useRef<string | undefined>(
-    agents === undefined ? undefined : JSON.stringify(agents),
-  );
-  const approvalsJson = useRef<string>(JSON.stringify(approvals.waiting));
+  const isSlow = useRef(false);
   const markRead = useCallback((id: string) => {
-    setAgents((previous) => {
-      if (previous === undefined || !previous.some((one) => one.id === id && one.unread === true)) {
-        return previous;
-      }
-      const next = previous.map((one) => (one.id === id ? { ...one, unread: false } : one));
-      agentsJson.current = JSON.stringify(next);
-      storeAgents(next);
-      return next;
-    });
+    if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
+      return;
+    }
+    optimistic.current = true;
+    setAgents((previous) =>
+      previous?.map((one) => (one.id === id ? { ...one, unread: false } : one)),
+    );
   }, []);
+  const version = useRef(0);
   /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
   const read = useCallback(async (isAwaited: boolean) => {
     const request = ++latest.current;
     const withAge = (problem: Problem): Problem => {
-      if (problem.signedOut || agentsJson.current === undefined) {
+      if (problem.signedOut || confirmed.current === undefined) {
         return problem;
       }
       return stillShowing(
@@ -439,6 +437,7 @@ export function useAgents() {
     isAsking.current = true;
     const slow = setTimeout(() => {
       if (request === latest.current) {
+        isSlow.current = true;
         setProblem(
           (previous) =>
             previous ?? withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
@@ -446,46 +445,53 @@ export function useAgents() {
       }
     }, SLOW_MS);
     try {
-      const { agents: found, approvals: waiting } = await api.list();
+      const before = confirmed.current;
+      const answer = await api.list(before?.cursor);
       if (request !== latest.current) {
         return;
       }
       lastRead.current = Date.now();
       noteSignedIn();
-      if (hasFailed.current) {
+      const recovered = hasFailed.current;
+      if (recovered) {
         hasFailed.current = false;
         saveDrafts();
       }
-      const nextAgentsJson = JSON.stringify(found);
-      const hasNewAgents = nextAgentsJson !== agentsJson.current;
-      agentsJson.current = nextAgentsJson;
-      const nextApprovalsJson = JSON.stringify(waiting);
-      const hasNewApprovals = nextApprovalsJson !== approvalsJson.current;
-      approvalsJson.current = nextApprovalsJson;
+      const found = updateRows(before?.agents, answer);
+      const waiting = answer.approvals ?? before?.approvals ?? [];
+      const hasNewAgents = found !== before?.agents || optimistic.current;
+      const hasNewApprovals = waiting !== before?.approvals;
+      optimistic.current = false;
+      if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
+        confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
+        storeList(confirmed.current);
+      }
+      const checked = ++version.current;
+      if (
+        !isAwaited &&
+        !isSlow.current &&
+        !recovered &&
+        !hasNewAgents &&
+        !hasNewApprovals &&
+        checked > 1
+      ) {
+        return;
+      }
+      isSlow.current = false;
       const show = () => {
         if (hasNewAgents) {
           setAgents(found);
         }
-        setApprovals((previous) =>
-          hasNewApprovals
-            ? { waiting, problem: undefined }
-            : previous.problem === undefined
-              ? previous
-              : { waiting: previous.waiting, problem: undefined },
-        );
-        setListVersion((version) => version + 1);
-        setProblem((previous) => (previous === undefined ? previous : undefined));
+        if (hasNewApprovals) {
+          setApprovals({ waiting, problem: undefined });
+        }
+        setListVersion(checked);
+        setProblem(undefined);
       };
       if (isAwaited) {
         show();
       } else {
         startTransition(show);
-      }
-      if (hasNewAgents) {
-        storeAgents(found);
-      }
-      if (hasNewApprovals) {
-        storeApprovals(waiting);
       }
     } catch (error) {
       if (request !== latest.current) {
@@ -493,8 +499,7 @@ export function useAgents() {
       }
       const problem = problemOf(error);
       if (problem.signedOut) {
-        agentsJson.current = undefined;
-        approvalsJson.current = "[]";
+        confirmed.current = undefined;
         forgetAll();
       }
       hasFailed.current = true;
@@ -537,15 +542,8 @@ export function useAgents() {
         });
       };
       const delivered = () => {
-        setAgents((previous) => {
-          if (previous === undefined) {
-            return previous;
-          }
-          const next = previous.map((one) => (one.id === id ? asWorking(one, at) : one));
-          agentsJson.current = JSON.stringify(next);
-          storeAgents(next);
-          return next;
-        });
+        optimistic.current = true;
+        setAgents((previous) => previous?.map((one) => (one.id === id ? asWorking(one, at) : one)));
         void refresh().finally(release);
       };
       return { delivered, failed: release };
