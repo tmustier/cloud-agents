@@ -75,7 +75,7 @@ import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
-import { signInAnswer } from "./sign-in-page";
+import { settingsPage, signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
@@ -5170,9 +5170,6 @@ const gmailProfile = async (token: string | undefined): Promise<Response | undef
 
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));
-
-const settingsPage = (domain: string): string | undefined =>
-  domain === "" ? undefined : `https://${domain}/settings`;
 
 function ensureColumns(sql: SqlStorage) {
   const tables = new Map<string, Set<string>>();

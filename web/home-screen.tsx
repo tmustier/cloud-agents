@@ -46,6 +46,13 @@ export const isIPhoneOrIPad =
   (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 const isAndroid = navigator.userAgent.includes("Android");
 
+/**
+ * Whether a sign-in at another site can end back on the page. An iPhone's home screen opens it over the page, in a
+ * browser that may not be signed in to it. Android's shares its sign-ins with the browser, and is whole again once the
+ * address is ours.
+ */
+export const canComeBack = !isOnHomeScreen || isAndroid;
+
 /** Safari's own scheme, which opens it from another app's browser too. */
 const inSafari = () => `x-safari-${location.origin}/`;
 

@@ -5,7 +5,7 @@ import { Loading } from "./cloud.tsx";
 import { CommentDock, FileAbout, useComments, useKeptInSight } from "./file-comments.tsx";
 import type { FileComments, FilePlace, Made, Surface } from "./file-comments.tsx";
 import type { OpenedFile } from "./open-file.ts";
-import { layText, linksOf, openPdf, whyNot } from "./pdf-code.ts";
+import { layText, leavePdf, linksOf, openPdf, whyNot } from "./pdf-code.ts";
 import type { Pdf, PdfLink } from "./pdf-code.ts";
 import { distanceTo, joined, paragraphAt } from "./pdf-text.ts";
 import "./pdf.css";
@@ -23,6 +23,10 @@ const REST_MS = 200;
 // agent-default (not a user rule): 2026-12-30 — how far beside a line a finger still means it, in pixels: a page's lines are small on a phone.
 const NEAR_PX = 14;
 
+// agent-default (not a user rule): 2026-12-30 — how far beyond the screen pages are drawn, in screens; larger ones take more memory.
+const AHEAD = "200% 0px";
+const LARGE_AHEAD = "50% 0px";
+
 type Size = { width: number; height: number };
 
 /** A PDF, page under page, with its text to select. `otherwise` shows when it can't be read. */
@@ -34,30 +38,33 @@ export function PdfView({
   otherwise,
 }: {
   id: string;
-  file: OpenedFile;
+  file: Extract<OpenedFile, { kind: "pdf" }>;
   shared: string | undefined;
   comments: FileComments | undefined;
   otherwise: (why: string) => ReactNode;
 }) {
   const [opened, setOpened] = useState<{ pdf: Pdf; first: Size } | { why: string }>();
   useEffect(() => {
-    const left = new AbortController();
+    let isOver = false;
     const open = async () => {
-      const pdf = await openPdf(fileUrl(id, shared), left.signal);
+      const pdf = await openPdf(fileUrl(id, shared), file.parts);
       const { width, height } = (await pdf.getPage(1)).getViewport({ scale: 1 });
       return { pdf, first: { width, height } };
     };
     open().then(
-      (read) => !left.signal.aborted && setOpened(read),
+      (read) => !isOver && setOpened(read),
       (error: unknown) => {
-        if (!left.signal.aborted) {
+        if (!isOver) {
           reportError(error);
           setOpened({ why: whyNot(error) });
         }
       },
     );
-    return () => left.abort();
-  }, [id, shared]);
+    return () => {
+      isOver = true;
+      leavePdf();
+    };
+  }, [id, shared, file.parts]);
   if (opened === undefined) {
     return (
       <div className="pad">
@@ -97,10 +104,29 @@ function Pages({
   const surface = useMemo(() => surfaceOf(file.name, pages, texts), [file.name, pages, texts]);
   const state = useComments(id, surface, comments);
   useKeptInSight(scroller, surface, state.writing?.place);
-  const spots = state.made.filter(({ place }) => place.spot !== undefined);
+  const { made, marked, open } = state;
+  const pins = useMemo(() => {
+    const byPage = new Map<number | undefined, Array<ReactNode>>();
+    const add = (page: number | undefined, pin: ReactNode) =>
+      byPage.set(page, [...(byPage.get(page) ?? []), pin]);
+    for (const one of made) {
+      if (one.place.spot !== undefined) {
+        add(one.place.page, <Pin key={one.id} place={one.place} comment={one} onOpen={open} />);
+      }
+    }
+    if (marked?.spot !== undefined) {
+      add(marked.page, <Pin key="marked" place={marked} />);
+    }
+    return byPage;
+  }, [made, marked, open]);
   return (
     <>
-      <div ref={setScroller} className="scroll file-pdf">
+      <div
+        ref={setScroller}
+        className="scroll file-pdf"
+        // Moving about in an enlarged page is not a swipe back to the chat.
+        data-base-ui-swipe-ignore={zoom > 1 ? "" : undefined}
+      >
         <FileAbout
           file={file}
           pages={pdf.numPages}
@@ -121,17 +147,10 @@ function Pages({
                 usual={first}
                 width={width}
                 drawnWidth={drawnWidth}
+                isLarge={zoom > 1}
                 onText={onText}
-              >
-                {spots
-                  .filter(({ place }) => place.page === index + 1)
-                  .map((one) => (
-                    <Pin key={one.id} place={one.place} comment={one} onOpen={state.open} />
-                  ))}
-                {state.marked?.spot !== undefined && state.marked.page === index + 1 && (
-                  <Pin place={state.marked} />
-                )}
-              </Page>
+                pins={pins.get(index + 1)}
+              />
             ))}
         </div>
       </div>
@@ -170,8 +189,9 @@ const Page = memo(function Page({
   usual,
   width,
   drawnWidth,
+  isLarge,
   onText,
-  children,
+  pins,
 }: {
   pdf: Pdf;
   number: number;
@@ -179,16 +199,18 @@ const Page = memo(function Page({
   usual: Size;
   width: number;
   drawnWidth: number;
+  isLarge: boolean;
   onText: () => void;
-  children: ReactNode;
+  pins: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
-  const isNear = useNear(root);
+  const isNear = useNear(root, isLarge ? LARGE_AHEAD : AHEAD);
   const [size, setSize] = useState(usual);
   const [links, setLinks] = useState<ReadonlyArray<PdfLink>>([]);
   const [hasFailed, setFailed] = useState(false);
+  const [isDrawn, setDrawn] = useState(false);
   const hasText = useRef(false);
 
   useEffect(() => {
@@ -224,6 +246,7 @@ const Page = memo(function Page({
         clear(host);
         host.append(canvas);
         setFailed(false);
+        setDrawn(true);
       }
     };
     draw().catch((error: unknown) => {
@@ -247,7 +270,8 @@ const Page = memo(function Page({
 
   useEffect(() => {
     const layer = text.current;
-    if (!isNear || layer === null || hasText.current) {
+    // After its picture, so that pages rushed past are left out.
+    if (!isNear || !isDrawn || layer === null || hasText.current) {
       return;
     }
     hasText.current = true;
@@ -259,7 +283,7 @@ const Page = memo(function Page({
     };
     // The page is still there to look at, and to comment on by its spots.
     read().catch(reportError);
-  }, [pdf, number, isNear, onText]);
+  }, [pdf, number, isNear, isDrawn, onText]);
 
   const style: CSSProperties & { "--total-scale-factor": number } = {
     inlineSize: width,
@@ -286,7 +310,7 @@ const Page = memo(function Page({
           }}
         />
       ))}
-      {children}
+      {pins}
       {hasFailed && <p className="quiet">This page couldn’t be drawn.</p>}
     </div>
   );
@@ -326,8 +350,8 @@ function useRested(value: number): number {
   return rested === 0 ? value : rested;
 }
 
-/** Whether `element` is on the screen or within one screen of it. */
-function useNear(element: RefObject<HTMLElement | null>): boolean {
+/** Whether `element` is on the screen or as near to it as `ahead` says. */
+function useNear(element: RefObject<HTMLElement | null>, ahead: string): boolean {
   const [isNear, setNear] = useState(false);
   useEffect(() => {
     const page = element.current;
@@ -336,11 +360,11 @@ function useNear(element: RefObject<HTMLElement | null>): boolean {
     }
     const seen = new IntersectionObserver(
       (entries) => setNear(entries.at(-1)?.isIntersecting === true),
-      { root: page.closest(".scroll"), rootMargin: "100% 0px" },
+      { root: page.closest(".scroll"), rootMargin: ahead },
     );
     seen.observe(page);
     return () => seen.disconnect();
-  }, [element]);
+  }, [element, ahead]);
   return isNear;
 }
 
