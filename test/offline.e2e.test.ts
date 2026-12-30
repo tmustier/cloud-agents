@@ -609,6 +609,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".used button", "Costly");
       await until(`document.querySelector('.total').innerText.includes("$24.00 in")`);
       await until(`document.querySelector('.total').innerText.includes("in Costly")`);
+      await press(".used button", "D1 databases");
+      await until(`document.querySelector('.total').innerText.includes("for D1 databases")`);
+      expect(
+        (await page.run(`document.querySelector(".used .within button") === null`)).value,
+      ).toBe(true);
+      await press(".usage button", "Show every service");
+      await until(`document.querySelector('.used .within button')?.innerText === "D1 databases"`);
     });
     await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
     await worker.api("DELETE", `/projects/${project}`);
@@ -7005,10 +7012,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
+      const right = (
+        await page.run(
+          `(${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect().right`,
+        )
+      ).value;
+      await press('.group[data-section="sent"] h2 button');
+      await until(`(() => {
+        const head = document.querySelector('.group[data-section="sent"] .head');
+        const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
+        const change = head.querySelector(".sweep").getBoundingClientRect();
+        return mark !== undefined && Math.abs(mark.right - ${right}) < 1 &&
+          Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
+      })()`);
       await press('[aria-label="Change where it went"]');
       await pressed(".said-parts button", "Mend the kite");
       await pressed("[role=option]", "Water the beans");
       await says(beans, "assistant", "You said: Mend the kite.");
+      await press('.group[data-section="sent"] h2 button');
       await until(`${sentRow("Mend the kite")} === undefined`);
       await vi.waitFor(async () => {
         expect(await listed()).not.toContain(kite);
@@ -8494,7 +8515,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await press(".around .opens");
       await until(`location.pathname === "/a/${parent}/agents"`);
+      await page.run("history.back()");
+      await until(`location.pathname === "/a/${parent}"`);
+      await press(".ring");
+      await press('.chat-sheet [aria-label^="Rename "]');
+      await until(`document.querySelector('dialog[aria-label="Rename"]')?.offsetWidth > 0`);
+      await page.run("history.forward()");
       await until(`document.querySelectorAll(".started-row").length === 9`);
+      expect(
+        (await page.run(`document.querySelector('dialog[aria-label="Rename"]').offsetWidth`)).value,
+      ).toBeGreaterThan(0);
+      await press('dialog[aria-label="Rename"] .plain');
       await page.run(`(() => {
         const input = document.querySelector(".started-find input");
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");
