@@ -98,11 +98,14 @@ it("saves one snapshot with its cursor when hidden, not once per poll, then drop
 it("reads legacy rows without a cursor, and a full device doesn't displace live boot rows", async () => {
   device.set("kept/signed-in-at", String(Date.now()));
   device.set("kept/agents/2", JSON.stringify([first]));
-  expect((await page()).storedList()).toEqual({
+  const old = await page();
+  expect(old.storedList()).toEqual({
     agents: [first],
     approvals: [],
     cursor: undefined,
   });
+  old.screen.dispatchEvent(new Event("pagehide"));
+  expect((await page()).storedList()?.agents).toEqual([first]);
   const tab = await page(fresh);
   storage.setItem.mockImplementationOnce(() => {
     throw new Error("full");

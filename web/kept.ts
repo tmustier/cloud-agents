@@ -517,11 +517,11 @@ export function storedList(): SavedList | undefined {
       const agents = readJson<Array<AgentRow>>(AGENTS);
       if (Array.isArray(agents) && agents.every(isRow)) {
         const approvals = readJson<Array<Approval>>(APPROVALS);
-        savedList = {
+        storeList({
           agents,
           approvals: Array.isArray(approvals) ? approvals : [],
           cursor: undefined,
-        };
+        });
       }
     }
   }
@@ -547,9 +547,9 @@ function flushList(): void {
     return;
   }
   try {
+    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
     localStorage.removeItem(AGENTS);
     localStorage.removeItem(APPROVALS);
-    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
     writeJson(SAVED_AT, savedAt);
   } catch {
     // A full store only costs the head start.
