@@ -145,14 +145,18 @@ function clearDevice(keepReservation = false): void {
   }
 }
 
-function readJson<T>(key: string): T | undefined {
+function readJson<T>(key: string, parse?: (raw: unknown) => T | undefined): T | undefined {
   if (!hasDevice() || !stillSignedInHere()) {
     return undefined;
   }
   try {
     const raw = localStorage.getItem(key);
+    if (raw === null) {
+      return undefined;
+    }
+    const value: unknown = JSON.parse(raw);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this module writes these keys.
-    return raw === null ? undefined : (JSON.parse(raw) as T);
+    return parse === undefined ? (value as T) : parse(value);
   } catch {
     return undefined;
   }
@@ -824,9 +828,12 @@ const DEVICE_ANSWER_CHARS = 300_000;
 let isFromDevice = false;
 
 /** What the device kept of the answer to the question of this name. */
-export function answerOnDevice<T>(name: string): T | undefined {
+export function answerOnDevice<T>(
+  name: string,
+  parse?: (raw: unknown) => T | undefined,
+): T | undefined {
   ensureBoot();
-  const found = readJson<T>(ANSWER_PREFIX + name);
+  const found = readJson<T>(ANSWER_PREFIX + name, parse);
   isFromDevice ||= found !== undefined;
   return found;
 }

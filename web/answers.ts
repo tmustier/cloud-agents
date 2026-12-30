@@ -93,7 +93,7 @@ const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) 
       }
       return view;
     };
-    return new Question(`${kind}${url}`, read, { isFinal: true, device: whole });
+    return new Question(`${kind}${url}`, read, { isFinal: true, device: whole, restore: parse });
   });
 
 /** Everything screens ask the Worker, each kept so that no screen waits for it twice. */

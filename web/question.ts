@@ -21,6 +21,8 @@ export const isSettled = ({ value, problem }: Pick<Known<unknown>, "value" | "pr
 type Options<T> = {
   /** What the device keeps of it, so that a page opened later begins with it; without it, the page alone keeps it. */
   device?: (value: T) => T;
+  /** Reads a saved answer, treating an older or damaged shape as a cache miss. */
+  restore?: (raw: unknown) => T | undefined;
   /** Whether it never changes, and so is asked only once. */
   isFinal?: boolean;
 };
@@ -29,7 +31,8 @@ type Options<T> = {
 export class Question<T> {
   readonly #name: string;
   readonly #read: (note: (value: T) => void) => Promise<T>;
-  readonly #device: ((value: T) => T) | undefined;
+  readonly #device: Options<T>["device"];
+  readonly #restore: Options<T>["restore"];
   readonly isFinal: boolean;
   readonly #listeners = new Set<() => void>();
   readonly #pending = new Set<Array<(value: T) => T>>();
@@ -44,11 +47,12 @@ export class Question<T> {
   constructor(
     name: string,
     read: (note: (value: T) => void) => Promise<T>,
-    { device, isFinal = false }: Options<T> = {},
+    { device, restore, isFinal = false }: Options<T> = {},
   ) {
     this.#name = name;
     this.#read = read;
     this.#device = device;
+    this.#restore = restore;
     this.isFinal = isFinal;
     onForget(() => this.#forget());
   }
@@ -56,7 +60,8 @@ export class Question<T> {
   /** What is known now: from this page, or else from the device. */
   readonly known = (): Known<T> => {
     if (this.#known === undefined) {
-      const value = this.#device === undefined ? undefined : answerOnDevice<T>(this.#name);
+      const value =
+        this.#device === undefined ? undefined : answerOnDevice<T>(this.#name, this.#restore);
       this.#known = { value, isWhole: false, problem: undefined, isAsked: false };
     }
     return this.#known;
