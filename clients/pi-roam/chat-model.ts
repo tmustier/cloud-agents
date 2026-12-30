@@ -537,11 +537,17 @@ function madeRow(key: string, things: Omit<Made, "kind" | "key">): Made[] {
 
 /** A file as the Worker's `formatSentFile` names it. */
 function namedFile(text: string | undefined): TimelineFile | undefined {
-	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(text ?? "");
-	const [, name, bytes, contentType, id] = sent ?? [];
+	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)(?: (\d+)×(\d+) px)?/.exec(text ?? "");
+	const [, name, bytes, contentType, id, width, height] = sent ?? [];
 	return name === undefined || contentType === undefined || id === undefined
 		? undefined
-		: { id, name, contentType, size: Number(bytes) };
+		: {
+				id,
+				name,
+				contentType,
+				size: Number(bytes),
+				...(width !== undefined && height !== undefined && { width: Number(width), height: Number(height) }),
+			};
 }
 
 /** What a finished `send_file` adds for a file it showed after another, from the Worker's `formatSentBefore`. */

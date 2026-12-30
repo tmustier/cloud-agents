@@ -1,0 +1,227 @@
+import { useEffect, useState } from "react";
+import type { AgentAsk, AgentRow, ShownFile } from "../clients/pi-roam/agent-row.ts";
+import { filesIn } from "../clients/pi-roam/chat-model.ts";
+import type { Made } from "../clients/pi-roam/chat-model.ts";
+import type { PictureSize } from "../src/picture-size.ts";
+import type { TimelineFile } from "../src/timeline.ts";
+import { fileUrl } from "./api.ts";
+import type { Item } from "./focus.ts";
+import { onForget } from "./kept.ts";
+import { askedOf } from "./shown.ts";
+import { briefNow, readSinceAsked } from "./since-asked.ts";
+
+/** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
+export type Media = { url: string; size: PictureSize | undefined };
+
+// agent-default (not a user rule): 2026-12-30 — how much of what agents sent stays in the page's memory.
+const MOST_KEPT = 60_000_000;
+// agent-default (not a user rule): 2026-12-30 — a larger file is only read when it is looked at, as it comes.
+export const MOST_AHEAD = 8_000_000;
+// agent-default (not a user rule): 2026-12-30 — how many cards in Focus have their pictures read before they are looked at.
+const CARDS_AHEAD = 3;
+// agent-default (not a user rule): 2026-12-30 — how many files are read ahead at the same time.
+const AT_ONCE = 3;
+
+type Kept = { media: Media; bytes: number; users: number; image: HTMLImageElement | undefined };
+
+const held = new Map<string, Kept>();
+const coming = new Map<string, Promise<Media | undefined>>();
+let wanted: Array<string> = [];
+let reading = 0;
+let signedIn = 0;
+
+export const mediaNow = (src: string): Media | undefined => held.get(src)?.media;
+
+/** The address of a recording's still; undefined for a recording that was only just picked on this device. */
+export const stillUrl = (src: string): string | undefined =>
+  src.startsWith("blob:") ? undefined : `${src}${src.includes("?") ? "&" : "?"}as=still`;
+
+function makeRoom(): void {
+  let bytes = [...held.values()].reduce((sum, one) => sum + one.bytes, 0);
+  for (const [src, one] of held) {
+    if (bytes <= MOST_KEPT) {
+      return;
+    }
+    if (one.users === 0) {
+      bytes -= one.bytes;
+      held.delete(src);
+      URL.revokeObjectURL(one.media.url);
+    }
+  }
+}
+
+async function read(src: string): Promise<Media | undefined> {
+  const during = signedIn;
+  const response = await fetch(src);
+  if (!response.ok) {
+    return undefined;
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  let image: HTMLImageElement | undefined;
+  if (!blob.type.startsWith("video/")) {
+    image = new Image();
+    image.src = url;
+    await image.decode();
+  }
+  if (during !== signedIn) {
+    URL.revokeObjectURL(url);
+    return undefined;
+  }
+  const size = image && { width: image.naturalWidth, height: image.naturalHeight };
+  const media = { url, size };
+  held.set(src, { media, bytes: blob.size, users: 0, image });
+  makeRoom();
+  return media;
+}
+
+/** Reads `src` into the page's memory; undefined when that fails, and then an element that asks for it says so. */
+export function readMedia(src: string): Promise<Media | undefined> {
+  const now = mediaNow(src);
+  if (now !== undefined) {
+    return Promise.resolve(now);
+  }
+  const underway = coming.get(src);
+  if (underway !== undefined) {
+    return underway;
+  }
+  const next = read(src)
+    .catch(() => undefined)
+    .finally(() => coming.delete(src));
+  coming.set(src, next);
+  return next;
+}
+
+/** Keeps `src` in memory for as long as an element draws it. */
+export function useHeld(src: string, isDrawn: boolean): void {
+  useEffect(() => {
+    const kept = isDrawn ? held.get(src) : undefined;
+    if (kept === undefined) {
+      return undefined;
+    }
+    kept.users += 1;
+    return () => {
+      kept.users -= 1;
+    };
+  }, [src, isDrawn]);
+}
+
+/** Where to draw `src` from: this page's memory, or its own address, and nowhere yet while it is on its way here. */
+export function useMedia(src: string): Media | undefined {
+  const own = { url: src, size: undefined };
+  const [media, setMedia] = useState(() => mediaNow(src) ?? (coming.has(src) ? undefined : own));
+  useEffect(() => {
+    let isLeft = false;
+    // It can have arrived between the first drawing and now.
+    void (coming.get(src) ?? Promise.resolve(mediaNow(src))).then((found) => {
+      if (!isLeft) {
+        setMedia((before) => before ?? found ?? { url: src, size: undefined });
+      }
+    });
+    return () => {
+      isLeft = true;
+    };
+  }, [src]);
+  useHeld(src, media !== undefined && media.url !== src);
+  return media;
+}
+
+/** Reads these ahead a few at a time, in this order, instead of any that were still to come. */
+function readEachAhead(next: ReadonlyArray<string>): void {
+  wanted = [...new Set(next)].filter((src) => !held.has(src) && !coming.has(src));
+  while (reading < AT_ONCE && wanted.length > 0) {
+    void readNext();
+  }
+}
+
+async function readNext(): Promise<void> {
+  reading += 1;
+  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
+    await readMedia(next);
+  }
+  reading -= 1;
+}
+
+type Sent = Pick<TimelineFile | ShownFile, "id" | "contentType" | "size">;
+
+/** What to read of `files` ahead: each still before any recording, as it is seen first. */
+export function aheadOf(files: ReadonlyArray<Sent>, agent?: string): Array<string> {
+  const isRecording = ({ contentType }: Sent) => contentType.startsWith("video/");
+  const isSmall = ({ size }: Sent) => size <= MOST_AHEAD;
+  const url = ({ id }: Sent) => fileUrl(id, agent);
+  return [
+    ...files.flatMap((file) =>
+      isRecording(file)
+        ? (stillUrl(url(file)) ?? [])
+        : file.contentType.startsWith("image/") && isSmall(file)
+          ? url(file)
+          : [],
+    ),
+    ...files.flatMap((file) => (isRecording(file) && isSmall(file) ? url(file) : [])),
+  ];
+}
+
+const madeFiles = (made: Made | undefined): Array<TimelineFile> => [
+  ...(made?.changes ?? []).flatMap(({ before, after }) => [before, after]),
+  ...(made?.files ?? []),
+];
+
+/** What a question shows, the agent's pick first, as that one is in the middle. */
+function shownBy(ask: AgentAsk): Array<ShownFile> {
+  const pick = ask.options.find(({ label }) => label === ask.pick)?.shows;
+  return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
+}
+
+function filesOn({ agent, kind }: Pick<Item, "agent" | "kind">): Array<string> {
+  const brief = briefNow(agent.id);
+  const asked = kind === "questions" ? (agent.asks ?? []).flatMap(shownBy) : [];
+  return aheadOf(
+    [
+      ...asked,
+      ...madeFiles(brief?.before),
+      ...madeFiles(brief?.made),
+      ...(brief?.asked?.files ?? []),
+    ],
+    agent.access === undefined ? undefined : agent.id,
+  );
+}
+
+const next = (items: ReadonlyArray<Item>, at: string | undefined): ReadonlyArray<Item> => {
+  const from = Math.max(
+    items.findIndex(({ key }) => key === at),
+    0,
+  );
+  return items.slice(from, from + CARDS_AHEAD);
+};
+
+/** Has what the card `at` in Focus and those after it show ready before they are looked at. */
+export function useMediaAhead(items: ReadonlyArray<Item>, at?: string): void {
+  const cards = next(items, at);
+  const key = cards.map((item) => `${item.key} ${item.agent.updatedAt}`).join("\n");
+  useEffect(() => {
+    let isLeft = false;
+    const look = () => {
+      if (!isLeft) {
+        readEachAhead(cards.flatMap(filesOn));
+      }
+    };
+    look();
+    const agents = new Map<string, AgentRow>(cards.map(({ agent }) => [agent.id, agent]));
+    for (const agent of agents.values()) {
+      void readSinceAsked(agent).then(look);
+    }
+    return () => {
+      isLeft = true;
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` changes with what the cards show, and the list is new at each reading of it.
+  }, [key]);
+}
+
+onForget(() => {
+  signedIn += 1;
+  wanted = [];
+  for (const { media } of held.values()) {
+    URL.revokeObjectURL(media.url);
+  }
+  held.clear();
+});

@@ -92,6 +92,9 @@ import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
+import { pictureSize } from "./picture-size";
+import type { PictureSize } from "./picture-size";
+import { stillOf } from "./stills";
 import { parseMapView } from "./map-view";
 import type { PlaceEnrichQuery } from "./map-media";
 import {
@@ -1500,7 +1503,7 @@ export class Agent extends DurableObject<Env> {
     file: Pick<FileRecord, "name" | "contentType" | "note" | "partOf" | "targetAgentId"> & {
       bytes: Uint8Array;
     },
-  ): Promise<FileRecord> {
+  ): Promise<FileRecord & Partial<PictureSize>> {
     const owner = await this.#owner();
     const { bytes, ...named } = file;
     const r2Key = `files/${owner}/${id}`;
@@ -1519,7 +1522,10 @@ export class Agent extends DurableObject<Env> {
       createdAt: Date.now(),
     };
     await this.#controlFor(owner).registerFile(record);
-    return record;
+    if (file.contentType.startsWith("video/")) {
+      this.ctx.waitUntil(stillOf(this.env, record));
+    }
+    return { ...record, ...pictureSize(bytes, file.contentType) };
   }
 
   /** The files that the arguments of `ask_owner` name, by those names; the same file keeps its id when it is asked again. */
@@ -1552,14 +1558,20 @@ export class Agent extends DurableObject<Env> {
       if (problem !== undefined) {
         return new Error(problem);
       }
-      const { id, name, size } =
+      const { id, name, size, width, height }: Shown =
         sent ??
         (await this.#keepFile(self, await sameFileId(self, read), {
           bytes: read.bytes,
           name: read.name,
           contentType,
         }));
-      files.set(named, { id, name, contentType, size });
+      files.set(named, {
+        id,
+        name,
+        contentType,
+        size,
+        ...(width !== undefined && height !== undefined && { width, height }),
+      });
     }
     return files;
   }

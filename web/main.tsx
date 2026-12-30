@@ -44,6 +44,7 @@ import {
 } from "./hooks.ts";
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
+import { useMediaAhead } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, useMenu } from "./menu.tsx";
@@ -341,6 +342,7 @@ function Page() {
   const { sections, now } = useSections(agents);
   const needing = agents === undefined ? undefined : countNeeding(agents, now);
   useBadge(problem?.signedOut === true ? 0 : needing);
+  const [focusAt, setFocusAt] = useState<string>();
   const [dismissed, setDismissed] = useState(NOTHING);
   const dismiss = useCallback(
     (key: string, isGone = true) =>
@@ -371,6 +373,7 @@ function Page() {
     [items, inPlay, agents, now],
   );
   useOpensOnFocus(items, agents !== undefined, listVersion);
+  useMediaAhead(items, focusAt);
   const under = route.place ?? (narrow ? lastPlace() : "threads");
   const isOver = route.place === undefined;
   const isInside = route.path !== "/";
@@ -416,6 +419,7 @@ function Page() {
             problem={problem}
             isShown={!isOver}
             isReady={agents !== undefined}
+            onLook={setFocusAt}
             dismiss={dismiss}
             beginReply={beginReply}
             refresh={refresh}

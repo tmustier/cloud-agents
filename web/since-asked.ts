@@ -100,6 +100,12 @@ export function briefOf({ before, asked, sent, answer }: SinceAsked): Brief {
   };
 }
 
+/** What was read of it so far. */
+export function briefNow(id: string): Brief | undefined {
+  const since = known.get(id)?.since;
+  return since === undefined ? undefined : briefOf(since);
+}
+
 /** The brief is undefined until it is read, or when it can't be: `isRead` tells which. */
 export function useBrief(agent: AgentRow) {
   const { id, updatedAt, parentId } = agent;

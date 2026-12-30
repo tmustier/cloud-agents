@@ -3,11 +3,14 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { AskOption, ShownFile } from "../clients/pi-roam/agent-row.ts";
 import { isLivePage } from "../src/live-page.ts";
+import type { PictureSize } from "../src/picture-size.ts";
 import { fileUrl, livePageUrl } from "./api.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
+import { mediaNow } from "./media.ts";
+import { Picture } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a phone's screen, which a page is drawn at before it is made small.
@@ -24,6 +27,17 @@ const LEAST_WIDTH = 0.55;
 const REST_MS = 150;
 const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
+const ratioOf = ({ width, height }: PictureSize): number => width / Math.max(height, 1);
+
+/** The shape of a picture before it is drawn, so that nothing moves when it is. */
+function knownRatio(file: ShownFile | undefined, agent: string | undefined): number | undefined {
+  const size =
+    file?.width !== undefined && file.height !== undefined
+      ? { width: file.width, height: file.height }
+      : file && mediaNow(fileUrl(file.id, agent))?.size;
+  return size && ratioOf(size);
+}
+
 type Looked = Pick<AskOption, "label" | "shows">;
 
 /** A picture or a page, as large as it is given room for, and not to be pressed itself. */
@@ -31,11 +45,14 @@ function Small({
   file,
   label,
   agent,
+  isLooked = false,
   onRatio,
 }: {
   file: ShownFile;
   label: string;
   agent: string | undefined;
+  /** Whether it is the one in the middle, which is seen first. */
+  isLooked?: boolean;
   onRatio?: (ratio: number) => void;
 }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -53,13 +70,13 @@ function Small({
   }, [isPage]);
   if (!isPage) {
     return (
-      <img
+      <Picture
+        key={file.id}
         src={fileUrl(file.id, agent)}
         alt=""
         draggable={false}
-        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) =>
-          onRatio?.(naturalWidth / Math.max(naturalHeight, 1))
-        }
+        fetchPriority={isLooked ? "high" : "auto"}
+        onSize={(size) => onRatio?.(ratioOf(size))}
       />
     );
   }
@@ -286,7 +303,7 @@ export function Views({
       <div ref={row} className="views" data-one={options.length === 1 ? "" : undefined}>
         {options.map(({ label, shows }, index) => {
           const ratio = Math.max(
-            ratios.get(index) ?? (options.length === 1 ? 1.5 : 0.5),
+            ratios.get(index) ?? knownRatio(shows, agent) ?? (options.length === 1 ? 1.5 : 0.5),
             NARROWEST,
           );
           const style: CSSProperties & { "--ratio": number } = { "--ratio": ratio };
@@ -316,6 +333,7 @@ export function Views({
                     file={shows}
                     label={label}
                     agent={agent}
+                    isLooked={index === look}
                     onRatio={(next) =>
                       setRatios((before) =>
                         before.get(index) === next ? before : new Map([...before, [index, next]]),
@@ -647,7 +665,7 @@ function Large({ src, alt }: { src: string; alt: string }) {
       onClick={() => setFit({ fit: other, other: fit })}
     >
       <img
-        src={src}
+        src={mediaNow(src)?.url ?? src}
         alt={alt}
         draggable={false}
         onLoad={({ currentTarget: image }) => {

@@ -2226,11 +2226,174 @@ a.sub:active {
 }
 
 .recording {
-  display: block;
-  max-inline-size: min(100%, 640px);
-  max-block-size: 480px;
+  position: relative;
+  inline-size: min(calc(480px * var(--ratio)), var(--wide), 640px);
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  aspect-ratio: var(--ratio);
   border: var(--line);
   border-radius: var(--round-small);
+}
+
+.recording > :is(img, video, .plays) {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  border: 0;
+  border-radius: 0;
+  object-fit: contain;
+}
+
+.recording > video[data-under] {
+  opacity: 0;
+}
+
+.plays {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.plays:focus-visible {
+  outline-offset: -3px;
+}
+
+.plays > span {
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  block-size: 56px;
+  box-sizing: border-box;
+  border-radius: var(--round-full);
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+}
+
+[data-state="playing"] > .plays > span {
+  visibility: hidden;
+}
+
+[data-state="starting"] > .plays > span {
+  border: 3px solid rgb(255 255 255 / 0.4);
+  border-block-start-color: #fff;
+  animation: turn 0.8s linear infinite;
+}
+
+[data-state="starting"] > .plays svg {
+  visibility: hidden;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.whole-screen {
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+}
+
+.whole-screen svg {
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 6px;
+  border-radius: var(--round-full);
+  background: rgb(0 0 0 / 0.62);
+}
+
+[data-state="playing"] > .whole-screen {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--semantic-transition-fade);
+}
+
+.whole-screen:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .recording:hover > .whole-screen {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.recording > .line {
+  position: absolute;
+  inset: auto 0 0;
+  block-size: 28px;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+.line > input {
+  --at: 0%;
+
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(to right, #fff var(--at), rgb(255 255 255 / 0.35) var(--at)) bottom /
+    100% 3px no-repeat;
+  /* A white line would be lost on a white page. */
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.7));
+  pointer-events: none;
+}
+
+.line > input::-webkit-slider-thumb {
+  appearance: none;
+  opacity: 0;
+}
+
+.line > input::-moz-range-thumb {
+  opacity: 0;
+}
+
+/* The place of a picture that is still on its way. */
+img[data-awaited] {
+  opacity: 0;
+}
+
+:is(.recording, .view, .side > button):has(> img[data-awaited]) {
+  background: var(--semantic-color-background-skeleton);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.recording, .view, .side > button):has(> img[data-awaited]) {
+    animation: awaited 1.2s ease-in-out infinite alternate;
+  }
+
+  :is(.recording, .view, .side > button) > img {
+    transition: opacity var(--semantic-transition-fade);
+  }
+}
+
+@keyframes awaited {
+  to {
+    background-color: color-mix(
+      in srgb,
+      var(--semantic-color-background-skeleton) 45%,
+      transparent
+    );
+  }
 }
 
 .live-page {
@@ -3786,9 +3949,18 @@ button.view-head:active,
   border-radius: var(--round-small);
 }
 
-.side img,
-.side .recording {
+.side img {
   max-inline-size: 100%;
+}
+
+.side > button {
+  border-radius: var(--round-small);
+}
+
+.side > button > img[data-sized] {
+  inline-size: min(calc(var(--most, 480px) * var(--ratio)), var(--wide));
+  block-size: auto;
+  aspect-ratio: var(--ratio);
 }
 
 .change[data-shape="strip"] .sides {
@@ -3815,6 +3987,7 @@ button.view-head:active,
 
 .strip img {
   display: block;
+  inline-size: auto;
   block-size: 96px;
   max-inline-size: 180px;
   border: var(--line);

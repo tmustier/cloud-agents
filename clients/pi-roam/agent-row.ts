@@ -25,6 +25,9 @@ export type ShownFile = {
 	readonly name: string;
 	readonly contentType: string;
 	readonly size: number;
+	/** Of a picture, in pixels. */
+	readonly width?: number | undefined;
+	readonly height?: number | undefined;
 };
 
 export type AskOption = {

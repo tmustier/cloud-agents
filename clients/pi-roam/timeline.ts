@@ -11,6 +11,9 @@ export type TimelineFile = {
   contentType: string;
   size: number;
   note?: string;
+  /** Of a picture or a recording, in pixels, when the Worker could tell. */
+  width?: number;
+  height?: number;
 };
 
 export type TimelinePart =

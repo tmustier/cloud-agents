@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
+import { partOf } from "../src/downloads.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
 import { sinceAsked } from "../src/since-asked.ts";
@@ -120,6 +121,13 @@ const READERS = Array.from({ length: 337 }, (_, at) => {
       landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
     }),
   });
+});
+
+/** A recording of 402 by 874, and the still that Cloudflare would cut from it. */
+const film = (name) => ({
+  type: "video/mp4",
+  body: readFileSync(join(import.meta.dirname, "preview-films", `${name}.mp4`)),
+  still: readFileSync(join(import.meta.dirname, "preview-films", `${name}.jpg`)),
 });
 
 const only = process.env.PREVIEW_ONLY?.split(",");
@@ -249,6 +257,12 @@ const agents = [
         pick: "Release them",
       },
     ],
+  }),
+  agent("films", "Message box above the keyboard", 7 * MINUTE, {
+    repo: APP,
+    unread: true,
+    saidThrough: 4,
+    activity: "The message box stays above the keyboard",
   }),
   agent("failed", "Upgrade the map library", 25 * MINUTE, {
     repo: APP,
@@ -772,6 +786,8 @@ const chart = (paper, ink, bar) => ({
 });
 
 const PREVIEW_FILES = new Map([
+  ["film-before", film("before")],
+  ["film-after", film("after")],
   ["charts-light", chart("#ffffff", "#c4c8d4", "#4d7cff")],
   ["charts-dark", chart("#181a30", "#f3e9e2", "#8fb0ff")],
   [
@@ -1303,6 +1319,30 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       answered(2, "Three venues fit. Ericeira is the cheapest, Sintra the closest.", start),
       said(3, `${envelope}Sintra, please: half of us fly in that morning.`, start + MINUTE),
       answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
+    ];
+  }
+  if (id === "films") {
+    const sized = (name) => `${sentAs(`film-${name}`, `${name}.mp4`, "video/mp4")} 402×874 px`;
+    return [
+      said(1, "The keyboard covers the message box when I type.", start, {
+        files: [
+          {
+            id: "film-before",
+            name: "ScreenRecording.mp4",
+            contentType: "video/mp4",
+            size: 25_596,
+          },
+        ],
+      }),
+      calls(2, "sent", "send_file", { path: "after.mp4" }, start + 2 * MINUTE),
+      results(
+        3,
+        "sent",
+        "send_file",
+        `${sized("after")}\nBefore it: ${sized("before")}\nShown before and after: Typing a message on an iPhone`,
+        start + 2 * MINUTE,
+      ),
+      answered(4, "The box now stays above the keyboard while you type.", updatedAt),
     ];
   }
   if (id === "merged") {
@@ -2699,8 +2739,23 @@ const serve = async (request, response) => {
     const previewFileId = /^\/files\/([\w-]+)$/.exec(path)?.[1];
     const previewFile = previewFileId === undefined ? undefined : PREVIEW_FILES.get(previewFileId);
     if (previewFile !== undefined && request.method === "GET") {
-      response.writeHead(200, { "content-type": previewFile.type, "cache-control": "no-store" });
-      response.end(previewFile.body);
+      const { type, body: whole, still } = previewFile;
+      if (searchParams.get("as") === "still") {
+        response.writeHead(still === undefined ? 404 : 200, { "content-type": "image/jpeg" });
+        response.end(still);
+        return;
+      }
+      const part = partOf(request.headers.range ?? null, whole.length);
+      const isPart = typeof part === "object";
+      response.writeHead(isPart ? 206 : 200, {
+        "content-type": type,
+        "cache-control": "no-store",
+        ...(isPart && {
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${part.offset}-${part.offset + part.length - 1}/${whole.length}`,
+        }),
+      });
+      response.end(isPart ? whole.subarray(part.offset, part.offset + part.length) : whole);
       return;
     }
     const read = /^\/agents\/([\w-]+)\/snapshot$/.exec(path)?.[1];

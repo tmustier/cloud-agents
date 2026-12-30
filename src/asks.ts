@@ -5,7 +5,15 @@ import { parseSecretAsk } from "./secret-ask.ts";
 import type { SecretAsk } from "./secret-ask.ts";
 
 /** A picture or a web page that shows what a question or an option is about. */
-export type Shown = { id: string; name: string; contentType: string; size: number };
+export type Shown = {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  /** Of a picture, in pixels. */
+  width?: number;
+  height?: number;
+};
 
 export type AskOption = {
   label: string;

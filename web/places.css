@@ -755,6 +755,33 @@ main > .place {
   margin: 0;
 }
 
+.asked .said > .recording:first-child {
+  display: block;
+  inline-size: 48px;
+  block-size: 64px;
+  aspect-ratio: auto;
+}
+
+.asked .recording > :is(img, video) {
+  object-fit: cover;
+  object-position: top;
+}
+
+.asked .recording .plays > span {
+  inline-size: 28px;
+  block-size: 28px;
+}
+
+.asked .recording .plays svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+/* So small, it is watched over the whole screen. */
+.asked .recording > :is(.whole-screen, .line) {
+  display: none;
+}
+
 .asked .said > :first-child img {
   inline-size: 48px;
   block-size: 64px;
@@ -768,8 +795,10 @@ main > .place {
 }
 
 /* agent-default (not a user rule): 2026-12-29 — the answer begins on the same screen; a press shows a picture whole. */
-.sent :is(.side, .image-grid) img {
-  max-block-size: 30dvh;
+.sent :is(.side > button, .image-grid) img {
+  --most: 30dvh;
+
+  max-block-size: var(--most);
 }
 
 .sent .change[data-shape="tall"] .sides {

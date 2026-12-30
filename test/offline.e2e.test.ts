@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:net";
@@ -5766,6 +5774,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
         );
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
+    });
+  });
+
+  it("shows two recordings in their size before they are there, and plays them together without a browser's controls", async () => {
+    await onRunner("films", async (cwd) => {
+      for (const name of ["before", "after"]) {
+        copyFileSync(`scripts/preview-films/${name}.mp4`, join(cwd, `${name}.mp4`));
+      }
+      const id = await start(
+        `/send_file ${JSON.stringify({ path: "after.mp4", before: "before.mp4", note: "Typing" })}`,
+        { target: "runner:films", cwd },
+      );
+      await says(id, "assistant", "402×874 px");
+      const { until, press, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await until(
+          `(() => {
+            const films = [...document.querySelectorAll(".change .recording")];
+            return (
+              films.length === 2 &&
+              films.every((film) => {
+                const { width, height } = film.getBoundingClientRect();
+                return Math.abs(width / height - 402 / 874) < 0.02 && !film.querySelector("video").controls;
+              })
+            );
+          })()`,
+        );
+        await until(
+          `[...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
+        );
+        await press(".change .side:last-child .plays");
+        await until(
+          `[...document.querySelectorAll(".change .recording")].every(({ dataset }) => dataset.state === "playing")`,
+        );
+        await press(".change .side:first-child .plays");
+        await until(
+          `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
+        );
       });
     });
   });
