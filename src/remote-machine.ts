@@ -12,7 +12,13 @@ import type {
   SandboxMachine,
 } from "./sandbox-machine";
 
-export type RemoteLease = { id: string; until: number | null; cpu: number; memory: number };
+export type RemoteLease = {
+  id: string;
+  until: number | null;
+  cpu: number;
+  memory: number;
+  skillsDigest?: string;
+};
 export type RemoteOptions = {
   load: () => RemoteLease | undefined;
   save: (lease: RemoteLease | undefined) => void;
@@ -23,6 +29,7 @@ export type RemoteOptions = {
       | { action: "process"; id: string; request: Request },
   ) => Promise<Response>;
   daemon: () => Promise<Response>;
+  skills?: { digest: string; archive: () => Response };
   proxy?: boolean;
   renewal?: { seconds: number; renew: (id: string) => Promise<Response> };
 };
@@ -43,7 +50,9 @@ export abstract class RemoteMachine implements SandboxMachine {
 
   #proxy?: GuestNetwork;
   readonly network: "proxy" | "offline";
-  readonly builtInSkills = false;
+  get builtInSkills() {
+    return this.network === "proxy" && this.options.skills !== undefined;
+  }
   readonly antigravity = false;
   readonly desktop = false;
   get shellEnv(): SandboxMachine["shellEnv"] {
@@ -95,6 +104,9 @@ export abstract class RemoteMachine implements SandboxMachine {
       throw new Error(this.unsupported);
     }
     if (this.network === "proxy") {
+      if (this.running) {
+        await this.#installSkills();
+      }
       this.#proxy ??= new GuestNetwork(async (id) => {
         const binding = egress();
         if (!binding.guestTunnel) {
@@ -149,8 +161,17 @@ export abstract class RemoteMachine implements SandboxMachine {
       throw new Error(`${this.label} did not report its machine size`);
     }
     this.lastStart.machineId = id;
-    this.#keep({ id, cpu, memory, until });
+    this.#keep({
+      id,
+      cpu,
+      memory,
+      until,
+      ...(resumed?.ok &&
+        prior?.id === id &&
+        prior.skillsDigest && { skillsDigest: prior.skillsDigest }),
+    });
     if (resumed?.ok) {
+      await this.#installSkills();
       return "resumed";
     }
     try {
@@ -160,10 +181,34 @@ export abstract class RemoteMachine implements SandboxMachine {
         );
       }
       await this.install();
+      await this.#installSkills();
       return "fresh";
     } catch (error) {
       await this.destroy();
       throw error;
+    }
+  }
+  async #installSkills() {
+    const { skills } = this.options;
+    const lease = this.lease;
+    if (!skills || !lease || !this.builtInSkills || lease.skillsDigest === skills.digest) {
+      return;
+    }
+    await this.bootstrap(
+      `mkdir -p /opt
+work=$(mktemp -d /opt/.skills.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/skills.tar.gz"
+cd "$work"
+echo '${skills.digest}  skills.tar.gz' | sha256sum -c -
+tar --no-same-owner -xzf skills.tar.gz
+test -d skills
+if [ -e /opt/skills ]; then mv /opt/skills previous; fi
+mv skills /opt/skills`,
+      skills.archive(),
+    );
+    if (this.lease?.id === lease.id) {
+      this.#keep({ ...this.lease, skillsDigest: skills.digest });
     }
   }
   protected async bootstrap(script: string, asset: Response) {

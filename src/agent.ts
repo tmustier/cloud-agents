@@ -3,6 +3,7 @@ import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { prepareStop, recordStop } from "./agent-stop.ts";
 import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
+import { SKILLS_SHA256, skillsArchive } from "./remote-skills";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -521,7 +522,7 @@ function buildPreamble(
       : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
         : network === "proxy"
-          ? `Your bash, read, write and edit tools run in ${provider === "sailbox" ? "a Sailbox" : "an E2B"} Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. ${trial ? "This trial machine moves to Cloudflare when you use agent-browser, cua-driver, desktop, /opt/skills, a preview, a Chrome profile, network routing or Antigravity. The workspace moves with you; running programs do not." : "This image has no desktop, browser profiles, built-in skills or public previews."} Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
+          ? `Your bash, read, write and edit tools run in ${provider === "sailbox" ? "a Sailbox" : "an E2B"} Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. ${trial ? "Chrome, agent-browser and cua-driver are on Cloudflare. The desktop_start tool starts that desktop without sharing a picture. It permanently moves this trial machine to Cloudflare, as do showing a desktop, using browser sign-in tools, opening a preview, selecting a Chrome profile, enabling network routing or using Antigravity. The workspace moves with you; running programs do not. Shell commands never cause a move." : "This image has no desktop, browser profiles or public previews."} Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. At a sign-in you have no login for, \`fill\` in ask_owner gives them a card in the conversation for the password or code, which you type with type_secret and never see. For what a card can't do, such as a puzzle with pictures or a code to scan, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.${kbParagraph}`;
@@ -807,6 +808,7 @@ export class Agent extends DurableObject<Env> {
             ctx.storage.kv.delete(key);
           }
         },
+        skills: { digest: SKILLS_SHA256, archive: skillsArchive },
         daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
       };
       return provider === "sailbox"
@@ -1281,8 +1283,8 @@ export class Agent extends DurableObject<Env> {
                 addedConnectorsText(connections.connectors, connections.problems),
               ),
               section("skills", () =>
-                target.kind === "sandbox" && (trial || this.sandbox.capabilities.skills)
-                  ? skillsText(skills)
+                target.kind === "sandbox" && this.sandbox.capabilities.skills
+                  ? skillsText(skills, this.sandbox.capabilities.network === "proxy")
                   : undefined,
               ),
               section("project", () => {
@@ -1380,6 +1382,7 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
+              ...(trial && !this.sandbox.capabilities.desktop ? [this.#desktopStartTool()] : []),
               ...this.#agentTools(
                 agentId,
                 target.kind,
@@ -3091,6 +3094,24 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  #desktopStartTool(): ToolRegistration {
+    return {
+      name: "desktop_start",
+      description:
+        "Start the Cloudflare desktop for Chrome, agent-browser or cua-driver without posting a screenshot. This permanently moves a trial sandbox from E2B or Sailbox, keeping the workspace but not running programs.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      replay: "unsafe",
+      execute: async () => {
+        const { error } = await this.startDesktop();
+        return error
+          ? toolSays(error, true)
+          : toolSays(
+              "The Cloudflare desktop is ready. In bash, use agent-browser open <url> and agent-browser snapshot -i.",
+            );
+      },
+    };
+  }
+
   #sandboxStopTool(): ToolRegistration {
     return {
       name: "sandbox_stop",
@@ -3403,7 +3424,7 @@ export class Agent extends DurableObject<Env> {
               type: "string",
               enum: ["cloudflare", "e2b", "sailbox"],
               description:
-                "Sandbox provider for this child. Cloudflare includes Chrome. E2B and Sailbox have proxied HTTP(S), delegated credentials, GitHub, knowledge base and memory pause; no direct internet, desktop, skills, previews, network routing or Antigravity. Omit to use the owner's default when eligible.",
+                "Sandbox provider for this child. Cloudflare includes Chrome. E2B and Sailbox have proxied HTTP(S), delegated credentials, GitHub, knowledge base, built-in skill files and memory pause; no direct internet, desktop, previews, network routing or Antigravity. Some document tools need installing. Omit to use the owner's default when eligible.",
             },
             repo: {
               type: "string",

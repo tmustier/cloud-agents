@@ -8,6 +8,13 @@ echo "Node $node_version, npm $npm_version"
 [[ $node_version == v26.15.1 && $npm_version == 11.21.3 ]]
 python3 --version
 git --version
+for name in theory-of-mind docx pdf xlsx socratic-tutor unslop visual-verify; do
+  test -s "/opt/skills/$name/SKILL.md"
+done
+test -s /opt/skills/docx/scripts/templates/comments.xml
+test -s /opt/skills/xlsx/scripts/office/schemas/ISO-IEC29500-4_2016/sml.xsd
+printf '{"form_fields":[]}' | python3 /opt/skills/pdf/scripts/check_bounding_boxes.py /dev/stdin | grep -F SUCCESS
+echo 'Built-in skill files and Python helper passed'
 tmp=$(mktemp -d /workspace/.parity.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"

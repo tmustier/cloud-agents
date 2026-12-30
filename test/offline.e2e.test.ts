@@ -488,7 +488,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
   });
 
-  it("assigns a trial agent once, turns off future draws and moves a skill request to Cloudflare", async () => {
+  it("assigns a trial agent once, keeps skills local and moves only for an explicit desktop", async () => {
     const path = "/sandbox-provider/trial";
     const from = Date.now() - 1000;
     const until = from + 60_000;
@@ -515,19 +515,38 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, {
       text: '/read {"path":"/opt/skills/visual-verify/SKILL.md"}',
     });
-    await says(id, "tool error", "This Worker runs without containers");
-    await worker.api("PUT", `/agents/${id}/network`, { route: "on" });
+    await says(
+      id,
+      "tool error",
+      arm === "cloudflare"
+        ? "This Worker runs without containers"
+        : arm === "e2b"
+          ? "E2B template lookup failed"
+          : "Sailbox app lookup failed",
+    );
+    expect(await armOf(id)).toMatchObject({ sandboxTrial: arm, sandboxProvider: arm });
+    if (arm !== "cloudflare") {
+      await worker.api("POST", `/agents/${id}/messages`, { text: "/desktop_start {}" });
+      await says(id, "tool error", "This Worker runs without containers");
+    }
     expect(await armOf(id)).toMatchObject({ sandboxTrial: arm, sandboxProvider: "cloudflare" });
     await found(`SELECT agent_id FROM sandbox_events WHERE agent_id='${id}' AND event='assigned'`);
     const report = (await worker.api("GET", `${path}/report?from=${from}&to=${Date.now()}`)).json;
     expect(report).toMatchObject({
       agents: [{ agentId: id, arm, provider: "cloudflare" }],
-      meters: [{ agentId: id, provider: "cloudflare", cost: null, complete: false }],
+      meters: expect.arrayContaining([
+        expect.objectContaining({ agentId: id, provider: arm, cost: null, complete: false }),
+      ]),
     });
     if (arm !== "cloudflare") {
       expect(report).toMatchObject({
         events: expect.arrayContaining([
-          expect.objectContaining({ agentId: id, event: "fallback", provider: "cloudflare" }),
+          expect.objectContaining({
+            agentId: id,
+            event: "fallback",
+            provider: "cloudflare",
+            feature: "desktop",
+          }),
         ]),
       });
     }

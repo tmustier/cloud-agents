@@ -96,6 +96,7 @@ type TrialEvent = {
   totalMs?: number;
   from?: string;
   stage?: string;
+  feature?: string;
   machineId?: string;
   first?: boolean;
 };
@@ -601,7 +602,15 @@ export class SessionStore {
       if (!isJsonObject(data)) {
         continue;
       }
-      const { provider = instance, startedAt, totalMs, from: origin, stage, machineId } = data;
+      const {
+        provider = instance,
+        startedAt,
+        totalMs,
+        from: origin,
+        stage,
+        feature,
+        machineId,
+      } = data;
       if (provider === "e2b" && typeof machineId === "string") {
         e2b.set(machineId, agentId);
       }
@@ -624,6 +633,7 @@ export class SessionStore {
         ...(typeof totalMs === "number" && { totalMs }),
         ...(typeof origin === "string" && { from: origin }),
         ...(typeof stage === "string" && { stage }),
+        ...(event === "fallback" && typeof feature === "string" && { feature }),
         ...(typeof machineId === "string" && { machineId }),
       });
     }

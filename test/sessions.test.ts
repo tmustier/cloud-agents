@@ -640,6 +640,7 @@ describe("sandbox provider trial", () => {
     add("b", 11, "failed", { provider: "e2b", stage: "setup", machineId: "new", error: "private" });
     add("b", 12, "started", {});
     add("b", 12, "started", {});
+    add("b", 13, "fallback", { feature: "routing", extra: "private" });
     add("other", 13, "started", { provider: "e2b", machineId: "excluded" });
     add("a", 14, "started", { provider: "e2b", machineId: "next" });
     const report = store.trialMetrics(10, 14, ["a", "b"]);
@@ -658,6 +659,7 @@ describe("sandbox provider trial", () => {
       { agentId: "b", at: 11, event: "failed", provider: "e2b", stage: "setup", machineId: "new" },
       { agentId: "b", at: 12, event: "started", provider: "cloudflare", first: true },
       { agentId: "b", at: 12, event: "started", provider: "cloudflare", first: false },
+      { agentId: "b", at: 13, event: "fallback", provider: "cloudflare", feature: "routing" },
     ]);
     expect(report.e2bIds).toEqual([
       { agentId: "a", machineId: "old" },

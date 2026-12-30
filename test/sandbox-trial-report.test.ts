@@ -30,6 +30,20 @@ describe("sandbox trial report", () => {
     expect(result).toContain("failures=1 (agents=1), fallbacks=1");
     expect(result).toContain("failed sailbox/restore: 1");
   });
+  it("reports known move triggers including historical skills without leaking arbitrary text", () => {
+    const result = formatTrial({
+      ...data,
+      events: ["skills", "desktop", "desktop", "private", undefined].map((feature) => ({
+        ...sample,
+        event: "fallback",
+        feature,
+      })),
+    });
+    expect(result).toContain("moved for skills: 1");
+    expect(result).toContain("moved for desktop: 2");
+    expect(result).toContain("moved for unknown: 2");
+    expect(result).not.toContain("private");
+  });
   it("uses cumulative launch and ready times separately, not usage samples or whole sessions", () => {
     const start = { ...sample, event: "started", first: false };
     const run = { agentId, at: 200, command: "npm test", failed: false, ms: 7000 };

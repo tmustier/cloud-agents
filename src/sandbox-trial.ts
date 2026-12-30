@@ -32,7 +32,7 @@ export function trialState(settings: SandboxProviderSettings) {
   };
 }
 
-export type TrialFeature = "desktop" | "skills" | "preview" | "routing" | "antigravity" | "profile";
+export type TrialFeature = "desktop" | "preview" | "routing" | "antigravity" | "profile";
 
 export function trialArm(random = Math.random()): SandboxProvider {
   return random < 1 / 3 ? "cloudflare" : random < 2 / 3 ? "e2b" : "sailbox";
@@ -40,7 +40,7 @@ export function trialArm(random = Math.random()): SandboxProvider {
 
 // agent-default (not a user rule): 2026-12-30 — signs a first task already needs the Cloudflare image.
 export function needsFullImage(task: string): boolean {
-  return /\b(?:desktop|agent-browser|cua-driver|chrom(?:e|ium)|browser|playwright|puppeteer|skills?|previews?|portal|antigravity|network[_ ]rout(?:e|ing)|pdf|xlsx?|csv|docx?|unslop|visual[- ]verify|socratic[- ]tutor|teach me|tutor me|quiz me|drill me|help me master)\b/i.test(
+  return /\b(?:desktop|agent-browser|cua-driver|chrom(?:e|ium)|browser|playwright|puppeteer|previews?|portal|antigravity|network[_ ]rout(?:e|ing))\b/i.test(
     task,
   );
 }
@@ -50,37 +50,14 @@ export function requestedFeature(name: string, args: unknown): TrialFeature | un
     return undefined;
   }
   switch (name) {
-    case "read":
-    case "write":
-    case "edit":
-      return typeof args["path"] === "string" && /^\/opt\/skills(?:\/|$)/.test(args["path"])
-        ? "skills"
-        : undefined;
-    case "bash":
-    case "schedule": {
-      const command = name === "bash" ? args["command"] : args["script"];
-      if (typeof command !== "string") {
-        return undefined;
-      }
-      if (/\/opt\/skills\b/.test(command)) {
-        return "skills";
-      }
-      return /(?:^|[\s;|&(/])(?:agent-browser|cua-driver|desktop|chromium|google-chrome|playwright)(?=$|[\s;|&)])/m.test(
-        command,
-      )
-        ? "desktop"
-        : undefined;
-    }
     case "ui":
-      return args["kind"] === "desktop" && args["data"] !== undefined ? "desktop" : undefined;
+      return args["kind"] === "desktop" && isJsonObject(args["data"]) ? "desktop" : undefined;
     case "type_secret":
     case "keep_secret":
     case "connect_account":
       return "desktop";
     case "portal":
       return args["action"] === "open" ? "preview" : undefined;
-    case "network_route":
-      return args["route"] !== undefined && args["route"] !== "off" ? "routing" : undefined;
     default:
       return undefined;
   }

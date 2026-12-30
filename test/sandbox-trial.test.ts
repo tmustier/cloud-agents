@@ -94,9 +94,7 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
     { network: "runner:home" },
     { task: "Open my desktop" },
     { task: "Build a preview" },
-    { task: "Read /opt/skills/pdf/SKILL.md" },
     { task: "Use Chrome" },
-    { task: "Generate a contract.docx" },
   ];
   const parentId = c.spawnAgent(input).record.id;
   for (const option of options) {
@@ -105,6 +103,14 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
     expect(record.sandboxTrial).toBeUndefined();
   }
   expect(c.spawnAgent({ ...input, target: "runner:home" }).record.sandboxProvider).toBeUndefined();
+  for (const task of [
+    "Read /opt/skills/pdf/SKILL.md",
+    "Generate a contract.docx",
+    "Use the xlsx skill",
+    "teach me a proof",
+  ]) {
+    expect(c.spawnAgent({ ...input, parentId, task }).record.sandboxTrial).toBeDefined();
+  }
   expect(needsFullImage("Compare browser performance")).toBe(true);
   expect(needsFullImage("Run the unit tests")).toBe(false);
 });
@@ -112,12 +118,25 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
 it("recognizes capability requests, not unrelated tools or checking a route", () => {
   expect(requestedFeature("ui", { kind: "desktop", data: {} })).toBe("desktop");
   expect(requestedFeature("ui", { kind: "desktop" })).toBeUndefined();
-  expect(
-    requestedFeature("bash", { command: "cd /workspace && agent-browser open example.org" }),
-  ).toBe("desktop");
-  expect(requestedFeature("read", { path: "/opt/skills/docx/SKILL.md" })).toBe("skills");
+  expect(requestedFeature("ui", { kind: "desktop", data: null })).toBeUndefined();
+  for (const tool of ["connect_account", "type_secret", "keep_secret"]) {
+    expect(requestedFeature(tool, {})).toBe("desktop");
+  }
+  for (const command of [
+    "cd /workspace && agent-browser open example.org",
+    "which chromium",
+    "command -v desktop",
+    "rg 'cua-driver' README.md",
+    "cat /opt/skills/docx/SKILL.md",
+    "npm test -- playwright",
+  ]) {
+    expect(requestedFeature("bash", { command })).toBeUndefined();
+    expect(requestedFeature("schedule", { script: command })).toBeUndefined();
+  }
+  for (const tool of ["read", "write", "edit"]) {
+    expect(requestedFeature(tool, { path: "/opt/skills/docx/SKILL.md" })).toBeUndefined();
+  }
   expect(requestedFeature("portal", { action: "open" })).toBe("preview");
-  expect(requestedFeature("network_route", { route: "on" })).toBe("routing");
   expect(requestedFeature("network_route", {})).toBeUndefined();
   expect(requestedFeature("bash", { command: "npm test" })).toBeUndefined();
 });

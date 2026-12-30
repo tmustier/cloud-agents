@@ -39,6 +39,7 @@ const report = obj(
           totalMs: opt(duration),
           from: opt(str()),
           stage: opt(str()),
+          feature: opt(str()),
         },
         { open: true },
       ),
@@ -69,6 +70,7 @@ const key = (r: { provider: string; agentId: string }) => `${r.provider}/${r.age
 
 type Scope = "all" | "trial";
 
+const moveReasons = new Set(["desktop", "profile", "preview", "routing", "antigravity", "skills"]);
 const stages = new Set(["prepare", "start", "restore", "profile", "launch", "project"]);
 const commands = new Set([
   "npm test",
@@ -202,6 +204,11 @@ function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
   lines.push(
     `attempts=${attempts.length}, starts=${starts.length}, ready=${ready.length}, failures=${failed.length} (agents=${new Set(failed.map((e) => e.agentId)).size}), fallbacks=${fallback.length}, ${unresolved(events)}`,
   );
+  for (const [feature, rows] of Map.groupBy(fallback, (e) =>
+    e.feature && moveReasons.has(e.feature) ? e.feature : "unknown",
+  )) {
+    lines.push(`  moved for ${feature}: ${rows.length}`);
+  }
   for (const [stage, rows] of Map.groupBy(
     failed,
     (e) => `${e.provider}/${e.stage && stages.has(e.stage) ? e.stage : "unknown"}`,
