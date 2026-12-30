@@ -70,6 +70,8 @@ export type Route = {
   started: boolean;
   /** The port of the portal shown. */
   portal?: number;
+  /** The id of the file shown. */
+  file?: string;
   fresh: boolean;
   /** One of the places the menu leads to; undefined for what opens over them. */
   place?: Place;
@@ -253,7 +255,8 @@ export const MODELS_PATH = "/settings/models";
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)))?$/.exec(path);
+  const found =
+    /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)|file\/([\w-]+)))?$/.exec(path);
   const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
@@ -275,7 +278,11 @@ export function useRoute(): Route {
     return route;
   }
   const inside = { ...route, id: found[1] };
-  return found[3] === undefined ? inside : { ...inside, portal: Number(found[3]) };
+  return {
+    ...inside,
+    ...(found[3] !== undefined && { portal: Number(found[3]) }),
+    ...(found[4] !== undefined && { file: found[4] }),
+  };
 }
 
 /** Where a new agent starts in `project`, or in none. */
@@ -301,12 +308,16 @@ export function untilVisible(): Promise<void> {
   });
 }
 
-export function useShown(onShown: () => void): void {
+export function useShown(onShown: (() => void) | undefined): void {
   const latest = useRef(onShown);
+  const listening = onShown !== undefined;
   useEffect(() => {
     latest.current = onShown;
   }, [onShown]);
   useEffect(() => {
+    if (!listening) {
+      return undefined;
+    }
     let lastFired = 0;
     const fire = () => {
       if (document.visibilityState !== "visible") {
@@ -317,7 +328,7 @@ export function useShown(onShown: () => void): void {
         return;
       }
       lastFired = now;
-      latest.current();
+      latest.current?.();
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -332,7 +343,7 @@ export function useShown(onShown: () => void): void {
       window.removeEventListener("online", fire);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, []);
+  }, [listening]);
 }
 
 export type Problem = {
@@ -368,48 +379,64 @@ export function problemOf(error: unknown): Problem {
 
 /** Reads once and when the page shows again, keeping the last answer or what was stored until then. */
 export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
-  return useReadFor(undefined, read, stored);
+  return useReadFor(undefined, read, stored === undefined ? undefined : { stored });
 }
 
-/** Reads again when the resource `key` changes. A new closure for the same key does not start a request. */
+/** Reads again when the resource `key` changes. An immutable resource only needs a retry after a failed read. */
 export function useReadFor<T>(
   key: string | number | undefined,
-  read: () => Promise<T>,
-  stored?: () => T | undefined,
+  read: (signal: AbortSignal) => Promise<T>,
+  options?: { stored?: () => T | undefined; immutable?: boolean },
 ) {
-  const [found, setFound] = useState<{ value: T } | undefined>(() => {
-    const value = stored?.();
-    return value === undefined ? undefined : { value };
+  const [found, setFound] = useState<{ key: typeof key; value: T } | undefined>(() => {
+    const value = options?.stored?.();
+    return value === undefined ? undefined : { key, value };
   });
-  const [problem, setProblem] = useState<Problem>();
+  const [failed, setFailed] = useState<{ key: typeof key; problem: Problem }>();
+  const problem = failed?.key === key ? failed?.problem : undefined;
   const latest = useRef(read);
   useEffect(() => {
     latest.current = read;
   }, [read]);
-  const request = useRef(0);
+  const request = useRef<AbortController>(undefined);
   const refresh = useCallback(async () => {
-    const mine = ++request.current;
+    request.current?.abort();
+    const mine = new AbortController();
+    request.current = mine;
     try {
-      const value = await latest.current();
-      if (request.current === mine) {
-        setFound({ value });
-        setProblem(undefined);
+      const value = await latest.current(mine.signal);
+      if (!mine.signal.aborted) {
+        setFound({ key, value });
+        setFailed(undefined);
       }
     } catch (error) {
+      if (!mine.signal.aborted) {
+        setFailed({ key, problem: problemOf(error) });
+      }
+    } finally {
       if (request.current === mine) {
-        setProblem(problemOf(error));
+        request.current = undefined;
       }
     }
-  }, []);
-  useShown(() => void refresh());
+  }, [key]);
+  const immutable = options?.immutable === true;
+  useShown(
+    immutable && problem === undefined
+      ? undefined
+      : () => {
+          if (!immutable || request.current === undefined) {
+            void refresh();
+          }
+        },
+  );
   useEffect(() => {
     const first = setTimeout(() => void refresh());
     return () => {
       clearTimeout(first);
-      request.current += 1;
+      request.current?.abort();
     };
-  }, [key, refresh]);
-  return { value: found?.value, problem, refresh };
+  }, [refresh]);
+  return { value: immutable && found?.key !== key ? undefined : found?.value, problem, refresh };
 }
 
 export type ReplyHandle = {
