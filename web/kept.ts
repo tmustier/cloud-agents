@@ -4,6 +4,7 @@ import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
+import { parseSharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
@@ -144,7 +145,7 @@ function clearDevice(keepReservation = false): void {
 }
 
 function readJson<T>(key: string): T | undefined {
-  if (!hasDevice() || ownerSignal.aborted) {
+  if (!hasDevice() || !stillSignedInHere()) {
     return undefined;
   }
   try {
@@ -268,8 +269,10 @@ function persistChatNow(id: string): void {
       return;
     }
     localStorage.setItem(CHAT_PREFIX + id, text);
-    const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
-    index.push(id);
+    const index = deviceOrder(CHAT_PREFIX, CHAT_INDEX, id);
+    if (!canPersist()) {
+      return;
+    }
     while (index.length > DEVICE_CHATS) {
       const evicted = index.shift();
       if (evicted !== undefined) {
@@ -397,10 +400,7 @@ export function kept(id: string): KeptChat | undefined {
       ...(found.revision !== undefined && { revision: found.revision }),
     };
     const chat = { timeline, known, place: found.place };
-    chats.set(id, chat);
-    if (found.updatedAt !== undefined) {
-      chatVersions.set(id, found.updatedAt);
-    }
+    keep(id, chat, found.updatedAt, "never");
     return chat;
   }
   return undefined;
@@ -442,6 +442,8 @@ export function keep(
     }
     chats.delete(oldest);
     chatVersions.delete(oldest);
+    clearTimeout(pendingPersist.get(oldest));
+    pendingPersist.delete(oldest);
   }
   if (persists === "now") {
     persistChatNow(id);
@@ -803,7 +805,24 @@ function flushList(): void {
 export function storedModels(): Models | undefined {
   ensureBoot();
   const found = readJson<Models>(MODELS);
-  return found !== undefined && Array.isArray(found.models) ? found : undefined;
+  return typeof found?.default?.model === "string" &&
+    typeof found.default.thinking === "string" &&
+    Array.isArray(found.models) &&
+    found.models.every(
+      (model) =>
+        typeof model?.id === "string" &&
+        typeof model.name === "string" &&
+        typeof model.provider === "string" &&
+        typeof model.contextWindow === "number" &&
+        Array.isArray(model.thinking) &&
+        model.thinking.every((level) => typeof level === "string") &&
+        Array.isArray(model.speeds) &&
+        model.speeds.every(
+          (speed) => speed === "standard" || speed === "fast" || speed === "ultrafast",
+        ),
+    )
+    ? found
+    : undefined;
 }
 
 export function storeModels(models: Models): void {
@@ -813,7 +832,16 @@ export function storeModels(models: Models): void {
 export function storedWorkspace(): Workspace | undefined {
   ensureBoot();
   const found = readJson<Workspace>(WORKSPACE);
-  return found !== undefined && Array.isArray(found.members) ? found : undefined;
+  return typeof found?.me?.owner === "string" &&
+    (session?.owner === undefined || session.owner === found.me.owner) &&
+    (found.me.role === "admin" || found.me.role === "member") &&
+    parseSharing(found.sharing) !== undefined &&
+    Array.isArray(found.members) &&
+    found.members.every(
+      (member) => typeof member?.owner === "string" && typeof member.displayName === "string",
+    )
+    ? found
+    : undefined;
 }
 
 export function storeWorkspace(workspace: Workspace): void {
@@ -836,18 +864,21 @@ export function answerOnDevice<T>(name: string): T | undefined {
 }
 
 export function storeOnDevice(name: string, value: unknown): void {
-  if (!hasDevice()) {
+  if (!hasDevice() || !canPersist()) {
     return;
   }
-  const { length } = JSON.stringify(value);
-  const isTooLong = length > DEVICE_ANSWER_CHARS;
-  if (isTooLong) {
-    localStorage.removeItem(ANSWER_PREFIX + name);
-  } else {
-    writeJson(ANSWER_PREFIX + name, value);
-  }
-  if (name.includes("/")) {
-    makeRoom(name, isTooLong ? undefined : length);
+  try {
+    const text = JSON.stringify(value);
+    if (text === undefined || text.length > DEVICE_ANSWER_CHARS) {
+      localStorage.removeItem(ANSWER_PREFIX + name);
+      return;
+    }
+    localStorage.setItem(ANSWER_PREFIX + name, text);
+    if (name.includes("/")) {
+      makeRoom(name);
+    }
+  } catch {
+    // A full store only costs the head start.
   }
 }
 
@@ -855,19 +886,48 @@ export function storeOnDevice(name: string, value: unknown): void {
 const DEVICE_EACH_CHARS = 600_000;
 const DEVICE_EACH = `${PREFIX}each/1`;
 
-/** Drops the answers about single things that were stored longest ago, once `name` leaves them too little room. */
-function makeRoom(name: string, length: number | undefined): void {
-  const others = (readJson<Array<[string, number]>>(DEVICE_EACH) ?? []).filter(
-    ([one]) => one !== name,
+/** An index gives the order, not the contents: quota can stop a write between the value and its index. */
+function deviceOrder(prefix: string, index: string, newest: string): Array<string> {
+  const names = new Set(
+    namesIn(localStorage)
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length))
+      .filter((id) => prefix === CHAT_PREFIX || id.includes("/")),
   );
-  const held: Array<[string, number]> = length === undefined ? others : [...others, [name, length]];
-  let taken = held.reduce((sum, [, one]) => sum + one, 0);
-  while (taken > DEVICE_EACH_CHARS) {
-    const [oldest, size] = held.shift() ?? ["", taken];
-    localStorage.removeItem(ANSWER_PREFIX + oldest);
-    taken -= size;
+  names.delete(newest);
+  const saved = readJson<unknown>(index);
+  const ordered: Array<string> = [];
+  if (Array.isArray(saved)) {
+    for (const entry of saved) {
+      const id: unknown = Array.isArray(entry) ? entry[0] : entry;
+      if (typeof id === "string" && names.delete(id)) {
+        ordered.push(id);
+      }
+    }
   }
-  writeJson(DEVICE_EACH, held);
+  return [...names, ...ordered, newest];
+}
+
+function makeRoom(name: string): void {
+  const held: Array<[string, number]> = [];
+  let taken = 0;
+  const ordered = deviceOrder(ANSWER_PREFIX, DEVICE_EACH, name);
+  if (!canPersist()) {
+    return;
+  }
+  for (const key of ordered.reverse()) {
+    const length = localStorage.getItem(ANSWER_PREFIX + key)?.length;
+    if (length === undefined) {
+      continue;
+    }
+    taken += length;
+    if (taken > DEVICE_EACH_CHARS) {
+      localStorage.removeItem(ANSWER_PREFIX + key);
+    } else {
+      held.push([key, length]);
+    }
+  }
+  writeJson(DEVICE_EACH, held.reverse());
 }
 
 /**
@@ -877,6 +937,10 @@ function makeRoom(name: string, length: number | undefined): void {
 export function dropDeviceAnswers(): boolean {
   const wasUsed = isFromDevice;
   isFromDevice = false;
+  if (!hasDevice() || !stillSignedInHere()) {
+    return false;
+  }
+  localStorage.removeItem(DEVICE_EACH);
   for (const name of namesIn(localStorage).filter((one) => one.startsWith(ANSWER_PREFIX))) {
     localStorage.removeItem(name);
   }
