@@ -603,6 +603,7 @@ function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
   return isJsonObject(input) && input.kind === "model" && typeof input.assistant === "number";
 }
 
+const WRITERS = new Set(["bash", "write", "edit", "read_file_ref"]);
 const PICTURE = /\.(?:png|jpe?g|gif|webp)$/i;
 
 /** Whether `one` and `other` can name the same file, where either may be a whole path and the other start at a folder. */
@@ -615,16 +616,14 @@ function isSameFile(one: string, other: string): boolean {
 
 /**
  * Waits for calls of the same round that write the file at `path`, as Pi starts all calls of a round at once, and models
- * do ask for a file and for a look at it together: commands that name it, and a `write` or `edit` of it before this call.
+ * do ask for a file and for a look at it together: commands that name it, and an earlier `write`, `edit` or `read_file_ref` saving it.
  */
 export async function waitForWriters(path: string, api: ToolExecutionApi, context: Context) {
   if (api.caller !== "model") {
     return;
   }
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
-  const writers = live?.tools?.filter(
-    (slot) => ["bash", "write", "edit"].includes(slot.name) && slot.status !== "done",
-  );
+  const writers = live?.tools?.filter((slot) => WRITERS.has(slot.name) && slot.status !== "done");
   if (!writers?.length) {
     return;
   }
@@ -643,12 +642,13 @@ export async function waitForWriters(path: string, api: ToolExecutionApi, contex
       continue;
     }
     isEarlier &&= call.id !== api.callId;
-    const { command, path: written } = call.arguments;
+    const { command } = call.arguments;
+    const written = call.name === "read_file_ref" ? call.arguments.saveTo : call.arguments.path;
     const isAboutIt =
       call.name === "bash"
         ? typeof command === "string" && named.test(command)
         : isEarlier &&
-          (call.name === "write" || call.name === "edit") &&
+          WRITERS.has(call.name) &&
           typeof written === "string" &&
           isSameFile(written, path);
     const id = isAboutIt ? writers.find((slot) => slot.callId === call.id)?.taskId : undefined;
@@ -657,6 +657,39 @@ export async function waitForWriters(path: string, api: ToolExecutionApi, contex
     }
   }
 }
+
+/** After a miss, a command earlier in the round may still be generating a filename that wasn't in its arguments. */
+export async function appearedAfterWriters(
+  path: string,
+  api: ToolExecutionApi,
+  context: Context,
+): Promise<boolean> {
+  if (api.caller !== "model" || !api.env) {
+    return false;
+  }
+  const live = await api.snapshot(LiveDoc, api.conversationId, context);
+  const slots = live?.tools ?? [];
+  const index = slots.findIndex((slot) => slot.callId === api.callId);
+  if (index <= 0) {
+    return false;
+  }
+  const earlier = slots.slice(0, index).filter((slot) => WRITERS.has(slot.name));
+  if (!earlier.length) {
+    return false;
+  }
+  await Promise.all(
+    earlier.map(async (slot) => {
+      if (slot.taskId !== undefined && (slot.status === "running" || slot.status === "pending")) {
+        await api.waitForTask(slot.taskId, context);
+      }
+    }),
+  );
+  context.abortSignal?.throwIfAborted();
+  const found = await api.env.exists(path, context);
+  return found.ok && found.value;
+}
+
+const MISSING_OR_CHANGING = /^(?:ENOENT:|\[Errno 2\])| changed while it was read$/;
 
 // agent-default (not a user rule): 2026-12-29 — space for the JSON header, dimensions and coordinate advice.
 const PREVIEW_OVERHEAD = 4096;
@@ -717,7 +750,31 @@ export function readImagesSafely<Tool extends ToolRegistration>(
       ...tool,
       parameters: { ...parameters, properties: { ...properties, region: REGION } },
       description: `${tool.description} Large images return a preview (up to ${maxWidth}×${maxHeight} pixels by default). Use region in original pixels for full-resolution details.`,
-      execute,
+      execute: async (args, api, context) => {
+        if (!isJsonObject(args) || typeof args.path !== "string") {
+          return execute(args, api, context);
+        }
+        let result;
+        try {
+          result = await execute(args, api, context);
+        } catch (error) {
+          if (
+            !MISSING_OR_CHANGING.test(formatError(error)) ||
+            !(await appearedAfterWriters(args.path, api, context))
+          ) {
+            throw error;
+          }
+          return execute(args, api, context);
+        }
+        if (
+          result.isError &&
+          result.diagnostics?.some((note) => MISSING_OR_CHANGING.test(note.message ?? "")) &&
+          (await appearedAfterWriters(args.path, api, context))
+        ) {
+          return execute(args, api, context);
+        }
+        return result;
+      },
     };
   });
   return tools === undefined ? extension : { ...extension, tools };
