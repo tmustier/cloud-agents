@@ -852,6 +852,7 @@ export function Chat({
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
   }, [nodes, id]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
+  const children = nodes.get(id)?.children;
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
     { text, files, brings, key, ready, written }: Sent,
@@ -1414,7 +1415,9 @@ export function Chat({
                   />
                 </>
               )}
-              <Below agent={id} started={nodes.get(id)?.children ?? []} />
+              {children !== undefined && children.length > 0 && (
+                <Below agent={id} started={children} />
+              )}
             </ul>
             <div ref={end} className="end" />
           </div>

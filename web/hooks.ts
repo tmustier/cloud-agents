@@ -15,6 +15,7 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
+import { onSecond } from "./seconds.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -926,9 +927,6 @@ export function useAction(report?: (problem: Problem) => void) {
 /** The time, told each second. */
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => onSecond(setNow), []);
   return now;
 }

@@ -564,9 +564,6 @@ function StartedAgents({
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each, or to their page. */
 export function Below({ agent, started }: { agent: string; started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
-  if (started.length === 0) {
-    return null;
-  }
   // As in the list: those that need their owner first, then those at work.
   const children = started.toSorted(childOrder);
   const all = children.flatMap(familyOf);
