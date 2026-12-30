@@ -166,7 +166,13 @@ describe("the sessions database", () => {
 
   it("finds a call's result, and a result's call, without reading the rest of the agent's messages", () => {
     const sql = nodeSql();
-    new SessionStore(sql);
+    const store = new SessionStore(sql);
+    sql.exec(`INSERT INTO tool_calls
+      WITH RECURSIVE seq(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM seq WHERE v<2000)
+      SELECT v/200, v, v, 'bash', '{}', v FROM seq`);
+    sql.exec(`INSERT INTO messages (agent_id,entry,seq,kind,role,text,tool_call_id,at)
+      SELECT agent_id,entry+1,0,'tool','tool_result','text',call_id,at FROM tool_calls`);
+    store.optimize();
     const plan = sql
       .exec<{ detail: string }>(
         `EXPLAIN QUERY PLAN SELECT t.name, m.duration_ms FROM tool_calls t
@@ -287,6 +293,133 @@ describe("the sessions database", () => {
     ).toEqual([
       { first_entry: 1, source: "user", seconds: 8, model_calls: 2, tool_results: 1, cost: 1 },
       { first_entry: 5, source: "webhook", seconds: 1, model_calls: 1, tool_results: 0, cost: 0.5 },
+    ]);
+  });
+
+  it("keeps the same turns as the view it replaced, however the messages arrive", () => {
+    const view = `WITH starts AS (
+        SELECT agent_id, entry, at, source, author,
+          LEAD(entry) OVER (PARTITION BY agent_id ORDER BY entry, seq) AS next_entry
+        FROM messages WHERE role = 'user')
+      SELECT s.agent_id, s.entry AS first_entry, s.next_entry, s.source, s.author, s.at AS started_at,
+        MAX(m.at) AS ended_at, (MAX(m.at) - s.at) / 1000.0 AS seconds,
+        SUM(m.role = 'assistant') AS model_calls, SUM(m.role = 'tool_result') AS tool_results,
+        COALESCE(SUM(m.cost), 0) AS cost
+      FROM starts s JOIN messages m ON m.agent_id = s.agent_id AND m.entry >= s.entry
+        AND (s.next_entry IS NULL OR m.entry < s.next_entry)
+      GROUP BY s.agent_id, s.entry`;
+    let seed = 7;
+    const random = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    const roles = ["user", "assistant", "tool_result"] as const;
+    for (let trial = 0; trial < 60; trial += 1) {
+      const sql = nodeSql();
+      const store = new SessionStore(sql);
+      for (const agentId of ["a", "b"]) {
+        const rows = Array.from({ length: 1 + random(40) }, (_, i) => i).flatMap((entry) =>
+          Array.from({ length: 1 + random(3) }, (_, seq) => {
+            const role = roles[random(3)] ?? "user";
+            return {
+              entry,
+              seq,
+              kind: "k",
+              at: random(9) === 0 ? null : entry * 1000 + seq * 10 + random(5),
+              role,
+              source: role === "user" ? (["user", "agent", null][random(3)] ?? null) : null,
+              author: null,
+              model: null,
+              text: "t",
+              inputTokens: null,
+              outputTokens: null,
+              cacheReadTokens: null,
+              cacheWriteTokens: null,
+              cost: role === "assistant" && random(4) > 0 ? random(100) / 64 : null,
+              stopReason: null,
+              error: null,
+              toolCallId: null,
+              toolName: null,
+              isError: null,
+              durationMs: null,
+            };
+          }),
+        );
+        const shuffled = trial % 3 === 0 ? rows.toSorted(() => random(3) - 1) : rows;
+        for (let at = 0; at < shuffled.length;) {
+          const end = at + 1 + random(12);
+          const again = random(4) === 0 ? Math.max(0, at - 3) : at;
+          store.add(
+            agentId,
+            { messages: shuffled.slice(again, end), toolCalls: [], through: end },
+            1,
+          );
+          at = end;
+        }
+      }
+      const order = " ORDER BY agent_id, first_entry";
+      expect(sql.exec(`SELECT * FROM turns${order}`).toArray()).toEqual(
+        sql.exec(`SELECT * FROM (${view})${order}`).toArray(),
+      );
+    }
+  });
+
+  it("makes the turns table from the view's messages when it starts", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    store.add(
+      "a",
+      { ...rowsOf([said(1, 1000, "Count"), answer(2, 3000, "Done")]), through: 2 },
+      5000,
+    );
+    sql.exec("DROP TABLE turns");
+    sql.exec("CREATE VIEW turns AS SELECT 1 AS first_entry");
+    const upgraded = new SessionStore(sql);
+    expect(sql.exec("SELECT type FROM sqlite_master WHERE name = 'turns'").toArray()).toEqual([
+      { type: "table" },
+    ]);
+    upgraded.add("a", { ...rowsOf([answer(3, 4000, "Also")]), through: 3 }, 6000);
+    expect(sql.exec("SELECT first_entry, seconds, model_calls, cost FROM turns").toArray()).toEqual(
+      [{ first_entry: 1, seconds: 3, model_calls: 2, cost: 1 }],
+    );
+  });
+
+  it("moves tool calls into a table without a rowid, and recounts turns that an earlier release left behind", () => {
+    const sql = nodeSql();
+    sql.exec(`CREATE TABLE tool_calls (
+      agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
+      arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`);
+    sql.exec("CREATE INDEX tool_calls_call ON tool_calls (agent_id, call_id)");
+    const store = new SessionStore(sql);
+    expect(sql.exec("SELECT COUNT(*) AS n FROM tool_calls").toArray()).toEqual([{ n: 0 }]);
+    store.add(
+      "a",
+      { ...rowsOf([said(1, 1000, "Count"), answer(2, 2000, "Counting", "c1")]), through: 2 },
+      5000,
+    );
+    sql.exec("ALTER TABLE tool_calls RENAME TO kept");
+    sql.exec(`CREATE TABLE tool_calls (
+      agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
+      arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`);
+    sql.exec("INSERT INTO tool_calls SELECT * FROM kept");
+    sql.exec("DROP TABLE kept");
+    sql.exec(`INSERT INTO messages (agent_id, entry, seq, kind, at, role, text, cost)
+      VALUES ('a', 3, 0, 'pi.assistant', 9000, 'assistant', 'Done', 0.5)`);
+    sql.exec("UPDATE sync SET through = 3");
+    new SessionStore(sql);
+    expect(
+      sql
+        .exec(
+          "SELECT sql LIKE '%WITHOUT ROWID' AS keyed FROM sqlite_master WHERE name = 'tool_calls'",
+        )
+        .toArray(),
+    ).toEqual([{ keyed: 1 }]);
+    expect(sql.exec("SELECT agent_id, entry, call_id, name FROM tool_calls").toArray()).toEqual([
+      { agent_id: "a", entry: 2, call_id: "c1", name: "bash" },
+    ]);
+    expect(sql.exec("SELECT COUNT(*) AS n FROM feedback").toArray()).toEqual([{ n: 0 }]);
+    expect(sql.exec("SELECT seconds, model_calls, cost FROM turns").toArray()).toEqual([
+      { seconds: 8, model_calls: 2, cost: 1 },
     ]);
   });
 

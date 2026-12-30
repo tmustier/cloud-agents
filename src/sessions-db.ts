@@ -160,7 +160,9 @@ export class Sessions extends DurableObject<Env> {
             ),
           );
         }
-        result = { columns: cursor.columnNames, rows, truncated };
+        result = { columns: cursor.columnNames, rows, truncated, rowsRead: cursor.rowsRead };
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "sessions_query", rowsRead: cursor.rowsRead }));
         throw ROLLBACK;
       });
     } catch (error) {

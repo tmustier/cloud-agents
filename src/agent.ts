@@ -2802,6 +2802,10 @@ export class Agent extends DurableObject<Env> {
               this.#controlFor(owner),
               () => exports.Sessions.getByName(owner),
             );
+            const read =
+              result.rowsRead === undefined
+                ? ""
+                : `\n(${result.rowsRead.toLocaleString("en-US")} rows read)`;
             const note =
               notCopied.length === 0
                 ? ""
@@ -2811,7 +2815,7 @@ export class Agent extends DurableObject<Env> {
               table.length > MAX_TOOL_OUTPUT
                 ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
                 : table;
-            return { output: [{ type: "text", text: `${text}${note}` }] };
+            return { output: [{ type: "text", text: `${text}${read}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
