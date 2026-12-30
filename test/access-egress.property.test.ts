@@ -230,8 +230,11 @@ it("adds a proxy value only on the matching HTTPS hop and logs the name without 
         "apex",
         "other",
         "management",
+        "encoded host",
+        "encoded escape",
       ),
-      async (leaf, dot, nested, variant) => {
+      fc.constantFrom("%2f", "%5C", "%252F", "%00", "%0a", "%7F", "%ff", "%25"),
+      async (leaf, dot, nested, variant, escape) => {
         const host = `${leaf}.pay.test${dot ? "." : ""}`;
         const path = nested ? `/v1/${leaf}` : "/v1";
         const good = `https://${host}:443${path}`;
@@ -252,6 +255,11 @@ it("adds a proxy value only on the matching HTTPS hop and logs the name without 
             return send(`https://${host}.other.test${path}`, false);
           case "management":
             return send(`https://api.e2b.dev./${leaf}`, false);
+          case "encoded host":
+            await send(`https://${leaf}%2EpAy%2etest${path}`, true);
+            return send(`https://${host}%2eother.test${path}`, false);
+          case "encoded escape":
+            return send(`https://${host}/v1/..${escape}${leaf}`, false);
         }
       },
     ),

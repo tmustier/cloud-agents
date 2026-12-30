@@ -1,5 +1,5 @@
 import type { Control } from "./control";
-import { formatError } from "./parse";
+import { formatError, tryParseJsonObject } from "./parse";
 import { describeUse, NO_REPO, parseSecretChange, parseSecretRepos } from "./secrets";
 import type { SecretSummary } from "./secrets";
 
@@ -49,7 +49,7 @@ export async function answerSecrets(
   if (method === "PUT") {
     let change;
     try {
-      change = parseSecretChange(name, repos, await request.json());
+      change = parseSecretChange(name, repos, tryParseJsonObject(await request.text()));
     } catch (error) {
       return refused(error);
     }
