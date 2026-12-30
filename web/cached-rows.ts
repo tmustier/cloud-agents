@@ -96,6 +96,7 @@ const schedule = fields<ScheduleRow>({
   message: text,
   script: maybe(text),
   nextAt: instant,
+  startedAt: maybe(instant),
   maxMinutes: maybe(number),
   isPaused: maybe(flag),
   time: (value): value is ScheduleRow["time"] =>

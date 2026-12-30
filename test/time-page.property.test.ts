@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { isMissed, isOff, receiptOf, toldRun } from "../clients/pi-roam/schedule-label.ts";
+import { isMissed, isOff, isStuck, receiptOf, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { dayOf } from "../web/days.ts";
 import { fieldTime, nextMorning, untilChoices } from "../web/later.ts";
@@ -59,13 +59,14 @@ it("Later, Yesterday and failure notices use local calendar dates even on short 
   );
 });
 
-it("every surface agrees about a missed run, including the last millisecond of script time", async () => {
+it("every surface agrees about a missed or stuck run, including the last millisecond of script time", async () => {
   await fc.assert(
     fc.property(
       fc.nat(1440),
       fc.boolean(),
+      fc.boolean(),
       fc.integer({ min: -1, max: 1 }),
-      (maxMinutes, isPaused, offset) => {
+      (maxMinutes, isPaused, isStarted, offset) => {
         const nextAt = Date.UTC(2028, 1, 29, 0);
         const now = nextAt + (30 + maxMinutes) * MINUTE + offset;
         const job: ScheduleRow = {
@@ -73,6 +74,7 @@ it("every surface agrees about a missed run, including the last millisecond of s
           time: { everyMinutes: 60 },
           message: "Look",
           nextAt,
+          ...(isStarted && { startedAt: nextAt }),
           isPaused,
           maxMinutes,
         };
@@ -80,13 +82,18 @@ it("every surface agrees about a missed run, including the last millisecond of s
           ...job,
           id: "recent",
           nextAt: now + HOUR,
+          startedAt: undefined,
           last: { at: now, result: "quiet" },
         };
         const missed = !isPaused && offset === 1;
+        const stuck = missed && isStarted;
         expect(isMissed(job, now)).toBe(missed);
+        expect(isStuck(job, now)).toBe(stuck);
         expect(isOff([recent, job], now)).toBe(missed);
         expect(toldRun([recent, job], now)).toBe(missed ? job : recent);
-        expect(nextWords(job, now)).toBe(isPaused ? "Paused" : missed ? "Missed" : "Due");
+        expect(nextWords(job, now)).toBe(
+          isPaused ? "Paused" : stuck ? "Stuck" : isStarted ? "Running" : missed ? "Missed" : "Due",
+        );
         expect(amissWords(job, now) !== undefined).toBe(missed);
         expect(receiptOf(job, now) !== undefined).toBe(missed);
       },

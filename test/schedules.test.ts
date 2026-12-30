@@ -82,7 +82,7 @@ describe("a schedule", () => {
     const { id } = await hourly();
     for (const minutes of [5, 10]) {
       vi.setSystemTime(NOON + minutes * 60_000);
-      expect(await schedules.run(id)).toBe(true);
+      expect(await schedules.run(id)).toBe("started");
       await work(id);
     }
     expect(new Set(told).size).toBe(2);
@@ -95,7 +95,7 @@ describe("a schedule", () => {
     vi.setSystemTime(NOON + HOUR);
     await work(id);
     expect(told).toHaveLength(3);
-    expect(await schedules.run("other")).toBe(false);
+    expect(await schedules.run("other")).toBe("ended");
   });
 
   it("rests while it is paused, runs then only when it is told to, and goes on at its next hour", async () => {
@@ -122,7 +122,7 @@ describe("a schedule", () => {
     const { id } = await hourly("true");
     vi.setSystemTime(NOON + HOUR);
     await schedules.onJob(due(id));
-    expect(await schedules.run(id)).toBe(false);
+    expect(await schedules.run(id)).toBe("running");
     await schedules.pause(id, true);
     expect(jobs.has(id)).toBe(true);
     expect(await schedules.onJob(due(id))).toBeUndefined();
@@ -286,5 +286,77 @@ describe("a schedule", () => {
     expect(await schedules.onJob(due(id))).toBeUndefined();
     expect(options.changed).toHaveBeenCalledWith([]);
     expect(options.wake).toHaveBeenCalledOnce();
+  });
+
+  it("publishes startedAt while running, restarts a stuck run cleanly, and clears startedAt when done", async () => {
+    const { schedules, hourly, one, options } = setUp();
+    const { id } = await hourly("sleep 999");
+    vi.setSystemTime(NOON + HOUR);
+    await schedules.onJob(due(id));
+    expect(one()?.startedAt).toBe(NOON + HOUR);
+    expect(await schedules.run(id)).toBe("running");
+
+    // Once overdue, both explicit restart and plain run reset the hung attempt and kill the old script.
+    const stuckAt = NOON + 2 * HOUR;
+    vi.setSystemTime(stuckAt);
+    expect(await schedules.run(id, { restart: true })).toBe("restarted");
+    expect(options.machine.kill).toHaveBeenCalledOnce();
+    expect(one()?.startedAt).toBeUndefined();
+    expect(one()?.nextAt).toBe(stuckAt);
+    expect(jobs.get(id)).toBe(stuckAt);
+
+    // Run fresh attempt to completion.
+    await schedules.onJob(due(id));
+    expect(one()?.startedAt).toBe(stuckAt);
+    await schedules.onJob(due(id));
+    expect(one()?.startedAt).toBeUndefined();
+    expect(one()?.runs).toEqual({ all: 1, woke: 0 });
+  });
+
+  it("restarts an overdue in-progress run even without the explicit restart flag", async () => {
+    const { schedules, hourly, one, options } = setUp();
+    const { id } = await hourly("sleep 999");
+    vi.setSystemTime(NOON + HOUR);
+    await schedules.onJob(due(id));
+    vi.setSystemTime(NOON + 2 * HOUR);
+    expect(await schedules.run(id)).toBe("restarted");
+    expect(options.machine.kill).toHaveBeenCalledOnce();
+    expect(one()?.startedAt).toBeUndefined();
+  });
+
+  it("caps hung job exhaustion and repeated job errors so the agent is woken instead of looping forever", async () => {
+    const { schedules, hourly, one, options } = setUp();
+    const { id } = await hourly("poll.sh");
+    vi.setSystemTime(NOON + HOUR);
+    await schedules.onJob(due(id));
+    expect(one()?.startedAt).toBe(NOON + HOUR);
+
+    const exhausted = new Error("Job started 3 attempts that never reported back");
+    exhausted.name = "JobAttemptsExhaustedError";
+    const outcome = await schedules.onJobError(due(id), exhausted);
+    expect(outcome).toEqual({ rescheduleAt: NOON + 2 * HOUR });
+    expect(options.wake).toHaveBeenCalledOnce();
+    expect(one()?.startedAt).toBeUndefined();
+    expect(one()?.last).toMatchObject({ result: "failed" });
+    expect(one()?.nextAt).toBe(NOON + 2 * HOUR);
+
+    // Regular job errors also exhaust after 3 lost attempts.
+    vi.setSystemTime(NOON + 2 * HOUR);
+    await schedules.onJob(due(id));
+    expect(await schedules.onJobError(due(id), new Error("boom 1"))).toEqual({
+      rescheduleAt: NOON + 2 * HOUR + 60_000,
+    });
+    expect(one()?.startedAt).toBeUndefined();
+    expect(await schedules.onJobError(due(id), new Error("boom 2"))).toEqual({
+      rescheduleAt: NOON + 2 * HOUR + 60_000,
+    });
+    expect(await schedules.onJobError(due(id), new Error("boom 3"))).toEqual({
+      rescheduleAt: NOON + 3 * HOUR,
+    });
+    expect(one()?.nextAt).toBe(NOON + 3 * HOUR);
+
+    // A deleted schedule is not rescheduled by onJobError.
+    await schedules.remove(id);
+    expect(await schedules.onJobError(due(id), new Error("gone"))).toBeUndefined();
   });
 });

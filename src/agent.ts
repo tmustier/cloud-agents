@@ -290,6 +290,7 @@ import type { SessionPage } from "./sessions";
 import { describeSchedule, parseNewSchedule } from "./schedule";
 import type { NewSchedule, Schedule } from "./schedule";
 import { Schedules } from "./schedules";
+import type { RunScheduleResult } from "./schedules";
 import { PI_SENDERS, withoutSender } from "./pi-session/input";
 import type { Choice, SessionSource } from "./pi-session/session-host";
 import { PiConnections } from "./pi-session/connections";
@@ -5344,8 +5345,8 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.remove(id);
   }
 
-  runSchedule(id: string): Promise<boolean> {
-    return this.schedules.run(id);
+  runSchedule(id: string, restart = false): Promise<RunScheduleResult> {
+    return this.schedules.run(id, { restart });
   }
 
   pauseSchedule(id: string, isPaused: boolean): Promise<boolean> {

@@ -20,7 +20,9 @@ export function useEndings(agent: string) {
   return {
     keeps: (item: string) => !presses.has(key(item)) && !sent.has(key(item)),
     endSchedule: (id: string) =>
-      end(id, "Ended", "the schedule", () => writes.schedule(agent, "stop", id)),
+      end(id, "Ended", "the schedule", async () => {
+        await writes.schedule(agent, "stop", id);
+      }),
     endWatch: (url: string) =>
       end(url, "Stopped", `watching ${watchLabel(url)}`, () => writes.unwatch(agent, url)),
   };

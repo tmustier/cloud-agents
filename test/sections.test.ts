@@ -113,9 +113,10 @@ describe("the list's sections", () => {
     });
   });
 
-  it("asks its owner about a missed run, but leaves a script that failed to its agent, which that woke", () => {
+  it("asks its owner about a missed standing run, leaves failed scripts and unnamed helper polls to their agents", () => {
     const failed = every(NOW + 1000, { last: { at: NOW - 1000, result: "failed" } });
     const missed = every(NOW - DAY);
+    const namedMissed = every(NOW - DAY, { name: "Check fares" });
     const agents = [
       agent("resting", { schedules: failed }),
       agent("said", { schedules: failed, unread: true }),
@@ -123,12 +124,14 @@ describe("the list's sections", () => {
       agent("stuck", { schedules: failed, needsYou: "question" }),
       agent("late", { schedules: missed, unread: true, watches: [PULL], createdAt: 0 }),
       agent("parent", { createdAt: -1 }),
-      agent("helper", { parentId: "parent", schedules: missed }),
+      agent("helper", { parentId: "parent", schedules: namedMissed }),
+      agent("pollParent", { createdAt: -2 }),
+      agent("pollHelper", { parentId: "pollParent", schedules: missed }),
     ];
     expect(namesOf(agents)).toEqual({
       needsYou: ["stuck", "late", "parent"],
       ready: ["said"],
-      working: ["resting", "watching"],
+      working: ["resting", "watching", "pollParent"],
     });
     const parent = sectionsOf(agents, NOW)[0]?.nodes[2];
     expect(parent && missedIn(parent, NOW)?.agent.id).toBe("helper");

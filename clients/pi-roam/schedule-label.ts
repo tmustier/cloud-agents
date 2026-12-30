@@ -11,6 +11,8 @@ export type ScheduleRow = {
 	readonly message: string;
 	readonly script?: string | undefined;
 	readonly nextAt: number;
+	/** Set while a run is in progress. */
+	readonly startedAt?: number | undefined;
 	/** How long its script may take. */
 	readonly maxMinutes?: number | undefined;
 	readonly last?: { readonly at: number; readonly result: string; readonly why?: string | undefined } | undefined;
@@ -115,15 +117,35 @@ export function moment(at: number, language: string, timeZone?: string): string 
 
 // agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.
 const LATE_MS = 30 * 60_000;
+const DAY_MINUTES = 24 * 60;
+
+/** Whether a helper set a job for work of its own: it gave it no name, and it runs once or many times a day. */
+export function isOwnCheck(
+	agent: { readonly parentId?: string | undefined },
+	{ name, time }: Pick<ScheduleRow, "name" | "time">,
+): boolean {
+	return (
+		name === undefined &&
+		agent.parentId !== undefined &&
+		("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES))
+	);
+}
 
 /** Whether a run that was due has not come to anything: no result was kept, long after it should have one. */
 export function isMissed(row: ScheduleRow, now: number): boolean {
 	return now >= missedAt(row);
 }
 
+/** Whether a run that started has stayed in progress long past when it should have finished. */
+export function isStuck(row: ScheduleRow, now: number): boolean {
+	return row.startedAt !== undefined && isMissed(row, now);
+}
+
 /** The first millisecond when the schedule is reported as missed. */
-export function missedAt({ nextAt, maxMinutes = 0, isPaused }: ScheduleRow): number {
-	return isPaused === true ? Infinity : nextAt + LATE_MS + maxMinutes * 60_000 + 1;
+export function missedAt({ nextAt, startedAt, maxMinutes = 0, isPaused }: ScheduleRow): number {
+	if (isPaused === true) return Infinity;
+	const from = startedAt === undefined ? nextAt : Math.max(nextAt, startedAt);
+	return from + LATE_MS + maxMinutes * 60_000 + 1;
 }
 
 /** The time alone on the day it is, with the day on any other. */
@@ -135,7 +157,8 @@ export function clockOf(at: number, now: number, timeZone?: string): string {
 
 /** What became of the last run, or that one was missed; undefined while there is nothing to say of it. */
 export function receiptOf(row: ScheduleRow, now: number, timeZone?: string): string | undefined {
-	const { last, nextAt } = row;
+	const { last, nextAt, startedAt } = row;
+	if (isStuck(row, now)) return `stuck since ${clockOf(startedAt ?? nextAt, now, timeZone)}`;
 	if (isMissed(row, now)) return `missed the run of ${clockOf(nextAt, now, timeZone)}`;
 	if (last === undefined) return undefined;
 	const at = clockOf(last.at, now, timeZone);

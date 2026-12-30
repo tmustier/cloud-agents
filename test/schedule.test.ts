@@ -2,6 +2,8 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isMissed,
+  isOwnCheck,
+  isStuck,
   receiptOf,
   runWords,
   scheduleLabel,
@@ -138,5 +140,24 @@ describe("what became of a schedule's last run", () => {
     expect(isMissed({ ...missed, isPaused: true }, NOW)).toBe(false);
     expect(toldRun([row, missed], NOW)).toBe(missed);
     expect(toldRun([{ ...row, last: undefined }, row], NOW)).toBe(row);
+  });
+
+  it("distinguishes a stuck in-progress run from a missed one, and does not call a newly started run stuck", () => {
+    const runningFresh = { ...row, nextAt: NOW - 41 * 60_000, startedAt: NOW - 5 * 60_000 };
+    expect(isMissed(runningFresh, NOW)).toBe(false);
+    expect(isStuck(runningFresh, NOW)).toBe(false);
+    const stuck = { ...row, nextAt: NOW - 41 * 60_000, startedAt: NOW - 41 * 60_000 };
+    expect(isMissed(stuck, NOW)).toBe(true);
+    expect(isStuck(stuck, NOW)).toBe(true);
+    expect(receiptOf(stuck, NOW, LONDON)).toMatch(/^stuck since /);
+    expect(runWords(stuck, NOW, LONDON)).toMatch(/^stuck since /);
+  });
+
+  it("recognises a helper's unnamed short-interval or one-shot check", () => {
+    expect(isOwnCheck({ parentId: "p" }, { time: { everyMinutes: 2 } })).toBe(true);
+    expect(isOwnCheck({ parentId: "p" }, { time: { once: NOW } })).toBe(true);
+    expect(isOwnCheck({ parentId: "p" }, { name: "Named", time: { everyMinutes: 2 } })).toBe(false);
+    expect(isOwnCheck({ parentId: "p" }, { time: { everyMinutes: 1440 } })).toBe(false);
+    expect(isOwnCheck({}, { time: { everyMinutes: 2 } })).toBe(false);
   });
 });

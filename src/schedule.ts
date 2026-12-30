@@ -22,6 +22,8 @@ export type Schedule = {
   /** Run by bash in the sandbox. Only what it prints, or its failure, wakes the agent. */
   script?: string;
   nextAt: number;
+  /** Set while a run is in progress. */
+  startedAt?: number;
   /** How long its script may take; it is due no longer than that before it is late. */
   maxMinutes?: number;
   last?: {

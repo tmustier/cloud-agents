@@ -1,9 +1,12 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
+import { isMissed } from "../clients/pi-roam/schedule-label.ts";
 import { formatError } from "./parse";
 import { nextDue, resultOf, wakeText, whyFailed } from "./schedule";
 import type { NewSchedule, Schedule, ScheduleResult, ScriptEnd } from "./schedule";
 import type { Sql } from "./sql";
+
+export type RunScheduleResult = "started" | "restarted" | "ended" | "running";
 
 type Kept = Schedule & {
   maxMinutes: number;
@@ -119,18 +122,56 @@ export class Schedules extends LifecycleCapability {
     return ended.map(publicPart);
   }
 
-  /** Has one run now, whatever its time says and also while it is paused. Not while it runs already. */
-  async run(id: string): Promise<boolean> {
+  /**
+   * Has one run now, whatever its time says and also while it is paused. Refuses a fresh run already in progress,
+   * unless `restart` is set or the in-progress run is already overdue.
+   */
+  async run(id: string, { restart = false } = {}): Promise<RunScheduleResult> {
     const schedule = this.#get(id);
-    if (schedule === undefined || inProgress(schedule)) {
-      return false;
+    if (schedule === undefined) {
+      return "ended";
     }
-    const nextAt = Date.now();
-    const time = "once" in schedule.time ? { once: nextAt } : schedule.time;
+    const now = Date.now();
+    if (inProgress(schedule)) {
+      const stuck = isMissed(publicPart(schedule), now);
+      if (!restart && !stuck) {
+        return "running";
+      }
+      if (schedule.delivery !== undefined) {
+        await this.#push(id, now);
+        return "restarted";
+      }
+      const previousScript =
+        schedule.startedAt !== undefined ? (schedule.scriptId ?? schedule.id) : undefined;
+      const time = "once" in schedule.time ? { once: now } : schedule.time;
+      const requested = { id: crypto.randomUUID(), resumeAt: schedule.nextAt };
+      this.#write({
+        ...schedule,
+        time,
+        nextAt: now,
+        requested,
+        startedAt: undefined,
+        scriptId: undefined,
+        lost: undefined,
+      });
+      if (previousScript !== undefined) {
+        await this.#machine.kill(previousScript).catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(
+            JSON.stringify({ event: "schedule_kill_failed", id, error: formatError(error) }),
+          );
+        });
+      }
+      await this.#push(id, now);
+      await this.#publishQuietly();
+      return "restarted";
+    }
+    const time = "once" in schedule.time ? { once: now } : schedule.time;
     const requested = { id: crypto.randomUUID(), resumeAt: schedule.nextAt };
-    this.#write({ ...schedule, time, nextAt, requested });
-    await this.#push(id, nextAt);
-    return true;
+    this.#write({ ...schedule, time, nextAt: now, requested });
+    await this.#push(id, now);
+    await this.#publishQuietly();
+    return "started";
   }
 
   /** Has one that repeats rest, or go on. A run that has begun ends first. */
@@ -167,11 +208,25 @@ export class Schedules extends LifecycleCapability {
     return schedule.startedAt === undefined ? this.#begin(schedule) : this.#look(schedule);
   }
 
-  onJobError({ job }: LifecycleJobContext, error: unknown): LifecycleJobOutcome {
+  async onJobError({ job }: LifecycleJobContext, error: unknown): Promise<LifecycleJobOutcome> {
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
       JSON.stringify({ event: "schedule_failed", id: job.id, error: formatError(error) }),
     );
+    const schedule = this.#get(job.id);
+    if (schedule === undefined) {
+      return undefined;
+    }
+    if (
+      schedule.delivery !== undefined ||
+      (!inProgress(schedule) && schedule.nextAt > Date.now())
+    ) {
+      return { rescheduleAt: Date.now() + LOST_RETRY_MS };
+    }
+    if (schedule.script !== undefined) {
+      const exhausted = error instanceof Error && error.name === "JobAttemptsExhaustedError";
+      return this.#lose(schedule, formatError(error), exhausted ? LOST_TRIES : 1);
+    }
     return { rescheduleAt: Date.now() + LOST_RETRY_MS };
   }
 
@@ -199,12 +254,13 @@ export class Schedules extends LifecycleCapability {
       scriptId: `${id}.${crypto.randomUUID()}`,
     };
     this.#write(started);
+    await this.#publishQuietly();
     try {
       await this.#machine.start(started.scriptId, script, maxMinutes * 60);
     } catch (error) {
       return this.#lose(started, formatError(error));
     }
-    if (this.#get(id) === undefined) {
+    if (this.#current(started) === undefined) {
       await this.#machine.kill(started.scriptId);
       await this.#rest();
       return undefined;
@@ -253,14 +309,15 @@ export class Schedules extends LifecycleCapability {
   }
 
   /** Tries again after a run that ended with its machine, which says nothing about the script. */
-  async #lose(snapshot: Kept, why: string): Promise<LifecycleJobOutcome> {
+  async #lose(snapshot: Kept, why: string, count = 1): Promise<LifecycleJobOutcome> {
     const schedule = this.#current(snapshot);
     if (schedule === undefined) {
       return undefined;
     }
-    const lost = (schedule.lost ?? 0) + 1;
+    const lost = (schedule.lost ?? 0) + count;
     if (lost < LOST_TRIES) {
       this.#write({ ...schedule, startedAt: undefined, scriptId: undefined, lost });
+      await this.#publishQuietly();
       return { rescheduleAt: Date.now() + LOST_RETRY_MS };
     }
     return this.#finish(schedule, { exitCode: 1, output: "", errors: `It could not run: ${why}` });
@@ -309,6 +366,13 @@ export class Schedules extends LifecycleCapability {
     return current === undefined || current.isPaused === true
       ? undefined
       : { rescheduleAt: current.nextAt };
+  }
+
+  async #publishQuietly(): Promise<void> {
+    await this.#publish().catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "schedule_publish_failed", error: formatError(error) }));
+    });
   }
 
   async #rest(): Promise<void> {
@@ -371,10 +435,14 @@ const occurrence = ({ requested, nextAt }: Kept) =>
 const messageId = (id: string) => `schedule:${id}`;
 
 function publicPart(kept: Kept): Schedule {
-  const { id, name, time, message, script, nextAt, last, runs, isPaused, maxMinutes } = kept;
+  const { id, name, time, message, script, nextAt, startedAt, last, runs, isPaused, maxMinutes } =
+    kept;
   const schedule: Schedule = { id, time, message, nextAt };
   if (name !== undefined) {
     schedule.name = name;
+  }
+  if (startedAt !== undefined) {
+    schedule.startedAt = startedAt;
   }
   if (script !== undefined) {
     schedule.script = script;

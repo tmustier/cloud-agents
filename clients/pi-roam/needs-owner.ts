@@ -2,7 +2,7 @@ import { signOf } from "./agent-groups.ts";
 import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, currentTrees, familyOf } from "./agent-tree.ts";
 import { isPutOff } from "./later.ts";
-import { isMissed, type ScheduleRow } from "./schedule-label.ts";
+import { isMissed, isOwnCheck, type ScheduleRow } from "./schedule-label.ts";
 
 /**
  * The run that a family missed, which nobody but its owner can see to. A script that failed is its agent's to mend:
@@ -10,7 +10,7 @@ import { isMissed, type ScheduleRow } from "./schedule-label.ts";
  */
 export function missedIn(node: AgentNode, now: number): { agent: AgentRow; schedule: ScheduleRow } | undefined {
 	for (const agent of familyOf(node)) {
-		const schedule = agent.schedules?.find((row) => isMissed(row, now));
+		const schedule = agent.schedules?.find((row) => !isOwnCheck(agent, row) && isMissed(row, now));
 		if (schedule !== undefined) {
 			return { agent, schedule };
 		}

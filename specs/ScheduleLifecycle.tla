@@ -36,6 +36,32 @@ ManualRun ==
   /\ jobScheduled' = TRUE
   /\ UNCHANGED <<repeating, exists, paused, phase, lost, isFailing, scriptRunning, pendingNews, wakeDelivered>>
 
+\* Restarting a stuck run kills its script, clears retry state, and queues a fresh run immediately.
+Restart ==
+  /\ exists /\ phase \in {"running", "retry_lost"}
+  /\ phase' = "idle"
+  /\ requested' = TRUE
+  /\ lost' = 0
+  /\ scriptRunning' = FALSE
+  /\ jobScheduled' = TRUE
+  /\ UNCHANGED <<repeating, exists, paused, isFailing, pendingNews, wakeDelivered>>
+
+\* Exhausted isolate-ending job attempts (e.g. exceededWallTime) fail the run once instead of looping forever.
+JobExhausted ==
+  /\ exists /\ jobScheduled /\ phase \in {"running", "retry_lost"}
+  /\ scriptRunning' = FALSE
+  /\ IF ~isFailing
+       THEN /\ phase' = "delivering"
+            /\ pendingNews' = "failed"
+            /\ jobScheduled' = TRUE
+            /\ UNCHANGED <<repeating, exists, paused, requested, lost, isFailing, wakeDelivered>>
+       ELSE /\ exists' = repeating
+            /\ phase' = "idle"
+            /\ requested' = FALSE
+            /\ lost' = 0
+            /\ jobScheduled' = (repeating /\ ~paused)
+            /\ UNCHANGED <<repeating, paused, isFailing, pendingNews, wakeDelivered>>
+
 \* Unanswered wake from a previous occurrence skips this due run without touching isFailing.
 BeginSkip ==
   /\ exists /\ jobScheduled /\ phase = "idle" /\ (~paused \/ requested)
@@ -171,6 +197,8 @@ OnStart ==
 Next ==
   \/ \E on \in BOOLEAN : Pause(on)
   \/ ManualRun
+  \/ Restart
+  \/ JobExhausted
   \/ BeginSkip
   \/ BeginWake
   \/ BeginStart
@@ -190,6 +218,7 @@ Spec ==
   /\ WF_vars(OnStart)
   /\ WF_vars(StartSucceeded \/ StartFailed)
   /\ SF_vars(BeginStart)
+  /\ SF_vars(StartSucceeded)
   /\ SF_vars(\E result \in {"quiet", "woke", "failed"} : LookFinished(result))
   /\ SF_vars(DeliverWake(TRUE))
 

@@ -2411,25 +2411,47 @@ async function answerApi(
           return json(await agent.listSchedules());
         }
         if (request.method === "POST") {
-          const { stop, run, pause, resume } = await readJsonObject(request);
+          const { stop, run, restart, pause, resume } = await readJsonObject(request);
           if (typeof stop === "string") {
             return json({ stopped: (await agent.unschedule(stop)).length });
           }
+          const scheduleId =
+            typeof restart === "string" ? restart : typeof run === "string" ? run : undefined;
+          if (scheduleId !== undefined) {
+            // An Agent DO from the previous release still returns boolean while draining.
+            const status: unknown = await agent.runSchedule(
+              scheduleId,
+              typeof restart === "string",
+            );
+            if (status === true || status === "started" || status === "restarted") {
+              return json({ ok: true, status: status === true ? "started" : status });
+            }
+            return json(
+              {
+                error:
+                  status === false
+                    ? "That schedule has ended, or is running already."
+                    : status === "ended"
+                      ? "That schedule has ended."
+                      : "That schedule is already running.",
+                reason: status === "ended" ? "ended" : "running",
+              },
+              409,
+            );
+          }
           const isDone =
-            typeof run === "string"
-              ? await agent.runSchedule(run)
-              : typeof pause === "string"
-                ? await agent.pauseSchedule(pause, true)
-                : typeof resume === "string"
-                  ? await agent.pauseSchedule(resume, false)
-                  : undefined;
+            typeof pause === "string"
+              ? await agent.pauseSchedule(pause, true)
+              : typeof resume === "string"
+                ? await agent.pauseSchedule(resume, false)
+                : undefined;
           if (isDone === undefined) {
-            const error = "stop, run, pause or resume is required: the id of a schedule";
+            const error = "stop, run, restart, pause or resume is required: the id of a schedule";
             return json({ error }, 400);
           }
           return isDone
             ? json({ ok: true })
-            : json({ error: "That schedule has ended, or is running already." }, 409);
+            : json({ error: "That schedule has ended.", reason: "ended" }, 409);
         }
       }
       if (

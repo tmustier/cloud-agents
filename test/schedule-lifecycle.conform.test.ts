@@ -279,7 +279,7 @@ it("conforms to ScheduleLifecycle across remove-during-start, lost retries, fail
     const id = await s.init();
     expect(await s.schedules.pause(id, true)).toBe(true);
     s.observe("Pause", [true]);
-    expect(await s.schedules.run(id)).toBe(true);
+    expect(await s.schedules.run(id)).toBe("started");
     s.observe("ManualRun");
     s.setUnanswered([`schedule:${id}:prev`]);
     let before = jobs.get(id);
@@ -287,13 +287,41 @@ it("conforms to ScheduleLifecycle across remove-during-start, lost retries, fail
     s.observe("BeginSkip");
     expect(jobs.has(id)).toBe(false);
     s.setUnanswered([]);
-    expect(await s.schedules.run(id)).toBe(true);
+    expect(await s.schedules.run(id)).toBe("started");
     s.observe("ManualRun");
     before = jobs.get(id);
     s.observe("BeginWake", [], { phase: "delivering" });
     s.applyOutcome(await s.schedules.onJob(due(id)), before);
     s.observe("DeliverWake", [true]);
     expect(jobs.has(id)).toBe(false);
+    assertConforms("ScheduleLifecycle", s.trace);
+  }
+
+  {
+    const s = setupSchedule(true, "check.sh");
+    const id = await s.init();
+    vi.setSystemTime(NOON + HOUR);
+    let before = jobs.get(id);
+    s.observe("BeginStart", [], { phase: "starting" });
+    s.applyOutcome(await s.schedules.onJob(due(id)), before);
+    s.observe("StartSucceeded");
+    expect(await s.schedules.run(id, { restart: true })).toBe("restarted");
+    s.observe("Restart");
+    before = jobs.get(id);
+    s.observe("BeginStart", [], { phase: "starting" });
+    s.applyOutcome(await s.schedules.onJob(due(id)), before);
+    s.observe("StartSucceeded");
+    const exhausted = new Error("Job exhausted");
+    exhausted.name = "JobAttemptsExhaustedError";
+    s.setWakeFails(true);
+    await expect(s.schedules.onJobError(due(id), exhausted)).rejects.toThrow("wake failed");
+    s.runningScripts.clear();
+    s.observe("JobExhausted", [], { phase: "delivering" });
+    s.observe("DeliverWake", [false]);
+    s.setWakeFails(false);
+    before = jobs.get(id);
+    s.applyOutcome(await s.schedules.onJob(due(id)), before);
+    s.observe("DeliverWake", [true]);
     assertConforms("ScheduleLifecycle", s.trace);
   }
 });
@@ -339,10 +367,16 @@ it("follows ScheduleLifecycle across generated pause, manual run, fault and rest
             expect(await s.schedules.pause(id, on)).toBe(true);
             s.observe("Pause", [on]);
           } else if (step === "manual") {
-            const ok = await s.schedules.run(id);
-            expect(ok).toBe(!inProgress);
-            if (ok) {
+            const result = await s.schedules.run(id);
+            if (result === "started") {
+              expect(inProgress).toBe(false);
               s.observe("ManualRun");
+            } else if (result === "restarted") {
+              expect(inProgress).toBe(true);
+              s.observe("Restart");
+            } else {
+              expect(result).toBe("running");
+              expect(inProgress).toBe(true);
             }
           } else if (step === "remove") {
             await s.schedules.remove(id);

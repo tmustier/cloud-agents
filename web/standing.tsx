@@ -7,6 +7,7 @@ import {
   clockOf,
   isMissed,
   isOff,
+  isStuck,
   receiptOf,
   scheduleLabel,
 } from "../clients/pi-roam/schedule-label.ts";
@@ -91,13 +92,15 @@ export function JobDetails({
   const [askedAt, setAskedAt] = useState<number>();
   const { id, message, script, last, runs, isPaused = false } = row;
   const isLong = message.length > SHORT || message.includes("\n");
-  const isRunning = askedAt !== undefined && (last?.at ?? 0) < askedAt;
+  const stuck = isStuck(row, now);
+  const isRunning =
+    !stuck && (row.startedAt !== undefined || (askedAt !== undefined && (last?.at ?? 0) < askedAt));
   const receipt = receiptOf(row, now);
-  const act = (what: "run" | "pause" | "resume") =>
+  const act = (what: "run" | "restart" | "pause" | "resume") =>
     void run(async () => {
       const at = Date.now();
-      await writes.schedule(agent, what, id);
-      if (what === "run") {
+      const outcome = await writes.schedule(agent, what, id);
+      if (outcome === "running" || ((what === "run" || what === "restart") && outcome === "ok")) {
         setAskedAt(at);
       }
     });
@@ -142,8 +145,12 @@ export function JobDetails({
       )}
       <Notice problem={problem} />
       <div className="buttons">
-        <Button hierarchy="secondary" disabled={pending || isRunning} onClick={() => act("run")}>
-          {isRunning ? "Running…" : "Run now"}
+        <Button
+          hierarchy="secondary"
+          disabled={pending || isRunning}
+          onClick={() => act(stuck ? "restart" : "run")}
+        >
+          {stuck ? "Restart" : isRunning ? "Running…" : "Run now"}
         </Button>
         {!("once" in row.time) && (
           <Button
@@ -167,6 +174,12 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 function nextWords(row: ScheduleRow, now: number): string {
   if (row.isPaused === true) {
     return "Not until you resume it";
+  }
+  if (isStuck(row, now)) {
+    return `Stuck since ${clockOf(row.startedAt ?? row.nextAt, now)}. Restart starts it again.`;
+  }
+  if (row.startedAt !== undefined) {
+    return "Running now";
   }
   return isMissed(row, now)
     ? "Unclear, as it should have run. Run now starts it again."

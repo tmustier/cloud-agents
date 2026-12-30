@@ -166,7 +166,7 @@ it("pause, resume, manual runs, stale alarms and clock changes never repeat a co
                 app.at(now);
               }
               if (op === "run") {
-                expect(await app.run()).toBe(true);
+                expect(await app.run()).toBe("started");
               }
               await app.fire();
               if (op === "run" || (!paused && now >= next)) {
@@ -206,13 +206,13 @@ it("a running script survives machine loss and an interrupted delivery, with the
         const { machine } = app.options;
         try {
           if (manual) {
-            expect(await app.run()).toBe(true);
+            expect(await app.run()).toBe("started");
           }
           const due = manual ? START : START + minutes * MINUTE;
           app.at(due);
           await app.fire();
           expect(await app.pause(pause)).toBe(!once);
-          expect(await app.run()).toBe(false);
+          expect(await app.run()).toBe("running");
           for (let i = 0; i < lost; i++) {
             machine.look.mockResolvedValueOnce("gone");
             await app.fire();

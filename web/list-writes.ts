@@ -4,6 +4,7 @@ import { familyIn } from "../clients/pi-roam/agent-tree.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { api } from "./api.ts";
+import type { ScheduleAction, ScheduleOutcome } from "./api.ts";
 
 type Rows = ReadonlyArray<AgentRow>;
 export type ListChange = (rows: Rows) => Rows;
@@ -71,20 +72,29 @@ export function listWrites(changed: (apply?: ListChange) => void) {
       await api.unwatch(id, url);
       update([id], (row) => ({ watches: row.watches?.filter((one) => one !== url) }));
     },
-    async schedule(id: string, what: "pause" | "resume" | "stop" | "run", schedule: string) {
-      await api.schedule(id, what, schedule);
-      if (what === "run") {
-        changed();
-      } else {
+    async schedule(id: string, what: ScheduleAction, schedule: string): Promise<ScheduleOutcome> {
+      const outcome = await api.schedule(id, what, schedule);
+      if (outcome === "ended" || what === "stop") {
         update([id], ({ schedules }) => ({
-          schedules:
-            what === "stop"
-              ? schedules?.filter((one) => one.id !== schedule)
-              : schedules?.map((one) =>
-                  one.id === schedule ? { ...one, isPaused: what === "pause" } : one,
-                ),
+          schedules: schedules?.filter((one) => one.id !== schedule),
+        }));
+      } else if (what === "pause" || what === "resume") {
+        update([id], ({ schedules }) => ({
+          schedules: schedules?.map((one) =>
+            one.id === schedule ? { ...one, isPaused: what === "pause" } : one,
+          ),
+        }));
+      } else {
+        const now = Date.now();
+        update([id], ({ schedules }) => ({
+          schedules: schedules?.map((one) =>
+            one.id === schedule
+              ? { ...one, nextAt: now, startedAt: one.script === undefined ? undefined : now }
+              : one,
+          ),
         }));
       }
+      return outcome;
     },
     async later(id: string, later: AgentRow["later"]) {
       await api.later(

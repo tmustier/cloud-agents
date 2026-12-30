@@ -233,7 +233,7 @@ it("brings back a family after every overlapping archive or postponement, includ
 });
 
 it("undoing a held list change after new rows arrive shows exactly those rows and sends nothing", async () => {
-  const stop = vi.spyOn(api, "schedule").mockResolvedValue();
+  const stop = vi.spyOn(api, "schedule").mockResolvedValue("ok");
   const unwatch = vi.spyOn(api, "unwatch").mockResolvedValue();
   await fc.assert(
     fc.asyncProperty(

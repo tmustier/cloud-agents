@@ -1,7 +1,11 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import { isPutOff } from "../clients/pi-roam/later.ts";
-import { isMissed } from "../clients/pi-roam/schedule-label.ts";
+import {
+  isMissed,
+  isOwnCheck as isHelperCheck,
+  isStuck,
+} from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { isWorkerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { dueWords } from "./later.ts";
@@ -94,11 +98,7 @@ const PARTS: ReadonlyArray<{ name: PartName; heading: string }> = [
   { name: "checks", heading: "Agents’ own checks" },
 ];
 
-/** Whether a helper set a job for work of its own: it gave it no name, and it runs once or many times a day. */
-const isOwnCheck = ({ agent, row: { name, time } }: Job): boolean =>
-  name === undefined &&
-  agent.parentId !== undefined &&
-  ("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES));
+const isOwnCheck = ({ agent, row }: Job): boolean => isHelperCheck(agent, row);
 
 const isOften = ({ time }: ScheduleRow): boolean =>
   "everyMinutes" in time && time.everyMinutes < DAY_MINUTES;
@@ -264,7 +264,11 @@ export function lineOf(slot: Slot, now: number): { text: string; isAmiss: boolea
     ...(entry.kind === "job"
       ? [
           ...(isOver ? [outcomeOf(entry.row)] : []),
-          ...(!isOver && !isPaused && at !== undefined && at <= now ? ["Due now"] : []),
+          ...(!isOver && !isPaused && entry.row.startedAt !== undefined
+            ? ["Running now"]
+            : !isOver && !isPaused && at !== undefined && at <= now
+              ? ["Due now"]
+              : []),
           oftenWords(entry.row),
         ]
       : []),
@@ -330,6 +334,12 @@ export function nextWords(row: ScheduleRow, now: number): string {
   if (isPaused === true) {
     return "Paused";
   }
+  if (isStuck(row, now)) {
+    return "Stuck";
+  }
+  if (row.startedAt !== undefined) {
+    return "Running";
+  }
   if (nextAt <= now) {
     return isMissed(row, now) ? "Missed" : "Due";
   }
@@ -349,6 +359,9 @@ function dayWords(at: number, now: number): string {
 
 /** What went wrong with a job's last run, if anything did. */
 export function amissWords(row: ScheduleRow, now: number): string | undefined {
+  if (isStuck(row, now)) {
+    return `Stuck ${dayWords(row.startedAt ?? row.nextAt, now)}`;
+  }
   if (isMissed(row, now)) {
     return `Did not run ${dayWords(row.nextAt, now)}`;
   }

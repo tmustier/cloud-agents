@@ -62,6 +62,27 @@ describe("Focus", () => {
     ).toEqual(["helper said"]);
   });
 
+  it("keeps a helper's unnamed internal polling check out of Focus, while showing named ones", () => {
+    const poll = [{ id: "p", time: { everyMinutes: 2 }, message: "poll", nextAt: NOW - DAY }];
+    const named = [
+      {
+        id: "n",
+        name: "Daily check",
+        time: { everyMinutes: 60 },
+        message: "go",
+        nextAt: NOW - DAY,
+      },
+    ];
+    expect(
+      cards([
+        agent("p1"),
+        agent("h1", { parentId: "p1", schedules: poll }),
+        agent("p2"),
+        agent("h2", { parentId: "p2", schedules: named }),
+      ]),
+    ).toEqual(["h2 missed"]);
+  });
+
   it("gives new questions and failures distinct card keys", () => {
     expect(
       keyOf(

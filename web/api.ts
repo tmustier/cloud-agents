@@ -359,6 +359,9 @@ export type Models = {
   models: Array<ModelOption>;
 };
 
+export type ScheduleAction = "run" | "restart" | "pause" | "resume" | "stop";
+export type ScheduleOutcome = "ok" | "ended" | "running";
+
 /** A call whose answer says nothing more than that it worked. */
 const change = async (path: string, body: unknown = {}, method = "POST"): Promise<void> => {
   await write<object>(path, body, TIMEOUT_MS, method);
@@ -727,8 +730,34 @@ export const api = {
       true,
     ),
   unwatch: (id: string, url: string) => changeForSure(`/agents/${id}/watches`, { stop: url }),
-  schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>
-    changeForSure(`/agents/${id}/schedules`, { [what]: schedule }),
+  schedule: async (
+    id: string,
+    what: ScheduleAction,
+    schedule: string,
+  ): Promise<ScheduleOutcome> => {
+    const response = await ask(`/agents/${id}/schedules`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ [what]: schedule }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      keepalive: true,
+    });
+    if (response.status === 409) {
+      const body: unknown = await response.json().catch(() => undefined);
+      const reason =
+        body !== null && typeof body === "object" && "reason" in body ? body.reason : undefined;
+      if (reason === "ended" || reason === "running") {
+        return reason;
+      }
+      const error =
+        body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
+      if (error === "That schedule has ended, or is running already.") {
+        return "running";
+      }
+    }
+    await accepted(response);
+    return "ok";
+  },
   /** `url` opens the portal once, in this browser; `address` can be kept. */
   openPortal: (id: string, port: number) =>
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),

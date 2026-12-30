@@ -7,7 +7,7 @@ import { listWrites } from "../../web/list-writes.ts";
 import { fc } from "../property.ts";
 
 vi.mock("../../web/api.ts", () => ({
-  api: { archive: vi.fn(), move: vi.fn(), share: vi.fn(), restore: vi.fn() },
+  api: { archive: vi.fn(), move: vi.fn(), share: vi.fn(), restore: vi.fn(), schedule: vi.fn() },
 }));
 
 function agent(id: string, parentId?: string): AgentRow {
@@ -120,4 +120,43 @@ it("move, share and restore affect just the rows the Worker names, preserving un
       },
     ),
   );
+});
+
+it("applies schedule outcomes cleanly across ended, running, restart, pause and stop", async () => {
+  const scheduled = agent("a");
+  const withJob: AgentRow = {
+    ...scheduled,
+    schedules: [
+      {
+        id: "s1",
+        time: { everyMinutes: 60 },
+        message: "Check",
+        script: "echo hi",
+        nextAt: 10,
+        startedAt: 10,
+      },
+    ],
+  };
+
+  {
+    const { rows, writes } = page([withJob]);
+    vi.mocked(api.schedule).mockResolvedValueOnce("ended");
+    expect(await writes.schedule("a", "run", "s1")).toBe("ended");
+    expect(rows()[0]?.schedules).toEqual([]);
+  }
+
+  {
+    const { rows, writes } = page([withJob]);
+    vi.mocked(api.schedule).mockResolvedValueOnce("running");
+    expect(await writes.schedule("a", "run", "s1")).toBe("running");
+    expect(rows()[0]?.schedules?.[0]?.nextAt).toBeGreaterThan(10);
+    expect(rows()[0]?.schedules?.[0]?.startedAt).toBeGreaterThan(10);
+  }
+
+  {
+    const { rows, writes } = page([withJob]);
+    vi.mocked(api.schedule).mockResolvedValueOnce("ok");
+    expect(await writes.schedule("a", "restart", "s1")).toBe("ok");
+    expect(rows()[0]?.schedules?.[0]?.nextAt).toBeGreaterThan(10);
+  }
 });

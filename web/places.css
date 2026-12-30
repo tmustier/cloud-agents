@@ -916,6 +916,10 @@ main > .place {
   color: var(--quiet);
 }
 
+.focus-card .what > p[data-amiss] {
+  color: var(--semantic-color-text-warning);
+}
+
 .focus-card :is(.approval:not([data-full]), .questions) {
   padding: 0;
   border-radius: 0;
