@@ -1721,6 +1721,13 @@ p.under {
   gap: 8px;
 }
 
+.sign-in {
+  display: grid;
+  place-content: center;
+  block-size: 100%;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
 .notice {
   --tone: var(--cloud-failed);
   --wash: color-mix(in srgb, var(--tone) 14%, transparent);

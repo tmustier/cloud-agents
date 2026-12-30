@@ -8,7 +8,10 @@ import { modelProviders } from "../src/models.ts";
 const kept = new Map<string, string>();
 const store: ImageStore = {
   save: (id, data) => void kept.set(id, data),
-  read: (id) => [kept.get(id) ?? ""],
+  async *read(id) {
+    yield kept.get(id) ?? "";
+  },
+  warm: async () => {},
 };
 
 const PIXEL =

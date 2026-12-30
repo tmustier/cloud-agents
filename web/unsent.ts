@@ -1,11 +1,12 @@
-/**
- * What was written and the Worker does not have yet: drafts and messages on their way. It stays on the device, so that
- * it outlives an app the phone ends while there is no connection, and goes as soon as the Worker has it. A sign-out
- * leaves it to the tab.
- */
+import type { Message } from "./draft.ts";
+import type { Replies } from "./replies-kept.ts";
+import { holdsDevice, session, stillSignedInHere } from "./owner.ts";
+
+type Writing = { message: Message } | { written: Message } | Pick<Replies, "words">;
+
 const PREFIX = "unsent/";
-/** Under which `kept.ts` has the chats, which can be read again. */
 const SPARE = "kept/chat/";
+const inMemory = new Map<string, string | null>();
 
 /** Every name `storage` has something under. */
 export function namesIn(storage: Storage): Array<string> {
@@ -13,54 +14,174 @@ export function namesIn(storage: Storage): Array<string> {
 }
 
 export const isUnsent = (name: string): boolean => name.startsWith(PREFIX);
+const isWriting = (name: string): boolean => isUnsent(name) || name.startsWith("draft/");
+const parkedFor = (owner: string) => `waiting/${encodeURIComponent(owner)}/`;
 
-export function putUnsent(name: string, value: unknown): void {
-  putUnsentJson(name, JSON.stringify(value));
+/** A tab's draft can outlive the device marker, even across a rollback to an earlier page. */
+export function writtenJson<T extends Writing>(value: T): string {
+  return JSON.stringify({ ...value, writer: session?.owner });
 }
 
-/** Like `putUnsent`, when the tab already encoded the value for its own copy. */
-export function putUnsentJson(name: string, json: string): void {
+function writer(json: string): string | undefined {
   try {
-    localStorage.setItem(PREFIX + name, json);
+    const saved: unknown = JSON.parse(json);
+    if (saved !== null && typeof saved === "object") {
+      if ("writer" in saved && typeof saved.writer === "string") {
+        return saved.writer;
+      }
+      if ("owner" in saved && typeof saved.owner === "string") {
+        return saved.owner;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function inTab(name: string): string | null {
+  const newer = inMemory.get(name);
+  return newer !== undefined ? newer : sessionStorage.getItem(name);
+}
+
+function setInTab(name: string, value: string | null): void {
+  inMemory.delete(name);
+  if (value === null) {
+    sessionStorage.removeItem(name);
+    return;
+  }
+  try {
+    sessionStorage.setItem(name, value);
+  } catch {
+    inMemory.set(name, value);
+  }
+}
+
+function put(name: string, value: string | null): void {
+  if (!stillSignedInHere()) {
+    return;
+  }
+  if (!isUnsent(name) || (session !== undefined && !holdsDevice())) {
+    setInTab(name, value);
+    return;
+  }
+  if (value === null) {
+    localStorage.removeItem(name);
+    setInTab(name, null);
+    return;
+  }
+  try {
+    localStorage.setItem(name, value);
   } catch {
     for (const spare of namesIn(localStorage).filter((one) => one.startsWith(SPARE))) {
       localStorage.removeItem(spare);
     }
     try {
-      localStorage.setItem(PREFIX + name, json);
+      localStorage.setItem(name, value);
     } catch {
-      sessionStorage.setItem(PREFIX + name, json);
+      setInTab(name, value);
     }
   }
 }
 
-export function dropUnsent(name: string): void {
-  localStorage.removeItem(PREFIX + name);
-  sessionStorage.removeItem(PREFIX + name);
+export function putDraft(name: string, json: string | undefined): void {
+  put(name, json ?? null);
 }
 
-export const hasUnsent = (name: string): boolean =>
-  (localStorage.getItem(PREFIX + name) ?? sessionStorage.getItem(PREFIX + name)) !== null;
+export function putUnsent<T extends Writing>(name: string, value: T): void {
+  putUnsentJson(name, writtenJson(value));
+}
+
+/** Like `putUnsent`, when the tab already encoded the value for its own copy. */
+export function putUnsentJson(name: string, json: string): void {
+  put(PREFIX + name, json);
+}
+
+export function dropUnsent(name: string): void {
+  put(PREFIX + name, null);
+}
+
+export function hasUnsent(name: string): boolean {
+  const key = PREFIX + name;
+  return (localStorage.getItem(key) ?? inTab(key)) !== null;
+}
+
+export const tabNames = () => new Set([...namesIn(sessionStorage), ...inMemory.keys()]);
 
 /** What was put under names that start with `kind`, by the rest of the name. */
 export function unsentOf<T>(kind: string): Map<string, T> {
   const found = new Map<string, T>();
-  for (const storage of [sessionStorage, localStorage]) {
-    for (const name of namesIn(storage)) {
-      const json = name.startsWith(PREFIX + kind) ? storage.getItem(name) : null;
-      if (json !== null) {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `putUnsent` writes these names.
-        found.set(name.slice(PREFIX.length + kind.length), JSON.parse(json) as T);
-      }
+  const prefix = PREFIX + kind;
+  for (const name of new Set([...tabNames(), ...namesIn(localStorage)])) {
+    if (!name.startsWith(prefix)) {
+      continue;
+    }
+    const json = localStorage.getItem(name) ?? inTab(name);
+    if (json !== null) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `putUnsent` writes these names.
+      found.set(name.slice(prefix.length), JSON.parse(json) as T);
     }
   }
   return found;
 }
 
-/** Takes it all off the device, for when the person is signed out. This tab still has it, to send once they are back. */
-export function leaveUnsentToTab(): void {
-  for (const name of namesIn(localStorage).filter(isUnsent)) {
-    sessionStorage.setItem(name, localStorage.getItem(name) ?? "");
-    localStorage.removeItem(name);
+function park(name: string, value: string, previous?: string): void {
+  const recorded = writer(value);
+  const owner = recorded ?? previous;
+  const prefix = owner === undefined ? `unattributed/${crypto.randomUUID()}/` : parkedFor(owner);
+  setInTab(prefix + name, value);
+  if (
+    recorded !== undefined &&
+    inMemory.has(prefix + name) &&
+    sessionStorage.getItem(name) === null
+  ) {
+    setInTab(name, value);
+    inMemory.set(name, null);
+  }
+}
+
+/** Takes the unfinished work off the device and keeps it only in this tab, under its writer's name. */
+export function parkWriting(previous: string | undefined, leavesDevice: boolean): void {
+  if (leavesDevice) {
+    for (const name of namesIn(localStorage).filter(isUnsent)) {
+      const value = localStorage.getItem(name);
+      localStorage.removeItem(name);
+      if (value !== null) {
+        park(name, value, previous);
+      }
+    }
+  }
+  for (const name of tabNames()) {
+    if (isWriting(name)) {
+      const value = inTab(name);
+      if (value !== null) {
+        setInTab(name, null);
+        park(name, value, previous);
+      }
+    }
+  }
+}
+
+/** Includes a tab reopened after a sign-out it slept through. */
+export function pickUpWriting(owner?: string): void {
+  const prefix = owner === undefined ? undefined : parkedFor(owner);
+  for (const name of tabNames()) {
+    if (!isWriting(name) && !name.startsWith("waiting/")) {
+      continue;
+    }
+    const value = inTab(name);
+    if (value === null) {
+      continue;
+    }
+    if (prefix !== undefined && name.startsWith(prefix)) {
+      setInTab(name, null);
+      setInTab(name.slice(prefix.length), value);
+    } else if (isWriting(name)) {
+      const previous = writer(value);
+      if (previous !== undefined && previous !== owner) {
+        setInTab(name, null);
+        park(name, value, previous);
+      }
+    }
   }
 }
