@@ -83,7 +83,8 @@ const ACTION = /^\d+:\d\d\.\d{3} /;
 const recent = [];
 const broken = new Map();
 let count = 0;
-for (const block of said.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
+const [steps] = said.split("\nTest finished after ");
+for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   const text = block.trim();
   if (ACTION.test(text)) {
     count++;
