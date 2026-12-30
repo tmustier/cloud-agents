@@ -61,6 +61,10 @@ async function page(boot?: typeof fresh & { workspace?: { me: { owner: string } 
   return {
     ...kept,
     screen,
+    show: () => {
+      doc.visibilityState = "visible";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    },
     hide: () => {
       doc.visibilityState = "hidden";
       doc.dispatchEvent(new Event("visibilitychange"));
@@ -291,7 +295,7 @@ it("retries a quota-blocked migration without the previous list taking space twi
   expect((await page()).storedList()).toEqual(fresh);
 });
 
-it("reports only counts and category for a failed save and tries again on pagehide", async () => {
+it("reports only counts and category for a failed save and tries again on the next departure", async () => {
   const tab = await page();
   expect(tab.storedList()).toBeUndefined();
   expect(tab.takeListMiss()).toEqual({ why: "absent" });
@@ -307,6 +311,7 @@ it("reports only counts and category for a failed save and tries again on pagehi
   expect(event.mock.calls).toEqual([
     ["list save failed", { why: "storage", rows: 2, chars: expect.any(Number) }],
   ]);
+  tab.show();
   tab.screen.dispatchEvent(new Event("pagehide"));
   expect((await page()).storedList()).toEqual(fresh);
 });
@@ -502,4 +507,17 @@ it("does not re-fetch a working agent among the likeliest six at each tool step"
     snapshot.mockRestore();
     forgetAll();
   }
+});
+
+it("shortens older workers' long tasks on disk while retaining the matching cursor", async () => {
+  const full = { ...fresh, agents: [{ ...first, task: "a".repeat(1000) }] };
+  const tab = await page(full);
+  expect(tab.storedList()).toEqual(full);
+  tab.hide();
+  const saved = (await page()).storedList();
+  expect(saved?.cursor).toBe("fresh");
+  expect(saved?.agents[0]).toMatchObject({
+    task: "a".repeat(300),
+    taskVersion: expect.any(Number),
+  });
 });
