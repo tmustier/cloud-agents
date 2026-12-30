@@ -1,3 +1,4 @@
+import { head, tail } from "./clip.ts";
 import type { AssistantMessage, Context, Message, ToolCall } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { LiveDoc } from "@earendil-works/pi-durable";
@@ -305,7 +306,7 @@ export class Watchdog<Id extends string | number> {
     const now = Date.now();
     const live = work.running.map((call) => {
       const since = this.#outputs.get(call.id)?.since ?? now;
-      const output = call.output.trim().slice(-MAX_RESULT);
+      const output = tail(call.output.trim(), MAX_RESULT);
       const quiet =
         output === "" ? "no output yet" : `no new output for at least ${minutes(now - since)}`;
       return [
@@ -320,7 +321,7 @@ export class Watchdog<Id extends string | number> {
       live.length === 0
         ? work.partial === ""
           ? "The agent is currently working (between steps)."
-          : `RIGHT NOW (in flight):\nAgent's reply so far (still streaming):\n${work.partial.slice(-MAX_PARTIAL)}`
+          : `RIGHT NOW (in flight):\nAgent's reply so far (still streaming):\n${tail(work.partial, MAX_PARTIAL)}`
         : `RIGHT NOW (in flight):\nTools running right now (the agent is blocked until they return):\n${live.join("\n\n")}`,
     ].join("\n\n");
     // Keeps what the agent read from closing the tag it stands in.
@@ -366,9 +367,10 @@ function clip(text: string, max: number): string {
   if (trimmed.length <= max) {
     return trimmed;
   }
-  const head = Math.ceil(max * 0.6);
-  const tail = max - head;
-  return `${trimmed.slice(0, head)}\n[… ${trimmed.length - max} characters left out …]\n${trimmed.slice(-tail)}`;
+  const prefixLength = Math.ceil(max * 0.6);
+  const prefix = head(trimmed, prefixLength);
+  const suffix = tail(trimmed, max - prefixLength);
+  return `${prefix}\n[… ${trimmed.length - prefix.length - suffix.length} characters left out …]\n${suffix}`;
 }
 
 function textOf({ content }: Message): string {

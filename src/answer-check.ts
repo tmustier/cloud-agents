@@ -1,3 +1,4 @@
+import { head, tail } from "./clip.ts";
 import {
   defineExtension,
   defineTask,
@@ -104,7 +105,7 @@ function wordsOf({ content }: Message): string {
 const clip = (text: string) =>
   text.length <= MAX_TEXT
     ? text
-    : `${text.slice(0, MAX_TEXT / 2)}\n[… cut …]\n${text.slice(-MAX_TEXT / 2)}`;
+    : `${head(text, MAX_TEXT / 2)}\n[… cut …]\n${tail(text, MAX_TEXT / 2)}`;
 
 /** Keeps what a conversation says from closing the tag it stands in. */
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
