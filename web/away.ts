@@ -94,38 +94,37 @@ export function usePutOff() {
 
 /** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
-  const { presses, undo, sendNow } = useHeld();
+  const { presses, sent, undo, sendNow } = useHeld();
   const writes = useListWrites();
-  const current = useRef(agents);
+  const current = useRef({ agents, presses, sent });
   useLayoutEffect(() => {
-    current.current = agents;
-  }, [agents]);
+    current.current = { agents, presses, sent };
+  }, [agents, presses, sent]);
   return useMemo(() => {
-    const restore = async (id: string) => {
-      const family = new Set([id, ...ancestorsOf(current.current, id)]);
-      const held = [...presses.keys()].find((key) =>
-        archivedBy(key).some((one) => family.has(one)),
+    const cancelOrWait = async (matches: (key: string) => boolean) => {
+      const { presses, sent } = current.current;
+      const changes = [...presses.keys(), ...sent].filter(matches);
+      const sending = changes.filter(
+        (key) => archivedBy(key).length > 1 || !presses.has(key) || !undo(key),
       );
-      if (held !== undefined && archivedBy(held).length === 1) {
-        undo(held);
-        return;
+      await Promise.all(sending.map(sendNow));
+      return changes.length > 0 && sending.length === 0;
+    };
+    const restore = async (id: string) => {
+      const family = new Set([id, ...ancestorsOf(current.current.agents, id)]);
+      const cancelled = await cancelOrWait((key) => archivedBy(key).some((one) => family.has(one)));
+      if (!cancelled) {
+        await writes.restore(id);
       }
-      if (held !== undefined) {
-        // The others that were archived with it stay so.
-        await sendNow(held);
-      }
-      await writes.restore(id);
     };
     const show = async (id: string) => {
-      const held = [...presses.keys()].find(
+      const cancelled = await cancelOrWait(
         (key) => key.startsWith(LATER) && key.slice(LATER.length).split(" ")[0] === id,
       );
-      if (held === undefined) {
+      if (!cancelled) {
         await writes.later(id, undefined);
-      } else {
-        undo(held);
       }
     };
     return { restore, show };
-  }, [presses, undo, sendNow, writes]);
+  }, [undo, sendNow, writes]);
 }

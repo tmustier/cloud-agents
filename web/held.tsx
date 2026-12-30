@@ -48,7 +48,8 @@ type Held = {
   press: (key: string, of: ToPress) => void;
   /** Sends what is as final as any message, with no time to take it back. */
   sendAtOnce: (key: string, work: () => Promise<void>) => Promise<void>;
-  undo: (key: string) => void;
+  /** Whether this cancelled a press before dispatch. */
+  undo: (key: string) => boolean;
   /** Sends it now, without the rest of the time in which it could be taken back. */
   sendNow: (key: string) => Promise<void>;
   report: (result: string | Problem) => void;
@@ -252,11 +253,13 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     return undefined;
   }, [result, dismissResult]);
   const timed = useRef(new Map<string, Timed>());
+  const deliveries = useRef(new Map<string, Promise<void>>());
   const undo = useCallback((key: string) => {
     clearTimeout(timed.current.get(key)?.timer);
-    timed.current.delete(key);
+    const cancelled = timed.current.delete(key);
     setPresses(new Map(timed.current));
     setProblems((before) => without(before, key));
+    return cancelled;
   }, []);
   const report = useCallback((problem: string | Problem) => {
     if (typeof problem === "string") {
@@ -268,24 +271,33 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   }, []);
   const deliver = useCallback(
     async (key: string, work: () => Promise<void>, answering?: PendingAnswer) => {
+      const sentAlready = deliveries.current.get(key);
+      if (sentAlready !== undefined) {
+        await sentAlready;
+        return;
+      }
+      const done = Promise.withResolvers<void>();
+      deliveries.current.set(key, done.promise);
       setSent((before) => new Set([...before, key]));
       if (answering !== undefined) {
         setSentAnswers((before) => new Map([...before, [key, answering]]));
       }
       undo(key);
       const forget = () => {
+        deliveries.current.delete(key);
         setSent((before) => new Set([...before].filter((other) => other !== key)));
         setSentAnswers((before) => (before.has(key) ? without(before, key) : before));
       };
       try {
         await work();
         if (isAboutList(key)) {
-          // The list has been read again by now, and the agent may come back later.
           forget();
         }
       } catch (error) {
         setProblems((before) => new Map([...before, [key, problemOf(error)]]));
         forget();
+      } finally {
+        done.resolve();
       }
     },
     [undo],
@@ -295,12 +307,17 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       const one = timed.current.get(key);
       if (one !== undefined) {
         await deliver(key, one.send, one.answers);
+      } else {
+        await deliveries.current.get(key);
       }
     },
     [deliver],
   );
   const press = useCallback<Held["press"]>(
     (key, { said, about, ms, answers, send: work }) => {
+      if (deliveries.current.has(key)) {
+        return;
+      }
       undo(key);
       const timer = setTimeout(() => void send(key), ms);
       timed.current.set(key, {
@@ -360,7 +377,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   useOffered(
     newest === undefined
       ? []
-      : [{ name: "undo", label: `Undo: ${newest[1].said}`, run: () => undo(newest[0]) }],
+      : [{ name: "undo", label: `Undo: ${newest[1].said}`, run: () => void undo(newest[0]) }],
   );
   const shown = [...presses].flatMap(([key, { said, about, ms, until }]) =>
     about === undefined ? [] : [{ key, said, about, ms, until }],
