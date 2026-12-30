@@ -1,4 +1,4 @@
-import { FOOT_Y, PUFFS_OF_CLOUD } from "./cloud-shape.ts";
+import { EDGE, FOOT_Y, PUFFS_OF_CLOUD } from "./cloud-shape.ts";
 
 const STEPS = 48;
 /** How high the cloud is over its foot. */
@@ -7,15 +7,16 @@ const MIDDLE_X = 50;
 /** How much slimmer the foot gets for each unit that the cloud is longer. */
 const SLIMS = 0.0055;
 
-/** The edges of its puffs, from the middle of its foot. */
-const EDGES = PUFFS_OF_CLOUD.map(({ cx, cy, r }) =>
+/** The edges of its puffs, from the middle of its foot, with room for the line around them. */
+const EDGES = PUFFS_OF_CLOUD.map(({ cx, cy, r: outer }) =>
   Array.from({ length: STEPS }, (_, step) => {
+    const r = outer - EDGE / 2;
     const turn = (step / STEPS) * 2 * Math.PI;
     return { x: cx + r * Math.cos(turn) - MIDDLE_X, up: FOOT_Y - cy - r * Math.sin(turn) };
   }),
 );
 /** Closes the gap between its two lowest puffs, which would be legs once they are long. */
-const FILLED = { x: 4.5, up: 12, r: 11.5, by: 10 };
+const FILLED = { x: 4.5, up: 12, r: 11.5 - EDGE / 2, by: 10 };
 
 /** How far up something is once the cloud is `longer`: it gives most near its foot, so its head stays round. */
 export function upBy(up: number, longer: number): number {

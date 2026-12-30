@@ -1,3 +1,5 @@
+import { EDGE, PUFFS_OF_CLOUD, fluffOf } from "./cloud-shape.ts";
+
 /** What the page shows of a pull of the +: how far along it is, and what the cloud does. */
 export type PullPhase = "pulled" | "arming" | "listening" | "back" | "off";
 
@@ -63,7 +65,6 @@ export class PullMotion {
   readonly #isStill: boolean;
   readonly #onRest: () => void;
   readonly #parts;
-  readonly #puffs: ReadonlyArray<{ circle: SVGCircleElement; r: number }>;
   readonly #waves: Array<number>;
   readonly #pull = new Spring(900, 46);
   readonly #drift = new Spring(260, 20);
@@ -87,13 +88,11 @@ export class PullMotion {
       words: part(stage, ".pull-words"),
       sky: part(stage, ".pull-sky"),
       cloud: part(stage, ".pull-cloud"),
+      fluff: part<SVGElement>(stage, ".pull-cloud .fluff"),
       bar: part(stage, ".pull-bar"),
       icon: part<SVGElement>(stage, ".pull-bar > svg"),
       wave: part(stage, ".pull-wave"),
     };
-    this.#puffs = [
-      ...stage.querySelectorAll<SVGCircleElement>(".pull-cloud g:first-child > circle"),
-    ].map((circle) => ({ circle, r: circle.r.baseVal.value }));
     this.#waves = [...this.#parts.wave.children].map(() => 0);
     this.#drift.at = this.#drift.to = this.#width - EDGE_PX - PLUS_PX;
     this.#frame = requestAnimationFrame(this.#step);
@@ -264,11 +263,12 @@ export class PullMotion {
   #sound(now: number, seconds: number, isAwake: boolean): void {
     const loud = this.#loudness();
     this.#level += (loud - this.#level) * 0.3;
-    this.#puffs.forEach(({ circle, r }, index) => {
+    const { fluff, wave } = this.#parts;
+    const radii = PUFFS_OF_CLOUD.map(({ r }, index) => {
       const own = index === 0 || this.#isStill ? 0 : 0.5 + 0.5 * Math.sin(now / 90 + index * 2.1);
-      circle.setAttribute("r", (r * (1 + this.#level * own * 0.3)).toFixed(2));
+      return r * (1 + this.#level * own * 0.3);
     });
-    const { wave } = this.#parts;
+    fluff.setAttribute("d", fluffOf(EDGE, radii));
     wave.style.opacity = isAwake ? "1" : "0";
     this.#beat += seconds;
     if (!isAwake || this.#beat < BEAT_S) {
