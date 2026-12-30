@@ -145,6 +145,12 @@ async function checkBinding(binding: unknown, worker: string, read: ReadResource
           fields.push("namespace_id");
           break;
         case "d1":
+          ensureAllowed(
+            resourceName(binding["id"]) && !LIVE_D1_IDS.has(binding["id"]),
+            `${subject}: invalid or protected D1 ID`,
+          );
+          fields.push("id");
+          break;
         case "hyperdrive":
           ensureAllowed(resourceName(binding["id"]), `${subject}: invalid ID`);
           fields.push("id");
@@ -206,6 +212,113 @@ function isProtected(name: unknown): boolean {
 }
 
 const LIVE_BUCKETS = new Set(["cloud-agents-files", "cloud-agents-kb"]);
+const LIVE_D1_IDS = new Set(["00000000-0000-4000-8000-000000000006"]);
+// agent-default (not a user rule): 2026-12-30 — matches scripts/e2e-old-copies.mjs 24h cleanup window.
+const STALE_E2E_COPY_MS = 24 * 60 * 60 * 1000;
+
+export type TestCopyOwner = { agentId: string; deployedAt: number | null };
+
+export type CloudflareRequestOptions = {
+  agentId?: string;
+  testCopyOwner?: (worker: string) => Promise<TestCopyOwner | undefined>;
+};
+
+function checkReadPath(pathname: string, account: string): void {
+  if (pathname === "/client/v4/user" || pathname === "/client/v4/accounts") {
+    return;
+  }
+  const accountMatch = /^\/client\/v4\/accounts\/([^/]+)(?:\/(.*))?$/.exec(pathname);
+  if (accountMatch === null) {
+    return;
+  }
+  ensureAllowed(account !== "" && accountMatch[1] === account, "Not this account");
+  const path = accountMatch[2] ?? "";
+  const bucket = /^r2\/buckets\/([^/]+)(?:\/|$)/.exec(path)?.[1];
+  ensureAllowed(
+    bucket === undefined || !LIVE_BUCKETS.has(bucket.toLowerCase()),
+    "Cannot read cloud-agents R2 buckets",
+  );
+  ensureAllowed(
+    !/^containers\/instances\/[^/]+\/ssh(?:\/|$)/i.test(path),
+    "Cannot read container SSH access",
+  );
+  ensureAllowed(
+    !/^storage\/kv\/namespaces\/[^/]+\/values(?:\/|$)/i.test(path),
+    "Cannot read KV namespace values",
+  );
+  const scriptRead = /^workers\/scripts\/([^/]+)\/([^/]+)/.exec(path);
+  if (scriptRead?.[1] !== undefined && isProtected(scriptRead[1].toLowerCase())) {
+    // `scripts/live-settings.mjs` reads plain-text bindings from `/settings` when creating test copies.
+    ensureAllowed(
+      scriptRead[2] === "settings" && path === `workers/scripts/${scriptRead[1]}/settings`,
+      "Cannot read protected Worker contents or secrets",
+    );
+  }
+}
+
+// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block sandbox queries of live cloud-agents logs.
+function checkObservabilityQuery(operation: string, body: JsonObject): void {
+  if (operation.endsWith("live-tail")) {
+    const scriptName = body["scriptName"];
+    ensureAllowed(
+      resourceName(scriptName) && !isProtected(scriptName.toLowerCase()),
+      "Live tail must target an unprotected Worker",
+    );
+    return;
+  }
+  if (operation.endsWith("live-tail/heartbeat")) {
+    return;
+  }
+  const params = body["parameters"];
+  const filters = isJsonObject(params) ? params["filters"] : undefined;
+  ensureAllowed(
+    Array.isArray(filters),
+    "Observability queries must filter by an unprotected service",
+  );
+  let hasUnprotectedService = false;
+  for (const filter of filters) {
+    ensureAllowed(isJsonObject(filter), "Invalid observability filter");
+    const key = filter["key"];
+    const op = filter["operation"];
+    const value = filter["value"];
+    if (typeof value === "string" && isProtected(value.toLowerCase())) {
+      throw new Refused("Cannot query logs of protected cloud-agents Workers");
+    }
+    if (
+      key === "$metadata.service" &&
+      op === "eq" &&
+      resourceName(value) &&
+      !isProtected(value.toLowerCase())
+    ) {
+      hasUnprotectedService = true;
+    }
+  }
+  ensureAllowed(
+    hasUnprotectedService,
+    "Observability queries must filter $metadata.service to an unprotected Worker",
+  );
+}
+
+// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to prevent one sandbox from overwriting another agent's test copy.
+async function checkTestCopyOwnership(
+  worker: string,
+  method: string,
+  options: CloudflareRequestOptions | undefined,
+): Promise<void> {
+  if (!isTestCopyName(worker) || options?.testCopyOwner === undefined) {
+    return;
+  }
+  const owner = await options.testCopyOwner(worker);
+  if (owner === undefined || owner.agentId === options.agentId) {
+    return;
+  }
+  const isStaleE2eDelete =
+    method === "DELETE" &&
+    worker.startsWith("cloud-agents-test-e2e-") &&
+    owner.deployedAt !== null &&
+    Date.now() - owner.deployedAt >= STALE_E2E_COPY_MS;
+  ensureAllowed(isStaleE2eDelete, `Test copy ${worker} belongs to another agent`);
+}
 
 function checkMigrations(value: unknown): void {
   ensureAllowed(isJsonObject(value), "Invalid migrations");
@@ -417,7 +530,12 @@ async function lookup(url: string, token: string): Promise<JsonObject> {
   return data["result"];
 }
 
-async function checkedRequest(request: Request, account: string, token: string): Promise<Request> {
+async function checkedRequest(
+  request: Request,
+  account: string,
+  token: string,
+  options?: CloudflareRequestOptions,
+): Promise<Request> {
   const { method } = request;
   const url = new URL(request.url);
   ensureAllowed(url.origin === "https://api.cloudflare.com", "Not the Cloudflare API");
@@ -426,6 +544,7 @@ async function checkedRequest(request: Request, account: string, token: string):
     "Noncanonical API path",
   );
   if (method === "GET" || method === "HEAD") {
+    checkReadPath(url.pathname, account);
     return new Request(url, {
       method,
       headers: { accept: request.headers.get("accept") ?? "*/*" },
@@ -454,6 +573,9 @@ async function checkedRequest(request: Request, account: string, token: string):
     checkWorker(worker, worker);
     const copy: boolean = isTestCopyName(worker);
     ensureAllowed(copy || !isTestCopyName(worker.toLowerCase()), "Noncanonical copy name");
+    if (copy) {
+      await checkTestCopyOwnership(worker, method, options);
+    }
     const action = `${method} ${script?.[2] || "/"}`;
     if (action === "PUT /" || action === "POST /versions" || (!copy && action === "PUT /content")) {
       return upload(request, worker, account, "metadata", read);
@@ -522,12 +644,17 @@ async function checkedRequest(request: Request, account: string, token: string):
       operation,
     )
   ) {
-    return json(parseJsonObject(await request.text()));
+    const body = parseJsonObject(await request.text());
+    checkObservabilityQuery(operation, body);
+    return json(body);
   }
   // `cf workers delete` resolves names to IDs, then deletes the Worker before its applications.
   if (/^DELETE workers\/workers\/[a-f0-9]{32}$/.test(operation)) {
     const target = await read(path);
     checkWorker(target["name"], "Worker deletion");
+    if (typeof target["name"] === "string") {
+      await checkTestCopyOwnership(target["name"], method, options);
+    }
     return empty();
   }
   if (/^DELETE containers\/applications\/[a-f0-9]{32}$/.test(operation)) {
@@ -589,10 +716,11 @@ export async function cloudflareRequest(
   request: Request,
   account: string,
   token: string | undefined,
+  options?: CloudflareRequestOptions,
 ): Promise<Request | Response> {
   try {
     ensureAllowed(token !== undefined && token !== "", NO_DEPLOY_LOGIN);
-    const checked = await checkedRequest(request, account, token);
+    const checked = await checkedRequest(request, account, token, options);
     checked.headers.set("authorization", `Bearer ${token}`);
     return checked;
   } catch (error) {

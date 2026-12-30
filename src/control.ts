@@ -44,11 +44,13 @@ import { APPS, accountName, serviceName } from "./connector-directory";
 import {
   connectionFailure,
   describeAccess,
+  gate,
   isGmail,
+  mailSend,
   parseAddedConnector,
   readOwnApp,
 } from "./connector-policy";
-import type { ConnectResult, ConnectorStatusRow, OwnApp } from "./connector-policy";
+import type { ConnectResult, ConnectorStatusRow, Gate, OwnApp } from "./connector-policy";
 import type { ConnectionProblem } from "./connection-problems";
 import type { SenderSetup } from "./gmail-sender";
 import { GmailSenders } from "./gmail-senders";
@@ -73,6 +75,7 @@ import { SecretStore } from "./secret-store";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
+  isBlockedEnvSecretName,
   isSameRepo,
   isSameUse,
   secretExports,
@@ -434,7 +437,7 @@ export class Control extends DurableObject<Env> {
     };
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
-      () => this.secret(this.#owner(), "github"),
+      (repo) => this.#githubTokenFor(repo),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
       (repo, number, closure) => this.#landings.closed(repo, number, closure),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
@@ -492,6 +495,7 @@ export class Control extends DurableObject<Env> {
         }
         const settings = this.ctx.storage.kv.get<string>(`connectorReturn:${serverId}`);
         if (authSuccess && settings !== undefined) {
+          this.ctx.storage.kv.delete(`connectorReturn:${serverId}`);
           return new Response(null, { status: 303, headers: { location: settings } });
         }
         return new Response(
@@ -1026,7 +1030,13 @@ export class Control extends DurableObject<Env> {
    * Gives a test copy of this Worker the owner's model sign-in, without the means to renew it, so agents there can
    * run until it expires. The copy is reached directly, so the sign-in never passes through a sandbox.
    */
-  async lendModelLogin(owner: string, copy: TestCopy): Promise<LendResult> {
+  async lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+    if (agentId !== undefined) {
+      const deployer = this.#cloudflare.resources.deployerOf(copy.worker);
+      if (deployer !== undefined && deployer.agentId !== agentId) {
+        return { ok: false, error: `Test copy ${copy.worker} belongs to another agent` };
+      }
+    }
     const credential = await this.credential(owner, "anthropic");
     if (credential?.type !== "oauth") {
       return { ok: false, error: "There is no Anthropic sign-in to lend" };
@@ -1232,12 +1242,70 @@ export class Control extends DurableObject<Env> {
     });
   }
 
+  /** The repository of `agentId`, if any, for Egress policy checks. */
+  agentRepo(agentId: string): string | undefined {
+    return this.#secrets.repoOf(agentId);
+  }
+
+  /** Who deployed a test copy Worker, and when. */
+  testCopyOwner(worker: string): { agentId: string; deployedAt: number | null } | undefined {
+    return this.#cloudflare.resources.deployerOf(worker);
+  }
+
+  /** Prefers a repo-scoped api.github.com secret when present, falling back to the general GitHub login. */
+  #githubTokenFor(repo?: string): string | undefined {
+    if (repo !== undefined && repo !== "") {
+      const headers = secretHeaders(this.#secrets.valuesForRepoOnly(repo), {
+        host: "api.github.com",
+        path: "/",
+      });
+      const auth = headers.find(({ name }) => name === "authorization")?.value;
+      const match = auth === undefined ? null : /^(?:Bearer|token)\s+(.+)$/i.exec(auth.trim());
+      if (match?.[1]) {
+        return match[1];
+      }
+    }
+    return this.secret(this.#owner(), "github");
+  }
+
+  /** Current access gate for a connector tool, checked at call time by awake agents. */
+  connectorToolGate(connectorId: string, name: string, read: boolean): Gate | undefined {
+    const connector = this.connector(connectorId);
+    if (connector === undefined) {
+      return undefined;
+    }
+    if (mailSend(connector, name) !== undefined) {
+      return gate(connector, { name });
+    }
+    return gate(connector, { name, annotations: { readOnlyHint: read } });
+  }
+
   /** For an `Agent` that has its sandbox take a secret off a page: what the sandbox hands it in with. */
   keepTicket(agentId: string, to: KeepIn): { ticket: string } | { error: string } {
     const problem = this.#cannotKeep(agentId, to);
     return problem === undefined
       ? { ticket: this.#keepTickets.issue(agentId, to, Date.now()) }
       : { error: problem };
+  }
+
+  // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require approval when keep_secret overwrites an existing secret/app or creates a global secret.
+  /** Whether a `keep_secret` call requires owner approval before running. */
+  keepNeedsApproval(agentId: string, to: KeepIn): boolean {
+    if (this.#cannotKeep(agentId, to) !== undefined) {
+      return false;
+    }
+    if (to.kind === "app") {
+      const connector = this.connector(to.connector);
+      if (connector === undefined) {
+        return false;
+      }
+      const before =
+        to.purpose === "send" ? this.#senders.appOf(to.connector, true) : this.#ownApp(connector);
+      return before !== undefined;
+    }
+    const existing = this.#secrets.forAgent(agentId).find(({ name }) => name === to.name);
+    const repo = this.#secrets.repoOf(agentId);
+    return existing !== undefined || repo === undefined;
   }
 
   #cannotKeep(agentId: string, to: KeepIn): string | undefined {
@@ -1250,6 +1318,12 @@ export class Control extends DurableObject<Env> {
       return takesApp ? undefined : `${to.connector} signs in without an app of its owner's.`;
     }
     const existing = this.#secrets.forAgent(agentId).find(({ name }) => name === to.name);
+    if (
+      (to.use?.kind === "env" || existing?.use.kind === "env") &&
+      isBlockedEnvSecretName(to.name)
+    ) {
+      return `${to.name} is a reserved runtime variable and cannot be kept as an environment secret.`;
+    }
     if (existing === undefined) {
       return to.use === undefined
         ? `There is no secret ${to.name} yet, so say how it is used: kind, and hosts for a request.`
@@ -1322,9 +1396,11 @@ export class Control extends DurableObject<Env> {
       return { error: "An app has an ID and a secret." };
     }
     const before =
-      purpose === "send" || !(await this.#isAppInUse(connector))
-        ? undefined
-        : this.#ownApp(connector);
+      purpose === "send"
+        ? this.#senders.appOf(id, true)
+        : (await this.#isAppInUse(connector))
+          ? this.#ownApp(connector)
+          : undefined;
     if (before !== undefined && before.id !== app.id) {
       return {
         error: `Your owner's connections to ${serviceName(connector.service ?? id)} already go through another app, ${before.id}, and would all end with a new one. Give that app a new secret instead, or your owner changes it in Settings, under Connections.`,
@@ -2743,7 +2819,7 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
-  /** For the stateless Worker making requests to api.e2b.dev. */
+  /** For the stateless Worker making requests to api.e2b.dev. Migrates any legacy global request secret to the platform key. */
   e2bKey(): string | undefined {
     const key = this.secret(this.#owner(), "e2b")?.trim();
     if (key) {
@@ -2759,7 +2835,13 @@ export class Control extends DurableObject<Env> {
     ) {
       return undefined;
     }
-    return secret?.value.trim() || undefined;
+    const migrated = secret?.value.trim();
+    if (!migrated) {
+      return undefined;
+    }
+    this.#write(this.#owner(), "e2b", { type: "api_key", key: migrated });
+    this.#secrets.remove("E2B_API_KEY", undefined);
+    return migrated;
   }
 
   sandboxProvider(): SandboxProviderSettings {
@@ -4078,15 +4160,12 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  /**
-   * A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. An upload that
-   * no message has brought yet, or brought before uploads were tied to an agent, is one too.
-   */
+  /** A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. */
   agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
     const row = this.ctx.storage.sql
       .exec<FileSqlRow>(
         `SELECT * FROM files WHERE owner = ? AND id = ?
-         AND (agent_id = ? OR target_agent_id = ? OR (agent_id = '' AND target_agent_id IS NULL))`,
+         AND (agent_id = ? OR target_agent_id = ?)`,
         owner,
         id,
         agentId,

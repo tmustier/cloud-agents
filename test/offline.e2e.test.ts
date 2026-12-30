@@ -55,6 +55,28 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+const EXPIRES_AS_REPLACED = `
+  const { setTimeout: later, clearTimeout: forget } = window;
+  const notice = () => document.querySelector(".toasts")?.textContent ?? "";
+  const waiting = new Map();
+  let held = 0;
+  window.replaced = 0;
+  window.setTimeout = (run, ms, ...rest) => {
+    if (ms !== 5000 || notice() === "") return later(run, ms, ...rest);
+    waiting.set(--held, { run, of: notice() });
+    return held;
+  };
+  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
+  new MutationObserver(() => {
+    for (const [timer, { run, of }] of waiting) {
+      if (notice() === "" || notice() === of) continue;
+      waiting.delete(timer);
+      window.replaced++;
+      run();
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+`;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
   Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
@@ -982,6 +1004,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await settings.during(async () => {
       await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
       await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      await settings.until(`(${settingsRow("Do it myself")}.click(), true)`);
       await settings.shows("Client secret");
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
@@ -1111,6 +1135,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await gmailIs({ sender: null });
     expect((await gmailCalls()).at(-1)).toMatchObject({ action: "revoked" });
     await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("has an agent make the app for a Gmail account that needs one, from Settings", async () => {
+    await setUpGmail("gmail-alt", { account: "alt" }, {});
+    const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Sign in")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "set-up-by-agent.png"), await settings.page.picture());
+      }
+      await settings.until(`(${settingsRow("Have an agent set it up")}.click(), true)`);
+      await settings.until(`location.pathname.startsWith("/a/")`);
+      await settings.shows("Connect gmail-alt for my agents");
+      const { value } = await settings.page.run(`location.pathname.split("/")[2]`);
+      expect(await rows("/agents")).toContainEqual(
+        expect.objectContaining({ id: value, sandboxProvider: "cloudflare" }),
+      );
+    });
+    const steps = await start('/connect_account {"connector":"gmail-alt","for":"agents"}');
+    await says(steps, "assistant", "a schedule run a script every 3 minutes");
+    await worker.api("DELETE", "/connectors/gmail-alt");
   });
 
   it("lets an agent ask its owner to sign in from a card, and shows both what was allowed", async () => {
@@ -1285,6 +1332,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until } = await openPage("/settings/connections", { width: 402, height: 874 });
     await until(`(${settingsRow("Gmail")}.click(), true)`);
     await until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+    await until(`(${settingsRow("Do it myself")}.click(), true)`);
     const field = `[...document.querySelectorAll("label")].find((one) => one.innerText.startsWith("Client ID"))?.querySelector("input")`;
     await until(`${field} !== undefined && (${field}.focus(), true)`);
     await page.type("506-typed-by-hand");
@@ -8096,6 +8144,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.mics.push(...stream.getTracks());
           return stream;
         };
+        ${EXPIRES_AS_REPLACED}
       })()`);
 
       await pull();
@@ -8136,6 +8185,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
+      await until("window.replaced === 1");
       await shows("I didn’t hear anything, so no agent started.");
       await isGone();
 
