@@ -422,7 +422,10 @@ function Page() {
   );
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
-  const menuState = useMemo(() => ({ isOpen: menu.isOpen, mood }), [menu.isOpen, mood]);
+  const menuState = useMemo(
+    () => ({ isOpen: menu.isOpen, mood, picker: menu.picker }),
+    [menu.isOpen, mood, menu.picker],
+  );
   const placeShown = () => {
     switch (under) {
       case "threads":

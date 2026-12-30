@@ -3980,6 +3980,83 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets a finger slide to pick a destination in the phone side menu without lifting and tapping", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    const rowY = async (href: string): Promise<number> => {
+      const { value } = await page.run(`(() => {
+        const box = document.querySelector('.place-menu a[href="${href}"]')?.getBoundingClientRect();
+        return box ? box.top + box.height / 2 : -1;
+      })()`);
+      return Number(value);
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector('.focus button[aria-label="Menu"]') !== null`);
+
+      const threadsY = await rowY("/");
+      await page.touch("touchStart", 40, 400);
+      for (const x of [90, 150, 220]) {
+        await page.touch("touchMove", x, 400);
+      }
+      for (const y of [360, 310, threadsY]) {
+        await page.touch("touchMove", 210, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const scheduledY = await rowY("/scheduled");
+      const { value: btn } = await page.run(`(() => {
+        const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(btn)) {
+        throw new Error("No menu button on Threads");
+      }
+      const [bx, by] = [Number(btn["x"]), Number(btn["y"])];
+      await page.touch("touchStart", bx, by);
+      for (const y of [by + 30, (by + scheduledY) / 2, scheduledY]) {
+        await page.touch("touchMove", bx, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/scheduled"]')?.dataset.over === ""`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/scheduled" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const settingsY = await rowY("/settings");
+      const archiveY = await rowY("/archive");
+      await until(
+        `(() => { const box = document.querySelector(".place .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
+      const { value: scheduledBtn } = await page.run(`(() => {
+        const box = document.querySelector(".place .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(scheduledBtn)) {
+        throw new Error("No menu button on Scheduled");
+      }
+      await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.touch("touchStart", 120, archiveY);
+      for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
+        await page.touch("touchMove", 120, y);
+      }
+      await until(`document.querySelector('.place-menu a[href="/settings"]')?.dataset.over === ""`);
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
+      );
+    });
+  });
+
   it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
     const text = [
       "Plain https://example.com/plain, **bold [link](https://example.com/bold)**, *italic [link](https://example.com/italic)*, ~~struck~~ and `code`, <kbd>Esc</kbd>, ![picture](https://example.com/p.png)",
