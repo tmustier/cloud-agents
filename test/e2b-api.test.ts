@@ -161,3 +161,18 @@ it("attributes a failed install to its replacement VM after cleanup, not the exp
   expect(machine.running).toBe(false);
   expect(machine.lastStart).toEqual({ from: "image", machineId: "new" });
 });
+
+it("points npm at the same proxy and CA as git even on E2B images where npm ignores HTTPS_PROXY", () => {
+  const machine = new E2bMachine({
+    proxy: true,
+    load: () => undefined,
+    save: () => {},
+    call: async () => new Response(),
+    daemon: async () => new Response(),
+  });
+  expect(machine.shellEnv).toMatchObject({
+    NPM_CONFIG_PROXY: "http://127.0.0.1:18443",
+    NPM_CONFIG_HTTPS_PROXY: "http://127.0.0.1:18443",
+    NPM_CONFIG_CAFILE: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
+  });
+});

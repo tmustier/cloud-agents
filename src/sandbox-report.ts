@@ -112,6 +112,31 @@ function unresolved(events: Report["events"]) {
   return `unresolved=${pending.size} (in progress or interrupted; oldest start ${new Date(oldest).toISOString()})`;
 }
 
+function problemLabel(problem: string | undefined): string {
+  const known = new Set([
+    "Missing meter credential",
+    "No attributed meter row yet",
+    "Sailbox resolves whole minutes only",
+    "Could not read provider meter",
+    "Invalid Cloudflare response",
+    "Invalid Cloudflare usage",
+    "Cloudflare row limit: query a shorter window",
+    "Invalid E2B events",
+    "Invalid E2B event",
+    "Incomplete E2B event pages",
+    "No E2B sandbox ID recorded",
+    "Range exceeds E2B’s seven-day default event retention",
+    "Missing E2B sandbox events",
+    "Missing E2B execution details",
+    "Awaiting E2B pause or kill",
+    "No E2B execution in range",
+  ]);
+  const reasons = problem
+    ?.split("; ")
+    .filter((reason) => known.has(reason) || /^Meter HTTP \d{3}$/.test(reason));
+  return reasons?.length ? `: ${reasons.join("; ")}` : "";
+}
+
 function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
   const agents = data.agents.filter((a) => a.arm === arm);
   const ids = new Set(agents.map((a) => a.agentId));
@@ -147,7 +172,7 @@ function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
     cost += meter.cost ?? 0;
     if (!meter.complete || meter.cost === null) {
       problems.push(
-        `${meter.provider}: ${meter.cost === null ? "missing cost" : "incomplete meter"}`,
+        `${meter.provider}: ${meter.cost === null ? "missing cost" : "incomplete meter"}${problemLabel(meter.problem)}`,
       );
     }
   }

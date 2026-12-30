@@ -1,3 +1,4 @@
+import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { requestedFeature, TrialHandoff } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
@@ -2998,6 +2999,7 @@ export class Agent extends DurableObject<Env> {
           };
         },
       },
+      sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),
       {
         name: "sessions_sql",
         description: `Query a copy of every transcript of your owner's agents, archived ones included, with SQLite SQL: when things happened, how long turns, model calls and tools took, what they cost, what was said. Read-only, up to ${MAX_ROWS} rows; aggregate in SQL rather than reading many rows. The first query after agents worked copies what they said since, which can take a while. ${SESSIONS_SCHEMA}`,

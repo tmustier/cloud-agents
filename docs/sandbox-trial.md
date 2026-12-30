@@ -6,6 +6,8 @@ Only new, automatically assigned sandboxes enter the draw. An explicit pick (inc
 
 The owner can also `PUT /sandbox-provider/trial` with `{ "until": <Unix milliseconds> }` or `{ "until": null }`. `GET /sandbox-provider` includes `trialUntil` while scheduled. The agent's `sandboxTrial` field keeps the original draw; `sandboxProvider` is where it runs. In `sandbox_events`, `assigned` records the first draw, `fallback` the move, and `details.trialArm` and `details.provider` distinguish the two on every event.
 
+An agent can call `sandbox_report` with `from`, `to` and `scope: "trial"` for the same comparison. The default scope, `"all"`, groups agents with turns or sandbox events in that window by provider, including agents started earlier. It excludes paired runners and still groups trial agents by their original draw. The tool returns totals and timings, not names, commands with arguments, IDs, secrets or provider payloads. It cannot change settings.
+
 Run from a checkout with the owner's `cloud-agents config` login, or set both `CLOUD_AGENTS_URL` and `CLOUD_AGENTS_TOKEN`. Use the same window for all three groups:
 
 ```sh
