@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { storage } from "./page-data.ts";
 import { fc } from "./property.ts";
@@ -27,7 +28,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -94,7 +94,8 @@ it("resumes a sleeping tab's words only for their writer, even when the new HTML
             );
           }
         } finally {
-          save.mockRestore();
+          // Vitest keeps each spied-on module in its restore set even after mockRestore().
+          vi.restoreAllMocks();
         }
       },
     ),
@@ -224,7 +225,8 @@ it("coalesces identity checks, binds writes to that writer, and ignores a late c
         }
         expect(stopped).toHaveBeenCalledTimes(when === "none" ? 0 : 1);
         if (when !== "none") {
-          await expect(api.models()).rejects.toMatchObject({ name: "SignedOut" });
+          // Vitest retains the error stack of each `.rejects` assertion until the test finishes.
+          await rejects(api.models(), { name: "SignedOut" });
           expect(device.getItem(answer)).toBe('["new"]');
         }
       },
