@@ -13,7 +13,7 @@ An example says what comes of one input that somebody thought of. A property say
 | When answers come, on every screen | `npm run test:loads` | `test/ui/watch-loads.ts`, `test/ui/screens.ts` |
 | Every order there is, of a small model | everystate, `npm run check:specs` | `specs/` |
 
-`npm test` runs each property with the same 100 cases every time, so that it fails for a change and not by chance. `npm run test:properties -- [words]` goes on with new cases for 20 seconds each (`PROPERTY_SECONDS`). A failure prints a seed and a path; `PROPERTY_SEED=… PROPERTY_PATH=… npm test -- <file> -t '<name>'` runs that case alone.
+`npm test` runs each property with the same 100 cases every time, so that it fails for a change and not by chance. `npm run test:properties -- [words]` goes on with new cases for 20 seconds each (`PROPERTY_SECONDS`). A property's own `numRuns` counts only in `npm test`. A failure prints a seed and a path; `PROPERTY_SEED=… PROPERTY_PATH=… npm test -- <file> -t '<name>'` runs that case alone.
 
 ## What has worked
 
