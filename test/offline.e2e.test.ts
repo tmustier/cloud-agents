@@ -43,6 +43,7 @@ import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { chromeAddress, closeChrome, openInChrome } from "./chrome.ts";
 import { SLACK_SECRET, slackMention } from "./slack-event.ts";
+import { parseQueryResult } from "../src/session-query.ts";
 import { assertConforms } from "./conform.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -174,6 +175,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
   };
   const listed = async () => (await rows("/agents")).map(({ id }) => id);
   const sql = async (query: string) => (await worker.api("POST", "/sessions/sql", { query })).json;
+  const found = (query: string): Promise<Array<Array<string | number | null>>> =>
+    vi.waitUntil(async () => {
+      const { rows: read } = parseQueryResult(await sql(query));
+      return read.length > 0 && read;
+    }, WAIT);
   const start = async (task: string, of: JsonObject = {}): Promise<string> => {
     const { json } = await worker.api("POST", "/agents", { task, ...of });
     if (!isJsonObject(json) || typeof json["id"] !== "string") {
@@ -2615,7 +2621,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await admin("POST", "/users", { owner: "former", email: "former@example.com" });
     await admin("DELETE", "/users/former");
     const directory = {
-      me: { owner: "bob", role: "member" },
+      me: { owner: "bob", role: "member", recordsUse: false },
       sharing: "private",
       members: [
         { owner: "offline", displayName: "offline" },
@@ -7224,6 +7230,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return at !== null;
         })()`),
       ).toEqual({ value: true });
+    });
+  });
+
+  it("records how the page ran for its reader's agents, never what was written, until that is turned off", async () => {
+    const { page, until, write, during } = await openPage("/new", { width: 402, height: 874 });
+    await during(async () => {
+      await write("marzipan");
+      await page.run(
+        `Object.defineProperty(visualViewport, "height", { configurable: true, value: -62 })`,
+      );
+      await write(" and more marzipan");
+      const [[details = ""] = []] = await found(
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard as high as the screen'",
+      );
+      expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
+      const events = await found("SELECT DISTINCT kind FROM app_events");
+      expect(events.flat()).toEqual(expect.arrayContaining(["opened", "focused", "room", "odd"]));
+      expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
+        rows: [],
+      });
+      await page.run(`location.assign("/settings")`);
+      await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
+      const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
+      expect(await refused()).toContain("answered 400");
+      await page.run(
+        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+          .find((one) => one.textContent === "Off").click()`,
+      );
+      await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
+      await worker.api("PUT", "/app-events", { on: true });
     });
   });
 

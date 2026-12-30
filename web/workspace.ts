@@ -20,6 +20,12 @@ export function keepWorkspace(workspace: Workspace): void {
   }
 }
 
+/** Tells `heard` what the workspace is, now and whenever that changes. */
+export function followWorkspace(heard: (workspace: Workspace | undefined) => void): void {
+  listeners.add(() => heard(known));
+  heard(known);
+}
+
 /** Who is signed in and who the other members are, read once; undefined until then. */
 export function useWorkspace(): Workspace | undefined {
   useEffect(() => {
