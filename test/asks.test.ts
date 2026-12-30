@@ -123,6 +123,19 @@ describe("questions to an agent's owner", () => {
     }
   });
 
+  it("asks for a sign-in with nothing else to answer", () => {
+    const connect = { connector: "gmail", for: "send" };
+    const of = (more: JsonObject = {}) => ({
+      questions: [{ question: "Sign in?", connect, ...more }],
+    });
+    expect(asks(of())[0]).toMatchObject({
+      connect: { connector: "gmail", purpose: "send" },
+      options: [],
+    });
+    expect(() => asks(of({ options: [{ label: "Yes" }, { label: "No" }] }))).toThrow("no options");
+    expect(() => asks(of({ secret: { name: "KEY", kind: "env" } }))).toThrow();
+  });
+
   it("shows a picture or a page with a question and each option, and asks anew when one changes", () => {
     const args = {
       questions: [

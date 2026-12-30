@@ -214,6 +214,18 @@ describe("Cloudflare test copy deployments", () => {
     );
   });
 
+  it("lets a test copy use Cloudflare's video tool, as it is and nothing beside it", async () => {
+    const media = { name: "MEDIA", type: "media" };
+    await allowed("PUT", script, upload({ ...captured, bindings: [...captured.bindings, media] }));
+    await refused(
+      "PUT",
+      script,
+      upload({ bindings: [...captured.bindings, { ...media, bucket_name: "cloud-agents-files" }] }),
+      "MEDIA",
+    );
+    await refused("PUT", "workers/scripts/kb-view", upload({ bindings: [media] }), "MEDIA");
+  });
+
   it.each([
     "d1",
     "kv_namespace",

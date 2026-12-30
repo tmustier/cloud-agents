@@ -1,4 +1,10 @@
-import { Button, ButtonLink, Input, SegmentedControl } from "@earendil-works/elanor-react";
+import {
+  Button,
+  ButtonLink,
+  CopyButton,
+  Input,
+  SegmentedControl,
+} from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
@@ -124,18 +130,18 @@ export function AccountForm({
 }
 
 function CopyAddress({ address }: { address: string }) {
-  const [isCopied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
   return (
     <li>
       Copy this address.
       <code>{address}</code>
-      <button
-        type="button"
-        className="plain"
-        onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}
-      >
-        {isCopied ? "Copied" : "Copy"}
-      </button>
+      {manual ? (
+        <span role="status">Couldn’t copy. Select the address above and copy it manually.</span>
+      ) : (
+        <CopyButton className="plain" value={address} onCopyError={() => setManual(true)}>
+          Copy
+        </CopyButton>
+      )}
     </li>
   );
 }
@@ -171,14 +177,22 @@ const isWhole = (app: OwnApp) => Object.values(trimmed(app)).every((part) => par
 /** The steps to the owner's own sign-in to Gmail, which sends what they approve. */
 export function SenderForm({
   setup: { redirectUri, setup },
+  typed,
+  onType,
   give,
   onClose,
 }: {
   setup: SenderSetup;
+  typed: OwnApp | undefined;
+  onType: (app: OwnApp) => void;
   give: (app: OwnApp) => Promise<void>;
   onClose: () => void;
 }) {
-  const [app, setApp] = useState(NO_APP);
+  const [app, setApp] = useState(typed ?? NO_APP);
+  const change = (next: OwnApp) => {
+    setApp(next);
+    onType(next);
+  };
   return (
     <Form
       label="Sign in to Google"
@@ -198,7 +212,7 @@ export function SenderForm({
         </li>
         <li>Paste the ID and secret it shows.</li>
       </ol>
-      <AppFields app={app} onChange={setApp} />
+      <AppFields app={app} onChange={change} />
       <p className="quiet">
         This lets cloud-agents manage drafts and send, not open your other mail. If Google says the
         app isn’t verified, press “Advanced” and go on: the app is your own.
@@ -210,14 +224,22 @@ export function SenderForm({
 /** The steps to make an app of your own at a provider, whose id and secret go in here. */
 export function OwnAppForm({
   needed,
+  typed,
+  onType,
   give,
   onClose,
 }: {
   needed: NeededApp;
+  typed: OwnApp | undefined;
+  onType: (app: OwnApp) => void;
   give: (app: OwnApp | "other") => Promise<void>;
   onClose: () => void;
 }) {
-  const [app, setApp] = useState(NO_APP);
+  const [app, setApp] = useState(typed ?? NO_APP);
+  const change = (next: OwnApp) => {
+    setApp(next);
+    onType(next);
+  };
   const other = useAction();
   return (
     <Form
@@ -240,7 +262,7 @@ export function OwnAppForm({
         </li>
         <li>Paste the client ID and secret it shows.</li>
       </ol>
-      <AppFields app={app} onChange={setApp} />
+      <AppFields app={app} onChange={change} />
       {needed.hasOther && (
         <>
           <button

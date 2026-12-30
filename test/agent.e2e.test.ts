@@ -1072,6 +1072,47 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
   });
 
+  it("takes a secret off a page for an agent, which uses it without having read it", async ({
+    expect,
+  }) => {
+    const secret = `E2E_KEPT_${RUN.toUpperCase()}`;
+    const { json: secrets } = await api("GET", "/secrets");
+    for (const { name } of Array.isArray(secrets) ? secrets.filter(isJsonObject) : []) {
+      if (typeof name === "string" && name.startsWith("E2E_KEPT_")) {
+        await api("DELETE", `/secrets/${name}`);
+      }
+    }
+    // The page turns it round, so that nothing the agent is told or runs has the value itself.
+    const backwards = `${crypto.randomUUID()}-tpek`;
+    const value = backwards.split("").toReversed().join("");
+    const form = `<button>Create</button><div id=made></div><script>document.querySelector("button").onclick = () => setTimeout(() => { made.innerHTML = "<p>Client secret</p><p>" + "${backwards}".split("").reverse().join("") + "</p>"; }, 500);</script>`;
+    const open = [
+      "mkdir -p /tmp/keys && cd /tmp/keys",
+      `echo '${form}' > index.html`,
+      "(python3 -m http.server 8378 --bind 127.0.0.1 > /dev/null 2>&1 &)",
+      "sleep 1",
+      "agent-browser open http://localhost:8378/ > /dev/null",
+      "echo opened",
+    ].join("; ");
+    const { agentId, status } = await runAgent(
+      [
+        `Run this in bash, exactly: ${open}`,
+        `Then call keep_secret with site localhost, press Create, label Client secret, name ${secret} and kind env.`,
+        `Then run this in bash, exactly: agent-browser snapshot; echo turned=$(printf %s "$${secret}" | rev); printf 'plain=%s\\n' "$${secret}"`,
+        "Then reply with DONE.",
+      ].join("\n"),
+      { model: SONNET },
+    );
+    expect(status).toBe("done");
+    const results = await resultsOf(agentId);
+    expect(results).toContain(`It has ${value.length} characters`);
+    expect(results).toContain("Client secret");
+    expect(results).toContain(`turned=${backwards}`);
+    expect(results).toContain(`plain=[${secret}]`);
+    expect(results).not.toContain(value);
+    expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
+  });
+
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
     const { agentId, status } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",
@@ -1463,6 +1504,65 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       // agent-default (not a user rule): 2026-12-28
       { timeout: 60_000, interval: 3000 },
     );
+  });
+
+  it("restores the latest edit from R2 when the workspace archive cannot fit on disk", async ({
+    expect,
+  }) => {
+    // A named Chrome profile disables Cloudflare container snapshots, so only R2 can restore the files.
+    const profile = `disk-${RUN}`;
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    try {
+      const started = await api("POST", "/agents", {
+        profile,
+        ...QUICK,
+        task: "Reply ok, no tools.",
+      });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      let shell = terminal(id, expect);
+      try {
+        await shell.see('{"type":"live"}');
+        shell.type(
+          [
+            "cd /workspace",
+            "dd if=/dev/urandom of=payload bs=1M count=64 status=none",
+            "sha256sum payload > checksum",
+            "echo before > revision",
+            "sync",
+            "fallocate -l $(($(stat -f -c '%a*%S' /tmp) - 24*1024*1024)) /tmp/ballast",
+            "sync",
+            "probe() { LC_ALL=C fallocate -l $(stat -c %s payload) /tmp/probe 2>&1; rm -f /tmp/probe; }",
+            "probe; echo disk-''tested\r",
+          ].join(" && "),
+        );
+        await shell.see("disk-tested");
+        expect(shell.output()).toContain("No space left on device");
+        expect(await api("POST", `/agents/${id}/checkpoint-sandbox`)).toMatchObject({
+          status: 200,
+          json: { workspace: { r2Key: expect.any(String) } },
+        });
+        shell.type("echo after > revision && probe && echo edit-''ready\r");
+        await shell.see("edit-ready");
+        expect(shell.output().match(/No space left on device/g)).toHaveLength(2);
+        expect(await api("POST", `/agents/${id}/stop-sandbox`)).toMatchObject({ status: 200 });
+        shell.close();
+        expect((await api("GET", `/agents/${id}`)).json).toMatchObject({ sandbox: false });
+        shell = terminal(id, expect);
+        await shell.see('{"type":"live"}');
+        shell.type(
+          "test ! -e /tmp/ballast && grep -qx after revision && sha256sum -c checksum && echo restore-''ok\r",
+        );
+        await shell.see("restore-ok");
+      } finally {
+        shell.close();
+        await api("POST", `/agents/${id}/stop`);
+      }
+    } finally {
+      await api("DELETE", `/profiles/${profile}`);
+    }
   });
 
   it("gives an agent its files back, and tells it, when its sandbox ends while it works", async ({

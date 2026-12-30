@@ -179,7 +179,7 @@ Admin and member differ in Members: non-admins can read the directory and the de
 
 **Access and sharing.** Each member has their own copy of everything but the member list and the workspace default. There are no workspace-wide keys or secrets. Changing “Who can open new agents” changes how every member's future agents are shared and none that exist. An admin cannot see or change another member's sign-ins, keys, connections or secrets.
 
-**What is kept, and where.** Credentials, connections, contact details and projects are saved for the member on the Worker. The directory and workspace default are shared. Voice is local. Normal form drafts are not stored.
+**What is kept, and where.** Credentials, connections, contact details and projects are saved for the member on the Worker. The directory and workspace default are shared. Voice is local. Normal form drafts are not stored. An app’s ID and secret in Connections stay in the open page’s memory while its reader looks elsewhere in it, until they are saved or the page is reloaded.
 
 **Parents and children.** No effect. A child agent gets what its parent's owner has.
 

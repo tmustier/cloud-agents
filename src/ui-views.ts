@@ -7,10 +7,14 @@
 import { MAP_PHOTOS_DEFAULT } from "./agent-rules.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "./work-views.ts";
+import { SIGN_IN_VIEW_TYPE } from "./sign-in-view.ts";
 
 export const UI_VIEW_KINDS = ["map", "desktop", "file"] as const;
 
 export type UiViewKind = (typeof UI_VIEW_KINDS)[number];
+
+/** Every kind in a conversation: also what the platform shows by itself. */
+export type ShownViewKind = UiViewKind | "sign-in";
 
 /** What the MIME types of all native views start with. */
 export const UI_VIEW_TYPES = "application/vnd.cloud-agents.";
@@ -20,7 +24,7 @@ const KIND_SET: ReadonlySet<string> = new Set(UI_VIEW_KINDS);
 export const isUiViewKind = (value: string): value is UiViewKind => KIND_SET.has(value);
 
 /** MIME type stored in R2 for a native view kind. */
-export function uiViewType(kind: UiViewKind): string {
+export function uiViewType(kind: ShownViewKind): string {
   switch (kind) {
     case "map":
       return MAP_VIEW_TYPE;
@@ -28,16 +32,18 @@ export function uiViewType(kind: UiViewKind): string {
       return DESKTOP_VIEW_TYPE;
     case "file":
       return FILE_VIEW_TYPE;
+    case "sign-in":
+      return SIGN_IN_VIEW_TYPE;
   }
 }
 
 /** Returns the native view kind for an R2 content-type, or undefined when not a native view. */
-export function uiViewKind(contentType: string): UiViewKind | undefined {
+export function uiViewKind(contentType: string): ShownViewKind | undefined {
   const match = /^application\/vnd\.cloud-agents\.([a-z0-9-]+)\+json(?:$|;)/i.exec(
     contentType.trim(),
   );
   const kind = match?.[1]?.toLowerCase();
-  return kind !== undefined && isUiViewKind(kind) ? kind : undefined;
+  return kind === "sign-in" || (kind !== undefined && isUiViewKind(kind)) ? kind : undefined;
 }
 
 export const isUiView = (contentType: string): boolean => uiViewKind(contentType) !== undefined;

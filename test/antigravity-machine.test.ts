@@ -336,7 +336,7 @@ describe("the conversation, for the CLI", () => {
     });
     expect(shownStep(write)).toEqual({
       name: "write",
-      arguments: { path: "/w/note.txt" },
+      arguments: { path: "/w/note.txt", content: "hello" },
     });
     const search = step({
       title: '"Node LTS" on Web',

@@ -39,12 +39,6 @@ function fake<T>(parts: unknown): T {
   return parts as T;
 }
 
-class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
-  constructor(_length: number) {
-    super();
-  }
-}
-
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
 function setUp({
   withProfile = false,
@@ -136,14 +130,14 @@ function setUp({
       });
     }
     if (command.includes("codes=")) {
-      return state.packFails ? "" : String(state.files.length);
+      return state.files || "\0";
     }
     if (command.includes("zstd -dc | tar -x -C /workspace")) {
-      const packed = await new Response(stdin).text();
+      const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
     }
     if (command.includes("-cnewer")) {
-      return state.hasChanged ? "/workspace/a\n" : "";
+      return state.hasChanged ? "./a\nchecked\n" : "checked\n";
     }
     if (command.includes("readlink -f /workspace")) {
       state.whileRestoring();
@@ -260,7 +254,10 @@ function setUp({
       const exitCode = isFailing ? 1 : 0;
       return {
         stdout: new Blob([text]).stream(),
-        stderr: new Blob([isFailing ? "it broke" : ""]).stream(),
+        kill: () => {},
+        stderr: new Blob([
+          isFailing ? "it broke" : `\narchive-bytes:${new Blob([text]).size}\n`,
+        ]).stream(),
         exitCode: Promise.resolve(exitCode),
         output: async () => ({
           stdout: new TextEncoder().encode(text).buffer,
@@ -280,7 +277,7 @@ function setUp({
       const text = r2.get(key);
       return text === undefined ? null : { body: new Blob([text]).stream() };
     },
-    put: async (key: string, body: ReadableStream) => {
+    put: async (key: string, body: BodyInit) => {
       await state.whileUploading();
       r2.set(key, await new Response(body).text());
     },
@@ -396,7 +393,6 @@ describe("workspace backups", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -1646,7 +1642,6 @@ describe("starting from an earlier setup", () => {
     const { sandbox, state, r2 } = setUpProject();
     r2.set(FIRST, "work");
     Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
     await sandbox.ready();
     expect(state.starts).toEqual(["image"]);
     expect(state.files).toBe("work");

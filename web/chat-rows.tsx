@@ -68,6 +68,9 @@ const DesktopShown = lazy(() =>
   import("./work-views.tsx").then((m) => ({ default: m.DesktopShown })),
 );
 const FileShown = lazy(() => import("./work-views.tsx").then((m) => ({ default: m.FileShown })));
+const SignedInShown = lazy(() =>
+  import("./signed-in.tsx").then((m) => ({ default: m.SignedInShown })),
+);
 const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
 import type { Shot } from "./pictures.tsx";
 import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
@@ -492,6 +495,8 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
               <MapView {...shown} name={name} />
             ) : kind === "desktop" ? (
               <DesktopShown {...shown} agent={agent} />
+            ) : kind === "sign-in" ? (
+              <SignedInShown {...shown} />
             ) : (
               <FileShown {...shown} agent={agent} />
             )}
