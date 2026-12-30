@@ -4484,6 +4484,7 @@ export class Agent extends DurableObject<Env> {
       status: "idle",
       workspaceSharing: await exports.Directory.getByName("directory").defaultSharing(),
     });
+    this.ctx.storage.kv.put("record", record);
     this.#assigned(record);
     this.#ownerCache = of.owner;
     await this.harness.root({ agent: { cwd: this.#folder() } });
