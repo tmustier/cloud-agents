@@ -192,6 +192,7 @@ The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.
 - `npm run dev:pi` adds a Pi with the plugin in `clients/pi-roam`, signed in to that Worker. It prints what to open and press.
 - `npm run test:ui -- [seconds] [width] [height]` explores that page by itself with [Bombadil](https://github.com/antithesishq/bombadil), pressing as a finger does, and says which rule of `test/ui/page.rules.ts` broke and after which presses. The rules say what always holds, such as that nothing lies over the buttons. A bug on screen is worth a rule there.
 - `node scripts/preview-page.mjs` serves the page with invented agents, which are at the top of the script.
+- `npm run phone -- help` lists what an iPhone simulator can do with such a page. It is rented from [Limrun](https://docs.limrun.com) with the secret `LIMRUN_API_KEY`, and reaches this machine through a tunnel. An iPhone that nobody uses ends after 8 minutes, any after 45 (agent defaults, not requested).
 
 ## Deploy
 
