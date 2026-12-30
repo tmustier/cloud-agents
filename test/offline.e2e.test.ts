@@ -7878,7 +7878,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`(() => {
         sessionStorage.setItem("signed-in-at", String(Date.now()));
         const ask = window.fetch;
-        window.fetch = (url, init) => url === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+        window.fetch = (url, init) => String(url).split("?")[0] === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
       })()`);
       await page.run(visibility(false));
       await until(`window.microphone.readyState === "ended"`);
