@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { RefObject } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
-import { fetchForOwner } from "./owner.ts";
+import { checkOwner, fetchForOwner } from "./owner.ts";
 import { onForget } from "./kept.ts";
 
 /** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
@@ -22,7 +22,6 @@ type Kept = {
 type Pending = { result: Promise<Media | undefined>; stop: AbortController; users: number };
 const held = new Map<string, Kept>();
 const coming = new Map<string, Pending>();
-let signedIn = 0;
 
 export function keptPicture(src: string) {
   const one = held.get(src);
@@ -74,40 +73,50 @@ export function keepUpload(
   makeRoom(src);
 }
 
+function pictureName(response: Response): string | undefined {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(
+    response.headers.get("content-disposition") ?? "",
+  )?.[1];
+  try {
+    return encoded === undefined ? undefined : decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
+}
+
 async function read(src: string, signal: AbortSignal): Promise<Media | undefined> {
-  const during = signedIn;
   const response = await fetchForOwner(src, { signal });
   if (!response.ok) {
     return undefined;
   }
   const blob = await response.blob();
   signal.throwIfAborted();
-  const url = URL.createObjectURL(blob);
+  const name = pictureName(response);
   const image = new Image();
-  image.src = url;
+  const url = URL.createObjectURL(blob);
+  const release = () => URL.revokeObjectURL(url);
+  signal.addEventListener("abort", release);
   try {
+    image.src = url;
     await image.decode();
+    checkOwner();
+    signal.throwIfAborted();
   } catch {
-    URL.revokeObjectURL(url);
+    if (!signal.aborted) {
+      release();
+    }
     return undefined;
-  }
-  if (during !== signedIn || signal.aborted) {
-    URL.revokeObjectURL(url);
-    return undefined;
+  } finally {
+    signal.removeEventListener("abort", release);
   }
   const size = { width: image.naturalWidth, height: image.naturalHeight };
   const media = { url, size };
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(
-    response.headers.get("content-disposition") ?? "",
-  )?.[1];
   held.set(src, {
     media,
     blob,
     bytes: blob.size,
     users: 0,
-    ...(encoded !== undefined && {
-      file: { name: decodeURIComponent(encoded), contentType: blob.type },
-    }),
+    ...(name !== undefined && { file: { name, contentType: blob.type } }),
   });
   makeRoom(src);
   return media;
@@ -280,7 +289,6 @@ export function useMedia(src: string, visible: boolean): Media | undefined | nul
 }
 
 onForget(() => {
-  signedIn += 1;
   for (const { stop } of coming.values()) {
     stop.abort();
   }
