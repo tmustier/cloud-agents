@@ -1247,7 +1247,6 @@ p.under {
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   align-items: center;
-  column-gap: 12px;
   padding: 6px 16px;
   color: inherit;
   text-decoration: none;
@@ -10577,7 +10576,7 @@ fieldset.does {
 }
 
 /* The same columns in every row: the name, how many it started, whose it is and the mark. */
-/* Keep min-block-size on .row, not on .row > a: WebKit caches a nested grid item's height when it has a definite min-block-size, so narrowed two-line rows stay stuck at one-line height and overlap the name. */
+/* Keep min-block-size and column-gap off .row > a: WebKit caches a nested grid item's height with a definite min-block-size, and mis-sizes spanning two-line rows when a subgrid overrides its parent's column-gap. */
 .list .row {
   grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto;
   min-block-size: 48px;
@@ -10624,6 +10623,7 @@ fieldset.does {
 .list a > :is(.sign, .state) {
   grid-column: 4;
   justify-self: end;
+  margin-inline-start: 12px;
 }
 
 .list .line {
@@ -10646,6 +10646,7 @@ fieldset.does {
 
 .list .row > .started {
   grid-area: 1 / 2;
+  margin-inline-start: 4px;
 }
 
 .started {
