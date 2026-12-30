@@ -631,10 +631,10 @@ const appSteps = (
 ): string =>
   [
     `It goes through an app of your owner's at ${name}, which there isn't yet. To make it:`,
-    `1. Open ${setup} in Chrome, signed in as your owner.`,
+    `1. Open ${setup} in Chrome, signed in as your owner with the account this is for. If nobody is, show them the desktop with \`ui\` once Google's sign-in is open: it may want letters typed from a picture, then their password. This machine and its Chrome stop after a few quiet minutes, so have a schedule run a script every 3 minutes that prints something once the page's address is the one above: it keeps the page open for them and wakes you when they are in.`,
     `2. ${purpose === "send" ? "Make a client for a web application, with the switch for AI agents off, in a project that has the Gmail API turned on" : "Make a client for a web application"}, with this redirect address: ${redirectUri}`,
     `3. Leave the button that makes it to keep_secret: press "${purpose === "send" ? "Create" : "Continue"}", label "Client secret", app {"connector":"${connector}","for":"${purpose}","idLabel":"Client ID"}.`,
-    "4. Call connect_account again.",
+    "4. Call connect_account again. If the sign-in then asks for a passkey, which is on your owner's own device, `connect` in ask_owner lets them finish it there with one press. Signing them out of this Chrome afterwards doesn't end the connection.",
   ].join("\n");
 
 const failed = (text: string) => ({
