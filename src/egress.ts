@@ -408,6 +408,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (url.pathname === NETWORK_CHECK_PATH) {
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === "/knowledge-base") {
+      const { target, agentId: caller } = this.ctx.props;
+      if (target !== "sandbox" || !caller || url.port || url.search || request.method !== "GET") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const mounted = await exports.Agent.getByName(caller).loadKnowledgeBase();
+      return new Response(null, { status: mounted ? 204 : 503 });
+    }
     if (url.pathname === "/choice") {
       const { target, owner, agentId: caller } = this.ctx.props;
       if (target !== "sandbox" || !caller || url.port || url.search) {

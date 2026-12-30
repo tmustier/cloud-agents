@@ -110,6 +110,11 @@ function setUp({
     environmentFails: false,
     environmentThrows: false,
     versionFails: false,
+    kbHeads: 0,
+    kbGets: 0,
+    kbReused: false,
+    kbShort: false,
+    kbReplace: "",
     secrets: "",
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
@@ -241,7 +246,12 @@ function setUp({
         state.environments.push(command);
       }
       state.commands.push(command);
+      if (args.includes("kb") && args.length === 6) {
+        state.kbReplace = args[2] ?? "";
+      }
       const isFailing =
+        (state.kbShort && args.includes("kb") && args.length === 6) ||
+        (!state.kbReused && args.includes("kb") && args.length === 5) ||
         (!state.settles && command.includes("readlink -f /workspace")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
@@ -319,7 +329,16 @@ function setUp({
       state.routingOff.push(props.routingOff);
       return fake<Fetcher>({});
     },
-    kb: fake<R2Bucket>({ head: async () => null, get: async () => null }),
+    kb: fake<R2Bucket>({
+      head: async (key: string) => {
+        state.kbHeads++;
+        return { key, etag: "current" };
+      },
+      get: async (key: string) => {
+        state.kbGets++;
+        return { key, etag: "current", size: 123, body: new Blob().stream() };
+      },
+    }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
     saveWorkspaceRecord: async (record) => {
@@ -399,6 +418,63 @@ describe("workspace backups", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  it("leaves the KB alone at startup, shares one download between readers and reuses it after restore", async () => {
+    const { state, sandbox } = setUp();
+    expect(await sandbox.loadKnowledgeBase()).toBe(false);
+    await sandbox.ready();
+    expect(state.entrypoint).toContain("/run/kb-on-demand");
+    expect(state.kbHeads).toBe(0);
+    expect(state.kbGets).toBe(0);
+    expect(await Promise.all([sandbox.loadKnowledgeBase(), sandbox.loadKnowledgeBase()])).toEqual([
+      true,
+      true,
+    ]);
+    expect(state.kbHeads).toBe(1);
+    expect(state.kbGets).toBe(1);
+    state.takesSnapshots = true;
+    await sandbox.stop();
+    state.kbReused = true;
+    await sandbox.ready();
+    expect(state.kbHeads).toBe(1);
+    expect(await sandbox.loadKnowledgeBase()).toBe(true);
+    expect(state.kbHeads).toBe(2);
+    expect(state.kbGets).toBe(1);
+    expect(
+      state.events.flatMap((event) => (event.event === "sandbox_kb" ? [event.kbBytes] : [])),
+    ).toEqual([123, 0]);
+  });
+
+  it.runIf(process.platform === "linux")(
+    "rejects a short KB download before replacing the image and retries on the next request",
+    async () => {
+      const { state, sandbox } = setUp();
+      state.kbShort = true;
+      await sandbox.ready();
+      expect(await sandbox.loadKnowledgeBase()).toBe(false);
+      const dir = mkdtempSync(join(tmpdir(), "kb-"));
+      try {
+        mkdirSync(join(dir, "kb"));
+        writeFileSync(join(dir, "kb/image.sqfs"), "old");
+        writeFileSync(join(dir, "kb/image.etag"), "old");
+        expect(() =>
+          execFileSync(
+            "sh",
+            ["-c", state.kbReplace.replaceAll("/opt/kb", `${dir}/kb`), "kb", "current", "123"],
+            { input: "half", stdio: "pipe" },
+          ),
+        ).toThrow("image cut short");
+        expect(readFileSync(join(dir, "kb/image.sqfs"), "utf8")).toBe("old");
+        expect(() => readFileSync(join(dir, "kb/next.sqfs"))).toThrow("ENOENT");
+        expect(() => readFileSync(join(dir, "kb/image.etag"))).toThrow("ENOENT");
+        state.kbShort = false;
+        expect(await sandbox.loadKnowledgeBase()).toBe(true);
+        expect(state.kbGets).toBe(2);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
     const { sandbox, state } = setUp({ withProfile: true });

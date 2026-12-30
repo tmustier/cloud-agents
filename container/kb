@@ -1,6 +1,13 @@
 #!/bin/sh
-# The owner's knowledge base. The platform mounts its published snapshot at /opt/kb/store when the sandbox starts;
-# wait for it on first use, then run the store's own kb command.
+if [ -e /run/kb-on-demand ] && [ ! -e /run/kb-mounted ]; then
+  echo 'kb: loading the knowledge base…' >&2
+  status=$(curl -q -sS --cacert /etc/cloudflare/certs/cloudflare-containers-ca.crt -o /dev/null -w '%{http_code}' https://environment.cloud-agents.internal/knowledge-base)
+  if [ "$status" != 204 ] || [ ! -e /opt/kb/store/REVISION ]; then
+    echo "kb: could not load the knowledge base (HTTP $status). Run kb again to retry." >&2
+    exit 1
+  fi
+  touch /run/kb-mounted
+fi
 i=0
 while [ ! -e /opt/kb/store/REVISION ]; do
   if [ -e /opt/kb/.failed ]; then echo "kb: the knowledge base snapshot failed to load: $(cat /opt/kb/.failed)" >&2; exit 1; fi

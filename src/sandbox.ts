@@ -413,6 +413,7 @@ export class Sandbox {
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
   #isPrepared = false;
+  #loadingKb: Promise<boolean> | undefined;
   readonly #secrets: () => Promise<string>;
   /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
@@ -1678,10 +1679,6 @@ CHECK`);
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
-        const kb = this.#loadKb().then(
-          (bytes) => (bytes === undefined ? undefined : { ms: Date.now() - begun, bytes }),
-          () => undefined,
-        );
         const project =
           this.#project.get() === undefined
             ? Promise.resolve(undefined)
@@ -1696,7 +1693,7 @@ CHECK`);
                 (said) => parseNetworkWait(said),
                 () => undefined,
               );
-        void Promise.all([project, kb, network]).then(([projectMs, kbLoad, wait]) =>
+        void Promise.all([project, network]).then(([projectMs, wait]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
@@ -1704,8 +1701,6 @@ CHECK`);
             networkMs: wait?.ms,
             ...(wait?.fails !== undefined && { networkFails: wait.fails }),
             projectMs,
-            kbMs: kbLoad?.ms,
-            kbBytes: kbLoad?.bytes,
           }),
         );
         if (!isForScript) {
@@ -2198,6 +2193,30 @@ CHECK`);
     const problem = `The files saved at ${new Date(backup.savedAt).toISOString()} could not be restored, so the sandbox was not started. The backup is untouched. ${reason}`;
     await this.#restored(problem);
     throw new Error(problem);
+  }
+
+  /** Mounts the published store for the first kb command on a running machine. */
+  loadKnowledgeBase(): Promise<boolean> {
+    if (!this.#machine.running) {
+      return Promise.resolve(false);
+    }
+    if (!this.#loadingKb) {
+      const begun = Date.now();
+      this.#loadingKb = this.#loadKb()
+        .then((bytes) => {
+          this.#record({
+            event: "sandbox_kb",
+            instance: this.#running,
+            kbMs: Date.now() - begun,
+            kbBytes: bytes,
+          });
+          return bytes !== undefined;
+        })
+        .finally(() => {
+          this.#loadingKb = undefined;
+        });
+    }
+    return this.#loadingKb;
   }
 
   /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
