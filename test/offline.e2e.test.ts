@@ -1314,7 +1314,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await asked(id);
       const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
       await chat.during(async () => {
-        const send = `[...document.querySelectorAll(".chat .approval button")].find((one) => one.innerText.trim() === "Send")`;
+        const send = `[...document.querySelectorAll(".chat .approval button")].find((one) => /^Send(\\s+Y)?$/.test(one.innerText.trim()))`;
         await chat.until(`${send} !== undefined`);
         await chat.until(`!document.body.innerText.includes("Redirect Notice")`);
         await act?.(chat);

@@ -77,6 +77,13 @@ export async function chromeAddress(): Promise<string> {
   return (await shared).address;
 }
 
+/**
+ * Chrome on Linux asks the kernel for its input devices, so without this `(hover: hover)` depends on the machine: a
+ * Cloudflare sandbox has no pointer and a Sailbox has a mouse. 2 is Blink's HoverType for hover, 4 its PointerType for fine.
+ */
+const A_MOUSE =
+  "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
+
 async function startChrome(): Promise<Browser> {
   const path = process.env["CHROME_PATH"] ?? PLACES.find((place) => existsSync(place));
   if (path === undefined) {
@@ -91,6 +98,7 @@ async function startChrome(): Promise<Browser> {
       "--use-fake-ui-for-media-stream",
       "--use-fake-device-for-media-stream",
       "--no-first-run",
+      A_MOUSE,
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
       "about:blank",
