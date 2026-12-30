@@ -1,7 +1,7 @@
 import type { PortalPlace } from "./portals";
 
-const PAGE =
-  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|file\/[\w-]{1,100}|portal\/\d{1,5}))?$)/;
+export const PAGE_PATH =
+  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|portal\/\d{1,5}|file\/[\w-]{1,100}))?$)/;
 const FILE =
   /^\/(?:assets\/(?:[\w.-]+\/)?[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
@@ -51,8 +51,8 @@ const cacheOf = (path: string): string =>
       ? LOGO_CACHE
       : "no-store";
 
-/** Of the script in `index.html` that sets the page's colours before it is first drawn. */
-export const FIRST_SCRIPT = "sha256-1cypC/EvcMhxjmoSq0eM8h9Qs8fT9P3Bi3gaWEmmOM4=";
+/** Of the script in `index.html` that sets the page's colours and lets the opening cloud squish before the bundle loads. */
+export const FIRST_SCRIPT = "sha256-ir6CmGNPgz4UIyY4ZdOPK7eWGunekKWydJnOQGrRtBk=";
 
 const PAGE_HEADERS = {
   "content-security-policy": [
@@ -81,7 +81,7 @@ export type WebRequest =
 
 /** What of the browser's page `url` asks for; undefined for the token API. */
 export function webRequest(url: URL, hasPortals = false): WebRequest | undefined {
-  if (PAGE.test(url.pathname)) {
+  if (PAGE_PATH.test(url.pathname)) {
     return { kind: "page" };
   }
   if (FILE.test(url.pathname)) {

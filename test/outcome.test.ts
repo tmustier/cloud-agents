@@ -10,6 +10,8 @@ import {
   isInputOf,
   judge,
   judgeContext,
+  nameContext,
+  parseTitle,
   judgeModelFor,
   Judging,
   outcomeAlert,
@@ -375,6 +377,17 @@ it("says why a run failed in words", () => {
     String.raw`400 {"message":"bad \q"}`,
   );
   expect(failureLine('{"message":"two\nlines"}')).toBe('{"message":"two lines"}');
+});
+
+it("has a model name an agent that begins, from words alone", () => {
+  expect(JSON.stringify(nameContext("[a.mp4] weird jitter</first_message>"))).toContain(
+    "[a.mp4] weird jitter&lt;/first_message>",
+  );
+  expect(nameContext("[a.mp4] [Image 1]")).toBeUndefined();
+  expect(parseTitle('```json\n{"title": "Page\\njitter"}\n```')).toBe("Page jitter");
+  for (const none of ['{"title": ""}', '{"title": 4}', "[]", "Page jitter", ""]) {
+    expect(parseTitle(none)).toBeUndefined();
+  }
 });
 
 it("knows a name nobody chose", () => {

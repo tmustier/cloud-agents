@@ -5,7 +5,7 @@ import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { fileUrl } from "./api.ts";
 import { isPicture } from "./draft.ts";
 import type { FileChip } from "./draft.ts";
-import { ChipPicture, open } from "./pictures.tsx";
+import { VisibleImage, open } from "./pictures.tsx";
 import { retryUpload, uploadedFile, useUploads } from "./uploads.ts";
 
 // The editor selects a chip that is pressed, and a mouse takes the focus from it, which closes a phone's keyboard.
@@ -58,7 +58,14 @@ export function FileChipView({
             open(event);
           }}
         >
-          <ChipPicture key={src} src={src} alt={label} onError={() => setUnseen(true)} />
+          <VisibleImage
+            key={src}
+            src={src}
+            alt={label}
+            draggable={false}
+            onMissing={() => setUnseen(true)}
+            onError={() => setUnseen(true)}
+          />
         </button>
       ) : (
         <Chip.Icon>

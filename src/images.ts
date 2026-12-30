@@ -183,8 +183,15 @@ type Place = {
 /** What the last request carried: images among those saved up to `through` that it left out are not sent again. */
 type Carried = { through: number; ids: ReadonlySet<string> };
 
-/** Pieces of base64 from the bytes of `body`, which start at a piece of an image kept as bytes or as `text`. */
-async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): AsyncIterable<string> {
+/**
+ * Pieces of base64 from the `length` bytes of `body`, which start at a piece of an image kept as bytes or as `text`.
+ * Fails on fewer or more bytes.
+ */
+async function* piecesOf(
+  body: ReadableStream<Uint8Array>,
+  length: number,
+  text: boolean,
+): AsyncIterable<string> {
   const unit = text ? CHUNK : PIECE_BYTES;
   const encode = (bytes: Uint8Array) =>
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
@@ -192,7 +199,12 @@ async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): Async
     );
   let held: Array<Uint8Array> = [];
   let heldSize = 0;
+  let read = 0;
   for await (const chunk of body) {
+    read += chunk.byteLength;
+    if (read > length) {
+      throw new Error(`R2 gave more than the ${length} bytes asked for`);
+    }
     held.push(chunk);
     heldSize += chunk.byteLength;
     if (heldSize < unit) {
@@ -205,6 +217,9 @@ async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): Async
     }
     held = at < all.length ? [all.subarray(at)] : [];
     heldSize = all.length - at;
+  }
+  if (read < length) {
+    throw new Error(`R2 gave ${read} of ${length} bytes`);
   }
   if (heldSize > 0) {
     yield encode(Buffer.concat(held));
@@ -281,7 +296,8 @@ export class SqlImageStore implements ImageStore {
   }
 
   async *read(id: string): AsyncIterable<string> {
-    const pieces = Math.ceil((this.#place(id)?.size ?? Infinity) / CHUNK);
+    const place = this.#place(id);
+    const pieces = Math.ceil((place?.size ?? Infinity) / CHUNK);
     for (let seq = 0; seq < pieces; seq++) {
       const [chunk] = this.#storage.sql
         .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
@@ -290,7 +306,9 @@ export class SqlImageStore implements ImageStore {
         // It may have gone to R2 since the last piece.
         const cold = this.#place(id)?.cold;
         if (cold !== undefined) {
-          yield* this.#readCold(cold, seq);
+          yield* this.#readCold(id, cold, seq);
+        } else if (place !== undefined) {
+          throw new Error(`Stored image ${id} lacks piece ${seq}`);
         }
         return;
       }
@@ -309,23 +327,38 @@ export class SqlImageStore implements ImageStore {
         return;
       }
       const place = this.#place(id);
-      if (place?.cold !== undefined) {
+      if (place?.cold !== undefined && !place.hot) {
+        const clear = () =>
+          this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+        clear();
         let seq = 0;
-        for await (const piece of this.#readCold(place.cold, 0)) {
-          this.#storage.sql.exec(
-            "INSERT OR IGNORE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
-            id,
-            seq++,
-            packed(piece),
-          );
+        let size = 0;
+        try {
+          for await (const piece of this.#readCold(id, place.cold, 0)) {
+            this.#storage.sql.exec(
+              "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+              id,
+              seq++,
+              packed(piece),
+            );
+            size += piece.length;
+          }
+          if (size !== place.size) {
+            throw new Error(
+              `Image ${id} came back from R2 with ${size} of ${place.size} characters`,
+            );
+          }
+        } catch (error: unknown) {
+          if (this.#place(id)?.hot !== true) {
+            clear();
+          }
+          throw error;
         }
-        if (seq === Math.ceil(place.size / CHUNK)) {
-          this.#storage.sql.exec(
-            "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
-            this.#nextUse(),
-            id,
-          );
-        }
+        this.#storage.sql.exec(
+          "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
+          this.#nextUse(),
+          id,
+        );
       }
       return next();
     };
@@ -354,15 +387,24 @@ export class SqlImageStore implements ImageStore {
     };
   }
 
-  async *#readCold(cold: NonNullable<Place["cold"]>, from: number): AsyncIterable<string> {
+  async *#readCold(
+    id: string,
+    cold: NonNullable<Place["cold"]>,
+    from: number,
+  ): AsyncIterable<string> {
     const skipped = from * (cold.text ? CHUNK : PIECE_BYTES);
-    if (this.#cold === undefined || skipped >= cold.length) {
+    if (skipped >= cold.length) {
       return;
     }
-    const body = await this.#cold.get(cold.object, cold.start + skipped, cold.length - skipped);
-    if (body !== undefined) {
-      yield* piecesOf(body, cold.text);
+    if (this.#cold === undefined) {
+      throw new Error(`Image ${id} is in R2, which this store can't reach`);
     }
+    const length = cold.length - skipped;
+    const body = await this.#cold.get(cold.object, cold.start + skipped, length);
+    if (body === undefined) {
+      throw new Error(`R2 lacks object ${cold.object}, which holds image ${id}`);
+    }
+    yield* piecesOf(body, length, cold.text);
   }
 
   #nextUse(): number {

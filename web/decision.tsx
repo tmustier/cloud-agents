@@ -10,7 +10,7 @@ import { prefersReducedMotion } from "./held.tsx";
 import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
 import { mediaNow } from "./media.ts";
-import { Picture } from "./pictures.tsx";
+import { Picture, VisibleImage } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a phone's screen, which a page is drawn at before it is made small.
@@ -666,8 +666,8 @@ function Large({ src, alt }: { src: string; alt: string }) {
       aria-disabled={fit === other}
       onClick={() => setFit({ fit: other, other: fit })}
     >
-      <img
-        src={mediaNow(src)?.url ?? src}
+      <VisibleImage
+        src={src}
         alt={alt}
         draggable={false}
         onLoad={({ currentTarget: image }) => {

@@ -145,7 +145,11 @@ function toTheEnd<T>(work: Promise<T>): Promise<T> {
 }
 
 /** What `say.ts` needs to reach `owner`'s threads. */
-function threadsOf(owner: string, defaultOwner: string): Threads {
+function threadsOf(
+  owner: string,
+  defaultOwner: string,
+  startedIn: SpawnAgentInput["startedIn"],
+): Threads {
   const control = controlForOwner(owner, defaultOwner);
   return {
     mine: async () => control.listAgents(owner, false),
@@ -163,6 +167,7 @@ function threadsOf(owner: string, defaultOwner: string): Threads {
         owner,
         requester: owner,
         requestId,
+        ...(startedIn !== undefined && { startedIn }),
         name: name ?? automaticName(task),
         task,
         model: said.model,
@@ -328,7 +333,7 @@ export default {
     if (principal === undefined) {
       return json({ error: "unauthorised" }, 401);
     }
-    return answerApi(request, url, principal, env);
+    return answerApi(request, url, principal, env, undefined);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -345,7 +350,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     }
     const refusal = webRefusal(request, web.url);
     return refusal === undefined
-      ? answerApi(request, web.url, principal, env)
+      ? answerApi(request, web.url, principal, env, "page")
       : json({ error: refusal }, 403);
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -517,6 +522,7 @@ async function answerApi(
   url: URL,
   principal: AuthPrincipal,
   env: Env,
+  askedIn: SpawnAgentInput["startedIn"],
 ): Promise<Response> {
   const parts = url.pathname.split("/").filter(Boolean);
   const owner = principal.owner;
@@ -1422,7 +1428,7 @@ async function answerApi(
       );
     }
     if (parts[0] === "said" && request.method === "POST") {
-      const threads = threadsOf(owner, env.OWNER);
+      const threads = threadsOf(owner, env.OWNER, askedIn);
       const [, key, at] = parts;
       const body = await readJsonObject(request);
       if (key !== undefined && at !== undefined && parts.length === 3) {
@@ -1518,6 +1524,7 @@ async function answerApi(
                 : automaticName(task),
           task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
+          ...(askedIn !== undefined && { startedIn: askedIn }),
         };
         if (body["sandboxProvider"] !== undefined) {
           if (!isSandboxProvider(body["sandboxProvider"])) {

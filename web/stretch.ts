@@ -1,39 +1,68 @@
-import { FOOT_Y, PUFFS_OF_CLOUD } from "./cloud-shape.ts";
+import { EDGE, FOOT_Y, HEART, PUFFS } from "../src/cloud-shape.ts";
 
-const STEPS = 48;
-/** How high the cloud is over its foot. */
-const HEIGHT = 60;
-const MIDDLE_X = 50;
-/** How much slimmer the foot gets for each unit that the cloud is longer. */
-const SLIMS = 0.0055;
+/** Between which heights over its foot the middles of its puffs are. */
+const LOWEST = 13;
+const HIGHEST = 46;
+/** What each unit that the cloud is longer adds to the size of its puffs, and takes from its width. */
+const GROWS = 0.004;
+const SLIMS = 0.003;
+/** How much of its width goes with that where it is widest, so that nothing sticks out like an arm. */
+const SLIMS_WIDEST = 0.007;
+/** How far its inside reaches past the middles of the highest and the lowest puff. */
+const PAST = 6;
+/** The puffs that swell up between two others as those move apart: how large, how far out, and once it is how much longer. */
+const NEW = { r: 14, out: 2, by: 24 };
 
-/** The edges of its puffs, from the middle of its foot. */
-const EDGES = PUFFS_OF_CLOUD.map(({ cx, cy, r }) =>
-  Array.from({ length: STEPS }, (_, step) => {
-    const turn = (step / STEPS) * 2 * Math.PI;
-    return { x: cx + r * Math.cos(turn) - MIDDLE_X, up: FOOT_Y - cy - r * Math.sin(turn) };
-  }),
-);
-/** Closes the gap between its two lowest puffs, which would be legs once they are long. */
-const FILLED = { x: 4.5, up: 12, r: 11.5, by: 10 };
+type Puff = { readonly x: number; readonly y: number; readonly r: number };
 
-/** How far up something is once the cloud is `longer`: it gives most near its foot, so its head stays round. */
+/** How far up something is once the cloud is `longer`. */
 export function upBy(up: number, longer: number): number {
-  const way = Math.min(1, Math.max(0, up / HEIGHT));
-  return up + longer * (1 - (1 - way) ** 1.5);
+  return up + (longer * (up - LOWEST)) / (HIGHEST - LOWEST) + LOWEST * GROWS * longer;
 }
 
-/** The outline of the cloud with its foot where it was and its head this much further away. */
-export function stretched(longer: number): string {
-  const place = ({ x, up }: { x: number; up: number }) => {
-    const way = Math.min(1, Math.max(0, up / HEIGHT));
-    const slim = 1 - longer * SLIMS * (1 - way) ** 1.3;
-    return `${(MIDDLE_X + x * slim).toFixed(1)} ${(FOOT_Y - upBy(up, longer)).toFixed(1)}`;
+/** An ellipse that leaves room for the line around the cloud. */
+function ellipse(x: number, y: number, outerX: number, outerY: number): string {
+  const [rx, ry] = [Math.max(0, outerX - EDGE / 2), Math.max(0, outerY - EDGE / 2)];
+  const [across, down, wide] = [rx, ry, 2 * rx].map((one) => one.toFixed(1));
+  return `M${(x - rx).toFixed(1)} ${y.toFixed(1)}a${across} ${down} 0 1 0 ${wide} 0a${across} ${down} 0 1 0 -${wide} 0Z`;
+}
+
+function between(one: Puff, other: Puff, swollen: number): Puff {
+  const x = (one.x + other.x) / 2;
+  const isAtSide = Math.abs(one.y - other.y) > Math.abs(one.x - other.x) / 2;
+  return {
+    x: x + (isAtSide ? Math.sign(x - HEART.cx) * NEW.out * swollen : 0),
+    y: (one.y + other.y) / 2,
+    r: NEW.r * swollen,
   };
-  const r = FILLED.r * Math.min(1, Math.max(0, longer / FILLED.by));
-  const filling = Array.from({ length: STEPS }, (_, step) => {
-    const turn = (step / STEPS) * 2 * Math.PI;
-    return { x: FILLED.x + r * Math.cos(turn), up: FILLED.up - r * Math.sin(turn) };
+}
+
+/**
+ * The cloud with its foot where it was and its top this much further up. Its puffs stay round: they move apart, and
+ * others come up between them, so that it is a taller cloud rather than one with a head and limbs.
+ */
+export function stretched(longer: number): string {
+  const size = 1 + longer * GROWS;
+  const puffs = PUFFS.map(({ cx, cy, r }): Puff => {
+    const aside = cx - HEART.cx;
+    const slims = Math.abs(aside) > HEART.r ? SLIMS_WIDEST : SLIMS;
+    return {
+      x: HEART.cx + aside * (1 - longer * slims),
+      y: FOOT_Y - upBy(FOOT_Y - cy, longer),
+      r: r * size,
+    };
   });
-  return [...EDGES, filling].map((edge) => `M${edge.map(place).join("L")}Z`).join("");
+  const swollen = Math.min(1, Math.max(0, longer / NEW.by));
+  const others = puffs.slice(1).flatMap((puff, index) => {
+    const last = puffs[index];
+    return swollen === 0 || last === undefined ? [] : [between(last, puff, swollen)];
+  });
+  const [low, high] = [upBy(LOWEST, longer), upBy(HIGHEST, longer)];
+  const inside = ellipse(
+    HEART.cx,
+    FOOT_Y - (low + high) / 2,
+    HEART.r * size,
+    (high - low) / 2 + PAST,
+  );
+  return [inside, ...[...puffs, ...others].map(({ x, y, r }) => ellipse(x, y, r, r))].join("");
 }

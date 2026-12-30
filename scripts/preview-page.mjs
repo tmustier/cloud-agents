@@ -118,6 +118,10 @@ const PREVIEW_MODELS = [
   "openai-codex/gpt-6.3-astra",
   "anthropic/claude-haiku-5-5",
 ];
+const MODELS_OF_SCRIPTED_CHECKS = new Set([
+  "anthropic/claude-sonnet-5-6",
+  "anthropic/claude-haiku-5-5",
+]);
 let previewModelIndex = 0;
 
 function agent(id, name, ago, more = {}) {
@@ -132,6 +136,8 @@ function agent(id, name, ago, more = {}) {
     name,
     task: `${name}, please.`,
     model,
+    ...(more.parentId === undefined &&
+      !MODELS_OF_SCRIPTED_CHECKS.has(model) && { startedIn: "page" }),
     createdAt: now - ago - HOUR,
     updatedAt: now - ago,
     status: "idle",
