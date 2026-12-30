@@ -19,6 +19,7 @@ import {
   projectEnv,
   projectText,
   repoRefusal,
+  resolveRepository,
   RELEASE,
   SETTLE_IN,
   startProject,
@@ -49,6 +50,24 @@ it("reads the ways to name a repository", () => {
 });
 
 describe("opening a project", () => {
+  it("resolves a secret's repository without loading the user, instructions or skills", async () => {
+    const github = vi.fn<AskGitHub>(async (path) =>
+      path === "/repos/Me/shop"
+        ? Response.json({ full_name: "me/shop", default_branch: "main" })
+        : ask(path),
+    );
+    expect(await resolveRepository({ repo: "Me/shop" }, github)).toEqual({
+      repo: "me/shop",
+      branch: "main",
+    });
+    expect(github.mock.calls).toEqual([["/repos/Me/shop"]]);
+    github.mockClear();
+    await expect(resolveRepository({ repo: "Me/shop", branch: "fix/one" }, github)).rejects.toThrow(
+      "has no branch",
+    );
+    expect(github.mock.calls).toEqual([["/repos/Me/shop"], ["/repos/Me/shop/branches/fix%2Fone"]]);
+  });
+
   it("takes its branch, AGENTS.md, skills and whose commits they are", async () => {
     const project = await openProject({ repo: "me/shop" }, ask);
     expect(project).toEqual({

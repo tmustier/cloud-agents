@@ -83,7 +83,7 @@ import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
 import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 import type { PortalRow } from "./portals";
-import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
+import { askGitHub, listRepositories, openProject, parseRepo, resolveRepository } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { LandingBook } from "./landing";
@@ -1082,8 +1082,16 @@ export class Control extends DurableObject<Env> {
     if (known !== undefined) {
       return { repo: known };
     }
-    const opened = await this.openProject(asked);
-    return "error" in opened ? opened : { repo: opened.project.repo };
+    const ref = parseRepo(asked);
+    if (ref === undefined) {
+      return { error: "Name a GitHub repository as owner/name or owner/name@branch." };
+    }
+    try {
+      const { repo } = await resolveRepository(ref, this.#gitHub());
+      return { repo };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
   }
 
   takeSecret(name: string, repos?: Array<string>): boolean {
