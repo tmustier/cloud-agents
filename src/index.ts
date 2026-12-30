@@ -46,7 +46,8 @@ import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
 import { stillKey, stillOf } from "./stills";
-import { routeWebhook } from "./webhook-routing";
+import { routeToOwner } from "./webhook-routing";
+import { proxiedModel, proxyModel } from "./model-proxy";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -305,7 +306,7 @@ export default {
     }
     const webhook = /^\/(github|cloudflare)\/events\/([^/]+)$/.exec(url.pathname);
     if (webhook?.[2] !== undefined && request.method === "POST") {
-      return routeWebhook(
+      return routeToOwner(
         webhook[2],
         env.OWNER,
         (owner) => getDirectory().user(owner),
@@ -315,6 +316,18 @@ export default {
             ? answerGitHub(request, control, ctx)
             : answerCloudflare(request, control);
         },
+      );
+    }
+    const proxied = proxiedModel(url);
+    if (proxied !== undefined) {
+      return routeToOwner(
+        proxied.owner,
+        env.OWNER,
+        (owner) => getDirectory().user(owner),
+        (owner) =>
+          proxyModel(request, proxied.path, async (token) =>
+            controlForOwner(owner, env.OWNER).useLentLogin(owner, token),
+          ),
       );
     }
     if (url.pathname === "/slack/interactions" && request.method === "POST") {
@@ -906,7 +919,7 @@ async function answerApi(
       if (copy === undefined) {
         return json({ error: "a cloud-agents-test-… Worker and its token are required" }, 400);
       }
-      const lent = await control.lendModelLogin(owner, copy);
+      const lent = await control.lendTestLogin(owner, copy);
       return json(lent, lent.ok ? 200 : 502);
     }
     if (parts[0] === "details" && parts.length === 1) {
