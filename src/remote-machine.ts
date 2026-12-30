@@ -61,6 +61,7 @@ export abstract class RemoteMachine implements SandboxMachine {
     };
   }
   protected readonly options: RemoteOptions;
+  lastStart?: { from: "memory" | "image"; machineId?: string };
   protected lease: RemoteLease | undefined;
   protected last: RemoteLease | undefined;
   constructor(options: RemoteOptions) {
@@ -125,6 +126,7 @@ export abstract class RemoteMachine implements SandboxMachine {
     }
   }
   async start(instance = "compact"): Promise<"fresh" | "resumed"> {
+    this.lastStart = this.lease ? { from: "memory", machineId: this.lease.id } : { from: "image" };
     const memoryMib = allocation(adaptive(instance) ? instance : "compact").memoryMib;
     if (this.lease && adaptive(instance) && this.lease.memory < memoryMib) {
       await this.destroy();
@@ -132,6 +134,9 @@ export abstract class RemoteMachine implements SandboxMachine {
     const prior = this.lease;
     const until = this.options.renewal ? Date.now() + 1000 * this.options.renewal.seconds : null;
     const resumed = prior && (await this.options.call({ action: "connect", id: prior.id }));
+    if (!resumed || resumed.status === 404) {
+      this.lastStart = { from: "image" };
+    }
     const response =
       resumed && resumed.status !== 404
         ? resumed
@@ -144,6 +149,7 @@ export abstract class RemoteMachine implements SandboxMachine {
     if (typeof id !== "string" || typeof cpu !== "number" || typeof memory !== "number") {
       throw new Error(`${this.label} did not report its machine size`);
     }
+    this.lastStart.machineId = id;
     this.#keep({ id, cpu, memory, until });
     if (resumed?.ok) {
       return "resumed";

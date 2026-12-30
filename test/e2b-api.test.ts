@@ -106,6 +106,7 @@ it("reconnects a paused machine without reinstalling and renews only while activ
   try {
     expect(machine.paused).toBe(true);
     expect(await machine.start()).toBe("resumed");
+    expect(machine.lastStart).toEqual({ from: "memory", machineId: "vm" });
     expect(machine.allocation("e2b", 3_600_000)).toBeCloseTo(0.1332);
     await machine.setInactivityTimeout();
     vi.setSystemTime(Date.now() + 150_000);
@@ -142,4 +143,21 @@ it.each([
     daemon: async () => new Response(),
   });
   expect(machine.allocation("e2b", 3_600_000)).toBeCloseTo(price, 6);
+});
+
+it("attributes a failed install to its replacement VM after cleanup, not the expired lease", async () => {
+  const machine = new E2bMachine({
+    load: () => ({ id: "expired", cpu: 2, memory: 2048, until: 0 }),
+    save: () => {},
+    call: async (call) =>
+      call.action === "connect"
+        ? new Response(null, { status: 404 })
+        : Response.json({ id: "new", cpu: 2, memory: 2048 }),
+    daemon: async () => {
+      throw new Error("missing daemon");
+    },
+  });
+  await expect(machine.start()).rejects.toThrow("missing daemon");
+  expect(machine.running).toBe(false);
+  expect(machine.lastStart).toEqual({ from: "image", machineId: "new" });
 });

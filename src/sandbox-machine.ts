@@ -38,6 +38,8 @@ export type MachineNetwork = {
 export interface SandboxMachine {
   readonly running: boolean;
   readonly paused?: boolean;
+  /** The latest remote start, including a failed install whose VM has already been removed. */
+  readonly lastStart?: { from: "memory" | "image"; machineId?: string };
   readonly renewAt?: number;
   pause?(): Promise<void>;
   readonly image: string;
