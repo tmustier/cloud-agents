@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { fc } from "./property";
 import { FIRST, FOLDER, setUp } from "./sandbox-fixture";
@@ -53,7 +54,7 @@ it("can restore either recorded generation through resets before and after publi
         if (cut === "none") {
           await saving;
         } else {
-          await expect(saving).rejects.toThrow("reset");
+          await rejects(saving, /reset/);
         }
         if (cut === "after" || cut === "none") {
           saved = [state.files, ...saved.slice(0, 1)];

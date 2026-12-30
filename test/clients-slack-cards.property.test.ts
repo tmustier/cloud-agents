@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { SlackCardStore } from "../src/slack-card-store.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
@@ -37,7 +38,7 @@ it("asks for retries only on passing Slack errors, even when HTTP and JSON disag
               ? Response.json({ ok: true }, { status: error })
               : Response.json({ ok: false, error }),
           );
-          await expect(send()).rejects.toThrow();
+          await rejects(send());
         }
         fetch.mockResolvedValueOnce(
           Response.json(last === "ok" ? { ok: true } : { ok: false, error: last }),

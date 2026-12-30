@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { envd, start, frame as connectFrame } from "./e2b-envd.ts";
 import { expect, it } from "vite-plus/test";
@@ -93,7 +94,7 @@ it("E2B and Sailbox agree on every byte and status regardless of frame boundarie
               ignore ? { stderr: "ignore" } : {},
             ).then((proc) => proc.output());
             if (missing) {
-              await expect(result).rejects.toThrow();
+              await rejects(result);
               continue;
             }
             const output = await result;
@@ -296,8 +297,8 @@ it("rejects acknowledgements for stdin bytes that neither transport has sent", a
         await writer?.write(bytes);
         await writer?.close();
       };
-      await expect(send()).rejects.toThrow("acknowledgement");
-      await expect(proc.exitCode).rejects.toThrow("acknowledgement");
+      await rejects(send(), /acknowledgement/);
+      await rejects(proc.exitCode, /acknowledgement/);
     }),
   );
 });

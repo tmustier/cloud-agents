@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { expect, it } from "vite-plus/test";
 import { workerApi } from "../clients/pi-roam/worker-api.ts";
 import type { WorkerList } from "../clients/pi-roam/worker-api.ts";
@@ -71,7 +72,7 @@ it("Pi's incremental polls and restarts give the same lists as a fresh read, usi
           "test-token",
         );
         if (step.kind === "failed") {
-          await expect(api.readList(before)).rejects.toMatchObject({ status: 503 });
+          await rejects(api.readList(before), { status: 503 });
           continue;
         }
         const next = await api.readList(before);

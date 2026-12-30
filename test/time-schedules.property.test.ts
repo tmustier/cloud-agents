@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { parseNewSchedule } from "../src/schedule.ts";
@@ -222,14 +223,14 @@ it("a running script survives machine loss and an interrupted delivery, with the
           expect(app.attempts.size).toBe(lost + 1);
           if (interrupted) {
             wake.mockRejectedValueOnce(new Error("interrupted"));
-            await expect(app.fire()).rejects.toThrow("interrupted");
+            await rejects(app.fire(), /interrupted/);
             machine.look.mockResolvedValue("gone");
             await app.restart();
           }
           const end = Date.now() + clockChange;
           app.at(end);
           changed.mockRejectedValueOnce(new Error("lost receipt"));
-          await expect(app.fire()).rejects.toThrow("lost receipt");
+          await rejects(app.fire(), /lost receipt/);
           await app.restart();
           await app.fire();
           expect(wake).toHaveBeenCalledTimes(interrupted ? 2 : 1);

@@ -23,6 +23,7 @@ An example says what comes of one input that somebody thought of. A property say
 - **Inputs like the real ones.** Mostly plausible, some at the edge: empty, one, many, very long, emoji and combined characters, right to left, `__proto__`, the same time twice, a clock that goes back, a change to summer time.
 - **Let the real code run.** Replace the network, the clock and the platform, not the part that is tested.
 - **It stays quick.** All of `npm test` takes about a minute; a property file that takes a second or two there is no burden, and `test:properties` goes deeper.
+- **Long runs release each case.** Vitest keeps a hook and stack for every `.resolves` or `.rejects` until the test ends. `expect(await result)` and `await rejects(result, /message/)` from `node:assert/strict` avoid that. With `vi.spyOn` on a freshly loaded module, `vi.restoreAllMocks()` after each case releases the module; `spy.mockRestore()` alone leaves it on Vitest’s restore list.
 
 A test that needs a page without a browser goes in `test/dom/`, which has the browser's types, and starts with `// @vitest-environment jsdom`.
 

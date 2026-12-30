@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { readWorkerIssue, workerIssuesUrl } from "../src/worker-watch.ts";
 import { WorkerWatches } from "../src/worker-watches.ts";
@@ -71,7 +72,7 @@ it("one Cloudflare event reaches each matching agent, even when a neighbour fail
           .flatMap(([who, names]) => (services.some((name) => names.has(name)) ? [who] : []))
           .sort();
         if (expected.includes(broken)) {
-          await expect(book.tell(issue)).rejects.toThrow("lost receipt");
+          await rejects(book.tell(issue), /lost receipt/);
         } else {
           await book.tell(issue);
         }
@@ -179,7 +180,7 @@ it("a failed GitHub wake does not block other agents and only unacknowledged new
         }
         const failed = agents.filter((who) => who === broken);
         if (failed.length > 0) {
-          await expect(book.tell(repo, news)).rejects.toThrow("lost receipt");
+          await rejects(book.tell(repo, news), /lost receipt/);
         } else {
           await book.tell(repo, news);
         }

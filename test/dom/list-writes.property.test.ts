@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../../clients/pi-roam/agent-row.ts";
 import { api } from "../../web/api.ts";
@@ -57,7 +58,7 @@ it("a bulk archive can report failure without losing any successful families or 
         });
         const saved = writes.archive(roots.map((row) => archivePlan(all, row)));
         if (results.includes("refused") || results.includes("warning")) {
-          await expect(saved).rejects.toThrow(results.includes("refused") ? "refused" : "warning");
+          await rejects(saved, results.includes("refused") ? /refused/ : /warning/);
         } else {
           await saved;
         }

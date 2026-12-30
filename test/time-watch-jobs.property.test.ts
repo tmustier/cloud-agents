@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import type { LifecycleJobContext } from "agents/lifecycle";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { Finished } from "../src/job-watch.ts";
@@ -104,7 +105,7 @@ it("a runner wakes just its current waiters once, with their latest request, acr
             const text =
               `${row.agent}:${row.id}:Runner ${name} is online.\n${row.message}`.trimEnd();
             if (lost) {
-              await expect(book.onJob(due(row.id))).rejects.toThrow("lost receipt");
+              await rejects(book.onJob(due(row.id)), /lost receipt/);
               expected.push(text);
               lost = false;
             }

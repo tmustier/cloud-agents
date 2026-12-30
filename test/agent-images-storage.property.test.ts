@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vite-plus/test";
 import { SqlImageStore, storedBlock, expandBody } from "../src/images";
@@ -74,8 +75,8 @@ it("streams exactly the original bytes after saving, moving to R2, interrupted r
           };
           await store.cool({ count: 0, size: 0 }, true);
           short = true;
-          await expect(request()).rejects.toThrow();
-          await expect(store.warm(ids.slice(0, 1))).rejects.toThrow();
+          await rejects(request());
+          await rejects(store.warm(ids.slice(0, 1)));
           short = false;
           await verify();
           for (const { kind, which } of actions) {

@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { expect, it } from "vite-plus/test";
 import { cuts, record, restore } from "./agent-restart.ts";
@@ -100,9 +101,7 @@ it("finishes admitting an answer once, and only once, across every write and a r
               const later = read(kv);
               expect((await agent.deliver(sent)).accepted, after).toBe(false);
               if (kind === "answer" || kind === "suggestion") {
-                await expect(agent.deliver({ ...sent, id: "late" })).rejects.toThrow(
-                  QUESTION_CLOSED,
-                );
+                await rejects(agent.deliver({ ...sent, id: "late" }), { message: QUESTION_CLOSED });
               }
               expect(read(kv), after).toEqual(later);
               expect(kv.get("asked"), after).toEqual(asked);
@@ -226,7 +225,7 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
           throw new Error("Disconnected");
         };
         try {
-          await expect(agent.deliver(sent)).rejects.toThrow("Disconnected");
+          await rejects(agent.deliver(sent), /Disconnected/);
           expect(kv.get("stopped")).toBe(committed ? undefined : true);
           expect(kv.get("asks")).toEqual(committed ? [] : [ask("where")]);
           expect(kv.get<Asked>("asked")?.text).toBe(committed ? sent.text : undefined);

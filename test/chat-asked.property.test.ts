@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { expect, it } from "vite-plus/test";
 import { EntryView } from "../src/entry-view.ts";
 import { repliesAt, settledEntry } from "../web/settled.ts";
@@ -206,16 +207,16 @@ it("overlapping transcript readers share each revision and retry only its own fa
           current = undefined;
         } else if (action !== "read" && pending.length > 0) {
           const [request] = pending.splice(index % pending.length, 1);
-          if (!request) {
-            throw new Error("Missing request");
+          const client = request && clients.get(request);
+          if (!request || !client) {
+            throw new Error("Missing request or reader");
           }
-          const client = clients.get(request);
           if (action === "finish") {
             request.resolve(index);
             expect(await client).toBe(index);
           } else {
             request.reject(new Error("Read failed"));
-            await expect(client).rejects.toThrow("Read failed");
+            await rejects(client, /Read failed/);
             if (client === current) {
               current = undefined;
             }

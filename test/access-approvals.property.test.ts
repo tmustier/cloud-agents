@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { expect, it, vi } from "vite-plus/test";
 import { parseJsonObject } from "../src/parse.ts";
@@ -315,9 +316,9 @@ it("a lost reply retries reads but never replays a write", async () => {
         const args = { subject };
         const result = pool.call(connector.id, name, args, { retryable: read });
         if (read) {
-          await expect(result).resolves.toMatchObject({ isError: false });
+          expect(await result).toMatchObject({ isError: false });
         } else {
-          await expect(result).rejects.toThrow();
+          await rejects(result);
         }
         expect(calls).toHaveLength(read ? 2 : 1);
         for (const call of calls) {

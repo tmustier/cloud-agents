@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { expect, it } from "vite-plus/test";
 import { SqlImageStore } from "../src/images.ts";
 import type { ColdImages, ChunkKey } from "../src/images.ts";
@@ -140,7 +141,7 @@ it("does not evict images saved or carried while a cold upload finishes, even if
             );
           };
           if (fail) {
-            await expect(store.cool(all, true)).rejects.toThrow("lost reply");
+            await rejects(store.cool(all, true), /lost reply/);
           }
           await store.cool(all, true);
           expect(
@@ -183,7 +184,7 @@ it("a successful warm leaves a complete local image even when overlapping reques
                   },
                 });
           cold.get = interrupted;
-          await expect(store.warm(["a"])).rejects.toThrow(missing ? "R2 lacks" : "R2 gave");
+          await rejects(store.warm(["a"]), missing ? /R2 lacks/ : /R2 gave/);
           cold.get = get;
           const pending: Array<Promise<unknown>> = [];
           const exec = storage.sql.exec;

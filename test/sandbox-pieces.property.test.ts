@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { expect, it } from "vite-plus/test";
@@ -35,7 +36,7 @@ it("rejects a stream cut at any byte of a piece, including the trailer on a tran
         const prefix = complete.subarray(0, complete.length - 1 - (stop % complete.length));
         for (const stream of [wholeStream(prefix), chunked(prefix, chunk)]) {
           const upload = options([found("./a", bytes.length)], stream);
-          await expect(storePieces(upload)).rejects.toThrow("ended early");
+          await rejects(storePieces(upload), /ended early/);
           expect(upload.calls).toEqual([]);
         }
       },
@@ -123,9 +124,7 @@ it("marks a whole-file change between scan and send even when neither read itsel
       expect((await storePieces(options([first, second], stream))).changed).toBe(true);
       const malformed = frames([bytes]);
       new DataView(malformed.buffer).setBigUint64(0, BigInt(bytes.length + 1));
-      await expect(storePieces(options([second], wholeStream(malformed)))).rejects.toThrow(
-        "incomplete",
-      );
+      await rejects(storePieces(options([second], wholeStream(malformed))), /incomplete/);
     }),
   );
 });

@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { expect, it } from "vite-plus/test";
 import type { PiHarnessOptions, PiHarnessContext } from "agents/harness/pi";
 import type {
@@ -165,15 +166,17 @@ async function setup() {
   Object.assign(agent, { transcript: none });
   const { options } = fake<{ options: PiHarnessOptions }>(agent.harness);
   const ready = new Error("tools installed");
-  await expect(
-    options.harness(
-      fake<PiHarnessContext>({
-        instrument() {
-          throw ready;
-        },
-      }),
-    ),
-  ).rejects.toBe(ready);
+  await rejects(
+    async () =>
+      options.harness(
+        fake<PiHarnessContext>({
+          instrument() {
+            throw ready;
+          },
+        }),
+      ),
+    (error: unknown) => error === ready,
+  );
   const tools = agent.registry
     .snapshot()
     .tools()

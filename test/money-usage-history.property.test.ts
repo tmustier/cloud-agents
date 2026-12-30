@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vite-plus/test";
 import { historyCounts } from "../src/usage.ts";
@@ -42,13 +43,14 @@ it("a failed or slower scan cannot overwrite a longer one, and resuming matches 
         expect(after).toBe(-1);
         yield entries.slice(0, initial.length);
       });
-      await expect(
+      await rejects(
         historyCounts(kv, async function* (after) {
           expect(after).toBe(start);
           yield entries.slice(initial.length);
           throw new Error("Interrupted");
         }),
-      ).rejects.toThrow("Interrupted");
+        /Interrupted/,
+      );
       await historyCounts(kv, async function* (after) {
         expect(after).toBe(start);
         yield entries.slice(initial.length, -last.length);

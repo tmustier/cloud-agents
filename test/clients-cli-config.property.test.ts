@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +61,7 @@ it("a request uses one complete worker login, never a partial override or a mix"
           await run;
           expect(calls).toEqual([["https://saved.example/agents/a/stop", `Bearer ${token}`]]);
         } else {
-          await expect(run).rejects.toThrow("Set both");
+          await rejects(run, /Set both/);
           expect(calls).toEqual([]);
         }
         expect(output.mock.calls.flat().join("\n")).not.toContain(token);
@@ -118,7 +119,7 @@ it("a saved runner starts by its registered name, and the saved token stays with
           ...(customDir ? ["--cwd", "/changed"] : []),
         ]);
         if (!fromEnv && !fromFlag && override === "https://other.example") {
-          await expect(launch).rejects.toThrow(/token/i);
+          await rejects(launch, /token/i);
           expect(start).not.toHaveBeenCalled();
         } else {
           await launch;
@@ -167,7 +168,7 @@ it("an incomplete registration cannot replace a paired runner's saved token", as
         fc.record({ runner: fc.record({ id: fc.uuid() }), token: fc.uuid() }),
       ),
       async (reply) => {
-        await expect(register(reply)).rejects.toThrow(/registration/);
+        await rejects(register(reply), /registration/);
         expect(saved(path)).toEqual(before);
       },
     ),
