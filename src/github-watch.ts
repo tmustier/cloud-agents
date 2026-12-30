@@ -113,55 +113,60 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
     }
     case "status":
       return payload["state"] === "pending" ? undefined : checksOf(payload["sha"]);
-    case "issue_comment": {
-      const comment = objectOf(payload["comment"]);
-      return action === "created" && isHeard(comment)
-        ? message(payload["issue"], `${loginOf(comment)} commented`, `comment:${idOf(comment)}`)
-        : undefined;
-    }
-    case "pull_request_review_comment": {
-      const comment = objectOf(payload["comment"]);
-      const review = String(comment["pull_request_review_id"]);
-      return action === "created" && isHeard(comment)
-        ? message(
-            payload["pull_request"],
-            `${loginOf(comment)} commented on the code`,
-            `review:${review}`,
-          )
-        : undefined;
-    }
+    case "issue_comment":
+    case "pull_request_review_comment":
     case "pull_request_review": {
-      const review = objectOf(payload["review"]);
-      // GitHub also sends one of these, empty, around every comment on the code.
-      const isEmpty = review["state"] === "commented" && !review["body"];
-      return action === "submitted" && !isEmpty && isHeard(review)
-        ? message(
-            payload["pull_request"],
-            `${loginOf(review)} ${verdict(review["state"])}`,
-            `review:${idOf(review)}`,
-          )
-        : undefined;
+      const isReview = event === "pull_request_review";
+      const onIssue = event === "issue_comment";
+      const comment = objectOf(payload[isReview ? "review" : "comment"]);
+      // GitHub also sends an empty review around every comment on the code.
+      const isEmpty = isReview && comment["state"] === "commented" && !comment["body"];
+      const login = objectOf(comment["user"])["login"];
+      const id = comment[onIssue || isReview ? "id" : "pull_request_review_id"];
+      if (
+        action !== (isReview ? "submitted" : "created") ||
+        isEmpty ||
+        !isHeard(comment) ||
+        typeof login !== "string" ||
+        (typeof id !== "number" && typeof id !== "string")
+      ) {
+        return undefined;
+      }
+      const did = isReview
+        ? verdict(comment["state"])
+        : onIssue
+          ? "commented"
+          : "commented on the code";
+      return message(
+        payload[onIssue ? "issue" : "pull_request"],
+        `${login} ${did}`,
+        `${onIssue ? "comment" : "review"}:${id}`,
+      );
     }
     case "pull_request": {
       const pull = objectOf(payload["pull_request"]);
-      if (action !== "closed" || typeof pull["number"] !== "number") {
+      if (
+        action !== "closed" ||
+        typeof pull["number"] !== "number" ||
+        typeof pull["closed_at"] !== "string"
+      ) {
         return undefined;
       }
       const merged = pull["merged"] === true;
-      const at = Date.parse(String(pull["closed_at"]));
+      const at = Date.parse(pull["closed_at"]);
       return {
         kind: "message",
         number: pull["number"],
         text: merged ? "It was merged" : "It was closed without merging",
-        key: `closed:${String(pull["closed_at"])}`,
+        key: `closed:${pull["closed_at"]}`,
         final: true,
         ...(Number.isFinite(at) && { closure: { at, merged } }),
       };
     }
     case "issues": {
       const issue = objectOf(payload["issue"]);
-      return action === "closed"
-        ? message(issue, "It was closed", `closed:${String(issue["closed_at"])}`, true)
+      return action === "closed" && typeof issue["closed_at"] === "string"
+        ? message(issue, "It was closed", `closed:${issue["closed_at"]}`, true)
         : undefined;
     }
     default:
@@ -284,14 +289,6 @@ function verdict(state: unknown): string {
     : state === "changes_requested"
       ? "asked for changes"
       : "reviewed it";
-}
-
-function loginOf(comment: JsonObject): string {
-  return String(objectOf(comment["user"])["login"]);
-}
-
-function idOf(comment: JsonObject): string {
-  return String(comment["id"]);
 }
 
 function objectOf(value: unknown): JsonObject {

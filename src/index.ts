@@ -61,7 +61,7 @@ import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
-import { formatError, parseCredential, parseJsonObject } from "./parse";
+import { formatError, parseCredential, parseJsonObject, tryParseJsonObject } from "./parse";
 import { readFleet } from "./fleet";
 import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
@@ -2410,11 +2410,11 @@ async function readJsonObject(request: Request, body?: "optional"): Promise<Json
   if (text === "" && body === "optional") {
     return {};
   }
-  try {
-    return parseJsonObject(text);
-  } catch {
+  const value = tryParseJsonObject(text);
+  if (value === undefined) {
     throw EXPECTED_OBJECT;
   }
+  return value;
 }
 
 async function authenticate(request: Request, env: Env): Promise<AuthPrincipal | undefined> {

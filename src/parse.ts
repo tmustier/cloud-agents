@@ -40,6 +40,15 @@ export function parseJsonObject(raw: string): JsonObject {
   return parsed;
 }
 
+/** A request or notification body, or undefined when it isn't a JSON object. */
+export function tryParseJsonObject(text: string): JsonObject | undefined {
+  try {
+    return parseJsonObject(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseCredential(value: unknown): Credential | undefined {
   if (!isJsonObject(value)) {
     return undefined;
