@@ -1,8 +1,9 @@
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { expect, it } from "vite-plus/test";
 import { startLocalRunner } from "./local-runner.ts";
 
-it("reaps a disconnected live-test runner even during reconnect backoff", async () => {
+it("reaps a disconnected live-test runner even during reconnect backoff", async ({ signal }) => {
   const { daemon, stop } = startLocalRunner(
     join(import.meta.dirname, ".."),
     ["offline", "--token", "test"],
@@ -12,11 +13,14 @@ it("reaps a disconnected live-test runner even during reconnect backoff", async 
     },
   );
   try {
-    let logs = "";
-    daemon.stdout.on("data", (chunk: Buffer) => {
-      logs += chunk.toString("utf8");
-    });
-    await expect.poll(() => logs).toContain("reconnecting");
+    let last = "";
+    for await (const line of createInterface({ input: daemon.stdout, signal })) {
+      last = line;
+      if (line.includes("reconnecting")) {
+        break;
+      }
+    }
+    expect(last).toContain("reconnecting");
   } finally {
     await stop();
   }

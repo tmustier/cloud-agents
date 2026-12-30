@@ -6743,6 +6743,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
         );
+        const expand = ".change .side:last-child .whole-screen";
+        await page.run(`(() => {
+          const video = document.querySelector(".change .side:last-child video");
+          video.requestFullscreen = () => Promise.reject(new DOMException("Full screen refused", "NotAllowedError"));
+          window.pausedAt = video.currentTime;
+        })()`);
+        await press(expand);
+        await until(`(() => {
+          const video = document.querySelector(".recording:popover-open video");
+          return video?.paused && !video.controls && video.currentTime === window.pausedAt &&
+            video.offsetWidth === window.innerWidth && video.offsetHeight === window.innerHeight;
+        })()`);
+        await press('.recording [aria-label="Exit full screen"]');
+        await until(`document.querySelector(".recording[popover]") === null`);
+        await page.run(
+          `delete document.querySelector(".change .side:last-child video").requestFullscreen`,
+        );
+        await page.pressAt(expand, 20);
+        await until(`document.fullscreenElement?.controls === true`);
+        await page.run("document.exitFullscreen()");
+        await until(`document.querySelector(".recording video[controls]") === null`);
+        expect((await page.run(played)).value).toBe(source);
       });
     });
   });
@@ -7274,17 +7296,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
-      const right = (
-        await page.run(
-          `(${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect().right`,
-        )
+      const middle = (
+        await page.run(`(() => {
+          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
+          return mark.left + mark.width / 2;
+        })()`)
       ).value;
       await press('.group[data-section="sent"] h2 button');
       await until(`(() => {
         const head = document.querySelector('.group[data-section="sent"] .head');
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
-        return mark !== undefined && Math.abs(mark.right - ${right}) < 1 &&
+        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
       })()`);
       await press('[aria-label="Change where it went"]');
@@ -7497,6 +7520,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
+    });
+  });
+
+  it("has the cloud heave at a phone's list for as long as a finger keeps it pulled down", async () => {
+    await start("Mend the fence");
+    const { page, until, during } = await openThreads();
+    /** Chrome's lists don't bounce as those of an iPhone do. */
+    const pull = (px: number) =>
+      page.run(`(() => {
+        const list = document.querySelector(".list > .scroll");
+        Object.defineProperty(list, "scrollTop", { configurable: true, value: ${-px} });
+        list.dispatchEvent(new Event("scroll"));
+      })()`);
+    const finger = (kind: string) =>
+      page.run(`(() => {
+        const target = document.querySelector(".list > .scroll");
+        const at = new Touch({ identifier: 1, target, clientX: 200, clientY: 400 });
+        target.dispatchEvent(new TouchEvent(${JSON.stringify(kind)}, {
+          bubbles: true, changedTouches: [at], touches: ${kind === "touchend" ? "[]" : "[at]"},
+        }));
+      })()`);
+    const heaves = (isSo: boolean) =>
+      until(
+        `document.querySelector(".list > .scroll").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
+      );
+    const holds = (visibility: string) =>
+      until(`getComputedStyle(document.querySelector(".hold")).visibility === "${visibility}"`);
+    await during(async () => {
+      await until(`${rowNamed("Mend the fence")} !== undefined`);
+      await holds("hidden");
+      await finger("touchstart");
+      await pull(40);
+      await heaves(false);
+      await pull(120);
+      await holds("visible");
+      await heaves(true);
+      await finger("touchend");
+      await heaves(false);
+      await pull(0);
+      await holds("hidden");
+      await pull(120);
+      await heaves(false);
+      await pull(0);
+      await until(`document.querySelector(".list[data-pulled]") === null`);
     });
   });
 
