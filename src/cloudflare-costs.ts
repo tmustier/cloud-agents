@@ -508,7 +508,6 @@ export class CloudflareLedger {
     const today = utcDay(now);
     const earliest = utcDay(now - REACH_DAYS * DAY_MS);
     const names = this.#names();
-    const known = { agents, names, workerOf: this.resources.workerOf() };
     const readOne = async (dataset: Dataset) => {
       const good = reads.get(dataset.name)?.good_at ?? undefined;
       const after = good === undefined ? earliest : utcDay(good - REREAD_DAYS * DAY_MS);
@@ -519,6 +518,15 @@ export class CloudflareLedger {
         if (dataset.field === OBJECTS) {
           this.#name(rows, names);
         }
+        let workerOf: Known["workerOf"] | undefined;
+        const known: Known = {
+          agents,
+          names,
+          workerOf: (resource) => {
+            workerOf ??= this.resources.workerOf();
+            return workerOf(resource);
+          },
+        };
         this.#keep(
           dataset.meters,
           start,
