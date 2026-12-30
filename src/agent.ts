@@ -1,6 +1,7 @@
 import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
+import { prepareStop, recordStop } from "./agent-stop.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -320,7 +321,6 @@ import {
   toTimelineEntries,
   toTimelineEntry,
   toTimelinePage,
-  toUnread,
 } from "./timeline-view";
 import type { TimelineCursor, UnreadMessage } from "./timeline-view";
 import { REVISION } from "./revision";
@@ -1480,6 +1480,7 @@ export class Agent extends DurableObject<Env> {
         const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
         rememberFailure(live?.runFailure);
         await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
+        await recordStop(pi);
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -5248,59 +5249,18 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  /** Answers with what `by` had written that the agent had not read. */
-  async #abortAndRecord(
-    pi: Harness,
-    wasRunning: boolean,
-    by: string,
-  ): Promise<Array<UnreadMessage>> {
-    const { withdrawn } = await this.harness.abort();
-    const unread: Array<UnreadMessage> = [];
-    if (!wasRunning && withdrawn.length === 0) {
-      return unread;
-    }
-    const conversation = await pi.root(BACKGROUND_CONTEXT);
-    if (wasRunning) {
-      await conversation.submit(
-        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now(), author: by } } },
-        BACKGROUND_CONTEXT,
-      );
-    }
-    for (const { entry, input } of withdrawn) {
-      if (
-        entry?.kind !== "cloud.message" ||
-        !isJsonObject(entry.data) ||
-        entry.data["source"] !== "user"
-      ) {
-        continue;
-      }
-      const text =
-        typeof input === "string"
-          ? input
-          : input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
-      await conversation.submit(
-        {
-          type: "write",
-          entry: { kind: "cloud.withdrawn", data: { ...entry.data, text, at: Date.now() } },
-        },
-        BACKGROUND_CONTEXT,
-      );
-      if (entry.data["requester"] === by) {
-        unread.push(toUnread(text, entry.data));
-      }
-    }
-    return unread;
-  }
-
   async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
-    if (
-      onlyPending !== undefined &&
-      !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
-    ) {
+    const pi = await this.harness.pi();
+    if (!(await prepareStop(pi, by, onlyPending))) {
       return [];
     }
-    const { pi, live } = await this.#live();
-    return this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
+    try {
+      await this.#antigravity.stopWith(this.harness.abort());
+    } catch (error) {
+      await recordStop(pi);
+      throw error;
+    }
+    return recordStop(pi);
   }
 
   /** Answers with what `person` had written that the agent had not read. */
