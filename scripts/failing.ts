@@ -133,15 +133,18 @@ export function told(title: string, of: Known): string {
   }
 }
 
-/** What is known of each case. */
-export async function lookUp(titles: ReadonlyArray<string>): Promise<Array<string>> {
+/** What is known of each case, which failed in the run that `receipt` is about. */
+export async function lookUp(
+  titles: ReadonlyArray<string>,
+  receipt: string,
+): Promise<Array<string>> {
   if (titles.length === 0) {
     return [];
   }
   try {
     const among = await issues();
     const found = await Promise.all(
-      titles.map(async (title) => ({ title, of: await known(title, among) })),
+      titles.map(async (title) => ({ title, of: await known(title, among, testedAt(receipt)) })),
     );
     const unknown = found.flatMap(({ title, of }) => (of.state === "new" ? [title] : []));
     return [

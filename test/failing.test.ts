@@ -175,6 +175,9 @@ it("still says so once the checkout has the fix too, and somebody closed the iss
   });
   expect(failing(ADA, "softly").stdout).toContain(`Fixed by ${commit.slice(0, 8)}`);
   expect(hub().issues[0]?.state).toBe("closed");
+  expect(node(ADA, join(scripts, "check-run.ts"), "true").stderr).toContain(
+    `Fixed by ${commit.slice(0, 8)}`,
+  );
 });
 
 it("leaves one issue when two agents open it at once", () => {

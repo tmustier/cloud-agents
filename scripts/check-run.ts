@@ -157,7 +157,8 @@ try {
   process.stderr.write(`Could not save check result: ${String(error)}\n`);
 }
 if (status !== 0 || previous?.includes(" failed (")) {
-  const known = await lookUp(status === 0 ? casesIn(previous ?? "") : [...cases]);
+  const failed = status === 0 ? (previous ?? "") : receipt;
+  const known = await lookUp(status === 0 ? casesIn(failed) : [...cases], failed);
   const about =
     status === 0
       ? `This run passed. The one before it, whose cases are above: ${previous}`
