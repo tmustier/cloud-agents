@@ -111,6 +111,7 @@ export class DesktopSession {
 			controlOnFocus: this.#keyboard !== undefined,
 			clipboardAutoSync: this.#keyboard !== undefined,
 		});
+		this.#keyboard?.attached();
 		this.#session.input.setSwapCommandControl(/Mac/.test(navigator.platform));
 		const tell = ({ video, input }: WaymoteSessionState) => {
 			if (this.#stopped || this.#asleep) return;
