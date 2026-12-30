@@ -3390,12 +3390,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await press('.desktop [aria-label="Chrome profile"]');
+      await until(`(() => {
+        const cancel = document.querySelector('dialog[open] .share-acts button.plain');
+        if (!cancel) return false;
+        const { left, top, width, height } = cancel.getBoundingClientRect();
+        return cancel.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      })()`);
       await press('dialog input[value="new"]');
       await until(`document.querySelector('dialog [aria-label="New profile name"]') !== null`);
       expect((await page.run("window.profileReads")).value).toBe(1);
       await page.run(`window.dispatchEvent(new Event('online'))`);
       await until("window.profileReads >= 2");
       expect((await page.run("window.profileReads")).value).toBe(2);
+      await page.pressAt("dialog[open] .share-acts button.plain", 10);
+      await until(`document.querySelector('dialog[open]') === null`);
     });
   });
 
