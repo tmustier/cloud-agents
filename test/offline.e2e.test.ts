@@ -4161,9 +4161,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     if (!isJsonObject(file) || typeof file["id"] !== "string") {
       throw new Error("Upload failed");
     }
+    const standIn = "application/x-desktop-view";
+    const readsAsView = `(() => {
+      const parse = JSON.parse;
+      JSON.parse = (text, ...more) => parse(String(text).replaceAll("${standIn}", "${DESKTOP_VIEW_TYPE}"), ...more);
+    })()`;
     const view = {
       name: "desktop.json",
-      contentType: DESKTOP_VIEW_TYPE,
+      contentType: standIn,
       content: JSON.stringify({ picture: file["id"], at: Date.now() }),
     };
     const id = await start(`/send_file ${JSON.stringify(view)}\n${mail("preview@example.com")}`);
@@ -4171,7 +4176,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage(
       `/a/${id}`,
       { width: 1280, height: 1200 },
-      desktopRoom,
+      `${desktopRoom};${readsAsView}`,
     );
     await during(async () => {
       const showing = `document.querySelector('.view-screen canvas[data-live]')`;
