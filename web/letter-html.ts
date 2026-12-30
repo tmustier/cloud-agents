@@ -96,6 +96,7 @@ export class LetterHtml {
         const notice = document.createElement("span");
         notice.contentEditable = "false";
         notice.className = "letter-kept";
+        notice.dataset["kept"] = "head";
         notice.textContent = "[Style rules] ";
         headNotices.push(notice);
       }
@@ -172,7 +173,11 @@ export class LetterHtml {
     if (!isHtml(node)) {
       return [];
     }
-    const kept = this.#originals[Number(node.dataset["kept"] ?? -1)];
+    const key = node.dataset["kept"];
+    if (key === "head") {
+      return [];
+    }
+    const kept = this.#originals[Number(key ?? -1)];
     if (kept !== undefined) {
       return [kept.cloneNode(true)];
     }

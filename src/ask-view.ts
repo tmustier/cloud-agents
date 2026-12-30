@@ -352,7 +352,11 @@ export function trueLinks(text: string, isHtml: boolean, written = ""): string {
       const isText = !/["']/.test(text.charAt(at - 1));
       const link = isText && !written.includes(whole) && written.includes(bare) ? bare : whole;
       return isHtml
-        ? link.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+        ? link
+            .replaceAll("&", "&amp;")
+            .replaceAll('"', "&quot;")
+            .replaceAll("'", "&#39;")
+            .replaceAll("<", "&lt;")
         : link;
     } catch {
       return saved;
