@@ -16,7 +16,7 @@ import { partOf } from "../src/downloads.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
-import { signInPage } from "../src/sign-in-page.ts";
+import { overduePage, signInPage } from "../src/sign-in-page.ts";
 import { sinceAsked } from "../src/since-asked.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
@@ -3144,9 +3144,8 @@ async function answer(method, path, body, query) {
       WRITES.skip(one, { ids: [ask.id] });
       one.activity = "Signed in on the preview";
       add(one, (key) => answered(key, one.activity, Date.now()));
-      return {
-        authUrl: body.returns === true ? `/a/${one.id}` : `http://localhost:${SIGN_IN_PORT}/`,
-      };
+      const returns = body.returns === true ? `/a/${one.id}` : "";
+      return { authUrl: `http://127.0.0.1:${SIGN_IN_PORT}/?returns=${returns}` };
     }
   }
   if (kind === "connectors" && action === "accounts") {
@@ -3428,28 +3427,45 @@ const serve = async (request, response) => {
 };
 
 /** A service that asks to be allowed at the end of a long page, as Google does, and what comes after that. */
+const usedSignIns = new Set();
 const serveSignIn = (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
-  response.setHeader("content-type", "text/html; charset=utf-8");
+  const returns = searchParams.get("returns") ?? "";
+  const show = (status, page) => {
+    response.writeHead(status, { "content-type": "text/html; charset=utf-8" });
+    response.end(page);
+  };
   if (pathname !== "/connectors/callback") {
-    response.end(
-      `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in</title><body style="font: 17px system-ui; padding: 24px"><h1>Allow agents?</h1><p style="height: 1200px">Scroll down.</p><p><a href="/connectors/callback">Allow</a></p><p><a href="/connectors/callback?error=Its+owner+said+no.">Refuse</a></p>`,
+    const back = `/connectors/callback?${new URLSearchParams({ returns, state: randomUUID() })}`;
+    show(
+      200,
+      `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in</title><body style="font: 17px system-ui; padding: 24px"><h1>Allow agents?</h1><p style="height: 1200px">Scroll down.</p><p><a href="${back.replaceAll("&", "&amp;")}">Allow</a></p><p><a href="${back.replaceAll("&", "&amp;")}&amp;error=Its+owner+said+no.">Refuse</a></p>`,
     );
     return;
   }
-  const worked = !searchParams.has("error");
-  response.statusCode = worked ? 200 : 400;
-  response.end(
+  const where = { settings: `http://localhost:${port}/settings`, isOver: returns === "" };
+  const state = searchParams.get("state");
+  if (state === null || usedSignIns.has(state)) {
+    show(400, overduePage(where));
+    return;
+  }
+  usedSignIns.add(state);
+  const error = searchParams.get("error");
+  if (error === null && returns !== "") {
+    response.writeHead(303, { location: `http://localhost:${port}${returns}` }).end();
+    return;
+  }
+  show(
+    error === null ? 200 : 400,
     signInPage({
-      worked,
-      title: worked ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
-      detail: worked ? "The agent that asked has been told." : searchParams.get("error"),
-      settings: `http://localhost:${port}/settings`,
-      isOver: !searchParams.has("returns"),
+      ...where,
+      worked: error === null,
+      title: error === null ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
+      detail: error ?? "The agent that asked has been told.",
     }),
   );
 };
-// At an address of its own, so that an iPhone lays it over the app, as it does with a real one.
+// At a host of its own, so that a phone puts its bar over it, as it does with a real one.
 createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
   .listen(SIGN_IN_PORT);

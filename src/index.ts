@@ -84,6 +84,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
+import { overdueAnswer, settingsPage } from "./sign-in-page";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -283,7 +284,7 @@ export default {
       const owner =
         state !== null && state !== "" ? await getDirectory().consumeOAuthState(state) : undefined;
       if (owner === undefined) {
-        return new Response("Invalid or expired sign-in state.", { status: 400 });
+        return overdueAnswer(request, settingsPage(env.DOMAIN));
       }
       return controlForOwner(owner, env.OWNER).fetch(
         new Request(request.url, { method: "GET", redirect: "manual" }),
