@@ -37,7 +37,13 @@ const NO_CONNECTION = "Waiting for a connection";
 const KIND = "message/";
 const nameOf = (key: string) => KIND + key;
 let lastAt = 0;
-const going = new Map<string, { undo: AbortController; signal: AbortSignal; at: number }>();
+type Attempt = {
+  undo: AbortController;
+  signal: AbortSignal;
+  at: number;
+  releaseUpload?: () => void;
+};
+const going = new Map<string, Attempt>();
 ownerSignal.addEventListener("abort", () => going.clear(), { once: true });
 
 const named = (error: unknown, name: string): boolean =>
@@ -56,6 +62,7 @@ export function letGo(key: string, error?: unknown): void {
     return;
   }
   dropUnsent(nameOf(key));
+  going.get(key)?.releaseUpload?.();
   going.delete(key);
 }
 
@@ -92,7 +99,20 @@ async function nextChance(ms: number, signal: AbortSignal): Promise<void> {
 const alone = <T>(key: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> =>
   "locks" in navigator ? navigator.locks.request(nameOf(key), { signal }, work) : work();
 
-function attempt(key: string) {
+const isUploading = ({ written }: Posted) =>
+  written.some(
+    (part) => typeof part !== "string" && part.kind === "file" && part.file === undefined,
+  );
+
+function withUploadLock(key: string, signal: AbortSignal, work: () => Promise<void>) {
+  void alone(key, signal, work).catch((error: unknown) => {
+    if (!signal.aborted) {
+      reportError(error);
+    }
+  });
+}
+
+function attempt(key: string): Attempt {
   checkOwner();
   const current = going.get(key);
   if (current !== undefined) {
@@ -109,13 +129,24 @@ const currentOwner = () => session?.owner ?? storedWorkspace()?.me.owner;
 
 /** Keeps `posted` on the device until it is sent, and gives what tells that it was taken back. */
 export function hold(posted: Posted): AbortSignal {
-  const { signal, at } = attempt(posted.key);
+  const current = attempt(posted.key);
+  const { signal, at } = current;
+  const uploading = isUploading(posted);
+  if (uploading && current.releaseUpload === undefined && "locks" in navigator) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    current.releaseUpload = resolve;
+    withUploadLock(posted.key, signal, () => unlessAborted(() => promise, signal));
+  }
   const owner = currentOwner();
   putUnsent(nameOf(posted.key), {
     ...posted,
     at,
     ...(owner !== undefined && { owner }),
   });
+  if (!uploading && current.releaseUpload !== undefined) {
+    current.releaseUpload();
+    delete current.releaseUpload;
+  }
   return signal;
 }
 
@@ -256,19 +287,36 @@ export function hearRefusals(report: (problem: Problem) => void): void {
   refused = report;
 }
 
+function recoverAbandonedUpload({ key, at, owner }: Kept, draft: string) {
+  if (owner === undefined || currentOwner() !== owner) {
+    return;
+  }
+  withUploadLock(key, ownerSignal, async () => {
+    if (!stillSignedInHere(owner) || currentOwner() !== owner || going.has(key)) {
+      return;
+    }
+    const latest = unsentOf<Kept>(KIND).get(key);
+    if (latest?.owner !== owner || latest.at !== at || !isUploading(latest)) {
+      return;
+    }
+    offerRetry(draft, latest.written, key, false);
+    dropUnsent(nameOf(key));
+  });
+}
+
 async function sendAgain(kept: Kept): Promise<void> {
   const { key } = kept;
   const draft = kept.kind === "message" ? kept.agent : "new";
-  const chips = fileChipsOf(kept.written);
-  const wasUploading = chips.some((chip) => chip.file === undefined);
+  const wasUploading = isUploading(kept);
   const written = wasUploading ? pendingMessage(draft, key) : kept.written;
   if (written === undefined) {
+    recoverAbandonedUpload(kept, draft);
     return;
   }
   const settle = keepWhileSent(draft, written, key);
   if (wasUploading) {
     const files = uploadedIn(written);
-    if (files.length !== chips.length || kept.kind === "start") {
+    if (files.length !== fileChipsOf(kept.written).length || kept.kind === "start") {
       letGo(key);
       settle();
       offerRetry(draft, written, key, false);

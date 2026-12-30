@@ -1,3 +1,4 @@
+import { locks } from "node:worker_threads";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 function storageOf(held: Map<string, string>) {
@@ -459,23 +460,109 @@ describe("a send waiting for a picture", () => {
     expect(onDevice()).toEqual([]);
   });
 
-  it("leaves another tab's unfinished upload and draft alone", async () => {
+  it.each([true, false])(
+    "recovers an interrupted picture after losing the tab (Web Locks: %s)",
+    async (available) => {
+      const first = await openPage();
+      first.writing.keepWhileSent("a", written, "m1");
+      first.box.hold(posted);
+      tab.clear();
+      if (available) {
+        vi.stubGlobal("navigator", { locks });
+      }
+      const back = await openPage();
+      back.box.sendWhatWaits();
+      back.box.sendWhatWaits();
+      await locks.request("message/m1", () => {});
+      await vi.runAllTimersAsync();
+      expect(back.writing.storedDraft("a")).toEqual(written);
+      expect(back.writing.retryDraft("a")?.key).toBe("m1");
+      expect(worker.asked).toEqual([]);
+      expect(onDevice()).toEqual([]);
+    },
+  );
+
+  it("leaves another tab’s upload alone through hiding and completion", async () => {
+    vi.stubGlobal("navigator", { locks });
     const first = await openPage();
     first.writing.keepWhileSent("a", written, "m1");
     first.box.hold(posted);
     const held = device.get("unsent/message/m1");
-    expect(held).toBeDefined();
-    vi.stubGlobal("sessionStorage", storageOf(new Map()));
+    screen.visibilityState = "hidden";
+    screen.dispatchEvent(new Event("visibilitychange"));
+    page.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+    tab.clear();
+    const otherTab = await openPage();
+    otherTab.box.sendWhatWaits();
     try {
-      const otherTab = await openPage();
-      otherTab.box.sendWhatWaits();
-      await vi.runAllTimersAsync();
+      expect((await locks.query()).held.some((lock) => lock.name === "message/m1")).toBe(true);
       expect(otherTab.writing.storedDraft("a")).toEqual([]);
       expect(device.get("unsent/message/m1")).toBe(held);
+      first.box.hold({
+        ...posted,
+        written: ["Hello", { ...chip, file }, second],
+        body: { ...posted.body, files: [file.id, other.id] },
+      });
+      await locks.request("message/m1", () => {});
+      expect(otherTab.writing.storedDraft("a")).toEqual([]);
+      expect(device.get("unsent/message/m1")).toContain(file.id);
       expect(worker.asked).toEqual([]);
     } finally {
-      vi.stubGlobal("sessionStorage", storageOf(tab));
+      first.box.takeBack("m1");
     }
+  });
+
+  it("recovers once if the uploading tab disappears while another is already open", async () => {
+    vi.stubGlobal("navigator", { locks });
+    const first = await openPage();
+    first.box.hold(posted);
+    const otherTab = await openPage();
+    otherTab.box.sendWhatWaits();
+    otherTab.writing.storeDraft("a", ["Later"]);
+    first.owner.forgetAll();
+    await locks.request("message/m1", () => {});
+    expect(otherTab.writing.storedDraft("a")).toEqual([...written, "\n\n", "Later"]);
+    expect(onDevice()).toEqual([]);
+    expect(worker.asked).toEqual([]);
+  });
+
+  it("does not recover a taken-back upload or steal a newer attempt under the same key", async () => {
+    vi.stubGlobal("navigator", { locks });
+    const first = await openPage();
+    first.box.hold(posted);
+    const otherTab = await openPage();
+    otherTab.box.sendWhatWaits();
+    first.box.takeBack("m1");
+    const next = locks.request("message/m1", () => {});
+    first.box.hold(posted);
+    try {
+      await next;
+      expect(otherTab.writing.storedDraft("a")).toEqual([]);
+      expect(onDevice()).toHaveLength(1);
+    } finally {
+      first.box.takeBack("m1");
+    }
+    await locks.request("message/m1", () => {});
+    expect(otherTab.writing.storedDraft("a")).toEqual([]);
+    expect(onDevice()).toEqual([]);
+  });
+
+  it("ignores a late upload lock when the writer changed before the storage event", async () => {
+    vi.stubGlobal("navigator", { locks });
+    const first = await openPage();
+    first.owner.reserveSession("ada");
+    first.box.hold(posted);
+    const otherTab = await openPage();
+    otherTab.owner.readDeviceSession();
+    otherTab.box.sendWhatWaits();
+    device.set(otherTab.owner.SESSION, JSON.stringify({ id: "next", owner: "grace" }));
+    const newer = JSON.stringify({ ...posted, owner: "grace", at: 2 });
+    device.set("unsent/message/m1", newer);
+    first.owner.forgetAll();
+    await locks.request("message/m1", () => {});
+    expect(otherTab.writing.storedDraft("a")).toEqual([]);
+    expect(device.get("unsent/message/m1")).toBe(newer);
+    expect(worker.asked).toEqual([]);
   });
 });
 
