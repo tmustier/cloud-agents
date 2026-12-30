@@ -129,7 +129,6 @@ export class SandboxTerminal {
     } catch (error) {
       if (this.#viewer === viewer) {
         this.#viewer = undefined;
-        this.recover(this.#until);
       }
       send(socket, { type: "failed", reason: formatError(error) });
       socket.close(TERMINAL_CLOSED.failed, "failed");
@@ -166,7 +165,10 @@ export class SandboxTerminal {
       const done = () => {
         this.#starting = undefined;
       };
-      starting.then(done, done);
+      starting.then(done, () => {
+        done();
+        this.recover(this.#until);
+      });
     }
     return this.#starting;
   }
