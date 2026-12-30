@@ -883,6 +883,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await gmailCall("send_message", booking),
       "own-send.png",
       async (chat) => {
+        await chat.press(".letter-preview");
         await chat.until(`(() => {
           const letter = document.querySelector(".letter[contenteditable]");
           letter.focus();
@@ -1018,6 +1019,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
       await button("Approve edits");
@@ -1044,7 +1046,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       chat = await openPage(`/a/${agent}`, { width: 390, height: 844 });
       await chat.during(async () => {
         await chat.until(`(() => {
-          document.querySelector(".letter-opener")?.click();
+          document.querySelector(".letter-preview")?.click();
           return document.querySelector(".letter[contenteditable]") !== null;
         })()`);
         await act();

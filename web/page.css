@@ -3809,7 +3809,7 @@ button.view-head:active,
     flex-direction: column;
   }
 
-  .letter-editor:has(.letter-tools) {
+  .letter-editor {
     min-block-size: calc(100% - 4px);
   }
 
@@ -3818,7 +3818,10 @@ button.view-head:active,
   }
 
   .letter-tools {
-    border-block: var(--line);
+    margin-inline: -16px;
+    padding: 2px 8px;
+    border-block-start: var(--line);
+    border-block-end: 0;
   }
 
   .letter[contenteditable] {
@@ -3826,11 +3829,19 @@ button.view-head:active,
   }
 }
 
+.approval[data-full]:focus {
+  outline: none;
+}
+
 .approval::backdrop {
-  background: rgb(0 0 0 / 40%);
+  background: rgb(0 0 0 / 25%);
 }
 
 @media (width >= 860px) {
+  .approval::backdrop {
+    background: rgb(0 0 0 / 40%);
+  }
+
   .approval[data-full] {
     inset: 24px;
     max-inline-size: 760px;
@@ -4064,6 +4075,77 @@ button.view-head:active,
 
 .letter-line label:focus-within > .quiet {
   color: var(--accent-text);
+}
+
+.letter-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  > span:not(.sr-only) {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    min-inline-size: 0;
+    padding: 4px 10px 4px 6px;
+    border-radius: var(--round-full);
+    background: var(--fill);
+    font-size: var(--text-dense);
+  }
+
+  svg {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    color: var(--quiet);
+  }
+}
+
+.letter-editor > .letter-files {
+  padding-block: 10px;
+  border-block-start: var(--line);
+}
+
+.letter-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+
+  > strong {
+    font-weight: 600;
+  }
+
+  .letter {
+    max-block-size: 9lh;
+    padding-block: 12px 0;
+    border-block-end: 0;
+    mask-image: none;
+  }
+
+  &:has(.letter[data-long]) .letter {
+    mask-image: linear-gradient(#000 60%, transparent);
+  }
+}
+
+.letter-people {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-block-start: -6px;
+  font-size: var(--text-dense);
+}
+
+.letter-more {
+  color: var(--accent-text);
+  font-size: var(--text-dense);
+  font-weight: 600;
 }
 
 .letter-opener {

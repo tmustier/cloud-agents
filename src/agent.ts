@@ -796,7 +796,7 @@ export class Agent extends DurableObject<Env> {
       // A Control from before the last release can't tell, and the email then goes out as it did.
       async (connectorId) => {
         const control = await this.#control();
-        return control.hasSender(connectorId).catch(() => false);
+        return control.senderAddress(connectorId).catch((): string | undefined => undefined);
       },
     );
     this.sync = new AgentSyncCapability(async () => {

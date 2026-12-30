@@ -3,6 +3,7 @@ import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full"
 import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { askView, isRelinked, RELINKED } from "../src/ask-view.ts";
@@ -18,7 +19,7 @@ import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held
 import { problemOf, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeyHint } from "./keys.tsx";
-import { editOf, LetterEditor, letterOf } from "./letter-editor.tsx";
+import { editOf, LetterEditor, letterOf, LetterPreview } from "./letter-editor.tsx";
 import type { Letter } from "./letter-editor.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
@@ -107,20 +108,89 @@ export function ApprovalCards({
   );
 }
 
+// agent-default (not a user rule): 2026-12-30 — about as long as an iPhone's own sheets take.
+const GROW = { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
+
+const isKeyboardUp = () =>
+  window.visualViewport !== null &&
+  window.visualViewport.height * window.visualViewport.scale <
+    document.documentElement.clientHeight - 100;
+
+/** The page takes its whole height back once a phone's keyboard has gone, and what is in it its place. */
+async function keyboardGone(): Promise<void> {
+  // agent-default (not a user rule): 2026-12-30 — longer than a keyboard takes to leave.
+  for (const until = Date.now() + 500; isKeyboardUp() && Date.now() < until;) {
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve);
+    });
+  }
+}
+
+const gap = (by: number) => `${Math.max(0, by)}px`;
+
+/** Moves a card between its place among the others, `small`, and the whole screen, in which it lies already. */
+async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Promise<void> {
+  if (prefersReducedMotion()) {
+    return;
+  }
+  const whole = card.getBoundingClientRect();
+  const window = [
+    small.top - whole.top,
+    whole.right - small.right,
+    whole.bottom - small.bottom,
+    small.left - whole.left,
+  ].map(gap);
+  const { borderRadius } = getComputedStyle(card);
+  const timing = { ...GROW, direction: isOpening ? "normal" : "reverse", fill: "both" } as const;
+  const moves = [
+    card.animate(
+      [
+        { clipPath: `inset(${window.join(" ")} round 18px)` },
+        { clipPath: `inset(0px 0px 0px 0px round ${borderRadius})` },
+      ],
+      timing,
+    ),
+    ...Array.from(card.children, (part) =>
+      part.animate(
+        [
+          {
+            transform: `translateY(${gap(small.top - whole.top)})`,
+            ...(part.matches(".approval-rest") && { opacity: 0 }),
+          },
+          { transform: "none", opacity: 1 },
+        ],
+        timing,
+      ),
+    ),
+    card.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, pseudoElement: "::backdrop" }),
+  ];
+  await Promise.allSettled(moves.map(({ finished }) => finished));
+  moves.forEach((move) => move.cancel());
+}
+
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>) {
   const card = useRef<HTMLElement>(null);
+  const isMoving = useRef(false);
   const [isFull, setFull] = useState(false);
   const fill = () => {
     const { current } = card;
-    if (current === null || isFull) {
+    if (current === null || isFull || isMoving.current) {
       return;
     }
+    const small = current.getBoundingClientRect();
     // What is around the card stays where it is.
     shell.current?.style.setProperty("min-block-size", `${current.offsetHeight}px`);
     current.setAttribute("popover", "manual");
     current.showPopover();
-    setFull(true);
+    flushSync(() => setFull(true));
+    if (!current.contains(document.activeElement)) {
+      current.focus({ preventScroll: true });
+    }
+    isMoving.current = true;
+    void grow(current, small, true).then(() => {
+      isMoving.current = false;
+    });
     requestAnimationFrame(() => {
       const chosen = document.getSelection()?.anchorNode ?? null;
       if (chosen !== null && current.contains(document.activeElement)) {
@@ -131,16 +201,30 @@ function useFullScreen(shell: RefObject<HTMLElement | null>) {
       }
     });
   };
-  const shrink = () => {
+  const shrink = async () => {
     const { current } = card;
-    if (current === null || !isFull) {
+    if (current === null || !isFull || isMoving.current) {
       return;
     }
+    isMoving.current = true;
     current.querySelector<HTMLElement>(":focus")?.blur();
+    await keyboardGone();
+    const small = shell.current?.getBoundingClientRect();
+    if (small !== undefined) {
+      await grow(current, small, false);
+    }
+    isMoving.current = false;
     current.hidePopover();
     current.removeAttribute("popover");
     shell.current?.style.removeProperty("min-block-size");
-    setFull(false);
+    flushSync(() => setFull(false));
+    if (small !== undefined && !prefersReducedMotion()) {
+      // An edit gives the card other buttons, and with them another height.
+      const moved = small.top - current.getBoundingClientRect().top;
+      const timing = { duration: 200, easing: GROW.easing };
+      current.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing);
+      current.querySelector(".approval-rest")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+    }
   };
   return { card, isFull, fill, shrink };
 }
@@ -186,6 +270,7 @@ export function ApprovalCard({
   const [refused, setRefused] = useState<Problem>();
   const narrow = useNarrow();
   const { card, isFull, fill, shrink } = useFullScreen(shell);
+  const isPreview = editable !== undefined && narrow && !isFull;
   const isCut = isLong && !isFull && (narrow || !isOpen);
   const isTextWritten =
     written !== undefined &&
@@ -211,19 +296,20 @@ export function ApprovalCard({
       }
     }
     setRefused(undefined);
-    shrink();
-    press(key, {
-      said: !allow
-        ? "Refused"
-        : isOwnSend
-          ? "Sending"
-          : edit === undefined
-            ? "Approved"
-            : "Approved as you edited it",
-      ms: allow ? HOLD_MS.yes : HOLD_MS.no,
-      ...(leaves && { about: title.replace(/\?$/, "") }),
-      send: () => api.decide(approval, allow, { edit }),
-    });
+    void shrink().then(() =>
+      press(key, {
+        said: !allow
+          ? "Refused"
+          : isOwnSend
+            ? "Sending"
+            : edit === undefined
+              ? "Approved"
+              : "Approved as you edited it",
+        ms: allow ? HOLD_MS.yes : HOLD_MS.no,
+        ...(leaves && { about }),
+        send: () => api.decide(approval, allow, { edit }),
+      }),
+    );
   };
   const sendBack = () => {
     unsentChanges.set(key, change);
@@ -240,10 +326,13 @@ export function ApprovalCard({
       : fields.filter(
           ({ name }) =>
             !["From", "To", "Cc", "Bcc", "Attached"].includes(name) &&
+            name !== "Connection" &&
             (name !== "Subject" || editable.subject === undefined) &&
             (name !== "Plain text alternative" || written === undefined),
         );
   const valueOf = (label: string) => fields.find(({ name }) => name === label)?.value;
+  const about = (written ?? editable)?.subject || title.replace(/\?$/, "");
+  const from = valueOf("From") ?? valueOf("Connection");
   const notice = <Notice problem={refused ?? problems.get(key)} />;
   useOffered(
     hasKeys
@@ -256,20 +345,22 @@ export function ApprovalCard({
   return (
     <div ref={shell} className="card-morph" data-swapped={hasSwapped ? "" : undefined}>
       {held !== undefined ? (
-        <HeldPress press={held} about={title.replace(/\?$/, "")} onUndo={() => undo(key)} />
+        <HeldPress press={held} about={about} onUndo={() => undo(key)} />
       ) : (
         <section
           ref={card}
           className="approval"
           aria-label={title}
           role={isFull ? "dialog" : undefined}
+          tabIndex={isFull ? -1 : undefined}
           data-full={isFull ? "" : undefined}
           onKeyDown={(event) => {
             if (isFull && event.key === "Escape") {
               event.stopPropagation();
-              shrink();
+              void shrink();
             }
           }}
+          data-letter={editable === undefined ? undefined : ""}
           data-as-asked={written === undefined && wanted === "" ? "" : undefined}
         >
           {asker !== undefined && (
@@ -284,7 +375,7 @@ export function ApprovalCard({
                 type="button"
                 className="icon"
                 aria-label="Back to the small card"
-                onClick={shrink}
+                onClick={() => void shrink()}
               >
                 <KeyboardArrowDownIcon />
               </button>
@@ -296,7 +387,8 @@ export function ApprovalCard({
                     {yes}
                   </Button>
                 )
-              : body !== undefined && (
+              : body !== undefined &&
+                !isPreview && (
                   <button type="button" className="icon" aria-label="Full screen" onClick={fill}>
                     <OpenInFullIcon />
                   </button>
@@ -322,20 +414,23 @@ export function ApprovalCard({
                 ))}
               </dl>
             )}
-            {editable !== undefined && (
+            {isPreview && (
+              <LetterPreview
+                letter={written ?? letterOf(editable)}
+                from={from}
+                attached={valueOf("Attached")}
+                onOpen={fill}
+              />
+            )}
+            {editable !== undefined && !isPreview && (
               <LetterEditor
                 key={discards}
                 title={title}
                 letter={written ?? letterOf(editable)}
-                from={valueOf("From")}
+                from={from}
                 attached={valueOf("Attached")}
                 isCut={isCut}
-                onOpen={narrow ? fill : () => setOpen(true)}
-                onWrite={() => {
-                  if (narrow) {
-                    fill();
-                  }
-                }}
+                onOpen={() => setOpen(true)}
                 onChange={(next) => {
                   const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
                   setWritten(isAsBefore ? undefined : next);
@@ -343,7 +438,7 @@ export function ApprovalCard({
                 }}
               />
             )}
-            {editable !== undefined && quoted !== undefined && !isCut && (
+            {editable !== undefined && quoted !== undefined && !isCut && !isPreview && (
               <div className="letter quoted" data-plain="">
                 {quoted}
               </div>
@@ -371,9 +466,9 @@ export function ApprovalCard({
                 copy of them. {yes} then shows you the new version first.
               </p>
             )}
-            {isLong && narrow && !isFull && (
+            {isLong && narrow && !isFull && editable === undefined && (
               <button type="button" className="plain read-all" onClick={fill}>
-                {editable === undefined ? "Read all of it" : "Read all of it, or edit"}
+                Read all of it
               </button>
             )}
             {isLong && !narrow && asker !== undefined && written === undefined && (
@@ -394,7 +489,7 @@ export function ApprovalCard({
               </a>
             )}
             {!isFull && notice}
-            {written === undefined && (
+            {written === undefined && !(isFull && editable !== undefined) && (
               <textarea
                 className="to-change"
                 rows={1}
@@ -404,43 +499,45 @@ export function ApprovalCard({
                 onChange={(event) => setChange(event.target.value)}
               />
             )}
-            <div className="buttons">
-              {written !== undefined ? (
-                <>
-                  {!isFull && (
-                    <Button ref={ticks} onClick={() => decide(true)}>
-                      {yes}
+            {!(isFull && editable !== undefined && written === undefined) && (
+              <div className="buttons">
+                {written !== undefined ? (
+                  <>
+                    {!isFull && (
+                      <Button ref={ticks} onClick={() => decide(true)}>
+                        {yes}
+                      </Button>
+                    )}
+                    <Button
+                      hierarchy="secondary"
+                      onClick={() => {
+                        setWritten(undefined);
+                        setRefused(undefined);
+                        setDiscards(discards + 1);
+                      }}
+                    >
+                      Discard edits
                     </Button>
-                  )}
-                  <Button
-                    hierarchy="secondary"
-                    onClick={() => {
-                      setWritten(undefined);
-                      setRefused(undefined);
-                      setDiscards(discards + 1);
-                    }}
-                  >
-                    Discard edits
-                  </Button>
-                </>
-              ) : wanted === "" ? (
-                <>
-                  {!isFull && (
-                    <Button ref={ticks} onClick={() => decide(true)}>
-                      {yes} {hasKeys && <KeyHint name="approve" />}
+                  </>
+                ) : wanted === "" ? (
+                  <>
+                    {!isFull && (
+                      <Button ref={ticks} onClick={() => decide(true)}>
+                        {yes} {hasKeys && <KeyHint name="approve" />}
+                      </Button>
+                    )}
+                    <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
+                      Don’t {hasKeys && <KeyHint name="refuse" />}
                     </Button>
-                  )}
-                  <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
-                    Don’t {hasKeys && <KeyHint name="refuse" />}
+                  </>
+                ) : (
+                  <Button ref={ticks} onClick={sendBack}>
+                    Send back with this change
                   </Button>
-                </>
-              ) : (
-                <Button ref={ticks} onClick={sendBack}>
-                  Send back with this change
-                </Button>
-              )}
-              <span className="quiet">Until {moment(approval.until, "en")}</span>
-            </div>
+                )}
+                <span className="quiet">Until {moment(approval.until, "en")}</span>
+              </div>
+            )}
           </div>
         </section>
       )}

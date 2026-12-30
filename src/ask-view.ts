@@ -23,6 +23,14 @@ export type AskView = {
 
 /** The names services give the argument that says which saved draft to send. */
 export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
+/** What the rest of an email's card says better: to whom an answer goes, and what it answers. */
+const KNOWN_BY_MAIL = new Set([
+  "htmlBody",
+  "forwardText",
+  "messageId",
+  "replyToMessageId",
+  "replyAll",
+]);
 const SAID = new Set([...HEAD.map(([key]) => key), "body"]);
 
 function bodyOf(letter: JsonObject): string | undefined {
@@ -38,6 +46,14 @@ function bodyOf(letter: JsonObject): string | undefined {
       : plain(words(text));
 }
 
+function sizeOf(bytes: number): string {
+  if (bytes < 1000) {
+    return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  }
+  const [size, unit] = bytes < 999_500 ? [bytes / 1000, "KB"] : [bytes / 1_000_000, "MB"];
+  return `${size < 10 ? size.toFixed(1).replace(/\.0$/, "") : Math.round(size)} ${unit}`;
+}
+
 function attachmentList(value: JsonObject[string]): string {
   return (Array.isArray(value) ? value : [value])
     .map((file) => {
@@ -49,7 +65,7 @@ function attachmentList(value: JsonObject[string]): string {
         size === undefined || size === null || size === ""
           ? false
           : /^\d+$/.test(words(size))
-            ? `${words(size)} ${Number(size) === 1 ? "byte" : "bytes"}`
+            ? sizeOf(Number(size))
             : words(size);
       return [words(name), bytes, info["inline"] === true && "inline"].filter(Boolean).join(" · ");
     })
@@ -152,13 +168,17 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     ([key]) =>
       !(isLetter && SAID.has(key)) &&
       !(isSeen && DRAFT_IDS.includes(key)) &&
-      !(draft?.["mail"] !== undefined && ["htmlBody", "forwardText"].includes(key)),
+      !(draft?.["mail"] !== undefined && KNOWN_BY_MAIL.has(key)),
   );
   const title = isSending
     ? name === "send_message" && draft?.["mail"] === undefined
       ? "Send this message?"
       : "Send this email?"
-    : `${sentence(name ?? tool)}${service === undefined ? "" : ` in ${sentence(service)}`}?`;
+    : draft?.["mail"] !== undefined && name === "reply"
+      ? "Send this reply?"
+      : draft?.["mail"] !== undefined && name === "forward"
+        ? "Forward this email?"
+        : `${sentence(name ?? tool)}${service === undefined ? "" : ` in ${sentence(service)}`}?`;
   const view: AskView = {
     title,
     fields: [
@@ -272,7 +292,9 @@ export function addedTo(message: string, args: JsonObject, draft?: JsonObject): 
       : listed(shown(value)) !== own;
   });
   for (const name of ["To", "Cc", "Bcc"]) {
-    if (!seen.has(name) && onCard.get(name) !== "") {
+    // An answer's addresses are Gmail's own to find, so that it names them alone only if the call did.
+    const isFound = args["messageId"] !== undefined && args[name.toLowerCase()] === undefined;
+    if (!seen.has(name) && !isFound && onCard.get(name) !== "") {
       added.push(`It doesn’t name ${name}: ${words(letter[name.toLowerCase()] ?? "")}`);
     }
   }

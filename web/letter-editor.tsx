@@ -1,3 +1,4 @@
+import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { FormatBoldIcon } from "@earendil-works/elanor-icons-react/format-bold";
 import { FormatItalicIcon } from "@earendil-works/elanor-icons-react/format-italic";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
@@ -39,6 +40,58 @@ export const editOf = ({ to, cc, bcc, subject, text }: Letter): MailEdit => ({
 // Browsers without `field-sizing` take the height from the number of rows; a phone fits about 28 letters in one.
 const rowsOf = (text: string): number => Math.max(1, Math.ceil(text.length / 28));
 
+/** An email on a small screen, to look over; it opens at a touch, to read all of it and to write in. */
+export function LetterPreview({
+  letter,
+  from,
+  attached,
+  onOpen,
+}: {
+  letter: Letter;
+  from: string | undefined;
+  /** A line for each file. */
+  attached: string | undefined;
+  onOpen: () => void;
+}) {
+  const people = [["From", from ?? ""], ...HEAD.map(([key, label]) => [label, letter[key] ?? ""])];
+  return (
+    <button
+      type="button"
+      className="letter-preview"
+      aria-label="Read all of it, or edit"
+      onClick={onOpen}
+    >
+      {letter.subject !== undefined && <strong>{letter.subject || "No subject"}</strong>}
+      <span className="letter-people">
+        {people.map(([label, value]) =>
+          value === "" || label === "Subject" ? null : (
+            <span key={label}>
+              <span className="quiet">{label}</span> {value}
+            </span>
+          ),
+        )}
+      </span>
+      <Files names={attached} />
+      <LetterBody key={JSON.stringify(letter.text)} text={letter.text} isCut />
+      <span className="letter-more">Edit</span>
+    </button>
+  );
+}
+
+function Files({ names }: { names: string | undefined }) {
+  return names === undefined ? null : (
+    <span className="letter-files">
+      <span className="sr-only">Attached</span>
+      {names.split("\n").map((name, index) => (
+        <span key={`${index}-${name}`}>
+          <AttachFileIcon />
+          {name}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** The email itself, to read and to write in. */
 export function LetterEditor({
   letter,
@@ -47,7 +100,6 @@ export function LetterEditor({
   attached,
   isCut,
   onOpen,
-  onWrite,
   onChange,
 }: {
   letter: Letter;
@@ -58,8 +110,6 @@ export function LetterEditor({
   /** Whether only the beginning of its text shows, which opens at a touch. */
   isCut: boolean;
   onOpen: () => void;
-  /** Someone begins to write in one of its fields. */
-  onWrite: () => void;
   onChange: (letter: Letter) => void;
 }) {
   const [hasCopies, setCopies] = useState(letter.cc !== "" || letter.bcc !== "");
@@ -68,16 +118,7 @@ export function LetterEditor({
     latest.current = letter;
   }, [letter]);
   return (
-    <div
-      className="letter-editor"
-      role="group"
-      aria-label={`Email: ${title}`}
-      onFocus={({ target }) => {
-        if (target.matches("textarea, [contenteditable]")) {
-          onWrite();
-        }
-      }}
-    >
+    <div className="letter-editor" role="group" aria-label={`Email: ${title}`}>
       <Fixed label="From" text={from} />
       {HEAD.map(([key, label]) =>
         letter[key] === undefined || ((key === "cc" || key === "bcc") && !hasCopies) ? null : (
@@ -116,7 +157,7 @@ export function LetterEditor({
           </div>
         ),
       )}
-      <Fixed label="Attached" text={attached} />
+      <Files names={attached} />
       {isCut ? (
         <button
           type="button"
@@ -245,6 +286,7 @@ function LetterBody({
     if (current !== null) {
       current.replaceChildren(...source.show());
       tellLinks(current);
+      current.toggleAttribute("data-long", current.scrollHeight > current.clientHeight + 1);
       untouched.current = JSON.stringify(source.read(current));
     }
   }, [source]);
