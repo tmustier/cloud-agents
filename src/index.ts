@@ -136,6 +136,7 @@ import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
+import { handleMcpHttp } from "./mcp/worker";
 import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
@@ -404,7 +405,13 @@ export default {
     }
     const principal = await authenticate(request, env);
     if (principal === undefined) {
-      return json({ error: "unauthorised" }, 401);
+      return Response.json(
+        { error: "unauthorised" },
+        {
+          status: 401,
+          headers: { "cache-control": "no-store", "www-authenticate": "Bearer" },
+        },
+      );
     }
     return answerApi(request, url, principal, env, undefined);
   },
@@ -648,6 +655,14 @@ async function answerApi(
   const control = controlForOwner(owner, env.OWNER);
   const directory = getDirectory();
   try {
+    if (parts[0] === "mcp" && parts.length === 1) {
+      if (askedIn !== undefined) {
+        return json({ error: "not available here" }, 403);
+      }
+      return await handleMcpHttp(request, url, principal, env, (innerRequest, innerUrl) =>
+        answerApi(innerRequest, innerUrl, principal, env, undefined),
+      );
+    }
     if (parts[0] === "tiles" && request.method === "GET") {
       const tile = parseTileRequest(parts);
       if (tile === undefined) {

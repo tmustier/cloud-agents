@@ -148,7 +148,7 @@ export const routes: ReadonlyArray<Route> = [
     "token",
     "account",
     "POST",
-    ["/test-copies/cloud-agents-test-one/model-login", "/sessions/sql", "/runners"],
+    ["/mcp", "/test-copies/cloud-agents-test-one/model-login", "/sessions/sql", "/runners"],
     "json",
   ),
   ...calls(
