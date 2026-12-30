@@ -3,31 +3,10 @@
 // measured on Cloudflare; 16 MiB takes a third of the operations of 5 MiB and leaves room for other agents' backups.
 export const PART_BYTES = 16 * 1024 * 1024;
 
-/** Where an unfinished multipart upload is noted, so that one cut off with its Durable Object can be aborted later. */
-export type PendingUpload = {
-  get(): { key: string; uploadId: string } | undefined;
-  set(upload: { key: string; uploadId: string } | undefined): void;
-};
-
-/** Aborts the upload a reset Durable Object left behind, whose parts R2 bills until it is aborted. */
-export async function abortPendingUpload(files: R2Bucket, pending: PendingUpload): Promise<void> {
-  const left = pending.get();
-  if (left === undefined) {
-    return;
-  }
-  // R2 aborts what is completed or aborted already without complaint.
-  await files
-    .resumeMultipartUpload(left.key, left.uploadId)
-    .abort()
-    .catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "upload_not_aborted", error: String(error) }));
-    });
-  pending.set(undefined);
-}
-
 /** Lets the runtime fill whole parts, as a container's output otherwise arrives here in some 100,000 pieces per GB. */
-function wholeParts(stream: ReadableStream<Uint8Array>): ReadableStreamBYOBReader | undefined {
+export function wholeParts(
+  stream: ReadableStream<Uint8Array>,
+): ReadableStreamBYOBReader | undefined {
   let reader: ReadableStreamBYOBReader;
   try {
     reader = stream.getReader({ mode: "byob" });
@@ -51,7 +30,8 @@ export async function uploadArchive(
   agentId: string,
   stream: ReadableStream<Uint8Array>,
   verified: Promise<number>,
-  pending: PendingUpload,
+  /** Hears of the multipart upload once it begins, to abort it if this object is reset meanwhile. */
+  noteUpload: (uploadId: string) => void,
 ): Promise<number> {
   const metadata = {
     httpMetadata: { contentType: "application/zstd" },
@@ -68,7 +48,7 @@ export async function uploadArchive(
     }
     if (upload === undefined) {
       upload = await files.createMultipartUpload(key, metadata);
-      pending.set({ key, uploadId: upload.uploadId });
+      noteUpload(upload.uploadId);
     }
     if (!cancelled) {
       parts.push(await upload.uploadPart(parts.length + 1, buffer));
@@ -135,7 +115,6 @@ export async function uploadArchive(
         parts.push(await upload.uploadPart(parts.length + 1, last));
       }
       await upload.complete(parts);
-      pending.set(undefined);
     } else {
       await files.put(key, last, metadata);
     }
@@ -144,10 +123,7 @@ export async function uploadArchive(
     cancelled = true;
     await Promise.allSettled([reader.cancel(error), draining]);
     try {
-      if (upload) {
-        await upload.abort();
-        pending.set(undefined);
-      }
+      await upload?.abort();
     } catch (abortError) {
       throw new AggregateError([error, abortError], "Workspace upload and abort failed", {
         cause: abortError,

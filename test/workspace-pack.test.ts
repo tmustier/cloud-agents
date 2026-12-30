@@ -30,7 +30,7 @@ mkdir -p pnpm/node_modules
 touch pnpm/{package.json,pnpm-lock.yaml,node_modules/.modules.yaml}
 `);
       const pack = (project: boolean) => {
-        run(`( ${packWorkspace("repo", "../stamp", project, 1)} ) > backup 2> diagnostics`);
+        run(`( ${packWorkspace("repo", "../stamp", project, "1")} ) > backup 2> diagnostics`);
         expect(run("cat diagnostics").trim()).toBe(
           `archive-bytes:${run("stat -c %s backup").trim()}`,
         );
@@ -79,10 +79,10 @@ mkdir -p .agents node_modules 'a [1]/node_modules' 'a 1/node_modules'
 touch .agents/setup package.json package-lock.json node_modules/.package-lock.json work
 touch 'a [1]/package.json' 'a [1]/package-lock.json' 'a [1]/node_modules/.package-lock.json' 'a 1/node_modules/work'
 touch node_modules/pkg-{1..100}`);
-      run(`( ${packWorkspace("repo", "../stamp", true, 1)} ) > backup 2> diagnostics`);
+      run(`( ${packWorkspace("repo", "../stamp", true, "1")} ) > backup 2> diagnostics`);
       run("mv stamp.new stamp");
-      const check = workspaceChanges("repo", "../stamp", true, 1, false);
-      const wholeCheck = workspaceChanges("repo", "../stamp", true, 1, true);
+      const check = workspaceChanges("repo", "../stamp", true, "1", false);
+      const wholeCheck = workspaceChanges("repo", "../stamp", true, "1", true);
       const visited = (whole: boolean) =>
         run((whole ? wholeCheck : check).replace("-cnewer", String.raw`-printf '%p\n' -cnewer`))
           .split("\n")
@@ -92,7 +92,7 @@ touch node_modules/pkg-{1..100}`);
       run("echo updated > repo/node_modules/pkg-1");
       expect(run(check)).toBe("");
       expect(run(wholeCheck)).toContain("node_modules/pkg-1");
-      expect(() => run(workspaceChanges("repo", "../stamp", true, 2, false))).toThrow();
+      expect(() => run(workspaceChanges("repo", "../stamp", true, "2", false))).toThrow();
       run("echo work > 'repo/a 1/node_modules/work'");
       expect(run(check)).toContain("a 1/node_modules/work");
       run("rm repo/node_modules/.package-lock.json");
