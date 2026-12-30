@@ -28,6 +28,7 @@ import { DEFAULT_IMAGE_LIMITS, imageLimits } from "@earendil-works/pi-durable/to
 import { int, obj, str } from "@earendil-works/pi-schema";
 
 import { codexAudio, takesAudio } from "./audio";
+import { SAVE_ATTACHMENTS } from "./gmail-attachments";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import prepare from "./read-image.py?raw";
 import { picturesOf } from "./pi-session/input";
@@ -612,6 +613,7 @@ export function hasAssistantEntry(input: unknown): input is { assistant: EntryId
 }
 
 const WRITERS = new Set(["bash", "write", "edit", "read_file_ref"]);
+const isWriter = (name: string) => WRITERS.has(name) || name.endsWith(`__${SAVE_ATTACHMENTS.name}`);
 const PICTURE = /\.(?:png|jpe?g|gif|webp)$/i;
 
 /** Whether `one` and `other` can name the same file, where either may be a whole path and the other start at a folder. */
@@ -681,7 +683,7 @@ export async function appearedAfterWriters(
   if (index <= 0) {
     return false;
   }
-  const earlier = slots.slice(0, index).filter((slot) => WRITERS.has(slot.name));
+  const earlier = slots.slice(0, index).filter((slot) => isWriter(slot.name));
   if (!earlier.length) {
     return false;
   }

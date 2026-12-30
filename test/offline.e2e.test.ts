@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -31,6 +32,7 @@ import {
   vi,
 } from "vite-plus/test";
 import { buildOffline } from "../offline/built.ts";
+import { PLAN } from "../offline/gmail.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { connectionFailure } from "../src/connector-policy.ts";
@@ -3128,6 +3130,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await says(id, "tool error", "Antigravity runs in a cloud sandbox");
     expect((await rows("/agents")).some((row) => row["parentId"] === id)).toBe(false);
+  });
+
+  it("saves the files of an email to the agent's machine with the sign-in that reads the email", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "gmail", state: "ready" }),
+      );
+    }, WAIT);
+    await onRunner("mail", async (cwd) => {
+      const save = (args: JsonObject) =>
+        start(
+          `/tool_search {"query":"gmail open attachment"}\n/gmail__save_attachments ${JSON.stringify({ folder: "mail/", ...args })}`,
+          { target: "runner:mail", cwd },
+        );
+      const all = await save({ messageId: "m-1" });
+      await says(all, "assistant", "part 3");
+      const saved = join(cwd, "mail", "m-1");
+      expect(readdirSync(saved).toSorted()).toEqual(["..-..-out.txt", "menu.txt", "plan.pdf"]);
+      expect(readFileSync(join(saved, "plan.pdf")).equals(PLAN)).toBe(true);
+      expect(readFileSync(join(saved, "menu.txt"), "utf8")).toBe("menu");
+
+      const one = await save({ messageId: "m-1", partIds: ["3", "9"], folder: "one" });
+      await says(one, "assistant", "No file in part 9. This email has: 1 (plan.pdf)");
+      expect(readdirSync(join(cwd, "one", "m-1"))).toEqual(["menu.txt"]);
+      const none = await save({ messageId: "m-404" });
+      await says(none, "assistant", "did not open this email: Requested entity was not found.");
+    });
   });
 
   it("wakes once on runner reconnect, including when the runner came back before registration", async () => {

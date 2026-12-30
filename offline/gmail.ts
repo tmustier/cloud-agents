@@ -453,12 +453,53 @@ function sourceOf(draft: JsonObject): string {
 const refusal = (code: number, message: string) =>
   Response.json({ error: { code, message } }, { status: code });
 
-/** Gmail itself, to which only the owner's own sign-in gets. */
+/** Large enough to come in many pieces, with every byte there is. */
+export const PLAN = Uint8Array.from({ length: 1_000_003 }, (_, at) => (at * 7 + (at >> 8)) % 256);
+const urlSafe = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+const attached = (partId: string, filename: string, mimeType: string, body: JsonObject) => ({
+  partId,
+  filename,
+  mimeType,
+  body,
+});
+
+/** An email with a file of its own, one that would leave its folder, and one small enough to come with it. */
+function answerFiles(pathname: string): Response {
+  const [id, , file] = pathname.split("/messages/")[1]?.split("/") ?? [];
+  if (id !== "m-1") {
+    return refusal(404, "Requested entity was not found.");
+  }
+  if (file !== undefined) {
+    const bytes = file === "plan" ? PLAN : new TextEncoder().encode("outside");
+    return new Response(JSON.stringify({ data: urlSafe(bytes) }, undefined, 2));
+  }
+  return Response.json({
+    payload: {
+      partId: "",
+      filename: "",
+      mimeType: "multipart/mixed",
+      body: { size: 0 },
+      parts: [
+        attached("0", "", "text/plain", { size: 14, data: btoa("Bring biscuits") }),
+        attached("1", "plan.pdf", "application/pdf", { size: PLAN.length, attachmentId: "plan" }),
+        attached("2", "../../out.txt", "text/plain", { size: 7, attachmentId: "out" }),
+        attached("3", "menu.txt", "text/plain", { size: 4, data: btoa("menu") }),
+      ],
+    },
+  });
+}
+
+/** Gmail itself, to which the owner's own sign-in gets, and that of their agents for the files of an email. */
 export async function answerGmailApi(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url);
   const token = request.headers.get("authorization");
   if (pathname.endsWith("/profile")) {
     return Response.json({ emailAddress: "ada@example.com" });
+  }
+  if (pathname.includes("/messages/")) {
+    return token === `Bearer offline-gmail-${renewed}` && renewed > 0
+      ? answerFiles(pathname)
+      : refusal(401, "Request had invalid authentication credentials.");
   }
   if (token !== `Bearer offline-send-${sendTokens}`) {
     return refusal(401, "Request had invalid authentication credentials.");

@@ -163,6 +163,7 @@ import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
+import { saveAttachments } from "./gmail-attachments";
 import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
 import {
   draftUpdate,
@@ -952,6 +953,9 @@ export class Agent extends DurableObject<Env> {
             async (tool, args, api, context) => {
               const call = await signedGmail(tool, args, catalog, api, context);
               try {
+                if (tool.isOwn === true) {
+                  return await this.#saveAttachments(tool.connector, args, context);
+                }
                 return await this.#callConnector(call.tool, call.args, api, context);
               } catch (error) {
                 if (formatError(error).includes(notSignedIn(call.tool.connector))) {
@@ -5672,6 +5676,25 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
+  async #saveAttachments(
+    connector: string,
+    args: JsonObject,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ToolExecutionResult> {
+    const gmail = this.ctx.exports.Egress({
+      props: { owner: await this.#owner(), agentId: this.#selfId(), target: connector },
+    });
+    return saveAttachments(args, {
+      list: (messageId) => gmail.gmailFiles(messageId),
+      fetch: (messageId, attachmentId) => gmail.gmailFile(messageId, attachmentId),
+      write: async (path, bytes) => {
+        await this.#sandboxReady();
+        const written = await this.#executionEnv().writeFile(path, bytes, context);
+        return written.ok ? undefined : written.error.message;
+      },
+    });
+  }
+
   async #callConnector(
     askedTool: CatalogTool,
     asked: JsonObject,
