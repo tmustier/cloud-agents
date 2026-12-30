@@ -101,6 +101,8 @@ import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import { addedSince, archiveEnds } from "./archive";
 import {
+  markPageStartsByRequestId,
+  PAGE_STARTS_MARKED,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -233,6 +235,7 @@ export type SpawnAgentInput = {
   requester: string;
   parentId?: string;
   requestId?: string;
+  startedIn?: "page";
   name: string;
   task: string;
   model: string;
@@ -611,6 +614,13 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "asked_at", "INTEGER");
       ensureColumn("agents", "project", "TEXT");
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "started_in", "TEXT");
+      if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
+        this.ctx.storage.transactionSync(() => {
+          markPageStartsByRequestId(this.ctx.storage.sql);
+          this.ctx.storage.kv.put(PAGE_STARTS_MARKED, true);
+        });
+      }
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -2934,6 +2944,9 @@ export class Control extends DurableObject<Env> {
     if (input.requestId !== undefined) {
       record.requestId = input.requestId;
     }
+    if (input.startedIn !== undefined && input.parentId === undefined) {
+      record.startedIn = input.startedIn;
+    }
     if (input.allowedDomains !== undefined) {
       record.allowedDomains = [...input.allowedDomains];
     }
@@ -2971,8 +2984,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project, sandbox_provider, sandbox_egress
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider, sandbox_egress, started_in
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -2998,6 +3011,7 @@ export class Control extends DurableObject<Env> {
         record.project?.id ?? null,
         record.sandboxProvider ?? null,
         record.sandboxEgress ?? null,
+        record.startedIn ?? null,
       );
     });
     this.#listChanges.change(record.id);
@@ -4783,6 +4797,7 @@ type AgentSqlRow = {
   requester: string | null;
   parent_id: string | null;
   request_id: string | null;
+  started_in: "page" | null;
   name: string;
   task: string;
   model: string;
@@ -5020,6 +5035,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.request_id !== null) {
     record.requestId = row.request_id;
+  }
+  if (row.started_in !== null) {
+    record.startedIn = row.started_in;
   }
   if (row.activity !== null) {
     record.activity = row.activity;

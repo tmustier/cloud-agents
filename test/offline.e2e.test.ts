@@ -330,6 +330,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toBe(403);
   });
 
+  it("keeps which agents were started in the page", async () => {
+    const answer = await fetch(`${worker.url}/api/agents`, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", origin: worker.url },
+      body: JSON.stringify({ task: "Started in the page" }),
+    });
+    const inPage: unknown = await answer.json();
+    if (!isJsonObject(inPage)) {
+      throw new Error(`Unexpected answer: ${JSON.stringify(inPage)}`);
+    }
+    const withToken = await start("Started by a script");
+    const startedIn = Object.fromEntries(
+      (await rows("/agents?all=1")).map((one) => [one["id"], one["startedIn"]]),
+    );
+    expect(startedIn[String(inPage["id"])]).toBe("page");
+    expect(withToken in startedIn).toBe(true);
+    expect(startedIn[withToken]).toBeUndefined();
+  });
+
   it("does not take a server that already runs for its own", async () => {
     const port = Number(new URL(worker.url).port);
     await expect(startOffline({ port, state: worker.state })).rejects.toThrow("in use");
@@ -4356,6 +4375,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const boot = document.getElementById("boot");
         if (boot) { boot.remove(); o.disconnect(); }
       }).observe(document, { childList: true, subtree: true });
+      // After six seconds without a list the splash leaves for a word about the connection.
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
       window.releaseList = () => {};
       window.fetch = (url, init) => {
@@ -4377,7 +4399,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const cloud = opening.querySelector("div");
           if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
           for (const layer of cloud?.children ?? []) {
-            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto";
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto;pointer-events:none";
           }
         }
       })()`);
@@ -8207,6 +8229,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-reply.png"), await page.picture());
       }
+      const isStillOpen = async () => {
+        await page.run(`new Promise((resolve) => setTimeout(resolve, 600))`);
+        await until(
+          `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the plums"`,
+        );
+      };
+      const plus = `.focus .hold-new .new`;
+      await page.run(`document.activeElement.blur()`);
+      await until(`getComputedStyle(document.querySelector("${plus}")).visibility === "visible"`);
+      await page.pressAt(plus, 28);
+      await until(`location.pathname === "/new"`);
+      await isStillOpen();
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      await isStillOpen();
+      await page.run(
+        `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+      );
+      await isStillOpen();
       await page.run(
         `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
