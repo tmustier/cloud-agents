@@ -71,6 +71,7 @@
     "cf": "^1.0.0",
     "everystate": "0.4.14",
     "fast-check": "^5.0.1",
+    "jsdom": "^31.3.0",
     "miniflare": "5.20261207.0",
     "rolldown": "^1.4.0",
     "tldts": "^7.6.10",
