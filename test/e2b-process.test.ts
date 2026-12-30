@@ -214,7 +214,11 @@ describe("E2B envd processes", () => {
           throw new Error("No uploaded bytes");
         }
         let first = true;
-        for await (const part of body) {
+        for await (const chunk of body) {
+          if (!ArrayBuffer.isView(chunk)) {
+            throw new Error("Expected bytes on the upload stream");
+          }
+          const part = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
           if (first) {
             expect(part).toEqual(Buffer.of(0, 0, 0, 0, 6, 10, 4, 10, 2, 8, 42));
             first = false;
