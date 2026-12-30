@@ -186,27 +186,22 @@ export function SenderForm({
       submit={() => give(trimmed(app))}
       onClose={onClose}
     >
-      <p>
-        Google wants a client of its own for what you send yourself, next to the one your agents
-        use.
-      </p>
+      <p>Once for this Gmail account: Google gives you an ID and a secret, which go in here.</p>
       <ol className="how-to">
         <CopyAddress address={redirectUri} />
         <li>
-          Open Google’s page, in the project you made for this Gmail account. Pick “Web
-          application”, leave “Use this client for an AI-powered agent” off, add the address under
-          “Authorized redirect URIs” and press “Create”.
+          On Google’s page, pick “Web application”, leave the switch for AI agents off, add the
+          address under “Authorized redirect URIs” and press “Create”.
           <ButtonLink hierarchy="secondary" href={setup} target="_blank" rel="noreferrer">
             Open Google’s page
           </ButtonLink>
         </li>
-        <li>Paste the client ID and secret it shows.</li>
+        <li>Paste the ID and secret it shows.</li>
       </ol>
       <AppFields app={app} onChange={setApp} />
       <p className="quiet">
-        Google asks whether cloud-agents may manage drafts and send emails. It can’t open your other
-        mail with that. If Google says it hasn’t verified the app, that is because the app is yours:
-        press “Advanced” and go on.
+        This lets cloud-agents manage drafts and send, not open your other mail. If Google says the
+        app isn’t verified, press “Advanced” and go on: the app is your own.
       </p>
     </Form>
   );

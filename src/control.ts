@@ -1382,8 +1382,13 @@ export class Control extends DurableObject<Env> {
     return { removed: await this.#senders.disconnect(connector) };
   }
 
+  // Agents that run since before the last release ask for it.
   hasSender(connector: string): boolean {
-    return this.#senders.of(connector) !== undefined;
+    return this.senderAddress(connector) !== undefined;
+  }
+
+  senderAddress(connector: string): string | undefined {
+    return this.#senders.of(connector)?.address;
   }
 
   /** For `Egress` alone: a token that sends, given only for an email that its owner approved. */

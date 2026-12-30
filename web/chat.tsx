@@ -82,7 +82,7 @@ import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
 import { LiveDesktopContext, newestDesktop } from "./live-desktop.ts";
-import { Arc, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
+import { Arc, leastLeft, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
 import { Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -1136,7 +1136,7 @@ export function Chat({
                   agent?.name,
                   move && moveLine(move),
                   facts,
-                  subscription && `${percentText(subscription.left)} of ${subscription.name} left`,
+                  subscription && `${leastLeft(subscription.limits)} of ${subscription.name} left`,
                 ]
                   .filter(Boolean)
                   .join(", ")}

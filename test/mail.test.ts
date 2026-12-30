@@ -235,7 +235,7 @@ it("shows an available size for saved files and marks unseen contents without sh
     args,
   );
   const card = askLines(askView("work__send_message", args, letter));
-  expect(card).toContain("brief.doc · 14500 bytes");
+  expect(card).toContain("brief.doc · 15 KB");
   expect(card).toContain("small.txt · 1 byte");
   expect(card).not.toContain("YQ");
 });

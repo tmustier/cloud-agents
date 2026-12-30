@@ -3758,6 +3758,7 @@ button.view-head:active,
 /* The browser's own look of a popover gives way: it is the card, as large as the screen above the keyboard. */
 .approval[data-full] {
   --under-card: var(--semantic-color-background-canvas);
+  --small-card: color-mix(in srgb, var(--fill) 60%, var(--semantic-color-background-canvas));
 
   position: fixed;
   inset: 0 0 auto;
@@ -3809,7 +3810,7 @@ button.view-head:active,
     flex-direction: column;
   }
 
-  .letter-editor:has(.letter-tools) {
+  .letter-editor {
     min-block-size: calc(100% - 4px);
   }
 
@@ -3817,8 +3818,16 @@ button.view-head:active,
     flex: 1 0 auto;
   }
 
-  .letter-tools {
-    border-block: var(--line);
+  /* An iPhone draws the text that is written in over what sticks to its end, so that this has a row of its own. */
+  > .letter-bar {
+    flex: none;
+  }
+
+  .letter-bar > .letter-tools {
+    position: static;
+    padding: 2px 8px;
+    border-block-start: var(--line);
+    border-block-end: 0;
   }
 
   .letter[contenteditable] {
@@ -3826,11 +3835,20 @@ button.view-head:active,
   }
 }
 
+.approval[data-full]:focus {
+  outline: none;
+}
+
+/* An iPhone shows it behind its status bar, its keyboard and Safari's own bar, and keeps a darker one there for a while. */
 .approval::backdrop {
-  background: rgb(0 0 0 / 40%);
+  background: var(--semantic-color-background-canvas);
 }
 
 @media (width >= 860px) {
+  .approval::backdrop {
+    background: rgb(0 0 0 / 40%);
+  }
+
   .approval[data-full] {
     inset: 24px;
     max-inline-size: 760px;
@@ -4066,6 +4084,77 @@ button.view-head:active,
   color: var(--accent-text);
 }
 
+.letter-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  > span:not(.sr-only) {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    min-inline-size: 0;
+    padding: 4px 10px 4px 6px;
+    border-radius: var(--round-full);
+    background: var(--fill);
+    font-size: var(--text-dense);
+  }
+
+  svg {
+    flex: none;
+    inline-size: 16px;
+    block-size: 16px;
+    color: var(--quiet);
+  }
+}
+
+.letter-editor > .letter-files {
+  padding-block: 10px;
+  border-block-start: var(--line);
+}
+
+.letter-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+
+  > strong {
+    font-weight: 600;
+  }
+
+  .letter {
+    max-block-size: 9lh;
+    padding-block: 12px 0;
+    border-block-end: 0;
+    mask-image: none;
+  }
+
+  &:has(.letter[data-long]) .letter {
+    mask-image: linear-gradient(#000 60%, transparent);
+  }
+}
+
+.letter-people {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-block-start: -6px;
+  font-size: var(--text-dense);
+}
+
+.letter-more {
+  color: var(--accent-text);
+  font-size: var(--text-dense);
+  font-weight: 600;
+}
+
 .letter-opener {
   display: block;
   inline-size: 100%;
@@ -4120,6 +4209,7 @@ button.view-head:active,
 
 .letter-address > span {
   flex: 1;
+  padding-inline-start: 12px;
   max-block-size: 3lh;
   min-inline-size: 0;
   overflow: auto;

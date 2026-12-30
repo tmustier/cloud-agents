@@ -992,6 +992,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const number = "4242424242424242";
     const card = { number, expiry: "12/30", code: "737", name: "Ada Lovelace" };
     const secret = `E2E_CARD_${RUN.toUpperCase()}`;
+    // The copy outlives a run, and a card left by one that ended early would hide this one's number under its own name.
+    const { json: secrets } = await api("GET", "/secrets");
+    for (const { name } of Array.isArray(secrets) ? secrets.filter(isJsonObject) : []) {
+      if (typeof name === "string" && name.startsWith("E2E_CARD_")) {
+        await api("DELETE", `/secrets/${name}`);
+      }
+    }
     const kept = await api("PUT", `/secrets/${secret}`, {
       value: JSON.stringify(card),
       use: { kind: "typed", form: "card", approve: true },
