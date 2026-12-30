@@ -331,7 +331,7 @@ function Page() {
     () => (agents === undefined ? undefined : countNeeding(agents, now)),
     [agents, now],
   );
-  useBadge(problem?.signedOut === true ? 0 : needing);
+  useBadge(problem?.signedOut === true ? 0 : needing, listVersion);
   const [focusAt, setFocusAt] = useState<string>();
   const [dismissed, setDismissed] = useState(NOTHING);
   const dismiss = useCallback(
