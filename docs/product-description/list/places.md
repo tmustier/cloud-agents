@@ -52,7 +52,7 @@ Agents are told to show something with every result and question, and to draw wh
 
 - A tap has a cloud throw its balls high. Each further tap within a second has it go faster and higher, and at the fifth it drops them, is startled, and gets new ones.
 - A drag picks a cloud up. Let go, it flies on, in front of the card, bounces off the edges and off the other clouds, and floats back to its place. It can be caught on the way.
-- The big cloud watches the one that is thrown and hops when it is hit. Poked, it hops too, or ducks behind the card and peeks out again.
+- The big cloud watches the one that is thrown and hops when it is hit. Tapped, it hops too, or ducks behind the card and peeks out again. Pressed and held, it squashes flatter and wider with scrunched eyes; letting go pops it back with a gust that scatters the little clouds.
 
 None of it settles, opens or turns anything, and with reduced motion the clouds keep still.
 

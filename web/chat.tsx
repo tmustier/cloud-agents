@@ -4,6 +4,7 @@ import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-down
 import { Button, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import {
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -19,7 +20,10 @@ import { ancestorsOf, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { errorText, queuedRow, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { errorText, prepareTurns, queuedRow, rowsOf } from "../clients/pi-roam/chat-model.ts";
+import { IDLE } from "../src/timeline.ts";
+import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
+import { Clipped } from "./clipped.tsx";
 import { ChatCover, Loading, BusyCloud, PosingCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
@@ -37,7 +41,7 @@ import type { AboutAsk } from "./questions.tsx";
 import { askedNow, hasShown, lastSent } from "./shown.ts";
 import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
-import { AgentsContext } from "./agent-mentions.tsx";
+import { AgentIdsContext, AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
 import {
   AskedContext,
@@ -211,7 +215,8 @@ export function Chat({
   onLiveBusy?: ((busy: boolean | undefined) => void) | undefined;
 }) {
   const agent = agents.find((one) => one.id === id);
-  const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
+  const { live, known, problem, earlier, earlierBeforePrompt, earlierSteps, fresh, isFromBefore } =
+    useTimeline(id);
   const { report, presses, sendNow } = useHeld();
   const action = useAction(report);
   const narrow = useNarrow();
@@ -243,27 +248,74 @@ export function Chat({
   const ownerName = nameIn(workspace, agent?.owner);
   const me = workspace?.me.owner ?? (isMine ? agent?.owner : undefined);
   const reader = me === undefined ? undefined : nameIn(workspace, me);
+  const nextNames = useMemo(() => new Map(agents.map(({ id, name }) => [id, name])), [agents]);
+  const [previousNames, setNames] = useState(nextNames);
+  const agentNames = useMemo(
+    () =>
+      nextNames.size === previousNames.size &&
+      Array.from(nextNames).every(([id, name]) => previousNames.get(id) === name)
+        ? previousNames
+        : nextNames,
+    [previousNames, nextNames],
+  );
+  if (agentNames !== previousNames) {
+    setNames(agentNames);
+  }
+  const ids = useMemo(() => Array.from(agentNames.keys(), (id) => ({ id })), [agentNames]);
   const names = useMemo(
     () =>
       new Map([
         ...(workspace?.members ?? []).map((one) => [one.owner, one.displayName] as const),
-        ...agents.map((one) => [one.id, one.name] as const),
+        ...agentNames,
       ]),
-    [agents, workspace],
+    [agentNames, workspace],
   );
   const [away, setAway] = useState(false);
   const [isOpen, setOpen] = useState(busy);
   if (isOpen !== busy && (busy || !away)) {
     setOpen(busy);
   }
-  const said = useMemo(
-    () =>
-      known === undefined || live === undefined
-        ? []
-        : rowsOf(known.entries, live, names, me, agent?.owner),
-    [known, live, names, me, agent?.owner],
+  const drawTurns = useMemo(
+    () => known && prepareTurns(known.entries, names, me, agent?.owner),
+    [known, names, me, agent?.owner],
   );
-  const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
+  const rows = useMemo(
+    () => (live === undefined || drawTurns === undefined ? [] : drawTurns(live, isOpen)),
+    [drawTurns, live, isOpen],
+  );
+  const previewRow = useCallback(
+    (entry: TimelineEntry | undefined, kind: "opening" | "prompt") => {
+      if (entry === undefined) {
+        return undefined;
+      }
+      const row = rowsOf([entry], IDLE, names, me, agent?.owner)[0];
+      return row?.kind === "message" ? { ...row, key: `preview-${kind}-${entry.id}` } : undefined;
+    },
+    [names, me, agent?.owner],
+  );
+  const promptEntry = known?.earlier !== undefined ? known.prompt : undefined;
+  const openingEntry =
+    known?.earlier !== undefined &&
+    known.opening !== undefined &&
+    known.opening.id !== promptEntry?.id
+      ? known.opening
+      : undefined;
+  const openingRow = useMemo(() => previewRow(openingEntry, "opening"), [previewRow, openingEntry]);
+  const promptRow = useMemo(() => previewRow(promptEntry, "prompt"), [previewRow, promptEntry]);
+  const gapByAfter = useMemo(
+    () => new Map((known?.gaps ?? []).map((gap) => [gap.after, gap] as const)),
+    [known?.gaps],
+  );
+  const hasTopStepGap =
+    promptEntry !== undefined && known?.earlier !== undefined && known.earlier > promptEntry.id;
+  const earlierAction =
+    promptEntry !== undefined
+      ? known?.beforePrompt === undefined
+        ? undefined
+        : { kind: "beforePrompt" as const, through: known.beforePrompt }
+      : known?.earlier === undefined
+        ? undefined
+        : { kind: "page" as const, through: known.earlier };
   const asks = rawAsks ?? agent?.asks;
   const isAsked =
     asks !== undefined && asks.length > 0 && access === "owner" && agent?.archivedAt === undefined;
@@ -312,7 +364,7 @@ export function Chat({
           one.messageId === undefined ? [] : [one.messageId],
         ),
       ),
-    [known, live],
+    [known, live?.queued],
   );
   const onTheirWay = sending.filter((one) => !received.has(one.key));
   const isRoomy = useRoomy();
@@ -387,7 +439,10 @@ export function Chat({
       return;
     }
     element.scrollTop = element.scrollHeight;
-    const ask = atAsk.current ? askTop(element) : undefined;
+    if (!atAsk.current) {
+      return;
+    }
+    const ask = askTop(element);
     const top = element.getBoundingClientRect().top + underBar(element);
     if (ask !== undefined && ask.top < top + ask.above) {
       element.scrollTop += ask.top - top - ask.above;
@@ -538,13 +593,35 @@ export function Chat({
     atEnd.current = false;
     atAsk.current = false;
     const { earlier: through } = known;
+    const targetId = Number.parseInt(target);
     const element = document.querySelector(`#m${CSS.escape(target)}`);
     if (element === null && !fresh) {
       return;
     }
-    if (element === null && through !== undefined && through >= Number.parseInt(target)) {
-      void run(() => earlier(through));
-      return;
+    if (element === null) {
+      const gap = known.gaps?.find((one) => targetId > one.after && targetId <= one.through);
+      if (gap !== undefined) {
+        void run(() => earlierSteps(gap.through, gap));
+        return;
+      }
+      const { beforePrompt } = known;
+      if (known.prompt !== undefined && beforePrompt !== undefined && targetId < known.prompt.id) {
+        void run(() => earlierBeforePrompt(beforePrompt));
+        return;
+      }
+      if (
+        known.prompt !== undefined &&
+        through !== undefined &&
+        targetId >= known.prompt.id &&
+        targetId <= through
+      ) {
+        void run(() => earlierSteps(through));
+        return;
+      }
+      if (through !== undefined && through >= targetId) {
+        void run(() => earlier(through));
+        return;
+      }
     }
     reached.current = target;
     requestAnimationFrame(() => {
@@ -558,7 +635,7 @@ export function Chat({
     } else {
       element.scrollIntoView({ block: "center" });
     }
-  }, [target, known, live, earlier, run, toEnd, fresh]);
+  }, [target, known, live, earlier, earlierBeforePrompt, earlierSteps, run, toEnd, fresh]);
   useEffect(() => {
     const resized = new ResizeObserver((changes) => {
       // What someone writes in moves its cursor down, not the page up.
@@ -586,17 +663,34 @@ export function Chat({
     (entries: ReadonlyArray<number>) => Promise.all(entries.map((entry) => api.entry(id, entry))),
     [id],
   );
-  const loadEarlier = (through: number) => {
+  const loadKeepingScroll = (work: () => Promise<void>) => {
     const element = scroller.current;
     const fromEnd = element === null ? 0 : element.scrollHeight - element.scrollTop;
     void action.run(async () => {
-      await earlier(through);
+      await work();
       requestAnimationFrame(() => {
         if (element !== null) {
           element.scrollTop = element.scrollHeight - fromEnd;
         }
       });
     });
+  };
+  const loadEarlier = () => {
+    if (earlierAction === undefined) {
+      return;
+    }
+    loadKeepingScroll(() =>
+      earlierAction.kind === "beforePrompt"
+        ? earlierBeforePrompt(earlierAction.through)
+        : earlier(earlierAction.through),
+    );
+  };
+  const loadEarlierSteps = (through: number, gap?: TimelineGap) => {
+    loadKeepingScroll(() => earlierSteps(through, gap));
+  };
+  const stayAtPreview = () => {
+    atEnd.current = false;
+    atAsk.current = false;
   };
   const act = (work: () => Promise<void>) =>
     void action.run(async () => {
@@ -634,8 +728,13 @@ export function Chat({
     });
   };
   // A summary starts the context over; its size is known with the next answer.
-  const measured = known?.entries.findLast(
-    (entry) => entry.context !== undefined || entry.role === "summary" || entry.role === "reset",
+  const measured = useMemo(
+    () =>
+      known?.entries.findLast(
+        (entry) =>
+          entry.context !== undefined || entry.role === "summary" || entry.role === "reset",
+      ),
+    [known],
   );
   const quote = useCallback((text: string) => {
     const chip = {
@@ -681,7 +780,10 @@ export function Chat({
   );
   const putAway = useAskArchive(refresh);
   const bringBack = useBringBack(agents);
-  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
+  const family = useMemo(
+    () => agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id)),
+    [agents, id],
+  );
   const leaveTo = (next: string) => {
     if (narrow) {
       toPlace();
@@ -800,7 +902,8 @@ export function Chat({
   };
   const project = isMine ? agent?.project : undefined;
   const nodes = useMemo(() => nodesOf(agents), [agents]);
-  const started = useMemo(() => nodes.get(id)?.children.flatMap(familyOf) ?? [], [nodes, id]);
+  const ownNode = nodes.get(id);
+  const started = useMemo(() => ownNode?.children.flatMap(familyOf) ?? [], [ownNode]);
   useOffered([
     ...commands,
     ...(agent === undefined || !isMine
@@ -828,12 +931,14 @@ export function Chat({
       ? []
       : [{ name: "started", label: "Show its agents", run: () => go(startedPath(id)) }]),
   ]);
-  const parent = agents.find((one) => one.id === agent?.parentId);
+  const parent =
+    agent?.parentId === undefined ? undefined : agents.find((one) => one.id === agent.parentId);
   const tracked = useMemo(() => {
     const node = nodes.get(id);
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
   }, [nodes, id]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
+  const children = nodes.get(id)?.children;
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
     { text, files, brings, key, ready, written }: Sent,
@@ -1122,8 +1227,7 @@ export function Chat({
           <div className="tools">
             {isMine && live !== undefined && !narrow && (
               <PlanRing
-                provider={providerIn(choice.model)}
-                readAgain={busy}
+                plan={subscription}
                 context={`${percentText(shareOf(figures))} full`}
                 onUsage={figures.onUsage}
               />
@@ -1208,44 +1312,183 @@ export function Chat({
           <div
             ref={content}
             className="rows"
+            data-cover={isCovered ? "" : undefined}
             data-uncovered={wasCovered && !isCovered ? "" : undefined}
           >
-            {known?.earlier !== undefined && (
+            {openingRow !== undefined && (
+              <div
+                className="earlier-preview"
+                data-kind="opening"
+                data-agent={openingRow.agent !== undefined ? "" : undefined}
+              >
+                <span className="quiet earlier-label">Started this chat</span>
+                <AgentsContext value={agents}>
+                  <AgentIdsContext value={ids}>
+                    <AskedContext value={askedContext}>
+                      {openingRow.agent !== undefined ? (
+                        <ChatRow
+                          row={openingRow}
+                          agent={id}
+                          reader={reader}
+                          onQuote={undefined}
+                          onChange={undefined}
+                          going={false}
+                          whole={whole}
+                          target={undefined}
+                        />
+                      ) : (
+                        <Clipped compact onToggle={stayAtPreview}>
+                          <ChatRow
+                            row={openingRow}
+                            agent={id}
+                            reader={reader}
+                            onQuote={undefined}
+                            onChange={undefined}
+                            going={false}
+                            whole={whole}
+                            target={undefined}
+                          />
+                        </Clipped>
+                      )}
+                    </AskedContext>
+                  </AgentIdsContext>
+                </AgentsContext>
+              </div>
+            )}
+            {earlierAction !== undefined &&
+              (openingRow !== undefined ? (
+                <div className="earlier-divider">
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={action.pending}
+                    onClick={loadEarlier}
+                  >
+                    Show earlier messages
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="plain"
+                  disabled={action.pending}
+                  onClick={loadEarlier}
+                >
+                  Show earlier messages
+                </button>
+              ))}
+            {promptRow !== undefined && (
+              <div
+                className="earlier-preview"
+                data-kind="prompt"
+                data-agent={promptRow.agent !== undefined ? "" : undefined}
+              >
+                <AgentsContext value={agents}>
+                  <AgentIdsContext value={ids}>
+                    <AskedContext value={askedContext}>
+                      {promptRow.agent !== undefined ? (
+                        <ChatRow
+                          row={promptRow}
+                          agent={id}
+                          reader={reader}
+                          onQuote={undefined}
+                          onChange={undefined}
+                          going={false}
+                          whole={whole}
+                          target={undefined}
+                        />
+                      ) : (
+                        <Clipped onToggle={stayAtPreview}>
+                          <ChatRow
+                            row={promptRow}
+                            agent={id}
+                            reader={reader}
+                            onQuote={undefined}
+                            onChange={undefined}
+                            going={false}
+                            whole={whole}
+                            target={undefined}
+                          />
+                        </Clipped>
+                      )}
+                    </AskedContext>
+                  </AgentIdsContext>
+                </AgentsContext>
+              </div>
+            )}
+            {hasTopStepGap && rows[0]?.kind !== "turn" && known?.earlier !== undefined && (
               <button
                 type="button"
-                className="plain"
+                className="plain earlier-steps"
                 disabled={action.pending}
-                onClick={() => known.earlier !== undefined && loadEarlier(known.earlier)}
+                onClick={() => known.earlier !== undefined && loadEarlierSteps(known.earlier)}
               >
-                Show earlier messages
+                Show earlier steps
               </button>
             )}
             {isCovered && <ChatCover name={agent?.name} line={move && moveLine(move)} />}
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
-                <AskedContext value={askedContext}>
-                  <NodesContext value={nodes}>
-                    <LiveDesktopContext value={liveDesktop}>
-                      <SupersededViewsContext value={supersededViews}>
-                        {rows.map((row, index) => (
-                          <ChatRow
-                            key={row.key}
-                            row={row}
-                            agent={id}
-                            reader={reader}
-                            onQuote={access === "view" ? undefined : quote}
-                            onChange={access === "view" ? undefined : change}
-                            going={fresh && busy && index === newestRow}
-                            whole={whole}
-                            target={target}
-                            part={row === leading ? "lead" : undefined}
-                            {...(index === newestRow && !busy && { landings: tracked })}
-                          />
-                        ))}
-                      </SupersededViewsContext>
-                    </LiveDesktopContext>
-                  </NodesContext>
-                </AskedContext>
+                <AgentIdsContext value={ids}>
+                  <AskedContext value={askedContext}>
+                    <NodesContext value={nodes}>
+                      <LiveDesktopContext value={liveDesktop}>
+                        <SupersededViewsContext value={supersededViews}>
+                          {rows.map((row, index) => {
+                            const promotedGap =
+                              row.kind === "turn" && row.key.startsWith("turn-")
+                                ? gapByAfter.get(Number(row.key.slice(5)))
+                                : undefined;
+                            const stepLoader =
+                              index === 0 &&
+                              hasTopStepGap &&
+                              row.kind === "turn" &&
+                              known?.earlier !== undefined
+                                ? () =>
+                                    known.earlier !== undefined && loadEarlierSteps(known.earlier)
+                                : promotedGap !== undefined
+                                  ? () => loadEarlierSteps(promotedGap.through, promotedGap)
+                                  : undefined;
+                            const trailingGap =
+                              row.kind === "message" && rows[index + 1]?.kind !== "turn"
+                                ? gapByAfter.get(row.entry)
+                                : undefined;
+                            return (
+                              <Fragment key={row.key}>
+                                <ChatRow
+                                  row={row}
+                                  agent={id}
+                                  reader={reader}
+                                  onQuote={access === "view" ? undefined : quote}
+                                  onChange={access === "view" ? undefined : change}
+                                  going={fresh && busy && index === newestRow}
+                                  whole={whole}
+                                  target={target}
+                                  part={row === leading ? "lead" : undefined}
+                                  earlierSteps={stepLoader}
+                                  earlierPending={action.pending}
+                                  {...(index === newestRow && !busy && { landings: tracked })}
+                                />
+                                {trailingGap !== undefined && (
+                                  <button
+                                    type="button"
+                                    className="plain earlier-steps"
+                                    disabled={action.pending}
+                                    onClick={() =>
+                                      loadEarlierSteps(trailingGap.through, trailingGap)
+                                    }
+                                  >
+                                    Show earlier steps
+                                  </button>
+                                )}
+                              </Fragment>
+                            );
+                          })}
+                        </SupersededViewsContext>
+                      </LiveDesktopContext>
+                    </NodesContext>
+                  </AskedContext>
+                </AgentIdsContext>
               </AgentsContext>
             </LiveAnswersContext>
             {agent !== undefined && <PlanCard agent={agent} />}
@@ -1391,7 +1634,9 @@ export function Chat({
                   />
                 </>
               )}
-              <Below agent={id} started={nodes.get(id)?.children ?? []} />
+              {children !== undefined && children.length > 0 && (
+                <Below agent={id} started={children} />
+              )}
             </ul>
             <div ref={end} className="end" />
           </div>
@@ -1593,17 +1838,6 @@ export function Chat({
             onClose={() => setMoving(false)}
           />
         )}
-        {choosingProfile && (
-          <ProfileDialog
-            agent={id}
-            onChanged={(warning) => {
-              if (warning !== undefined) {
-                report({ text: warning, signedOut: false });
-              }
-            }}
-            onClose={() => setChoosingProfile(false)}
-          />
-        )}
         {renaming && agent !== undefined && (
           <Rename
             name={agent.name}
@@ -1615,6 +1849,17 @@ export function Chat({
           />
         )}
       </section>
+      {choosingProfile && (
+        <ProfileDialog
+          agent={id}
+          onChanged={(warning) => {
+            if (warning !== undefined) {
+              report({ text: warning, signedOut: false });
+            }
+          }}
+          onClose={() => setChoosingProfile(false)}
+        />
+      )}
       <PictureViewer />
       <PanelContext value={{ tabs, close: isRoomy ? () => showWork(false) : undefined }}>
         <div className="beside-slot" inert={!seesPanel && isRoomy}>

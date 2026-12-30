@@ -52,28 +52,36 @@ export function isOwnWork(
   );
 }
 
-const live = (agents: ReadonlyArray<AgentRow>) =>
-  agents.filter(({ archivedAt, access }) => archivedAt === undefined && access === undefined);
-
 function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
-  const own = live(agents);
-  return [
-    ...own.flatMap((agent) =>
-      (agent.schedules ?? []).flatMap((row): Array<Entry> =>
-        isOwnWork(agent, row) ? [] : [{ kind: "job", agent, row }],
-      ),
-    ),
-    ...treeOf(own).flatMap((node): Array<Entry> =>
-      isPutOff(node.agent, familyOf(node), now)
-        ? [{ kind: "later", agent: node.agent, at: node.agent.later?.until }]
-        : [],
-    ),
-    ...own.flatMap((agent) =>
-      (agent.watches ?? [])
-        .filter(isWorkerWatch)
-        .map((url): Entry => ({ kind: "watch", agent, url })),
-    ),
-  ];
+  const entries: Array<Entry> = [];
+  let later = false;
+  for (const agent of agents) {
+    if (agent.archivedAt !== undefined || agent.access !== undefined) {
+      continue;
+    }
+    later ||= agent.later !== undefined;
+    for (const row of agent.schedules ?? []) {
+      if (!isOwnWork(agent, row)) {
+        entries.push({ kind: "job", agent, row });
+      }
+    }
+    for (const url of agent.watches ?? []) {
+      if (isWorkerWatch(url)) {
+        entries.push({ kind: "watch", agent, url });
+      }
+    }
+  }
+  if (later) {
+    const own = agents.filter(
+      ({ archivedAt, access }) => archivedAt === undefined && access === undefined,
+    );
+    for (const node of treeOf(own)) {
+      if (node.agent.later !== undefined && isPutOff(node.agent, familyOf(node), now)) {
+        entries.push({ kind: "later", agent: node.agent, at: node.agent.later.until });
+      }
+    }
+  }
+  return entries;
 }
 
 const PARTS: ReadonlyArray<{ name: PartName; heading: string }> = [
@@ -106,6 +114,12 @@ function sameClock(at: number, now: number): number {
   const [clockAt, day] = [new Date(at), new Date(now)];
   day.setHours(clockAt.getHours(), clockAt.getMinutes(), 0, 0);
   return day.getTime();
+}
+
+/** The number in the menu, without formatting or ordering the entries. */
+export function scheduledCount(agents: ReadonlyArray<AgentRow>, now: number): number {
+  return entriesOf(agents, now).filter((entry) => entry.kind !== "job" || !isOwnCheck(entry))
+    .length;
 }
 
 /** One that ran today stays where it was in the day, rather than move on to tomorrow. */
@@ -330,9 +344,7 @@ function dayWords(at: number, now: number): string {
     return "today";
   }
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  return day === yesterday.toDateString()
-    ? "yesterday"
-    : `on ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at)}`;
+  return day === yesterday.toDateString() ? "yesterday" : `on ${date.format(at)}`;
 }
 
 /** What went wrong with a job's last run, if anything did. */

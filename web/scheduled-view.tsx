@@ -1,3 +1,5 @@
+import { deferCovered } from "./covered.ts";
+import { useMinute } from "./minute.ts";
 import { PauseIcon } from "@earendil-works/elanor-icons-react/pause";
 import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
@@ -12,7 +14,7 @@ import { useEndings } from "./endings.ts";
 import { useFlight } from "./flight.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, usePresence } from "./held.tsx";
-import { useAction, useMinute } from "./hooks.ts";
+import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { MenuContext, PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
@@ -32,7 +34,7 @@ const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric"
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /** What starts by itself: today as it goes, with the cloud where the day has got to, and what comes after it. */
-export function ScheduledView({
+function ScheduledViewScreen({
   agents,
   refresh,
   needs,
@@ -91,6 +93,12 @@ export function ScheduledView({
     </section>
   );
 }
+
+export const ScheduledView = deferCovered(
+  "scheduled",
+  ScheduledViewScreen,
+  (a, b) => !a.isShown && !b.isShown,
+);
 
 /** The app's one cloud, which flies here from where it was on the screen before. */
 function DayCloud({ ref, isShown }: { ref: RefObject<HTMLSpanElement | null>; isShown: boolean }) {

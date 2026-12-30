@@ -45,11 +45,15 @@ function stateOf(row: ConnectorStatusRow): string {
     case "not connected":
       return row.auth === "bearer" ? "Add key" : "Sign in";
     case "failed":
-      return "Couldn’t connect";
+      return row.recovery === "sign-in" ? "Sign in again" : "Couldn’t connect";
     default:
       return "Connecting…";
   }
 }
+
+const problemOf = ({ auth, error }: ConnectorStatusRow): string =>
+  error ??
+  `Agents can’t use it yet: ${auth === "bearer" ? "it has no API key" : "its sign-in was never finished"}.`;
 
 /** The name a second connection to a service has in its tools' names, from what its owner calls the account. */
 function accountId(service: string, account: string, taken: ReadonlySet<string>): string {
@@ -105,7 +109,11 @@ export function Connections({
     if (!isWaiting) {
       return undefined;
     }
-    const timer = setInterval(() => void refresh(), AGAIN_MS);
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        void refresh();
+      }
+    }, AGAIN_MS);
     return () => clearInterval(timer);
   }, [isWaiting, refresh]);
 
@@ -216,9 +224,7 @@ export function Connections({
                 />
               ) : (
                 <>
-                  {row.error !== undefined && row.error !== stateOf(row) && (
-                    <p className="quiet">{row.error}</p>
-                  )}
+                  {problemOf(row) !== stateOf(row) && <p className="quiet">{problemOf(row)}</p>}
                   <Unfinished
                     row={row}
                     connect={(key) =>

@@ -257,3 +257,32 @@ export function countHistory(
     }
   }
 }
+
+type Counts = {
+  through: number;
+  requests: Map<string, number>;
+  tools: Map<string, AgentUsage["tools"][number]>;
+};
+
+/** Count the immutable root transcript on demand. A partial scan never advances the saved cursor. */
+export async function historyCounts(
+  kv: Pick<SyncKvStorage, "get" | "put">,
+  history: (
+    after: number,
+  ) => AsyncIterable<ReadonlyArray<Pick<EntryRecord, "model"> & { id: number }>>,
+): Promise<Counts> {
+  const counts = kv.get<Counts>("historyCounts") ?? {
+    through: -1,
+    requests: new Map<string, number>(),
+    tools: new Map<string, AgentUsage["tools"][number]>(),
+  };
+  const after = counts.through;
+  for await (const entries of history(after)) {
+    countHistory(entries, counts.requests, counts.tools);
+    counts.through = entries.at(-1)?.id ?? counts.through;
+  }
+  if (counts.through > after && counts.through > (kv.get<Counts>("historyCounts")?.through ?? -1)) {
+    kv.put("historyCounts", counts);
+  }
+  return counts;
+}

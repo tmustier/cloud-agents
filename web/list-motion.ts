@@ -62,6 +62,11 @@ export class InteractionGate<T> {
 
   getSnapshot = (): T => this.shown;
 
+  /** What to render straight from incoming props, without waiting for a second, synchronous commit. */
+  showing(next: T): T {
+    return this.pressed || this.swiping ? this.shown : next;
+  }
+
   receive(next: T): void {
     this.latest = next;
     if (this.isEqual(this.shown, next)) {
@@ -350,6 +355,7 @@ type Snapshot =
     };
 
 export type FlipScopeProps = {
+  readonly isInSight: boolean;
   readonly scroller: RefObject<HTMLDivElement | null>;
   readonly meta: ReadonlyMap<string, AgentMeta>;
   readonly sectionCounts: ReadonlyMap<SectionName, number>;
@@ -479,8 +485,10 @@ export class FlipScope extends Component<FlipScopeProps> {
     if (existing !== undefined) {
       clearTimeout(existing);
     }
-    delete element.dataset["arrived"];
-    void element.offsetWidth;
+    if (element.dataset["arrived"] === arrival) {
+      delete element.dataset["arrived"];
+      void element.offsetWidth;
+    }
     element.dataset["arrived"] = arrival;
     const timer = setTimeout(() => {
       this.arrivalTimers.delete(element);
@@ -490,7 +498,7 @@ export class FlipScope extends Component<FlipScopeProps> {
   }
 
   override getSnapshotBeforeUpdate(prevProps: FlipScopeProps): Snapshot | null {
-    if (prevProps.meta.size === 0) {
+    if (!prevProps.isInSight || !this.props.isInSight || prevProps.meta.size === 0) {
       return null;
     }
     if (

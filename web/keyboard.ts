@@ -155,10 +155,23 @@ export function followKeyboard(viewport: VisualViewport): void {
     movesUntil = performance.now() + MOVING_MS;
     measure();
   };
+  /**
+   * iOS takes the focus from the box in the middle of a press: a page that grew at once would move what is pressed
+   * from under the finger before its click. The viewport says when the keyboard goes, or else a later measure finds it.
+   */
+  const refocus = () => {
+    if (document.activeElement?.matches(WRITTEN) === true) {
+      follow();
+      return;
+    }
+    clearTimeout(timer);
+    movesUntil = performance.now() + MOVING_MS;
+    timer = setTimeout(measure, MOVING_EVERY_MS);
+  };
   viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
-  document.addEventListener("focusin", follow);
-  document.addEventListener("focusout", follow);
+  document.addEventListener("focusin", refocus);
+  document.addEventListener("focusout", refocus);
   document.addEventListener("visibilitychange", follow);
   window.addEventListener("pageshow", follow);
   fit();

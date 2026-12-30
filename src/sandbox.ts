@@ -246,7 +246,7 @@ const KB_MOUNT = `{ mountpoint -q ${KB}/store || mount -t squashfs -o loop,ro ${
 const KB_REUSE = `${KB_LOCK}
 [ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && { [ -e ${KB}/store/REVISION ] || ${KB_MOUNT}; } && rm -f ${KB}/.failed`;
 /**
- * Writes the image of etag $1 and size $2 from stdin and mounts it at /opt/kb/store, where the published index was
+ * Writes the image of etag $1 and size $2 from stdin or staged file $3 and mounts it at /opt/kb/store, where the published index was
  * built, since kb keys it by that path. The index cache holds a link to it, as kb also writes a lock there.
  * A replaced image stays open to whatever still reads it.
  */
@@ -256,7 +256,7 @@ trap 'rm -f ${KB}/next.sqfs' EXIT
 mountpoint -q ${KB}/store || rm -rf ${KB}/store
 mkdir -p ${KB}/store /opt/kb-index
 rm -f ${KB}/.failed ${KB}/image.etag
-cat > ${KB}/next.sqfs
+if [ -n "$3" ]; then mv -f "$3" ${KB}/next.sqfs; else cat > ${KB}/next.sqfs; fi
 [ "$(stat -c %s ${KB}/next.sqfs)" = "$2" ] || { echo "image cut short" >&2; exit 1; }
 ! mountpoint -q ${KB}/store || umount -l ${KB}/store
 mv -f ${KB}/next.sqfs ${KB}/image.sqfs
@@ -2213,6 +2213,42 @@ CHECK`);
     const reuse = await this.#machine.exec(["sh", "-c", KB_REUSE, "kb", published.etag]);
     if ((await reuse.exitCode) === 0) {
       return 0;
+    }
+    if (published.key === KB_OBJECT && this.#machine.stageFile) {
+      const path = `${KB}/stage-${crypto.randomUUID()}.sqfs`;
+      try {
+        await this.#machine.stageFile(path, {
+          size: published.size,
+          read: async (offset, length) => {
+            const object = await this.#kb.get(published.key, {
+              range: { offset, length },
+              onlyIf: { etagMatches: published.etag },
+            });
+            if (!object || !("body" in object)) {
+              throw new Error("The published KB changed during download");
+            }
+            return object.body;
+          },
+        });
+        const load = await this.#machine.exec([
+          "sh",
+          "-c",
+          KB_REPLACE,
+          "kb",
+          published.etag,
+          String(published.size),
+          path,
+        ]);
+        if ((await load.exitCode) !== 0) {
+          throw new Error("KB mount failed");
+        }
+        return published.size;
+      } catch {
+        const cleanup = await this.#machine.exec(["rm", "-f", path]);
+        await cleanup.exitCode;
+        await this.#failKb("downloading or mounting the snapshot failed");
+        return undefined;
+      }
     }
     const object = await this.#kb.get(published.key);
     if (object === null) {

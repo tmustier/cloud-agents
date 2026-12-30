@@ -7,6 +7,7 @@ import {
   gistOf,
   lineOf,
   nextWords,
+  scheduledCount,
   oftenWords,
   timelineOf,
   titleOf,
@@ -203,4 +204,46 @@ describe("what runs by itself", () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+it("reuses the formatter for the same reader clock, switching zones without stale dates", async () => {
+  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const make = vi.spyOn(Intl, "DateTimeFormat");
+  try {
+    const noon = Date.UTC(2026, 10, 12, 12);
+    expect(clockOf(noon, noon, "Asia/Tokyo")).toBe("21:00");
+    expect(clockOf(noon + HOUR, noon, "Asia/Tokyo")).toBe("22:00");
+    expect(clockOf(noon + 24 * HOUR, noon, "Asia/Tokyo")).toBe("Fri 13 Nov, 21:00");
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(clockOf(noon, noon, "UTC")).toBe("12:00");
+    expect(make).toHaveBeenCalledTimes(2);
+  } finally {
+    make.mockRestore();
+  }
+});
+
+it("counts in the menu what Scheduled shows, without a helper's own checks", () => {
+  const agents = [
+    agent("a", { later: { at: NOW, until: NOW + 500 } }),
+    agent("b", { schedules: [row("b", { nextAt: NOW })] }),
+    agent("c", {
+      parentId: "b",
+      schedules: [row("c", { time: { everyMinutes: 90 }, nextAt: NOW + 1000 })],
+    }),
+  ];
+  expect(scheduledCount(agents, NOW)).toBe(2);
+  expect(scheduledCount(agents, NOW + 500)).toBe(1);
+});
+
+it("says a day and time alike where the browser puts a word between them, as Safari does", async () => {
+  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const DateTimeFormat = vi.fn(function SafariFormat() {
+    return { format: () => "Wed 30 Dec at 17:27" };
+  });
+  vi.stubGlobal("Intl", { DateTimeFormat });
+  try {
+    expect(clockOf(NOW, NOW, "Asia/Seoul")).toBe("17:27");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

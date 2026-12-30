@@ -109,10 +109,14 @@ export type TimelineLive = {
   failure?: { reason: string; detail?: string };
 };
 
-/** Text added to the end of a streamed part or a running tool's output. */
+/** Text added to the end of a streamed part, argument (`/stream?deltas=1`) or running tool output. */
 export type TimelineAppend =
   | { to: "partial"; index: number; text: string }
+  | { to: "argument"; index: number; key: string; text: string }
   | { to: "tool"; callId: string; text: string };
+
+/** A hidden stretch of entries strictly inside a turn whose prompt is shown above it (`(after, through]`). */
+export type TimelineGap = { after: number; through: number };
 
 export type TimelineEvent =
   | {
@@ -120,6 +124,12 @@ export type TimelineEvent =
       entries: Array<TimelineEntry>;
       /** Newest entry older than `entries`; pass it as `through` to `GET /agents/:id/entries`. */
       earlier?: number;
+      /** First message from a person (or parent agent for a helper), when older than `entries`. */
+      opening?: TimelineEntry;
+      /** Message from a person (or parent agent) that prompted the cut-off turn starting `entries`. */
+      prompt?: TimelineEntry;
+      /** Newest visible entry older than `prompt`, when history exists before it. */
+      beforePrompt?: number;
       live: TimelineLive;
     }
   | {
@@ -129,11 +139,20 @@ export type TimelineEvent =
       append?: Array<TimelineAppend>;
     };
 
-export type TimelinePage = { entries: Array<TimelineEntry>; earlier?: number };
+export type TimelinePage = {
+  entries: Array<TimelineEntry>;
+  earlier?: number;
+  opening?: TimelineEntry;
+  prompt?: TimelineEntry;
+  beforePrompt?: number;
+};
 
 export type Timeline = {
   entries: ReadonlyArray<TimelineEntry>;
   earlier?: number;
+  opening?: TimelineEntry;
+  prompt?: TimelineEntry;
+  beforePrompt?: number;
   live: TimelineLive;
 };
 
@@ -148,6 +167,10 @@ export const IDLE: TimelineLive = {
 export type Known = {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly earlier?: number | undefined;
+  readonly opening?: TimelineEntry | undefined;
+  readonly prompt?: TimelineEntry | undefined;
+  readonly beforePrompt?: number | undefined;
+  readonly gaps?: ReadonlyArray<TimelineGap> | undefined;
 };
 
 /** Keeps connected history even when the snapshot's cursor points at an omitted bookkeeping entry. */
@@ -162,7 +185,14 @@ export function joinKnown(known: Known | undefined, feed: Known): Known {
     return feed;
   }
   const older = known.entries.filter((entry) => entry.id <= through);
-  return { entries: [...older, ...feed.entries], earlier: known.earlier };
+  return {
+    entries: [...older, ...feed.entries],
+    ...(known.earlier !== undefined && { earlier: known.earlier }),
+    ...(known.opening !== undefined && { opening: known.opening }),
+    ...(known.prompt !== undefined && { prompt: known.prompt }),
+    ...(known.beforePrompt !== undefined && { beforePrompt: known.beforePrompt }),
+    ...(known.gaps !== undefined && known.gaps.length > 0 && { gaps: known.gaps }),
+  };
 }
 
 /** Applies one event. A snapshot after a reconnect keeps older entries it connects to. */
@@ -171,8 +201,7 @@ export function applyTimelineEvent(
   event: TimelineEvent,
 ): Timeline | undefined {
   if (event.type === "snapshot") {
-    const { entries, earlier } = joinKnown(current, event);
-    return withEarlier(entries, earlier, event.live);
+    return withEarlier(joinKnown(current, event), event.live);
   }
   if (current === undefined) {
     return undefined;
@@ -181,18 +210,23 @@ export function applyTimelineEvent(
   const added = (event.entries ?? []).filter((entry) => entry.id > newest);
   const live = (event.append ?? []).reduce(appendToLive, event.live ?? current.live);
   return withEarlier(
-    added.length === 0 ? current.entries : [...current.entries, ...added],
-    current.earlier,
+    {
+      ...current,
+      entries: added.length === 0 ? current.entries : [...current.entries, ...added],
+    },
     live,
   );
 }
 
-function withEarlier(
-  entries: ReadonlyArray<TimelineEntry>,
-  earlier: number | undefined,
-  live: TimelineLive,
-): Timeline {
-  return earlier === undefined ? { entries, live } : { entries, earlier, live };
+function withEarlier(known: Known, live: TimelineLive): Timeline {
+  return {
+    entries: known.entries,
+    ...(known.earlier !== undefined && { earlier: known.earlier }),
+    ...(known.opening !== undefined && { opening: known.opening }),
+    ...(known.prompt !== undefined && { prompt: known.prompt }),
+    ...(known.beforePrompt !== undefined && { beforePrompt: known.beforePrompt }),
+    live,
+  };
 }
 
 function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive {
@@ -206,11 +240,21 @@ function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive 
   }
   return {
     ...live,
-    partial: live.partial.map((part, index) =>
-      index === append.index && (part.type === "text" || part.type === "thinking")
+    partial: live.partial.map((part, index) => {
+      if (index !== append.index) {
+        return part;
+      }
+      if (append.to === "argument") {
+        if (part.type !== "tool_call" || !Object.hasOwn(part.arguments, append.key)) {
+          return part;
+        }
+        const value = part.arguments[append.key] ?? "";
+        return { ...part, arguments: { ...part.arguments, [append.key]: value + append.text } };
+      }
+      return part.type === "text" || part.type === "thinking"
         ? { ...part, text: part.text + append.text }
-        : part,
-    ),
+        : part;
+    }),
   };
 }
 

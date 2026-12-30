@@ -70,6 +70,8 @@ export function useChatsAhead(
   const last = useRef("");
   useEffect(() => {
     if (agents === undefined) {
+      fetchEachAhead([]);
+      last.current = "";
       return undefined;
     }
     const look = () => {
@@ -80,18 +82,26 @@ export function useChatsAhead(
         fetchEachAhead(next);
       }
     };
-    let timer = setTimeout(look, STILL_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const scroller = list.current;
     const wait = () => {
       clearTimeout(timer);
-      timer = setTimeout(look, STILL_MS);
+      if (document.hidden) {
+        fetchEachAhead([]);
+        last.current = "";
+      } else {
+        timer = setTimeout(look, STILL_MS);
+      }
     };
+    wait();
+    document.addEventListener("visibilitychange", wait);
     // A click can unfold more rows.
     const kinds = ["scroll", "click"];
     for (const kind of kinds) {
       scroller?.addEventListener(kind, wait, { passive: true });
     }
     return () => {
+      document.removeEventListener("visibilitychange", wait);
       clearTimeout(timer);
       for (const kind of kinds) {
         scroller?.removeEventListener(kind, wait);

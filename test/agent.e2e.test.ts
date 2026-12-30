@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { crc32 } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import {
@@ -1689,8 +1689,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     ["startup", "desktop startup and crash recovery"],
     ["routes", "a change of route"],
     ["shutdown", "profile shutdown, keeping its last tab and cookie"],
-  ]) {
-    it(`keeps another Chrome alive through ${what}`, async ({ expect }) => {
+    ["sessions", "concurrent browser sessions and daemon cleanup"],
+  ] as const) {
+    const name = part === "sessions" ? what : `keeps another Chrome alive through ${what}`;
+    it(name, async ({ expect }) => {
       const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
       if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
         throw new Error(`Could not start sandbox: ${started.status}`);
@@ -1699,8 +1701,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       const shell = terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
-        const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
-        shell.type(`echo ${script} | base64 -d | bash -e -s ${part} && echo isolated-''ok; exit\r`);
+        const [file, run] =
+          part === "sessions"
+            ? ["desktop-sessions.py", "python3 -I"]
+            : ["desktop-isolation.sh", `bash -e -s ${part}`];
+        const script = gzipSync(readFileSync(join(ROOT, "test", file))).toString("base64");
+        shell.type(`echo ${script} | base64 -d | gunzip | ${run} && echo isolated-''ok; exit\r`);
         // It ends by itself, also when a check fails.
         await shell.ended(START_MS);
         expect(shell.output()).toContain("isolated-ok");
@@ -2048,36 +2054,42 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(
       (await api("POST", `/agents/${agentId}/voice`, { active: true, language: "en" })).status,
     ).toBe(200);
-    expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
+    try {
+      expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
 
-    const socket = openAuthenticatedWebSocket(
-      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
-      apiToken,
-    );
-    socket.binaryType = "arraybuffer";
-    let welcomed = false;
-    let audioFrames = 0;
-    let done = false;
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data === "string") {
-        const msg: unknown = JSON.parse(event.data);
-        if (isJsonObject(msg) && msg["type"] === "welcome") {
-          welcomed = true;
-          socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
-        } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
-          done = true;
-        }
-      } else {
-        audioFrames += 1;
+      const socket = openAuthenticatedWebSocket(
+        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
+        apiToken,
+      );
+      try {
+        socket.binaryType = "arraybuffer";
+        let welcomed = false;
+        let audioFrames = 0;
+        let done = false;
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data === "string") {
+            const msg: unknown = JSON.parse(event.data);
+            if (isJsonObject(msg) && msg["type"] === "welcome") {
+              welcomed = true;
+              socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
+            } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
+              done = true;
+            }
+          } else {
+            audioFrames += 1;
+          }
+        });
+        await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
+        await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
+          timeout: 60_000,
+          interval: 200,
+        });
+      } finally {
+        socket.close(1000, "voice test finished");
       }
-    });
-    await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
-    await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
-      timeout: 60_000,
-      interval: 200,
-    });
-    socket.close();
-    expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    } finally {
+      expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    }
   });
 
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {

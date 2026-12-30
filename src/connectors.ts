@@ -26,6 +26,8 @@ import {
   toolName,
 } from "./connector-policy";
 import type { KeptTools } from "./connector-policy";
+import { problemOf } from "./connection-problems";
+import type { ConnectionProblem } from "./connection-problems";
 import type { DraftFiles } from "./draft-files";
 import type {
   CallResult,
@@ -151,6 +153,18 @@ function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
 }
 
 const toolsKey = (id: string) => `connectorTools:${id}`;
+/** There while a service refuses to renew a sign-in, which the connection itself doesn't show. */
+const endedKey = (id: string) => `connectorEnded:${id}`;
+const triedKey = (id: string) => `connectorTried:${id}`;
+
+const isGrantRefused = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "invalid_grant";
+
+const SIGN_IN_ENDED = "The service ended the sign-in. Sign in again.";
+
+// agent-default (not a user rule): 2026-12-30 — how soon a connection that failed for want of an answer is tried again,
+// once somebody looks at it.
+const TRY_AGAIN_MS = 5 * 60_000;
 
 /**
  * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
@@ -200,6 +214,7 @@ export class Connectors {
   }
 
   async #connect(connector: Connector, bearer?: string): Promise<ConnectResult> {
+    this.#storage.kv.delete(endedKey(connector.id));
     if (this.mcp.listServers().some((row) => row.id === connector.id)) {
       await this.mcp.removeServer(connector.id);
     }
@@ -253,7 +268,15 @@ export class Connectors {
     await this.mcp.waitForConnections({ timeout: 10_000 });
     const rows = new Map(this.mcp.listServers().map((row) => [row.id, row]));
     const tools = toMcpTools(this.mcp.listTools());
-    return this.#all().map((connector) => {
+    const all = this.#all();
+    const unsigned = new Set<string>();
+    for (const { id, client } of all) {
+      // Google's servers list their tools to anyone, so one of them is ready without a sign-in too.
+      if (client !== undefined && rows.has(id) && (await this.oauthAccessToken(id)) === undefined) {
+        unsigned.add(id);
+      }
+    }
+    const status = all.map((connector) => {
       const row = rows.get(connector.id);
       const own = tools.filter((tool) => tool.serverId === connector.id);
       const gates = own.map((tool) => gate(connector, tool));
@@ -266,14 +289,14 @@ export class Connectors {
         ...(connector.service !== undefined && { service: connector.service }),
         ...(connector.account !== undefined && { account: connector.account }),
         ...(connector.accountTools !== undefined && { takesAccounts: true }),
-        state:
-          this.mcp.mcpConnections[connector.id]?.connectionState ??
-          (row ? "registered" : "not connected"),
+        state: this.#stateOf(connector.id, row !== undefined, unsigned.has(connector.id)),
         tools: own.length,
         offered: gates.filter((g) => g !== undefined).length,
         approval: gates.filter((g) => g === "approve").length,
       };
-      if (statusRow.state === "failed") {
+      if (this.#hasEnded(connector.id)) {
+        Object.assign(statusRow, { state: "failed", error: SIGN_IN_ENDED, recovery: "sign-in" });
+      } else if (statusRow.state === "failed") {
         Object.assign(
           statusRow,
           connectionFailure(this.mcp.mcpConnections[connector.id]?.connectionError, connector.auth),
@@ -283,6 +306,47 @@ export class Connectors {
       }
       return statusRow;
     });
+    this.#tryAgain(status);
+    return status;
+  }
+
+  #hasEnded = (id: string): boolean => this.#storage.kv.get<boolean>(endedKey(id)) === true;
+
+  #stateOf(id: string, isRegistered: boolean, isUnsigned: boolean): string {
+    const state = this.mcp.mcpConnections[id]?.connectionState;
+    if (state === undefined) {
+      return isRegistered ? "registered" : "not connected";
+    }
+    return state === "ready" && isUnsigned ? "authenticating" : state;
+  }
+
+  /** The MCP client keeps a failure for good, also one that would be over by now. */
+  #tryAgain(status: ReadonlyArray<ConnectorStatusRow>): void {
+    const { kv } = this.#storage;
+    const now = Date.now();
+    for (const { id, state, recovery } of status) {
+      if (
+        state === "failed" &&
+        recovery === "retry" &&
+        now - (kv.get<number>(triedKey(id)) ?? 0) >= TRY_AGAIN_MS
+      ) {
+        kv.put(triedKey(id), now);
+        this.mcp.connectAndDiscover(id).catch(() => {});
+      }
+    }
+  }
+
+  /** The connections whose tools agents can't call, and why. */
+  async problems(): Promise<Array<ConnectionProblem>> {
+    const status = await this.status();
+    const catalog = await this.catalog();
+    return status.flatMap(
+      (row) =>
+        problemOf({
+          ...row,
+          offered: catalog.filter(({ connector }) => connector === row.id).length,
+        }) ?? [],
+    );
   }
 
   async catalog(): Promise<Array<CatalogTool>> {
@@ -324,7 +388,9 @@ export class Connectors {
 
   /** Ends a connector's sign-in, and what it offered with it. */
   async disconnect(id: string): Promise<boolean> {
-    this.#storage.kv.delete(toolsKey(id));
+    for (const key of [toolsKey(id), endedKey(id), triedKey(id)]) {
+      this.#storage.kv.delete(key);
+    }
     const isRegistered = this.mcp.listServers().some((row) => row.id === id);
     if (isRegistered) {
       await this.mcp.removeServer(id);
@@ -355,6 +421,25 @@ export class Connectors {
     }
     const tokens = await authProvider.tokens();
     return tokens?.access_token;
+  }
+
+  /** Another token than the `refused` one; undefined when the service gives none, as the sign-in has ended. */
+  async renew(connector: Connector, refused: string | undefined): Promise<string | undefined> {
+    const { kv } = this.#storage;
+    let token: string | undefined;
+    try {
+      token = await this.refreshOAuth(connector);
+    } catch (error) {
+      if (!isGrantRefused(error)) {
+        throw error;
+      }
+    }
+    if (token === undefined || token === refused) {
+      kv.put(endedKey(connector.id), true);
+      return undefined;
+    }
+    kv.delete(endedKey(connector.id));
+    return token;
   }
 
   /**

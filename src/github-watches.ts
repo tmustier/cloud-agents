@@ -1,3 +1,4 @@
+import { watchFilter } from "./sql";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
@@ -55,6 +56,7 @@ type WatchRow = {
  * repeat a delivery that failed, so it also looks for itself from time to time.
  */
 export class GitHubWatches extends LifecycleCapability {
+  readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: SqlStorage;
   readonly #token: () => string | undefined;
   /** Where GitHub sends deliveries. */
@@ -70,8 +72,10 @@ export class GitHubWatches extends LifecycleCapability {
     address: () => string,
     closed: (repo: string, number: number, closure: PullClosure) => Promise<void>,
     hear: (agentId: string, id: string, text: string) => Promise<void>,
+    changed?: (id: string) => void,
   ) {
     super("github-watches");
+    this.#changed = changed;
     this.#sql = sql;
     this.#token = token;
     this.#address = address;
@@ -146,16 +150,16 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   /** The addresses each agent watches. */
-  addresses(): Map<string, Array<string>> {
+  addresses(agents?: ReadonlyArray<string>): Map<string, Array<string>> {
     const found = new Map<string, Array<string>>();
-    for (const { agentId, url } of this.#all()) {
+    for (const { agentId, url } of this.#all(agents)) {
       found.set(agentId, [...(found.get(agentId) ?? []), url]);
     }
     return found;
   }
 
   list(agentId: string): Array<Watch> {
-    return this.#all().filter((watch) => watch.agentId === agentId);
+    return this.#all(agentId);
   }
 
   /** Ends the agent's watch of `url`, or all of them. */
@@ -165,6 +169,9 @@ export class GitHubWatches extends LifecycleCapability {
       for (const table of ["github_watches", "github_heard"]) {
         this.#sql.exec(`DELETE FROM ${table} WHERE agent_id = ? AND url = ?`, agentId, watch.url);
       }
+    }
+    if (ended.length > 0) {
+      this.#changed?.(agentId);
     }
     for (const repo of new Set(ended.map((watch) => watch.repo))) {
       await this.#inTurn(repo, () => this.#dropUnusedHook(repo));
@@ -352,9 +359,10 @@ export class GitHubWatches extends LifecycleCapability {
     }
   }
 
-  #all(): Array<Watch> {
+  #all(agents?: string | ReadonlyArray<string>): Array<Watch> {
+    const { where, values } = watchFilter(agents);
     return this.#sql
-      .exec<WatchRow>("SELECT * FROM github_watches ORDER BY created_at")
+      .exec<WatchRow>(`SELECT * FROM github_watches ${where} ORDER BY created_at`, ...values)
       .toArray()
       .map(watchOf);
   }
@@ -458,6 +466,7 @@ export class GitHubWatches extends LifecycleCapability {
         watch.sha ?? null,
         watch.createdAt,
       );
+      this.#changed?.(watch.agentId);
     });
     await this.#planLook();
   }
