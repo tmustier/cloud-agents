@@ -57,6 +57,8 @@ import { HoldNew } from "./hold-new.tsx";
 import { useJustSent, useWordsSent } from "./just-sent.ts";
 import type { Saying } from "./just-sent.ts";
 import { Answers, ChangeSent } from "./just-sent-view.tsx";
+import { callOf } from "./call-key.ts";
+import { useHeld } from "./held.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
@@ -132,7 +134,7 @@ const SwipedContext = createContext<{
 /** Whether the list shows one project only, which its rows then needn't name. */
 const OneProjectContext = createContext(false);
 
-/** The first call each agent asks its owner to allow, as a question. */
+/** The call each agent asks its owner to allow, as a question, or else what they just decided about it. */
 const CallsContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 export function ago(at: number, now = Date.now()): string {
@@ -274,16 +276,22 @@ function List({
   if (picked !== undefined && (project === undefined || projects.length < 2)) {
     setPicked(undefined);
   }
-  const calls = useMemo(
-    () =>
-      new Map(
-        approvals.waiting.map((one) => [
-          one.agentId,
-          askView(one.tool, one.arguments, one.draft).title,
-        ]),
+  const { presses } = useHeld();
+  const calls = useMemo(() => {
+    const all = approvals.waiting.map((one) => ({
+      agentId: one.agentId,
+      title: askView(one.tool, one.arguments, one.draft).title,
+      said: presses.get(callOf(one))?.said,
+    }));
+    return new Map([
+      ...all.flatMap(({ agentId, title, said }) =>
+        said === undefined ? [] : [[agentId, `${said} · ${title.replace(/\?$/, "")}`] as const],
       ),
-    [approvals.waiting],
-  );
+      ...all.flatMap(({ agentId, title, said }) =>
+        said === undefined ? [[agentId, title] as const] : [],
+      ),
+    ]);
+  }, [approvals.waiting, presses]);
   const shown = useMemo(() => {
     if (project === undefined) {
       return sections;

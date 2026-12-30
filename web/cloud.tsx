@@ -3,7 +3,7 @@ import type { ReactNode, RefObject } from "react";
 import { EDGE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
-import { useReducedMotion } from "./hooks.ts";
+import { useJustCounted, useReducedMotion } from "./hooks.ts";
 
 export type Mood = "open" | "glad" | "asleep" | "squish";
 
@@ -371,15 +371,8 @@ function PokedCloud() {
   const isStill = useReducedMotion();
   const [pokes, setPokes] = useState(0);
   const [pops, setPops] = useState(0);
-  const [isGlad, setGlad] = useState(false);
   const [isSquished, setSquished] = useState(false);
-  useEffect(() => {
-    if (pokes === 0 && pops === 0) {
-      return undefined;
-    }
-    const timer = setTimeout(() => setGlad(false), GLAD_MS);
-    return () => clearTimeout(timer);
-  }, [pokes, pops]);
+  const isGlad = useJustCounted(pokes + pops, GLAD_MS);
   useEffect(() => {
     const cloud = ref.current;
     if (cloud === null || isStill) {
@@ -389,10 +382,7 @@ function PokedCloud() {
       cloud,
       () => false,
       (phase) => setSquished(phase === "squish"),
-      () => {
-        setPops((before) => before + 1);
-        setGlad(true);
-      },
+      () => setPops((before) => before + 1),
       () => cloud.querySelector<HTMLElement>(":scope > span"),
     );
     return () => puff.stop();
@@ -427,10 +417,7 @@ function PokedCloud() {
       data-mood={mood}
       aria-hidden="true"
       tabIndex={-1}
-      onClick={() => {
-        setPokes((before) => before + 1);
-        setGlad(true);
-      }}
+      onClick={() => setPokes((before) => before + 1)}
     >
       <span key={pokes} data-hop={pokes > 0 ? "" : undefined}>
         <Cloud mood={mood} />
