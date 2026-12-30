@@ -28,9 +28,20 @@ export function lastActive(node: AgentNode): number {
 	return Math.max(...familyOf(node).map((agent) => agent.updatedAt));
 }
 
+const parentsIn = new WeakMap<readonly AgentRow[], ReadonlyMap<string, string | undefined>>();
+
+/** By the list it was read from, as a list is asked about each of its agents in turn, and is not changed once made. */
+function parentsOf(agents: readonly AgentRow[]): ReadonlyMap<string, string | undefined> {
+	const read = parentsIn.get(agents);
+	if (read !== undefined) return read;
+	const parents = new Map(agents.map((agent) => [agent.id, agent.parentId]));
+	parentsIn.set(agents, parents);
+	return parents;
+}
+
 /** The agents above `id`, nearest first. */
 export function ancestorsOf(agents: readonly AgentRow[], id: string): string[] {
-	const parents = new Map(agents.map((agent) => [agent.id, agent.parentId]));
+	const parents = parentsOf(agents);
 	const above: string[] = [];
 	let next = parents.get(id);
 	while (next !== undefined && next !== id && parents.has(next) && !above.includes(next)) {

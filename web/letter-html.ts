@@ -13,6 +13,17 @@ const FORMATTED =
   "a, b, blockquote, em, h1, h2, h3, h4, i, li, pre, s, span, strike, strong, table, u";
 const LINK = /^(?:https?:|mailto:|tel:)/i;
 
+/** Where what someone typed or pasted leads, `example.com` too; undefined while it is not an address an email can have. */
+export function linkOf(text: string): string | undefined {
+  const typed = text.trim();
+  const link = LINK.test(typed)
+    ? typed
+    : /^[^\s@/:]+@[^\s@/]+$/.test(typed)
+      ? `mailto:${typed}`
+      : `https://${typed}`;
+  return /\s/.test(typed) || !/[.:]/.test(typed) || !URL.canParse(link) ? undefined : link;
+}
+
 /** Of an element's own style what the editor shows. Colours and sizes stay in the email without being shown. */
 const SHOWN_STYLES = [
   "font-style",
@@ -178,6 +189,22 @@ const goesOn = (one: Element, next: Element | undefined): boolean => {
   const gap = between(one, next);
   return gap.toString() === "" && gap.cloneContents().querySelector("br, div, li, p, td") === null;
 };
+
+/** The word that a cursor is in or at an end of; undefined where there is none. */
+export function wordAt({ startContainer: node, startOffset: at }: Range): Range | undefined {
+  if (!isText(node)) {
+    return undefined;
+  }
+  const before = /[\p{L}\p{N}_'’-]*$/u.exec(node.data.slice(0, at))?.[0].length ?? 0;
+  const after = /^[\p{L}\p{N}_'’-]*/u.exec(node.data.slice(at))?.[0].length ?? 0;
+  if (before + after === 0) {
+    return undefined;
+  }
+  const word = document.createRange();
+  word.setStart(node, at - before);
+  word.setEnd(node, at + after);
+  return word;
+}
 
 const linksIn = (root: Element): Array<Element> => [...root.querySelectorAll("a[href]")];
 

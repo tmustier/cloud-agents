@@ -627,16 +627,14 @@ let approvals = [
     key: "ab".repeat(32),
     agentId: "approval",
     taskId: "1",
-    tool: "superhuman__send_draft",
-    arguments: { draft_id: "draft007dc1d8d0406e4f" },
-    draft: {
-      draft_id: "draft007dc1d8d0406e4f",
-      from: "ada@example.com",
-      to: [{ email: "venue@example.com", name: "The Venue" }],
+    tool: "gmail__send_message",
+    arguments: {
+      to: ["venue@example.com"],
       subject: "Saturday",
-      body: "<p>Hello,</p><p>We will be 40 people, from 18:00. Could you keep the terrace for us?</p><p>Ada</p>",
-      open_url: "https://mail.superhuman.com/ada@example.com/thread/draft0015a1390aca944a",
+      htmlBody:
+        '<p>Hi Charles,</p><p>We will be 40 people, from 18:00. <a href="https://example.com/menus/winter?for=eight&amp;v=2">This menu</a> would suit us, and so would the older one: https://example.com/plain</p><ul><li>Two vegetarians</li><li>One nut allergy</li></ul><p>Could you keep the terrace for us?</p><p>Ada</p>',
     },
+    draft: { mail: "gmail", isOwnSend: true, from: "ada@example.com" },
     until: now + DAY,
   },
 ];

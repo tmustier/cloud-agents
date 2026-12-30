@@ -1107,9 +1107,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await format("Bold");
         await select("Thomas");
         await format("Link");
-        await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+        await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
         await type("example.com");
-        await chat.until(`(document.querySelector("form.letter-tools").requestSubmit(), true)`);
+        await chat.until(`(document.querySelector("form.letter-link").requestSubmit(), true)`);
       },
       "edit-bold.png",
     );
@@ -1231,11 +1231,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await select("Two");
       await format("Link");
-      await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
       await type("example.com");
       // As on an iPhone, where the press takes the focus from the field.
       await chat.until(`(document.activeElement.blur(), true)`);
-      await chat.until(`(document.querySelector("form.letter-tools button").click(), true)`);
+      await chat.until(
+        `(document.querySelector('form.letter-link [type="submit"]').click(), true)`,
+      );
     });
     expect(list).toMatchObject({
       args: {
@@ -1246,6 +1248,38 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(
       beforeList + 1,
     );
+    // With nothing chosen, a link goes to the word at the cursor, or brings words of its own.
+    const link = async (address: string) => {
+      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
+      await type(address);
+      await chat.until(
+        `(() => { const add = document.querySelector('form.letter-link [type="submit"]'); add.click(); return !add.disabled; })()`,
+      );
+      await chat.until(`document.querySelector("form.letter-link") === null`);
+    };
+    const linking = await rewrite("send_message", { ...html, htmlBody: listed }, async () => {
+      await select("wo");
+      await chat.until(`(document.getSelection().collapseToEnd(), true)`);
+      await format("Link");
+      await chat.until(`document.querySelector("form.letter-link").innerText.includes("“Two”")`);
+      await type("two");
+      await chat.until(`document.querySelector('form.letter-link [type="submit"]').disabled`);
+      await link(".example.com:81/a");
+      await select("Hi");
+      await chat.until(`(document.getSelection().collapseToEnd(), true)`);
+      await type(", see ");
+      await format("Link");
+      await chat.until(`(document.querySelector('[aria-label="Words to show"]').focus(), true)`);
+      await type("our menu");
+      await chat.page.enter();
+      await link("example.com");
+    });
+    expect(linking).toMatchObject({
+      args: {
+        htmlBody:
+          '<p>Hi, see&nbsp;<a href="https://example.com">our menu</a></p><ul><li>One</li><li><a href="https://two.example.com:81/a">Two</a></li></ul><p>Thomas</p>',
+      },
+    });
     // A link over words of two styles is two in the HTML, and one to its reader.
     const split = `<p>Hi</p><p><b>See <a href="https://example.com/a-long-way?to=the-menu&amp;for=two">our</a></b><a href="https://example.com/a-long-way?to=the-menu&amp;for=two"> menu</a></p>${"<p>More</p>".repeat(12)}`;
     const one = await rewrite("send_message", { ...html, htmlBody: split }, async () => {

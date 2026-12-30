@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
@@ -414,7 +422,8 @@ export function useAgents() {
       return next;
     });
   }, []);
-  const refresh = useCallback(async () => {
+  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
+  const read = useCallback(async (isAwaited: boolean) => {
     const request = ++latest.current;
     const withAge = (problem: Problem): Problem => {
       if (problem.signedOut || agentsJson.current === undefined) {
@@ -448,25 +457,36 @@ export function useAgents() {
         saveDrafts();
       }
       const nextAgentsJson = JSON.stringify(found);
-      if (nextAgentsJson !== agentsJson.current) {
-        agentsJson.current = nextAgentsJson;
-        setAgents(found);
+      const hasNewAgents = nextAgentsJson !== agentsJson.current;
+      agentsJson.current = nextAgentsJson;
+      const nextApprovalsJson = JSON.stringify(waiting);
+      const hasNewApprovals = nextApprovalsJson !== approvalsJson.current;
+      approvalsJson.current = nextApprovalsJson;
+      const show = () => {
+        if (hasNewAgents) {
+          setAgents(found);
+        }
+        setApprovals((previous) =>
+          hasNewApprovals
+            ? { waiting, problem: undefined }
+            : previous.problem === undefined
+              ? previous
+              : { waiting: previous.waiting, problem: undefined },
+        );
+        setListVersion((version) => version + 1);
+        setProblem((previous) => (previous === undefined ? previous : undefined));
+      };
+      if (isAwaited) {
+        show();
+      } else {
+        startTransition(show);
+      }
+      if (hasNewAgents) {
         storeAgents(found);
       }
-      const nextApprovalsJson = JSON.stringify(waiting);
-      if (nextApprovalsJson !== approvalsJson.current) {
-        approvalsJson.current = nextApprovalsJson;
-        setApprovals({ waiting, problem: undefined });
+      if (hasNewApprovals) {
         storeApprovals(waiting);
-      } else {
-        setApprovals((previous) =>
-          previous.problem === undefined
-            ? previous
-            : { waiting: previous.waiting, problem: undefined },
-        );
       }
-      setListVersion((version) => version + 1);
-      setProblem((previous) => (previous === undefined ? previous : undefined));
     } catch (error) {
       if (request !== latest.current) {
         return;
@@ -486,6 +506,7 @@ export function useAgents() {
       }
     }
   }, []);
+  const refresh = useCallback(() => read(true), [read]);
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
       const at = Date.now();
@@ -546,14 +567,14 @@ export function useAgents() {
     const timer = setInterval(() => {
       // On a slow connection the next answer would otherwise always be asked for before the last one came.
       if (document.visibilityState === "visible" && !isAsking.current) {
-        void refresh();
+        void read(false);
       }
     }, LIST_MS);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [refresh]);
+  }, [read, refresh]);
   return {
     agents: visibleAgents,
     approvals,

@@ -3964,6 +3964,13 @@ button.view-head:active,
   background: var(--semantic-color-background-canvas);
 }
 
+/* A phone would go on drawing the clouds of a chat that nobody sees, which leaves it less time for what is typed. */
+@media (width < 860px) {
+  [data-covered] :is(.small-cloud, .small-cloud *) {
+    animation-play-state: paused;
+  }
+}
+
 @media (width >= 860px) {
   .approval::backdrop {
     background: rgb(0 0 0 / 40%);
@@ -4336,17 +4343,17 @@ button.view-head:active,
   overflow-wrap: anywhere;
 }
 
-.letter-tools .plain {
-  color: var(--accent-text);
-}
-
-.letter-tools button {
+.letter-tools button:not([type="submit"]) {
   min-inline-size: 44px;
   min-block-size: 44px;
   border: 0;
   border-radius: var(--round-card);
   background: none;
   color: var(--quiet);
+}
+
+.letter-tools button.plain:not([type="submit"]) {
+  color: var(--accent-text);
 }
 
 .letter-tools button[aria-pressed="true"] {
@@ -4364,6 +4371,42 @@ button.view-head:active,
   color: inherit;
   font: inherit;
   font-size: var(--text-body);
+}
+
+.letter-link {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding-block-end: 8px;
+
+  > div {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding-inline: 8px;
+  }
+
+  > div:first-child {
+    padding-inline: 12px 0;
+  }
+
+  p {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.letter-link-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: 14px 4px;
+  border-radius: var(--round-full);
+  background: var(--fill);
 }
 
 .approval dl {
