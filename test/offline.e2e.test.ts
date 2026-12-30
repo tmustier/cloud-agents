@@ -939,6 +939,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await settings.during(async () => {
       await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
       await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      await settings.until(`(${settingsRow("Do it myself")}.click(), true)`);
       await settings.shows("Client secret");
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
@@ -1068,6 +1070,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await gmailIs({ sender: null });
     expect((await gmailCalls()).at(-1)).toMatchObject({ action: "revoked" });
     await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("has an agent make the app for a Gmail account that needs one, from Settings", async () => {
+    await setUpGmail("gmail-alt", { account: "alt" }, {});
+    const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Sign in")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "set-up-by-agent.png"), await settings.page.picture());
+      }
+      await settings.until(`(${settingsRow("Have an agent set it up")}.click(), true)`);
+      await settings.until(`location.pathname.startsWith("/a/")`);
+      await settings.shows("Connect gmail-alt for my agents");
+      const { value } = await settings.page.run(`location.pathname.split("/")[2]`);
+      expect(await rows("/agents")).toContainEqual(
+        expect.objectContaining({ id: value, sandboxProvider: "cloudflare" }),
+      );
+    });
+    const steps = await start('/connect_account {"connector":"gmail-alt","for":"agents"}');
+    await says(steps, "assistant", "a schedule run a script every 3 minutes");
+    await worker.api("DELETE", "/connectors/gmail-alt");
   });
 
   it("lets an agent ask its owner to sign in from a card, and shows both what was allowed", async () => {
