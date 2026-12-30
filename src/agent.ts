@@ -2327,9 +2327,8 @@ export class Agent extends DurableObject<Env> {
       if ("error" in excerpt) {
         return failed(`Could not show ${asked.path}. ${excerpt.error}`);
       }
-      const { text, from, lines } = excerpt;
       isCut = excerpt.isCut;
-      view = { ...about, kind: "text", text, from, lines };
+      view = { ...about, kind: "text", ...excerpt };
     }
     const kept = await this.#keepView("file", view, viewId, self, api, context);
     return {

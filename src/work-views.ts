@@ -2,6 +2,7 @@
 
 import type { ChangedFile, WorkspaceChanges } from "./changes.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { head } from "./clip.ts";
 import { isJsonObject } from "./parse.ts";
 
 export const DESKTOP_VIEW_TYPE = "application/vnd.cloud-agents.desktop+json";
@@ -22,6 +23,8 @@ export type FileView = {
       from: number;
       /** How many lines the whole file has. */
       lines: number;
+      /** A long selection was clipped, even if it has just one line. */
+      isCut?: boolean;
     }
   | (Pick<ChangedFile, "status" | "additions" | "deletions"> & { kind: "changes"; patch: string })
 );
@@ -77,15 +80,16 @@ export function excerptOf(
   if (whole.includes("\0")) {
     return { error: "It is not a text file. send_file shows a picture, a recording or a page." };
   }
-  const all = whole.replace(/\n$/, "").split("\n");
+  const all = whole.replaceAll(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
   const from = asked?.from ?? 1;
   if (from > all.length) {
     return { error: `It has only ${all.length} lines.` };
   }
   const wanted = all.slice(from - 1, asked?.to).join("\n");
   const isCut = wanted.length > MAX_TEXT;
-  const fits = isCut ? wanted.slice(0, wanted.lastIndexOf("\n", MAX_TEXT) + 1 || MAX_TEXT) : wanted;
-  return { text: fits.replace(/\n$/, ""), from, lines: all.length, isCut };
+  const lastBreak = isCut ? wanted.lastIndexOf("\n", MAX_TEXT) : -1;
+  const text = lastBreak < 0 ? head(wanted, MAX_TEXT) : wanted.slice(0, lastBreak);
+  return { text, from, lines: all.length, isCut };
 }
 
 const absolute = (folder: string, path: string): string => {
@@ -103,7 +107,7 @@ const absolute = (folder: string, path: string): string => {
 /** `path` as seen from the agent's `folder`, or the whole of it for a file elsewhere. */
 export function shownPath(folder: string, path: string): string {
   const full = absolute(folder, path);
-  const inside = `${absolute(folder, ".")}/`;
+  const inside = absolute(folder, ".").replace(/\/?$/, "/");
   return full.startsWith(inside) ? full.slice(inside.length) : full;
 }
 
@@ -151,7 +155,14 @@ export function parseFileView(raw: unknown): FileView | undefined {
   const same = { path: raw["path"], at: raw["at"], ...(note !== undefined && { note }) };
   const { kind, text, from, lines, status, additions, deletions, patch } = raw;
   if (kind === "text" && isText(text) && isCount(from) && isCount(lines)) {
-    return { ...same, kind, text, from, lines };
+    return {
+      ...same,
+      kind,
+      text,
+      from,
+      lines,
+      ...(typeof raw["isCut"] === "boolean" && { isCut: raw["isCut"] }),
+    };
   }
   return kind === "changes" &&
     isStatus(status) &&

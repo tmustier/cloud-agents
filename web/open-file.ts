@@ -146,7 +146,7 @@ async function read(
         text: view.text,
         look: lookOf(view.path, "", view.text),
         first: view.from,
-        isCut: view.text.split("\n").length < view.lines,
+        isCut: view.isCut === true || view.text.split("\n").length < view.lines,
         isExcerpt: true,
       };
     }
