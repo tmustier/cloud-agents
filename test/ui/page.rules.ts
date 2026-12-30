@@ -257,6 +257,7 @@ const retiring = extract(
 
 /** A popover can still block the screen one frame after its shrinking animation has finished. */
 export const aDialogLetsGo = always(
+  // agent-default (not a user rule): 2026-12-30 — the same allowance as a press getting a visible answer.
   eventually(() => retiring.current === null || pressable.current.length > 0).within(1, "seconds"),
 );
 
