@@ -63,7 +63,12 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     files.set(key, data);
     return { key, size: data.size };
   };
+  let upgrade = false;
   const sandbox = new Sandbox({
+    size: {
+      preferred: async () => ({ own: "compact", project: upgrade ? "small-12" : "compact-12" }),
+      remember: async () => {},
+    },
     machine,
     profile: { selected: () => undefined, load: no, save: no, select: no },
     id: "test",
@@ -128,6 +133,14 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
   });
   try {
     await sandbox.ready();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox_started",
+        instance: "e2b",
+        memoryMib: 2048,
+        vcpu: 2,
+      }),
+    );
     await expect(sandbox.startDesktop()).rejects.toThrow("no desktop");
     const env = sandbox.env();
     expect(await env.writeFile("/workspace/hello", "works", BACKGROUND_CONTEXT)).toMatchObject({
@@ -168,6 +181,19 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
         allocationUsd: expect.any(Number),
       }),
     );
+    await sandbox.rest();
+    upgrade = true;
+    await sandbox.ready();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox_started",
+        instance: "e2b",
+        memoryMib: 3072,
+        vcpu: 2,
+        from: "image",
+      }),
+    );
+    expect(await exec("test ! -e /tmp/ram && cat hello")).toBe("works");
     const digest = await exec(`set -e
 head -c 22M /dev/urandom > payload
 read -r free block < <(stat -f -c '%f %S' /tmp)
@@ -269,6 +295,22 @@ curl --max-time 10 -sS https://denied.example.test/`,
   };
   try {
     expect(await machine.start()).toBe("fresh");
+    const fixture = Buffer.from("a quick brown fox jumped over the lazy dog");
+    const file = "/opt/kb/probe.sqfs";
+    await machine.stageFile(file, {
+      size: fixture.length,
+      read: async (offset, length) =>
+        new Blob([fixture.subarray(offset, offset + length)]).stream(),
+    });
+    const staged = await (await machine.exec(["cat", file])).output();
+    expect(Buffer.from(staged.stdout)).toEqual(fixture);
+    await expect(
+      machine.stageFile(`${file}.short`, {
+        size: fixture.length,
+        read: async (offset, length) =>
+          new Blob([fixture.subarray(offset, offset + length - (offset === 0 ? 1 : 0))]).stream(),
+      }),
+    ).rejects.toThrow("E2B could not write a file range");
     await check();
     await machine.pause();
     expect(await machine.start()).toBe("resumed");

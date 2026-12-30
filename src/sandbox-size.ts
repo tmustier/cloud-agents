@@ -31,6 +31,15 @@ function dimensions(size: Size) {
   return shape;
 }
 
+export function memoryTier(memoryMib: number): Size {
+  for (const memory of [6, 4, 3, 2] as const) {
+    if (memoryMib >= memory * 1024) {
+      return shapes[9][memory];
+    }
+  }
+  return "compact";
+}
+
 export function allocation(size: Size) {
   const { memory, disk } = dimensions(size);
   return { vcpu: 4, memoryMib: memory * 1024, diskMb: disk * 1000 };

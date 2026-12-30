@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComponentProps, MouseEvent, ReactNode } from "react";
+import { useImperativeHandle, useCallback, useEffect, useRef, useState } from "react";
+import type { ComponentProps, MouseEvent, ReactNode, Ref } from "react";
 import { api } from "./api.ts";
 import { back, useAction, useNarrow, useRead } from "./hooks.ts";
 import { readSignIns, storedSignIns } from "./kept.ts";
@@ -65,17 +65,23 @@ const ON_DEVICE: ReadonlySet<SettingsPart> = new Set(["appearance", "voice"]);
 // agent-default (not a user rule): 2026-12-28 — how far below the top of what scrolls a part counts as read.
 const READ_AT = 96;
 
+type Heading = { part: SettingsPart; top: number };
+
+function headingsOf(scroller: HTMLElement): Array<Heading> {
+  const start = scroller.getBoundingClientRect().top - scroller.scrollTop;
+  return PARTS.flatMap((part) => {
+    const element = scroller.querySelector(`[data-part="${part}"]`);
+    return element === null ? [] : [{ part, top: element.getBoundingClientRect().top - start }];
+  });
+}
+
 /** Which part is being read. Towards the end the line it is read at moves down, as the last parts never reach the top. */
-function partAt(scroller: HTMLElement): SettingsPart | undefined {
-  const { top } = scroller.getBoundingClientRect();
+function partAt(scroller: HTMLElement, headings: ReadonlyArray<Heading>): SettingsPart | undefined {
   const { clientHeight: height, scrollHeight, scrollTop } = scroller;
   const left = Math.max(scrollHeight - height - scrollTop, 0);
   const nearEnd = scrollHeight > height ? Math.max(1 - left / height, 0) ** 2 : 0;
-  const line = top + READ_AT + nearEnd * (height - READ_AT);
-  return PARTS.findLast((part) => {
-    const element = scroller.querySelector(`[data-part="${part}"]`);
-    return element !== null && element.getBoundingClientRect().top <= line;
-  });
+  const line = scrollTop + READ_AT + nearEnd * (height - READ_AT);
+  return headings.findLast(({ top }) => top <= line)?.part;
 }
 
 /** The part being read, and the way to go to another. One gone to stays in place while what is above it loads. */
@@ -105,6 +111,7 @@ function useReading(asked: SettingsPart | undefined) {
     if (element === null || content === null || content === undefined) {
       return undefined;
     }
+    let headings = headingsOf(element);
     const heard = new AbortController();
     const { signal } = heard;
     const letGo = () => {
@@ -117,7 +124,7 @@ function useReading(asked: SettingsPart | undefined) {
     element.addEventListener(
       "scroll",
       () => {
-        const read = aim.current ?? partAt(element);
+        const read = aim.current ?? partAt(element, headings);
         if (read !== undefined) {
           setPart(read);
         }
@@ -125,11 +132,15 @@ function useReading(asked: SettingsPart | undefined) {
       { passive: true, signal },
     );
     const grown = new ResizeObserver(() => {
+      headings = headingsOf(element);
       if (aim.current !== undefined) {
         show("instant");
       }
     });
     grown.observe(content);
+    for (const section of element.querySelectorAll(".settings-part")) {
+      grown.observe(section);
+    }
     return () => {
       heard.abort();
       grown.disconnect();
@@ -149,7 +160,7 @@ export function Settings({
   part: string | undefined;
   agents: ReadonlyArray<AgentRow> | undefined;
 }) {
-  const narrow = useNarrow();
+  const index = useRef<(part: SettingsPart) => void>(null);
   const person = useRead(api.whoami);
   const signIns = useRead(readSignIns, storedSignIns);
   const credentials = useRead(api.credentials);
@@ -166,7 +177,6 @@ export function Settings({
       keepWorkspace(workspace.value);
     }
   }, [workspace.value]);
-  const { scroller, part, goTo } = useReading(settingsPart(asked));
 
   const reads = [
     signIns,
@@ -228,7 +238,12 @@ export function Settings({
       case "projects":
         return <Projects projects={inPart(projects)} agents={agents} />;
       case "sandbox":
-        return <SandboxSettings settings={inPart(sandbox)} showKeys={() => goTo("platform")} />;
+        return (
+          <SandboxSettings
+            settings={inPart(sandbox)}
+            showKeys={() => index.current?.("platform")}
+          />
+        );
       case "profiles":
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
@@ -254,6 +269,57 @@ export function Settings({
     }
   };
 
+  return (
+    <Indexed
+      index={index}
+      asked={settingsPart(asked)}
+      counts={counts}
+      deviceOnly={deviceOnly}
+      notice={<Notice problem={common} {...(retry.pending ? {} : { retry: tryAgain })} />}
+    >
+      <div className="settings-parts">
+        {PARTS.map((one) => {
+          if (deviceOnly && !ON_DEVICE.has(one)) {
+            return null;
+          }
+          const Icon = ICONS[one];
+          return (
+            <div key={one} className="settings-part" data-part={one}>
+              <h2>
+                <Icon />
+                {SETTINGS_PARTS[one]}
+              </h2>
+              {shown(one)}
+            </div>
+          );
+        })}
+        {workspace.value !== undefined && <RecordingSettings />}
+        {person.value !== undefined && (
+          <p className="quiet">Signed in as {person.value.displayName}</p>
+        )}
+      </div>
+    </Indexed>
+  );
+}
+
+function Indexed({
+  index,
+  asked,
+  counts,
+  deviceOnly,
+  notice,
+  children,
+}: {
+  index: Ref<(part: SettingsPart) => void>;
+  asked: SettingsPart | undefined;
+  counts: Partial<Record<SettingsPart, number | undefined>>;
+  deviceOnly: boolean;
+  notice: ReactNode;
+  children: ReactNode;
+}) {
+  const narrow = useNarrow();
+  const { scroller, part, goTo } = useReading(asked);
+  useImperativeHandle(index, () => goTo, [goTo]);
   const linkTo = (one: SettingsPart) => ({
     href: `/settings/${one}`,
     "aria-current": part === one ? ("page" as const) : undefined,
@@ -279,7 +345,7 @@ export function Settings({
         <h1 className={deviceOnly ? "shown" : undefined}>Settings</h1>
         {narrow && !deviceOnly && <Strip part={part} linkTo={linkTo} />}
       </header>
-      <Notice problem={common} {...(retry.pending ? {} : { retry: tryAgain })} />
+      {notice}
       <div className="scroll" ref={scroller}>
         <div className="rows settings">
           {!narrow && !deviceOnly && (
@@ -301,27 +367,7 @@ export function Settings({
               ))}
             </nav>
           )}
-          <div className="settings-parts">
-            {PARTS.map((one) => {
-              if (deviceOnly && !ON_DEVICE.has(one)) {
-                return null;
-              }
-              const Icon = ICONS[one];
-              return (
-                <div key={one} className="settings-part" data-part={one}>
-                  <h2>
-                    <Icon />
-                    {SETTINGS_PARTS[one]}
-                  </h2>
-                  {shown(one)}
-                </div>
-              );
-            })}
-            {workspace.value !== undefined && <RecordingSettings workspace={workspace.value} />}
-            {person.value !== undefined && (
-              <p className="quiet">Signed in as {person.value.displayName}</p>
-            )}
-          </div>
+          {children}
         </div>
       </div>
     </section>

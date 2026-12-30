@@ -128,10 +128,12 @@ async function keyboardGone(): Promise<void> {
 
 const gap = (by: number) => `${Math.max(0, by)}px`;
 
+type Move = { parts: ReadonlyArray<Animation>; done: Promise<void> };
+
 /** Moves a card between its place among the others, `small`, and the whole screen, in which it lies already. */
-async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Promise<void> {
+function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Move {
   if (prefersReducedMotion()) {
-    return;
+    return { parts: [], done: Promise.resolve() };
   }
   const whole = card.getBoundingClientRect();
   const window = [
@@ -165,18 +167,21 @@ async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Prom
     card.animate([{ backgroundColor: "var(--small-card)" }, {}], timing),
     card.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, pseudoElement: "::backdrop" }),
   ];
-  await Promise.allSettled(moves.map(({ finished }) => finished));
-  moves.forEach((move) => move.cancel());
+  const done = Promise.allSettled(moves.map(({ finished }) => finished)).then(() =>
+    moves.forEach((move) => move.cancel()),
+  );
+  return { parts: moves, done };
 }
 
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
-  const isMoving = useRef(false);
+  const opening = useRef<Move>(undefined);
+  const isLeaving = useRef(false);
   const [isFull, setFull] = useState(false);
   const fill = () => {
     const { current } = card;
-    if (current === null || isFull || isMoving.current) {
+    if (current === null || isFull || isLeaving.current) {
       return;
     }
     const small = current.getBoundingClientRect();
@@ -188,9 +193,10 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     if (!current.contains(document.activeElement)) {
       current.focus({ preventScroll: true });
     }
-    isMoving.current = true;
-    void grow(current, small, true).then(() => {
-      isMoving.current = false;
+    const move = grow(current, small, true);
+    opening.current = move;
+    void move.done.then(() => {
+      opening.current = undefined;
     });
     requestAnimationFrame(() => {
       const chosen = document.getSelection()?.anchorNode ?? null;
@@ -204,18 +210,23 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
   };
   const shrink = async () => {
     const { current } = card;
-    if (current === null || !isFull || isMoving.current) {
+    if (current === null || !isFull || isLeaving.current) {
       return;
     }
-    isMoving.current = true;
+    isLeaving.current = true;
+    const { current: move } = opening;
+    // One that is still opening turns round where it is.
+    move?.parts.forEach((part) => part.reverse());
     beforeSmall();
     current.querySelector<HTMLElement>(":focus")?.blur();
     await keyboardGone();
     const small = shell.current?.getBoundingClientRect();
-    if (small !== undefined) {
-      await grow(current, small, false);
+    if (move !== undefined) {
+      await move.done;
+    } else if (small !== undefined) {
+      await grow(current, small, false).done;
     }
-    isMoving.current = false;
+    isLeaving.current = false;
     current.hidePopover();
     current.removeAttribute("popover");
     shell.current?.style.removeProperty("min-block-size");

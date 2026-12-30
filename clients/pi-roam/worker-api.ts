@@ -1,5 +1,8 @@
 import type { AgentRow, ApprovalRow, Outcome } from "./contract.ts";
+import { updateRows } from "./list-update.ts";
 import type { ScheduleRow } from "./schedule-label.ts";
+
+export type WorkerList = { cursor: string | undefined; agents: AgentRow[]; approvals: ApprovalRow[] };
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -57,16 +60,27 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 	};
 	const id = (agent: string) => encodeURIComponent(agent);
 	return {
-		agents: async (): Promise<AgentRow[]> =>
-			list(await call("GET", "/agents?all=1"))
+		readList: async (before?: WorkerList): Promise<WorkerList> => {
+			const since = before?.cursor === undefined ? "" : `&since=${encodeURIComponent(before.cursor)}`;
+			const answer = await call("GET", `/agents?all=1&changes=1${since}`);
+			const update = record(answer);
+			const legacy = Array.isArray(answer);
+			const rows = list(legacy ? answer : update?.agents)
 				.map(toAgent)
-				.filter((row): row is AgentRow => row !== undefined)
-				.sort((a, b) => b.createdAt - a.createdAt),
-		approvals: async (): Promise<ApprovalRow[]> =>
-			list(await call("GET", "/approvals"))
-				.map(toApproval)
-				.filter((row): row is ApprovalRow => row !== undefined)
-				.sort((a, b) => a.createdAt - b.createdAt),
+				.filter((row): row is AgentRow => row !== undefined);
+			const delta = update?.delta === true;
+			if (!delta) rows.sort((a, b) => b.createdAt - a.createdAt);
+			const agents = updateRows(before?.agents, { agents: rows, delta });
+			const waiting = legacy ? await call("GET", "/approvals") : update?.approvals;
+			const approvals =
+				delta && waiting === undefined && before !== undefined
+					? before.approvals
+					: list(waiting)
+							.map(toApproval)
+							.filter((row): row is ApprovalRow => row !== undefined)
+							.sort((a, b) => a.createdAt - b.createdAt);
+			return { cursor: typeof update?.cursor === "string" ? update.cursor : undefined, agents, approvals };
+		},
 		repositories: async (): Promise<string[]> =>
 			list(await call("GET", "/repositories")).flatMap((row) => text(record(row)?.repo) || []),
 		startIn: async (repo: string): Promise<string> => {

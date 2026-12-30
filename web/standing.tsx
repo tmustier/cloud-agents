@@ -1,3 +1,4 @@
+import { useMinute } from "./minute.ts";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
@@ -14,7 +15,7 @@ import { api } from "./api.ts";
 import { useEndings } from "./endings.ts";
 import { Fold } from "./fold.tsx";
 import { usePresence } from "./held.tsx";
-import { useAction, useNow } from "./hooks.ts";
+import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
 const EXIT_MS = 200;
@@ -65,7 +66,7 @@ function Job({
   row: ScheduleRow;
   refresh: () => Promise<void>;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const receipt = receiptOf(row, now);
   const { name, isPaused = false } = row;
   const when = scheduleLabel(row, "en");
@@ -100,7 +101,7 @@ export function JobDetails({
   /** The way to its thread, where that is not on screen already. */
   thread?: ReactNode;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const { endSchedule } = useEndings(agent, refresh);
   const { pending, problem, run } = useAction();
   // What it last came to when it was told to run: another result, or a later one, is that run's.

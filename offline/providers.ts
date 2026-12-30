@@ -94,6 +94,12 @@ function responses(text: string): Response {
   ]);
 }
 
+const meter = (percent: number, hours: number) => ({
+  status: "ok",
+  percent,
+  resetsAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
+});
+
 /** Stands in for xAI, Azure, Amazon Bedrock, for the Radius gateway and for a provider of the owner's own, each of which says who answers. */
 export async function answerProviders(request: Request): Promise<Response> {
   const { host, pathname } = new URL(request.url);
@@ -158,6 +164,16 @@ export async function answerProviders(request: Request): Promise<Response> {
         current_period_end: new Date(Date.now() + 20 * DAY).toISOString(),
       },
       seats: [{ principal_id: "ada", tier: "tier_2", allowance: 42, used: 10.5 }],
+    });
+  }
+  if (at === "cli-chat-proxy.grok.com/v1/billing") {
+    const start = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const end = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    return Response.json({ config: { creditUsagePercent: 36, currentPeriod: { start, end } } });
+  }
+  if (at === "opencode.ai/zen/go/v1/usage") {
+    return Response.json({
+      usage: { rolling: meter(8, 3), weekly: meter(27, 90), monthly: meter(41, 400) },
     });
   }
   if (at === "models.example.test/v1/models") {

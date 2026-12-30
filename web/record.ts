@@ -83,15 +83,29 @@ export async function record(
     throw new Error("This browser can’t record audio here.");
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+  const ending = new AbortController();
   const release = () => {
+    ending.abort();
     for (const track of stream.getTracks()) {
       track.stop();
     }
   };
   try {
     signal.throwIfAborted();
-    signal.addEventListener("abort", release, { once: true });
+    const [track] = stream.getAudioTracks();
+    if (!track || track.readyState === "ended") {
+      throw new Error("Microphone disconnected. Try again.");
+    }
     const recorder = new MediaRecorder(stream);
+    const stop = () => {
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      }
+    };
+    track.addEventListener("ended", stop, { signal: ending.signal });
+    // Stopping the tracks first can leave Safari with an empty final chunk.
+    signal.addEventListener("abort", stop, { signal: ending.signal });
+    signal.addEventListener("abort", release, { signal: ending.signal });
     return await new Promise<Blob>((resolve, reject) => {
       const pieces: Array<Blob> = [];
       recorder.ondataavailable = ({ data }) => pieces.push(data);
@@ -99,14 +113,11 @@ export async function record(
       recorder.onstop = () => resolve(new Blob(pieces, { type: recorder.mimeType }));
       recorder.start();
       listen?.(stream);
-      ready(() => {
-        if (recorder.state !== "inactive") {
-          recorder.stop();
-        }
-      });
+      ready(stop);
     });
   } finally {
-    signal.removeEventListener("abort", release);
-    release();
+    if (!ending.signal.aborted) {
+      release();
+    }
   }
 }

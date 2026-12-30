@@ -1,3 +1,5 @@
+import { deferCovered } from "./covered.ts";
+import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -16,6 +18,7 @@ import { archivePlan } from "./archive.ts";
 import { ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
+import { Clipped } from "./clipped.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
@@ -24,9 +27,10 @@ import { fly, spotOf, useFlight } from "./flight.ts";
 import type { Item } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
+import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, problemOf, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
+import { go, problemOf, showInstead, useAction, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
@@ -42,6 +46,7 @@ import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { poke, Sky } from "./sky.tsx";
+import type { SkyHandle } from "./sky.tsx";
 import { useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
@@ -78,7 +83,7 @@ const CardReplyContext = createContext({
 });
 
 /** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
-export function FocusView({
+function FocusViewScreen({
   items,
   agents,
   working,
@@ -162,15 +167,45 @@ export function FocusView({
   const looked = item?.key;
   useEffect(() => onLook(looked), [onLook, looked]);
   const [pokes, setPokes] = useState(0);
+  const [isSquished, setSquished] = useState(false);
   const isGlad = useGlad(last.settled + pokes);
   const isNarrow = useNarrow();
+  const isStill = useReducedMotion();
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
+  const sky = useRef<SkyHandle | null>(null);
+  const behindCard = useRef(!isClear);
+  useEffect(() => {
+    behindCard.current = !isClear;
+  }, [isClear]);
+  useEffect(() => {
+    if (hero.current === null || isStill) {
+      return undefined;
+    }
+    const puff = new HeroPuff(
+      hero.current,
+      () => behindCard.current,
+      (phase) => setSquished(phase === "squish"),
+      (origin, power) => {
+        setPokes((before) => before + 1);
+        sky.current?.gust(origin, power);
+      },
+    );
+    return () => puff.stop();
+  }, [isReady, isStill]);
   useFlight(hero, isShown);
   const screen = useRef<HTMLElement>(null);
   useFlipSwipe(screen, flips);
   useMoves(hero, item?.key);
-  const mood: Mood = isGlad ? "glad" : !isClear ? "open" : working.length > 0 ? "glad" : "asleep";
+  const mood: Mood = isSquished
+    ? "squish"
+    : isGlad
+      ? "glad"
+      : !isClear
+        ? "open"
+        : working.length > 0
+          ? "glad"
+          : "asleep";
   return (
     <section
       ref={screen}
@@ -186,6 +221,7 @@ export function FocusView({
       <Sky
         names={working.slice(0, MOST_DRIFTING)}
         hero={hero}
+        skyRef={sky}
         onBump={() => {
           setPokes((before) => before + 1);
           poke(hero.current, false);
@@ -268,6 +304,8 @@ export function FocusView({
     </section>
   );
 }
+
+export const FocusView = deferCovered("focus", FocusViewScreen, (a, b) => !a.isShown && !b.isShown);
 
 const startNew = () => go("/new");
 
@@ -404,7 +442,7 @@ function useArriving(
 }
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, [data-base-ui-swipe-ignore]";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, .hero, [data-base-ui-swipe-ignore]";
 
 /**
  * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on
@@ -708,7 +746,7 @@ function Missed({
   done: () => void;
   refresh: Refresh;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const { pending, problem, run } = useAction();
   const act = (what: "run" | "pause" | "stop") =>
     void run(async () => {
@@ -734,36 +772,6 @@ function Missed({
           {"once" in row.time ? "Skip it" : "Pause it"}
         </Button>
       </div>
-    </>
-  );
-}
-
-/** Its first lines, and all of it on a press. */
-function Clipped({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [isLong, setLong] = useState(false);
-  const [isWhole, setWhole] = useState(false);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (element === null || isWhole) {
-      return;
-    }
-    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    const resized = new ResizeObserver(measure);
-    resized.observe(element);
-    return () => resized.disconnect();
-  }, [isWhole]);
-  return (
-    <>
-      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
-        {children}
-      </div>
-      {isLong && (
-        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
-          {isWhole ? "Show less" : "Show all"}
-        </button>
-      )}
     </>
   );
 }

@@ -250,7 +250,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
     }
     mic = stream;
     const [input] = stream.getAudioTracks();
-    if (!input) {
+    if (!input || input.readyState === "ended") {
       throw new Error("No microphone available");
     }
     input.enabled = false;
@@ -282,15 +282,34 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       }
     };
     input.onmute = input.onunmute = showStatus;
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "failed") {
+    const check = () => {
+      if (input.readyState === "ended") {
+        ended.reject(new Error("Microphone disconnected. Start a new call."));
+      } else if (peer.connectionState === "failed") {
         ended.reject(new Error("Voice connection failed"));
-      } else if (peer.connectionState === "closed") {
+      } else if (
+        peer.connectionState === "closed" ||
+        channel.readyState === "closed" ||
+        channel.readyState === "closing"
+      ) {
         end();
       } else {
         showStatus();
       }
     };
+    peer.onconnectionstatechange = check;
+    if (typeof document !== "undefined") {
+      const resume = () => {
+        if (!document.hidden) {
+          check();
+          if (audio.srcObject && audio.paused && channel.readyState === "open") {
+            play();
+          }
+        }
+      };
+      document.addEventListener("visibilitychange", resume, { signal: lifetime.signal });
+      window.addEventListener("pageshow", resume, { signal: lifetime.signal });
+    }
     const connected = () =>
       !lifetime.signal.aborted && !signal.aborted && channel.readyState === "open";
     const speak = (text: string, delegation?: string) => {

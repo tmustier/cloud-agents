@@ -82,7 +82,7 @@ RUN ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd | grep 'not found'
 COPY desktop/labwc /etc/xdg/labwc
 # Without it, a sign-in at Google in a page also signs in Chrome, and its owner's extensions, proxies and logins come along.
 COPY desktop/chrome-policy.json /etc/opt/chrome/policies/managed/cloud-agents.json
-COPY desktop/desktop desktop/desktop-chrome.py desktop/agent-browser desktop/cua-driver desktop/browser-proxy.ts /usr/local/sbin/
+COPY desktop/desktop desktop/desktop-chrome.py desktop/agent-browser desktop/desktop-session.py desktop/cua-driver desktop/browser-proxy.ts /usr/local/sbin/
 COPY skills /opt/skills
 COPY pi-env /usr/local/bin/pi-env
 COPY kb /usr/local/bin/kb

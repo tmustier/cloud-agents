@@ -31,7 +31,7 @@ const SCREENS =
         "/a/works",
         "/a/devloop",
         "/settings",
-        "/models",
+        "/settings/models",
         "/cost",
       ];
 const seconds = Number(values.seconds);

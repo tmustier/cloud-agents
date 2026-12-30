@@ -520,30 +520,38 @@ export function providerWithImages<TApi extends Api>(
   provider: Provider<TApi>,
   store: ImageStore,
 ): Provider<TApi> {
-  const withFetch = <T extends { fetch?: typeof fetch }>(options: T | undefined) => ({
-    ...options,
-    fetch: fetchWithImages(store, options?.fetch ?? ((input, init) => fetch(input, init))),
-  });
-  if (provider.id === INLINE_ONLY) {
-    return {
-      ...provider,
-      streamSimple: (model, context, options) => {
-        const fitted = fitContext(model, context);
-        const messages = fitted.messages.map((message) => withData(message, store));
-        return provider.streamSimple(model, { ...fitted, messages }, options);
-      },
-    };
-  }
   return {
     ...provider,
-    streamSimple: (model, context, options) =>
-      provider.streamSimple(model, fitContext(model, context), {
-        ...withFetch(options),
-        ...(takesAudio(model.provider, model.id) && {
+    streamSimple: (model, context, options) => {
+      const media = context.messages.some(
+        (message) => holdsBlocks(message) && message.content.some((part) => part.type === "image"),
+      );
+      if (!media) {
+        return provider.streamSimple(model, context, options);
+      }
+      const fitted = fitContext(model, context);
+      if (provider.id === INLINE_ONLY) {
+        const messages = fitted.messages.map((message) => withData(message, store));
+        return provider.streamSimple(model, { ...fitted, messages }, options);
+      }
+      const audio =
+        takesAudio(model.provider, model.id) &&
+        fitted.messages.some(
+          (message) =>
+            holdsBlocks(message) &&
+            message.content.some(
+              (part) => part.type === "image" && part.mimeType.startsWith("audio/"),
+            ),
+        );
+      return provider.streamSimple(model, fitted, {
+        ...options,
+        fetch: fetchWithImages(store, options?.fetch ?? ((input, init) => fetch(input, init))),
+        ...(audio && {
           onPayload: async (payload: unknown) =>
             codexAudio((await options?.onPayload?.(payload, model)) ?? payload),
         }),
-      }),
+      });
+    },
   };
 }
 
@@ -599,7 +607,7 @@ function mimeTypeOf(data: string): string | undefined {
   return signatures.find(([start]) => data.startsWith(start))?.[1];
 }
 
-function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
+export function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
   return isJsonObject(input) && input.kind === "model" && typeof input.assistant === "number";
 }
 

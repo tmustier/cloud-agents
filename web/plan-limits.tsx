@@ -1,5 +1,5 @@
 import { Popover } from "@earendil-works/elanor-react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { limitsLeft } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
@@ -52,13 +52,36 @@ const byLeft = ({ windows }: PlanLimits): Array<LimitWindow> =>
 // agent-default (not a user rule): 2026-12-26 — how often an open screen checks what has ended.
 const TICK_MS = 60_000;
 
-function useMinute(): number {
+function useLimits(readAgain?: unknown) {
+  const { value, problem, refresh } = useRead(readLimits, storedLimits);
   const [now, setNow] = useState(Date.now);
+  const previous = useRef(readAgain);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+    if (previous.current !== readAgain && !document.hidden) {
+      void refresh();
+    }
+    previous.current = readAgain;
+  }, [readAgain, refresh]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const follow = () => {
+      clearInterval(timer);
+      if (!document.hidden) {
+        setNow(Date.now());
+        timer = setInterval(() => {
+          setNow(Date.now());
+          void refresh();
+        }, TICK_MS);
+      }
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", follow);
+    };
+  }, [refresh]);
+  return { value, problem, now };
 }
 
 function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
@@ -105,9 +128,7 @@ const NEARLY_OUT = 0.05;
 
 /** What is left of each subscription by its provider, without those whose windows have ended. */
 export function usePlansLeft() {
-  const { value, problem, refresh } = useRead(readLimits, storedLimits);
-  const now = useMinute();
-  useEffect(() => void refresh(), [now, refresh]);
+  const { value, problem, now } = useLimits();
   return {
     planOf: (provider: string) => {
       const limits = limitsLeft(value?.plans[provider], now);
@@ -163,9 +184,7 @@ export function PlanBarCover() {
 
 /** What is left of a model provider's subscription by its scarcest window, once it is known; read again whenever `readAgain` changes. */
 export function usePlan(provider: string, readAgain: unknown) {
-  const { value, refresh } = useRead(readLimits, storedLimits);
-  const now = useMinute();
-  useEffect(() => void refresh(), [readAgain, now, refresh]);
+  const { value, now } = useLimits(readAgain);
   const limits = limitsLeft(value?.plans[provider], now);
   return limits === undefined
     ? undefined
@@ -213,19 +232,15 @@ export function PlanLine({ plan: { limits, left, name } }: { plan: Plan }) {
 
 /** How much is left of the subscription a chat's model runs on, by its scarcest window, which a press spells out. */
 export function PlanRing({
-  provider,
-  readAgain,
+  plan,
   context,
   onUsage,
 }: {
-  provider: string;
-  /** Has it read again whenever this changes. */
-  readAgain: unknown;
+  plan: Plan | undefined;
   /** How full the conversation is, in words. */
   context: string;
   onUsage: () => void;
 }) {
-  const plan = usePlan(provider, readAgain);
   if (plan === undefined) {
     return null;
   }

@@ -12,15 +12,21 @@ const DROPS_AT = 5;
 const FASTER = 0.55;
 const DROPPED_MS = 1900;
 
+export type SkyHandle = {
+  gust: (origin: { x: number; y: number }, power: number) => void;
+};
+
 /** The agents at work drift by, juggling, and can be played with: tapped, picked up and thrown. */
 export function Sky({
   names,
   hero,
+  skyRef,
   onBump,
 }: {
   names: ReadonlyArray<string>;
   /** The big cloud, which watches and which a thrown one bounces off. */
   hero: RefObject<HTMLElement | null>;
+  skyRef?: RefObject<SkyHandle | null>;
   onBump: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -38,8 +44,16 @@ export function Sky({
       () => hero.current,
       () => bump.current(),
     );
-    return () => motion.stop();
-  }, [hero, isStill]);
+    if (skyRef !== undefined) {
+      skyRef.current = motion;
+    }
+    return () => {
+      if (skyRef !== undefined && skyRef.current === motion) {
+        skyRef.current = null;
+      }
+      motion.stop();
+    };
+  }, [hero, isStill, skyRef]);
   return (
     <div ref={ref} className="sky" aria-hidden="true">
       {names.map((name) => (
@@ -54,7 +68,7 @@ function Flyer({ name, isStill }: { name: string; isStill: boolean }) {
   const [face, setFace] = useState<BusyFace>("busy");
   const taps = useRef({ count: 0, at: 0 });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => ticks(ref.current), []);
+  useEffect(() => ticks(ref.current?.querySelector<HTMLElement>(".busy") ?? null), []);
   useEffect(() => () => clearTimeout(timer.current), []);
   const tap = () => {
     const cloud = ref.current?.querySelector<HTMLElement>(".busy");
@@ -85,7 +99,9 @@ function Flyer({ name, isStill }: { name: string; isStill: boolean }) {
   return (
     <button ref={ref} type="button" className="flyer" tabIndex={-1} onClick={tap}>
       <BusyCloud face={face} />
-      <span className="flyer-name">{name}</span>
+      <span className="flyer-name" ref={ticks}>
+        {name}
+      </span>
     </button>
   );
 }

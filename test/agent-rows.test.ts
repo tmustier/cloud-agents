@@ -15,8 +15,9 @@ import { nodeSql } from "./node-sql.ts";
 
 let database = new DatabaseSync(":memory:");
 const sql = {
-  exec: (query: string, ...bindings: Array<string | number | null>) =>
-    database.prepare(query).run(...bindings),
+  exec: (query: string, ...bindings: Array<string | number | null>) => ({
+    rowsWritten: Number(database.prepare(query).run(...bindings).changes),
+  }),
 };
 const row = () => ({ ...database.prepare("SELECT * FROM agents").get() });
 const changed = () => Number(database.prepare("SELECT changes() AS n").get()?.["n"]);
@@ -188,7 +189,11 @@ it("reads the agents below with the one that started them, save one the owner wr
   database.exec(`INSERT INTO agents (id, parent_id, owner, said_through, seen_through, asked_at) VALUES
     ('b1', 'a1', 'ada', 5, 0, NULL), ('b2', 'a1', 'ada', 6, 2, 100), ('c1', 'b1', 'ada', 7, NULL, 0),
     ('d1', NULL, 'ada', 8, 1, NULL), ('e1', 'a1', 'eve', 9, 1, NULL)`);
-  writeSeenBelow(sql, "ada", "a1");
+  expect(
+    writeSeenBelow(nodeSql(database), "ada", "a1")
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual(["b1", "c1"]);
   const seen = database.prepare("SELECT id, seen_through FROM agents WHERE id != 'a1'").all();
   expect(Object.fromEntries(seen.map((one) => [one["id"], one["seen_through"]]))).toEqual({
     b1: 5,

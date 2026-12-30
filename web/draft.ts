@@ -4,7 +4,7 @@ import { fileMark, imageMark } from "../src/image-marks.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
 import { wordsAfter } from "./shown.ts";
-import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./unsent.ts";
+import { dropUnsent, leaveUnsentToTab, namesIn, putUnsentJson, unsentOf } from "./unsent.ts";
 
 /**
  * A chip in a message: an attached file, which the server has once it has `file`, an answer quoted whole, a file the agent has, a
@@ -168,7 +168,13 @@ const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
 const held = new Map<string, number>();
 
+const boxes = new Map<string, { take: (message: Message) => void; latest?: Kept | undefined }>();
+
 function read(key: string): Kept | undefined {
+  const latest = boxes.get(key)?.latest;
+  if (latest !== undefined) {
+    return latest;
+  }
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(PREFIX + key) ?? "null");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `write` puts these keys there.
@@ -179,16 +185,23 @@ function read(key: string): Kept | undefined {
 }
 
 function write(key: string, kept: Kept | undefined): void {
-  if (kept === undefined) {
+  const json = JSON.stringify(kept);
+  if (json === undefined) {
     sessionStorage.removeItem(PREFIX + key);
   } else {
-    sessionStorage.setItem(PREFIX + key, JSON.stringify(kept));
+    sessionStorage.setItem(PREFIX + key, json);
+  }
+  const box = boxes.get(key);
+  if (box) {
+    box.latest = kept;
   }
   if (kept === undefined || kept.isSaved) {
     dropUnsent(UNSENT + key);
+  } else if (kept.pending === undefined) {
+    putUnsentJson(UNSENT + key, json);
   } else {
     const { pending: _, ...draft } = kept;
-    putUnsent(UNSENT + key, draft);
+    putUnsentJson(UNSENT + key, JSON.stringify(draft));
   }
 }
 
@@ -280,9 +293,19 @@ function saveSoon(key: string): void {
 export function storeDraft(key: string, message: Message): void {
   const kept = read(key);
   const leaving = isFlying(key) ? kept?.leaving : undefined;
+  const previous = kept?.message ?? [];
   if (
-    JSON.stringify(kept?.message ?? []) === JSON.stringify(message) &&
-    kept?.leaving === leaving
+    kept?.leaving === leaving &&
+    previous.length === message.length &&
+    previous.every((part, index) => {
+      const next = message[index];
+      return (
+        part === next ||
+        (typeof part === "object" &&
+          typeof next === "object" &&
+          JSON.stringify(part) === JSON.stringify(next))
+      );
+    })
   ) {
     return;
   }
@@ -399,13 +422,11 @@ export function storedDraft(key: string): Message {
   return isFlying(key) || kept?.leaving === undefined ? draft : before(kept.leaving, draft);
 }
 
-const boxes = new Map<string, (message: Message) => void>();
-
 /** Has `take` called with each message that comes back to the box for `key`. */
 export function takeReturned(key: string, take: (message: Message) => void): () => void {
-  boxes.set(key, take);
+  boxes.set(key, { take });
   return () => {
-    if (boxes.get(key) === take) {
+    if (boxes.get(key)?.take === take) {
       boxes.delete(key);
     }
   };
@@ -414,7 +435,7 @@ export function takeReturned(key: string, take: (message: Message) => void): () 
 /** Puts a message that could not be sent back before the draft for `key`, and in its box if one is open. */
 export function returnToDraft(key: string, message: Message): void {
   storeDraft(key, before(message, storedDraft(key)));
-  boxes.get(key)?.(message);
+  boxes.get(key)?.take(message);
 }
 
 /** An untouched box can take a saved version. Switching explicitly first saves the box it leaves. */
