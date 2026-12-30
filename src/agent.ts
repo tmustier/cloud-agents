@@ -3,6 +3,8 @@ import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { prepareStop, recordStop } from "./agent-stop.ts";
 import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
+import { RunControl } from "./run-control.ts";
+import type { Admission, ApprovalAddress } from "./run-control.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -465,15 +467,6 @@ export const ChildResult = defineSignal({
   }),
 });
 
-type ApprovalAddress = Pick<ApprovalAsk, "taskId" | "key">;
-
-type Admission = Pick<MessageEnvelope, "owner" | "source" | "replyTo" | "text"> & {
-  operationId: string;
-  byOwner: boolean;
-  closed: Array<string>;
-  overtake?: Array<ApprovalAddress>;
-};
-
 export type ModelRef = { provider: string; modelId: string };
 
 export function parseModel(model: string): ModelRef {
@@ -782,10 +775,9 @@ export class Agent extends DurableObject<Env> {
   #askedAgyAt = 0;
   readonly #retries: ModelRetries;
   readonly #afterFailedRun = new AfterFailedRun();
+  readonly #runControl: RunControl;
   #networkChange = Promise.resolve();
-  #settlingInput = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
-  #isAskingAgain = false;
 
   constructor(
     ctx: DurableObjectState,
@@ -799,6 +791,7 @@ export class Agent extends DurableObject<Env> {
     }
     this.#approvalReceipts = approvalReceipts(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
+    this.#runControl = new RunControl(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
         const again = await this.sandbox.rest();
@@ -1610,6 +1603,7 @@ export class Agent extends DurableObject<Env> {
         await recordStop(pi);
         await this.#finishRetry(pi);
         await this.#recoverAdmission();
+        this.#runControl.markPiRecovered();
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -1935,7 +1929,7 @@ export class Agent extends DurableObject<Env> {
   #wakeForBackup(text: string): boolean {
     const { kv } = this.ctx.storage;
     const record = kv.get<AgentRecord>("record");
-    if (!record || record.id === signInMachine(record.owner) || kv.get("stopped")) {
+    if (!record || record.id === signInMachine(record.owner) || this.#runControl.stopped) {
       return false;
     }
     if (kv.get("backupWarning") !== undefined) {
@@ -1946,7 +1940,7 @@ export class Agent extends DurableObject<Env> {
     this.sandbox.noteActivity();
     this.ctx.waitUntil(
       this.#settleInOrder(async () => {
-        if (kv.get("backupWarning") !== id || kv.get("stopped")) {
+        if (kv.get("backupWarning") !== id || this.#runControl.stopped) {
           return;
         }
         try {
@@ -5015,19 +5009,12 @@ export class Agent extends DurableObject<Env> {
 
   // Pi queues inputs admitted while it aborts a run, but starts no run for them until the next input.
   async #settleInOrder<T>(work: () => Promise<T>): Promise<T> {
-    const before = this.#settlingInput;
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.#settlingInput = promise;
-    await before;
-    try {
-      if (this.ctx.storage.kv.get("admitting") !== undefined) {
-        await this.harness.pi();
-        await this.#recoverAdmission();
-      }
-      return await work();
-    } finally {
-      resolve();
-    }
+    return this.#runControl.serialize(async () => {
+      const pi = await this.harness.pi();
+      await recordStop(pi);
+      await this.#finishRetry(pi);
+      await this.#recoverAdmission();
+    }, work);
   }
 
   /**
@@ -5100,23 +5087,32 @@ export class Agent extends DurableObject<Env> {
         sent.answers === undefined && { overtake: await this.#approvalsWaiting(pi) }),
       ...(envelope.replyTo !== undefined && { replyTo: envelope.replyTo }),
     };
-    kv.put<Admission>("admitting", admission);
-    const receipt = await this.harness
-      .submit(input, { ...baseSubmitOptions, operationId })
-      .catch(async (error: unknown) => {
-        await this.#recoverAdmission();
-        throw error;
-      });
-    if (receipt.accepted) {
-      await this.#accept(admission);
-      if (admission.overtake?.length) {
-        await this.#overtakeApprovals(envelope.owner);
+    this.#runControl.enter({ kind: "admitting", operationId });
+    let failed = false;
+    try {
+      this.#runControl.applyStorage({ kind: "beginAdmission", admission });
+      const receipt = await this.harness
+        .submit(input, { ...baseSubmitOptions, operationId })
+        .catch(async (error: unknown) => {
+          await this.#recoverAdmission();
+          throw error;
+        });
+      if (receipt.accepted) {
+        await this.#accept(admission);
+        if (admission.overtake?.length) {
+          await this.#overtakeApprovals(envelope.owner);
+        }
+      } else {
+        this.#runControl.applyStorage({ kind: "discardAdmission" });
       }
-    } else {
-      kv.delete("admitting");
+      this.sync.trigger();
+      return { operationId: receipt.operationId, accepted: receipt.accepted };
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      this.#runControl.leave(failed);
     }
-    this.sync.trigger();
-    return { operationId: receipt.operationId, accepted: receipt.accepted };
   }
 
   async #submitted(id: string): Promise<boolean> {
@@ -5130,13 +5126,12 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #recoverAdmission(): Promise<void> {
-    const { kv } = this.ctx.storage;
-    const pending = kv.get<Admission>("admitting");
+    const pending = this.#runControl.pendingAdmission;
     if (pending !== undefined) {
       if (await this.#submitted(pending.operationId)) {
         await this.#accept(pending);
       } else {
-        kv.delete("admitting");
+        this.#runControl.applyStorage({ kind: "discardAdmission" });
       }
       this.sync.trigger();
     }
@@ -5158,7 +5153,6 @@ export class Agent extends DurableObject<Env> {
       if (replyTo !== undefined) {
         this.#recordPendingReply(operationId, replyTo);
       }
-      kv.delete("stopped");
       const record = kv.get<AgentRecord>("record");
       const offered = settledOutcomeOf(this.#turn())?.replies ?? [];
       if (byOwner && offered.length > 0) {
@@ -5198,7 +5192,7 @@ export class Agent extends DurableObject<Env> {
         );
         kv.put("overtaking", [...all.values()]);
       }
-      kv.delete("admitting");
+      this.#runControl.applyStorage({ kind: "commitAdmission" });
     });
     if (isUser) {
       this.sandbox.noteInteraction();
@@ -5530,16 +5524,26 @@ export class Agent extends DurableObject<Env> {
 
   async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
     const pi = await this.harness.pi();
-    if (!(await prepareStop(pi, by, onlyPending))) {
-      return [];
-    }
+    this.#runControl.enter({ kind: "stopping", by });
+    let failed = false;
     try {
-      await this.#antigravity.stopWith(this.harness.abort());
+      const plan = await prepareStop(pi, by, onlyPending);
+      if (plan.kind === "alreadySettled") {
+        return [];
+      }
+      try {
+        await this.#antigravity.stopWith(this.harness.abort());
+      } catch (error) {
+        await recordStop(pi);
+        throw error;
+      }
+      return await recordStop(pi);
     } catch (error) {
-      await recordStop(pi);
+      failed = true;
       throw error;
+    } finally {
+      this.#runControl.leave(failed);
     }
-    return recordStop(pi);
   }
 
   /** Answers with what `person` had written that the agent had not read. */
@@ -5563,23 +5567,31 @@ export class Agent extends DurableObject<Env> {
 
   async #askAgain(): Promise<boolean> {
     const pi = await this.harness.pi();
-    this.#isAskingAgain = true;
+    this.#runControl.enter({ kind: "retrying" });
+    let failed = false;
     try {
-      const retry = await prepareRetry(pi);
-      if (typeof retry === "boolean") {
-        return retry;
+      const plan = await prepareRetry(pi);
+      if (plan.kind === "nothing") {
+        return false;
       }
+      if (plan.kind === "alreadyRunning") {
+        return true;
+      }
+      this.#runControl.updateRetrying(plan.operationId);
       try {
-        if (retry.abort) {
+        if (plan.abortFirst) {
           await this.harness.abort();
         }
-        await this.harness.session().continue({ operationId: retry.operationId });
+        await this.harness.session().continue({ operationId: plan.operationId });
       } finally {
         await this.#finishRetry(pi);
       }
       return true;
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      this.#isAskingAgain = false;
+      this.#runControl.leave(failed);
       this.sync.trigger();
     }
   }
@@ -5595,7 +5607,7 @@ export class Agent extends DurableObject<Env> {
           JSON.stringify(inputs),
         );
         this.#applyTurn({ kind: "retryResumed", at });
-        kv.delete("stopped");
+        this.#runControl.applyStorage({ kind: "clearStopped" });
       });
     });
     if (admitted) {
@@ -5621,7 +5633,7 @@ export class Agent extends DurableObject<Env> {
         return undefined;
       }
       this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.kv.put("stopped", true);
+        this.#runControl.applyStorage({ kind: "markStopped" });
         this.#applyTurn({ kind: "selfArchiveCancelled" });
       });
       await this.#abortRun(by);
@@ -5864,7 +5876,7 @@ export class Agent extends DurableObject<Env> {
 
   /** A session starts without a task, so its first message names it. */
   async #nameFromMessage(text: string): Promise<void> {
-    await this.ctx.storage.delete("stopped");
+    this.#runControl.applyStorage({ kind: "clearStopped" });
     this.#applyTurn({ kind: "selfArchiveCancelled" });
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -7598,7 +7610,7 @@ export class Agent extends DurableObject<Env> {
   /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
-    const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
+    const stopped = this.#runControl.stopped;
     const busy = live?.run !== undefined;
     const ending = busy ? undefined : live?.runFailure;
     const failure = ending?.reason === "aborted" ? undefined : ending;
@@ -7704,7 +7716,7 @@ export class Agent extends DurableObject<Env> {
   /** Answers in how many milliseconds to run again, if at all. */
   async #reconcile(): Promise<number | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (record === undefined || this.#isAskingAgain) {
+    if (record === undefined || this.#runControl.suppressesReconcile) {
       return undefined;
     }
     const { provider, modelId } = parseModel(record.model);
@@ -7773,7 +7785,7 @@ export class Agent extends DurableObject<Env> {
             ...(result.reason !== undefined && { reason: explainReason(result.reason) }),
           };
         },
-        current: (id) => !this.#isAskingAgain && waited.get(id) === answeredBy(id),
+        current: (id) => !this.#runControl.suppressesReconcile && waited.get(id) === answeredBy(id),
         settlement: async (id) => {
           const input = await submission(id);
           if (input?.status === "unanswered") {

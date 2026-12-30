@@ -14,6 +14,11 @@ import type { UnreadMessage } from "./timeline-view.ts";
 type Waiting = { id: SubmissionId; data: JsonObject; text: string };
 type Stop = { by: string; at: number; task?: TaskId; waiting: Array<Waiting> };
 
+export type StopPlan =
+  | { readonly kind: "alreadySettled" }
+  | { readonly kind: "nothingActive" }
+  | { readonly kind: "prepared" };
+
 // Pi's abort drops the queued content in the commit that marks it unanswered. Its withdrawal receipt is only in memory.
 const Stopping = defineDoc<Stop>({
   kind: "cloud.stopping",
@@ -28,10 +33,10 @@ export function prepareStop(
   pi: Harness,
   by: string,
   onlyPending?: ReadonlyArray<string>,
-): Promise<boolean> {
-  return pi.commit(async (tx) => {
+): Promise<StopPlan> {
+  return pi.commit(async (tx): Promise<StopPlan> => {
     if (!(await tx.conversation(root))) {
-      return false;
+      return { kind: "alreadySettled" };
     }
     if (onlyPending !== undefined) {
       let pending = false;
@@ -43,13 +48,13 @@ export function prepareStop(
         }
       }
       if (!pending) {
-        return false;
+        return { kind: "alreadySettled" };
       }
     }
     const { run } = await tx.doc(LiveDoc, root);
     const { items } = await tx.doc(InboxDoc, root);
     if (run === undefined && items.length === 0) {
-      return true;
+      return { kind: "nothingActive" };
     }
     const stop = await tx.doc(Stopping);
     stop.at = Date.now();
@@ -75,7 +80,7 @@ export function prepareStop(
           : item.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
       stop.waiting.push({ id: item.id, data, text });
     }
-    return true;
+    return { kind: "prepared" };
   }, context);
 }
 

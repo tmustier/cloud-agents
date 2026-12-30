@@ -19,35 +19,147 @@ const SPREAD = 0.2;
 const RATE_LIMITED = /(?<![a-z0-9])429(?![a-z0-9])|rate.?limit|too many requests/i;
 const OVERLOADED = /(?<![a-z0-9])529(?![a-z0-9])|overloaded/i;
 
-/** How often in a row the provider turned a generation's requests away, whatever they asked. */
-type Refusals = {
+export type ModelRetryState =
+  | { readonly kind: "clean" }
+  | {
+      readonly kind: "holdingOut";
+      readonly task: string;
+      readonly since: number;
+      readonly times: number;
+      readonly waitMs: number;
+      readonly until?: number;
+    }
+  | {
+      readonly kind: "ordinaryAfterRefusal";
+      readonly task: string;
+      readonly since: number;
+      readonly times: number;
+    };
+
+export const CLEAN_MODEL_RETRY: ModelRetryState = { kind: "clean" };
+
+export type ModelRetryEvent = {
+  readonly task: string;
+  readonly error?: string;
+  readonly retryAt?: number;
+  readonly now: number;
+  readonly random: number;
+};
+
+export type RetryPolicy = {
+  readonly enabled: boolean;
+  readonly maxRetries: number;
+  readonly baseDelayMs: number;
+  readonly maxAgentDelayMs?: number;
+};
+
+type LegacyRefusals = {
   task: string;
   since: number;
   times: number;
-  /** How long to wait after the last failure; missing when that was no refusal. */
   waitMs?: number;
-  /** When the provider said it takes requests again. */
   until?: number;
 };
 
-type RetryHint = { retryAt?: number | undefined };
+const MODEL_RETRY_KEY = "modelRetry";
+const LEGACY_REFUSALS_KEY = "refusals";
 
-type RetryPolicy = {
-  enabled: boolean;
-  maxRetries: number;
-  baseDelayMs: number;
-  maxAgentDelayMs?: number;
-};
+type RetryKv = Pick<SyncKvStorage, "get" | "put" | "delete">;
+
+export function transitionModelRetry(
+  state: ModelRetryState,
+  event: ModelRetryEvent,
+): ModelRetryState {
+  const known =
+    state.kind !== "clean" && state.task === event.task
+      ? { since: state.since, times: state.times }
+      : { since: event.now, times: 0 };
+
+  if (event.error !== undefined && isRefusal(event.error)) {
+    const asked =
+      event.retryAt === undefined ? FIRST_WAIT_MS * 2 ** known.times : event.retryAt - event.now;
+    const wait = Math.min(Math.max(asked, FIRST_WAIT_MS), LONGEST_WAIT_MS);
+    return {
+      kind: "holdingOut",
+      task: event.task,
+      since: known.since,
+      times: known.times + 1,
+      waitMs: Math.round(wait * (1 + event.random * SPREAD)),
+      ...(event.retryAt !== undefined && { until: event.retryAt }),
+    };
+  }
+  if (event.error !== undefined && known.times > 0) {
+    return {
+      kind: "ordinaryAfterRefusal",
+      task: event.task,
+      since: known.since,
+      times: known.times,
+    };
+  }
+  return CLEAN_MODEL_RETRY;
+}
+
+export function retryPolicyOf(state: ModelRetryState, now: number): RetryPolicy {
+  switch (state.kind) {
+    case "clean":
+      return { enabled: true, maxRetries: RETRIES, baseDelayMs: FIRST_WAIT_MS };
+    case "ordinaryAfterRefusal":
+      return { enabled: true, maxRetries: RETRIES + state.times, baseDelayMs: FIRST_WAIT_MS };
+    case "holdingOut":
+      return {
+        enabled: Math.max(now, state.until ?? now) - state.since < HOLD_OUT_MS,
+        maxRetries: Number.MAX_SAFE_INTEGER,
+        baseDelayMs: state.waitMs,
+        maxAgentDelayMs: state.waitMs,
+      };
+  }
+}
+
+/** Reads `modelRetry`, lazily migrating any legacy `refusals` KV entry. */
+export function readModelRetryState(kv: Pick<SyncKvStorage, "get">): ModelRetryState {
+  const stored = kv.get<ModelRetryState>(MODEL_RETRY_KEY);
+  if (stored !== undefined) {
+    return stored;
+  }
+  const legacy = kv.get<LegacyRefusals>(LEGACY_REFUSALS_KEY);
+  if (legacy === undefined) {
+    return CLEAN_MODEL_RETRY;
+  }
+  if (legacy.waitMs !== undefined) {
+    return {
+      kind: "holdingOut",
+      task: legacy.task,
+      since: legacy.since,
+      times: legacy.times,
+      waitMs: legacy.waitMs,
+      ...(legacy.until !== undefined && { until: legacy.until }),
+    };
+  }
+  return legacy.times > 0
+    ? { kind: "ordinaryAfterRefusal", task: legacy.task, since: legacy.since, times: legacy.times }
+    : CLEAN_MODEL_RETRY;
+}
+
+export function writeModelRetryState(kv: RetryKv, state: ModelRetryState): void {
+  if (state.kind === "clean") {
+    kv.delete(MODEL_RETRY_KEY);
+  } else {
+    kv.put(MODEL_RETRY_KEY, state);
+  }
+  kv.delete(LEGACY_REFUSALS_KEY);
+}
+
+type InFlightRequest = { readonly token: symbol; retryAt?: number };
 
 /**
  * When to ask a model again. A provider that is over its limit or its capacity takes the same request later, so a run
  * holds out for hours, unless the provider says it takes longer; any other failure ends it after a few tries.
  */
 export class ModelRetries {
-  readonly #kv: Pick<SyncKvStorage, "get" | "put" | "delete">;
-  #request: RetryHint = {};
+  readonly #kv: RetryKv;
+  #inFlight: InFlightRequest | undefined;
 
-  constructor(kv: Pick<SyncKvStorage, "get" | "put" | "delete">) {
+  constructor(kv: RetryKv) {
     this.#kv = kv;
   }
 
@@ -59,12 +171,12 @@ export class ModelRetries {
         if (isSummaryRequest(options)) {
           return provider.streamSimple(model, context, options);
         }
-        const request = {};
-        this.#request = request;
+        const token = Symbol("request");
+        this.#inFlight = { token };
         return provider.streamSimple(model, context, {
           ...options,
           onResponse: (response, of) => {
-            if (this.#request === request) {
+            if (this.#inFlight?.token === token) {
               this.heard(response, Date.now());
             }
             return options?.onResponse?.(response, of);
@@ -82,7 +194,8 @@ export class ModelRetries {
       : /^[a-z]{3}/i.test(value)
         ? Date.parse(value)
         : Number.NaN;
-    this.#request.retryAt = Number.isFinite(at) ? at : undefined;
+    const retryAt = Number.isFinite(at) ? at : undefined;
+    this.#inFlight = { token: this.#inFlight?.token ?? Symbol("direct"), retryAt };
   }
 
   /** What a request of generation `task` came to. */
@@ -92,46 +205,25 @@ export class ModelRetries {
     now: number,
     random = Math.random(),
   ): void {
-    const { retryAt } = this.#request;
-    this.#request = {};
-    const before = this.#kv.get<Refusals>("refusals");
+    const retryAt = this.#inFlight?.retryAt;
+    this.#inFlight = undefined;
+    const prev = readModelRetryState(this.#kv);
     const error = message.stopReason === "error" ? (message.errorMessage ?? "") : undefined;
-    const known = before?.task === task ? before : { task, since: now, times: 0 };
-    if (error !== undefined && isRefusal(error)) {
-      const asked = retryAt === undefined ? FIRST_WAIT_MS * 2 ** known.times : retryAt - now;
-      const wait = Math.min(Math.max(asked, FIRST_WAIT_MS), LONGEST_WAIT_MS);
-      this.#kv.put<Refusals>("refusals", {
-        task,
-        since: known.since,
-        times: known.times + 1,
-        waitMs: Math.round(wait * (1 + random * SPREAD)),
-        ...(retryAt !== undefined && { until: retryAt }),
-      });
-    } else if (error !== undefined && known.times > 0) {
-      const { since, times } = known;
-      this.#kv.put<Refusals>("refusals", { task, since, times });
-    } else if (before !== undefined) {
-      this.#kv.delete("refusals");
+    const next = transitionModelRetry(prev, {
+      task,
+      ...(error !== undefined && { error }),
+      ...(retryAt !== undefined && { retryAt }),
+      now,
+      random,
+    });
+    if (next !== prev || this.#kv.get(LEGACY_REFUSALS_KEY) !== undefined) {
+      writeModelRetryState(this.#kv, next);
     }
   }
 
   /** The policy for the failure `answered` heard of last. */
   policy(now: number): RetryPolicy {
-    const {
-      since = now,
-      times = 0,
-      waitMs,
-      until = now,
-    } = this.#kv.get<Refusals>("refusals") ?? {};
-    if (waitMs === undefined) {
-      return { enabled: true, maxRetries: RETRIES + times, baseDelayMs: FIRST_WAIT_MS };
-    }
-    return {
-      enabled: Math.max(now, until) - since < HOLD_OUT_MS,
-      maxRetries: Number.MAX_SAFE_INTEGER,
-      baseDelayMs: waitMs,
-      maxAgentDelayMs: waitMs,
-    };
+    return retryPolicyOf(readModelRetryState(this.#kv), now);
   }
 }
 
@@ -171,20 +263,67 @@ function blockedOwner(task: StoredTask): TaskId | undefined {
   return undefined;
 }
 
+export type InboxHoldState =
+  | { readonly kind: "continue" }
+  | { readonly kind: "keep"; readonly blockedRun: TaskId };
+
+export const CONTINUE_INBOX: InboxHoldState = { kind: "continue" };
+
+export type InboxHoldEvent =
+  | { readonly kind: "reset"; readonly blockedRun?: TaskId }
+  | { readonly kind: "commitObserved"; readonly changes: ReadonlyArray<CommitChange> }
+  | { readonly kind: "modelAnswered" };
+
+export function transitionInboxHold(state: InboxHoldState, event: InboxHoldEvent): InboxHoldState {
+  switch (event.kind) {
+    case "reset":
+      return event.blockedRun === undefined
+        ? CONTINUE_INBOX
+        : { kind: "keep", blockedRun: event.blockedRun };
+    case "modelAnswered":
+      return CONTINUE_INBOX;
+    case "commitObserved": {
+      let blockedRun = state.kind === "keep" ? state.blockedRun : undefined;
+      for (const change of event.changes) {
+        if (change.type === "task") {
+          blockedRun = blockedOwner(change.value) ?? blockedRun;
+        }
+      }
+      // Pi doesn't specify the order of changes within a commit.
+      if (
+        blockedRun !== undefined &&
+        event.changes.some(
+          (change) =>
+            change.type === "task" &&
+            change.value.id === blockedRun &&
+            change.value.state.status === "terminal",
+        )
+      ) {
+        return CONTINUE_INBOX;
+      }
+      return blockedRun === undefined ? CONTINUE_INBOX : { kind: "keep", blockedRun };
+    }
+  }
+}
+
 /**
  * Whether a failed run continues to the next queued message or keeps the inbox intact.
  * A run whose blocking compaction failed leaves the context above its threshold, so continuing
  * would append more messages and repeat the same compaction failure for every queued item.
  */
 export class AfterFailedRun {
-  #blockedRun: TaskId | undefined;
+  #state: InboxHoldState = CONTINUE_INBOX;
+
+  get state(): InboxHoldState {
+    return this.#state;
+  }
 
   async initialize(
     live: Readonly<LiveState> | undefined,
     read: (id: TaskId) => Promise<StoredTask | undefined>,
   ): Promise<void> {
-    this.#blockedRun = undefined;
     if (live?.run === undefined) {
+      this.#state = transitionInboxHold(this.#state, { kind: "reset" });
       return;
     }
     // Pi's live.compactionFailure includes background and earlier failures, but not an empty overflow summary.
@@ -195,39 +334,29 @@ export class AfterFailedRun {
       checkpoint["phase"] !== "prepare" ||
       !isTaskId(checkpoint["compacted"])
     ) {
+      this.#state = transitionInboxHold(this.#state, { kind: "reset" });
       return;
     }
     const summary = await read(checkpoint["compacted"]);
-    if (summary !== undefined && blockedOwner(summary) === live.run.taskId) {
-      this.#blockedRun = live.run.taskId;
-    }
+    const blockedRun =
+      summary !== undefined && blockedOwner(summary) === live.run.taskId
+        ? live.run.taskId
+        : undefined;
+    this.#state = transitionInboxHold(this.#state, {
+      kind: "reset",
+      ...(blockedRun !== undefined && { blockedRun }),
+    });
   }
 
   observe(changes: ReadonlyArray<CommitChange>): void {
-    for (const change of changes) {
-      if (change.type === "task") {
-        this.#blockedRun = blockedOwner(change.value) ?? this.#blockedRun;
-      }
-    }
-    // Pi doesn't specify the order of changes within a commit.
-    if (
-      this.#blockedRun !== undefined &&
-      changes.some(
-        (change) =>
-          change.type === "task" &&
-          change.value.id === this.#blockedRun &&
-          change.value.state.status === "terminal",
-      )
-    ) {
-      this.#blockedRun = undefined;
-    }
+    this.#state = transitionInboxHold(this.#state, { kind: "commitObserved", changes });
   }
 
   modelAnswered(): void {
-    this.#blockedRun = undefined;
+    this.#state = transitionInboxHold(this.#state, { kind: "modelAnswered" });
   }
 
   policy(): "continue" | "keep" {
-    return this.#blockedRun === undefined ? "continue" : "keep";
+    return this.#state.kind;
   }
 }

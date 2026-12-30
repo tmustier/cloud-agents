@@ -10,6 +10,7 @@ import { QUESTION_CLOSED } from "../src/asks.ts";
 import type { AgentFleetReport, MessageEnvelope } from "../src/protocol.ts";
 import { startAgent } from "../src/start-agent.ts";
 import { activeRunOf, readTurnState, settledOutcomeOf } from "../src/turn-outcome.ts";
+import { isAgentStopped, writeRunControlStorage } from "../src/run-control.ts";
 
 const ask = (id: string) => ({ id, question: `Choose ${id}?`, at: 2, options: [] });
 const skipped = "Skipped without an answer: Which day?";
@@ -22,7 +23,7 @@ const readAdmissionState = (stored: SyncKvStorage) => {
     asks: stored.get("asks"),
     skipped: stored.get("skipped"),
     plan: stored.get("plan"),
-    stopped: stored.get("stopped"),
+    stopped: isAgentStopped(stored) || undefined,
     lastAnswer: stored.get("lastAnswer"),
     outcome: settledOutcomeOf(turn),
     question: turn.openQuestion,
@@ -130,7 +131,7 @@ it("finishes admitting an answer once, and only once, across every write and a r
                   expect(asked?.text, after).toContain(`Choose ${id}?\n→ Yes`);
                 }
               }
-              kv.put("stopped", true);
+              writeRunControlStorage(kv, { stopped: true });
               kv.put("asks", [ask("later")]);
               kv.put("skipped", "Later");
               kv.put("lastAnswer", "later");
@@ -271,14 +272,14 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
         };
         try {
           await rejects(agent.deliver(sent), /Disconnected/);
-          expect(kv.get("stopped")).toBe(committed ? undefined : true);
+          expect(isAgentStopped(kv)).toBe(!committed);
           expect(kv.get("asks")).toEqual(committed ? [] : [ask("where")]);
           expect(activeRunOf(readTurnState(kv))?.text).toBe(committed ? sent.text : undefined);
           expect((await agent.deliver(sent)).accepted).toBe(!committed);
           expect((await storage.submissionByRequest(root.id, "try", context))?.status).toBe(
             "placed",
           );
-          expect(kv.get("stopped")).toBeUndefined();
+          expect(isAgentStopped(kv)).toBe(false);
           expect(activeRunOf(readTurnState(kv))?.text).toBe(sent.text);
         } finally {
           await run.close();

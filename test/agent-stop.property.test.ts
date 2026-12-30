@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { InboxDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
 import { toTimelineEntries } from "../src/timeline-view.ts";
+import { isAgentStopped, writeRunControlStorage } from "../src/run-control.ts";
 import { restore } from "./agent-restart.ts";
 import type { Commits } from "./agent-restart.ts";
 import { fc } from "./property.ts";
@@ -66,10 +67,10 @@ it("records each withdrawal exactly once across a reset at every durable stop wr
           );
           expect((await initial.status(context)).status).toBe("unanswered");
           expect(cut).toBeGreaterThan(0);
-          state.storage.kv.put("stopped", true);
+          writeRunControlStorage(state.storage.kv, { stopped: true });
           const replay = await Promise.all(submitted.map((one) => agent.deliver(one)));
           expect(replay.some(({ accepted }) => accepted)).toBe(false);
-          expect(state.storage.kv.get("stopped")).toBe(true);
+          expect(isAgentStopped(state.storage.kv)).toBe(true);
           expect(await agent.abort("aria", ["review"])).toEqual([]);
           const all = (
             await storage.scanEntries(
