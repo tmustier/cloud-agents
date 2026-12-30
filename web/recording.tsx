@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent, SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import type { PictureSize } from "../src/picture-size.ts";
-import { GrowIcon, PlayIcon } from "./icons.tsx";
+import { GrowIcon, PlayIcon, ShrinkIcon } from "./icons.tsx";
 import { MOST_AHEAD, mediaNow, readMedia, stillUrl, useHeld, useMedia } from "./media.ts";
 
 // agent-default (not a user rule): 2026-12-30 — the room for a recording whose size nobody knows yet: a phone's screen, as most are.
@@ -38,25 +38,29 @@ function pauseTogether({ currentTarget: paused }: SyntheticEvent<HTMLVideoElemen
   }
 }
 
-function showWhole(video: InSafari): void {
+function showWhole(video: InSafari, expand: () => void): void {
   if (typeof video.requestFullscreen === "function") {
-    video.controls = true;
-    video.addEventListener(
-      "fullscreenchange",
-      () =>
-        video.addEventListener("fullscreenchange", () => (video.controls = false), { once: true }),
-      { once: true },
-    );
-    video.requestFullscreen().catch(() => {
-      video.controls = false;
-    });
-  } else {
+    void video.requestFullscreen().then(() => {
+      const update = () => {
+        video.controls = document.fullscreenElement === video;
+        if (!video.controls) {
+          video.removeEventListener("fullscreenchange", update);
+        }
+      };
+      video.addEventListener("fullscreenchange", update);
+      update();
+    }, expand);
+    return;
+  }
+  if (video.webkitEnterFullscreen !== undefined) {
     try {
-      video.webkitEnterFullscreen?.();
+      video.webkitEnterFullscreen();
+      return;
     } catch {
-      // Safari refuses before it knows the recording, which then plays where it is.
+      // Safari refuses before it knows the recording.
     }
   }
+  expand();
 }
 
 /** Draws where `video` is on its `line`, at each frame while it plays. */
@@ -116,8 +120,24 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
   const [length, setLength] = useState(0);
   const [state, setState] = useState<"new" | "starting" | "playing" | "paused">("new");
   const [isTiny, setTiny] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const expand = () => setExpanded(true);
+  useLayoutEffect(() => {
+    if (expanded) {
+      box.current?.showPopover();
+    }
+  }, [expanded]);
   const hasBegun = useRef(false);
   useHeld(src, source !== src);
+  // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
+  const preview = hasStill ? source : `${source}#t=0.001`;
+  useLayoutEffect(() => {
+    const element = video.current;
+    // Changing even the fragment aborts play(). A paired player is unpaused before its play event fires.
+    if (element?.paused && !hasBegun.current) {
+      element.src = preview;
+    }
+  }, [preview]);
   useEffect(() => {
     const element = box.current;
     if (element === null || source !== src || src.startsWith("blob:") || weight > MOST_AHEAD) {
@@ -175,8 +195,8 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
     hasBegun.current = true;
     flushSync(() => setState(state === "new" ? "starting" : "playing"));
     element.play().catch(() => setState((before) => (before === "starting" ? "new" : "paused")));
-    if (isTiny) {
-      showWhole(element);
+    if (isTiny && !expanded) {
+      showWhole(element, expand);
     }
   };
   const seek = (to: number) => {
@@ -190,7 +210,18 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
     seek(Math.min(Math.max((clientX - left) / across, 0), 1) * length);
   };
   return (
-    <div ref={box} className="recording" data-state={state} style={style}>
+    <div
+      ref={box}
+      className="recording"
+      data-state={state}
+      style={style}
+      popover={expanded ? "auto" : undefined}
+      onToggle={(event) => {
+        if (event.newState === "closed") {
+          setExpanded(false);
+        }
+      }}
+    >
       {hasStill && still !== undefined && (
         <StillOf
           src={still}
@@ -201,8 +232,6 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
       )}
       <video
         ref={video}
-        // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
-        src={hasStill ? source : `${source}#t=0.001`}
         data-under={hasStill && isNew ? "" : undefined}
         aria-label={label}
         muted
@@ -234,14 +263,20 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
           <PlayIcon />
         </span>
       </button>
-      {!isNew && (
+      {(!isNew || expanded) && (
         <button
           type="button"
           className="whole-screen"
-          aria-label={`${label}, full screen`}
-          onClick={() => video.current !== null && showWhole(video.current)}
+          aria-label={expanded ? "Exit full screen" : `${label}, full screen`}
+          onClick={() => {
+            if (expanded) {
+              setExpanded(false);
+            } else if (video.current !== null) {
+              showWhole(video.current, expand);
+            }
+          }}
         >
-          <GrowIcon />
+          {expanded ? <ShrinkIcon /> : <GrowIcon />}
         </button>
       )}
       {/* Safari on a phone moves a slider only by its thumb, so the finger is followed here. */}

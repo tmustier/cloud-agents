@@ -423,7 +423,10 @@ function Page() {
   );
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
-  const menuState = useMemo(() => ({ isOpen: menu.isOpen, mood }), [menu.isOpen, mood]);
+  const menuState = useMemo(
+    () => ({ isOpen: menu.isOpen, mood, picker: menu.picker }),
+    [menu.isOpen, mood, menu.picker],
+  );
   const placeShown = () => {
     switch (under) {
       case "threads":
@@ -562,7 +565,7 @@ function Page() {
               key={`${route.fresh} ${route.project ?? ""}`}
               models={models}
               agents={agents ?? []}
-              checkedStarts={listVersion > 0 || problem !== undefined}
+              checkedStarts={listVersion > 0 && agents !== undefined}
               project={route.project}
               onStarted={refresh}
             />

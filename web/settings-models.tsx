@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
+import { mayHavePlan } from "../src/plan-limits.ts";
 import { api } from "./api.ts";
 import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -138,7 +139,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const radius = rows?.find(({ provider }) => provider === RADIUS);
   const { planOf, isUnread } = usePlansLeft();
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
-    const hasPlan = row.signedIn?.type === "oauth";
+    const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
     const plan = hasPlan ? planOf(row.provider) : undefined;
     return (
       <Item

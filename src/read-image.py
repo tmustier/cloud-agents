@@ -1,9 +1,10 @@
-"""Print one bounded PNG or JPEG and its coordinate mapping for an image read."""
+"""Print bounded PNGs or JPEGs with coordinate mappings for image reads."""
 
 import base64
 import io
 import json
 import math
+import os
 import sys
 
 try:
@@ -11,14 +12,8 @@ try:
 except ModuleNotFoundError:
     sys.exit(78)
 
-path, options = sys.argv[1:]
-request = json.loads(options)
-region = request.get("region")
-max_width, max_height = request["maxWidth"], request["maxHeight"]
-max_bytes = request["maxBytes"] // 4 * 3
 
-
-def encode(image):
+def encode(image, region, max_bytes):
     output = io.BytesIO()
     image.save(output, "PNG")
     if region is not None or output.tell() <= max_bytes:
@@ -61,7 +56,10 @@ def tiles(x, y, w, h, max_width, max_height, max_bytes):
     )
 
 
-def prepare(source):
+def prepare(source, request):
+    region = request.get("region")
+    max_width, max_height = request["maxWidth"], request["maxHeight"]
+    max_bytes = request["maxBytes"] // 4 * 3
     width, height = source.size
     frame = " First frame only." if getattr(source, "is_animated", False) else ""
     original = f"{width}x{height}"
@@ -85,7 +83,7 @@ def prepare(source):
         image = image.convert("RGBA" if "transparency" in image.info else "RGB")
     image.info.clear()
     while True:
-        data = encode(image)
+        data = encode(image, region, max_bytes)
         if len(data) <= max_bytes:
             break
         if region is not None:
@@ -115,11 +113,66 @@ def prepare(source):
             f"Read the same path at full resolution with region={json.dumps(example, separators=(',', ':'))} "
             "(original pixels from top left)."
         )
-    return {"message": message + frame, "data": base64.b64encode(data).decode("ascii")}
+    return message + frame, data
 
 
-try:
-    with Image.open(path, formats=["JPEG", "PNG", "GIF", "WEBP"]) as source:
-        print(json.dumps(prepare(source)))
-except (OSError, ValueError, Image.DecompressionBombError) as error:
-    print(json.dumps({"error": str(error)}))
+def open_image(path):
+    return Image.open(path, formats=["JPEG", "PNG", "GIF", "WEBP"])
+
+
+def send(item, message, data):
+    header = {
+        "size": len(data),
+        "mimeType": "image/png" if data.startswith(b"\x89PNG") else "image/jpeg",
+        "diagnostics": [{"severity": "info", "code": "image", "message": message}],
+    }
+    model = item.get("model")
+    if model and "image" not in model["input"]:
+        header["details"] = {"imageUnsupportedByModel": model["id"]}
+    print(json.dumps(header), flush=True)
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+
+def version(path):
+    stat = os.stat(path)
+    return path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def send_batch(items):
+    source = previous = None
+    for item in items:
+        path = item["args"]["path"]
+        options = item["preparation"]
+        region = options.get("region")
+        try:
+            current = version(path) if region is not None else None
+            if current is None or current != previous:
+                if source is not None:
+                    source.close()
+                source = open_image(path)
+                previous = current
+            send(item, *prepare(source, {**options["limits"], "region": region}))
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            previous = None
+            print(json.dumps({"isError": True, "diagnostics": [
+                {"severity": "error", "code": "image_region", "message": str(error)}
+            ]}), flush=True)
+    if source is not None:
+        source.close()
+
+
+def main():
+    if len(sys.argv) == 2:
+        send_batch(json.loads(sys.argv[1]))
+    else:
+        try:
+            with open_image(sys.argv[1]) as source:
+                message, data = prepare(source, json.loads(sys.argv[2]))
+            print(json.dumps({"message": message, "data": base64.b64encode(data).decode("ascii")}))
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            print(json.dumps({"error": str(error)}))
+
+
+if __name__ == "__main__":
+    main()

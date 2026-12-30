@@ -83,7 +83,7 @@ import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
 import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 import type { PortalRow } from "./portals";
-import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
+import { askGitHub, listRepositories, openProject, parseRepo, resolveRepository } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { LandingBook } from "./landing";
@@ -121,8 +121,10 @@ import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { chatGptUsage } from "./chatgpt-usage";
+import { grokUsage } from "./grok-usage";
+import { openCodeGoUsage } from "./opencode-usage";
 import { radiusUsage } from "./radius-usage";
-import { limitsLeft } from "./plan-limits";
+import { limitsLeft, mayHavePlan } from "./plan-limits";
 import type { Limits, PlanLimits } from "./plan-limits";
 import { costByDay, UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
@@ -302,25 +304,11 @@ async function readCloudflareApi(token: string, account: string, path: string) {
   return { result, total: typeof total === "number" ? total : undefined };
 }
 
-/** Providers whose key belongs to a subscription. */
-const PLANS_BY_KEY = new Set([
-  "opencode-go",
-  "kimi-coding",
-  "qwen-token-plan",
-  "qwen-token-plan-cn",
-  "qwen-token-plan-individual",
-  "qwen-token-plan-individual-cn",
-  "xiaomi-token-plan-ams",
-  "xiaomi-token-plan-cn",
-  "xiaomi-token-plan-sgp",
-  "zai",
-  "zai-coding-cn",
-]);
-
 /** Whether what is used of the provider belongs to a subscription, rather than being billed by use. */
 const isPlan = ({ provider, subscription, signedIn }: SignInRow): boolean =>
   signedIn !== undefined &&
-  (signedIn.type === "oauth" ? subscription !== undefined : PLANS_BY_KEY.has(provider));
+  mayHavePlan(provider, signedIn.type) &&
+  (signedIn.type !== "oauth" || subscription !== undefined);
 
 /** Where the models that a provider listed are kept, by its id. */
 const CATALOGUE = "catalogue:";
@@ -349,9 +337,14 @@ const PUSH_TIMEOUT_MS = 10_000;
 const QUIET_CHECK_MS = 60_000;
 
 /** The providers that say what is left of a subscription when asked. The others only say it with an agent's answers. */
-const USAGE_READERS = { "openai-codex": chatGptUsage, radius: radiusUsage };
+const USAGE_READERS = {
+  "openai-codex": chatGptUsage,
+  "opencode-go": openCodeGoUsage,
+  radius: radiusUsage,
+  xai: grokUsage,
+};
 type Asked = keyof typeof USAGE_READERS;
-const ASKED: ReadonlyArray<Asked> = ["openai-codex", "radius"];
+const ASKED: ReadonlyArray<Asked> = ["openai-codex", "opencode-go", "radius", "xai"];
 // agent-default (not a user rule): 2026-12-28 — how old what a provider said of its plan may get.
 const PLAN_LIMITS_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-29 — how long a page waits for what a provider says of its plan. A later answer is there when it next reads.
@@ -1089,8 +1082,16 @@ export class Control extends DurableObject<Env> {
     if (known !== undefined) {
       return { repo: known };
     }
-    const opened = await this.openProject(asked);
-    return "error" in opened ? opened : { repo: opened.project.repo };
+    const ref = parseRepo(asked);
+    if (ref === undefined) {
+      return { error: "Name a GitHub repository as owner/name or owner/name@branch." };
+    }
+    try {
+      const { repo } = await resolveRepository(ref, this.#gitHub());
+      return { repo };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
   }
 
   takeSecret(name: string, repos?: Array<string>): boolean {
@@ -1152,6 +1153,10 @@ export class Control extends DurableObject<Env> {
   /** What the agent may know of its secrets. */
   agentSecrets(agentId: string): Array<SecretSummary> {
     return this.#secrets.forAgent(agentId);
+  }
+
+  agentEnvironmentVersion(agentId: string): string {
+    return this.#secrets.environmentVersion(agentId);
   }
 
   /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
@@ -3330,13 +3335,17 @@ export class Control extends DurableObject<Env> {
     const key = `${provider}:${owner}`;
     const { at = 0, windows = [] } = previous ?? {};
     const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
-    if (now - last < PLAN_LIMITS_MS || this.#read(owner, provider)?.type !== "oauth") {
+    if (now - last < PLAN_LIMITS_MS) {
+      return;
+    }
+    const credential = this.#read(owner, provider);
+    if (credential === undefined || !mayHavePlan(provider, credential.type)) {
       return;
     }
     this.#askedLimits.set(key, now);
     try {
-      const access = await this.renewedSecret(owner, provider);
-      const heard = access === undefined ? undefined : await USAGE_READERS[provider](access, now);
+      const secret = await this.renewedSecret(owner, provider);
+      const heard = secret === undefined ? undefined : await USAGE_READERS[provider](secret, now);
       if (heard !== undefined) {
         this.keepPlanLimits(owner, { [provider]: heard });
       }

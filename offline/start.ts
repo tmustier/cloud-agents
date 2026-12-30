@@ -5,7 +5,7 @@ import { isJsonObject } from "../src/parse.ts";
 import { serveBuilt } from "./built.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const CF = join(ROOT, "node_modules/cf/bin/cf");
+const VP = join(ROOT, "node_modules/.bin/vp");
 // agent-default (not a user rule): 2026-12-26 — a first start bundles every dependency.
 const START_MS = 180_000;
 // agent-default (not a user rule): 2026-12-26
@@ -76,16 +76,10 @@ export async function startOffline(of: {
 
 /** Serves the source as it is, with every change to it. */
 function develop(of: { port: number; state: string }) {
-  // cf ends only once the server it started has, which is in a process group of its own; npx would end before it.
+  // cf 1.0 starts vp in another process group before it can forward SIGTERM.
   const server = spawn(
-    process.execPath,
-    [CF, "dev", "--mode", "offline"].concat([
-      "--",
-      "--port",
-      String(of.port),
-      "--strictPort",
-      "--bypass-lock",
-    ]),
+    VP,
+    ["dev", "--mode", "offline", "--port", String(of.port), "--strictPort", "--bypass-lock"],
     {
       cwd: ROOT,
       env: {

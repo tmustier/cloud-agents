@@ -1,0 +1,10 @@
+.npmrc
+package.json
+package-lock.json
+npm-shrinkwrap.json
+node_modules
+clients/pi-roam/.npmrc
+clients/pi-roam/package.json
+clients/pi-roam/package-lock.json
+clients/pi-roam/npm-shrinkwrap.json
+clients/pi-roam/node_modules

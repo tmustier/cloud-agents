@@ -119,7 +119,7 @@ export class CloudflareMachine implements SandboxMachine {
     const entrypoint = [
       "sh",
       "-c",
-      `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
+      `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch /run/kb-on-demand ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
     ];
 
     this.#container.start({

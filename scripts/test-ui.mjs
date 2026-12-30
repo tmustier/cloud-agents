@@ -1,4 +1,4 @@
-// npm run test:ui -- [seconds] [width] [height]
+// npm run test:ui -- [seconds] [width] [height] [--at /a/patches --press More --press 'Rename Security patches']
 // npm run test:ui -- --reproduce trace.bin [width] [height]
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -11,12 +11,19 @@ import { parseArgs } from "node:util";
 
 const root = join(import.meta.dirname, "..");
 const {
-  values: { reproduce },
+  values: { reproduce, at, press },
   positionals,
 } = parseArgs({
   allowPositionals: true,
-  options: { reproduce: { type: "string" } },
+  options: {
+    reproduce: { type: "string" },
+    at: { type: "string", default: "/" },
+    press: { type: "string", multiple: true, default: [] },
+  },
 });
+if (reproduce !== undefined && press.length > 0) {
+  throw new Error("Choose either --reproduce with a trace or --press for a sequence of taps");
+}
 // agent-default (not a user rule): 2026-12-28 — a phone's screen, for as long as it took to find the first bugs.
 const seconds = reproduce === undefined ? (positionals.shift() ?? "120") : undefined;
 const [width = "402", height = "780"] = positionals;
@@ -40,12 +47,26 @@ for await (const line of createInterface({ input: page.stdout })) {
 if (url === undefined) {
   throw new Error("The preview failed to start");
 }
+const start = new URL(at, url);
+if (start.origin !== url) {
+  throw new Error("--at needs a page in the preview, such as /a/patches");
+}
+const rules = join(root, "test/ui/page.rules.ts");
+const spec = press.length === 0 ? rules : join(run, "replay.ts");
+if (press.length > 0) {
+  writeFileSync(
+    spec,
+    `export * from ${JSON.stringify(rules)};
+     import { replay } from ${JSON.stringify(join(root, "test/ui/replay.ts"))};
+     export const useThePage = replay(${JSON.stringify(press)});`,
+  );
+}
 const explorer = spawn(
   join(root, "node_modules/.bin/bombadil"),
   ["browser", "test", "--headless", "--no-sandbox"].concat(
     reproduce === undefined ? ["--time-limit", `${seconds}s`] : ["--reproduce", reproduce],
     ["--width", width, "--height", height, "--output-path", trace],
-    [`${url}/`, join(root, "test/ui/page.rules.ts")],
+    [start.href, spec],
   ),
   { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -62,7 +83,8 @@ const ACTION = /^\d+:\d\d\.\d{3} /;
 const recent = [];
 const broken = new Map();
 let count = 0;
-for (const block of said.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
+const [steps] = said.split("\nTest finished after ");
+for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   const text = block.trim();
   if (ACTION.test(text)) {
     count++;
@@ -77,15 +99,28 @@ for (const block of said.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   const key = `${rule}\n${found}`;
   broken.set(key, broken.get(key) ?? { rule, found, by: recent.slice(-LAST_ACTIONS) });
 }
-if (count > 0 && recent.every((action) => action.endsWith(" Waiting"))) {
+if (press.length > 0) {
+  const played = recent.filter((action) => !action.endsWith(" Waiting"));
+  console.log(played.join("\n"));
+  if (!played.some((action) => action.endsWith(" ReplayComplete()"))) {
+    broken.set("incomplete", {
+      rule: "replayCompleted",
+      found: `Could not finish the presses. Next: ${press[played.length] ?? "waiting for the last tap to land"}`,
+      by: played.slice(-LAST_ACTIONS),
+    });
+  }
+} else if (count > 0 && recent.every((action) => action.endsWith(" Waiting"))) {
   broken.set("onlyWaited", {
     rule: "aPageCanBeUsed",
     found: "The explorer could only wait. Did the page finish opening?",
     by: recent.slice(-LAST_ACTIONS),
   });
 }
-for (const { rule, found, by } of broken.values()) {
-  console.log(`\n✗ ${rule}\n${found}\n  after\n    ${by.join("\n    ")}`);
+const findings = [...broken.values()].map(
+  ({ rule, found, by }) => `\n✗ ${rule}\n${found}\n  after\n    ${by.join("\n    ")}`,
+);
+if (findings.length > 0) {
+  console.log(findings.join("\n"));
 }
 console.log(`\n${count} actions in ${elapsed} s at ${width}×${height}: ${broken.size} broken.`);
 if (count === 0 || (code !== 0 && broken.size === 0)) {
@@ -93,18 +128,25 @@ if (count === 0 || (code !== 0 && broken.size === 0)) {
 }
 const failed = broken.size > 0 || count === 0 || code !== 0;
 const folder = failed ? join(process.env.CHECK_DIR ?? ".wrangler/checks", basename(run)) : run;
+const saved = join(folder, "trace.bin");
+const quote = (value) => `'${value.replaceAll("'", String.raw`'\''`)}'`;
+const from = at === "/" ? "" : ` --at ${quote(at)}`;
+const rerun =
+  press.length > 0
+    ? `${seconds} ${width} ${height}${from}${press.map((step) => ` --press ${quote(step)}`).join("")}`
+    : `--reproduce ${quote(saved)} ${width} ${height}${from}`;
+const replay = `Replay: npm run test:ui -- ${rerun}`;
 if (failed) {
   cpSync(run, folder, { recursive: true });
   writeFileSync(
     join(folder, "output.log"),
-    `${said}\n${count} actions in ${elapsed} s at ${width}×${height}, exit ${signal ?? code}.\nReplay: npm run test:ui -- --reproduce ${join(folder, "trace.bin")} ${width} ${height}\n`,
+    `${said}\n${findings.join("\n")}\n${count} actions in ${elapsed} s at ${width}×${height}, exit ${signal ?? code}.\n${replay}\n`,
   );
   console.log(`UI evidence: ${basename(run)}/output.log`);
 }
 if (existsSync(trace)) {
-  const saved = join(folder, "trace.bin");
   console.log(`Look at each step: npx bombadil browser inspect ${saved}`);
-  console.log(`Replay: npm run test:ui -- --reproduce ${saved} ${width} ${height}`);
+  console.log(replay);
 }
 process.exitCode = failed ? 1 : 0;
 page.kill();

@@ -16,8 +16,9 @@ import {
   keepWhileSent,
   newerDraft,
   recoverDraft,
+  offerRetry,
+  retryDraft,
   needsAudioModel,
-  returnToDraft,
   storeDraft,
   storedDraft,
   takeReturned,
@@ -137,7 +138,6 @@ export function MessageBox({
   const message = useMemo(() => withArrived(written, uploads), [written, uploads]);
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
-  const tried = useRef<{ said: string; key: string }>(undefined);
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
   const copies = useSyncExternalStore(
@@ -165,9 +165,7 @@ export function MessageBox({
       const recovered = recoverDraft(draft, received);
       if (recovered) {
         setMessage(recovered.message);
-        if (recovered.retry) {
-          tried.current = { key: recovered.retry, said: saidIn(recovered.message) };
-        }
+        setFailed((failure) => (failure?.isConnection ? undefined : failure));
       }
     });
     return () => {
@@ -309,34 +307,31 @@ export function MessageBox({
     const said = saidIn(written);
     const files = () => arrivedIds(written);
     const brings = shownOf(written);
-    const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
-    tried.current = undefined;
+    const retry = retryDraft(draft);
+    const key = retry && saidIn(retry.message) === said ? retry.key : crypto.randomUUID();
     isTouched.current = true;
     if (!sendsAtOnce) {
-      const sent = await run(async () => {
+      await run(async () => {
         const settle = keepWhileSent(draft, written, key);
         storeDraft(draft, []);
+        setFailed(undefined);
         const release = await holdDraft(draft);
         try {
           await deliver({ text, files, brings, key });
           settle();
+          setMessage([]);
         } catch (error) {
           settle();
-          if (isOpen.current) {
-            storeDraft(draft, withArrived(written));
-          } else {
-            returnToDraft(draft, withArrived(written));
+          if (latest.current?.has(key)) {
+            setMessage([]);
+            return;
           }
-          throw error;
+          offerRetry(draft, withArrived(written), key, isOpen.current);
+          setFailed(problemOf(error));
         } finally {
           release();
         }
       });
-      if (sent) {
-        setMessage([]);
-      } else {
-        tried.current = { said, key };
-      }
       return;
     }
     const settle = keepWhileSent(draft, written, key);
@@ -353,9 +348,8 @@ export function MessageBox({
         settle();
         return;
       }
-      tried.current = { said, key };
       settle();
-      returnToDraft(draft, withArrived(written));
+      offerRetry(draft, withArrived(written), key, false);
       setFailed(wasTakenBack(error) ? undefined : problemOf(error));
     } finally {
       const release = await held;
