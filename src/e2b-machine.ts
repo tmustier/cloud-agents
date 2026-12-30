@@ -1,3 +1,5 @@
+import { adaptive, allocation, memoryTier } from "./sandbox-size";
+import { SAMPLE_MEMORY } from "./sandbox-usage";
 import { GuestNetwork } from "./guest-network";
 import { E2B_BOOTSTRAP } from "./e2b-bootstrap";
 import { e2bExec } from "./e2b-process";
@@ -53,6 +55,10 @@ export class E2bMachine implements SandboxMachine {
       this.#rate = hourly(this.#lease);
     }
   }
+  get memoryTier() {
+    const memoryMib = this.#lease?.memory ?? 2048;
+    return { size: memoryTier(memoryMib), memoryMib, vcpu: this.#lease?.cpu ?? 2 };
+  }
   get running() {
     return this.#lease !== undefined && this.#lease.until > Date.now();
   }
@@ -91,7 +97,11 @@ export class E2bMachine implements SandboxMachine {
       await this.#proxy.ensure(this.#lease.id);
     }
   }
-  async start(): Promise<"fresh" | "resumed"> {
+  async start(instance = "compact"): Promise<"fresh" | "resumed"> {
+    const memoryMib = allocation(adaptive(instance) ? instance : "compact").memoryMib;
+    if (this.#lease && adaptive(instance) && this.#lease.memory < memoryMib) {
+      await this.destroy();
+    }
     const prior = this.#lease;
     const timeout = LEASE_SECONDS;
     const until = Date.now() + 1000 * timeout;
@@ -100,7 +110,12 @@ export class E2bMachine implements SandboxMachine {
     const response =
       resumed && resumed.status !== 404
         ? resumed
-        : await this.#options.call({ action: "create", attempt: crypto.randomUUID(), timeout });
+        : await this.#options.call({
+            action: "create",
+            memoryMib,
+            attempt: crypto.randomUUID(),
+            timeout,
+          });
     const { id, cpu, memory } = parseJsonObject(await response.text());
     if (typeof id !== "string" || typeof cpu !== "number" || typeof memory !== "number") {
       throw new Error("E2B did not report its machine size");
@@ -110,6 +125,11 @@ export class E2bMachine implements SandboxMachine {
       return "resumed";
     }
     try {
+      if (cpu !== 2 || memory !== memoryMib) {
+        throw new Error(
+          `E2B allocated ${cpu} vCPUs and ${memory} MiB instead of 2 vCPUs and ${memoryMib} MiB`,
+        );
+      }
       const daemon = await this.#options.daemon();
       if (!daemon.ok || !daemon.body) {
         throw new Error("Missing Linux pi-env daemon");
@@ -129,7 +149,8 @@ chmod +x /usr/local/bin/zstd
 fi
 ${this.network === "proxy" ? E2B_BOOTSTRAP : ""}
 printf '%s' '${this.image}' > ${IMAGE}
-touch ${READY}`,
+touch ${READY}
+${SAMPLE_MEMORY}`,
         ],
         { stdin: daemon.body },
       );
@@ -201,7 +222,7 @@ touch ${READY}`,
   }
 }
 
-// https://e2b.dev/docs/pricing
+// https://e2b.dev/pricing
 function hourly({ cpu, memory }: E2bLease) {
   return cpu * 0.0504 + (memory / 1024) * 0.0162;
 }

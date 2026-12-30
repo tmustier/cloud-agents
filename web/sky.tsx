@@ -54,7 +54,7 @@ function Flyer({ name, isStill }: { name: string; isStill: boolean }) {
   const [face, setFace] = useState<BusyFace>("busy");
   const taps = useRef({ count: 0, at: 0 });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => ticks(ref.current), []);
+  useEffect(() => ticks(ref.current?.querySelector<HTMLElement>(".busy") ?? null), []);
   useEffect(() => () => clearTimeout(timer.current), []);
   const tap = () => {
     const cloud = ref.current?.querySelector<HTMLElement>(".busy");
@@ -85,7 +85,9 @@ function Flyer({ name, isStill }: { name: string; isStill: boolean }) {
   return (
     <button ref={ref} type="button" className="flyer" tabIndex={-1} onClick={tap}>
       <BusyCloud face={face} />
-      <span className="flyer-name">{name}</span>
+      <span className="flyer-name" ref={ticks}>
+        {name}
+      </span>
     </button>
   );
 }

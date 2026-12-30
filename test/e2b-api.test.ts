@@ -16,8 +16,13 @@ function authority() {
     },
   };
 }
-const create = { action: "create", attempt: "one", timeout: 300 } as const;
-const session = { sandboxID: "vm", envdAccessToken: "private", cpuCount: 2, memoryMB: 512 };
+const create = { action: "create", attempt: "one", memoryMib: 2048, timeout: 300 } as const;
+const template = {
+  public: false,
+  templateID: "private2048",
+  defaultBuild: { status: "ready", cpuCount: 2, memoryMB: 2048 },
+};
+const session = { sandboxID: "vm", envdAccessToken: "private", cpuCount: 2, memoryMB: 2048 };
 const processCall = (id: string) => ({
   action: "process" as const,
   id,
@@ -30,14 +35,21 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   const control = authority();
   const sent: Array<Request> = [];
   const send: typeof fetch = async (input, init) => {
-    sent.push(new Request(input, init));
+    const request = new Request(input, init);
+    if (request.method === "GET") {
+      expect(request.url).toBe("https://api.e2b.dev/v2/templates/cloud-agents-2cpu-2048-v1");
+      expect(request.headers.get("x-api-key")).toBe("account-key");
+      return Response.json(template);
+    }
+    sent.push(request);
     return sent.length === 1 ? Response.json(session) : new Response(null, { status: 204 });
   };
   const start = await e2bRequest("test", create, control, send);
-  expect(await start.json()).toEqual({ id: "vm", cpu: 2, memory: 512 });
+  expect(await start.json()).toEqual({ id: "vm", cpu: 2, memory: 2048 });
   expect(sent[0]?.headers.get("x-api-key")).toBe("account-key");
   expect(sent[0]?.headers.has("x-access-token")).toBe(false);
   expect(await sent[0]?.json()).toMatchObject({
+    templateID: "private2048",
     allow_internet_access: false,
     network: { allowPublicTraffic: false },
     autoPause: true,
@@ -55,17 +67,27 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
 it("rejects foreign envd origins and reports only status on management errors", async () => {
   const control = authority();
   await expect(
-    e2bRequest("test", create, control, async () =>
-      Response.json({ ...session, domain: "other.example" }),
+    e2bRequest("test", create, control, async (_, init) =>
+      Response.json(init?.method === "POST" ? { ...session, domain: "other.example" } : template),
     ),
   ).rejects.toThrow("Invalid E2B session");
   await expect(
     e2bRequest("test", create, control, async () => new Response("account-key", { status: 401 })),
+  ).rejects.toThrow(/^E2B template lookup failed \(HTTP 401\)$/);
+  await expect(
+    e2bRequest("test", create, control, async () => new Response(null, { status: 404 })),
+  ).rejects.toThrow("node scripts/e2b-templates.mjs");
+  await expect(
+    e2bRequest("test", create, control, async (_, init) =>
+      init?.method === "POST"
+        ? new Response("account-key", { status: 401 })
+        : Response.json(template),
+    ),
   ).rejects.toThrow(/^E2B create failed \(HTTP 401\)$/);
   expect(await control.e2bAccess("test")).toBeUndefined();
 });
 it("reconnects a paused machine without reinstalling and renews only while active", async () => {
-  let lease: E2bLease | undefined = { id: "vm", cpu: 2, memory: 512, until: 0 };
+  let lease: E2bLease | undefined = { id: "vm", cpu: 2, memory: 2048, until: 0 };
   const calls: Array<string> = [];
   const machine = new E2bMachine({
     load: () => lease,
@@ -74,7 +96,7 @@ it("reconnects a paused machine without reinstalling and renews only while activ
     },
     call: async (call) => {
       calls.push(call.action);
-      return Response.json({ id: "vm", cpu: 2, memory: 512 });
+      return Response.json({ id: "vm", cpu: 2, memory: 2048 });
     },
     daemon: async () => {
       throw new Error("unexpected install");
@@ -84,7 +106,7 @@ it("reconnects a paused machine without reinstalling and renews only while activ
   try {
     expect(machine.paused).toBe(true);
     expect(await machine.start()).toBe("resumed");
-    expect(machine.allocation("e2b", 3_600_000)).toBeCloseTo(0.1089);
+    expect(machine.allocation("e2b", 3_600_000)).toBeCloseTo(0.1332);
     await machine.setInactivityTimeout();
     vi.setSystemTime(Date.now() + 150_000);
     await machine.setInactivityTimeout();
@@ -96,4 +118,28 @@ it("reconnects a paused machine without reinstalling and renews only while activ
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  { ...template, public: true },
+  { ...template, defaultBuild: { ...template.defaultBuild, memoryMB: 512 } },
+])("rejects untrusted or undersized templates before creating a machine", async (info) => {
+  const send = vi.fn(async () => Response.json(info));
+  await expect(e2bRequest("test", create, authority(), send)).rejects.toThrow("private, ready");
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [2048, 0.1332],
+  [3072, 0.1494],
+  [4096, 0.1656],
+  [6144, 0.198],
+])("charges actual allocated %i MiB at E2B rates", (memory, price) => {
+  const machine = new E2bMachine({
+    load: () => ({ id: "vm", cpu: 2, memory, until: 0 }),
+    save: () => {},
+    call: async () => new Response(),
+    daemon: async () => new Response(),
+  });
+  expect(machine.allocation("e2b", 3_600_000)).toBeCloseTo(price, 6);
 });

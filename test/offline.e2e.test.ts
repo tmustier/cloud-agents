@@ -3783,6 +3783,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
         throw new Error("No cloud drifts by");
       }
       const [x, y] = [Number(from["x"]), Number(from["y"])];
+      const beside = await page.run(`(() => {
+        const button = ${flyer};
+        const right = button.querySelector(".busy").getBoundingClientRect().right;
+        const edge = button.getBoundingClientRect().right;
+        return document.elementFromPoint((right + edge) / 2, ${y})?.closest(".flyer") === null;
+      })()`);
+      expect(beside.value).toBe(true);
       await page.touch("touchStart", x, y);
       for (const step of [1, 2, 3, 4, 5, 6]) {
         await page.touch("touchMove", x + step * 25, y + step * 20);

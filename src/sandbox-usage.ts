@@ -24,7 +24,7 @@ export const SAMPLE_MEMORY = `(while :; do a=$(sed -n 's/^anon //p' ${STAT}); p=
 export const READ_USAGE = [
   `echo "peak $(cat ${PEAK} 2>/dev/null || echo 0)"`,
   `sed -n 's/^\\(anon\\|file\\) /\\1 /p' ${STAT}`,
-  `sed -n 's/^oom_kill /oom /p' /sys/fs/cgroup/memory.events`,
+  `if test -r /sys/fs/cgroup/memory.events; then sed -n 's/^oom_kill /oom /p' /sys/fs/cgroup/memory.events; else sed -n 's/^oom_kill /oom /p' /proc/vmstat; fi`,
   `echo "disk $(df -B1 --output=used / | tail -1)"`,
 ].join("; ");
 
