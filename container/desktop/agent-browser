@@ -1,4 +1,14 @@
 #!/bin/sh
-# agent-browser on the desktop's Chrome, which it starts if need be.
 desktop >/dev/null || exit
-AGENT_BROWSER_CDP=9222 exec "$(npm prefix --global)/bin/agent-browser" "$@"
+export AGENT_BROWSER_CDP=9222
+session=${AGENT_BROWSER_SESSION:-}
+for arg do
+  case "$arg" in
+    --) break ;;
+    --session|--session=*) session=$arg; break ;;
+  esac
+done
+if [ -n "$session" ]; then
+  exec /usr/bin/python3 -I "${0%/*}/desktop-session.py" "$@"
+fi
+exec /usr/local/bin/agent-browser "$@"
