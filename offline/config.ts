@@ -5,7 +5,7 @@ import type { Plugin } from "vite-plus";
 
 type WorkerExports = NonNullable<NonNullable<CloudflareConfig["worker"]>["exports"]>;
 
-/** `cf dev --mode offline`, and the build in a temporary folder that the tests serve: without containers, with stand-ins for what is outside the Worker, and data of its own. */
+/** `vp dev --mode offline`, and the build in a temporary folder that the tests serve: without containers, with stand-ins for what is outside the Worker, and data of its own. */
 export function pluginOptions({ command, mode }: { command: string; mode: string }): PluginConfig {
   if (mode !== "offline") {
     return {};

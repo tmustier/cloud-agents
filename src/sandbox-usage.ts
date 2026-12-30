@@ -61,7 +61,7 @@ type Allocation = { startedAt?: number; allocationUsd?: number };
 export type SandboxEvent =
   | ({ event: "sandbox_started" } & SandboxStart)
   | {
-      /** How long after a start its project was set up and the knowledge base loaded, which commands may wait for. */
+      /** How long after a start its project was set up. */
       event: "sandbox_ready";
       instance: string;
       reason: WakeReason;
@@ -70,7 +70,11 @@ export type SandboxEvent =
       /** What its failed attempts met meanwhile: curl's exit code, the HTTP status and how often, as `6:000x12`. */
       networkFails?: string;
       projectMs: number | undefined;
-      kbMs: number | undefined;
+    }
+  | {
+      event: "sandbox_kb";
+      instance: string;
+      kbMs: number;
       /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
       kbBytes: number | undefined;
     }
