@@ -8757,6 +8757,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the page still under a finger while something is written, and lets it scroll what scrolls", async () => {
+    const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.enableTouch();
+      await page.run(`(() => {
+        const list = document.createElement("div");
+        list.id = "long";
+        list.style.cssText = "position: fixed; z-index: 99; top: 200px; left: 0; width: 300px; height: 200px; overflow-y: auto";
+        list.innerHTML = '<p style="height: 900px">A long list</p>';
+        document.body.append(list);
+        window.held = [];
+        window.addEventListener("touchmove", (event) => window.held.push(event.defaultPrevented));
+      })()`);
+      const swipe = async (y: number) => {
+        await page.run("window.held = []");
+        await page.touch("touchStart", 150, y);
+        await page.touch("touchMove", 150, y - 40);
+        await until("window.held.length > 0");
+        await page.touch("touchEnd");
+        const { value } = await page.run("window.held[0]");
+        return value;
+      };
+      const BAR = 60;
+      const LIST = 300;
+      await page.run("document.activeElement.blur()");
+      await until(`!document.activeElement.matches("[contenteditable]")`);
+      await page.run(`${BOX}.focus()`);
+      expect(await swipe(BAR)).toBe(true);
+      expect(await swipe(LIST)).toBe(false);
+      await until(`document.querySelector("#long").scrollTop > 0`);
+      await page.run(`${BOX}.blur()`);
+      await until(`(() => {
+        const bar = document.querySelector(".chat > .bar");
+        const move = new Event("touchmove", { bubbles: true, cancelable: true });
+        move.touches = [{ clientX: 0, clientY: 90 }];
+        const down = new Event("touchstart", { bubbles: true });
+        down.touches = [{ clientX: 0, clientY: 60 }];
+        bar.dispatchEvent(down);
+        return bar.dispatchEvent(move);
+      })()`);
+    });
+  });
+
   it("fits what a new agent starts with above a phone's keyboard, and goes back to the box after a pick", async () => {
     const { page, until, press, during } = await openPage("/new", { width: 390, height: 383 });
     const choose = (name: string) =>

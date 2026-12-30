@@ -4,9 +4,10 @@
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
+// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -51,6 +52,15 @@ execFileSync(
     stdio: "inherit",
   },
 );
+
+if (process.env.PREVIEW_IPHONE !== undefined) {
+  const index = join(folder, "index.html");
+  const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

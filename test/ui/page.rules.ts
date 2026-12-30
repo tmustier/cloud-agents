@@ -22,6 +22,7 @@ declare global {
   interface Window {
     lastPress?: Press;
     lastPointerId?: number;
+    shaking?: Set<string>;
   }
 }
 
@@ -68,7 +69,7 @@ const fingerPress = registerCustomAction(
   ) => {
     // A device's files, microphone, voice and place, which a test browser has none of, its own dialog, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, .install, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Share or save'], [aria-label='Share'], [href^='tel:'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     delete window.lastPress;
@@ -97,7 +98,7 @@ const fingerPress = registerCustomAction(
         document.activeElement?.outerHTML.slice(0, 80),
         ...[...document.querySelectorAll("*")].map(
           (one) =>
-            `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.hasAttribute("open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
+            `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.hasAttribute("open")} ${one.hasAttribute("data-open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
         ),
         ...[...document.querySelectorAll("svg path")].map((one) => one.getAttribute("d")),
         ...[...document.querySelectorAll("iframe")].map((one) => one.src),
@@ -235,6 +236,98 @@ const presses: ActionGenerator<ActionTemplate> = actions(() =>
   ),
 );
 
+/** Swipes as a finger does, on whatever is there, and lets go while it still moves. */
+const fingerSwipe = registerCustomAction(
+  "FingerSwipe",
+  async (document, window, x: number, y: number, dx: number, dy: number, ms: number) => {
+    delete window.lastPress;
+    const { visualViewport } = window;
+    const height = visualViewport?.height ?? window.innerHeight;
+    const at = { x: x * window.innerWidth, y: y * height };
+    const target = document.elementFromPoint(at.x, at.y);
+    if (target === null) {
+      return;
+    }
+    const touch = (kind: string, part: number) => {
+      const one = new Touch({
+        identifier: 1,
+        target,
+        clientX: at.x + dx * part,
+        clientY: at.y + dy * part,
+      });
+      target.dispatchEvent(
+        new TouchEvent(kind, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          touches: kind === "touchend" ? [] : [one],
+          changedTouches: [one],
+        }),
+      );
+    };
+    const from = performance.now();
+    touch("touchstart", 0);
+    for (let part = 0; part < 1;) {
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      part = Math.min((performance.now() - from) / ms, 1);
+      touch("touchmove", part);
+    }
+    touch("touchend", 1);
+    // agent-default (not a user rule): 2026-12-30 — what a swipe sets off is seen well within this.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 500);
+    });
+  },
+);
+
+const isReachable = (one: Element) => {
+  const { left, top, width, height } = one.getBoundingClientRect();
+  return one.contains(one.ownerDocument.elementFromPoint(left + width / 2, top + height / 2));
+};
+
+const WRITTEN =
+  "textarea, input:is([type=text], [type=search], :not([type])), [contenteditable=true]";
+
+/** Puts the caret in a field, which brings up a phone's keyboard. */
+const fingerWrite = registerCustomAction("FingerWrite", (document, _window, which: number) => {
+  document.querySelectorAll<HTMLElement>(WRITTEN)[which]?.focus({ preventScroll: true });
+  return Promise.resolve();
+});
+
+const writable = extract(({ document }) =>
+  [...document.querySelectorAll<HTMLElement>(WRITTEN)].flatMap((field, which) =>
+    isReachable(field) && field !== document.activeElement ? [which] : [],
+  ),
+);
+
+const SWIPED = [
+  { dx: 0, dy: -90, ms: 100 },
+  { dx: 0, dy: 90, ms: 100 },
+  { dx: 0, dy: -60, ms: 400 },
+  { dx: 60, dy: -80, ms: 100 },
+  { dx: -140, dy: 0, ms: 120 },
+];
+const swipes: ActionGenerator<ActionTemplate> = actions(() =>
+  [0.08, 0.35, 0.6, 0.9].flatMap((down) =>
+    [0.25, 0.7].flatMap((across) =>
+      SWIPED.map(({ dx, dy, ms }) => fingerSwipe(across, down, dx, dy, ms)),
+    ),
+  ),
+);
+
+/** Leaves the page alone, so that what the last action set off can be seen through. */
+const rest = registerCustomAction("Rest", async () => {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 700);
+  });
+});
+
+const writing: ActionGenerator<ActionTemplate> = actions(() =>
+  writable.current.map((which) => fingerWrite(which)),
+);
+
 const opening = extract(
   ({ document }) =>
     document.querySelector("#opening") !== null ||
@@ -264,6 +357,9 @@ export const aDialogLetsGo = always(
 export const useThePage = weighted([
   [8, presses],
   [2, scroll],
+  [2, swipes],
+  [1, writing],
+  [1, actions(() => [rest()])],
   [1, back],
   [
     1,
@@ -325,7 +421,15 @@ const covered = extract(({ document, window }) => {
       isMoving ||= up.getAnimations().length > 0;
     }
     const hit = document.elementFromPoint(x, y);
-    return !isShown || isPushedOut || isBehind || isMoving || hit === null || one.contains(hit)
+    // Above a phone's keyboard a notice that comes and goes reaches the middle of what little is left.
+    const isPassing = one.matches(".scroll") && hit?.closest(".toast") !== null;
+    return !isShown ||
+      isPushedOut ||
+      isBehind ||
+      isMoving ||
+      isPassing ||
+      hit === null ||
+      one.contains(hit)
       ? []
       : [`${one.getAttribute("aria-label") ?? one.className} under ${hit.outerHTML.slice(0, 90)}`];
   });
@@ -562,3 +666,120 @@ const boldWhileWorking = extract(({ document }) =>
 
 /** Thomas, 30 December 2026: "some of these are bolded even though still working?…" */
 export const workingRowsAreNotBold = always(() => boldWhileWorking.current.length === 0);
+
+type Track = { at: number; since: number; by: number; turns: number; path: ReadonlyArray<number> };
+
+const trackFrom = (at: number, since: number): Track => ({
+  at,
+  since,
+  by: 0,
+  turns: 0,
+  path: [Math.round(at)],
+});
+
+/**
+ * Follows where things stand on the screen in every frame, and notes those that shake: they turn round at each step,
+ * and go back about as far, while nobody touches the page.
+ * A spring that swings past its place, or a screen that turns back, goes on the same way for some frames in between.
+ */
+function watchForShaking(window: Window): Set<string> {
+  // agent-default (not a user rule): 2026-12-30 — a step that can be seen, how many times in a row something turns round that shakes, how much further one step may be than the one before, and how long it may rest in between.
+  const STEP_PX = 2;
+  const TURNS = 3;
+  const ALIKE = 3;
+  const REST_MS = 200;
+  const THINGS =
+    ".bar, .bar > *, .field, .setup, .box, .scroll > *, .group > *, .row, .rows > *, .sheet, dialog, [role=dialog], h1, h2, button";
+  const { document } = window;
+  const found = new Set<string>();
+  let tracks = new WeakMap<Element, { across: Track; down: Track }>();
+  // What turns round because a finger or the wheel did doesn't shake.
+  for (const touched of ["pointerdown", "touchstart", "wheel", "popstate"]) {
+    window.addEventListener(
+      touched,
+      () => {
+        tracks = new WeakMap();
+      },
+      { capture: true, passive: true },
+    );
+  }
+  const follow = (one: Track, at: number, now: number): Track => {
+    const by = at - one.at;
+    if (Math.abs(by) < STEP_PX) {
+      return one;
+    }
+    const share = -by / one.by;
+    const isTurn = share > 1 / ALIKE && share < ALIKE && now - one.since < REST_MS;
+    return {
+      at,
+      since: now,
+      by,
+      turns: isTurn ? one.turns + 1 : 0,
+      path: [...one.path.slice(-TURNS - 1), Math.round(at)],
+    };
+  };
+  const isSeen = (one: Element, { left, top, width, height }: DOMRect) => {
+    const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+    return hit !== null && (one.contains(hit) || hit.contains(one));
+  };
+  const isRestless = (one: Element) =>
+    document.getAnimations().some(({ effect }) => {
+      const isEndless = effect?.getComputedTiming().iterations === Infinity;
+      return isEndless && movesElement(effect) && effect.target?.contains(one) === true;
+    });
+  const look = (
+    entries: ReadonlyArray<IntersectionObserverEntry>,
+    now: number,
+    offsetLeft: number,
+    offsetTop: number,
+  ) => {
+    for (const { target: one, boundingClientRect: place } of entries) {
+      const x = place.left - offsetLeft;
+      const y = place.top - offsetTop;
+      const known = tracks.get(one);
+      if (place.width === 0 || place.height === 0) {
+        tracks.delete(one);
+      } else if (known === undefined) {
+        tracks.set(one, { across: trackFrom(x, now), down: trackFrom(y, now) });
+      } else {
+        known.across = follow(known.across, x, now);
+        known.down = follow(known.down, y, now);
+        for (const way of ["across", "down"] as const) {
+          const { turns, path, since } = known[way];
+          if (turns >= TURNS && since === now && isSeen(one, place) && !isRestless(one)) {
+            const name = one.getAttribute("aria-label") ?? one.className;
+            found.add(
+              `${document.location.pathname}: ${one.localName} “${name}” went ${path.join(", ")} px ${way}`,
+            );
+            known[way] = trackFrom(way === "across" ? x : y, now);
+          }
+        }
+      }
+    }
+  };
+  // It says where things are once a frame is complete. Any earlier they can stand where nobody sees them, until what
+  // follows their size has put them right.
+  const step = (now: number) => {
+    const { offsetLeft = 0, offsetTop = 0 } = window.visualViewport ?? {};
+    const drawn = new IntersectionObserver((entries) => {
+      drawn.disconnect();
+      look(entries, now, offsetLeft, offsetTop);
+    });
+    for (const one of document.querySelectorAll(THINGS)) {
+      drawn.observe(one);
+    }
+    window.requestAnimationFrame(step);
+  };
+  window.requestAnimationFrame(step);
+  return found;
+}
+
+const shaking = extract(({ window }) => {
+  window.shaking ??= watchForShaking(window);
+  const seen = [...window.shaking].slice(0, 3);
+  window.shaking.clear();
+  return seen;
+});
+
+/** Thomas, 30 December 2026, of a page that shook as he swiped it above the keyboard: "weird jitter". */
+export const nothingShakes = always(() => shaking.current.length === 0);
