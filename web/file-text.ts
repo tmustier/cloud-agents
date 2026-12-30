@@ -1,8 +1,23 @@
+/** One sheet of a spreadsheet. `columns` are the letters of those that hold something. */
+export type SheetLook = {
+  name: string;
+  columns: ReadonlyArray<string>;
+  rows: ReadonlyArray<{
+    number: number;
+    /** One for each of the columns. */
+    cells: ReadonlyArray<{ text: string; isNumber: boolean } | undefined>;
+  }>;
+  isCut: boolean;
+};
+
 /** How a file reads: Markdown and tables drawn, and anything else as its lines. */
 export type FileLook =
   | { kind: "markdown"; text: string }
   | { kind: "table"; rows: ReadonlyArray<ReadonlyArray<string>> }
   | { kind: "prose"; text: string }
+  /** What a Word file says, as HTML that is safe to draw. */
+  | { kind: "document"; html: string }
+  | { kind: "sheets"; sheets: ReadonlyArray<SheetLook> }
   /** `isAsWritten`: its lines are those of the file, so their numbers mean something to the agent. */
   | { kind: "lines"; text: string; isAsWritten: boolean };
 
@@ -21,9 +36,10 @@ export const sizeText = (bytes: number): string =>
     ? `${Math.max(1, Math.round(bytes / 1000))} KB`
     : `${(bytes / 1_000_000).toFixed(1)} MB`;
 
-const extensionOf = (name: string): string => /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
+export const extensionOf = (name: string): string =>
+  /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
 
-const typeOf = (contentType: string): string =>
+export const typeOf = (contentType: string): string =>
   contentType.split(";")[0]?.trim().toLowerCase() ?? "";
 
 /** What `bytes` say when they are text. `isCut`: they stop somewhere in the file, maybe within a letter. */

@@ -10,6 +10,8 @@ import {
 } from "./gmail-sender";
 import type { GmailSender, SenderAsk, SenderSetup } from "./gmail-sender";
 import { formatError } from "./parse";
+import { signInAnswer } from "./sign-in-page";
+import type { SignInEnd } from "./sign-in-page";
 import type { AskedBy, SignInNews } from "./sign-in-view";
 
 const ASK = "senderAsk:";
@@ -33,8 +35,7 @@ type Keep = {
   /** Tells the agent that asked for a sign-in how it went. */
   tell: (by: AskedBy, news: SignInNews) => void;
   callbackUrl: () => string;
-  /** What a sign-in ends on when it goes back to no page. */
-  page: (said: string) => string;
+  settings: string | undefined;
   locked: <T>(key: string, work: () => Promise<T>) => Promise<T>;
 };
 
@@ -88,7 +89,7 @@ export class GmailSenders implements DurableObjectCapability {
   }: Parameters<NonNullable<DurableObjectCapability["onRequest"]>>[0]): Promise<
     Response | undefined
   > {
-    const { kv, write, callbackUrl, page, apps, tell } = this.#keep;
+    const { kv, write, callbackUrl, settings, apps, tell } = this.#keep;
     const { pathname, searchParams } = new URL(request.url);
     const key = `${ASK}${searchParams.get("state") ?? ""}`;
     const ask = pathname === "/connectors/callback" ? kv.get<SenderAsk>(key) : undefined;
@@ -96,11 +97,8 @@ export class GmailSenders implements DurableObjectCapability {
       return undefined;
     }
     kv.delete(key);
-    const answer = (said: string, status: number) =>
-      new Response(page(said), {
-        status,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+    const answer = (end: Pick<SignInEnd, "worked" | "title" | "detail">) =>
+      signInAnswer({ ...end, settings, isOver: ask.returnsTo === undefined });
     try {
       const code = searchParams.get("code");
       if (code === null) {
@@ -125,14 +123,22 @@ export class GmailSenders implements DurableObjectCapability {
         });
       }
       return ask.returnsTo === undefined
-        ? answer(`What you approve now goes out from ${sender.address}.`, 200)
+        ? answer({
+            worked: true,
+            title: "Your Send button is on",
+            detail: `What you approve now goes out from ${sender.address}.`,
+          })
         : new Response(null, { status: 303, headers: { location: ask.returnsTo } });
     } catch (error) {
       if (ask.by !== undefined) {
         const { connector } = ask;
         tell(ask.by, { connector, service: "Gmail", problem: formatError(error) });
       }
-      return answer(`The Send button could not be set up: ${formatError(error)}`, 400);
+      return answer({
+        worked: false,
+        title: "Your Send button isn’t set up",
+        detail: formatError(error),
+      });
     }
   }
 
