@@ -143,6 +143,20 @@ it("keeps the newest answers about single things on the device, and no more than
   expect(kept).toEqual([false, true, true]);
 });
 
+it("asks anew for a screen that is open when another person signs in", async () => {
+  const { question, at } = asked<string>();
+  question.listen(() => undefined);
+  void question.refresh();
+  at(0).give("theirs");
+  await settled();
+  forgetAll();
+  expect(question.known().value).toBeUndefined();
+  await settled();
+  at(1).give("mine");
+  await settled();
+  expect(question.known().value).toBe("mine");
+});
+
 it("shows nothing of one person to the next, an answer on its way included", async () => {
   const { question, at } = asked<string>({ device: whole }, "of-a-person");
   void question.refresh();
