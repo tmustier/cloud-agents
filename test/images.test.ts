@@ -613,12 +613,14 @@ describe("readImagesSafely", () => {
   it("shows a file as the calls before it in the same round leave it, not as later ones do", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "images-"));
     const env = new NodeExecutionEnv({ cwd });
-    const write = env.writeFile.bind(env);
+    const absolutePath = env.absolutePath.bind(env);
     const looked = Promise.withResolvers<void>();
-    vi.spyOn(env, "writeFile").mockImplementation(async (path, ...rest) => {
-      // The later one can only end once the file was looked at, and the earlier one takes its time.
-      await (rest[0] === "later" ? looked.promise : scheduler.wait(100));
-      return write(path, ...rest);
+    vi.spyOn(env, "absolutePath").mockImplementation(async (path, ...rest) => {
+      // The later one can only begin once the file was looked at, and the earlier one takes its time. Both are held here,
+      // before Pi queues writes to one file in the order their paths resolve: the later one, held while first in that
+      // queue, would keep the earlier one from ever ending.
+      await (path === "note.txt" ? looked.promise : scheduler.wait(100));
+      return absolutePath(path, ...rest);
     });
     const show = defineTool({
       name: "show",
