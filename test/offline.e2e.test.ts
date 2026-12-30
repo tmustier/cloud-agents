@@ -7157,6 +7157,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("has the home-screen icon in the page itself, where the page lets it be drawn", async () => {
+    const { page, during } = await openPage("/");
+    await during(async () => {
+      const { value } = await page.run(`(async () => {
+        const icon = new Image();
+        icon.src = document.querySelector('link[rel="apple-touch-icon"]').href;
+        await icon.decode();
+        return icon.src.slice(0, 22) + " " + icon.naturalWidth;
+      })()`);
+      expect(value).toBe("data:image/png;base64, 180");
+    });
+  });
+
   it("offers notifications in the app on a home screen until they are on or declined", async () => {
     // Stands in for a phone's permission, subscription and push service, which last over a reload.
     const phone = `

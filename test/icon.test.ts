@@ -4,13 +4,20 @@ import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 
 const read = (file: string) => readFileSync(join(import.meta.dirname, "..", file));
+const mark = createHash("sha256").update(read("web/public/icon.png")).digest("hex").slice(0, 8);
 
-it("gives the home-screen icon an address of its own for each picture, as phones keep an icon by its address", () => {
-  const mark = createHash("sha256").update(read("web/public/icon.png")).digest("hex").slice(0, 8);
-  const address = `/icon.png?v=${mark}`;
-  expect(read("index.html").toString()).toContain(`rel="apple-touch-icon" href="${address}"`);
+it("gives the app's icon an address of its own for each picture, as browsers keep an icon by its address", () => {
   const named = read("web/public/manifest.webmanifest")
     .toString()
     .match(/\/icon\.png[^"]*/g);
-  expect(new Set(named)).toEqual(new Set([address]));
+  expect(new Set(named)).toEqual(new Set([`/icon.png?v=${mark}`]));
+});
+
+it("has a small icon for an iPhone's home screen, named after the picture it was made from", () => {
+  const file = `/web/touch-icon.${mark}.png`;
+  expect(read("index.html").toString()).toContain(
+    `rel="apple-touch-icon" sizes="180x180" href="${file}"`,
+  );
+  const icon = read(file);
+  expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([180, 180]);
 });

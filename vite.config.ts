@@ -144,6 +144,24 @@ const fileReaders: Plugin = {
   },
 };
 
+const TOUCH_ICON = /href="(\/web\/touch-icon\.\w+\.png)"/;
+
+/**
+ * Puts the home-screen icon in the page itself. The sheet that adds a page to the home screen of iOS 27 can fail to load
+ * an icon from an address, however it is served, and then shows a letter: https://github.com/reloru/Patchbay/pull/105
+ */
+const touchIcon: Plugin = {
+  name: "touch-icon",
+  transformIndexHtml: {
+    order: "pre",
+    handler: (html) =>
+      html.replace(TOUCH_ICON, (_, file: string) => {
+        const icon = readFileSync(join(import.meta.dirname, file), "base64");
+        return `href="data:image/png;base64,${icon}"`;
+      }),
+  },
+};
+
 /** Files the service worker needs for a complete page, without the readers. The browser picks fallback fonts by glyph and device. */
 const namedFiles: Plugin = {
   name: "named-files",
@@ -242,6 +260,7 @@ export default defineConfig((run) => ({
       },
     },
     fileReaders,
+    touchIcon,
     namedFiles,
     installedPage,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
