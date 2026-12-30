@@ -1,6 +1,6 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
-import { useEffect, useRef } from "react";
+import { useCallback, useContext, useEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "./api.ts";
 import { draftRevision, storedDraft, toSend, uploadedIn } from "./draft.ts";
@@ -12,6 +12,7 @@ import type { ReplyHandle } from "./hooks.ts";
 import type { LiveAnswers } from "./live-answers.ts";
 import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
+import { OffersContext } from "./offered.ts";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { sendInOrder } from "./sending.ts";
 import { elementOf } from "./swipe.ts";
@@ -74,18 +75,18 @@ async function deliver(
   }
 }
 
-/** The line at the foot of a card that opens its message box, with what was begun there. */
+export const hasBegunReply = (id: string): boolean => toSend(storedDraft(id)).text !== "";
+
+/** The line at the foot of a card that opens its message box. */
 export function ReplyLine({ agent, onOpen }: { agent: AgentRow; onOpen: () => void }) {
-  const begun = toSend(storedDraft(agent.id)).text;
   return (
     <button
       type="button"
       className="reply-line"
       aria-label={`Reply to ${agent.name}`}
-      data-begun={begun === "" ? undefined : ""}
       onClick={onOpen}
     >
-      {begun === "" ? "Reply…" : begun}
+      Reply…
     </button>
   );
 }
@@ -96,22 +97,32 @@ export function ReplyBox({
   answers,
   beginReply,
   dismiss,
-  onShut,
+  isReplying,
+  onReply,
+  onRest,
 }: {
   agent: AgentRow;
   answers: LiveAnswers;
   beginReply: BeginReply;
   /** Takes the card away as the message goes; without `isGone` it is back. */
   dismiss: (isGone?: boolean) => void;
-  onShut: () => void;
+  /** Whether it is being written in, rather than only there for what was begun. */
+  isReplying: boolean;
+  onReply: () => void;
+  onRest: () => void;
 }) {
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const box = useRef<HTMLDivElement>(null);
   const { report } = useHeld();
-  const latest = useRef(onShut);
+  const isShown = useContext(OffersContext);
+  const latest = useRef(onRest);
   useEffect(() => {
-    latest.current = onShut;
-  }, [onShut]);
+    latest.current = onRest;
+  }, [onRest]);
+  const rest = useCallback(() => {
+    box.current?.querySelector<HTMLElement>("[role='textbox']")?.blur();
+    latest.current();
+  }, []);
   useEffect(() => {
     let shutting: ReturnType<typeof setTimeout> | undefined;
     // A finger that scrolls the card to read it again makes no `pointerup`.
@@ -122,7 +133,7 @@ export function ReplyBox({
         at.closest(CONTROLS) === null;
       if (isBeside && box.current?.querySelector(".voice") === null) {
         clearTimeout(shutting);
-        shutting = setTimeout(() => latest.current(), SHUT_MS);
+        shutting = setTimeout(rest, SHUT_MS);
       }
     };
     document.addEventListener("pointerup", pressed);
@@ -130,7 +141,7 @@ export function ReplyBox({
       clearTimeout(shutting);
       document.removeEventListener("pointerup", pressed);
     };
-  }, []);
+  }, [rest]);
   const send = async (message: Sent) => {
     dismiss();
     try {
@@ -151,9 +162,14 @@ export function ReplyBox({
     <div
       ref={box}
       className="reply-box"
+      onFocus={({ target }) => {
+        if (target.matches("[role='textbox']")) {
+          onReply();
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
-          onShut();
+          rest();
         }
       }}
     >
@@ -161,7 +177,8 @@ export function ReplyBox({
         draft={agent.id}
         model={agent.model}
         placeholder={`Reply to ${agent.name}`}
-        focused
+        focused={isReplying}
+        isCovered={!isShown}
         sendsAtOnce
         actionsRef={actions}
         answers={answers}

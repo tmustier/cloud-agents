@@ -106,6 +106,7 @@ export function MessageBox({
   footer,
   actionsRef,
   focused = false,
+  isCovered = false,
   sendsAtOnce = false,
   files: listFiles,
   commands = NO_COMMANDS,
@@ -126,6 +127,8 @@ export function MessageBox({
   footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
+  /** Something lies over it, which may have a box of its own for the same draft: what this one holds isn't kept meanwhile. */
+  isCovered?: boolean;
   /** Empties the box when a message is sent, and writes it back if `send` fails. */
   sendsAtOnce?: boolean;
   /** The agent's files, for `@`. */
@@ -142,7 +145,11 @@ export function MessageBox({
   const message = useMemo(() => withArrived(written, uploads), [written, uploads]);
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
-  useEffect(() => storeDraft(draft, message), [draft, message]);
+  useEffect(() => {
+    if (!isCovered) {
+      storeDraft(draft, message);
+    }
+  }, [draft, message, isCovered]);
   const isTouched = useRef(false);
   const copies = useSyncExternalStore(
     (notify) => watchCopies(draft, notify),
@@ -223,8 +230,11 @@ export function MessageBox({
       window.addEventListener("focus", refresh, { signal });
     });
   }, [draft, newestReceipt]);
+  const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focused) {
+    const prompt = field.current?.querySelector('[role="textbox"]');
+    // One that a press focused has its caret where that was, and `focus` would put it at the end.
+    if (focused && prompt !== document.activeElement) {
       actionsRef.current?.focus();
     }
   }, [focused, actionsRef]);
@@ -248,7 +258,6 @@ export function MessageBox({
       ? upload.problem
       : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
   });
-  const field = useRef<HTMLDivElement>(null);
   const own = useMicrophoneOwner(field);
   const voice = useVoice({
     own,

@@ -17,14 +17,14 @@ import type { Approval, Models } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
-import { ReplyBox, ReplyLine } from "./card-reply.tsx";
+import { hasBegunReply, ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Clipped } from "./clipped.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
-import { storedDraft, storeDraft } from "./draft.ts";
+import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import type { Item } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
@@ -87,7 +87,7 @@ type Flips = {
 /** The message box of the card that a part of it is on. */
 const CardReplyContext = createContext({
   answers: new LiveAnswers(),
-  isReplying: false,
+  hasBox: false,
   reply: () => {},
 });
 
@@ -517,12 +517,45 @@ function Card({
   useArriving(card, came);
   useHeroOn(card, hero);
   const [isReplying, setReplying] = useState(false);
+  const [hasBegun, setBegun] = useState(() => hasBegunReply(agent.id));
   const [answers] = useState(() => new LiveAnswers());
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
   const isTold = item.kind === "result" || item.kind === "said";
   const hasReply = item.kind !== "approval";
+  const hasBox = hasReply && (isReplying || hasBegun);
+  const isShown = useContext(OffersContext);
+  const [coveredWith, setCoveredWith] = useState<string>();
+  const [boxKey, setBoxKey] = useState(0);
+  if (!isShown && coveredWith === undefined) {
+    setCoveredWith(JSON.stringify(storedDraft(agent.id)));
+  } else if (isShown && coveredWith !== undefined) {
+    setCoveredWith(undefined);
+    if (JSON.stringify(storedDraft(agent.id)) !== coveredWith) {
+      setBoxKey(boxKey + 1);
+      setBegun(hasBegunReply(agent.id));
+      setReplying(false);
+    }
+  }
   const reply = () => setReplying(true);
+  const mayHaveDraft = hasReply && !hasBox && isShown;
+  useEffect(() => {
+    if (!mayHaveDraft) {
+      return undefined;
+    }
+    let isCurrent = true;
+    newerDraft(agent.id, () => isCurrent).then(
+      (newer) => {
+        if (isCurrent && newer !== undefined) {
+          setBegun(hasBegunReply(agent.id));
+        }
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [agent.id, mayHaveDraft]);
   const { report } = useHeld();
   const gotIt = () => {
     const { key } = item;
@@ -559,17 +592,23 @@ function Card({
         <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
       </p>
       <div className="what">
-        <CardReplyContext value={{ answers, isReplying, reply }}>
+        <CardReplyContext value={{ answers, hasBox, reply }}>
           <What item={item} dismiss={dismiss} refresh={refresh} />
         </CardReplyContext>
       </div>
-      {isReplying ? (
+      {hasBox ? (
         <ReplyBox
+          key={boxKey}
           agent={agent}
           answers={answers}
           beginReply={beginReply}
           dismiss={(isGone) => dismiss(item.key, isGone)}
-          onShut={() => setReplying(false)}
+          isReplying={isReplying}
+          onReply={reply}
+          onRest={() => {
+            setBegun(hasBegunReply(agent.id));
+            setReplying(false);
+          }}
         />
       ) : (
         hasReply && <ReplyLine agent={agent} onOpen={reply} />
@@ -845,10 +884,10 @@ function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
 
 /** Has what is picked in a page wait in the message box, as it does in the chat. */
 function Answering({ id, children }: { id: string; children: ReactNode }) {
-  const { answers, isReplying, reply } = useContext(CardReplyContext);
+  const { answers, hasBox, reply } = useContext(CardReplyContext);
   const [hasPicked, setPicked] = useState(false);
   useEffect(() => {
-    if (isReplying) {
+    if (hasBox) {
       return undefined;
     }
     let message = storedDraft(id);
@@ -859,11 +898,11 @@ function Answering({ id, children }: { id: string; children: ReactNode }) {
       answers.update(message);
       setPicked(message.some((part) => typeof part !== "string" && part.kind === "answer"));
     });
-  }, [answers, id, isReplying]);
+  }, [answers, id, hasBox]);
   return (
     <LiveAnswersContext value={answers}>
       {children}
-      {hasPicked && !isReplying && (
+      {hasPicked && !hasBox && (
         <Button ref={ticks} onClick={reply}>
           Reply with your pick
         </Button>

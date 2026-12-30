@@ -4763,9 +4763,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const later = window.setTimeout.bind(window);
       window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
-      window.releaseList = () => {};
+      window.releaseList = undefined;
       window.fetch = (url, init) => {
-        if (String(url).endsWith("/api/list")) {
+        if (String(url).split("?")[0] === "/api/list") {
           return new Promise((resolve) => {
             window.releaseList = () => resolve(original(url, init));
           });
@@ -4776,6 +4776,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage("/", { width: 402, height: 780 }, holdList);
     await during(async () => {
       await page.enableTouch();
+      await until(`document.querySelector("#opening .lids-glad") !== null`);
       await page.run(`(() => {
         const opening = document.getElementById("opening");
         if (opening) {
@@ -4804,6 +4805,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening > div")?.style.transform === ""`,
       );
+      await until(`window.releaseList !== undefined`);
       await page.run(`window.releaseList()`);
       await until(`document.getElementById("opening") === null`);
       await until(`location.pathname === "/focus"`);
@@ -9316,6 +9318,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await isOn("Count the pears", "2 of 2");
       expect((await rows("/agents")).filter(({ later }) => later !== undefined)).toEqual([]);
 
+      const pressCard = () =>
+        page.run(
+          `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+        );
+      await press(".reply-line");
+      await until(`document.querySelector(".reply-box") !== null`);
+      await pressCard();
+      await until(`document.querySelector(".reply-line")?.innerText === "Reply…"`);
       await press(".reply-line");
       await write("And the plums");
       await until(`document.querySelector(".focus-card footer") === null`);
@@ -9344,11 +9354,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
       await isStillOpen();
+      await pressCard();
+      await until(`document.querySelector(".focus-card footer") !== null`);
+      await isStillOpen();
+
+      await swipe(80, 320);
+      await isOn("Prune the vine?", "1 of 2");
+      await swipe(320, 80);
+      await isOn("Count the pears", "2 of 2");
+      await isStillOpen();
+      const caret = `getSelection().focusOffset`;
+      const isWriting = `document.activeElement?.matches(".reply-box [role=textbox]") === true`;
+      expect((await page.run(isWriting)).value).toBe(false);
+      await page.pressAt(".reply-box [role=textbox]", 14);
+      await until(`${isWriting} && document.querySelector(".focus-card footer") === null`);
+      expect((await page.run(caret)).value).toBeLessThan("And the plums".length);
       await page.run(
-        `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
       );
-      await until(`document.querySelector(".reply-line")?.innerText === "And the plums"`);
-      await press(".reply-line");
+      await until(`!(${isWriting}) && document.querySelector(".focus-card footer") !== null`);
+      await isStillOpen();
+
       await press('.reply-box button[aria-label="Send"]');
       await says(told, "user", "And the plums");
       await until(`location.pathname === "/focus"`);
@@ -9374,9 +9400,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await write("And the figs");
       await press('.reply-box button[aria-label="Send"]');
       await shows("wasn’t sent: No room. It’s back on its card.");
-      await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
+      await until(
+        `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the figs"`,
+      );
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("has a reply that was begun elsewhere open on its card in Focus, and what its thread made of it since", async () => {
+    const id = await start(
+      ask({ question: "Pick the plums?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    await worker.api("POST", `/drafts/${id}`, { message: ["Only the ripe ones"], at: Date.now() });
+    const { page, until, press, during } = await openPage("/focus", { width: 390, height: 844 });
+    await during(async () => {
+      await until(
+        `document.querySelector(".reply-box [role=textbox]")?.textContent === "Only the ripe ones"`,
+      );
+      expect(
+        (
+          await page.run(
+            `[document.activeElement === document.body, document.querySelector(".focus-card footer") !== null]`,
+          )
+        ).value,
+      ).toEqual([true, true]);
+
+      await press(".focus-card footer button");
+      const inThread = `document.querySelector(".agent [role=textbox]")`;
+      await until(`${inThread}?.textContent === "Only the ripe ones"`);
+      await page.run(`(() => {
+        ${inThread}.focus();
+        getSelection().selectAllChildren(${inThread});
+      })()`);
+      await page.type("All of them");
+      await until(`${inThread}.textContent === "All of them"`);
+      await page.run(`history.back()`);
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".reply-box [role=textbox]")?.textContent === "All of them"`,
+      );
+    });
   });
 
   it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
