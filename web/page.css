@@ -134,6 +134,11 @@ body {
     font: inherit;
   }
 
+  ::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+
   button {
     border: 0;
     background: none;
@@ -2455,7 +2460,7 @@ a.sub:active {
 
 .started-find .count {
   font-variant-numeric: tabular-nums;
-  opacity: 0.7;
+  opacity: 0.9;
 }
 
 .started-page > .scroll {
@@ -3604,7 +3609,7 @@ img[data-awaited] {
   flex: none;
   padding: 2px 8px;
   border-radius: var(--round-full);
-  background: var(--semantic-color-background-fill-ghost-positive-active);
+  background: var(--semantic-color-background-fill-ghost-positive-hover);
   color: var(--semantic-color-text-positive);
   font-size: var(--text-label);
   font-weight: 600;
@@ -5140,7 +5145,7 @@ img[data-awaited] {
   block-size: 32px;
   border-radius: var(--round-small);
   background: var(--pressed);
-  color: var(--quiet);
+  color: var(--semantic-color-text-primary);
   font: inherit;
   font-size: var(--text-dense);
 }
