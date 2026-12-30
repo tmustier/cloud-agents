@@ -2990,6 +2990,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(stripe, "Remove?");
       await until(`${stripe} === undefined || ${stripe} === null`);
       expect(await rows("/secrets")).toEqual([]);
+
+      const pick = async (...labels: Array<string>) => {
+        await until(
+          `(() => { const button = document.querySelector('.item-body [aria-label="Repositories"]'); if (document.querySelector('.picker') === null) button?.click(); return document.querySelector('.pick-row') !== null; })()`,
+        );
+        for (const label of labels) {
+          const row = `[...document.querySelectorAll('.pick-row')].find((one) => one.textContent === ${JSON.stringify(label)})`;
+          const was = await page.run(`${row}?.ariaSelected`);
+          await until(
+            `(() => { const row = ${row}; if (row?.ariaSelected === ${JSON.stringify(was.value)}) row.click(); return row !== undefined && row.ariaSelected !== ${JSON.stringify(was.value)}; })()`,
+          );
+        }
+        await press("document.querySelector('.picker')", "Done");
+        await until(`document.querySelector('.picker') === null`);
+      };
+      await open(within("New secret", "Add secret"));
+      await fill("Name", "SHARED_KEY");
+      await fill("Value", "sk_shared");
+      await fill("Hosts", "api.example.com");
+      await pick("offline/shop", "offline/site");
+      await press("document", "Save");
+      const shared = within("offline/shop, offline/site", "SHARED_KEY");
+      await open(shared);
+      await pick("offline/site", "offline/docs");
+      await until(`${within("offline/docs, offline/shop", "SHARED_KEY")} != null`);
+      expect(await rows("/secrets")).toMatchObject([
+        { name: "SHARED_KEY", repos: ["offline/docs", "offline/shop"] },
+      ]);
+      expect(await rows("/secrets?repo=offline/site")).toEqual([]);
+      expect(await rows("/secrets?repo=offline/docs")).toHaveLength(1);
+      await expect(
+        worker.api("PUT", "/secrets/SHARED_KEY?repo=Offline/Shop", {
+          moveTo: ["Offline/Shop", "offline/gone"],
+        }),
+      ).rejects.toThrow("can't see a repository offline/gone");
+      await worker.api("DELETE", "/secrets/SHARED_KEY?repo=offline/docs&repo=offline/shop");
+      expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
       }
