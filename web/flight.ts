@@ -20,7 +20,14 @@ export function spotOf(element: Element): Spot {
 /** Lets an element fly from where it was to where it is. */
 export function fly(element: HTMLElement, from: Spot): void {
   const to = spotOf(element);
-  if (prefersReducedMotion() || from.width === 0 || to.width === 0) {
+  if (
+    prefersReducedMotion() ||
+    from.width === 0 ||
+    to.width === 0 ||
+    (Math.abs(from.x - to.x) < 1 &&
+      Math.abs(from.y - to.y) < 1 &&
+      Math.abs(from.width - to.width) < 1)
+  ) {
     return;
   }
   const by = `${from.x - to.x}px ${from.y - to.y}px`;

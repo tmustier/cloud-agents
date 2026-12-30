@@ -535,6 +535,7 @@ main > .place {
 
 .flyer > :is(.busy, .flyer-name) {
   pointer-events: auto;
+  touch-action: inherit;
 }
 
 .flyer[data-flying] {
@@ -758,6 +759,8 @@ main > .place {
   justify-items: center;
   gap: 6px;
   text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .all-clear h2 {

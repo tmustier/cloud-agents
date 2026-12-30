@@ -6864,9 +6864,10 @@ img[data-awaited] {
   position: absolute;
   z-index: 1;
   inset: 0;
-  touch-action: manipulation;
+  touch-action: inherit;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 

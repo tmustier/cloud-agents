@@ -6,6 +6,7 @@ import type { Problem } from "./problem.ts";
 import {
   Activity,
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -221,25 +222,34 @@ function FocusViewScreen({
   useEffect(() => {
     behindCard.current = !isClear;
   }, [isClear]);
-  useEffect(() => {
-    if (hero.current === null || isStill) {
-      return undefined;
-    }
-    const puff = new HeroPuff(
-      hero.current,
-      () => behindCard.current,
-      (phase) => setSquished(phase === "squish"),
-      (origin, power) => {
-        setPokes((before) => before + 1);
-        sky.current?.gust(origin, power);
-      },
-    );
-    return () => puff.stop();
-  }, [isReady, isStill]);
-  useFlight(hero, isShown);
+  const attachHero = useCallback(
+    (element: HTMLDivElement | null) => {
+      hero.current = element;
+      if (element === null || isStill) {
+        return undefined;
+      }
+      const puff = new HeroPuff(
+        element,
+        () => behindCard.current,
+        (phase) => setSquished(phase === "squish"),
+        (origin, power) => {
+          setPokes((before) => before + 1);
+          sky.current?.gust(origin, power);
+        },
+      );
+      return () => {
+        puff.stop();
+        if (hero.current === element) {
+          hero.current = null;
+        }
+      };
+    },
+    [isStill],
+  );
+  useFlight(hero, isShown && isOpen);
   const screen = useRef<HTMLElement>(null);
   useFlipSwipe(screen, flips);
-  useMoves(hero, item?.key);
+  useMoves(hero, isOpen ? (item?.key ?? "") : undefined);
   const mood: Mood = isSquished
     ? "squish"
     : isGlad
@@ -275,7 +285,7 @@ function FocusViewScreen({
         <Notice problem={problem ?? approvals.problem} />
         {isOpen ? (
           <div
-            ref={hero}
+            ref={attachHero}
             className="hero"
             data-mood={mood}
             data-cloud-home={isClear ? "" : undefined}

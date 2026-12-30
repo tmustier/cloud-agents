@@ -5079,6 +5079,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("squishes the big cloud on Focus after opening with a delayed first card brief and clearing to All clear", async () => {
+    const id = await start("Quick summary for Focus.");
+    await vi.waitFor(async () => expect((await agent(id))?.["status"]).toBe("idle"), WAIT);
+    const delayBrief = `(() => {
+      try { localStorage.clear(); } catch {}
+      const realFetch = window.fetch.bind(window);
+      window.briefHeld = false;
+      window.heroMissingWhileWaiting = false;
+      window.fetch = (...args) => {
+        const url = typeof args[0] === "string" ? args[0] : args[0] instanceof Request ? args[0].url : String(args[0]);
+        if (url.includes("/since-asked")) {
+          window.briefHeld = true;
+          window.heroMissingWhileWaiting = document.querySelector(".hero") === null;
+          return new Promise((resolve) => setTimeout(() => resolve(realFetch(...args)), 250));
+        }
+        return realFetch(...args);
+      };
+    })()`;
+    const { page, until, during } = await openPage(
+      "/focus",
+      { width: 402, height: 780 },
+      delayBrief,
+    );
+    await during(async () => {
+      await page.enableTouch();
+      const hero = `document.querySelector(".hero")`;
+      await until(`${hero}?.checkVisibility() && document.querySelector(".focus-card") !== null`);
+      expect((await page.run(`window.briefHeld && window.heroMissingWhileWaiting`)).value).toBe(
+        true,
+      );
+      const holdHero = async () => {
+        await until(`${hero}.getAnimations().length === 0`);
+        const { value: spot } = await page.run(`(() => {
+          const { left, top, width, height } = ${hero}.getBoundingClientRect();
+          return { x: left + width / 2, y: top + height / 2 };
+        })()`);
+        if (!isJsonObject(spot)) {
+          throw new Error("No big cloud on Focus");
+        }
+        await page.touch("touchStart", Number(spot["x"]), Number(spot["y"]));
+        await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+        await page.touch("touchEnd");
+        await until(`${hero}.dataset.mood === "glad"`);
+        await until(
+          `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
+        );
+      };
+      await holdHero();
+      await page.run(
+        `[...document.querySelectorAll(".focus-card footer button")].find((b) => b.textContent?.trim() === "Got it")?.click()`,
+      );
+      await until(`document.querySelector(".all-clear") !== null`);
+      expect(
+        (
+          await page.run(`(() => {
+            const tick = document.createElement("label");
+            tick.className = "tick";
+            const button = document.querySelector(".hero button");
+            button.append(tick);
+            const touchAction = getComputedStyle(tick).touchAction;
+            tick.remove();
+            const clearSelect = getComputedStyle(document.querySelector(".all-clear")).userSelect;
+            return { touchAction, clearSelect };
+          })()`)
+        ).value,
+      ).toEqual({ touchAction: "none", clearSelect: "none" });
+      await holdHero();
+    });
+  });
+
   it("lets the opening splash cloud and chat loading cloud be pressed to squish without breaking navigation", async () => {
     const id = await start(ask({ question: "Proceed?" }));
     await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
