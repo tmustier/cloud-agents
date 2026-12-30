@@ -1,6 +1,6 @@
 import "./workspace.css";
 import { Input } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
@@ -8,7 +8,7 @@ import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
-import { useRead } from "./hooks.ts";
+import { useReadFor } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { RepositoryPicker } from "./repository-picker.tsx";
 import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
@@ -98,9 +98,7 @@ export function Projects({
 }
 
 function Affected({ project, removing = false }: { project: ProjectRow; removing?: boolean }) {
-  const { value, problem, refresh } = useRead(
-    useCallback(() => api.affectedAgents(project.id), [project.id]),
-  );
+  const { value, problem, refresh } = useReadFor(project.id, () => api.affectedAgents(project.id));
   const names = value?.slice(0, 10) ?? [];
   return (
     <div className="quiet">
