@@ -14,6 +14,7 @@
     "dev:offline": "node offline/start.ts",
     "dev:pi": "node offline/pi.ts",
     "fmt": "vp fmt",
+    "ci": "scripts/ci.sh",
     "check": "node scripts/check-run.ts 'cf workers types >/dev/null && vp check'",
     "failing": "node scripts/failing.ts",
     "check:rpc": "node scripts/check-run.ts 'node scripts/check-rpc.ts'",

@@ -1,4 +1,5 @@
 import {
+	arr,
 	BACKGROUND_CONTEXT,
 	type Ctx,
 	contribute,
@@ -8,6 +9,7 @@ import {
 	obj,
 	opt,
 	type PiRoamPrincipal,
+	type Reference,
 	reportError,
 	SessionId,
 	sessionOf,
@@ -24,7 +26,7 @@ import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/
 import { SessionStart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { isSession } from "./agent-tree.ts";
 import { folderOfAgent } from "./cloud-paths.ts";
-import { CloudMachine, ConnectionId, ConnectionKind } from "./contract.ts";
+import { type AgentRow, CloudMachine, ConnectionId, ConnectionKind } from "./contract.ts";
 import { pause } from "./pause.ts";
 import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
@@ -42,7 +44,8 @@ export const SessionList = cloudPlugin.local("session-list", {
 	version: 1,
 	params: { connection: ConnectionId },
 	members: {
-		look: method(),
+		/** Matches the sessions to the agents. Answers the sessions whose agents work, which Pi keeps connected. */
+		look: method(undefined, obj({ working: arr(SessionId) })),
 		/** Restores an agent. Answers the session showing it, made if there is none. */
 		restore: method(obj({ agent: str() }), obj({ session: SessionId })),
 		/** Starts an agent on a task, with a session that shows it. */
@@ -174,9 +177,11 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		const look = async (ctx: Context) => {
 			const before = await placed(ctx);
 			const { url, token } = await address.read({}, ctx);
+			const earlier = new Map(knownList?.agents.map((agent) => [agent.id, agent.updatedAt]));
 			knownList = await workerApi(fetchImpl, url, token).readList(knownList);
 			const { agents } = knownList;
 			const now = await placed(ctx);
+			const working: SessionId[] = [];
 			for (const agent of agents) {
 				try {
 					const known = now.get(agent.id);
@@ -184,15 +189,22 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 					if (known === undefined) {
 						if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
 						await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
-					} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
+						continue;
+					}
+					if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
 						await follow(known.session, archived, ctx);
+					}
+					if (archived) continue;
+					if (isWorking(agent)) working.push(known.session);
+					else if ((earlier.get(agent.id) ?? agent.updatedAt) < agent.updatedAt) {
+						void wake(known.session, BACKGROUND_CONTEXT);
 					}
 				} catch (error) {
 					if (ctx.abortSignal?.aborted) throw error;
 					reportError(`cloud-agents: could not match ${agent.id}`, error, ctx);
 				}
 			}
-			return null;
+			return { working };
 		};
 
 		return {
@@ -205,16 +217,32 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 	contribute(host, cloudPlugin.id("session-list-looks"), (self) => {
 		const connection = self.get(OneThing, { kind: ConnectionKind.name }).thing;
 		const ended = new AbortController();
+		const lifetime = withAbortSignal(ended.signal, BACKGROUND_CONTEXT);
+		const held = new Map<SessionId, Reference<typeof SessionStart>>();
+		/** Holds the sessions of agents at work, so that Pi shows their work as it happens, and lets the others go. */
+		const keep = (working: readonly SessionId[]) => {
+			const wanted = new Set(working);
+			for (const [session, reference] of held) {
+				if (wanted.has(session)) continue;
+				reference.release();
+				held.delete(session);
+			}
+			for (const session of wanted) {
+				const reference = held.get(session);
+				if (reference === undefined)
+					held.set(session, runtime.value.host.hold(SessionStart, { session }, lifetime));
+				else if (reference.state.value.kind === "failed") reference.retry();
+			}
+		};
 		const run = async () => {
 			while (!ended.signal.aborted) {
 				await pause(LOOK_MS, ended.signal);
 				if (ended.signal.aborted || connection.value === "") continue;
 				await runtime.value.host
-					.root(
-						async (ctx) =>
-							(await ctx.get(SessionList, { connection: connection.value as ConnectionId })).look(ctx),
-						withAbortSignal(ended.signal, BACKGROUND_CONTEXT),
-					)
+					.root(async (ctx) => {
+						const list = await ctx.get(SessionList, { connection: connection.value as ConnectionId });
+						keep((await list.look(ctx)).working);
+					}, lifetime)
 					.catch((error: unknown) => {
 						if (!ended.signal.aborted)
 							reportError("cloud-agents: could not match Pi's sessions to the agents", error);
@@ -227,7 +255,15 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 				run().catch((error) => reportError("cloud-agents: the session list", error));
 				return null;
 			},
-			() => ended.abort(),
+			() => {
+				ended.abort();
+				keep([]);
+			},
 		);
 	});
+}
+
+/** Whether an agent is at work, waiting for a yes to a call included. */
+function isWorking(agent: AgentRow): boolean {
+	return agent.status === "running" || agent.status === "waiting_approval" || agent.pendingApprovals > 0;
 }

@@ -127,6 +127,36 @@ export function buildsRequestAllowed(method: string, path: string): boolean {
   );
 }
 
+function decodePath(rawPath: string): string | undefined {
+  const parts = rawPath.split("/");
+  const decoded: Array<string> = [];
+  for (const part of parts) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(part);
+    } catch {
+      return undefined;
+    }
+    if (
+      segment === "." ||
+      segment === ".." ||
+      segment.includes("/") ||
+      segment.includes("\\") ||
+      segment.includes("%")
+    ) {
+      return undefined;
+    }
+    for (let i = 0; i < segment.length; i++) {
+      const code = segment.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) {
+        return undefined;
+      }
+    }
+    decoded.push(segment);
+  }
+  return decoded.join("/").toLowerCase();
+}
+
 /** Whether `request` writes to `repo` on github.com or api.github.com. */
 export function isGitHubWriteToRepo(
   method: string,
@@ -141,8 +171,14 @@ export function isGitHubWriteToRepo(
     return false;
   }
   const upper = method.toUpperCase();
-  const lowerPath = path.toLowerCase();
+  const lowerPath = decodePath(path);
   if (normalizedHost === "github.com") {
+    if (lowerPath === undefined) {
+      return (
+        upper !== "GET" ||
+        new URLSearchParams(search).get("service")?.toLowerCase() === "git-receive-pack"
+      );
+    }
     const prefix = `/${target}`;
     const rest = lowerPath.startsWith(`${prefix}.git/`)
       ? lowerPath.slice(prefix.length + 4)
@@ -163,6 +199,9 @@ export function isGitHubWriteToRepo(
   if (normalizedHost === "api.github.com") {
     if (upper === "GET" || upper === "HEAD") {
       return false;
+    }
+    if (lowerPath === undefined) {
+      return true;
     }
     const prefix = `/repos/${target}`;
     return lowerPath === prefix || lowerPath.startsWith(`${prefix}/`);

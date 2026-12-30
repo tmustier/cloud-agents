@@ -15,7 +15,7 @@ export type PlanPrice = {
 
 /**
  * `GET /bills?month=`: what the owner is charged for a calendar month. Days are UTC, `YYYY-MM-DD`. With `&kept` it
- * answers at once with what Control has, instead of asking Cloudflare and GitHub first when that is old.
+ * answers at once with what Control has, instead of asking providers first when that is old.
  */
 export type Bills = {
   month: string;
@@ -34,6 +34,12 @@ export type Bills = {
   /** Increases in the estimated allocation cost of E2B runs, on the UTC day sampled. */
   e2b?: Array<{ day: string; agentId: string; cost: number }>;
   e2bUnavailable?: true;
+  /** Sail's estimate for metered usage of this owner's agents, by UTC day. */
+  sailbox?: {
+    rows: Array<{ day: string; agentId: string; cost: number }>;
+    readAt?: number;
+    failed?: true;
+  };
   keys: Array<KeyRow>;
   /**
    * What the agents used of models that a subscription covers, at the prices of the providers' APIs. This and the next
@@ -46,7 +52,7 @@ export type Bills = {
   plans: Array<PlanPrice>;
   /** Absent from a Worker of before 29 December 2026. */
   settings?: CostSettings;
-  /** Whether Cloudflare or GitHub has to be asked for newer figures, which only an answer with `&kept` leaves out. */
+  /** Whether a provider has to be asked for newer figures, which only an answer with `&kept` leaves out. */
   isOld?: true;
 };
 

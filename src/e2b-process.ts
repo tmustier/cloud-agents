@@ -1,3 +1,4 @@
+import { outputPipe } from "./process-output";
 import { isJsonObject, parseJsonObject } from "./parse";
 import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
 
@@ -68,42 +69,6 @@ async function* events(body: ReadableStream<unknown>) {
     }
     yield event;
   }
-}
-
-function outputPipe() {
-  let sink: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let resume: (() => void) | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      sink = controller;
-    },
-    pull() {
-      resume?.();
-    },
-    cancel() {
-      sink = undefined;
-      resume?.();
-    },
-  });
-  return {
-    stream,
-    async write(data: string) {
-      sink?.enqueue(Buffer.from(data, "base64"));
-      if (stream.locked && sink?.desiredSize === 0) {
-        await new Promise<void>((resolve) => {
-          resume = resolve;
-        });
-        resume = undefined;
-      }
-    },
-    close() {
-      sink?.close();
-    },
-    fail(error: unknown) {
-      sink?.error(error);
-      resume?.();
-    },
-  };
 }
 
 // agent-default (not a user rule): 2026-12-30 — bound each envd message and each upload below the HTTP request limit.

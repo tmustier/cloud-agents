@@ -573,3 +573,119 @@ describe("what happened in the page", () => {
     expect(batchOf(["x", [1, 2, "/"], [1, "went", "/"]])?.events).toEqual([[1, "went", "/"]]);
   });
 });
+
+describe("sandbox provider trial", () => {
+  it("clips the union of turns for each trial agent, including agents without sandboxes", () => {
+    const store = new SessionStore(nodeSql());
+    const turns = rowsOf([
+      said(1, 0, "start"),
+      answer(2, 50, "done"),
+      said(3, 15, "nested"),
+      answer(4, 20, "done"),
+      said(5, 30, "overlap"),
+      answer(6, 60, "done"),
+      said(7, 70, "separate"),
+      answer(8, 100, "done"),
+    ]);
+    for (const id of ["a", "b", "other"]) {
+      store.add(id, { ...turns, through: 8 }, 110);
+    }
+    expect(store.trialMetrics(10, 90, ["a", "b", "empty"]).active).toEqual([
+      { agentId: "a", activeMs: 70 },
+      { agentId: "b", activeMs: 70 },
+      { agentId: "empty", activeMs: 0 },
+    ]);
+  });
+
+  it("keeps previous VM IDs and lifetime first starts while restricting event fields and dates", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    const add = (id: string, at: number, event: string, details: Record<string, string | number>) =>
+      sql.exec(
+        "INSERT INTO sandbox_events VALUES (?, ?, ?, 'small', ?)",
+        id,
+        at,
+        event,
+        JSON.stringify(details),
+      );
+    add("a", 5, "started", { provider: "e2b", machineId: "old" });
+    add("a", 10, "started", {
+      provider: "sailbox",
+      machineId: "current",
+      startedAt: 9,
+      totalMs: 1,
+      from: "image",
+      extra: "private",
+    });
+    add("b", 11, "failed", { provider: "e2b", stage: "setup", machineId: "new", error: "private" });
+    add("b", 12, "started", {});
+    add("b", 12, "started", {});
+    add("other", 13, "started", { provider: "e2b", machineId: "excluded" });
+    add("a", 14, "started", { provider: "e2b", machineId: "next" });
+    const report = store.trialMetrics(10, 14, ["a", "b"]);
+    expect(report.events).toEqual([
+      {
+        agentId: "a",
+        at: 10,
+        event: "started",
+        provider: "sailbox",
+        first: false,
+        machineId: "current",
+        startedAt: 9,
+        totalMs: 1,
+        from: "image",
+      },
+      { agentId: "b", at: 11, event: "failed", provider: "e2b", stage: "setup", machineId: "new" },
+      { agentId: "b", at: 12, event: "started", provider: "cloudflare", first: true },
+      { agentId: "b", at: 12, event: "started", provider: "cloudflare", first: false },
+    ]);
+    expect(report.e2bIds).toEqual([
+      { agentId: "a", machineId: "old" },
+      { agentId: "b", machineId: "new" },
+    ]);
+  });
+
+  it("matches reused call IDs, returns only foreground suite names and timings, and skips clipped input", () => {
+    const store = new SessionStore(nodeSql());
+    const commands = [
+      "npm test -- private",
+      "npm run check > private 2>&1",
+      "npm run check && npm test",
+      "npm run test:offline",
+      "npm run test:ui &",
+      "npm test 2>&1 & echo done",
+      "npm run test:loads; echo done",
+      "echo npm test",
+      "npm run test:private",
+      "clipped",
+      "npm test",
+    ];
+    const page = rowsOf(
+      commands.flatMap((_, i) => [
+        answer(2 * i + 1, 9 + i, "", "id"),
+        result(2 * i + 2, 10 + i, "id"),
+      ]),
+    );
+    for (const [i, call] of page.toolCalls.entries()) {
+      if (i !== 9) {
+        call.arguments = JSON.stringify({ command: commands[i] });
+      } else {
+        call.arguments = '{"command":"npm test …';
+      }
+    }
+    for (const row of page.messages) {
+      if (row.entry === 4) {
+        row.isError = 1;
+      }
+    }
+    for (const id of ["a", "other"]) {
+      store.add(id, { ...page, through: 22 }, 30);
+    }
+    expect(store.trialMetrics(10, 20, ["a"]).tests).toEqual([
+      { agentId: "a", at: 10, command: "npm test", ms: 300, failed: false },
+      { agentId: "a", at: 11, command: "npm run check", ms: 300, failed: true },
+      { agentId: "a", at: 12, command: "npm run check && npm test", ms: 300, failed: false },
+      { agentId: "a", at: 13, command: "npm run test:offline", ms: 300, failed: false },
+    ]);
+  });
+});

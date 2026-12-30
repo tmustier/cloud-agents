@@ -3,6 +3,7 @@ import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -28,6 +29,7 @@ import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { RunnerFolderPicker, SandboxPicker } from "./sandbox-picker.tsx";
+import { useMinute } from "./minute.ts";
 import { activeRunners, isRunnerChoice, runnerIdOf, sandboxChoice } from "./sandbox-choice.ts";
 import type { MachineChoice } from "./sandbox-choice.ts";
 import { ProfilePicker } from "./profile-picker.tsx";
@@ -176,6 +178,7 @@ export function NewAgent({
     runnerTarget === undefined ? profile : undefined,
     choice?.model,
     hasRepo,
+    useMinute(),
   );
   const pickPlace = (next: Place) => {
     setPicks(next);
@@ -284,7 +287,7 @@ export function NewAgent({
     if (selection.conflict !== undefined) {
       throw new Error(selection.conflict);
     }
-    const provider = machine === "cloudflare" || machine === "e2b" ? machine : undefined;
+    const provider = isSandboxProvider(machine) ? machine : undefined;
     const trimmedCwd = runnerTarget !== undefined ? cwd.trim() : "";
     const settings = {
       ...(provider !== undefined && { sandboxProvider: provider }),

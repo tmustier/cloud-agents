@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vite-plus/test";
+import { parseJsonObject } from "../src/parse.ts";
+import { sailboxExec } from "../src/sailbox-process.ts";
+
+function guest(accepted: Array<number> = []) {
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  const wire = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  const writes: Array<Buffer> = [];
+  let id = "";
+  let offset = 0;
+  let kills = 0;
+  const commands: Array<ReturnType<typeof parseJsonObject>> = [];
+  function emit(text: string) {
+    controller.enqueue(Buffer.from(text));
+  }
+  async function request(path: string, init: RequestInit) {
+    const data = Buffer.from(await new Response(init.body).arrayBuffer());
+    if (path === "/exec") {
+      expect(init.method).toBe("POST");
+      const command = parseJsonObject(data.toString());
+      commands.push(command);
+      id = String(command.idempotency_key);
+      expect(id).toMatch(/^[a-f0-9-]{36}$/);
+      emit('{"type":"star');
+      emit(`ted","exec_request_id":"${id}"}\n`);
+      init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+      return new Response(wire);
+    }
+    if (path === `/exec/${id}/cancel`) {
+      expect(init.method).toBe("POST");
+      expect(parseJsonObject(data.toString())).toEqual({ force: true });
+      kills++;
+      return Response.json({});
+    }
+    expect(init.method).toBe("PUT");
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/octet-stream");
+    expect(path).toBe(`/exec/${id}/stdin?offset=${offset}&eof=${!data.length}`);
+    const n = accepted.shift() ?? data.length;
+    writes.push(data.subarray(0, n));
+    offset += n;
+    if (!data.length) {
+      emit('{"type":"exit","return_code":0}\n');
+    }
+    return Response.json({ accepted_through: offset });
+  }
+  return { request, emit, writes, commands, kills: () => kills, close: () => controller.close() };
+}
+
+describe("Sailbox execution", () => {
+  it("preserves argv, cwd, env, interleaved binary output and nonzero exit across NDJSON boundaries", async () => {
+    const g = guest();
+    const command = ["sh", "-c", "exit 23"];
+    const proc = await sailboxExec(g.request, command, { cwd: "/tmp", env: { VAR: "literal $" } });
+    expect(proc.stdin).toBeNull();
+    expect(g.commands[0]).toMatchObject({
+      command,
+      cwd: "/tmp",
+      env: { VAR: "literal $" },
+      open_stdin: false,
+    });
+    g.emit('{"type":"stdout","seq":1,"data":"AP');
+    g.emit(
+      '8="}\n{"type":"heartbeat"}\n{"type":"stderr","seq":1,"data":"AQI="}\n{"type":"exit","return_code":23,"stdout_total_bytes":2}',
+    );
+    g.close();
+    const result = await proc.output();
+    expect(result.exitCode).toBe(23);
+    expect(Buffer.from(result.stdout)).toEqual(Buffer.of(0, 255));
+    expect(Buffer.from(result.stderr)).toEqual(Buffer.of(1, 2));
+  });
+  it("writes immediately before EOF, retrying only unaccepted bytes and discarding ignored stderr", async () => {
+    const g = guest([0, 1]);
+    const proc = await sailboxExec(g.request, ["cat"], { stdin: "pipe", stderr: "ignore" });
+    expect(g.commands[0]).toMatchObject({ open_stdin: true, close_stdin_on_disconnect: true });
+    expect(proc.stderr).toBeNull();
+    const writer = proc.stdin?.getWriter();
+    await writer?.write(Buffer.of(0, 255));
+    expect(Buffer.concat(g.writes)).toEqual(Buffer.of(0, 255));
+    g.emit('{"type":"stderr","seq":1,"data":"AQI="}\n{"type":"stdout","seq":1,"data":"AP8="}\n');
+    expect((await proc.stdout?.getReader().read())?.value).toEqual(Buffer.of(0, 255));
+    await writer?.close();
+    expect(await proc.exitCode).toBe(0);
+  });
+  it("batches stream chunks, splits large writes and sends one empty EOF", async () => {
+    const g = guest();
+    const data = Buffer.alloc(524_300, 128);
+    const stdin = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(data.subarray(0, 5));
+        c.enqueue(data.subarray(5));
+        c.close();
+      },
+    });
+    const proc = await sailboxExec(g.request, ["cat"], { stdin });
+    expect(proc.stdin).toBeNull();
+    expect(await proc.exitCode).toBe(0);
+    expect(g.writes.map((b) => b.length)).toEqual([262_144, 262_144, 12, 0]);
+    expect(Buffer.concat(g.writes).equals(data)).toBe(true);
+  });
+  it("sends one force cancel and reports the actual exit", async () => {
+    const g = guest();
+    const abort = new AbortController();
+    const proc = await sailboxExec(g.request, ["sleep", "30"], { signal: abort.signal });
+    abort.abort();
+    proc.kill();
+    g.emit('{"type":"exit","return_code":137}\n');
+    expect(await proc.exitCode).toBe(137);
+    expect(g.kills()).toBe(1);
+  });
+  it("fails and cancels on impossible input acknowledgement", async () => {
+    const g = guest([99]);
+    const proc = await sailboxExec(g.request, ["cat"], {
+      stdin: new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(Buffer.of(1));
+          c.close();
+        },
+      }),
+    });
+    await expect(proc.exitCode).rejects.toThrow("acknowledgement");
+    expect(g.kills()).toBe(1);
+  });
+  it.each([
+    ["", "Missing Sailbox process exit"],
+    ['{"type":"stdout","seq":2,"data":"YQ=="}', "Invalid Sailbox stdout"],
+    ['{"type":"exit","return_code":0,"stdout_total_bytes":5}', "Truncated"],
+    ['{"type":"error","error_code":"unavailable"}', "unavailable"],
+    ['{"type":"exit"}', "Invalid Sailbox exit"],
+  ])("rejects incomplete or failed streams: %s", async (line, message) => {
+    const g = guest();
+    const proc = await sailboxExec(g.request, ["true"]);
+    g.emit(line);
+    g.close();
+    await expect(proc.output()).rejects.toThrow(message);
+  });
+});

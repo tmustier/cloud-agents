@@ -33,6 +33,7 @@ import {
   it,
   vi,
 } from "vite-plus/test";
+import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import { buildOffline } from "../offline/built.ts";
 import { PLAN } from "../offline/gmail.ts";
 import { startOffline } from "../offline/start.ts";
@@ -327,6 +328,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
 
+  it("stops an interrupted start even without an Agent record", async () => {
+    await expect(start("hello", { requestId: "interrupt-start" })).rejects.toThrow(
+      "Start interrupted",
+    );
+    const [id] = await listed();
+    expect(typeof id).toBe("string");
+    for (const _ of [1, 2]) {
+      await worker.api("POST", `/agents/${id}/stop`);
+      expect(await rows("/agents?all=1")).toMatchObject([
+        { id, status: "stopped", sandbox: false },
+      ]);
+    }
+  });
+
+  it.each(["reset-start", "reset-after-task"])(
+    "recovers an interrupted start exactly once: %s",
+    async (requestId) => {
+      const id = await start("hello", { requestId });
+      await says(id, "user", "hello");
+      expect(await listed()).toEqual([id]);
+      expect(
+        (await rows(`/agents/${id}/transcript`)).filter((line) => line["role"] === "user"),
+      ).toHaveLength(1);
+    },
+  );
+
   it("reads stable choice metadata over the public registry Worker RPC", async () => {
     const { json } = await worker.api("GET", "/offline/choice");
     expect(json).toEqual({
@@ -405,11 +432,65 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(pick("e2b")).rejects.toThrow("answered 400");
     await expect(startWith("other")).rejects.toThrow("answered 400");
     await expect(startWith("e2b")).rejects.toThrow("answered 400");
+    await expect(pick("sailbox")).rejects.toThrow("answered 400");
+    await expect(startWith("sailbox")).rejects.toThrow("answered 400");
     await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
     expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
     await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
+    await worker.api("PUT", "/credentials/sailbox", { type: "api_key", key: "sample" });
+    expect((await pick("sailbox")).json).toEqual({
+      provider: "sailbox",
+      hasKey: true,
+      hasSailboxKey: true,
+    });
+    await expect(startWith("sailbox", { network: "on" })).rejects.toThrow("answered 400");
     expect(await listed()).toEqual([]);
     expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
+  });
+
+  it("assigns a trial agent once, turns off future draws and moves a skill request to Cloudflare", async () => {
+    const path = "/sandbox-provider/trial";
+    const from = Date.now() - 1000;
+    const until = from + 60_000;
+    const armOf = (id: string) => worker.api("GET", `/agents/${id}`).then(({ json }) => json);
+    await expect(worker.api("PUT", path, { until })).rejects.toThrow("answered 400");
+    for (const provider of ["e2b", "sailbox"]) {
+      await worker.api("PUT", `/credentials/${provider}`, { type: "api_key", key: "fixture" });
+    }
+    await expect(worker.api("PUT", path, { until: "forever" })).rejects.toThrow("answered 400");
+    expect((await worker.api("PUT", path, { until })).json).toMatchObject({ trialUntil: until });
+    const id = await start("hello");
+    const before = await armOf(id);
+    if (!isJsonObject(before) || typeof before["sandboxTrial"] !== "string") {
+      throw new Error(`No arm: ${JSON.stringify(before)}`);
+    }
+    const arm = before["sandboxTrial"];
+    expect(before["sandboxProvider"]).toBe(arm);
+    expect(await armOf(await start("hello", { sandboxProvider: "cloudflare" }))).not.toHaveProperty(
+      "sandboxTrial",
+    );
+    expect(await armOf(await start("Use the browser"))).not.toHaveProperty("sandboxTrial");
+    expect((await worker.api("PUT", path, { until: null })).json).not.toHaveProperty("trialUntil");
+    expect(await armOf(await start("hello"))).not.toHaveProperty("sandboxTrial");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: '/read {"path":"/opt/skills/visual-verify/SKILL.md"}',
+    });
+    await says(id, "tool error", "This Worker runs without containers");
+    await worker.api("PUT", `/agents/${id}/network`, { route: "on" });
+    expect(await armOf(id)).toMatchObject({ sandboxTrial: arm, sandboxProvider: "cloudflare" });
+    await found(`SELECT agent_id FROM sandbox_events WHERE agent_id='${id}' AND event='assigned'`);
+    const report = (await worker.api("GET", `${path}/report?from=${from}&to=${Date.now()}`)).json;
+    expect(report).toMatchObject({
+      agents: [{ agentId: id, arm, provider: "cloudflare" }],
+      meters: [{ agentId: id, provider: "cloudflare", cost: null, complete: false }],
+    });
+    if (arm !== "cloudflare") {
+      expect(report).toMatchObject({
+        events: expect.arrayContaining([
+          expect.objectContaining({ agentId: id, event: "fallback", provider: "cloudflare" }),
+        ]),
+      });
+    }
   });
 
   it("refuses a call without a token", async () => {
@@ -2652,7 +2733,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     "keeps what an agent asked last in its line while it is woken without news, but nobody waiting once that is read",
     { timeout: 200_000 },
     async () => {
-      const id = await start('/schedule {"action":"add","in_minutes":1,"message":"/quiet"}');
+      const id = await start('/schedule {"action":"add","in_minutes":600,"message":"/quiet"}');
       await says(id, "assistant", "It returned: It is");
       await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
       const question = {
@@ -2669,15 +2750,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await agent(id))?.["unread"]).toBeUndefined();
       expect((await agent(id))?.["needsYou"]).toBeUndefined();
 
-      await vi.waitFor(async () => expect((await agent(id))?.["saidThrough"]).not.toBe(asked), {
-        // agent-default (not a user rule): 2026-12-27
-        timeout: 100_000,
-        interval: 200,
-      });
-      await vi.waitFor(async () => expect(await agent(id)).toMatchObject(question), WAIT);
-      const after = await agent(id);
-      expect(Number(after?.["saidThrough"])).toBeGreaterThan(asked);
-      expect(after?.["unread"]).toBeUndefined();
+      const schedules = `/agents/${id}/schedules`;
+      const [wake] = await rows(schedules);
+      await worker.api("POST", schedules, { run: wake?.["id"] });
+      await says(id, "assistant", "NO_REPLY");
+      await vi.waitFor(async () => {
+        const after = await agent(id);
+        expect(Number(after?.["saidThrough"])).toBeGreaterThan(asked);
+        expect(after).toMatchObject(question);
+        expect(after?.["unread"]).toBeUndefined();
+        expect(after?.["needsYou"]).toBeUndefined();
+      }, WAIT);
 
       const { page, shows, during } = await openPage(`/a/${id}`);
       await during(async () => {
@@ -3054,6 +3137,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(status).toBe(101);
   });
 
+  it("lets Pi's connection to a session go once nothing has used it for the idle time Pi asked for", async () => {
+    expect(
+      await Promise.all([closesByItself(worker, 300), closesByItself(worker, 600_000)]),
+    ).toEqual([true, false]);
+  });
+
   it("tells an agent that it has no sandbox, and goes on", async () => {
     const id = await start('/bash {"command":"ls"}');
     await says(id, "tool error", "This Worker runs without containers");
@@ -3380,15 +3469,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await press(`${tripRow} .does .does .plain`);
       await until(`document.querySelector('${tripRow} details') === null`);
-      await press(`${tripRow} input[value="private"]`);
-      await shows("This changes access to all 2 agents in the project.");
-      await press(`${tripRow} input[value="view"]`);
       await projectPage.run(`{
         const original = window.fetch;
         window.fetch = (url, init) => String(url).endsWith('${affected}')
           ? Promise.resolve(Response.json(Array.from({length: 24}, (_, i) => ({name: 'Name ' + (i + 1)}))))
           : original(url, init);
       }`);
+      await press(`${tripRow} input[value="private"]`);
+      await shows("This changes access to all 24 agents in the project.");
+      await press(`${tripRow} input[value="view"]`);
       await press(`${tripRow} [data-risky]`);
       await shows("All 24 agents will move to No project.");
       await press(`${tripRow} summary`);
@@ -4993,6 +5082,49 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
       );
+    });
+  });
+
+  it("opens the phone menu on Focus and Home even when an iOS switch tap fires click with detail 0", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      const tapWithSwitch = async (selector: string) => {
+        await page.run(`(() => {
+          const button = document.querySelector(${JSON.stringify(selector)});
+          let knob = button.querySelector("input[switch]");
+          if (knob === null) {
+            knob = document.createElement("input");
+            knob.type = "checkbox";
+            knob.setAttribute("switch", "");
+            knob.className = "tick-held";
+            button.append(knob);
+          }
+          const { left, top, width, height } = button.getBoundingClientRect();
+          const at = {
+            clientX: left + width / 2,
+            clientY: top + height / 2,
+            pointerId: 7,
+            pointerType: "touch",
+            isPrimary: true,
+            button: 0,
+            bubbles: true,
+          };
+          knob.dispatchEvent(new PointerEvent("pointerdown", at));
+          knob.dispatchEvent(new PointerEvent("pointerup", at));
+          knob.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+        })()`);
+      };
+      await until(`document.querySelector('.focus [data-menu-button]') !== null`);
+      await tapWithSwitch(".focus [data-menu-button]");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+
+      await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+      await until(
+        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+      );
+      await until(`document.querySelector(".list .cloud-button") !== null`);
+      await tapWithSwitch(".list .cloud-button");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
     });
   });
 
@@ -11206,12 +11338,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await phone.page.type("sundew");
       await phone.until(
-        `document.querySelector('.palette [aria-label="Agents"] a[href="/a/${id}"]') !== null && document.querySelector('.palette [aria-label="Said in"] a') !== null`,
+        `document.querySelector('.palette [aria-label="Said in"] a[href^="/a/${id}#m"]') !== null`,
       );
       expect((await phone.page.run("window.searches")).value).toEqual([
         "/api/search?q=sundew&tasks=include",
       ]);
+      expect(
+        (await phone.page.run(`document.querySelectorAll('.palette a[href^="/a/${id}"]').length`))
+          .value,
+      ).toBe(1);
+      expect(
+        (
+          await phone.page.run(`(() => {
+            const { bottom, height } = document.querySelector(".palette").getBoundingClientRect();
+            const inside = document.elementFromPoint(200, innerHeight - 20)?.closest(".palette");
+            return [height === innerHeight, bottom === innerHeight, inside !== null];
+          })()`)
+        ).value,
+      ).toEqual([true, true, true]);
     });
+  });
+
+  it("corrects a typo in a search", async () => {
+    const ids: Array<string> = [];
+    for (const task of ["A gentian", "Two gentians", "Water the gentian"]) {
+      const id = await start(task);
+      await says(id, "assistant", "You said:");
+      ids.push(id);
+    }
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", "/search?q=genitan&tasks=include");
+      expect(json).toMatchObject({
+        corrected: "gentian",
+        found: expect.objectContaining({ length: ids.length }),
+      });
+    }, WAIT);
   });
 
   it("keeps a chat straight that search opens at a message while it slides in", async () => {
@@ -11655,3 +11816,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 });
+
+/** Whether the Worker closes a connection of Pi's to a new session within 5 s, given the idle time Pi asks for. */
+function closesByItself(worker: OfflineWorker, idle: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const socket = openAuthenticatedWebSocket(
+      `${worker.url.replace(/^http/, "ws")}/sessions/${randomUUID()}/connect?idle=${idle}`,
+      worker.token,
+    );
+    socket.addEventListener("error", () => reject(new Error("the connection failed")));
+    socket.addEventListener("close", () => resolve(true));
+    void setTimeout(5000).then(() => {
+      socket.close();
+      resolve(false);
+    });
+  });
+}

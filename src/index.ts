@@ -1,4 +1,11 @@
-import { E2B_NO_KEY, E2B_UNSUPPORTED, isSandboxProvider } from "./sandbox-provider";
+import { startAgent, startIdleAgent } from "./start-agent";
+import {
+  E2B_NO_KEY,
+  E2B_UNSUPPORTED,
+  SAILBOX_NO_KEY,
+  SAILBOX_UNSUPPORTED,
+  isSandboxProvider,
+} from "./sandbox-provider";
 import { queryDuringRollout, missingMethod } from "./session-queries";
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
@@ -24,6 +31,7 @@ import {
 } from "./auth";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
+import type { Search } from "./said";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
 import { readMailEdit } from "./mail-edit";
@@ -185,7 +193,7 @@ function threadsOf(
         files.map(({ id }) => id),
         record.id,
       );
-      await exports.Agent.getByName(record.id).start(record, undefined, {
+      await startAgent(record, undefined, {
         ...said.modes,
         ...(opened !== undefined && { project: opened.project }),
         ...(files.length > 0 && { files }),
@@ -445,6 +453,24 @@ async function matchingOwn(
       throw error;
     }
     return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
+}
+
+/** Searches what was said, putting the owner's own threads before those of the agents they started. */
+async function searchThreads(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+  mayCorrect: boolean,
+): Promise<Search> {
+  const index = exports.Directory.getByName(searchNameForOwner(owner));
+  try {
+    return await index.searchThreads(query, await control.threadIds(owner), mayCorrect);
+  } catch (error) {
+    if (!missingMethod(error, "searchThreads") && !missingMethod(error, "threadIds")) {
+      throw error;
+    }
+    return { found: await index.searchSaid(query) };
   }
 }
 
@@ -1260,17 +1286,26 @@ async function answerApi(
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
       const query = url.searchParams.get("q") ?? "";
       const tasks = url.searchParams.get("tasks");
-      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
       if (tasks !== "only" && tasks !== "include") {
-        return json(await said());
+        return json((await searchThreads(control, owner, query, false)).found);
       }
-      const [ids, sharers, found] = await Promise.all([
-        matchingOwn(control, owner, query),
-        directory.sharers(owner),
-        tasks === "only" ? [] : said(),
+      const shared = async () =>
+        (await sharedWith(owner, await directory.sharers(owner), env.OWNER)).agents;
+      const inTasks = async (words: string) => {
+        const [ids, others] = await Promise.all([matchingOwn(control, owner, words), shared()]);
+        return [...ids, ...matching(others, words).map(({ id }) => id)];
+      };
+      if (tasks === "only") {
+        return json({ found: [], ids: await inTasks(query) });
+      }
+      const [ids, said] = await Promise.all([
+        inTasks(query),
+        searchThreads(control, owner, query, true),
       ]);
-      const shared = await sharedWith(owner, sharers, env.OWNER);
-      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
+      if (ids.length > 0 || said.corrected === undefined) {
+        return json({ found: said.corrected === undefined ? said.found : [], ids });
+      }
+      return json({ ...said, ids: await inTasks(said.corrected) });
     }
     if (
       parts[0] === "sessions" &&
@@ -1385,6 +1420,36 @@ async function answerApi(
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
     }
+    if (url.pathname === "/sandbox-provider/trial" && request.method === "PUT") {
+      const until = (await readJsonObject(request))?.["until"];
+      if (
+        until !== null &&
+        (typeof until !== "number" ||
+          !Number.isSafeInteger(until) ||
+          !Number.isFinite(new Date(until).getTime()))
+      ) {
+        return json(
+          { error: "Supply an end date in Unix milliseconds, or null to turn off the trial." },
+          400,
+        );
+      }
+      const settings = await control.setSandboxTrial(until);
+      return json(settings, "error" in settings ? 400 : 200);
+    }
+    if (url.pathname === "/sandbox-provider/trial/report" && request.method === "GET") {
+      const from = Number(url.searchParams.get("from"));
+      const to = Number(url.searchParams.get("to"));
+      if (
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from <= 0 ||
+        to <= from ||
+        to > Date.now()
+      ) {
+        return json({ error: "Use from and to in Unix milliseconds through the present." }, 400);
+      }
+      return json(await control.sandboxTrialReport(from, to));
+    }
     if (url.pathname === "/sandbox-provider") {
       if (request.method === "GET") {
         return json(await control.sandboxProvider());
@@ -1392,7 +1457,7 @@ async function answerApi(
       if (request.method === "PUT") {
         const provider = (await readJsonObject(request))?.["provider"];
         if (!isSandboxProvider(provider)) {
-          return json({ error: "provider must be cloudflare or e2b" }, 400);
+          return json({ error: "provider must be cloudflare, e2b or sailbox" }, 400);
         }
         const settings = await control.setSandboxProvider(provider);
         return json(settings, "error" in settings ? 400 : 200);
@@ -1464,7 +1529,14 @@ async function answerApi(
         return json({ error: "no such session" }, 404);
       }
       await keepNew(env.OWNER, { ...opened, status: "idle" });
-      const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
+      const idle = url.searchParams.get("idle");
+      if (idle !== null && !/^\d{1,15}$/.test(idle)) {
+        return json({ error: "idle is a number of milliseconds" }, 400);
+      }
+      const socket =
+        parts[2] === "machine"
+          ? `machine${url.search}`
+          : `pi?session=${sessionId}${idle === null ? "" : `&idle=${idle}`}`;
       return await agent.fetch(
         new Request(`https://agent.internal/${socket}`, {
           headers: { upgrade: "websocket" },
@@ -1572,7 +1644,7 @@ async function answerApi(
         };
         if (body["sandboxProvider"] !== undefined) {
           if (!isSandboxProvider(body["sandboxProvider"])) {
-            return json({ error: "sandboxProvider must be cloudflare or e2b" }, 400);
+            return json({ error: "sandboxProvider must be cloudflare, e2b or sailbox" }, 400);
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
@@ -1663,7 +1735,7 @@ async function answerApi(
             ...spawnInput,
             status: "idle",
           });
-          await exports.Agent.getByName(record.id).startIdle(record, project, usesSandboxSettings);
+          await startIdleAgent(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
         }
         const files = await filesOf(body, control, owner);
@@ -1689,11 +1761,7 @@ async function answerApi(
           record.id,
         );
         first.usesSandboxSettings = usesSandboxSettings;
-        const { operationId } = await exports.Agent.getByName(record.id).start(
-          record,
-          undefined,
-          first,
-        );
+        const { operationId } = await startAgent(record, undefined, first);
         if (body["sendsDraft"] === true) {
           const revision = body["draftRevision"];
           if (revision === undefined || isRevision(revision)) {
@@ -1778,8 +1846,17 @@ async function answerApi(
           return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider === "e2b") {
-            return json({ error: "E2B has no Chrome profiles" }, 409);
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
+            return json(
+              {
+                error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} has no Chrome profiles`,
+              },
+              409,
+            );
           }
           const raw = (await readJsonObject(request))?.["profile"];
           const name = profileName(raw);
@@ -1804,9 +1881,15 @@ async function answerApi(
           return json(await control.network(id));
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider === "e2b") {
+          if (
+            agentRecord.sandboxProvider &&
+            agentRecord.sandboxProvider !== "cloudflare" &&
+            !agentRecord.sandboxTrial
+          ) {
             return json(
-              { error: "E2B cannot route network requests through a paired runner" },
+              {
+                error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} cannot route network requests through a paired runner`,
+              },
               409,
             );
           }
@@ -1820,6 +1903,7 @@ async function answerApi(
         return json({
           ...(await agent.status()),
           sandboxProvider: agentRecord.sandboxProvider,
+          ...(agentRecord.sandboxTrial && { sandboxTrial: agentRecord.sandboxTrial }),
           status: agentRecord.status,
           pendingApprovals: agentRecord.pendingApprovals,
           needsYou: agentRecord.needsYou,
@@ -2326,7 +2410,11 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
-    if (formatError(error) === E2B_NO_KEY || formatError(error) === E2B_UNSUPPORTED) {
+    if (
+      [E2B_NO_KEY, E2B_UNSUPPORTED, SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED].includes(
+        formatError(error),
+      )
+    ) {
       return json({ error: formatError(error) }, 400);
     }
     if (formatError(error) === PROFILES_DISABLED) {
@@ -2606,7 +2694,7 @@ async function dispatchSlackMessage(
     }
     const ids = command.tree ? await control.agentTree(owner, boundAgentId) : [boundAgentId];
     for (const targetId of ids) {
-      await exports.Agent.getByName(targetId).stop("Slack");
+      await exports.Agent.getByName(targetId).stop("Slack", owner);
     }
     await reply(
       `Stopped ${ids.length} agent(s): ${ids.map((i) => `\`${i.slice(0, 8)}\``).join(", ")}`,
@@ -2640,7 +2728,7 @@ async function dispatchSlackMessage(
     task: command.text,
     model: DEFAULT_MODEL,
   });
-  await exports.Agent.getByName(record.id).start(record, replyTo, { message });
+  await startAgent(record, replyTo, { message });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);
   if (created) {
     await reply(

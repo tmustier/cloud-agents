@@ -5,7 +5,7 @@ import { Members } from "./members";
 import type { UpsertUserInput } from "./members";
 import type { SlackThreadTarget } from "./protocol";
 import { SaidIndex } from "./said";
-import type { Found, Said } from "./said";
+import type { Found, Said, Search } from "./said";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { REVISION } from "./revision";
@@ -314,7 +314,11 @@ export class Directory extends DurableObject<Env> {
   }
 
   searchSaid(text: string): Array<Found> {
-    return this.#index().search(text);
+    return this.#index().search(text).found;
+  }
+
+  searchThreads(text: string, own: ReadonlyArray<string>, mayCorrect: boolean): Search {
+    return this.#index().search(text, own, mayCorrect);
   }
 
   #index(): SaidIndex {

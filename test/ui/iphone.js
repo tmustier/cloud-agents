@@ -28,6 +28,36 @@
     return isSideways ? undefined : "page";
   }
   Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  // An iPhone has a touch pointer, no Vibration API, and <input type="checkbox" switch> for haptics.
+  delete Navigator.prototype.vibrate;
+  if (!("switch" in HTMLInputElement.prototype)) {
+    Object.defineProperty(HTMLInputElement.prototype, "switch", {
+      configurable: true,
+      get() {
+        return this.hasAttribute("switch");
+      },
+      set(value) {
+        this.toggleAttribute("switch", Boolean(value));
+      },
+    });
+  }
+  const askMedia = window.matchMedia.bind(window);
+  window.matchMedia = (query) => {
+    const list = askMedia(query);
+    if (query === "(pointer: coarse)" || query === "(hover: hover) and (pointer: fine)") {
+      return {
+        matches: query === "(pointer: coarse)",
+        media: list.media,
+        onchange: null,
+        addEventListener: (...args) => list.addEventListener(...args),
+        removeEventListener: (...args) => list.removeEventListener(...args),
+        addListener: (...args) => list.addListener(...args),
+        removeListener: (...args) => list.removeListener(...args),
+        dispatchEvent: (event) => list.dispatchEvent(event),
+      };
+    }
+    return list;
+  };
   // Its share sheet, which leaves nothing in the page.
   navigator.canShare = () => true;
   navigator.share = () => Promise.resolve();

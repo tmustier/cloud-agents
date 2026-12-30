@@ -7,10 +7,16 @@ import stat
 import struct
 import sys
 import time
+import zlib
 
 CHUNK = 1 << 20
 CHANGED = 1
 GONE = 2
+RAW = 0
+DEFLATED = 1
+# agent-default (not a user rule): 2026-12-30 — a file is deflated when its first 64 KiB shrink by a fifth.
+SAMPLE = 1 << 16
+WORTH = 0.8
 # agent-default (not a user rule): 2026-12-30 — a file changed this recently may change again within the same tick of
 # the clock that stamps it, so its hash is not reused.
 SETTLED_NS = 2_000_000_000
@@ -119,8 +125,16 @@ def scan(cache_path, smallest, most):
     json.dump({"files": files}, sys.stdout, separators=(",", ":"))
 
 
+def chunk(out, data):
+    if data:
+        out.write(struct.pack(">I", len(data)) + data)
+
+
 def send(cache_path):
-    """Writes each file named on stdin as its length, its bytes, its SHA-256 and whether it changed meanwhile."""
+    """
+    Writes each file named on stdin as its length, whether it is deflated, its bytes in chunks that each begin with
+    their length and end with an empty one, its SHA-256 and whether it changed meanwhile.
+    """
     cache = load_cache(cache_path)
     begun = time.time_ns()
     out = sys.stdout.buffer
@@ -129,22 +143,29 @@ def send(cache_path):
         try:
             source = open(path, "rb", buffering=0)
         except OSError:
-            out.write(struct.pack(">Q", 0) + bytes(32) + bytes([GONE]))
+            out.write(struct.pack(">QBI", 0, RAW, 0) + bytes(32) + bytes([GONE]))
             continue
         with source:
             before = os.fstat(source.fileno())
             left = before.st_size
-            out.write(struct.pack(">Q", left))
+            first = source.read(min(CHUNK, left))
+            deflate = len(first) > 0 and len(zlib.compress(first[:SAMPLE], 1)) < WORTH * len(first[:SAMPLE])
+            out.write(struct.pack(">QB", left, DEFLATED if deflate else RAW))
+            packer = zlib.compressobj(1) if deflate else None
             digest = hashlib.sha256()
             flags = 0
+            block = first
             while left > 0:
-                block = source.read(min(CHUNK, left))
                 if not block:
                     block = bytes(min(CHUNK, left))
                     flags = CHANGED
                 digest.update(block)
-                out.write(block)
+                chunk(out, packer.compress(block) if packer else block)
                 left -= len(block)
+                block = source.read(min(CHUNK, left)) if left > 0 else b""
+            if packer:
+                chunk(out, packer.flush())
+            out.write(struct.pack(">I", 0))
             after = os.fstat(source.fileno())
         if (
             after.st_mtime_ns != before.st_mtime_ns
@@ -173,7 +194,7 @@ def write(cache_path):
     files = json.loads(read_exactly(source, length))
     folders = {}
     cache = {}
-    for path, size, digest, mode, uid, gid, mtime in files:
+    for path, size, digest, mode, uid, gid, mtime, stored, encoding in files:
         folder = os.path.dirname(path)
         if folder not in folders:
             os.makedirs(folder, exist_ok=True)
@@ -183,14 +204,24 @@ def write(cache_path):
                 os.chmod(folder, stat.S_IMODE(info.st_mode) | stat.S_IRWXU)
         hashed = hashlib.sha256()
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        unpacker = zlib.decompressobj() if encoding == DEFLATED else None
+        written = 0
         with os.fdopen(fd, "wb") as out:
-            left = size
+            left = stored
             while left > 0:
                 block = read_exactly(source, min(CHUNK, left))
+                left -= len(block)
+                if unpacker:
+                    block = unpacker.decompress(block)
                 hashed.update(block)
                 out.write(block)
-                left -= len(block)
-        if hashed.hexdigest() != digest:
+                written += len(block)
+            if unpacker:
+                block = unpacker.flush()
+                hashed.update(block)
+                out.write(block)
+                written += len(block)
+        if written != size or hashed.hexdigest() != digest:
             raise SystemExit(f"{path} does not have the contents it was saved with")
         # As tar does, only root keeps who owned a file.
         if os.geteuid() == 0:

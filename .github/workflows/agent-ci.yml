@@ -1,0 +1,109 @@
+name: Agent tests
+run-name: Agent tests · ${{ inputs.suites }} · live ${{ inputs.live }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: Space-separated check unit clients specs offline ui loads, or none
+        type: string
+        required: true
+        default: check unit offline
+      live:
+        description: Deployment in the live-tests environment
+        type: choice
+        options: [none, e2e, smoke]
+        default: none
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: inputs.suites != 'none' || inputs.live == 'none'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: agent-tests-${{ github.sha }}
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - if: contains(inputs.suites, 'clients')
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: clients/pi-roam
+      - run: scripts/ci.sh
+        env:
+          CI_SUITES: ${{ inputs.suites }}
+          CHECK_DIR: ${{ runner.temp }}/checks
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: receipts-and-ui-traces
+          path: ${{ runner.temp }}/checks
+          if-no-files-found: ignore
+          # agent-default (not a user rule): 2026-12-30
+          retention-days: 3
+
+  live:
+    if: inputs.live != 'none'
+    runs-on: ubuntu-latest
+    environment: live-tests
+    concurrency:
+      group: agent-live-tests
+      queue: max
+    env:
+      CLOUD_AGENTS_OWNER: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Deploy and test
+        id: live
+        shell: bash
+        env:
+          LIVE: ${{ inputs.live }}
+          CHECK_DIR: ${{ runner.temp }}/receipts
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.TEST_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TEST_CLOUDFLARE_API_TOKEN }}
+          E2E_ANTHROPIC_API_KEY: ${{ secrets.TEST_ANTHROPIC_API_KEY }}
+          E2E_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set TEST_CLOUDFLARE_ACCOUNT_ID in live-tests}"
+          : "${CLOUDFLARE_API_TOKEN:?Set TEST_CLOUDFLARE_API_TOKEN in live-tests}"
+          : "${E2E_ANTHROPIC_API_KEY:?Set TEST_ANTHROPIC_API_KEY in live-tests}"
+          [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[a-f0-9]{32}$ ]]
+          umask 077
+          printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID" > .env
+          case "$LIVE" in
+            e2e) suite=test:e2e ;;
+            smoke) suite=test:e2e:smoke ;;
+            *) exit 2 ;;
+          esac
+          status=0
+          # Vitest writes its own failure details to GitHub even when stdout and stderr are redirected.
+          GITHUB_STEP_SUMMARY=/dev/null npm run "$suite" > "$RUNNER_TEMP/live.log" 2>&1 || status=$?
+          if [[ -s "$CHECK_DIR/${suite//:/-}.log" ]]; then
+            sed 's/^/    /' "$CHECK_DIR/${suite//:/-}.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Live suite did not produce a receipt.' >&2
+            exit 1
+          fi
+          exit "$status"
+      - name: Delete the copy and its containers
+        if: always() && steps.live.outcome != 'skipped'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TEST_CLOUDFLARE_API_TOKEN }}
+        run: npm run test:e2e:delete > "$RUNNER_TEMP/delete.log" 2>&1

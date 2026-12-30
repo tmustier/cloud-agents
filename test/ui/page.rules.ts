@@ -122,6 +122,8 @@ const fingerPress = registerCustomAction(
         }),
       );
     const isPlus = button.matches(plus);
+    const isMenuTap = button.matches("[data-menu-button]") && Math.hypot(dx, dy) < TAP_PX;
+    const wasMenuOpen = document.querySelector<HTMLElement>("main")?.dataset["menu"] === "open";
     const isMoot =
       button.matches(MOOT) ||
       button.matches(".diff > [data-asks]:has(+ form.comment) > button.number");
@@ -157,6 +159,7 @@ const fingerPress = registerCustomAction(
       address: location.href,
       observed: false,
       plus: isPlus ? button : undefined,
+      menu: isMenuTap ? { wasOpen: wasMenuOpen } : undefined,
     };
     window.lastPress = pressed;
     touch("pointerdown", x, y);
@@ -168,10 +171,16 @@ const fingerPress = registerCustomAction(
     }
     touch("pointerup", x + dx, y + dy);
     if (Math.hypot(dx, dy) < TAP_PX) {
-      // What browsers make of a tap.
+      // What browsers make of a tap. WebKit activates <input type="checkbox" switch> with detail 0.
+      const isSwitch = target.matches("input[type=checkbox][switch]");
       for (const kind of ["mousedown", "mouseup", "click"]) {
         target.dispatchEvent(
-          new MouseEvent(kind, { bubbles: true, cancelable: true, composed: true, detail: 1 }),
+          new MouseEvent(kind, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            detail: kind === "click" && isSwitch ? 0 : 1,
+          }),
         );
       }
     }
@@ -204,6 +213,7 @@ const pressable = extract(({ document }) =>
     label,
     which,
     isPlus: button.matches(plus),
+    isMenu: button.matches("[data-menu-button]"),
   })),
 );
 
@@ -220,11 +230,12 @@ const SLIDES = [
 ];
 /** Sliding from the + shows the projects, so it has to tell that from a press that slid. A slide anywhere else is a scroll. */
 const STILL = SLIDES.slice(0, 1);
+const MENU_TAPS = SLIDES.slice(0, 2);
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>
-  pressable.current.flatMap(({ label, which, isPlus }) =>
+  pressable.current.flatMap(({ label, which, isPlus, isMenu }) =>
     PLACES.flatMap((place) =>
-      (isPlus ? SLIDES : STILL).map((slide) =>
+      (isPlus ? SLIDES : isMenu ? MENU_TAPS : STILL).map((slide) =>
         fingerPress(label, which, place.x, place.y, slide.x, slide.y),
       ),
     ),
@@ -377,12 +388,20 @@ const hiddenModal = extract(({ document }) =>
 /** A modal in the hidden chat made even Cancel unreachable on the phone's Desktop. */
 export const aModalCanBeSeen = always(() => hiddenModal.current.length === 0);
 
-const press = extract(({ lastAction, window }) =>
-  resultOf(lastAction, window.lastPress, window.location),
+const press = extract(({ document, lastAction, window }) =>
+  resultOf(
+    lastAction,
+    window.lastPress,
+    window.location,
+    document.querySelector<HTMLElement>("main")?.dataset["menu"] === "open",
+  ),
 );
 
 /** Thomas, 28 December 2026: "the + to create chat button is not working (hit box)?" */
 export const plusStartsAnAgent = always(() => (press.current?.plusLedTo ?? "/new") === "/new");
+
+/** Thomas, 30 December 2026: "in both focus and home, clicking the top left button/iconfails to open the menu." */
+export const menuButtonTogglesTheMenu = always(() => press.current?.menuToggled ?? true);
 
 /** An ordinary expectation: whatever is pressed shows that it was. */
 export const aPressIsHeard = always(

@@ -650,20 +650,48 @@ describe("Cloudflare test copy deployments", () => {
         },
       }),
     );
-    const protectedD1 = await cloudflareRequest(
-      new Request(`${root}workers/scripts/other`, {
-        method: "PUT",
-        body: upload({
-          main_module: "index.js",
-          bindings: [{ name: "VISITS", type: "d1", id: "11111111-1111-1111-1111-111111111111" }],
-        }),
+    await refused("GET", "workers/observability/issues", undefined, "observability");
+    await refused(
+      "GET",
+      "workers/observability/issues/issue-1/occurrences",
+      undefined,
+      "observability",
+    );
+    await refused(
+      "GET",
+      "workers/observability/agents/traces/trace-1/events",
+      undefined,
+      "observability",
+    );
+    const serviceRepoIssues = await cloudflareRequest(
+      new Request(`${root}workers/observability/issues`, {
+        method: "GET",
         headers: { authorization: CLOUDFLARE_PLACEHOLDER },
       }),
       account,
       "test-token",
-      { protectedD1Ids: new Set(["11111111-1111-1111-1111-111111111111"]) },
+      { allowProtectedLogs: async () => true },
     );
-    expect("status" in protectedD1 && protectedD1.status).toBe(403);
+    expect("status" in serviceRepoIssues).toBe(false);
+    for (const id of [
+      "11111111-1111-1111-1111-1111111111aa",
+      "11111111-1111-1111-1111-1111111111AA",
+    ]) {
+      const protectedD1 = await cloudflareRequest(
+        new Request(`${root}workers/scripts/other`, {
+          method: "PUT",
+          body: upload({
+            main_module: "index.js",
+            bindings: [{ name: "VISITS", type: "d1", id }],
+          }),
+          headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+        }),
+        account,
+        "test-token",
+        { protectedD1Ids: new Set(["11111111-1111-1111-1111-1111111111aa"]) },
+      );
+      expect("status" in protectedD1 && protectedD1.status).toBe(403);
+    }
   });
 
   it("prevents another agent from overwriting an owned test copy, while allowing stale e2e cleanup", async () => {
@@ -721,6 +749,60 @@ describe("Cloudflare test copy deployments", () => {
       },
     );
     expect("status" in activeDelete && activeDelete.status).toBe(403);
+    const read = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-test-named-sandbox" } }))
+      .mockResolvedValueOnce(Response.json({ result: { script: "cloud-agents-test-named" } }));
+    vi.stubGlobal("fetch", read);
+    const activeAppDelete = await cloudflareRequest(
+      new Request(`${root}containers/applications/${"a".repeat(32)}`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+      },
+    );
+    expect("status" in activeAppDelete && activeAppDelete.status).toBe(403);
+    const activeAppCreate = await cloudflareRequest(
+      new Request(`${root}containers/applications`, {
+        method: "POST",
+        headers: {
+          authorization: CLOUDFLARE_PLACEHOLDER,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "cloud-agents-test-named-sandbox",
+          scheduling_policy: "durable_object",
+          durable_objects: { namespace_id: "b".repeat(32) },
+        }),
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-attacker",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+      },
+    );
+    expect("status" in activeAppCreate && activeAppCreate.status).toBe(403);
+    const lookupFailed = await cloudflareRequest(
+      new Request(`${root}workers/scripts/cloud-agents-test-named`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => {
+          throw new Error("RPC unavailable");
+        },
+      },
+    );
+    expect("status" in lookupFailed && lookupFailed.status).toBe(403);
     const inactiveDelete = await cloudflareRequest(
       new Request(`${root}workers/scripts/cloud-agents-test-named`, {
         method: "DELETE",

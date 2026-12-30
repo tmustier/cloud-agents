@@ -149,13 +149,19 @@ async function checkBinding(
           ensureAllowed(namespaceId(binding["namespace_id"]), `${subject}: invalid KV namespace`);
           fields.push("namespace_id");
           break;
-        case "d1":
+        case "d1": {
+          const d1Id = binding["id"];
+          const normalized =
+            protectedD1Ids === undefined
+              ? undefined
+              : new Set([...protectedD1Ids].map((id) => id.toLowerCase()));
           ensureAllowed(
-            resourceName(binding["id"]) && !(protectedD1Ids?.has(binding["id"]) ?? false),
+            resourceName(d1Id) && !(normalized?.has(d1Id.toLowerCase()) ?? false),
             `${subject}: invalid or protected D1 ID`,
           );
           fields.push("id");
           break;
+        }
         case "hyperdrive":
           ensureAllowed(resourceName(binding["id"]), `${subject}: invalid ID`);
           fields.push("id");
@@ -231,7 +237,11 @@ export type CloudflareRequestOptions = {
   protectedD1Ids?: ReadonlySet<string>;
 };
 
-function checkReadPath(pathname: string, account: string): void {
+async function checkReadPath(
+  pathname: string,
+  account: string,
+  options?: CloudflareRequestOptions,
+): Promise<void> {
   if (pathname === "/client/v4/user" || pathname === "/client/v4/accounts") {
     return;
   }
@@ -254,6 +264,12 @@ function checkReadPath(pathname: string, account: string): void {
     !/^storage\/kv\/namespaces\/[^/]+\/values(?:\/|$)/i.test(path),
     "Cannot read KV namespace values",
   );
+  if (/^workers\/observability(?:\/|$)/i.test(path)) {
+    ensureAllowed(
+      (await options?.allowProtectedLogs?.()) === true,
+      "Cannot read protected observability data",
+    );
+  }
   const scriptRead = /^workers\/scripts\/([^/]+)\/([^/]+)/.exec(path);
   if (scriptRead?.[1] !== undefined && isProtected(scriptRead[1].toLowerCase())) {
     // `scripts/live-settings.mjs` reads plain-text bindings from `/settings` when creating test copies.
@@ -558,7 +574,7 @@ async function checkedRequest(
     "Noncanonical API path",
   );
   if (method === "GET" || method === "HEAD") {
-    checkReadPath(url.pathname, account);
+    await checkReadPath(url.pathname, account, options);
     return new Request(url, {
       method,
       headers: { accept: request.headers.get("accept") ?? "*/*" },
@@ -682,11 +698,14 @@ async function checkedRequest(
   if (/^DELETE containers\/applications\/[a-f0-9]{32}$/.test(operation)) {
     const target = await read(path);
     const name = target["name"];
+    const owner = applicationOwner(name);
     ensureAllowed(
-      applicationOwner(name) !== undefined ||
-        (resourceName(name) && !name.toLowerCase().startsWith("cloud-agents")),
+      owner !== undefined || (resourceName(name) && !name.toLowerCase().startsWith("cloud-agents")),
       "Not an application an agent may delete",
     );
+    if (owner !== undefined) {
+      await checkTestCopyOwnership(owner, method, options);
+    }
     return empty();
   }
   if (operation === "POST containers/applications") {
@@ -704,6 +723,7 @@ async function checkedRequest(
       isTestCopyName(owner) && applicationOwner(body["name"]) === owner,
       "Container namespace must belong to this test copy",
     );
+    await checkTestCopyOwnership(owner, method, options);
     return json(body);
   }
   if (operation === "POST containers/image-preparations") {

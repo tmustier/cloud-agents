@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vite-plus/test";
-import { gunzip, gzip } from "../src/gzip.ts";
-import { exportLines, LOADER, openCells, openPage, packTexts } from "../src/session-export.ts";
-import { compressBefore, keptOf, rowsOf, SessionStore } from "../src/sessions.ts";
+import { exportLines, LOADER, wholeTexts } from "../src/session-export.ts";
+import type { FetchTexts } from "../src/session-export.ts";
+import { keptOf, refIn, rowsOf, SessionStore, trimBefore } from "../src/sessions.ts";
 import { nodeSql } from "./node-sql.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -34,6 +34,10 @@ const result = (id: number, at: number, text: string) => ({
   ],
 });
 
+const failing: FetchTexts = async () => {
+  throw new Error("The Durable Object is overloaded");
+};
+
 function filled() {
   const sql = nodeSql();
   const store = new SessionStore(sql);
@@ -52,91 +56,100 @@ function filled() {
     },
     now,
   );
-  return { sql, store, now, texts };
+  const transcript: FetchTexts = async (agentId, refs) =>
+    refs.map(({ entry }) => (agentId === "a" && entry === 2 ? texts.old : null));
+  return { sql, store, now, texts, transcript };
 }
 
-it("compresses long tool results once they are old, keeping their start and end and every byte", async () => {
-  const { sql, store, now, texts } = filled();
-  const before = compressBefore(now, 1000);
-  const { due, through } = store.dueForCompression(before, 1_000_000);
-  expect(due.map(({ text }) => text)).toEqual([texts.old]);
-  if (through === undefined) {
-    throw new Error("Nothing was looked at");
+function trimAll(store: SessionStore, now: number) {
+  const { due, through } = store.dueForTrim(trimBefore(now), 1000);
+  if (through !== undefined) {
+    store.trim(due, through);
   }
-  store.compress(await packTexts(due), through);
+  return due;
+}
+
+it("keeps the start and end of long tool results once they are 7 days old, and where the whole text is", () => {
+  const { sql, store, now, texts } = filled();
+  expect(trimAll(store, now)).toHaveLength(1);
   const rows = sql
-    .exec<{ entry: number; text: string; text_gz: ArrayBuffer | null }>(
-      "SELECT entry, text, text_gz FROM messages ORDER BY entry",
-    )
+    .exec<{ entry: number; text: string }>("SELECT entry, text FROM messages ORDER BY entry")
     .toArray();
-  expect(rows.map(({ entry, text_gz }) => [entry, text_gz === null])).toEqual([
-    [1, true],
-    [2, false],
-    [3, true],
-    [4, true],
+  expect(rows.map(({ text }) => text)).toEqual([
+    texts.said,
+    keptOf(texts.old, { agentId: "a", entry: 2, seq: 0 }),
+    texts.short,
+    texts.recent,
   ]);
-  const packed = rows[1];
-  expect(packed?.text).toBe(keptOf(texts.old));
-  expect(packed?.text.startsWith("line 0\nline 1\n")).toBe(true);
-  expect(packed?.text.endsWith("line 1999")).toBe(true);
-  expect(packed?.text_gz && (await gunzip(packed.text_gz))).toBe(texts.old);
-  expect(store.dueForCompression(before, 1_000_000).due).toEqual([]);
+  const kept = rows[1]?.text ?? "";
+  expect(kept.startsWith("line 0\nline 1\n")).toBe(true);
+  expect(kept.endsWith("line 1999")).toBe(true);
+  expect(kept).toContain(
+    `[${texts.old.length} characters in all; the whole text is in the transcript of agent a, entry 2, message 0]`,
+  );
+  expect(refIn(kept)).toEqual({ agentId: "a", entry: 2, seq: 0 });
+  expect(trimAll(store, now)).toEqual([]);
   expect(sql.exec("SELECT model_calls, tool_results FROM turns").toArray()).toEqual([
     { model_calls: 0, tool_results: 3 },
   ]);
-  expect(compressBefore(now, 7e9)).toBeGreaterThan(before);
 });
 
-it("stops at its budget and goes on from there next time", async () => {
+it("trims at most so many at a time and goes on from there next time", () => {
   const { store, now } = filled();
   store.add(
     "b",
     { ...rowsOf([result(1, DAY, long(1000)), result(2, DAY, long(1000))]), through: 2 },
     now,
   );
-  const before = compressBefore(now, 0);
-  const first = store.dueForCompression(before, 10);
+  const first = store.dueForTrim(trimBefore(now), 1);
   expect(first.due).toHaveLength(1);
   if (first.through === undefined) {
     throw new Error("Nothing was looked at");
   }
-  store.compress(await packTexts(first.due), first.through);
-  const second = store.dueForCompression(before, 1_000_000);
+  store.trim(first.due, first.through);
+  const second = store.dueForTrim(trimBefore(now), 1000);
   expect(second.due).toHaveLength(2);
-  expect(second.due.map(({ rowid }) => rowid)).not.toContain(first.due[0]?.rowid);
+  expect(second.due).not.toContain(first.due[0]);
 });
 
-it("shows compressed text in an answer, within a budget, and other bytes by their size", async () => {
-  const packed = await gzip("whole text");
-  const opened = await openCells([[1, packed, new ArrayBuffer(3), null]], 100);
-  expect(opened).toEqual([[1, "whole text", "[3 bytes]", null]]);
-  expect(await openCells([[packed], [packed]], 5)).toEqual([
-    ["whole text"],
-    [expect.stringMatching(/bytes of gzip/)],
-  ]);
+it("fetches a trimmed text whole from its agent wherever an answer shows it, within a budget", async () => {
+  const { store, now, texts, transcript } = filled();
+  trimAll(store, now);
+  const kept = keptOf(texts.old, { agentId: "a", entry: 2, seq: 0 });
+  expect(await wholeTexts([[1, kept, `x ${kept}`, kept.slice(0, 650)]], transcript, 10)).toEqual({
+    rows: [[1, texts.old, `x ${texts.old}`, kept.slice(0, 650)]],
+    notFetched: 0,
+  });
+  expect(await wholeTexts([[kept], [kept]], transcript, 1)).toEqual({
+    rows: [[texts.old], [kept]],
+    notFetched: 1,
+  });
+  const gone = keptOf(texts.old, { agentId: "gone", entry: 2, seq: 0 });
+  expect(await wholeTexts([[gone]], transcript, 10)).toEqual({ rows: [[gone]], notFetched: 1 });
+  expect(await wholeTexts([[kept]], failing, 10)).toEqual({ rows: [[kept]], notFetched: 1 });
 });
 
 it("exports the whole database with every text whole, which Python builds into SQLite", async () => {
-  const { sql, store, now, texts } = filled();
-  const due = store.dueForCompression(compressBefore(now, 0), 1_000_000);
-  if (due.through === undefined) {
-    throw new Error("Nothing was looked at");
-  }
-  store.compress(await packTexts(due.due), due.through);
+  const { sql, store, now, texts, transcript } = filled();
+  trimAll(store, now);
   sql.exec(
     "INSERT INTO tool_calls (agent_id, entry, call_id, name, arguments, at) VALUES ('a', 1, 'x', 'bash', '{}', 1)",
   );
   let lines = "";
-  const counts = await exportLines(
+  const { counts, notFetched } = await exportLines(
     {
       schema: async () => store.exportSchema(),
-      page: async (table, after) => openPage(store.exportPage(table, after, 3000)),
+      page: async (table, after) => {
+        const page = store.exportPage(table, after, 3000);
+        return { ...page, ...(await wholeTexts(page.rows, transcript, Infinity)) };
+      },
     },
     async (line) => {
       lines += line;
     },
   );
   expect(counts).toMatchObject({ messages: 4, tool_calls: 1, turns: 1 });
+  expect(notFetched).toBe(0);
   const folder = mkdtempSync(join(tmpdir(), "sessions-export-"));
   writeFileSync(join(folder, "s.jsonl"), lines);
   writeFileSync(join(folder, "load.py"), LOADER);
@@ -154,21 +167,41 @@ it("exports the whole database with every text whole, which Python builds into S
       .map(({ text }) => text),
   ).toEqual([texts.said, texts.old, texts.short, texts.recent]);
   expect(
-    copy.prepare("SELECT COUNT(*) AS n FROM messages WHERE text_gz IS NOT NULL").get(),
-  ).toEqual({ n: 0 });
-  expect(
     copy
       .prepare(
-        "SELECT name FROM sqlite_master WHERE name IN ('messages_agent_at', 'feedback', 'sync', 'compression') ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE name IN ('messages_agent_at', 'feedback', 'sync', 'trimmed') ORDER BY name",
       )
       .all()
       .map(({ name }) => name),
   ).toEqual(["feedback", "messages_agent_at"]);
   expect(copy.prepare("SELECT COUNT(*) AS n FROM turns").get()).toEqual({ n: 1 });
   const left = sql
-    .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .toArray()
     .map(({ name }) => name)
     .filter((name) => !store.exportSchema().some((made) => made.name === name));
-  expect(left.toSorted((a, b) => a.localeCompare(b))).toEqual(["compression", "sync"]);
+  expect(left).toEqual(["sync", "trimmed"]);
+});
+
+it("drops the compressed copies the release before kept, leaving where the whole text is", async () => {
+  const { sql, texts } = filled();
+  const head = texts.old.slice(0, 600);
+  const tail = texts.old.slice(-400);
+  sql.exec("ALTER TABLE messages ADD COLUMN text_gz BLOB");
+  sql.exec(
+    "CREATE TABLE compression (through_at INTEGER NOT NULL, through_rowid INTEGER NOT NULL)",
+  );
+  sql.exec(`INSERT INTO compression VALUES (${2 * DAY}, 99)`);
+  sql.exec(
+    "UPDATE messages SET text = ?, text_gz = ? WHERE entry = 2",
+    `${head}\n… ${texts.old.length} characters in all; text_gz has them compressed …\n${tail}`,
+    new ArrayBuffer(4),
+  );
+  new SessionStore(sql);
+  expect(sql.exec("SELECT text, text_gz FROM messages WHERE entry = 2").toArray()).toEqual([
+    { text: keptOf(texts.old, { agentId: "a", entry: 2, seq: 0 }), text_gz: null },
+  ]);
+  expect(sql.exec("SELECT name FROM sqlite_master WHERE name = 'compression'").toArray()).toEqual(
+    [],
+  );
 });

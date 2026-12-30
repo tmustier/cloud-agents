@@ -25,7 +25,7 @@ if [[ $(node -v) != "v$(cat .node-version)" ]]; then
   exit 1
 fi
 
-export CHECK_DIR=$state/checks CHECK_REVISION=$sha
+export GH_REPO=$repo CHECK_DIR=$state/checks CHECK_REVISION=$sha
 log=$state/latest.log
 run() {
   echo "+ $*"

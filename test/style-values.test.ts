@@ -24,7 +24,7 @@ it("takes its text sizes and corners from those named at the top of page.css", (
   ).toEqual([]);
 });
 
-it("keeps min-block-size off nested grid links in the agent list for WebKit", () => {
+it("keeps min-block-size and column-gap off subgrid links in the agent list for WebKit", () => {
   const styles = ["page", "places", "workspace", "list-motion"]
     .map((name) => readFileSync(join(import.meta.dirname, "..", "web", `${name}.css`), "utf8"))
     .join("\n")
@@ -37,8 +37,20 @@ it("keeps min-block-size off nested grid links in the agent list for WebKit", ()
     if (!targetsListLink) {
       return [];
     }
+    const found: Array<string> = [];
     const minBlock = /\bmin-block-size:\s*([^;]+);/.exec(body)?.[1]?.trim();
-    return minBlock === undefined || minBlock === "auto" ? [] : [`${selector.trim()}: ${minBlock}`];
+    if (minBlock !== undefined && minBlock !== "auto") {
+      found.push(`${selector.trim()}: min-block-size: ${minBlock}`);
+    }
+    for (const [, prop = "", value = ""] of body.matchAll(
+      /(?:^|[;\s])(column-gap|gap):\s*([^;]+);/g,
+    )) {
+      const trimmed = value.trim();
+      if (trimmed !== "0" && trimmed !== "0px" && trimmed !== "normal" && trimmed !== "inherit") {
+        found.push(`${selector.trim()}: ${prop}: ${trimmed}`);
+      }
+    }
+    return found;
   });
   expect(hits).toEqual([]);
 });

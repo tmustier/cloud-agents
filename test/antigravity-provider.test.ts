@@ -106,7 +106,12 @@ async function agent(
     antigravityProvider({
       machine: {
         bridge: async () => {
-          if (running === undefined || running.child.exitCode !== null || running.child.killed) {
+          if (
+            running === undefined ||
+            running.child.exitCode !== null ||
+            running.child.signalCode !== null ||
+            running.child.killed
+          ) {
             await startBridge();
           }
           return client();
@@ -669,7 +674,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     const submitted = await submit([{ text: "Asking. " }, call("send", "wait 1")]);
     const ending = submitted.wait(BACKGROUND_CONTEXT);
     await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
-    bridge()?.child.kill("SIGKILL");
+    await bridge()?.stopMachine();
     rmSync(join(dir, ".antigravity-bridge"), { recursive: true });
     notices.push("The sandbox was replaced.");
     waiting.get("wait 1")?.("The answer");
@@ -704,13 +709,13 @@ describe("the Antigravity CLI as an agent's model", () => {
   it("remembers the conversation on another machine, and is told only what its copy lacks", async () => {
     const store = await memoryStore();
     const { say, seen, prompts, bridge, dir } = await agent(folder(), store.env);
-    const replace = () => {
-      bridge()?.child.kill("SIGKILL");
+    const replace = async () => {
+      await bridge()?.stopMachine();
       store.replaceMachine(dir);
     };
     await say("The word is heron");
     await vi.waitFor(() => expect(store.copies()).toBe(1), 5000);
-    replace();
+    await replace();
     await say([{ remember: true }]);
     expect((await seen()).at(-1)).toMatch(
       /^I heard: The word is heron \| \[\{"remember":true\}\]$/,
@@ -721,7 +726,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     store.close();
     await say("Now it is stork");
     await say("No, it is crane");
-    replace();
+    await replace();
     await say("Which word?");
     const [missed, ...rest] = prompts().at(-1) ?? [];
     expect(rest).toEqual(["Which word?"]);
@@ -734,7 +739,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     const submitted = await submit([{ text: "Working. " }, { hold: true }]);
     const ending = submitted.wait(BACKGROUND_CONTEXT);
     await vi.waitFor(async () => expect((await bridge()?.events())?.length).toBe(1), 5000);
-    bridge()?.child.kill("SIGKILL");
+    await bridge()?.stopMachine();
     expect((await ending).status).toBe("done");
     expect(prompts().at(-1)?.[0]).toContain("The machine you work on was restarted");
     expect((await seen()).at(-1)).toContain("Working. You said:");

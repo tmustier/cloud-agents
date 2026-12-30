@@ -114,8 +114,9 @@ export function serveCloudSessions(
 				if (worker === undefined) return inner.start(address, context);
 				follow(session);
 				open.get(session)?.close();
-				const shows = worker.agent === "" ? "" : `?agent=${encodeURIComponent(worker.agent)}`;
-				const path = `sessions/${encodeURIComponent(session)}/connect${shows}`;
+				const query = new URLSearchParams({ idle: String(runtime.value.workerIdleMs) });
+				if (worker.agent !== "") query.set("agent", worker.agent);
+				const path = `sessions/${encodeURIComponent(session)}/connect?${query}`;
 				const socket = connect(`${worker.url.replace(/^http/, "ws")}/${path}`, worker.token);
 				open.set(session, socket);
 				socket.addEventListener("close", () => {

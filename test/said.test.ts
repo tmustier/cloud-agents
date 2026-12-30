@@ -58,16 +58,16 @@ describe("searching", () => {
   );
   say("three", 5, "Un café près de la gare");
 
-  const agents = (text: string) => index.search(text).map(({ agentId }) => agentId);
+  const agents = (text: string) => index.search(text).found.map(({ agentId }) => agentId);
 
   it("finds each agent once, at its newest message with every word or its start", () => {
-    const found = index.search("deplo release");
+    const { found } = index.search("deplo release");
     expect(found.map(({ agentId, row }) => [agentId, row])).toEqual([
-      ["two", "4-0"],
       ["one", "3-0"],
+      ["two", "4-0"],
     ]);
-    expect(found[1]?.excerpt).toEqual(["The ", "release", " was ", "deployed", " again"]);
-    expect(found[0]?.excerpt[0]?.startsWith("…")).toBe(true);
+    expect(found[0]?.excerpt).toEqual(["The ", "release", " was ", "deployed", " again"]);
+    expect(found[1]?.excerpt[0]?.startsWith("…")).toBe(true);
   });
 
   it("takes paths, accents and signs as they come", () => {
@@ -81,6 +81,55 @@ describe("searching", () => {
 
   it("counts a message sent twice once", () => {
     say("one", 3, "The release was deployed again");
-    expect(index.search("again")).toHaveLength(1);
+    expect(index.search("again").found).toHaveLength(1);
+  });
+});
+
+describe("ranking", () => {
+  const index = new SaidIndex(nodeSql());
+  const now = Date.now();
+  const HOUR = 3_600_000;
+  const say = (agentId: string, messages: ReadonlyArray<string>, hoursAgo = 1) =>
+    index.add(
+      agentId,
+      messages.map((text, entry) => ({ entry, at: now - hoursAgo * HOUR, text })),
+    );
+  const filler = Array.from({ length: 30 }, () => "Unrelated work");
+  say("about", ["Swiping is broken", "Looking", ...filler], 5);
+  say("mentions", ["Fix the bill", ...filler, "The swipe moved"]);
+  say("helper", ["Test each swipe", "The swipe works"]);
+  say("apart", ["The kettle leaks", "It was the gasket"]);
+  say("old", ["The harbour ferry"], 24 * 60);
+  say("new", ["The harbour ferry"], 24);
+  say("letters", ["keyboard", "keyboard", "keyboard"]);
+  const own = ["about", "mentions", "apart", "old", "new", "letters"];
+  const ids = (text: string) => index.search(text, own).found.map(({ agentId }) => agentId);
+
+  it("puts a conversation about it first, then ones that mention it, then those of helpers", () => {
+    expect(ids("swipe")).toEqual(["about", "mentions", "helper"]);
+    expect(ids("swipes")).toEqual(["about", "mentions", "helper"]);
+    expect(ids("swiping")).toEqual(["about", "mentions", "helper"]);
+  });
+
+  it("puts the newer of two alike first", () => {
+    expect(ids("harbour ferry")).toEqual(["new", "old"]);
+  });
+
+  it("finds a thread whose messages have the words between them", () => {
+    expect(ids("kettle gasket")).toEqual(["apart"]);
+    expect(ids("kettle keyboard")).toEqual([]);
+  });
+
+  it("corrects a word that nobody said, and says so", () => {
+    const search = index.search("keybaord", own, true);
+    expect(search.corrected).toBe("keyboard");
+    expect(search.found.map(({ agentId }) => agentId)).toEqual(["letters"]);
+    expect(index.search("keybaord", own)).toEqual({ found: [] });
+    expect(index.search("zzzzzz", own, true)).toEqual({ found: [] });
+  });
+
+  it("leaves a lone letter to names", () => {
+    expect(ids("k")).toEqual([]);
+    expect(ids("k keyboard")).toEqual(["letters"]);
   });
 });

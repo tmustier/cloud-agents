@@ -31,6 +31,7 @@ const SERVICES = new Map([
   ["cloudflare", "Cloudflare"],
   ["github", "GitHub"],
   ["e2b", "E2B"],
+  ["sailbox", "Sailbox"],
   ["anthropic", "Claude"],
   ["openai-codex", "ChatGPT"],
   ["antigravity", "Google AI"],
@@ -152,6 +153,13 @@ function Report({
       </p>
       {bills.e2bUnavailable && (
         <p className="low">E2B usage couldn’t be read and isn’t included.</p>
+      )}
+      {bills.sailbox?.failed && (
+        <p className="low">
+          {bills.sailbox.readAt === undefined
+            ? "Sailbox usage couldn’t be read and isn’t included."
+            : "Sailbox usage couldn’t be updated. The total includes the last reading."}
+        </p>
       )}
       <Days
         days={bills.days}
@@ -450,7 +458,11 @@ const checked = (at: number | undefined): string =>
   at === undefined ? "" : ` Last checked ${ago(at) === "now" ? "now" : `${ago(at)} ago`}.`;
 
 /** Where the figures come from, and what could not be read. */
-function Sources({ bills: { cloudflare, github, since, pushesSince, month } }: { bills: Bills }) {
+function Sources({
+  bills: { cloudflare, github, sailbox, since, pushesSince, month },
+}: {
+  bills: Bills;
+}) {
   const isPart = since !== undefined && since.startsWith(month) && !since.endsWith("-01");
   return (
     <>
@@ -465,6 +477,12 @@ function Sources({ bills: { cloudflare, github, since, pushesSince, month } }: {
         {pushesSince === undefined ? "" : `, since ${date.format(pushesSince)}`}.
         {github !== undefined && checked(github.readAt)}
       </p>
+      {sailbox?.readAt !== undefined && (
+        <p className="quiet">
+          Sailbox estimates reflect CPU, memory and disk used, not reserved. Usage can take a few
+          minutes to appear.{checked(sailbox.readAt)}
+        </p>
+      )}
       {[cloudflare?.problem, github?.problem].map(
         (problem) =>
           problem !== undefined && (
