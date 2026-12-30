@@ -365,7 +365,7 @@ export class Sandbox {
   readonly #nextFolder: NextFolder;
   readonly #unsaved: Mark;
   readonly #restoring: Mark;
-  readonly #tellAgent: (text: string) => void;
+  readonly #tellAgent: (text: string, urgent?: "backup") => void;
   readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
@@ -435,8 +435,8 @@ export class Sandbox {
     unsaved: Mark;
     /** Whether the container is still being given its files, so that `/workspace` must not be backed up. */
     restoring: Mark;
-    /** Shows the agent a notice with its next tool result. */
-    tellAgent: (text: string) => void;
+    /** Shows the agent a notice with its next tool result, or wakes it for a backup failure. */
+    tellAgent: (text: string, urgent?: "backup") => void;
     /** Hears whether the files could be restored. */
     restored: (problem: string | undefined) => Promise<void>;
     /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
@@ -1054,22 +1054,39 @@ export class Sandbox {
     if (!this.#machine.running) {
       return undefined;
     }
-    const saving = { isRoutine, marks: this.#marks, work: this.#doSaveWorkspace(isRoutine) };
+    const saving = { isRoutine, marks: this.#marks, work: this.#saveWithWarning(isRoutine) };
     this.#saving = saving;
     try {
       return await saving.work;
+    } finally {
+      this.#saving = undefined;
+    }
+  }
+
+  async #saveWithWarning(isRoutine: boolean): Promise<WorkspaceSnapshotRecord | undefined> {
+    try {
+      return await this.#doSaveWorkspace(isRoutine);
     } catch (error) {
       const reason = formatError(error);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "save_failed", agentId: this.#agentId, error: reason }));
       if (this.#machine.running && !this.#restoring.get()) {
+        const last = await this.#loadWorkspace().catch(() => null);
+        const age =
+          last === null
+            ? "The last backup time is unknown."
+            : last === undefined
+              ? "There is no earlier backup."
+              : `The last backup was ${Math.floor(Math.max(0, Date.now() - last.savedAt) / MINUTE_MS)} min ago (${new Date(last.savedAt).toISOString()}).`;
+        const rescue = this.managedNetwork
+          ? "Pushing your commits can preserve them before this machine stops."
+          : "You can save important files outside the guest with send_file.";
         this.#tellAgent(
-          `Backing up ${SANDBOX_CWD} failed, so its latest changes exist only in this sandbox: ${reason}`,
+          `Backing up ${SANDBOX_CWD} failed. ${age} Later changes may exist only on this machine. ${rescue} Error: ${reason}`,
+          "backup",
         );
       }
       throw error;
-    } finally {
-      this.#saving = undefined;
     }
   }
 

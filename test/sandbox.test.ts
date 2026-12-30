@@ -92,6 +92,7 @@ function setUp({
     whileStopping: async () => {},
     whileLoading: async () => {},
     notices: new Array<string>(),
+    warnings: new Array<string>(),
     project: undefined as Project | undefined,
     kept: undefined as ProjectSnapshot | undefined,
     /** What each machine started from, and whether snapshots work here. */
@@ -331,7 +332,13 @@ function setUp({
     keepAlive: async () => {},
     unsaved: { get: () => state.unsaved, set: (on) => void (state.unsaved = on) },
     restoring: { get: () => state.restoring, set: (on) => void (state.restoring = on) },
-    tellAgent: (text) => void state.notices.push(text),
+    tellAgent: (text, urgent) => {
+      state.notices.push(text);
+      if (urgent && !state.warnings.length) {
+        state.warnings.push(text);
+        sandbox.noteActivity();
+      }
+    },
     restored: async (problem) => void state.problems.push(problem),
     folder: () => state.folder,
     nextFolder: { get: () => undefined, take: () => {} },
@@ -359,8 +366,9 @@ function setUp({
       return state.secrets;
     },
   };
+  const sandbox = new Sandbox(options);
   return {
-    sandbox: new Sandbox(options),
+    sandbox,
     state,
     r2,
     restart: async () => {
@@ -580,11 +588,25 @@ describe("workspace backups", () => {
     state.files = "one";
     await sandbox.saveWorkspace();
     state.files = "two";
+    vi.setSystemTime(Date.now() + 37 * 60_000);
     state.packFails = true;
     await expect(sandbox.saveWorkspace()).rejects.toThrow("it broke");
     expect([...r2]).toEqual([[FIRST, "one"]]);
     expect(state.record?.r2Key).toBe(FIRST);
-    expect(state.notices).toEqual([expect.stringContaining("failed")]);
+    expect(state.warnings).toEqual([expect.stringContaining("37 min ago")]);
+    expect(state.warnings[0]).toContain("Pushing");
+  });
+
+  it("leaves a failed first idle backup running for the agent to rescue its work", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    sandbox.noteWork();
+    state.packFails = true;
+    vi.setSystemTime(sandbox.restsAt);
+    expect(await sandbox.rest()).toBeGreaterThan(Date.now());
+    expect(state.warnings).toEqual([expect.stringContaining("no earlier backup")]);
+    expect(state.running).toBe(true);
+    expect(state.unsaved).toBe(true);
   });
 
   it.each(["same", "upgrade", "expired", "unavailable"])(

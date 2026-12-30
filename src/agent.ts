@@ -768,6 +768,7 @@ export class Agent extends DurableObject<Env> {
           } else {
             await this.ctx.storage.put("workspace", record);
           }
+          ctx.storage.kv.delete("backupWarning");
         },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
@@ -781,7 +782,10 @@ export class Agent extends DurableObject<Env> {
           get: () => ctx.storage.kv.get<boolean>("workspaceRestoring") === true,
           set: (restoring) => ctx.storage.kv.put("workspaceRestoring", restoring),
         },
-        tellAgent: (text) => {
+        tellAgent: (text, urgent) => {
+          if (urgent === "backup" && this.#wakeForBackup(text)) {
+            return;
+          }
           const earlier = ctx.storage.kv.get<string>("sandboxNotice");
           if (earlier === undefined || !earlier.includes(text)) {
             ctx.storage.kv.put(
@@ -1476,6 +1480,44 @@ export class Agent extends DurableObject<Env> {
 
   webBlocked(): void {
     this.ctx.storage.kv.put("webBlocked", true);
+  }
+
+  #wakeForBackup(text: string): boolean {
+    const { kv } = this.ctx.storage;
+    const record = kv.get<AgentRecord>("record");
+    if (!record || record.id === signInMachine(record.owner) || kv.get("stopped")) {
+      return false;
+    }
+    if (kv.get("backupWarning") !== undefined) {
+      return true;
+    }
+    const id = crypto.randomUUID();
+    kv.put("backupWarning", id);
+    this.sandbox.noteActivity();
+    this.ctx.waitUntil(
+      this.#settleInOrder(async () => {
+        if (kv.get("backupWarning") !== id || kv.get("stopped")) {
+          return;
+        }
+        try {
+          await this.#submit({
+            id,
+            owner: record.owner,
+            source: "watchdog",
+            requester: "sandbox",
+            author: "Sandbox",
+            steer: true,
+            text,
+          });
+        } catch (error) {
+          if (kv.get("backupWarning") === id) {
+            kv.delete("backupWarning");
+          }
+          throw error;
+        }
+      }),
+    );
+    return true;
   }
 
   #takeSandboxNotice(): string | undefined {
