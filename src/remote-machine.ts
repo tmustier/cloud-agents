@@ -273,6 +273,9 @@ ${SAMPLE_MEMORY}`;
     const lease = this.lease;
     if (lease) {
       const response = await this.options.call({ action: "pause", id: lease.id });
+      if (!response.ok && response.status !== 404) {
+        throw new Error(`${this.label} pause failed (HTTP ${response.status})`);
+      }
       this.#keep(response.status === 404 ? undefined : { ...lease, until: 0 });
     }
   }

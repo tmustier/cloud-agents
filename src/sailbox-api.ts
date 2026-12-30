@@ -162,8 +162,9 @@ export async function sailboxRequest(
       return processRequest(url, call.request, headers, send);
     }
     if (call.action !== "connect") {
-      // Sail counts sleep toward idle termination, but not pause. Both preserve memory.
-      const action = call.action === "pause" ? "sleep" : "terminate";
+      // Late process requests can wake a sleeping Sailbox. Only an explicit resume can wake a paused one.
+      // https://docs.sailresearch.com/sailboxes-lifecycle
+      const action = call.action === "pause" ? "pause" : "terminate";
       const response = await send(`${url}/${action}`, { ...options, method: "POST" });
       if (response.status === 404) {
         await response.body?.cancel();
@@ -176,7 +177,7 @@ export async function sailboxRequest(
       if (info.status === "terminated") {
         return forget(action === "terminate" ? 204 : 404);
       }
-      if (action === "sleep" && info.status === "sleeping") {
+      if (action === "pause" && info.status === "paused") {
         return new Response(null, { status: 204 });
       }
       throw new Error(`Sailbox ${action} incomplete`);

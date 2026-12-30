@@ -47,10 +47,10 @@ function fixture(...answers: Array<Response>) {
   };
 }
 
-it("binds a network-isolated machine, sleeps with memory and forgets only after termination", async () => {
-  const sleeping = { ...info, status: "sleeping" };
+it("binds a network-isolated machine, pauses with memory and forgets only after termination", async () => {
+  const paused = { ...info, status: "paused" };
   const { requests, call, control } = fixture(
-    ...[app, info, info, sleeping, sleeping, info, { ...info, status: "terminated" }].map((v) =>
+    ...[app, info, info, paused, paused, info, { ...info, status: "terminated" }].map((v) =>
       Response.json(v),
     ),
   );
@@ -78,7 +78,7 @@ it("binds a network-isolated machine, sleeps with memory and forgets only after 
   expect(requests.slice(1).map((r) => `${r.method} ${r.url}`)).toEqual([
     `POST ${url}`,
     `GET ${url}/${id}`,
-    `POST ${url}/${id}/sleep`,
+    `POST ${url}/${id}/pause`,
     `GET ${url}/${id}`,
     `POST ${url}/${id}/resume`,
     `POST ${url}/${id}/terminate`,
@@ -146,4 +146,21 @@ it("treats retained terminal records as missing machines", async () => {
   await control.sailboxAccess("agent", id);
   expect((await call({ action: "connect", id })).status).toBe(404);
   expect(await control.sailboxAccess("agent")).toBeUndefined();
+});
+
+it("rejects a wakeable sleep as a pause confirmation and can still resume older sleeping machines", async () => {
+  const sleeping = { ...info, status: "sleeping" };
+  const { control, call, requests } = fixture(
+    Response.json(sleeping),
+    Response.json(sleeping),
+    Response.json(info),
+  );
+  await control.sailboxAccess("agent", id);
+  await expect(call({ action: "pause", id })).rejects.toThrow("Sailbox pause incomplete");
+  expect(await (await call({ action: "connect", id })).json()).toEqual({
+    id,
+    cpu: 2,
+    memory: 3072,
+  });
+  expect(requests.at(-1)?.url).toBe(`${url}/${id}/resume`);
 });
