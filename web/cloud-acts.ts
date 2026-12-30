@@ -173,7 +173,8 @@ function act(): void {
   }
   for (const cloud of clouds) {
     if (cloud.matches('.busy[data-face="busy"]')) {
-      moving.push(...juggle(cloud, Math.random() * APART_MS));
+      // One that was just tapped juggles already.
+      moving.push(...(juggling.get(cloud) ?? juggle(cloud, Math.random() * APART_MS)));
     }
   }
   const length = Math.max(ALONE_MS, ...moving.map(endOf));
