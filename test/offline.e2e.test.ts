@@ -3770,6 +3770,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets the big cloud on Focus be pressed to squish and released to pop and scatter flyers", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const hero = `document.querySelector(".hero")`;
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${hero}?.checkVisibility() && ${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${hero}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No big cloud on Focus");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      await page.touch("touchMove", x + 36, y + 6);
+      await page.touch("touchEnd");
+      await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      await until(
+        `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
+      );
+      await until(`${flyer}.dataset.flying === undefined`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {
@@ -7227,7 +7265,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await endsBy(488, 741);
       await leaves(488);
       await endsBy(400, 488);
-      await page.run(`${BOX}.blur()`);
+      // iOS takes the focus from the box between a press and its click, which has to find what was pressed.
+      expect(
+        await page.run(`(() => {
+          const model = document.querySelector('.start [aria-label="Model"]');
+          const { top } = model.getBoundingClientRect();
+          ${BOX}.blur();
+          model.focus();
+          return model.getBoundingClientRect().top - top;
+        })()`),
+      ).toEqual({ value: 0 });
       await leaves(874);
       await endsBy(741, 874);
       // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
@@ -7279,6 +7326,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
           .find((one) => one.textContent === "Off").click()`,
+      );
+      await until(
+        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+          .map((one) => one.getAttribute("aria-pressed")).join() === "false,true"`,
       );
       await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
       await worker.api("PUT", "/app-events", { on: true });
@@ -8398,6 +8449,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
     } finally {
       await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
+    }
+  });
+
+  it("picks a paired runner and working folder on New agent and starts it on that runner", async () => {
+    const runnerId = `mac-${Date.now().toString(36)}`;
+    const runnerName = "Work Mac";
+    const defaultCwd = "/Users/ada/work";
+    const customCwd = "/Users/ada/work/app";
+    let createdId: string | undefined;
+    try {
+      await worker.api("POST", "/runners", {
+        id: runnerId,
+        name: runnerName,
+        defaultCwd,
+      });
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(
+          `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"] .gist')?.textContent === ${JSON.stringify(runnerName)}`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Project"]')?.textContent === "No project"`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(defaultCwd)}`,
+        );
+        await fresh.press('.start [aria-label="Working folder"]');
+        await fresh.until(`document.querySelector('.folder-form input') !== null`);
+        await fresh.page.run(`(() => {
+          const input = document.querySelector('.folder-form input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(customCwd)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await fresh.press('.folder-form button[type="submit"]');
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(customCwd)}`,
+        );
+        const task = `Run on runner ${runnerId}`;
+        await fresh.send(task);
+        await fresh.until(`location.pathname === "/"`);
+        const created = await vi.waitUntil(
+          async () => (await rows("/agents")).find((row) => row["task"] === task),
+          WAIT,
+        );
+        expect(created?.["target"]).toBe(`runner:${runnerId}`);
+        expect(created?.["cwd"]).toBe(customCwd);
+        createdId = typeof created?.["id"] === "string" ? created["id"] : undefined;
+      });
+    } finally {
+      if (createdId !== undefined) {
+        await worker.api("POST", `/agents/${createdId}/stop`).catch(() => {});
+      }
+      await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
     }
   });
 });
