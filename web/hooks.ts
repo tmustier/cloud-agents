@@ -27,6 +27,7 @@ import { ownerSignal } from "./owner.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { pageAt } from "../src/page-route.ts";
 import { arriveAt, placeAt, placePath } from "./places.ts";
 import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
@@ -278,39 +279,29 @@ function onMove(listener: () => void) {
   };
 }
 
-/** `/models` is a call of the token API. */
-export const MODELS_PATH = "/settings/models";
+export { MODELS_PATH } from "../src/page-route.ts";
 
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found =
-    /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)|file\/([\w-]+)))?$/.exec(path);
-  const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
-  const fresh = path === "/new";
+  const page = pageAt(path);
+  const fresh = page?.screen === "new";
   const project = fresh ? searchParams.get("project") : null;
-  const place = placeAt(path);
-  const route: Route = {
-    path,
-    changes: found?.[2] === "changes",
-    desktop: found?.[2] === "desktop",
-    started: found?.[2] === "agents",
-    fresh,
-    models: path === MODELS_PATH,
-    cost: path === "/cost" || path === "/usage",
-    settings: settings !== null && path !== MODELS_PATH,
-    ...(place !== undefined && { place }),
-    ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),
-    ...(project !== null && project !== "" && { project }),
-  };
-  if (found?.[1] === undefined) {
-    return route;
-  }
-  const inside = { ...route, id: found[1] };
   return {
-    ...inside,
-    ...(found[3] !== undefined && { portal: Number(found[3]) }),
-    ...(found[4] !== undefined && { file: found[4] }),
+    path,
+    id: page?.id,
+    changes: page?.view === "changes",
+    desktop: page?.view === "desktop",
+    started: page?.view === "agents",
+    portal: page?.portal,
+    file: page?.file,
+    fresh,
+    place: page?.place,
+    models: page?.screen === "models",
+    cost: page?.screen === "cost",
+    settings: page?.screen === "settings",
+    settingsPart: page?.settingsPart,
+    ...(project !== null && project !== "" && { project }),
   };
 }
 

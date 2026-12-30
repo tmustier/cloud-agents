@@ -1,7 +1,6 @@
+import { pageAt } from "./page-route";
 import type { PortalPlace } from "./portals";
 
-export const PAGE_PATH =
-  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|portal\/\d{1,5}))?$)/;
 const FILE =
   /^\/(?:assets\/[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
@@ -74,15 +73,16 @@ const PAGE_HEADERS = {
 };
 
 export type WebRequest =
-  | { kind: "page" }
+  | { kind: "page"; chatId?: string }
   | { kind: "file" }
   | { kind: "portal"; place: PortalPlace; path?: string }
   | { kind: "api"; url: URL };
 
 /** What of the browser's page `url` asks for; undefined for the token API. */
 export function webRequest(url: URL, hasPortals = false): WebRequest | undefined {
-  if (PAGE_PATH.test(url.pathname)) {
-    return { kind: "page" };
+  const page = pageAt(url.pathname);
+  if (page !== undefined) {
+    return { kind: "page", chatId: page.id };
   }
   if (FILE.test(url.pathname)) {
     return { kind: "file" };

@@ -1,10 +1,6 @@
-// The page's service worker: opens the page from the device, shows what the Worker pushes and opens the agent it is about.
+import { pageAt } from "../src/page-route.ts";
 
 const CACHE = "page";
-/** What the Worker answers with the page (`src/web.ts`). */
-const PAGE =
-  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|portal\/\d{1,5}))?$)/;
-
 const MATCH = { ignoreSearch: true, ignoreVary: true };
 const kept = async (path) => (await caches.open(CACHE)).match(path, MATCH);
 
@@ -92,7 +88,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (request.mode === "navigate") {
-    if (PAGE.test(pathname)) {
+    if (pageAt(pathname) !== undefined) {
       event.respondWith(wholePage().then((page) => page ?? fetch(request)));
     }
   } else if (pathname.startsWith("/assets/")) {

@@ -40,7 +40,6 @@ import { liveCall } from "./live-call.ts";
 import {
   back,
   go,
-  MODELS_PATH,
   showInstead,
   useAgents,
   useRead,
@@ -70,6 +69,7 @@ import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
+import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
@@ -88,22 +88,20 @@ const [ScheduledView, loadScheduled] = screen(
   async () => (await import("./scheduled-view.tsx")).ScheduledView,
 );
 
-if (location.pathname.startsWith("/a/")) {
-  void loadChat();
-} else if (location.pathname === "/new") {
-  void loadNewAgent();
-} else if (location.pathname === "/" || location.pathname === "/focus") {
-  void loadFocus();
-} else if (location.pathname === "/scheduled") {
-  void loadScheduled();
-} else if (location.pathname === "/archive") {
-  void loadArchive();
-} else if (location.pathname === MODELS_PATH) {
-  void loadModels();
-} else if (location.pathname.startsWith("/settings")) {
-  void loadSettings();
-} else if (location.pathname === "/cost" || location.pathname === "/usage") {
-  void loadCost();
+const first = pageAt(location.pathname);
+if (first !== undefined) {
+  const load = {
+    chat: loadChat,
+    new: loadNewAgent,
+    threads: loadFocus,
+    focus: loadFocus,
+    scheduled: loadScheduled,
+    archive: loadArchive,
+    models: loadModels,
+    settings: loadSettings,
+    cost: loadCost,
+  };
+  void load[first.screen]();
 }
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
