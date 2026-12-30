@@ -273,14 +273,11 @@ async function found(chrome, page, asked) {
     }
     if (Date.now() > until) {
       const missing = secret === undefined ? asked.label : asked.idLabel;
-      const now = (await inEach(chrome, page, call("describe", asked.before)))
-        .filter((text) => text !== "")
-        .join(" | ");
       throw new Refusal(
         `Nothing that looks like ${secret === undefined ? "a secret" : "an ID"} stands beside "${missing}". ${
           asked.isPressed
-            ? `The button was pressed, so call again without press, with the label as the page has it. New on the page: ${now === "" ? "nothing" : now.slice(0, 1500)}`
-            : `On the page: ${now.slice(0, 1500)}`
+            ? "The button was pressed, so check the label in the desktop (the value may already be hidden behind dots) and call again without press."
+            : "Check the exact label on the page in the desktop and call again."
         }`,
       );
     }

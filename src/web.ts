@@ -105,11 +105,21 @@ export function webRequest(url: URL, hasPortals = false): WebRequest | undefined
   return undefined;
 }
 
+const SIDE_EFFECTING_GET = new RegExp(String.raw`^\/(?:voice\/voices|${AGENT}\/files)$`);
+
+function isSameOriginGet(request: Request, inner: URL): boolean {
+  return (
+    request.headers.get("sec-fetch-site") === "same-origin" ||
+    request.headers.get("origin") === inner.origin
+  );
+}
+
 /**
  * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
  * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
  * members and its default for sharing. It reaches no tokens, jobs, terminals or logs, and cannot add or revoke runners.
- * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
+ * The browser sends the login by itself, so a change, a socket, or a container-waking/state-changing GET must also come
+ * from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {
   if (request.headers.get("upgrade") !== null) {
@@ -119,7 +129,13 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
   } else if (CALLS.get(request.method)?.test(inner.pathname) !== true) {
     return "not available here";
   } else if (request.method === "GET") {
-    return undefined;
+    const wakesOrMutates =
+      SIDE_EFFECTING_GET.test(inner.pathname) ||
+      (inner.pathname.startsWith("/drafts/") && inner.searchParams.has("revision"));
+    if (!wakesOrMutates) {
+      return undefined;
+    }
+    return isSameOriginGet(request, inner) ? undefined : "sent from another site";
   }
   return request.headers.get("origin") === inner.origin ? undefined : "sent from another site";
 }

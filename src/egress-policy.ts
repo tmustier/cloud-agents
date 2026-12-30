@@ -162,15 +162,339 @@ function decodePath(rawPath: string): string | undefined {
   return decoded.join("/").toLowerCase();
 }
 
-const GITHUB_PROTECTED_GRAPHQL_MUTATIONS =
-  /\b(?:createCommitOnBranch|updateRef|updateRefs|createRef|deleteRef|createBranchProtectionRule|updateBranchProtectionRule|deleteBranchProtectionRule|createRepositoryRuleset|updateRepositoryRuleset|deleteRepositoryRuleset|updateRepository|deleteRepository|transferRepository|createDeployment|createEnvironment|updateEnvironment|deleteEnvironment|mergeBranch|mergePullRequest|updatePullRequestBranch|enablePullRequestAutoMerge)\b/i;
+const ALLOWED_GITHUB_GRAPHQL_MUTATIONS = new Set([
+  "createPullRequest",
+  "updatePullRequest",
+  "closePullRequest",
+  "reopenPullRequest",
+  "markPullRequestReadyForReview",
+  "convertPullRequestToDraft",
+  "addPullRequestReview",
+  "submitPullRequestReview",
+  "dismissPullRequestReview",
+  "addPullRequestReviewComment",
+  "addPullRequestReviewThread",
+  "resolveReviewThread",
+  "unresolveReviewThread",
+  "addComment",
+  "updateIssueComment",
+  "deleteIssueComment",
+  "createIssue",
+  "updateIssue",
+  "closeIssue",
+  "reopenIssue",
+  "addLabelsToLabelable",
+  "removeLabelsFromLabelable",
+  "addAssigneesToAssignable",
+  "removeAssigneesFromAssignable",
+  "addReaction",
+  "removeReaction",
+  "createDiscussion",
+  "addDiscussionComment",
+  "deleteDiscussionComment",
+]);
 
-/** Strips GraphQL comments and string literals so operation/mutation field checks cannot be fooled by strings. */
-function stripGraphQLCommentsAndStrings(query: string): string {
-  return query
-    .replaceAll(/"""[\s\S]*?"""/g, '""')
-    .replaceAll(/"(?:\\.|[^"\\\r\n])*"/g, '""')
-    .replaceAll(/#[^\r\n]*/g, "");
+const GRAPHQL_PUNCTUATORS = new Set([
+  "!",
+  "$",
+  "&",
+  "(",
+  ")",
+  ":",
+  "=",
+  "@",
+  "[",
+  "]",
+  "{",
+  "|",
+  "}",
+]);
+
+/** Single-pass GraphQL lexer matching spec comment/string precedence so `# """` cannot hide mutations. */
+function tokenizeGraphQL(query: string): Array<string> | undefined {
+  const tokens: Array<string> = [];
+  let i = 0;
+  while (i < query.length) {
+    const ch = query[i] ?? "";
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "," || ch === "\uFEFF") {
+      i += 1;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < query.length && query[i] !== "\n" && query[i] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+    if (query.startsWith('"""', i)) {
+      i += 3;
+      let closed = false;
+      while (i < query.length) {
+        if (query.startsWith(String.raw`\"""`, i)) {
+          i += 4;
+          continue;
+        }
+        if (query.startsWith('"""', i)) {
+          i += 3;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        return undefined;
+      }
+      tokens.push('""');
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      let closed = false;
+      while (i < query.length) {
+        const cur = query[i] ?? "";
+        if (cur === "\r" || cur === "\n") {
+          return undefined;
+        }
+        if (cur === "\\") {
+          i += 2;
+          continue;
+        }
+        if (cur === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        return undefined;
+      }
+      tokens.push('""');
+      continue;
+    }
+    if (query.startsWith("...", i)) {
+      tokens.push("...");
+      i += 3;
+      continue;
+    }
+    if (GRAPHQL_PUNCTUATORS.has(ch)) {
+      tokens.push(ch);
+      i += 1;
+      continue;
+    }
+    if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch === "_") {
+      const start = i;
+      i += 1;
+      while (i < query.length) {
+        const c = query[i] ?? "";
+        if (
+          (c >= "A" && c <= "Z") ||
+          (c >= "a" && c <= "z") ||
+          (c >= "0" && c <= "9") ||
+          c === "_"
+        ) {
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      tokens.push(query.slice(start, i));
+      continue;
+    }
+    if ((ch >= "0" && ch <= "9") || ch === "-") {
+      const start = i;
+      i += 1;
+      while (i < query.length) {
+        const c = query[i] ?? "";
+        if (
+          (c >= "0" && c <= "9") ||
+          c === "." ||
+          c === "e" ||
+          c === "E" ||
+          c === "+" ||
+          c === "-"
+        ) {
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      tokens.push(query.slice(start, i));
+      continue;
+    }
+    return undefined;
+  }
+  return tokens;
+}
+
+function skipBalanced(
+  tokens: ReadonlyArray<string>,
+  start: number,
+  open: string,
+  close: string,
+): number | undefined {
+  if (tokens[start] !== open) {
+    return undefined;
+  }
+  let depth = 1;
+  let i = start + 1;
+  while (i < tokens.length && depth > 0) {
+    if (tokens[i] === open) {
+      depth += 1;
+    } else if (tokens[i] === close) {
+      depth -= 1;
+    }
+    i += 1;
+  }
+  return depth === 0 ? i : undefined;
+}
+
+function skipDirectives(tokens: ReadonlyArray<string>, start: number): number | undefined {
+  let i = start;
+  while (tokens[i] === "@") {
+    const name = tokens[i + 1];
+    if (name === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      return undefined;
+    }
+    i += 2;
+    if (tokens[i] === "(") {
+      const next = skipBalanced(tokens, i, "(", ")");
+      if (next === undefined) {
+        return undefined;
+      }
+      i = next;
+    }
+  }
+  return i;
+}
+
+/**
+ * Parses top-level GraphQL operations and extracts every root selection field of any `mutation`.
+ * Fails closed (`undefined`) on invalid syntax, subscriptions, or fragment spreads inside a mutation root.
+ */
+function inspectGraphQLMutations(
+  tokens: ReadonlyArray<string>,
+): { hasMutation: boolean; mutationFields: Array<string> } | undefined {
+  let i = 0;
+  let hasMutation = false;
+  const mutationFields: Array<string> = [];
+  if (tokens.length === 0) {
+    return undefined;
+  }
+  while (i < tokens.length) {
+    const head = tokens[i];
+    if (head === "{") {
+      const next = skipBalanced(tokens, i, "{", "}");
+      if (next === undefined) {
+        return undefined;
+      }
+      i = next;
+      continue;
+    }
+    if (head === "fragment") {
+      i += 1;
+      while (i < tokens.length && tokens[i] !== "{") {
+        if (tokens[i] === "(") {
+          const next = skipBalanced(tokens, i, "(", ")");
+          if (next === undefined) {
+            return undefined;
+          }
+          i = next;
+        } else {
+          i += 1;
+        }
+      }
+      const next = skipBalanced(tokens, i, "{", "}");
+      if (next === undefined) {
+        return undefined;
+      }
+      i = next;
+      continue;
+    }
+    if (head === "query") {
+      i += 1;
+      while (i < tokens.length && tokens[i] !== "{") {
+        if (tokens[i] === "(") {
+          const next = skipBalanced(tokens, i, "(", ")");
+          if (next === undefined) {
+            return undefined;
+          }
+          i = next;
+        } else {
+          i += 1;
+        }
+      }
+      const next = skipBalanced(tokens, i, "{", "}");
+      if (next === undefined) {
+        return undefined;
+      }
+      i = next;
+      continue;
+    }
+    if (head === "mutation") {
+      hasMutation = true;
+      i += 1;
+      if (tokens[i] !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(tokens[i] ?? "")) {
+        i += 1;
+      }
+      if (tokens[i] === "(") {
+        const next = skipBalanced(tokens, i, "(", ")");
+        if (next === undefined) {
+          return undefined;
+        }
+        i = next;
+      }
+      const afterDir = skipDirectives(tokens, i);
+      if (afterDir === undefined || tokens[afterDir] !== "{") {
+        return undefined;
+      }
+      i = afterDir + 1;
+      while (i < tokens.length && tokens[i] !== "}") {
+        if (tokens[i] === "...") {
+          return undefined;
+        }
+        let field = tokens[i];
+        if (field === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
+          return undefined;
+        }
+        i += 1;
+        if (tokens[i] === ":") {
+          field = tokens[i + 1];
+          if (field === undefined || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
+            return undefined;
+          }
+          i += 2;
+        }
+        mutationFields.push(field);
+        if (tokens[i] === "(") {
+          const next = skipBalanced(tokens, i, "(", ")");
+          if (next === undefined) {
+            return undefined;
+          }
+          i = next;
+        }
+        const afterFieldDir = skipDirectives(tokens, i);
+        if (afterFieldDir === undefined) {
+          return undefined;
+        }
+        i = afterFieldDir;
+        if (tokens[i] === "{") {
+          const next = skipBalanced(tokens, i, "{", "}");
+          if (next === undefined) {
+            return undefined;
+          }
+          i = next;
+        }
+      }
+      if (tokens[i] !== "}") {
+        return undefined;
+      }
+      i += 1;
+      continue;
+    }
+    return undefined;
+  }
+  return { hasMutation, mutationFields };
 }
 
 /** Whether `request` targets GitHub's GraphQL endpoint (`POST https://api.github.com/graphql`). */
@@ -184,7 +508,9 @@ export function isGitHubGraphQLRequest(method: string, host: string, path: strin
 
 /**
  * Whether a GitHub GraphQL request from an unrelated sandbox could mutate a protected repository.
- * Fails closed on malformed JSON; allows read-only queries and non-git/non-protected mutations (e.g. PR/issue creation on other repos).
+ * Uses a single-pass GraphQL lexer and a mutation root-field allowlist so comment/block-string differentials,
+ * aliases, fragment spreads, and opaque node-ID git/admin mutations fail closed while read queries and
+ * PR/issue collaboration mutations on other repos continue to work.
  */
 export function isGitHubGraphQLWriteBlocked(
   bodyText: string,
@@ -206,11 +532,21 @@ export function isGitHubGraphQLWriteBlocked(
   if (typeof query !== "string" || query.trim() === "") {
     return true;
   }
-  const stripped = stripGraphQLCommentsAndStrings(query);
-  if (!/\bmutation\b/i.test(stripped)) {
+  const tokens = tokenizeGraphQL(query);
+  if (tokens === undefined) {
+    return true;
+  }
+  const inspected = inspectGraphQLMutations(tokens);
+  if (inspected === undefined) {
+    return true;
+  }
+  if (!inspected.hasMutation) {
     return false;
   }
-  if (GITHUB_PROTECTED_GRAPHQL_MUTATIONS.test(stripped)) {
+  if (
+    inspected.mutationFields.length === 0 ||
+    inspected.mutationFields.some((field) => !ALLOWED_GITHUB_GRAPHQL_MUTATIONS.has(field))
+  ) {
     return true;
   }
   const lowerBody = bodyText.toLowerCase();

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cloudflareRequest } from "../src/cloudflare-deploy.ts";
 import {
@@ -10,7 +11,7 @@ import { parseAgentTarget } from "../src/runner-protocol.ts";
 import { SecretStore } from "../src/secret-store.ts";
 import { keptOf } from "../src/sessions.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
-import { Control, fake, nodeState, objects } from "./node-worker.ts";
+import { Control, Directory, fake, nodeState, objects } from "./node-worker.ts";
 import { Sessions } from "../src/sessions-db.ts";
 
 const env = fake<Env>({
@@ -94,6 +95,21 @@ describe("red-team structural hardening", () => {
       }),
       JSON.stringify({
         query: `mutation { addComment(input: { subjectId: "I_1", body: "example/cloud-agents" }) { clientMutationId } }`,
+      }),
+      // Parser differential: block-string delimiters inside `#` comments must not hide mutations.
+      JSON.stringify({
+        query: `# """\nmutation { createCommitOnBranch(input: { branch: { repositoryNameWithOwner: "example/cloud-agents", branchName: "main" } }) { commit { oid } } }\n# """`,
+      }),
+      // Aliased mutation field and fragment spread inside mutation root.
+      JSON.stringify({
+        query: `mutation { alias: createCommitOnBranch(input: {}) { commit { oid } } }`,
+      }),
+      JSON.stringify({
+        query: `fragment F on Mutation { createCommitOnBranch(input: {}) { commit { oid } } } mutation { ...F }`,
+      }),
+      // Non-allowlisted admin/collaborator mutation targeting by opaque node ID.
+      JSON.stringify({
+        query: `mutation { addCollaborator(input: { repositoryId: "R_kgDO123" }) { clientMutationId } }`,
       }),
     ]) {
       expect(isGitHubGraphQLWriteBlocked(payload, protectedRepos), payload).toBe(true);
@@ -318,5 +334,155 @@ describe("red-team structural hardening", () => {
     expect(allowed.status).toBe(200);
     expect(allowed.headers.get("content-type")).toBe("image/png");
     expect(allowed.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+  });
+
+  it("distinguishes non-default HTTPS ports in sandbox Chrome hostOf while allowing loopback ports", () => {
+    const raw = execFileSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `import { hostOf } from "./src/sandbox-chrome.mjs";
+console.log(JSON.stringify([
+  hostOf("https://approved.example/pay"),
+  hostOf("https://approved.example:8443/pay"),
+  hostOf("http://localhost:4173/pay"),
+  hostOf("http://evil.example/pay"),
+  hostOf("about:blank"),
+]));`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(raw)).toEqual([
+      "approved.example",
+      "approved.example:8443",
+      "localhost",
+      "",
+      "",
+    ]);
+  });
+
+  it("reports revoked and disabled-user web sessions as inactive in Directory", () => {
+    const state = nodeState("directory");
+    const directory = new Directory(state, env);
+    directory.upsertUser({ owner: "bob", displayName: "Bob", role: "member" });
+    const pairing = directory.createPairingCode("bob", "Phone");
+    expect(pairing).toBeDefined();
+    if (pairing === undefined) {
+      return;
+    }
+    const redeemed = directory.redeemPairingCode({ token: pairing.token });
+    expect(redeemed.ok).toBe(true);
+    if (!redeemed.ok) {
+      return;
+    }
+    const { id } = redeemed.session;
+    expect(directory.isWebSessionActive(id)).toBe(true);
+
+    directory.revokeWebSession(id, "bob", false);
+    expect(directory.isWebSessionActive(id)).toBe(false);
+
+    const pairing2 = directory.createPairingCode("bob", "Laptop");
+    expect(pairing2).toBeDefined();
+    if (pairing2 === undefined) {
+      return;
+    }
+    const redeemed2 = directory.redeemPairingCode({ token: pairing2.token });
+    expect(redeemed2.ok).toBe(true);
+    if (!redeemed2.ok) {
+      return;
+    }
+    expect(directory.isWebSessionActive(redeemed2.session.id)).toBe(true);
+    directory.disableUser("bob");
+    expect(directory.isWebSessionActive(redeemed2.session.id)).toBe(false);
+  });
+
+  it("returns an ApprovalConflict when a second approval submits different email edits", async () => {
+    const state = nodeState("control");
+    const c = new Control(state, env);
+    const agentId = c.spawnAgent({
+      owner: "ada",
+      requester: "ada",
+      name: "mailer",
+      task: "send",
+      model: "test",
+    }).record.id;
+    const key = "a".repeat(64);
+    await c.requestApproval(agentId, {
+      owner: "ada",
+      requester: "ada",
+      taskId: "t1",
+      key,
+      tool: "gmail__send_email",
+      argumentsJson: JSON.stringify({
+        to: ["bob@example.com"],
+        subject: "Hi",
+        body: "Original",
+      }),
+      draftJson: JSON.stringify({
+        mail: "gmail",
+        to: ["bob@example.com"],
+        subject: "Hi",
+        body: "Original",
+      }),
+      until: Date.now() + 60_000,
+    });
+
+    const first = c.decide(key, true, undefined, { agentId, taskId: "t1" }, undefined, {
+      body: "First edit",
+    });
+    expect("conflict" in first).toBe(false);
+
+    // Same edit is idempotent.
+    const same = c.decide(key, true, undefined, { agentId, taskId: "t1" }, undefined, {
+      body: "First edit",
+    });
+    expect("conflict" in same).toBe(false);
+
+    // Conflicting edit from a second tab returns a conflict instead of silently dropping it.
+    const different = c.decide(key, true, undefined, { agentId, taskId: "t1" }, undefined, {
+      body: "Second edit",
+    });
+    expect("conflict" in different).toBe(true);
+  });
+
+  it("inherits Antigravity runner-approval lineage through children and grandchildren", () => {
+    const state = nodeState("control");
+    const c = new Control(state, env);
+    const agyParent = c.spawnAgent({
+      owner: "ada",
+      requester: "ada",
+      name: "agy",
+      task: "root",
+      model: "antigravity/gemini-4-neon",
+    }).record.id;
+    const claudeChild = c.spawnAgent({
+      owner: "ada",
+      requester: agyParent,
+      parentId: agyParent,
+      name: "child",
+      task: "sub",
+      model: "anthropic/claude-opus-5-5",
+    }).record.id;
+    const codexGrandchild = c.spawnAgent({
+      owner: "ada",
+      requester: claudeChild,
+      parentId: claudeChild,
+      name: "grandchild",
+      task: "sub2",
+      model: "openai-codex/gpt-6.3-astra",
+    }).record.id;
+    const independent = c.spawnAgent({
+      owner: "ada",
+      requester: "ada",
+      name: "claude",
+      task: "direct",
+      model: "anthropic/claude-opus-5-5",
+    }).record.id;
+
+    expect(c.hasAntigravityLineage("ada", agyParent)).toBe(true);
+    expect(c.hasAntigravityLineage("ada", claudeChild)).toBe(true);
+    expect(c.hasAntigravityLineage("ada", codexGrandchild)).toBe(true);
+    expect(c.hasAntigravityLineage("ada", independent)).toBe(false);
   });
 });

@@ -67,7 +67,7 @@ export const hostOf = (url) => {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === "https:") {
-      return parsed.hostname;
+      return parsed.port === "" ? parsed.hostname : parsed.host;
     }
     if (parsed.protocol === "http:" && isLoopback(parsed.hostname)) {
       return parsed.hostname;

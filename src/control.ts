@@ -45,7 +45,14 @@ import { ImageCooling } from "./image-cooling";
 import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
-import { approvalToDecide, changesOn, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
+import {
+  ApprovalConflict,
+  approvalToDecide,
+  changesOn,
+  onlyCall,
+  viewOf,
+  WHOLE_KEY,
+} from "./approvals";
 import type {
   ApprovalAsk,
   ApprovalDecision,
@@ -908,6 +915,24 @@ export class Control extends DurableObject<Env> {
     }
     this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });
     return true;
+  }
+
+  /** Whether `agentId` or any ancestor in its spawn chain runs an Antigravity sandbox. */
+  hasAntigravityLineage(owner: string, agentId: string): boolean {
+    const visited = new Set<string>();
+    let currentId: string | undefined = agentId;
+    while (currentId !== undefined && !visited.has(currentId)) {
+      visited.add(currentId);
+      const record = this.agent(owner, currentId);
+      if (record === undefined) {
+        return false;
+      }
+      if (usesAntigravity(owner, currentId, record)) {
+        return true;
+      }
+      currentId = record.parentId;
+    }
+    return false;
   }
 
   antigravitySignIn(owner: string, agentId: string): string | undefined {
@@ -2319,19 +2344,29 @@ export class Control extends DurableObject<Env> {
       { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
     );
-    const changes =
-      edit === undefined || decision !== undefined
+    const requestedChanges =
+      edit === undefined
         ? undefined
         : changesOn({ argumentsJson, ...(draftJson !== undefined && { draftJson }) }, edit);
+    if (
+      decision !== undefined &&
+      JSON.stringify(requestedChanges ?? null) !== JSON.stringify(decision.edit ?? null)
+    ) {
+      throw new ApprovalConflict(
+        decision.edit !== undefined
+          ? "This call was already approved with different edits."
+          : "This call was already approved without edits.",
+      );
+    }
     const made = decision ?? {
       allow,
       at: now,
       ...(reason && { reason }),
-      ...(changes !== undefined && { edit: changes }),
+      ...(requestedChanges !== undefined && { edit: requestedChanges }),
     };
     if (decision === undefined) {
       this.ctx.storage.sql.exec(
-        "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
+        "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND decision IS NULL",
         JSON.stringify(made),
         slackActor ?? null,
         agentId,

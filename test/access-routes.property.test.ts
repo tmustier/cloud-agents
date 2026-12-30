@@ -67,14 +67,19 @@ it("keeps every account route behind sign-in, including a page left open by anot
   expect(objects.Control.getByName).not.toHaveBeenCalled();
 });
 
-it("offers the page just its own routes, and only from its own origin for changes and sockets", async () => {
+const isSideEffectingGet = (route: (typeof routes)[number]) =>
+  route.method === "GET" &&
+  (/^\/(?:voice\/voices|agents\/[^/]+\/files)$/.test(route.path) ||
+    (route.path.startsWith("/drafts/") && route.path.includes("revision=")));
+
+it("offers the page just its own routes, and only from its own origin for changes, sockets, and side-effecting GETs", async () => {
   for (const route of routes) {
     for (const socket of [true, false]) {
       const offered = route.via === (socket ? "socket" : "page");
       const label = `${route.method} ${route.path}${socket ? " (socket)" : ""}`;
       expect(pageRequest(route, origin, socket) === undefined, label).toBe(offered);
       expect(pageRequest(route, undefined, socket) === undefined, label).toBe(
-        offered && !socket && route.method === "GET",
+        offered && !socket && route.method === "GET" && !isSideEffectingGet(route),
       );
     }
   }
@@ -88,7 +93,8 @@ it("offers the page just its own routes, and only from its own origin for change
       (route, from) => {
         const socket = route.via === "socket";
         const allowed =
-          route.via !== "token" && (from === origin || (!socket && route.method === "GET"));
+          route.via !== "token" &&
+          (from === origin || (!socket && route.method === "GET" && !isSideEffectingGet(route)));
         expect(pageRequest(route, from, socket) === undefined).toBe(allowed);
       },
     ),

@@ -4,10 +4,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ -f .env ]; then
-  set -a
-  # shellcheck source=/dev/null
-  . ./.env
-  set +a
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git ls-files --error-unmatch .env >/dev/null 2>&1; then
+    echo "Not deploying: .env is tracked by git. Remove it from git (git rm --cached .env) before deploying." >&2
+    exit 1
+  fi
+  dotenv_exports="$(node -e '
+    const fs = require("node:fs");
+    const util = require("node:util");
+    const parsed = util.parseEnv(fs.readFileSync(".env", "utf8"));
+    const blocked = new Set(["WRANGLER_CI_OVERRIDE_NAME", "CLOUDFLARE_CI_OVERRIDE_WORKER_NAME"]);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (blocked.has(key) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      process.stdout.write(`export ${key}=\x27${String(value).replaceAll("\x27", "\x27\\\x27\x27")}\x27\n`);
+    }
+  ')"
+  eval "$dotenv_exports"
 fi
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in .env (see .env.example)}"
 export CLOUDFLARE_ACCOUNT_ID
@@ -39,10 +50,13 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   using_wrangler_token=1
 fi
 
+cf_curl() {
+  printf 'header = "authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -K - "$@"
+}
+
 if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" = cloud-agents ] && [ "${ALLOW_OUTDATED_DEPLOY:-}" != 1 ]; then
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then
-    existing_status="$(curl -sS -o /dev/null -w '%{http_code}' \
-      -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+    existing_status="$(cf_curl -sS -o /dev/null -w '%{http_code}' \
       "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/cloud-agents/settings" || echo 000)"
     if [ "$existing_status" != "404" ]; then
       if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
@@ -129,7 +143,7 @@ if [ -n "$secrets_file" ] && [ -f "$secrets_file" ]; then
 fi
 
 # Check prerequisites before slow container builds.
-subdomain_resp="$(curl -sS -w '\n%{http_code}' -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+subdomain_resp="$(cf_curl -sS -w '\n%{http_code}' \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")"
 subdomain_code="$(printf '%s' "$subdomain_resp" | tail -n1)"
 subdomain_body="$(printf '%s' "$subdomain_resp" | sed '$d')"
@@ -142,7 +156,7 @@ fi
 export WORKER_ORIGIN="https://${CLOUD_AGENTS_WORKER:-cloud-agents}.$subdomain.workers.dev"
 
 if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" = cloud-agents ] && [ -z "${WORKERS_CI:-}" ]; then
-  r2_resp="$(curl -sS -w '\n%{http_code}' -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  r2_resp="$(cf_curl -sS -w '\n%{http_code}' \
     "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets")"
   r2_code="$(printf '%s' "$r2_resp" | tail -n1)"
   r2_body="$(printf '%s' "$r2_resp" | sed '$d')"

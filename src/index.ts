@@ -2105,8 +2105,9 @@ async function answerApi(
       }
       if (request.method === "GET" && action === "stream") {
         const cursor = readTimelineCursor(url.searchParams);
+        const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
         return new Response(
-          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor),
+          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor, sessionId),
           {
             headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
           },
@@ -2169,9 +2170,13 @@ async function answerApi(
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
           return json({ error: "websocket upgrade required" }, 426);
         }
+        const sessionId = principal.authMode === "session" ? principal.sessionId : undefined;
         return await agent.fetch(
           new Request(`https://agent.internal/desktop/${channel}${url.search}`, {
-            headers: { upgrade: "websocket" },
+            headers: {
+              upgrade: "websocket",
+              ...(sessionId !== undefined && { "x-web-session-id": sessionId }),
+            },
           }),
         );
       }

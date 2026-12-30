@@ -90,9 +90,8 @@ export class Runner extends DurableObject<Env> {
     const attachment = readAttachment(daemon);
     if (
       activeHash === undefined ||
-      (attachment?.role === "daemon" &&
-        attachment.tokenHash !== undefined &&
-        attachment.tokenHash !== activeHash)
+      attachment?.role !== "daemon" ||
+      attachment.tokenHash !== activeHash
     ) {
       await this.disconnect("runner token invalid");
       return undefined;
@@ -287,6 +286,9 @@ export class Runner extends DurableObject<Env> {
           return;
         }
         if (ctrl.type === "hello") {
+          if ((await this.#daemonIfAuthorized(meta)) === undefined) {
+            return;
+          }
           ws.serializeAttachment({
             ...attachment,
             network: ctrl.capabilities.includes("network"),
@@ -463,6 +465,7 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
       typeof runnerId === "string" &&
       typeof connectedAt === "number"
     ) {
+      const tokenHash = value["tokenHash"];
       return {
         role: "daemon",
         epoch,
@@ -471,6 +474,7 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
         connectedAt,
         network: value["network"] === true,
         connect: value["connect"] === true,
+        ...(typeof tokenHash === "string" && { tokenHash }),
       };
     }
   }

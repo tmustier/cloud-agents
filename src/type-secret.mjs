@@ -192,23 +192,48 @@ async function redeemed(ticket) {
   return response.json();
 }
 
-await inChrome(async (chrome, { site, wholeCard, ticket, check }) => {
+await inChrome(async (chrome, { site, wholeCard, ticket, check, expectedFrameHost }) => {
   const page = await pageOf(chrome, site);
   const frames = await framesOf(chrome, page.sessionId);
   const on = hostOf(page.url);
   if (wholeCard) {
     const fields = await cardNumberFields(chrome, frames);
+    const primaryHost = hostOf(fields[0].frame.url);
+    if (primaryHost === "") {
+      throw new Refusal(
+        "The payment form frame has no HTTPS host, so nothing was typed. Ask your owner to pay in the desktop.",
+      );
+    }
     if (check) {
-      return "ready";
+      return `ready:${primaryHost}`;
+    }
+    const allowedHost = expectedFrameHost ?? on;
+    const matching = fields.filter(({ frame }) => hostOf(frame.url) === allowedHost);
+    if (matching.length === 0) {
+      throw new Refusal(
+        `The payment form frame (${primaryHost}) does not match the approved host (${allowedHost}), so nothing was typed.`,
+      );
     }
     const { card } = await redeemed(ticket);
-    const frame = await fillCard(chrome, frames, fields, card);
+    const frame = await fillCard(chrome, frames, matching, card);
     const owner = hostOf(frame.url);
     return `Card typed into the payment form on ${on}${owner === on ? "" : `, which belongs to ${owner}`}. Its fields show as dots.`;
   }
   const field = await focusedField(chrome, frames);
+  const fieldHost = hostOf(field.frame.url);
+  if (fieldHost === "") {
+    throw new Refusal(
+      "The focused field is not inside an HTTPS page or frame, so nothing was typed.",
+    );
+  }
   if (check) {
-    return "ready";
+    return `ready:${fieldHost}`;
+  }
+  const allowedHost = expectedFrameHost ?? on;
+  if (fieldHost !== allowedHost) {
+    throw new Refusal(
+      `The focused field frame (${fieldHost}) does not match the approved host (${allowedHost}), so nothing was typed.`,
+    );
   }
   if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD))) {
     throw new Refusal(

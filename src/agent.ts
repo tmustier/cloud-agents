@@ -1192,7 +1192,17 @@ export class Agent extends DurableObject<Env> {
                     return { block: typing.problem };
                   }
                   const able = await this.sandbox.typeSecret(typing);
-                  return able.ok ? undefined : { block: able.said };
+                  if (!able.ok) {
+                    return { block: able.said };
+                  }
+                  const frameHost = able.said.startsWith("ready:")
+                    ? able.said.slice("ready:".length).trim()
+                    : typing.site;
+                  this.ctx.storage.kv.put(
+                    `typedFrame:${typing.site}:${typing.wholeCard ? "card" : "text"}`,
+                    frameHost === "" ? typing.site : frameHost,
+                  );
+                  return undefined;
                 },
                 afterTool: async (_call, result) => {
                   const output = result.output ?? [];
@@ -1245,7 +1255,14 @@ export class Agent extends DurableObject<Env> {
                 if ("problem" in typing || !typing.approve) {
                   return false;
                 }
-                return { tool, args: { ...args, site: typing.site } };
+                const frameHost = this.ctx.storage.kv.get<string>(
+                  `typedFrame:${typing.site}:${typing.wholeCard ? "card" : "text"}`,
+                );
+                const shownSite =
+                  frameHost !== undefined && frameHost !== typing.site
+                    ? `${typing.site} (payment form: ${frameHost})`
+                    : typing.site;
+                return { tool, args: { ...args, site: shownSite } };
               }
               if (tool === KEEP_SECRET) {
                 const keeping = parseKeeping(args);
@@ -1264,12 +1281,25 @@ export class Agent extends DurableObject<Env> {
               if (tool === "claude_artifact" && args["action"] === "delete") {
                 return true;
               }
-              // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
+              // user-rule: 2026-12-30 — "yeah also do antigravity children i think.. technically this is correct; long term i would hope for a better solutuon. but clearly children should not be more trusted than the parent"
               if (tool === "agent_start" && typeof args["target"] === "string") {
                 try {
                   if (parseAgentTarget(args["target"]).kind === "runner") {
                     const current = await this.ctx.storage.get<AgentRecord>("record");
-                    return usesAntigravity(owner, agentId, current);
+                    if (
+                      usesAntigravity(owner, agentId, current) ||
+                      this.ctx.storage.kv.get<boolean>("hadAntigravity") === true
+                    ) {
+                      return true;
+                    }
+                    return await control
+                      .hasAntigravityLineage(owner, agentId)
+                      .catch((error: unknown) => {
+                        if (missingMethod(error, "hasAntigravityLineage")) {
+                          return false;
+                        }
+                        throw error;
+                      });
                   }
                 } catch {
                   // Invalid targets are rejected by agent_start itself without an approval card.
@@ -1701,10 +1731,14 @@ export class Agent extends DurableObject<Env> {
   }
 
   consumeAntigravityStart(owner: string, ticket: string): boolean {
-    return (
-      usesAntigravity(owner, this.#selfId(), this.ctx.storage.kv.get<AgentRecord>("record")) &&
-      this.#antigravity.consumeSignInTicket(ticket)
-    );
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
+    const allowed =
+      usesAntigravity(owner, this.#selfId(), record) &&
+      this.#antigravity.consumeSignInTicket(ticket);
+    if (allowed) {
+      this.ctx.storage.kv.put("hadAntigravity", true);
+    }
+    return allowed;
   }
 
   async #ownProviders(): Promise<OwnProviders> {
@@ -2986,7 +3020,14 @@ export class Agent extends DurableObject<Env> {
           return { isError: true, output: [{ type: "text", text: made.error }] };
         }
         this.ctx.storage.kv.put(TYPED, true);
-        const { ok, said } = await this.sandbox.typeSecret({ ...typing, ticket: made.ticket });
+        const frameKey = `typedFrame:${typing.site}:${typing.wholeCard ? "card" : "text"}`;
+        const expectedFrameHost = this.ctx.storage.kv.get<string>(frameKey) ?? typing.site;
+        this.ctx.storage.kv.delete(frameKey);
+        const { ok, said } = await this.sandbox.typeSecret({
+          ...typing,
+          ticket: made.ticket,
+          expectedFrameHost,
+        });
         return { isError: !ok, output: [{ type: "text", text: said }] };
       },
     };
@@ -5659,9 +5700,17 @@ export class Agent extends DurableObject<Env> {
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       case "/desktop/stream":
-        return this.#openDesktop("stream", searchParams.get("resume") === "1");
+        return this.#openDesktop(
+          "stream",
+          searchParams.get("resume") === "1",
+          request.headers.get("x-web-session-id") ?? undefined,
+        );
       case "/desktop/control":
-        return this.#openDesktop("control", searchParams.get("resume") === "1");
+        return this.#openDesktop(
+          "control",
+          searchParams.get("resume") === "1",
+          request.headers.get("x-web-session-id") ?? undefined,
+        );
       case "/antigravity-tunnel":
         return this.#openAntigravityTunnel(request);
       default:
@@ -6000,8 +6049,23 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  async #isWebSessionActive(sessionId: string): Promise<boolean> {
+    try {
+      return await exports.Directory.getByName("directory").isWebSessionActive(sessionId);
+    } catch (error: unknown) {
+      if (missingMethod(error, "isWebSessionActive")) {
+        return true;
+      }
+      return false;
+    }
+  }
+
   /** Connects a viewer to this agent's desktop. */
-  async #openDesktop(channel: DesktopChannel, resume: boolean): Promise<Response> {
+  async #openDesktop(
+    channel: DesktopChannel,
+    resume: boolean,
+    sessionId?: string,
+  ): Promise<Response> {
     if (!resume) {
       const { error } = await this.startDesktop();
       if (error !== undefined) {
@@ -6019,31 +6083,67 @@ export class Agent extends DurableObject<Env> {
     if (upstream === null) {
       return Response.json({ error: "the desktop did not answer" }, { status: 502 });
     }
-    if (channel === "stream") {
+    if (channel === "stream" && sessionId === undefined) {
       // Passed on as it is, so a slow viewer holds the gateway back, which then skips frames.
       return gateway;
     }
     const { 0: client, 1: server } = new WebSocketPair();
     const fields = new AbortController();
     let watching = false;
-    server.addEventListener("message", (event) => {
-      if (event.data !== FIELD_REQUEST) {
-        if (!isDesktopBookkeeping(event.data)) {
-          this.sandbox.noteInteraction();
-        }
+    let lastSessionCheck = Date.now();
+    const closeIfRevoked = async () => {
+      if (sessionId === undefined) {
         return;
       }
-      // Waymote closes a control socket on any command it doesn't recognise.
-      event.stopImmediatePropagation();
-      if (!watching) {
-        watching = true;
-        this.ctx.waitUntil(this.sandbox.watchDesktopFields(server, fields.signal));
+      if (!(await this.#isWebSessionActive(sessionId))) {
+        try {
+          server.close(1008, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
+        try {
+          upstream.close(1000, "session revoked");
+        } catch {
+          // Ignore already-closed socket.
+        }
       }
-    });
+    };
+    const sessionPoll =
+      sessionId === undefined
+        ? undefined
+        : setInterval(() => {
+            lastSessionCheck = Date.now();
+            void closeIfRevoked();
+          }, STREAM_PING_MS);
+    if (channel === "control") {
+      server.addEventListener("message", (event) => {
+        if (event.data !== FIELD_REQUEST) {
+          if (!isDesktopBookkeeping(event.data)) {
+            this.sandbox.noteInteraction();
+            if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+              lastSessionCheck = Date.now();
+              void closeIfRevoked();
+            }
+          }
+          return;
+        }
+        // Waymote closes a control socket on any command it doesn't recognise.
+        event.stopImmediatePropagation();
+        if (!watching) {
+          watching = true;
+          this.ctx.waitUntil(this.sandbox.watchDesktopFields(server, fields.signal));
+        }
+      });
+    }
     const joined = joinSockets(server, upstream);
-    server.send(FIELD_OFFER);
+    if (channel === "control") {
+      server.send(FIELD_OFFER);
+    }
     this.ctx.waitUntil(
       joined.then(() => {
+        if (sessionPoll !== undefined) {
+          clearInterval(sessionPoll);
+        }
         fields.abort();
         return this.sandbox.clientLeft();
       }),
@@ -6388,6 +6488,7 @@ export class Agent extends DurableObject<Env> {
   async timelineStream(
     argumentDeltas = false,
     cursor?: TimelineCursor,
+    sessionId?: string,
   ): Promise<ReadableStream<Uint8Array>> {
     const { watch, after } = await watchTimeline(
       this.harness.session(),
@@ -6400,10 +6501,27 @@ export class Agent extends DurableObject<Env> {
     const encoder = new TextEncoder();
     const feed = new TimelineFeed(argumentDeltas);
     let sent = Promise.resolve();
+    let lastSessionCheck = Date.now();
+    const ensureSession = async (): Promise<boolean> => {
+      if (sessionId === undefined) {
+        return true;
+      }
+      lastSessionCheck = Date.now();
+      const active = await this.#isWebSessionActive(sessionId);
+      if (!active) {
+        void watch.stop();
+      }
+      return active;
+    };
     /** Keeps the order of events, some of which wait for the times of their calls. */
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
+          if (sessionId !== undefined && Date.now() - lastSessionCheck >= 3000) {
+            if (!(await ensureSession())) {
+              return;
+            }
+          }
           const told =
             event.type === "snapshot"
               ? await this.#snapshot(event)
@@ -6416,7 +6534,12 @@ export class Agent extends DurableObject<Env> {
       return sent;
     };
     const ping = setInterval(() => {
-      writer.write(encoder.encode(": ping\n\n")).catch(() => {});
+      void (async () => {
+        if (!(await ensureSession())) {
+          return;
+        }
+        await writer.write(encoder.encode(": ping\n\n"));
+      })().catch(() => {});
     }, STREAM_PING_MS);
     void writer.closed.catch(() => {}).then(() => watch.stop());
     void watch.closed.then(() => {

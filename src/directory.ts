@@ -577,6 +577,22 @@ export class Directory extends DurableObject<Env> {
     };
   }
 
+  /** Whether a paired browser session is still unrevoked, unexpired, and belongs to an active user. */
+  isWebSessionActive(id: string): boolean {
+    const now = Date.now();
+    const row = this.ctx.storage.sql
+      .exec<{ id: string }>(
+        `SELECT s.id
+         FROM web_sessions s
+         JOIN users u ON u.owner = s.owner
+         WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL`,
+        id,
+        now,
+      )
+      .toArray()[0];
+    return row !== undefined;
+  }
+
   listWebSessions(owner?: string): Array<WebSessionRecord> {
     const rows =
       owner !== undefined

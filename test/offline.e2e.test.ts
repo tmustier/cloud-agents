@@ -1704,9 +1704,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
     const hint = await take({ press: "Create", label: "Secret value" });
     expect(hint).toContain("call again without press");
-    expect(hint).toContain(
-      "Client secret | [hidden, 28 characters]".replace("28", String(secret.length)),
-    );
+    expect(hint).toContain("check the label in the desktop");
+    expect(hint).not.toContain(secret);
     expect((await page.run("document.body.innerText")).value).not.toContain(secret);
     refuses = true;
     expect(await take({ label: "Client secret" })).toContain("No room. The page still has it");

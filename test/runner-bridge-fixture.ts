@@ -5,6 +5,9 @@ import { parseRunnerControlMessage } from "../src/runner-protocol.ts";
 const presence = vi.hoisted(() =>
   vi.fn(async (_owner: string, _id: string, _update: { online: boolean }) => {}),
 );
+const tokenHash = vi.hoisted(() =>
+  vi.fn<() => Promise<string | undefined>>(async () => "valid-hash"),
+);
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
     constructor(
@@ -16,7 +19,7 @@ vi.mock("cloudflare:workers", () => ({
     Control: {
       getByName: () => ({
         updateRunnerPresence: presence,
-        runnerTokenHash: async () => "valid-hash",
+        runnerTokenHash: tokenHash,
       }),
     },
   },
@@ -74,6 +77,8 @@ class Socket {
 
 beforeEach(() => {
   presence.mockClear();
+  tokenHash.mockReset();
+  tokenHash.mockResolvedValue("valid-hash");
   vi.stubGlobal(
     "WebSocketPair",
     class {
@@ -98,6 +103,8 @@ function request(sessionId?: string) {
   if (sessionId !== undefined) {
     headers.set("x-session-id", sessionId);
     headers.set("x-pi-env-token", "token");
+  } else {
+    headers.set("x-runner-token-hash", "valid-hash");
   }
   return new Request(`https://runner.internal/${sessionId ? "session" : "connect"}`, { headers });
 }
@@ -141,4 +148,4 @@ const hello = JSON.stringify({
 });
 const online = () => presence.mock.calls.map(([, , update]) => update.online);
 
-export { bridge, request, hello, online };
+export { bridge, request, hello, online, tokenHash };

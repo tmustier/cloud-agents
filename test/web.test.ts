@@ -124,10 +124,21 @@ describe("what the page may ask for", () => {
       "/a1/entries/4",
       "/a1/changes",
       "/a1/usage",
-      "/a1/files",
     ]) {
       expect(ask("GET", `/api/agents${path}`)).toBeUndefined();
     }
+    expect(ask("GET", "/api/agents/a1/files", { "sec-fetch-site": "same-origin" })).toBeUndefined();
+    expect(ask("GET", "/api/agents/a1/files")).toBe("sent from another site");
+    expect(ask("GET", "/api/agents/a1/files", { "sec-fetch-site": "cross-site" })).toBe(
+      "sent from another site",
+    );
+    expect(ask("GET", "/api/voice/voices", { "sec-fetch-site": "same-origin" })).toBeUndefined();
+    expect(ask("GET", "/api/voice/voices")).toBe("sent from another site");
+    expect(ask("GET", "/api/drafts/new")).toBeUndefined();
+    expect(
+      ask("GET", "/api/drafts/new?revision=", { "sec-fetch-site": "same-origin" }),
+    ).toBeUndefined();
+    expect(ask("GET", "/api/drafts/new?revision=")).toBe("sent from another site");
     for (const path of ["", "/a1/messages", "/a1/abort", "/a1/stop", "/a1/archive"]) {
       expect(ask("POST", `/api/agents${path}`, own)).toBeUndefined();
     }

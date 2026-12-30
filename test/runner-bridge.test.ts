@@ -1,6 +1,6 @@
 import { it, expect } from "vite-plus/test";
 import { encodeRunnerDataFrame } from "../src/runner-protocol.ts";
-import { bridge, request, hello, online } from "./runner-bridge-fixture.ts";
+import { bridge, request, hello, online, tokenHash } from "./runner-bridge-fixture.ts";
 
 it.each(["close", "error", "disconnect", "reconnect"] as const)(
   "ends both ready and waiting sessions on daemon %s",
@@ -103,3 +103,16 @@ for (const first of ["daemon", "agent"]) {
     },
   );
 }
+
+it("disconnects a hibernated daemon when its tokenHash no longer matches Control.runnerTokenHash", async () => {
+  const { runner, upgrade, wake } = bridge();
+  const daemon = await upgrade();
+  await daemon.message(runner, hello);
+  expect(runner.isOnline()).toBe(true);
+
+  // Rotate token on Control without calling Runner.disconnect (simulating a failed RPC).
+  tokenHash.mockResolvedValue("rotated-new-hash");
+  const woken = wake();
+  expect((await woken.fetch(request("a"))).status).toBe(503);
+  expect(daemon.readyState).not.toBe(WebSocket.OPEN);
+});

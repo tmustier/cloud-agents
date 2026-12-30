@@ -288,7 +288,12 @@ const forNode = (source: string): string =>
  * Where a secret is typed: on a page of `site`, as a `wholeCard` into its payment form or into the field with the
  * cursor. With a `ticket` it is typed; without, the sandbox only says whether it could be.
  */
-export type TypingRequest = { site: string; wholeCard: boolean; ticket?: string };
+export type TypingRequest = {
+  site: string;
+  wholeCard: boolean;
+  ticket?: string;
+  expectedFrameHost?: string;
+};
 
 /** What the scripts for a page of Chrome read. */
 type InChrome =
@@ -859,6 +864,7 @@ export class Sandbox {
     site,
     wholeCard,
     ticket,
+    expectedFrameHost,
   }: TypingRequest): Promise<{ ok: boolean; said: string }> {
     if (!this.#machine.desktop) {
       return NO_CHROME;
@@ -866,7 +872,14 @@ export class Sandbox {
     await this.ready();
     return this.#inChrome(
       typeSecretScript,
-      ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket },
+      ticket === undefined
+        ? { site, wholeCard, check: true }
+        : {
+            site,
+            wholeCard,
+            ticket,
+            ...(expectedFrameHost !== undefined && { expectedFrameHost }),
+          },
     );
   }
 

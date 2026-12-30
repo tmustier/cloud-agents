@@ -996,7 +996,7 @@ export function createOnboardingSurface(ctx: OnboardingContext): OnboardingSurfa
             token = await ctx.api.local.readValueFromCmd(args["tokenCmd"]);
           } else {
             throw new Error(
-              'Provide fromSecretsFile: true or tokenCmd (e.g. "op read ..." / "security find-generic-password ..."), or run `cloud-agents config <url> <token>` in your terminal.',
+              'Provide fromSecretsFile: true or tokenCmd (e.g. "op read ..." / "security find-generic-password ..."), or run `cloud-agents config <url> --token-stdin` (or `--token-file <path>`) in your terminal.',
             );
           }
         }

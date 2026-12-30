@@ -250,7 +250,7 @@ export function readAskingCall(
     : new Error("agentId and taskId must both say which call this is about");
 }
 
-class ApprovalConflict extends Error {
+export class ApprovalConflict extends Error {
   override name = "ApprovalConflict";
 }
 
