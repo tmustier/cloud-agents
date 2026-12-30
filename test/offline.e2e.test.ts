@@ -6446,7 +6446,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
-    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    const { page, until, send, shows, during } = await openPage(
+      "/new?project=none",
+      undefined,
+      `(() => {
+        if (!sessionStorage.getItem("slowNextList")) return;
+        const ask = window.fetch;
+        const held = new Promise(resolve => { window.releaseList = resolve; });
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/list")) await held;
+          return ask(input, init);
+        };
+      })()`,
+    );
     await during(async () => {
       await shows("Claude Opus");
       await page.run(`(() => {
@@ -6462,12 +6474,75 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Accepted during a reload");
       await until("window.hasTask === true");
-      await page.run("location.reload()");
+      await page.run('sessionStorage.setItem("slowNextList", "1"); location.reload()');
+      await shows("Slow connection");
+      const whileSlow = (await page.run(`${BOX}?.textContent`)).value;
+      await page.run("releaseList()");
       await until(
-        `!window.hasTask && document.querySelector('.start [aria-label="Model"]') !== null`,
+        `${rowNamed("Accepted during a reload")}?.querySelector("a[data-agent]") != null`,
       );
-      await shows("Accepted during a reload");
-      expect((await page.run(`${BOX}?.textContent`)).value).toBe("");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "accepted-reload.png"), await page.picture());
+      }
+      expect([whileSlow, (await page.run(`${BOX}?.textContent`)).value]).toEqual(["", ""]);
+    });
+  });
+
+  it("withdraws an untouched retry when the list confirms a start whose reply was lost", async () => {
+    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        const held = new Promise(resolve => { window.releaseList = resolve; });
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/list")) await held;
+          const response = await ask(input, init);
+          if (String(input) === "/api/agents" && init?.method === "POST" && response.ok) {
+            throw new TypeError("lost");
+          }
+          return response;
+        };
+      })()`);
+      await send("A late receipt");
+      await shows("Can’t reach the server.");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("A late receipt");
+      await page.run('releaseList(); window.dispatchEvent(new Event("online"))');
+      await until(`${rowNamed("A late receipt")}?.querySelector("a[data-agent]") != null`);
+      await until(`${BOX}.textContent === "" && !document.querySelector(".box .notice")`);
+    });
+  });
+
+  it("waits for the chat before recovering an interrupted send, keeping new words typed offline", async () => {
+    const id = await start("A chat without a connection");
+    await says(id, "assistant", "You said: A chat without a connection");
+    const key = crypto.randomUUID();
+    const { page, until, openRow, shows, write, during } = await openPage(
+      "/new?project=none",
+      undefined,
+      `(() => {
+        const ask = window.fetch;
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/agents/${id}/") && !window.connected) {
+            throw new TypeError("offline");
+          }
+          return ask(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await page.run(`sessionStorage.setItem("draft/${id}", JSON.stringify({
+        message: [], pending: [{ key: "${key}", message: ["On its way"] }], isSaved: false,
+      }))`);
+      await openRow(id);
+      await shows("Can’t reach the server.");
+      await until(`${BOX} !== null`);
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("");
+      await write("Something else");
+      await worker.api("POST", `/agents/${id}/messages`, { id: key, text: "On its way" });
+      await page.run("window.connected = true");
+      await shows("You said: On its way");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Something else");
     });
   });
 
