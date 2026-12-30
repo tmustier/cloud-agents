@@ -1114,7 +1114,7 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
               if (
                 tool === "agent_start" &&
                 typeof args["target"] === "string" &&

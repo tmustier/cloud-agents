@@ -148,6 +148,40 @@ describe("live-service security hardening", () => {
     expect(c.connectorToolGate("removed", "create_note", false)).toBeUndefined();
   });
 
+  it("tracks test copy owner activity for inactive cleanup", async () => {
+    const state = nodeState("control");
+    const c = new Control(state, env);
+    const runningId = c.spawnAgent({
+      owner,
+      requester: owner,
+      name: "runner",
+      task: "work",
+      model: "test",
+    }).record.id;
+    await c.recordTestCopy(runningId, "cloud-agents-test-demo");
+    expect(c.testCopyOwner("cloud-agents-test-demo")).toMatchObject({
+      agentId: runningId,
+      active: true,
+    });
+    c.reportAgentState(owner, runningId, {
+      status: "idle",
+      sandbox: false,
+      pendingApprovals: 0,
+      usageInput: 0,
+      usageOutput: 0,
+      usageCost: 0,
+      updatedAt: Date.now(),
+    });
+    expect(c.testCopyOwner("cloud-agents-test-demo")).toMatchObject({
+      agentId: runningId,
+      active: false,
+    });
+    await c.recordTestCopy("gone-agent", "cloud-agents-test-orphan");
+    expect(c.testCopyOwner("cloud-agents-test-orphan")).toMatchObject({
+      agentId: "gone-agent",
+      active: false,
+    });
+  });
   it("normalizes type_secret site in approval views and renders security cards cleanly", () => {
     const view = askView("type_secret", {
       secret: "CARD",

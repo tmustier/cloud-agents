@@ -216,13 +216,14 @@ const LIVE_D1_IDS = new Set(["00000000-0000-4000-8000-000000000006"]);
 // agent-default (not a user rule): 2026-12-30 — matches scripts/e2e-old-copies.mjs 24h cleanup window.
 const STALE_E2E_COPY_MS = 24 * 60 * 60 * 1000;
 
-export type TestCopyOwner = { agentId: string; deployedAt: number | null };
+export type TestCopyOwner = { agentId: string; deployedAt: number | null; active?: boolean };
 
 export type CloudflareRequestOptions = {
   agentId?: string;
   testCopyOwner?: (worker: string) => Promise<TestCopyOwner | undefined>;
   /** Told which test copy a request would delete. */
   deletes?: (worker: string) => void;
+  allowProtectedLogs?: () => Promise<boolean>;
 };
 
 function checkReadPath(pathname: string, account: string): void {
@@ -258,7 +259,7 @@ function checkReadPath(pathname: string, account: string): void {
   }
 }
 
-// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block sandbox queries of live cloud-agents logs.
+// agent-rule (not a user rule): 2026-12-30 — block sandboxes outside the service repo from querying live cloud-agents logs.
 function checkObservabilityQuery(operation: string, body: JsonObject): void {
   if (operation.endsWith("live-tail")) {
     const scriptName = body["scriptName"];
@@ -301,7 +302,7 @@ function checkObservabilityQuery(operation: string, body: JsonObject): void {
   );
 }
 
-// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to prevent one sandbox from overwriting another agent's test copy.
+// agent-rule (not a user rule): 2026-12-30 — prevent one sandbox from overwriting another agent's test copy or deleting an active run's copy.
 async function checkTestCopyOwnership(
   worker: string,
   method: string,
@@ -314,12 +315,16 @@ async function checkTestCopyOwnership(
   if (owner === undefined || owner.agentId === options.agentId) {
     return;
   }
+  const isInactiveDelete = method === "DELETE" && owner.active === false;
   const isStaleE2eDelete =
     method === "DELETE" &&
     worker.startsWith("cloud-agents-test-e2e-") &&
     owner.deployedAt !== null &&
     Date.now() - owner.deployedAt >= STALE_E2E_COPY_MS;
-  ensureAllowed(isStaleE2eDelete, `Test copy ${worker} belongs to another agent`);
+  ensureAllowed(
+    isInactiveDelete || isStaleE2eDelete,
+    `Test copy ${worker} belongs to another agent`,
+  );
 }
 
 function checkMigrations(value: unknown): void {
@@ -650,7 +655,9 @@ async function checkedRequest(
     )
   ) {
     const body = parseJsonObject(await request.text());
-    checkObservabilityQuery(operation, body);
+    if (!(await options?.allowProtectedLogs?.())) {
+      checkObservabilityQuery(operation, body);
+    }
     return json(body);
   }
   // `cf workers delete` resolves names to IDs, then deletes the Worker before its applications.

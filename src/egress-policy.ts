@@ -111,7 +111,7 @@ export function isCloudflareBuildsPath(host: string, path: string): boolean {
   );
 }
 
-// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to restrict sandbox Workers Builds requests to reads and retries.
+// agent-rule (not a user rule): 2026-12-30 — restrict sandbox Workers Builds requests to reads and retries.
 /** Only read calls and build retries may use a sandbox secret against Cloudflare's Workers Builds API. */
 export function buildsRequestAllowed(method: string, path: string): boolean {
   const upper = method.toUpperCase();

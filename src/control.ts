@@ -1342,9 +1342,26 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.repoOf(agentId);
   }
 
-  /** Who deployed a test copy Worker, and when. */
-  testCopyOwner(worker: string): { agentId: string; deployedAt: number | null } | undefined {
-    return this.#cloudflare.resources.deployerOf(worker);
+  /** Who deployed a test copy Worker, when, and whether that agent is still running or awaiting approval. */
+  testCopyOwner(
+    worker: string,
+  ): { agentId: string; deployedAt: number | null; active: boolean } | undefined {
+    const owner = this.#cloudflare.resources.deployerOf(worker);
+    if (owner === undefined) {
+      return undefined;
+    }
+    const row = this.ctx.storage.sql
+      .exec<{ status: string | null; archived_at: number | null }>(
+        "SELECT status, archived_at FROM agents WHERE id = ? LIMIT 1",
+        owner.agentId,
+      )
+      .toArray()[0];
+    const status = row === undefined ? undefined : parseRunState(row.status);
+    const active =
+      row !== undefined &&
+      row.archived_at === null &&
+      (status === "running" || status === "waiting_approval");
+    return { ...owner, active };
   }
 
   /** Prefers a repo-scoped api.github.com secret when present, falling back to the general GitHub login. */
@@ -1383,7 +1400,7 @@ export class Control extends DurableObject<Env> {
       : { error: problem };
   }
 
-  // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require approval when keep_secret overwrites an existing secret/app or creates a global secret.
+  // agent-rule (not a user rule): 2026-12-30 — require approval when keep_secret overwrites an existing secret/app or creates a global secret (prevents cross-repo env pivots and silent secret swaps).
   /** Whether a `keep_secret` call requires owner approval before running. */
   keepNeedsApproval(agentId: string, to: KeepIn): boolean {
     if (this.#cannotKeep(agentId, to) !== undefined) {
