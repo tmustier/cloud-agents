@@ -13,7 +13,7 @@ An example says what comes of one input that somebody thought of. A property say
 | When answers come, on every screen | `npm run test:loads` | `test/ui/watch-loads.ts`, `test/ui/screens.ts` |
 | Every order there is, of a small model | everystate, `npm run check:specs` | `specs/` |
 
-`npm test` runs each property with the same 100 cases every time, so that it fails for a change and not by chance. `npm run test:properties -- [words]` goes on with new cases for 20 seconds each (`PROPERTY_SECONDS`). A property's own `numRuns` counts only in `npm test`. A failure prints a seed and a path; `PROPERTY_SEED=… PROPERTY_PATH=… npm test -- <file> -t '<name>'` runs that case alone.
+`npm test` runs each property with the same 100 cases every time, so that it fails for a change and not by chance. `npm run test:properties -- [part of a file's name]` goes on with new cases for 20 seconds each (`PROPERTY_SECONDS`). A property's own `numRuns` counts only in `npm test`. A failure prints a seed and a path; `PROPERTY_SEED=… PROPERTY_PATH=… npm test -- <file> -t '<name>'` runs that case alone.
 
 ## What has worked
 
@@ -23,5 +23,7 @@ An example says what comes of one input that somebody thought of. A property say
 - **Inputs like the real ones.** Mostly plausible, some at the edge: empty, one, many, very long, emoji and combined characters, right to left, `__proto__`, the same time twice, a clock that goes back, a change to summer time.
 - **Let the real code run.** Replace the network, the clock and the platform, not the part that is tested.
 - **It stays quick.** All of `npm test` takes about a minute; a property file that takes a second or two there is no burden, and `test:properties` goes deeper.
+
+A test that needs a page without a browser goes in `test/dom/`, which has the browser's types, and starts with `// @vitest-environment jsdom`.
 
 Each area has a file here that says what holds and where it is tested.

@@ -259,7 +259,9 @@ export default defineConfig((run) => ({
         maxConcurrency: 100,
       }
     : {
-        include: ["test/**/*.test.ts"],
+        include: [
+          process.env["PROPERTY_SECONDS"] ? "test/**/*.property.test.ts" : "test/**/*.test.ts",
+        ],
         maxWorkers: testWorkers("unit"),
         exclude: ["test/**/*.e2e.test.ts"],
         // agent-default (not a user rule): 2026-12-29 — some start real programs, which took over Vitest's 5 s on a
