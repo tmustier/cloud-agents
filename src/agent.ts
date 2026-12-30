@@ -1,3 +1,4 @@
+import { CloudflareMachine, sandboxInstance } from "./cloudflare-machine";
 import { isDeepStrictEqual } from "node:util";
 import { sleepText, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
@@ -306,7 +307,7 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import { larger, rememberedSize, rememberSize } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
@@ -691,7 +692,7 @@ export class Agent extends DurableObject<Env> {
           }
         },
       },
-      container,
+      machine: new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE)),
       profile: {
         selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
         load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),
@@ -707,7 +708,6 @@ export class Agent extends DurableObject<Env> {
       },
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
-      instance: sandboxInstance(env.SANDBOX_INSTANCE),
       loadOwner: () => this.#owner(),
       usesSettings: () => ctx.storage.kv.get<boolean>("usesSandboxSettings") === true,
       loadSettings: async () => {

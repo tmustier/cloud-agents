@@ -44,13 +44,19 @@ import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 import type { ShellDeadline } from "./terminal";
 import { expireShell, openShell } from "./kept-shell";
-import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import { parseUsage, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, WakeReason } from "./sandbox-usage";
 import { larger, needs, SIZES } from "./sandbox-size";
 import type { Size, Upgrade } from "./sandbox-size";
-import { allocationUsd } from "./cloudflare-costs";
+import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
+import type { SandboxMachine } from "./sandbox-machine";
+export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
+
+function adaptive(instance: string): instance is Size {
+  return Object.hasOwn(SIZES, instance);
+}
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -66,64 +72,15 @@ const MINUTE_MS = 60 * 1000;
 export const BUSY_LOOK_MS = 60 * 1000;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
-type InstanceSize = NonNullable<Parameters<Container["start"]>[0]>["instance"];
-const INSTANCES = [
-  "lite",
-  "basic",
-  "compact",
-  "small",
-  "big",
-  "standard-1",
-  "standard-2",
-  "standard-3",
-  "standard-4",
-] as const;
-export type SandboxInstance = (typeof INSTANCES)[number];
-const INSTANCE = "compact";
-
-/**
- * The kernel's default refuses to reserve more than the machine has, which tools that reserve address space up front,
- * such as oxlint, do on a machine of 3 GiB. The machine is a VM of its own.
- */
-export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
-
-function adaptive(instance: SandboxInstance): instance is Size {
-  return instance in SIZES;
-}
-
-function sizeOf(instance: SandboxInstance): InstanceSize {
-  return adaptive(instance) ? SIZES[instance] : instance;
-}
-
-/** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
-export function sandboxInstance(value: string | undefined): SandboxInstance {
-  return INSTANCES.find((one) => one === value) ?? INSTANCE;
-}
-export const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 // agent-default (not a user rule): 2026-12-26 — how often an idle agent proves it still waits for its setup.
 const KEEP_ALIVE_MS = 30_000;
-const READY = "/run/sandbox-ready";
-/** Names the image the container runs. A deploy changes the bound image under a running one. */
-const IMAGE = "/run/sandbox-image";
 const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
-/** How long the machine waited for its requests to reach Egress, in ms. */
-const NETWORK_WAIT = "/run/sandbox-network-ms";
-/** One line per attempt that failed meanwhile: curl's exit code and the HTTP status, as `6:000`. */
-const NETWORK_FAILS = "/run/sandbox-network-fails";
-// agent-default (not a user rule): 2026-12-29 — how long a new machine waits for its network before going on without it.
-const NETWORK_WAIT_S = 60;
-
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
 
-/** Egress answers this name itself, with what a sandbox has in its environment. */
 /** Where a sandbox finds the knowledge base it loads. */
 export type KnowledgeBase = Pick<R2Bucket, "head" | "get">;
-
-export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
-/** Egress answers it at once, to say that the machine's requests reach it. */
-export const NETWORK_CHECK_PATH = "/network";
 
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
@@ -147,14 +104,6 @@ else
   rm -f ${SECRETS} ${SECRETS}.new
   exit $code
 fi`;
-/**
- * Cloudflare resets every connection a new machine makes, before any reaches Egress, for a few seconds after some starts,
- * and about 1 in 500 has none for a minute or more. Waiting here keeps the terminal, Chrome and the first command from
- * starting without a network, and what the attempts met says where they stopped.
- */
-const AWAIT_NETWORK = `begun=$(date +%s%3N); timeout ${NETWORK_WAIT_S} sh -c 'until h=$(curl -so /dev/null -w "%{http_code}" --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}); c=$?; [ $c -eq 0 ] && [ "$h" -ge 200 ] && [ "$h" -lt 300 ]; do echo "$c:$h" >> ${NETWORK_FAILS}; sleep 0.2; done'; echo $(($(date +%s%3N) - begun)) > ${NETWORK_WAIT}`;
-/** The wait, then what its failed attempts met, as `6:000x12 56:000x3`. */
-const READ_NETWORK_WAIT = `${AWAIT_READY}; cat ${NETWORK_WAIT}; echo; sort ${NETWORK_FAILS} 2>/dev/null | uniq -c | awk '{printf "%s%sx%s", (NR > 1 ? " " : ""), $2, $1}'`;
 /** A terminal asks for them itself, as Pi opens new ones without the agent's object. */
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
@@ -236,22 +185,6 @@ function writeShell(folder: string): string {
     `printf '#!/bin/sh\\nexec bash --rcfile /run/terminal.bashrc\\n' > ${SHELL_PATH} && chmod +x ${SHELL_PATH}`,
   ].join("\n");
 }
-
-const SHELL_ENV = {
-  HOME: "/root",
-  LANG: "C.UTF-8",
-  NODE_EXTRA_CA_CERTS: CA,
-  SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
-  REQUESTS_CA_BUNDLE: "/etc/ssl/certs/ca-certificates.crt",
-  // gh refuses to send authenticated API requests without a token; Egress replaces this placeholder.
-  GH_TOKEN: "added-by-egress",
-  GIT_TERMINAL_PROMPT: "0",
-  // Where container/desktop/desktop puts the screen, for programs with a window.
-  XDG_RUNTIME_DIR: "/run/desktop/xdg",
-  WAYLAND_DISPLAY: "wayland-0",
-  DISPLAY: ":0",
-  BASH_ENV: ENVIRONMENT,
-};
 
 // agent-default (not a user rule): 2026-12-27 — longest that typing a secret into a page may take.
 const TYPE_SECRET_TIMEOUT_S = 60;
@@ -367,17 +300,10 @@ export type SandboxActivity = {
   seenAt: number;
   shellUntil?: ShellDeadline;
   cpu: { at: number; used: number } | undefined;
-  instance: SandboxInstance;
+  instance: string;
 };
 
 type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) => Promise<void> };
-
-/**
- * The machine's first process, which gets every program whose parent has gone. Bash clears those away when they end, where
- * `sleep infinity` kept them all: one sandbox had 6,000, and what looks through the processes took minutes. It waits on a
- * pipe that nobody writes to, as `READ_LEFT` would take a child of it for something the agent started.
- */
-export const WAIT_FOREVER = `exec bash -c 'exec 3<> <(:); while :; do read -r -u 3; done'`;
 
 /** Processes of the browser and the desktop, by the name `ps` gives them, which never count as the agent's work. */
 const DESKTOP_PROGRAMS =
@@ -416,15 +342,14 @@ export function cpuOf(left: string): number | undefined {
 }
 
 /**
- * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
- * Persists `/workspace` via R2 tar+zstd backups, also while the agent works, with Cloudflare `snapshotContainer` as a fast path.
+ * Per-agent Linux sandbox spoken to over `pi-env` stdio.
+ * Persists `/workspace` via R2 tar+zstd backups, also while the agent works, with optional image-specific snapshots as a fast path.
  */
 export class Sandbox {
-  readonly #container: Container;
+  readonly #machine: SandboxMachine;
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
-  readonly #instance: SandboxInstance;
   readonly #usesSettings: () => boolean;
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
@@ -487,15 +412,14 @@ export class Sandbox {
   readonly #size: SizeMemory;
   readonly #sleep: () => SandboxSleep;
   /** The size of the machine that runs, or last ran. */
-  #running: SandboxInstance;
+  #running: string;
   #startedAt: number | undefined;
 
   constructor(options: {
-    container: Container;
+    machine: SandboxMachine;
     profile: ProfileAccess;
     id: string;
     agentId: string;
-    instance: SandboxInstance;
     usesSettings: () => boolean;
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
@@ -536,7 +460,7 @@ export class Sandbox {
     this.#keepActivity = options.activity.put;
     const activity = options.activity.get();
     this.#seenAt = activity?.seenAt ?? 0;
-    if (options.container.running && activity) {
+    if (options.machine.running && activity) {
       this.#startedAt = activity.startedAt;
       this.#workedAt = activity.workedAt;
       this.#agentWorkedAt = activity.agentWorkedAt ?? activity.workedAt;
@@ -545,20 +469,20 @@ export class Sandbox {
     }
     this.#sleep = options.sleep ?? (() => USUAL_SLEEP);
     this.#record = options.record ?? (() => {});
-    this.#size = options.size ?? { preferred: async () => INSTANCE, remember: async () => {} };
-    this.#running = options.container.running && activity ? activity.instance : options.instance;
+    this.#size = options.size ?? { preferred: async () => "compact", remember: async () => {} };
+    this.#running =
+      options.machine.running && activity ? activity.instance : options.machine.instance;
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
     this.#secrets = options.secrets;
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
-    this.#container = options.container;
-    this.#profile = new SandboxProfile(options.container, options.profile, options.tellAgent);
+    this.#machine = options.machine;
+    this.#profile = new SandboxProfile(options.machine, options.profile, options.tellAgent);
     this.#kb = options.kb;
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
-    this.#instance = options.instance;
     this.#usesSettings = options.usesSettings;
     this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
@@ -588,7 +512,7 @@ export class Sandbox {
             "-c",
             `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`,
           ],
-          env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
+          env: { ...this.#machine.shellEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
         });
       },
       kept: {
@@ -619,8 +543,8 @@ export class Sandbox {
 
   /** A container outlives its object's restart, for example after a deploy, but the timeout it was given does not. */
   async keepAfterRestart(): Promise<void> {
-    if (this.#container.running) {
-      await this.#container.setInactivityTimeout(this.#inactivityMs);
+    if (this.#machine.running) {
+      await this.#machine.setInactivityTimeout(this.#inactivityMs);
       this.#watch();
       if (!this.#restoring.get()) {
         this.terminal.recover(this.#shellUntil);
@@ -634,11 +558,11 @@ export class Sandbox {
   }
 
   get running(): boolean {
-    return this.#container.running;
+    return this.#machine.running;
   }
 
   get canChooseProfile(): boolean {
-    return !this.#container.running && this.#transition === undefined;
+    return !this.#machine.running && this.#transition === undefined;
   }
 
   async checkpoint() {
@@ -652,7 +576,7 @@ export class Sandbox {
 
   #markUnsaved(): void {
     // Until a new container has its files, the mark says whether the last one lost any.
-    if (!this.#container.running || this.#restoring.get()) {
+    if (!this.#machine.running || this.#restoring.get()) {
       return;
     }
     this.#marks++;
@@ -690,7 +614,7 @@ export class Sandbox {
     await this.#linkNextFolder();
     this.#untouched = undefined;
     this.#markUnsaved();
-    return this.#container.exec(
+    return this.#machine.exec(
       [
         "sh",
         "-c",
@@ -700,7 +624,7 @@ export class Sandbox {
         stdin: "pipe",
         stderr: "ignore",
         cwd: this.#folder(),
-        env: { ...SHELL_ENV, SHELL: SHELL_PATH },
+        env: { ...this.#machine.shellEnv, SHELL: SHELL_PATH },
       },
     );
   }
@@ -722,9 +646,9 @@ export class Sandbox {
   }
 
   async #desktopToken(): Promise<string> {
-    const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
+    const proc = await this.#machine.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
       cwd: this.#folder(),
-      env: SHELL_ENV,
+      env: this.#machine.shellEnv,
     });
     if (proc.stdout === null || proc.stderr === null) {
       throw new Error("Container exec did not expose stdio streams");
@@ -743,8 +667,8 @@ export class Sandbox {
   /** What the desktop shows now, as a PNG. */
   async desktopPicture(): Promise<Uint8Array> {
     await this.startDesktop();
-    const proc = await this.#container.exec(["grim", "-"], {
-      env: SHELL_ENV,
+    const proc = await this.#machine.exec(["grim", "-"], {
+      env: this.#machine.shellEnv,
     });
     const { exitCode, stdout, stderr } = await proc.output();
     if (exitCode !== 0) {
@@ -764,7 +688,7 @@ export class Sandbox {
     await this.ready();
     const request =
       ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket };
-    const proc = await this.#container.exec(
+    const proc = await this.#machine.exec(
       [
         "timeout",
         String(TYPE_SECRET_TIMEOUT_S),
@@ -773,7 +697,7 @@ export class Sandbox {
         "-e",
         typeSecretScript,
       ],
-      { env: SHELL_ENV, stdin: new Blob([JSON.stringify(request)]).stream() },
+      { env: this.#machine.shellEnv, stdin: new Blob([JSON.stringify(request)]).stream() },
     );
     const { stdout, stderr, exitCode } = await proc.output();
     const decoder = new TextDecoder();
@@ -796,9 +720,11 @@ export class Sandbox {
       routingOff: !routingEnabled,
       ...(allowedDomains && { allowedDomains }),
     };
-    const egress = this.#egress({ props });
-    await this.#container.interceptAllOutboundHttp(egress);
-    await this.#container.interceptOutboundHttps("*", egress);
+    await this.#machine.configure({
+      egress: () => this.#egress({ props }),
+      routed: routingEnabled,
+      allowedDomains,
+    });
   }
 
   /** Install route-aware interception before Control can publish a required route. */
@@ -824,10 +750,9 @@ export class Sandbox {
     }
     if (this.running) {
       const mode = route === "off" ? "--route-off" : "--route-on";
-      const proc = await this.#container.exec(
-        ["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`],
-        { env: SHELL_ENV },
-      );
+      const proc = await this.#machine.exec(["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`], {
+        env: this.#machine.shellEnv,
+      });
       const { exitCode, stderr } = await proc.output();
       if (exitCode !== 0) {
         throw new Error(
@@ -840,10 +765,10 @@ export class Sandbox {
   /** Sends changes to the editable areas of the front tab for as long as a touch viewer is connected. */
   async watchDesktopFields(socket: WebSocket, signal: AbortSignal): Promise<void> {
     try {
-      const proc = await this.#container.exec(["node", "--input-type=module", "-e", fieldsScript], {
+      const proc = await this.#machine.exec(["node", "--input-type=module", "-e", fieldsScript], {
         signal,
         stderr: "ignore",
-        env: SHELL_ENV,
+        env: this.#machine.shellEnv,
       });
       if (proc.stdout === null) {
         proc.kill();
@@ -880,22 +805,26 @@ export class Sandbox {
 
   /** Opens one of the desktop gateway's WebSockets without waking the sandbox or extending its idle deadline. */
   async openDesktop(channel: DesktopChannel): Promise<Response> {
+    if (!this.#machine.desktop || !this.#machine.fetch) {
+      throw new Error("This sandbox has no desktop gateway");
+    }
     const token = await this.#desktopToken();
-    return this.#container
-      .getTcpPort(DESKTOP_PORT)
-      .fetch(`http://127.0.0.1:${DESKTOP_PORT}/${channel}`, {
+    return this.#machine.fetch(
+      DESKTOP_PORT,
+      new Request(`http://127.0.0.1:${DESKTOP_PORT}/${channel}`, {
         headers: { upgrade: "websocket", authorization: `Bearer ${token}` },
-      });
+      }),
+    );
   }
 
   /** What a server in the sandbox answers; undefined when it sleeps or nothing listens on `port`. */
   async visit(port: number, request: Request): Promise<Response | undefined> {
-    if (!this.#container.running || this.#restoring.get()) {
+    if (!this.#machine.running || this.#restoring.get()) {
       return undefined;
     }
     this.#lastScript = undefined;
     try {
-      return await this.#container.getTcpPort(port).fetch(request);
+      return await this.#machine.fetch?.(port, request);
     } catch {
       return undefined;
     }
@@ -911,16 +840,16 @@ export class Sandbox {
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();
     this.#markUnsaved();
-    const proc = await this.#container.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
+    const proc = await this.#machine.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
       cwd: this.#folder(),
-      env: { ...SHELL_ENV, ...env },
+      env: { ...this.#machine.shellEnv, ...env },
     });
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
   /** Saves what servers wrote while no agent worked: all of the machine once `isQuiet`, until then its files. */
   async saveVisits(isQuiet: boolean): Promise<void> {
-    if (!this.#container.running || this.#restoring.get() || this.#active > 0) {
+    if (!this.#machine.running || this.#restoring.get() || this.#active > 0) {
       return;
     }
     const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key);
@@ -958,13 +887,13 @@ export class Sandbox {
       `echo $? > ${folder}/exit.tmp`,
       `mv ${folder}/exit.tmp ${folder}/exit`,
     ].join("; ");
-    const proc = await this.#container.exec(
+    const proc = await this.#machine.exec(
       [
         "sh",
         "-c",
         `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null 2> /dev/null & } | read -r ready`,
       ],
-      { cwd: this.#folder(), env: { ...SHELL_ENV, SCHEDULED_SCRIPT: script } },
+      { cwd: this.#folder(), env: { ...this.#machine.shellEnv, SCHEDULED_SCRIPT: script } },
     );
     if ((await proc.exitCode) !== 0) {
       throw new Error("The script did not start");
@@ -972,7 +901,7 @@ export class Sandbox {
   }
 
   async lookAtScript(id: string): Promise<ScriptEnd | "running" | "gone"> {
-    if (!this.#container.running) {
+    if (!this.#machine.running) {
       return "gone";
     }
     const folder = scriptFolder(id);
@@ -1007,7 +936,7 @@ export class Sandbox {
   }
 
   async killScript(id: string): Promise<void> {
-    if (this.#container.running) {
+    if (this.#machine.running) {
       this.#markUnsaved();
       const folder = scriptFolder(id);
       await this.#read(
@@ -1019,7 +948,7 @@ export class Sandbox {
   /** Puts a sandbox that only scripts have used back to sleep, as they may run often. */
   async restAfterScripts(): Promise<void> {
     const last = this.#lastScript;
-    if (last === undefined || !this.#container.running) {
+    if (last === undefined || !this.#machine.running) {
       return;
     }
     if (this.dirty) {
@@ -1037,7 +966,7 @@ export class Sandbox {
   }
 
   async #read(command: string): Promise<string> {
-    const proc = await this.#container.exec(["sh", "-c", command]);
+    const proc = await this.#machine.exec(["sh", "-c", command]);
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
@@ -1048,7 +977,7 @@ export class Sandbox {
   /** The environment for one command that outlives a restart of the agent's object. */
   envForCommand(run: CommandRun): ExecutionEnv {
     return new LastingEnv(this.#envOptions(this.#connect().connection), run, async (id) => {
-      if (this.#container.running) {
+      if (this.#machine.running) {
         await this.#read(killCommand(id));
       }
     });
@@ -1059,7 +988,7 @@ export class Sandbox {
       connection,
       id: `sandbox:${this.#id}`,
       cwd: this.#folder(),
-      shellEnv: SHELL_ENV,
+      shellEnv: this.#machine.shellEnv,
     };
   }
 
@@ -1108,7 +1037,7 @@ export class Sandbox {
       }
       await work.catch(() => {});
     }
-    if (!this.#container.running) {
+    if (!this.#machine.running) {
       return undefined;
     }
     const saving = { isRoutine, marks: this.#marks, work: this.#doSaveWorkspace(isRoutine) };
@@ -1119,7 +1048,7 @@ export class Sandbox {
       const reason = formatError(error);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "save_failed", agentId: this.#agentId, error: reason }));
-      if (this.#container.running && !this.#restoring.get()) {
+      if (this.#machine.running && !this.#restoring.get()) {
         this.#tellAgent(
           `Backing up ${SANDBOX_CWD} failed, so its latest changes exist only in this sandbox: ${reason}`,
         );
@@ -1135,7 +1064,7 @@ export class Sandbox {
   async listFiles(): Promise<Array<string>> {
     await this.#start(this.#epoch, "files");
     const list = `${AWAIT_READY}; ${AWAIT_CODE}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
-    const proc = await this.#container.exec(["sh", "-c", list], { cwd: this.#folder() });
+    const proc = await this.#machine.exec(["sh", "-c", list], { cwd: this.#folder() });
     if (proc.stdout === null) {
       throw new Error("Container exec did not expose stdout");
     }
@@ -1144,7 +1073,7 @@ export class Sandbox {
   }
 
   async readChanges(): Promise<WorkspaceChanges | undefined> {
-    if (!this.#container.running) {
+    if (!this.#machine.running) {
       return undefined;
     }
     const changes = parseWorkspaceChanges(await this.#askPython(script, "changes"), Date.now());
@@ -1160,7 +1089,7 @@ export class Sandbox {
 
   /** What a script of ours prints about the workspace of the running container. */
   async #askPython(code: string, about: string): Promise<string> {
-    const proc = await this.#container.exec(
+    const proc = await this.#machine.exec(
       ["timeout", String(CHANGES_TIMEOUT_S), "python3", "-I", "-", SANDBOX_CWD],
       { stdin: new Blob([code]).stream() },
     );
@@ -1216,13 +1145,11 @@ export class Sandbox {
 
   #allocation() {
     const startedAt = this.#startedAt;
-    if (startedAt === undefined || !adaptive(this.#running)) {
+    if (startedAt === undefined) {
       return {};
     }
-    return {
-      startedAt,
-      allocationUsd: allocationUsd(SIZES[this.#running], Date.now() - startedAt),
-    };
+    const allocationUsd = this.#machine.allocation(this.#running, Date.now() - startedAt);
+    return allocationUsd === undefined ? {} : { startedAt, allocationUsd };
   }
 
   async #logUsage(): Promise<void> {
@@ -1295,9 +1222,9 @@ export class Sandbox {
       : await this.#uploadWorkspace(image, packing, existing);
     const snapshotting = Date.now();
     // Routine backups go without: each snapshot is kept for 30 days.
-    if (!isRoutine && !this.#profile.selected) {
+    if (!isRoutine && !this.#profile.selected && this.#machine.snapshot) {
       try {
-        const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
+        const snapshot = await this.#machine.snapshot(`ws-${Date.now()}`);
         record.containerSnapshotId = snapshot.id;
       } catch {
         // Snapshot failure never discards the R2 backup or blocks container shutdown.
@@ -1332,7 +1259,7 @@ export class Sandbox {
     const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
     const size = await this.#archiveWorkspace(archiveSlot(r2Key));
     const uploading = Date.now();
-    const proc = await this.#container.exec(["cat", ARCHIVE]);
+    const proc = await this.#machine.exec(["cat", ARCHIVE]);
     if (proc.stdout === null) {
       throw new Error("Container exec did not expose stdout");
     }
@@ -1364,7 +1291,7 @@ export class Sandbox {
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
   async deleteBackups(): Promise<boolean> {
-    if (this.#container.running || this.#transition !== undefined) {
+    if (this.#machine.running || this.#transition !== undefined) {
       return false;
     }
     const saved = await this.#loadWorkspace();
@@ -1385,7 +1312,7 @@ export class Sandbox {
 
   /** Has the next container start with the backup before the latest, which then takes that one's place. */
   async usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
-    if (this.#container.running || this.#transition !== undefined) {
+    if (this.#machine.running || this.#transition !== undefined) {
       throw new Error("The sandbox is running. Stop it first.");
     }
     const saved = await this.#loadWorkspace();
@@ -1402,7 +1329,7 @@ export class Sandbox {
 
   /** Empty for a container from before images were written down, whose snapshot then goes unused. */
   async #runningImage(): Promise<string> {
-    const proc = await this.#container.exec(["sh", "-c", `cat ${IMAGE} 2>/dev/null || true`]);
+    const proc = await this.#machine.exec(["sh", "-c", `cat ${IMAGE} 2>/dev/null || true`]);
     if (proc.stdout === null) {
       throw new Error("Container exec did not expose stdout");
     }
@@ -1419,7 +1346,7 @@ export class Sandbox {
       this.#project.get() !== undefined,
       slot,
     );
-    const proc = await this.#container.exec(["bash", "-c", pack]);
+    const proc = await this.#machine.exec(["bash", "-c", pack]);
     const { stdout, stderr, exitCode } = await proc.output();
     if (exitCode !== 0) {
       await this.#read(`rm -f ${ARCHIVE}`);
@@ -1439,15 +1366,11 @@ export class Sandbox {
     }
     if (!isForScript) {
       this.#lastScript = undefined;
-    } else if (
-      this.#lastScript !== undefined ||
-      !this.#container.running ||
-      this.#restoring.get()
-    ) {
+    } else if (this.#lastScript !== undefined || !this.#machine.running || this.#restoring.get()) {
       this.#lastScript = Symbol("script");
     }
     // A container still marked as being restored was cut off at it, for example by a deploy.
-    if (!this.#container.running || this.#restoring.get()) {
+    if (!this.#machine.running || this.#restoring.get()) {
       const run = (async () => {
         const begun = Date.now();
         this.#isPrepared = false;
@@ -1458,8 +1381,8 @@ export class Sandbox {
         const machine = Symbol("machine");
         // Before anyone waiting for this start can use the machine; each of them takes the name off just before.
         this.#untouched = machine;
-        if (this.#container.running) {
-          await this.#container.destroy("its files were not restored");
+        if (this.#machine.running) {
+          await this.#machine.destroy("its files were not restored");
         }
         const settings =
           this.#usesSettings() || this.#profile.selected ? await this.#loadSettings() : undefined;
@@ -1470,23 +1393,13 @@ export class Sandbox {
         const allowedDomains = await this.#loadAllowedDomains();
         this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
         await this.#intercept(owner, allowedDomains, this.#routingEnabled);
-        const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
           return;
         }
-        const image = this.#container.images.sandbox;
-        if (image === undefined) {
-          throw new Error("Sandbox container image is not bound");
-        }
-        const route = this.#routingEnabled ? "desktop --route-on && " : "";
-        const entrypoint = [
-          "sh",
-          "-c",
-          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
-        ];
-        this.#running = adaptive(this.#instance)
-          ? larger(this.#instance, await this.#size.preferred())
-          : this.#instance;
+        const image = this.#machine.image;
+        this.#running = adaptive(this.#machine.instance)
+          ? larger(this.#machine.instance, await this.#size.preferred())
+          : this.#machine.instance;
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
         await this.#awake();
@@ -1501,20 +1414,15 @@ export class Sandbox {
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         const startFrom = async (id: string, check: () => Promise<number>) => {
           try {
-            this.#container.start({
-              containerSnapshot: { id },
-              instance: sizeOf(this.#running),
-              enableInternet,
-              entrypoint,
-            });
+            await this.#machine.start(this.#running, id);
             if ((await check()) !== 0) {
               throw new Error("Container snapshot failed readiness probe");
             }
             return true;
           } catch {
             // Snapshot expired or unavailable: the caller drops its handle and falls back to the image.
-            if (this.#container.running) {
-              await this.#container.destroy("snapshot restore failed").catch(() => {});
+            if (this.#machine.running) {
+              await this.#machine.destroy("snapshot restore failed").catch(() => {});
             }
             return false;
           }
@@ -1522,13 +1430,14 @@ export class Sandbox {
         let restoredFromSnapshot = false;
         let restoreMs = 0;
         if (
+          this.#machine.snapshot !== undefined &&
           saved?.containerSnapshotId !== undefined &&
           saved.image === image &&
           !moves &&
           !this.#profile.selected
         ) {
           restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
-            const probe = await this.#container.exec(["sh", "-c", `test ${SANDBOX_CWD} -ef .`], {
+            const probe = await this.#machine.exec(["sh", "-c", `test ${SANDBOX_CWD} -ef .`], {
               cwd: this.#folder(),
             });
             return probe.exitCode;
@@ -1539,7 +1448,10 @@ export class Sandbox {
           }
         }
         const isShared =
-          this.#project.reusesSetups && saved === undefined && this.#project.get() !== undefined;
+          this.#machine.snapshot !== undefined &&
+          this.#project.reusesSetups &&
+          saved === undefined &&
+          this.#project.get() !== undefined;
         // Before the secrets are loaded, so that a change of them meanwhile is noticed.
         const setups = isShared ? await this.#project.setups(image) : undefined;
         let snapshot = setups?.snapshot;
@@ -1554,17 +1466,12 @@ export class Sandbox {
           snapshot = undefined;
         }
         if (snapshot !== undefined && !(await this.#isCurrent(image, setups))) {
-          await this.#container.destroy("its setup was forgotten while it was restored");
+          await this.#machine.destroy("its setup was forgotten while it was restored");
           snapshot = undefined;
         }
         if (!restoredFromSnapshot) {
           if (snapshot === undefined) {
-            this.#container.start({
-              image,
-              instance: sizeOf(this.#running),
-              enableInternet,
-              entrypoint,
-            });
+            await this.#machine.start(this.#running);
           }
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
@@ -1581,7 +1488,7 @@ export class Sandbox {
         try {
           await this.#profile.restore();
         } catch (error) {
-          await this.#container.destroy("its Chrome profile could not be restored");
+          await this.#machine.destroy("its Chrome profile could not be restored");
           throw error;
         }
         this.#restoring.set(false);
@@ -1623,10 +1530,13 @@ export class Sandbox {
                 () => Date.now() - begun,
                 () => undefined,
               );
-        const network = this.#read(READ_NETWORK_WAIT).then(
-          (said) => parseNetworkWait(said),
-          () => undefined,
-        );
+        const network =
+          this.#machine.networkProbe === undefined
+            ? undefined
+            : this.#read(this.#machine.networkProbe).then(
+                (said) => parseNetworkWait(said),
+                () => undefined,
+              );
         void Promise.all([project, kb, network]).then(([projectMs, kbLoad, wait]) =>
           this.#record({
             event: "sandbox_ready",
@@ -1659,7 +1569,7 @@ export class Sandbox {
     if (!this.#isLaunched) {
       await this.#launch();
     }
-    await this.#container.setInactivityTimeout(this.#inactivityMs);
+    await this.#machine.setInactivityTimeout(this.#inactivityMs);
     this.noteActivity();
   }
 
@@ -1667,11 +1577,11 @@ export class Sandbox {
   #watch(): void {
     const machine = Symbol();
     this.#watched = machine;
-    void this.#container
-      .monitor()
+    void this.#machine
+      .monitor?.()
       .then(() => "it exited", formatError)
       .then((reason) => {
-        if (this.#watched === machine && !this.#container.running) {
+        if (this.#watched === machine && !this.#machine.running) {
           this.#watched = undefined;
           this.#record({
             event: "sandbox_stopped",
@@ -1721,8 +1631,8 @@ export class Sandbox {
 
   /** Has a machine that runs follow what `sleep` says now. */
   async followSleep(): Promise<void> {
-    if (this.#container.running) {
-      await this.#container.setInactivityTimeout(this.#inactivityMs);
+    if (this.#machine.running) {
+      await this.#machine.setInactivityTimeout(this.#inactivityMs);
     }
   }
 
@@ -1763,7 +1673,7 @@ export class Sandbox {
       this.#heldBy = "transition";
       return Date.now() + BUSY_LOOK_MS;
     }
-    if (!this.#container.running) {
+    if (!this.#machine.running) {
       return undefined;
     }
     if (this.#restoring.get()) {
@@ -1860,9 +1770,9 @@ export class Sandbox {
       if (this.#transition !== undefined) {
         await this.#transition.catch(() => {});
       }
-      if (this.#container.running) {
+      if (this.#machine.running) {
         this.#watched = undefined;
-        await this.#container.destroy(reason);
+        await this.#machine.destroy(reason);
         this.#record({
           event: "sandbox_stopped",
           instance: this.#running,
@@ -1925,7 +1835,7 @@ export class Sandbox {
     }
     const hadSecrets = this.#loadedSecrets;
     this.#loadedSecrets = undefined;
-    const proc = await this.#container.exec(["sh", "-c", LOAD_ENVIRONMENT]);
+    const proc = await this.#machine.exec(["sh", "-c", LOAD_ENVIRONMENT]);
     const { stderr, exitCode } = await proc.output();
     if (exitCode === 0) {
       this.#loadedSecrets = version;
@@ -1944,7 +1854,7 @@ export class Sandbox {
       if (
         this.#transition === undefined &&
         this.#isPrepared &&
-        this.#container.running &&
+        this.#machine.running &&
         !this.#restoring.get()
       ) {
         await this.#refreshSecrets();
@@ -1985,10 +1895,10 @@ export class Sandbox {
         return;
       }
       const heldAt = Date.now();
-      if (this.#untouched !== machine) {
+      if (this.#untouched !== machine || !this.#machine.snapshot) {
         return;
       }
-      const { id, size } = await this.#container.snapshotContainer({ name: `setup-${begunAt}` });
+      const { id, size } = await this.#machine.snapshot(`setup-${begunAt}`);
       const isUntouched = this.#untouched === machine;
       const wasHeld = (await this.#read(RELEASE)).trim() === "held";
       const snapshot: ProjectSnapshot = {
@@ -2028,7 +1938,7 @@ export class Sandbox {
   }
 
   async #settleIn(from: ProjectSnapshot, folder: string): Promise<number> {
-    const proc = await this.#container.exec(["bash", "-c", SETTLE_IN], {
+    const proc = await this.#machine.exec(["bash", "-c", SETTLE_IN], {
       cwd: "/",
       env: {
         FOLDER: folder,
@@ -2043,9 +1953,9 @@ export class Sandbox {
     if (project === undefined) {
       return;
     }
-    const proc = await this.#container.exec(["sh", "-c", startProject(READY)], {
+    const proc = await this.#machine.exec(["sh", "-c", startProject(READY)], {
       env: {
-        ...SHELL_ENV,
+        ...this.#machine.shellEnv,
         ...projectEnv(project),
         PROJECT_HOLD: String(isShared ? HOLD_SECONDS : 0),
       },
@@ -2062,7 +1972,7 @@ export class Sandbox {
       return;
     }
     const link = `mkdir -p "$(dirname '${next}')" && ln -sfn ${SANDBOX_CWD} '${next}'`;
-    const proc = await this.#container.exec(["sh", "-c", link], { cwd: "/" });
+    const proc = await this.#machine.exec(["sh", "-c", link], { cwd: "/" });
     if ((await proc.exitCode) !== 0) {
       throw new Error(`Could not link the sandbox's folder ${next}`);
     }
@@ -2074,7 +1984,7 @@ export class Sandbox {
       return;
     }
     const link = `[ -L ${SANDBOX_CWD} ] || { mkdir -p '${folder}' && rmdir ${SANDBOX_CWD} && ln -s '${folder}' ${SANDBOX_CWD}; }`;
-    const proc = await this.#container.exec(["sh", "-c", link], { cwd: "/" });
+    const proc = await this.#machine.exec(["sh", "-c", link], { cwd: "/" });
     if ((await proc.exitCode) !== 0) {
       throw new Error(`Could not make the sandbox's folder ${folder}`);
     }
@@ -2089,7 +1999,7 @@ export class Sandbox {
         if (object === null) {
           throw new Error("it is missing from R2");
         }
-        const proc = await this.#container.exec(["bash", "-c", UNPACK], { stdin: object.body });
+        const proc = await this.#machine.exec(["bash", "-c", UNPACK], { stdin: object.body });
         const { stderr, exitCode } = await proc.output();
         if (exitCode === 0) {
           return;
@@ -2099,7 +2009,7 @@ export class Sandbox {
         reason = formatError(error);
       }
     }
-    await this.#container.destroy("its files could not be restored");
+    await this.#machine.destroy("its files could not be restored");
     const problem = `The files saved at ${new Date(backup.savedAt).toISOString()} could not be restored, so the sandbox was not started. The backup is untouched. ${reason}`;
     await this.#restored(problem);
     throw new Error(problem);
@@ -2112,7 +2022,7 @@ export class Sandbox {
       await this.#failKb("no snapshot published");
       return undefined;
     }
-    const reuse = await this.#container.exec(["sh", "-c", KB_REUSE, "kb", published.etag]);
+    const reuse = await this.#machine.exec(["sh", "-c", KB_REUSE, "kb", published.etag]);
     if ((await reuse.exitCode) === 0) {
       return 0;
     }
@@ -2121,7 +2031,7 @@ export class Sandbox {
       await this.#failKb("no snapshot published");
       return undefined;
     }
-    const load = await this.#container.exec(
+    const load = await this.#machine.exec(
       [
         "sh",
         "-c",
@@ -2140,7 +2050,7 @@ export class Sandbox {
   }
 
   async #failKb(reason: string): Promise<void> {
-    const proc = await this.#container.exec([
+    const proc = await this.#machine.exec([
       "sh",
       "-c",
       `mkdir -p ${KB} && echo "$1" > ${KB}/.failed`,
@@ -2162,7 +2072,7 @@ export class Sandbox {
     drain?: () => Promise<void>,
   ): Promise<Transport> {
     const serve = `${AWAIT_READY}; exec ${PI_ENV} serve --token ${token}`;
-    const process = await this.#container.exec(["sh", "-c", serve], {
+    const process = await this.#machine.exec(["sh", "-c", serve], {
       stdin: "pipe",
       cwd: SANDBOX_CWD,
       env: { HOME: "/root", LANG: "C.UTF-8" },
@@ -2171,11 +2081,9 @@ export class Sandbox {
       throw new Error("Container exec did not expose stdio streams");
     }
     const writer = process.stdin.getWriter();
-    // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stdout as ReadableStream<any>.
     void pump(process.stdout, (chunk) => events.data(chunk), drain).finally(() =>
       events.end("pi-env stdout closed"),
     );
-    // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stderr as ReadableStream<any>.
     void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk)));
     void process.exitCode.then(
       (code) => events.end(`pi-env exited with code ${code}`),
