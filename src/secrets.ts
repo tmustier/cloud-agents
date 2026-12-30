@@ -464,14 +464,20 @@ function withTyped(
   use: SecretUse | undefined,
   before: SecretUse | undefined,
 ): SecretUse | undefined {
-  if (use?.kind !== "typed" || before?.kind !== "typed") {
+  if (use?.kind !== "typed") {
     return use;
   }
-  if (use.form === "card" && before.form === "card") {
-    return { ...before, ...use };
+  if (before?.kind === "typed") {
+    if (use.form === "card" && before.form === "card") {
+      return { ...before, ...use };
+    }
+    if (use.form === "text" && before.form === "text") {
+      return { ...before, ...use };
+    }
   }
-  if (use.form === "text" && before.form === "text") {
-    return { ...before, ...use };
+  // agent-rule (not a user rule): 2026-12-30 — Thomas chose to default new payment cards to ask-first (matching SECURITY.md).
+  if (use.form === "card" && use.approve === undefined) {
+    return { ...use, approve: true };
   }
   return use;
 }

@@ -1965,21 +1965,38 @@ export class Control extends DurableObject<Env> {
     return { removed: registered || stored || rowsWritten > 0 };
   }
 
-  /** The built-in connectors, then those this owner added. */
+  /** The built-in connectors (with any saved access override), then those this owner added. */
   connectorList(): Array<Connector> {
-    const added = this.ctx.storage.sql
+    const stored = this.ctx.storage.sql
       .exec<{ connector: string }>("SELECT connector FROM added_connectors ORDER BY created_at")
       .toArray()
       // oxlint-disable-next-line typescript/no-unsafe-return -- Written by `addConnector` alone.
       .map(({ connector }): Connector => JSON.parse(connector));
-    return [...CONNECTORS, ...added];
+    const overrides = new Map(
+      stored.filter(({ id }) => connectorById(id) !== undefined).map((one) => [one.id, one.access]),
+    );
+    const builtIns = CONNECTORS.map((one) => {
+      const access = overrides.get(one.id);
+      return access === undefined ? one : { ...one, access };
+    });
+    const added = stored.filter(({ id }) => connectorById(id) === undefined);
+    return [...builtIns, ...added];
   }
 
   connector(id: string): Connector | undefined {
-    return connectorById(id) ?? this.connectorList().find((one) => one.id === id);
+    const [row] = this.ctx.storage.sql
+      .exec<{ connector: string }>("SELECT connector FROM added_connectors WHERE id = ?", id)
+      .toArray();
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Written by `addConnector` alone.
+    const saved = row === undefined ? undefined : (JSON.parse(row.connector) as Connector);
+    const builtIn = connectorById(id);
+    if (builtIn !== undefined) {
+      return saved === undefined ? builtIn : { ...builtIn, access: saved.access };
+    }
+    return saved;
   }
 
-  /** Adds an MCP server of the owner's, or changes one they added. Connecting it is a step of its own. */
+  /** Adds an MCP server of the owner's, or saves a connector's updated access. Connecting it is a step of its own. */
   addConnector(connector: Connector): void {
     this.ctx.storage.sql.exec(
       `INSERT INTO added_connectors (id, connector, created_at) VALUES (?, ?, ?)

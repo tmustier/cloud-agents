@@ -370,22 +370,19 @@ function Manage({
   const access = useAction();
   const [requested, setRequested] = useState<Connection["access"]>();
   const [isNaming, setNaming] = useState(false);
-  const isBuiltIn = row.added === undefined;
   return (
     <div className="fields">
-      {!isBuiltIn && (
-        <AccessPicker
-          value={row.access}
-          saving={access.pending ? requested : undefined}
-          onPick={(picked) =>
-            void access.run(async () => {
-              setRequested(picked);
-              const { access: saved } = await api.addConnector(row.id, { access: picked });
-              changed(row.id, (current) => ({ ...withoutCounts(current), access: saved }));
-            })
-          }
-        />
-      )}
+      <AccessPicker
+        value={row.access}
+        saving={access.pending ? requested : undefined}
+        onPick={(picked) =>
+          void access.run(async () => {
+            setRequested(picked);
+            const { access: saved } = await api.addConnector(row.id, { access: picked });
+            changed(row.id, (current) => ({ ...withoutCounts(current), access: saved }));
+          })
+        }
+      />
       <Notice problem={access.problem} />
       <p className="quiet">
         {"tools" in row && (

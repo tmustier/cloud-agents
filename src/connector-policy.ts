@@ -285,11 +285,11 @@ export function parseAddedConnector(id: string, body: unknown): Connector {
   };
 }
 
-/** A connection its owner added, with other access. Its sign-in stays. */
+/** A connection with other access. Its sign-in stays. */
 export function withAccess(connector: Connector, access: unknown): Connector {
   const found = ACCESSES.find((one) => one === access);
-  if (connectorById(connector.id) !== undefined || found === undefined) {
-    throw new Error("access is read, write or open, and that of a built-in connector is fixed");
+  if (found === undefined) {
+    throw new Error("access is read, write or open");
   }
   return { ...connector, access: found };
 }

@@ -2481,6 +2481,53 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(tools)).not.toContain("add_account");
   });
 
+  it("changes a built-in connector's access mode and enforces it on tools and calls", async () => {
+    try {
+      await worker.api("PUT", "/connectors/linear", { access: "read" });
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "linear", access: "read" }),
+      );
+      await worker.api("PUT", "/connectors/linear", { access: "write" });
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "linear", access: "write" }),
+      );
+
+      await worker.api("PUT", "/connectors/superhuman", { access: "read" });
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "superhuman", access: "read", approval: 0 }),
+      );
+      const { json: readTools } = await worker.api("GET", "/connectors/tools");
+      expect(readTools).toContain("superhuman.list_threads");
+      expect(JSON.stringify(readTools)).not.toContain("superhuman.send_email");
+      expect(JSON.stringify(readTools)).not.toContain("superhuman.create_or_update_draft");
+
+      await worker.api("PUT", "/connectors/superhuman", { access: "open" });
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "superhuman", access: "open", approval: 0 }),
+      );
+      const { json: openTools } = await worker.api("GET", "/connectors/tools");
+      expect(openTools).toContain("superhuman.send_email");
+      expect(openTools).not.toContain("superhuman.send_email  (approval)");
+      expect(JSON.stringify(openTools)).not.toContain("add_account");
+
+      const id = await start(
+        '/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"open-mode@example.com","body":"No card"}',
+      );
+      await says(id, "assistant", "open-mode@example.com");
+      expect((await rows("/approvals")).filter((row) => row["agentId"] === id)).toEqual([]);
+      expect(await rows("/offline/superhuman")).toContainEqual(
+        expect.objectContaining({ to: "open-mode@example.com" }),
+      );
+
+      await worker.api("PUT", "/connectors/superhuman", { access: "write" });
+      const { json: writeTools } = await worker.api("GET", "/connectors/tools");
+      expect(writeTools).toContain("superhuman.send_email  (approval)");
+    } finally {
+      await worker.api("PUT", "/connectors/linear", { access: "open" });
+      await worker.api("PUT", "/connectors/superhuman", { access: "write" });
+    }
+  });
+
   async function slackButtons() {
     const secret = SLACK_SECRET;
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
@@ -3335,7 +3382,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/details")).json).toEqual({ addresses: [] });
   });
 
-  it("types no secret that an agent does not have, and asks nobody about it", async () => {
+  it("types no secret that an agent does not have, and defaults new cards to ask first", async () => {
     const card = { number: "4242 4242 4242 4242", expiry: "03/30", code: "737", name: "Ada" };
     const kept = await worker.api("PUT", "/secrets/CARD", {
       value: JSON.stringify(card),
@@ -3343,12 +3390,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     const summary = {
       name: "CARD",
-      use: { kind: "typed", form: "card", card: "Visa ending 4242" },
-      how: "Visa ending 4242, typed into payment forms; agents cannot read it",
+      use: { kind: "typed", form: "card", card: "Visa ending 4242", approve: true },
+      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it",
       updatedAt: expect.any(Number),
     };
     expect(kept.json).toEqual(summary);
     expect((await rows("/secrets")).filter((row) => row["name"] === "CARD")).toEqual([summary]);
+
+    const turnedOff = await worker.api("PUT", "/secrets/CARD", {
+      use: { kind: "typed", form: "card", approve: false },
+    });
+    expect(turnedOff.json).toEqual({
+      name: "CARD",
+      use: { kind: "typed", form: "card", card: "Visa ending 4242" },
+      how: "Visa ending 4242, typed into payment forms; agents cannot read it",
+      updatedAt: expect.any(Number),
+    });
+
     const id = await start(
       '/type_secret {"secret":"PASSPORT","site":"shop.example","reason":"A$50 deposit"}',
     );
@@ -6029,6 +6087,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run("window.resumeWrite()");
       await until(`document.querySelector('${row} [data-risky]') !== null`);
     });
+  });
+
+  it("changes a built-in connector's access mode in Settings and persists across reload", async () => {
+    const choices = `${connection("Superhuman")} [aria-label="What agents may do there"]`;
+    try {
+      const first = await openPage("/settings/connections", { width: 390, height: 844 });
+      await first.during(async () => {
+        await first.press(`${connection("Superhuman")} .item-head`);
+        await first.until(
+          `document.querySelector('${choices} [aria-pressed=true]')?.innerText === "Asks first"`,
+        );
+        await first.press(`${choices} button:first-child`);
+        await first.until(
+          `document.querySelector('${choices} [aria-pressed=true]')?.innerText === "Read only"`,
+        );
+        await first.until(
+          `document.querySelector('${connection("Superhuman")} .item-head')?.innerText.includes("Read only")`,
+        );
+      });
+
+      const reloaded = await openPage("/settings/connections", { width: 390, height: 844 });
+      await reloaded.during(async () => {
+        await reloaded.until(
+          `document.querySelector('${connection("Superhuman")} .item-head')?.innerText.includes("Read only")`,
+        );
+        await reloaded.press(`${connection("Superhuman")} .item-head`);
+        await reloaded.until(
+          `document.querySelector('${choices} [aria-pressed=true]')?.innerText === "Read only"`,
+        );
+        await reloaded.press(`${choices} button:nth-child(2)`);
+        await reloaded.until(
+          `document.querySelector('${choices} [aria-pressed=true]')?.innerText === "Asks first"`,
+        );
+      });
+    } finally {
+      await worker.api("PUT", "/connectors/superhuman", { access: "write" });
+    }
   });
 
   it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {

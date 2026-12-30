@@ -1293,7 +1293,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
       'usage: cloud-agents secrets set <NAME> [--repo owner/name]... (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--approve | --no-approve] [--value-cmd "<command>"]',
     );
   }
-  const approve = isApprove ? true : isNoApprove ? false : isCard ? true : undefined;
+  const approve = isApprove ? true : isNoApprove ? false : undefined;
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
     value: isCard ? await readCard(name, command) : await readSecretValue(name, command),
     use: isEnv
