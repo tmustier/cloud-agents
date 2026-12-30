@@ -81,6 +81,14 @@ function textWithOwnLinks(raw: string, isHtml: boolean, written: string): string
 export function withOwnLinks(raw: string, written = ""): string {
   const { head, gap, body } = split(raw);
   const type = header(head, "Content-Type");
+  const disposition = header(head, "Content-Disposition");
+  if (
+    /^attachment\b/i.test(disposition) ||
+    /;\s*filename(?:\*\d*\*?)?\s*=/i.test(disposition) ||
+    /;\s*name(?:\*\d*\*?)?\s*=/i.test(type)
+  ) {
+    return raw;
+  }
   const boundary = parameter(type, "boundary");
   if (/^multipart\//i.test(type) && boundary !== undefined) {
     const mark = boundary.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
@@ -98,10 +106,7 @@ export function withOwnLinks(raw: string, written = ""): string {
   }
   const kind = /^text\/(plain|html)\b/i.exec(type)?.[1]?.toLowerCase();
   const isReadable = /^(?:utf-?8|us-ascii)$/i.test(parameter(type, "charset") ?? "us-ascii");
-  const isFile = /^attachment\b/i.test(header(head, "Content-Disposition"));
-  return kind === undefined || isFile || !isReadable
-    ? raw
-    : textWithOwnLinks(raw, kind === "html", written);
+  return kind === undefined || !isReadable ? raw : textWithOwnLinks(raw, kind === "html", written);
 }
 
 export const fromBase64Url = (text: string): string =>
