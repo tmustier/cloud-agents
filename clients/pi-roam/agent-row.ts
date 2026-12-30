@@ -85,6 +85,8 @@ export type AgentRow = {
 	readonly owner?: string | undefined;
 	readonly name: string;
 	readonly task: string;
+	/** Present when only the beginning of the task travelled with this row. */
+	readonly taskVersion?: number | undefined;
 	readonly model: string;
 	readonly status: string;
 	/** What it does now, or how its last run ended. */
