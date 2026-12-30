@@ -13,6 +13,7 @@ import {
   canPersist,
   confirmOwner,
   departure,
+  isOwner,
   ownerSignal,
   reserveSession,
   SESSION,
@@ -101,12 +102,21 @@ let bootedChatId: string | undefined;
 
 const hasDevice = (): boolean => typeof document !== "undefined";
 
+function workspaceOwner(workspace: Workspace | undefined): string | undefined {
+  const owner = workspace?.me?.owner;
+  return isOwner(owner) ? owner : undefined;
+}
+
+const deviceOwner = () => session?.owner ?? workspaceOwner(readJson<Workspace>(WORKSPACE));
+
 let notedAt = 0;
 function startSession(owner: string | undefined): void {
-  const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
-  if (previous !== undefined && previous !== owner) {
-    clearDevice();
-    forgetSavedDrafts(previous);
+  const previous = deviceOwner();
+  if (previous !== owner) {
+    clearDevice(previous === undefined);
+    if (previous !== undefined) {
+      forgetSavedDrafts(previous);
+    }
     notedAt = 0;
   }
   if (session === undefined || session.owner !== owner) {
@@ -118,7 +128,7 @@ function startSession(owner: string | undefined): void {
 /** Reserves the sign-in before the first request, including when there was no bootstrap. */
 function beginListRead(): void {
   if (session === undefined && hasDevice() && stillSignedInHere()) {
-    startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
+    startSession(deviceOwner());
   }
 }
 
@@ -322,19 +332,22 @@ function ensureBoot(): void {
     return;
   }
   bootRead = true;
-  readDeviceSession();
-  const last = readJson<number>(SIGNED_IN_AT);
-  if (last === undefined || Date.now() - last > SIGNED_IN_MS) {
-    const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
+  const intact = readDeviceSession();
+  const date = readJson<unknown>(SIGNED_IN_AT);
+  const last = typeof date === "number" && Number.isFinite(date) ? date : undefined;
+  const workspace = session?.owner === undefined ? readJson<Workspace>(WORKSPACE) : undefined;
+  const previous = session?.owner ?? workspaceOwner(workspace);
+  const damagedOwner = previous === undefined && (!intact || workspace !== undefined);
+  if (last === undefined || Date.now() - last > SIGNED_IN_MS || damagedOwner) {
     if (last !== undefined || previous === undefined) {
       forgetSavedDrafts(previous);
     }
     clearDevice(last === undefined);
     readDeviceSession();
   }
+  resumeDrafts(session?.owner);
   const element = document.querySelector("#boot");
   if (element === null) {
-    resumeDrafts(session?.owner);
     return;
   }
   const raw = element.textContent;
@@ -346,9 +359,7 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents)) {
-      startSession(
-        boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
-      );
+      startSession(workspaceOwner(boot.workspace) ?? deviceOwner());
       const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
       storeList(snapshot);
       noteSignedIn();
@@ -359,7 +370,7 @@ function ensureBoot(): void {
     if (boot.models !== undefined) {
       storeModels(boot.models);
     }
-    if (boot.workspace !== undefined) {
+    if (boot.workspace !== undefined && workspaceOwner(boot.workspace) !== undefined) {
       storeWorkspace(boot.workspace);
     }
     if (boot.chat !== undefined) {
@@ -804,7 +815,7 @@ export function storeModels(models: Models): void {
 export function storedWorkspace(): Workspace | undefined {
   ensureBoot();
   const found = readJson<Workspace>(WORKSPACE);
-  return typeof found?.me?.owner === "string" &&
+  return isOwner(found?.me?.owner) &&
     (session?.owner === undefined || session.owner === found.me.owner) &&
     (found.me.role === "admin" || found.me.role === "member") &&
     parseSharing(found.sharing) !== undefined &&
