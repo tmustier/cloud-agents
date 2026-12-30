@@ -3806,6 +3806,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { value } = await page.run(`(() => {
         const canvas = document.querySelector('.desktop canvas');
+        window.touchEnds = [];
+        canvas.addEventListener('touchend', event => touchEnds.push(event.defaultPrevented));
         canvas.width = 1600;
         canvas.height = 900;
         const { left, top, width, height } = canvas.getBoundingClientRect();
@@ -3835,6 +3837,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits")).value).toEqual([]);
       await page.run("grant()");
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲");
+      await tap(value["x"], value["y"]);
+      expect((await page.run(focused)).value).toBe(true);
+      await page.run(`document.hasFocus = () => false`);
+      await tap(value["x"], value["y"]);
+      await page.run(`delete document.hasFocus`);
+      expect((await page.run("touchEnds")).value).toEqual([true, true, false]);
+      await until(focused);
       await page.run(`navigator.clipboard.readText = async () => { throw new Error('denied') }`);
       await press(".desktop-keys button:first-child");
       await until(`document.activeElement.matches('input[data-paste]')`);
@@ -3859,7 +3868,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲sample-Ù");
       expect((await page.run("copies")).value).toEqual([]);
       await tap(value["x"], 100);
-      expect((await page.run("clicks.length")).value).toBe(2);
+      expect((await page.run("clicks.length")).value).toBe(4);
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
       await until(`!window.wasOpen && window.offered === true`);

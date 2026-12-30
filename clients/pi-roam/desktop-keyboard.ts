@@ -12,6 +12,7 @@ export class DesktopKeyboard {
 	#fields: DesktopFields | undefined;
 	#socket: WebSocket | undefined;
 	#request = 0;
+	#focusOnClick = false;
 	#pending = "";
 	#state: InputState["state"] = "idle";
 
@@ -34,6 +35,24 @@ export class DesktopKeyboard {
 		canvas.addEventListener("pointerdown", cancel, options);
 		document.addEventListener("visibilitychange", cancel, options);
 		if (!this.#touch) return;
+		// iOS still sends a mouse click after a cancelled pointerdown. It can take focus back or hit a key as the keyboard opens.
+		// After Allow Paste, though, WebKit needs that native click to bring the page back into focus.
+		canvas.addEventListener(
+			"touchend",
+			(event) => {
+				if (document.hasFocus()) event.preventDefault();
+			},
+			{ ...options, passive: false },
+		);
+		canvas.addEventListener(
+			"click",
+			() => {
+				if (!this.#focusOnClick) return;
+				this.#focusOnClick = false;
+				element.focus({ preventScroll: true });
+			},
+			options,
+		);
 		const key = (event: KeyboardEvent) => {
 			if (event.key === "Tab" || event.key === "Enter" || event.key === "Escape") this.cancel();
 			else this.#request++;
@@ -99,7 +118,9 @@ export class DesktopKeyboard {
 
 	/** WebKit opens the keyboard only inside the touch gesture, before the remote click can answer. */
 	tapped(point: Point): void {
-		if (hitsField(this.#fields, point)) this.element.focus({ preventScroll: true });
+		if (!hitsField(this.#fields, point)) return;
+		this.#focusOnClick = !document.hasFocus();
+		if (!this.#focusOnClick) this.element.focus({ preventScroll: true });
 	}
 
 	state({ state }: InputState): void {
@@ -141,6 +162,7 @@ export class DesktopKeyboard {
 
 	cancel(): void {
 		this.#request++;
+		this.#focusOnClick = false;
 		this.#pending = "";
 		this.element.value = "";
 		delete this.element.dataset.paste;
