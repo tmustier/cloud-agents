@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../src/parse.ts";
 
 const ORIGIN = "https://gmailmcp.googleapis.com";
-const APP = "offline-app";
+const APPS = new Set(["offline-app", "offline-alt"]);
 const RENEWAL = "offline-renewal";
 
 const TOOLS: Array<JsonObject> = [
@@ -74,7 +74,7 @@ const addresses = (value: JsonObject[string] | undefined) =>
     ? value.map(String).join(", ").replaceAll("@", "＠").replaceAll(".", ".\u2060")
     : "";
 
-/** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of `offline-app`. */
+/** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of these `APPS`. */
 export async function answerGmail(request: Request): Promise<Response> {
   const { host, pathname } = new URL(request.url);
   if (host === "accounts.google.com") {
@@ -89,7 +89,7 @@ export async function answerGmail(request: Request): Promise<Response> {
   }
   if (host === "oauth2.googleapis.com") {
     const form = new URLSearchParams(await request.text());
-    if (form.get("client_id") !== APP || form.get("client_secret") !== "offline-secret") {
+    if (!APPS.has(form.get("client_id") ?? "") || form.get("client_secret") !== "offline-secret") {
       return Response.json({ error: "invalid_client" }, { status: 401 });
     }
     if (form.get("grant_type") === "refresh_token") {

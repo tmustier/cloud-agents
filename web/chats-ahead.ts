@@ -25,8 +25,8 @@ function rankOf(agent: AgentRow): number {
 }
 
 /**
- * The chats to have ready: the likeliest next ones, then those on screen. One on screen that is at work changes all
- * the time, so it is fetched once and not at each change.
+ * The chats to have ready: the likeliest next ones, then those on screen. One that is at work changes at every step,
+ * so it is fetched once per request rather than at each update until it asks, goes unread or settles.
  */
 export function chatsAhead(
   agents: ReadonlyArray<AgentRow>,
@@ -43,7 +43,11 @@ export function chatsAhead(
     return agent === undefined || likely.includes(agent) ? [] : [agent];
   });
   return [
-    ...likely.map(({ id, updatedAt }) => ({ id, updatedAt, isPersisted: true })),
+    ...likely.map(({ id, updatedAt, askedAt, status, needsYou, unread }) => ({
+      id,
+      updatedAt: status === "running" && needsYou === undefined && !unread ? askedAt : updatedAt,
+      isPersisted: true,
+    })),
     ...seen.map(({ id, updatedAt, status }) => ({
       id,
       updatedAt: status === "running" ? undefined : updatedAt,

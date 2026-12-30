@@ -237,14 +237,17 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [sentAnswers, setSentAnswers] = useState<ReadonlyMap<string, PendingAnswer>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, Problem>>(new Map());
   const [result, setResult] = useState<{ notice: string }>();
+  const dismissResult = useCallback(() => {
+    setResult((current) => (current === result ? undefined : current));
+  }, [result]);
   useEffect(() => {
     if (result !== undefined) {
       // agent-default (not a user rule): 2026-12-28 — as long as the adjacent Undo for Archive.
-      const timer = setTimeout(() => setResult(undefined), 5000);
+      const timer = setTimeout(dismissResult, 5000);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [result]);
+  }, [result, dismissResult]);
   const timed = useRef(new Map<string, Timed>());
   const undo = useCallback((key: string) => {
     clearTimeout(timed.current.get(key)?.timer);
@@ -366,7 +369,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       {(shown.length + failed.length > 0 || result !== undefined) && (
         <div className="toasts">
           {result !== undefined && (
-            <Toast onGone={() => setResult(undefined)}>
+            <Toast onGone={dismissResult}>
               <span>{result.notice}</span>
             </Toast>
           )}
