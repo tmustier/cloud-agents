@@ -110,6 +110,7 @@ import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/list-update.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
@@ -534,12 +535,14 @@ async function sharedWith(
     return sharedWith(owner, sharers, defaultOwner);
   }
   return {
-    agents: batches.flatMap((batch) =>
-      batch.agents.flatMap((record) => {
-        const access = accessTo(record, owner);
-        return access === undefined || access === "owner" ? [] : [forMember(record, access)];
-      }),
-    ),
+    agents: batches
+      .flatMap((batch) =>
+        batch.agents.flatMap((record) => {
+          const access = accessTo(record, owner);
+          return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+        }),
+      )
+      .sort(listOrder),
     cursors: batches.map((batch) => batch.cursor),
     removed: batches.flatMap((batch) => batch.removed),
     replace,

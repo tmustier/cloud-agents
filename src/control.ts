@@ -31,6 +31,7 @@ import type {
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/list-update.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { parseSharing } from "./sharing";
@@ -4059,7 +4060,7 @@ export class Control extends DurableObject<Env> {
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     return (
       includeArchived ? Array.from(this.#rowsById(owner).values()) : this.#activeAgents(owner)
-    ).sort((a, b) => b.createdAt - a.createdAt);
+    ).sort(listOrder);
   }
 
   async fleetText(owner: string, forAgent?: ForAgent): Promise<string> {
@@ -4280,7 +4281,7 @@ export class Control extends DurableObject<Env> {
       removed: changes.ids?.filter((id) => !this.#sharedRows.has(id)) ?? [],
       agents:
         changes.ids === undefined
-          ? Array.from(this.#sharedRows.values()).sort((a, b) => b.createdAt - a.createdAt)
+          ? Array.from(this.#sharedRows.values()).sort(listOrder)
           : changes.ids.flatMap((id) => this.#sharedRows.get(id) ?? []),
     };
   }
