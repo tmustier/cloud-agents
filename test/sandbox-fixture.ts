@@ -33,7 +33,7 @@ export const PROJECT: Project = {
 export const ROUTINE_MS = 10 * 60_000;
 
 /** Stands in for a platform object with only the parts used here. */
-function fake<T>(parts: unknown): T {
+export function fake<T>(parts: unknown): T {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
   return parts as T;
 }

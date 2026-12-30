@@ -6,7 +6,7 @@
 // agent-default (not a user rule): 2026-12-30
 export const PART_SIZE = 16 * 1024 * 1024;
 /** https://developers.cloudflare.com/r2/platform/limits/ */
-const MOST_PARTS = 10_000;
+export const MOST_PARTS = 10_000;
 
 /** All parts but the last must have the same size. */
 export const partSizeFor = (size: number): number =>

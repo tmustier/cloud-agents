@@ -1,6 +1,7 @@
+import { head } from "./clip";
 import { formatError, isJsonObject } from "./parse";
 import type { AgentRecord, FileRecord } from "./protocol";
-import { FILE_ID, partSizeFor } from "./upload-parts";
+import { FILE_ID, MOST_PARTS, partSizeFor } from "./upload-parts";
 import type { BegunUpload, UploadedPart } from "./upload-parts";
 
 type By = { owner: string; to: Pick<AgentRecord, "id" | "owner"> | undefined };
@@ -11,13 +12,13 @@ const json = (value: unknown, status = 200): Response => Response.json(value, { 
 const ownerOf = (by: By): string => by.to?.owner ?? by.owner;
 const keyOf = (by: By, id: string): string => `files/${ownerOf(by)}/${id}`;
 const nameIn = (url: URL): string =>
-  (url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_").slice(0, 200);
+  head((url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_"), 200);
 const typeOf = (request: Request): string =>
   request.headers.get("content-type") ?? "application/octet-stream";
 
-const aboutOf = (by: By, name: string, contentType: string) => ({
+const aboutOf = (by: By, name: string, contentType: string, size?: number) => ({
   httpMetadata: { contentType },
-  customMetadata: { owner: ownerOf(by), name },
+  customMetadata: { owner: ownerOf(by), name, ...(size !== undefined && { bytes: String(size) }) },
 });
 
 async function keep(by: By, file: Kept, { register }: Host): Promise<Response> {
@@ -34,11 +35,16 @@ async function keep(by: By, file: Kept, { register }: Host): Promise<Response> {
   return json(file, 201);
 }
 
-const lengthOf = (request: Request): number | undefined => {
-  const length = request.headers.get("content-length");
-  const size = Number(length);
-  return length === null || !Number.isSafeInteger(size) ? undefined : size;
-};
+function byteCount(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  const size = Number(value);
+  return Number.isSafeInteger(size) ? size : undefined;
+}
+
+const isPart = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MOST_PARTS;
 
 /** Keeps a file that comes whole, in one request. */
 export async function uploadWhole(
@@ -51,9 +57,12 @@ export async function uploadWhole(
   if (name === "") {
     return json({ error: "name is required" }, 400);
   }
-  const size = lengthOf(request);
+  const size = byteCount(request.headers.get("content-length"));
   if (size === undefined) {
     return json({ error: "content-length is required" }, 411);
+  }
+  if (size > 0 && request.body === null) {
+    return json({ error: "file body is missing" }, 400);
   }
   const file = { id: crypto.randomUUID(), name, contentType: typeOf(request), size };
   const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
@@ -63,12 +72,22 @@ export async function uploadWhole(
 
 function partsIn(body: unknown): Array<R2UploadedPart> | undefined {
   const given = isJsonObject(body) && Array.isArray(body["parts"]) ? body["parts"] : [];
-  const parts = given.flatMap((one) =>
-    isJsonObject(one) && typeof one["part"] === "number" && typeof one["etag"] === "string"
-      ? [{ partNumber: one["part"], etag: one["etag"] }]
-      : [],
-  );
-  return parts.length === given.length && parts.length > 0 ? parts : undefined;
+  if (!given.length || given.length > MOST_PARTS) {
+    return undefined;
+  }
+  const parts = new Map<number, R2UploadedPart>();
+  for (const item of given) {
+    if (
+      !isJsonObject(item) ||
+      !isPart(item["part"]) ||
+      parts.has(item["part"]) ||
+      typeof item["etag"] !== "string"
+    ) {
+      return undefined;
+    }
+    parts.set(item["part"], { partNumber: item["part"], etag: item["etag"] });
+  }
+  return [...parts.values()].sort((a, b) => a.partNumber - b.partNumber);
 }
 
 /**
@@ -86,14 +105,14 @@ export async function uploadInParts(
   const { method } = request;
   if (method === "POST" && path.length === 1 && path[0] === "parts") {
     const name = nameIn(url);
-    const size = Number(url.searchParams.get("size"));
-    if (name === "" || !Number.isSafeInteger(size) || size <= 0) {
+    const size = byteCount(url.searchParams.get("size"));
+    if (name === "" || size === undefined || size === 0) {
       return json({ error: "name and size are required" }, 400);
     }
     const id = crypto.randomUUID();
     const begun = await host.files.createMultipartUpload(
       keyOf(by, id),
-      aboutOf(by, name, typeOf(request)),
+      aboutOf(by, name, typeOf(request), size),
     );
     const answer: BegunUpload = { id, upload: begun.uploadId, partSize: partSizeFor(size) };
     return json(answer, 201);
@@ -105,15 +124,16 @@ export async function uploadInParts(
   }
   const begun = host.files.resumeMultipartUpload(keyOf(by, id), upload);
   if (method === "PUT" && step === "parts" && path.length === 3) {
-    const size = lengthOf(request);
-    if (size === undefined || request.body === null || !/^[1-9]\d{0,4}$/.test(number ?? "")) {
+    const size = byteCount(request.headers.get("content-length"));
+    const part = Number(number);
+    if (size === undefined || request.body === null || !isPart(part) || String(part) !== number) {
       return json({ error: "a part needs its number and content-length" }, 400);
     }
     const { etag } = await begun.uploadPart(
-      Number(number),
+      part,
       request.body.pipeThrough(new FixedLengthStream(size)),
     );
-    const answer: UploadedPart = { part: Number(number), etag };
+    const answer: UploadedPart = { part, etag };
     return json(answer);
   }
   if (method === "DELETE" && step === "parts" && path.length === 2) {
@@ -137,6 +157,11 @@ export async function uploadInParts(
   const whole = await host.files.head(keyOf(by, id));
   if (whole === null) {
     return json({ error: `The parts couldn’t be put together: ${problem}` }, 409);
+  }
+  const expected = whole.customMetadata?.["bytes"];
+  if (expected !== undefined && String(whole.size) !== expected) {
+    await host.files.delete(keyOf(by, id));
+    return json({ error: `Received ${whole.size} bytes of ${expected}` }, 409);
   }
   const file = {
     id,
