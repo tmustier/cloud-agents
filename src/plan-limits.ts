@@ -26,6 +26,25 @@ const CLAUDE_WINDOWS = [
   { name: "7d", hours: 7 * 24 },
 ];
 
+/** Providers whose key belongs to a subscription. */
+const PLANS_BY_KEY = new Set([
+  "opencode-go",
+  "kimi-coding",
+  "qwen-token-plan",
+  "qwen-token-plan-cn",
+  "qwen-token-plan-individual",
+  "qwen-token-plan-individual-cn",
+  "xiaomi-token-plan-ams",
+  "xiaomi-token-plan-cn",
+  "xiaomi-token-plan-sgp",
+  "zai",
+  "zai-coding-cn",
+]);
+
+/** Whether signing in to `provider` with a sign-in or key of `type` can be to a subscription, which has limits. */
+export const mayHavePlan = (provider: string, type: "oauth" | "api_key"): boolean =>
+  type === "oauth" || PLANS_BY_KEY.has(provider);
+
 type Headers = { [name: string]: string };
 
 const numberIn = (headers: Headers, name: string): number | undefined => {
