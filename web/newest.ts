@@ -3,7 +3,7 @@ import { isChanging } from "./api.ts";
 import { liveCall } from "./live-call.ts";
 import { scriptIn } from "./page-script.ts";
 
-const mine = scriptIn(document.documentElement.outerHTML);
+const mine = document.querySelector('script[src^="/assets/"]')?.getAttribute("src") ?? undefined;
 
 /** The service worker answers this once it has all of a newer page, so that loading that one takes no connection. */
 async function isNewerOut(): Promise<boolean> {
