@@ -3980,7 +3980,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
       const total = `document.querySelector('.models-page .total strong')`;
       const provider = `document.querySelector('.models-page [aria-label="Anthropic"]')`;
-      const covers = `document.querySelectorAll('.models-page :is(.sign-ins-cover, .usage-cover)').length`;
+      const covers = `document.querySelectorAll('.models-page .part-cover').length`;
       await goTo("/settings/models");
       await until(`${covers} === 2 && ${total} === null && ${provider} === null`);
       await until(`(letThrough(), ${covers} === 0 && ${total} !== null && ${provider} !== null)`);
@@ -6146,7 +6146,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".chat .bar .only-narrow");
       await press('button[aria-label="New agent"]');
       await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
-      await until(`localStorage.getItem("kept/places/1") !== null`);
+      await until(
+        `["projects", "repositories"].every((name) => localStorage.getItem("kept/answer/" + name) !== null)`,
+      );
       await press('button[aria-label="Back"]');
       await until(`${rowNamed("Remember the milk")} !== undefined`);
       await until(
