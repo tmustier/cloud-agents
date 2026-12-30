@@ -249,3 +249,14 @@ it("refuses a delayed attachment before it can create a preview after the owner 
   expect(preview).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
 });
+
+it("refuses a file that is too large before any of it is sent", async () => {
+  const tab = await page();
+  const upload = vi.spyOn(tab.api, "upload");
+  const film = new File(["film"], "film.mp4", { type: "video/mp4" });
+  Object.defineProperty(film, "size", { value: 100_000_001 });
+  await expect(tab.startUpload({ ...chip(), label: film.name }, film, box)).rejects.toThrow(
+    "film.mp4 is larger than 100 MB, the most that can be sent.",
+  );
+  expect(upload).not.toHaveBeenCalled();
+});

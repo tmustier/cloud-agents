@@ -1,54 +1,127 @@
 import type {
   getDocument,
-  GlobalWorkerOptions,
   PDFDocumentProxy,
+  PDFDataRangeTransport,
   PDFPageProxy,
+  PDFWorker,
   TextLayer,
 } from "pdfjs-dist";
+import { onForget } from "./kept.ts";
+import { PART } from "./file-parts.ts";
+import type { FileParts } from "./file-parts.ts";
 
 /** What is used of it. */
 type Pdfjs = {
   getDocument: typeof getDocument;
-  GlobalWorkerOptions: typeof GlobalWorkerOptions;
+  PDFDataRangeTransport: typeof PDFDataRangeTransport;
+  // Its own types have no `port` but null.
+  PDFWorker: new (from: { port: Worker }) => PDFWorker;
   TextLayer: typeof TextLayer;
 };
 
 export type Pdf = PDFDocumentProxy;
 export type PdfPage = PDFPageProxy;
 
-// agent-default (not a user rule): 2026-12-30 — how much of a long PDF is asked for at a time, in bytes.
-const PART = 524_288;
+// agent-default (not a user rule): 2026-12-30 — how often the reader is asked for when it doesn't arrive.
+const TRIES = 3;
 
-let library: Pdfjs | undefined;
+type Reader = { pdfjs: Pdfjs; worker: PDFWorker };
+let reader: Promise<Reader> | undefined;
 
-/** PDF.js, from its own folder on this server. */
-async function start(): Promise<Pdfjs> {
-  if (library === undefined) {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `vite.config.ts` puts this very package there.
-    library = (await import(/* @vite-ignore */ `${PDF_READER}pdf.min.mjs`)) as Pdfjs;
-    library.GlobalWorkerOptions.workerSrc = `${PDF_READER}pdf.worker.min.mjs`;
+/** Its worker, running. PDF.js by itself would go on without one when it doesn't arrive, and hold up the page. */
+async function startWorker(): Promise<Worker> {
+  for (let tries = 1; ; tries += 1) {
+    const worker = new Worker(`${PDF_READER}pdf.worker.min.mjs`, { type: "module" });
+    const isThere = await new Promise<boolean>((resolve) => {
+      worker.addEventListener("message", () => resolve(true), { once: true });
+      worker.addEventListener("error", () => resolve(false), { once: true });
+    });
+    if (isThere) {
+      return worker;
+    }
+    worker.terminate();
+    if (tries === TRIES) {
+      throw new Error("The reader for PDFs didn’t start");
+    }
   }
-  return library;
 }
 
-/** Opens the PDF at `url` until `signal` ends it. */
-export async function openPdf(url: string, signal: AbortSignal): Promise<Pdf> {
-  const pdfjs = await start();
-  signal.throwIfAborted();
-  const opening = pdfjs.getDocument({
-    url: new URL(url, location.origin).href,
-    cMapUrl: PDF_READER,
-    cMapPacked: true,
-    standardFontDataUrl: PDF_READER,
-    wasmUrl: PDF_READER,
-    // The page's policy lets no WebAssembly run; the same decoders are there as scripts.
-    useWasm: false,
-    disableAutoFetch: true,
-    disableStream: true,
-    rangeChunkSize: PART,
+async function load(): Promise<Reader> {
+  const [pdfjs, port] = await Promise.all([
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `vite.config.ts` puts this very package there.
+    import(/* @vite-ignore */ `${PDF_READER}pdf.min.mjs`) as Promise<Pdfjs>,
+    startWorker(),
+  ]);
+  return { pdfjs, worker: new pdfjs.PDFWorker({ port }) };
+}
+
+/** PDF.js and its worker, from their own folder on this server. */
+export function startReader(): Promise<Reader> {
+  reader ??= load().catch((error: unknown) => {
+    reader = undefined;
+    throw error;
   });
-  signal.addEventListener("abort", () => void opening.destroy(), { once: true });
-  return opening.promise;
+  return reader;
+}
+
+/** The PDF opened last, for when someone comes back to it. */
+let last: { url: string; pdf: Promise<Pdf>; way: AbortController } | undefined;
+
+function forget(): void {
+  last?.way.abort();
+  last = undefined;
+}
+onForget(forget);
+
+/** Opens the PDF at `url`, of which `parts` has what came of it so far. */
+export function openPdf(url: string, parts: FileParts): Promise<Pdf> {
+  if (last?.url === url) {
+    return last.pdf;
+  }
+  forget();
+  const way = new AbortController();
+  const { signal } = way;
+  const open = async () => {
+    const { pdfjs, worker } = await startReader();
+    signal.throwIfAborted();
+    const range = new pdfjs.PDFDataRangeTransport(parts.size, null);
+    range.requestDataRange = (begin, end) => {
+      parts.read(begin, end, signal).then(
+        (bytes) => range.onDataRange(begin, bytes),
+        () => {},
+      );
+    };
+    const opening = pdfjs.getDocument({
+      range,
+      worker,
+      cMapUrl: PDF_READER,
+      cMapPacked: true,
+      standardFontDataUrl: PDF_READER,
+      wasmUrl: PDF_READER,
+      // The page's policy lets no WebAssembly run; the same decoders are there as scripts.
+      useWasm: false,
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: PART,
+    });
+    signal.addEventListener("abort", () => void opening.destroy(), { once: true });
+    const pdf = await opening.promise;
+    parts.readAhead(signal).catch(() => {});
+    return pdf;
+  };
+  const pdf = open();
+  last = { url, pdf, way };
+  pdf.catch(() => {
+    if (last?.way === way) {
+      forget();
+    }
+  });
+  return pdf;
+}
+
+/** Frees what the pages of the PDF took, once none of them shows. */
+export function leavePdf(): void {
+  last?.pdf.then((pdf) => pdf.cleanup()).catch(() => {});
 }
 
 /** Why a PDF doesn't open, in words for its reader. */
@@ -59,7 +132,7 @@ export const whyNot = (error: unknown): string =>
 
 /** Lays the text of `page` over it, clear, so that it can be selected. */
 export async function layText(page: PdfPage, container: HTMLElement): Promise<void> {
-  const pdfjs = await start();
+  const { pdfjs } = await startReader();
   await new pdfjs.TextLayer({
     textContentSource: await page.getTextContent(),
     container,

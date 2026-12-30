@@ -9604,8 +9604,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
     const phone = await openThreads();
-    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
-    const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
+    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace; one that `selects` held a word first. */
+    const swipe = (
+      selector: string,
+      x: number,
+      path: Array<[number, number]>,
+      stepMs: number,
+      selects = false,
+    ) =>
       phone.page.run(`(() => {
         const target = document.querySelector(${JSON.stringify(selector)});
         let timeStamp = performance.now();
@@ -9621,6 +9627,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         let ticks = 0;
         navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
+        if (${selects}) getSelection().selectAllChildren(target);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
           timeStamp += ${stepMs};
@@ -9666,6 +9673,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );
       }
+      expect(await swipe(".chat .said", 150, across, 90, true)).toMatchObject({
+        value: expect.stringContaining(" 0 ticks"),
+      });
+      expect(
+        await phone.page.run(
+          `[document.querySelector("main").dataset.peek === undefined, location.pathname, getSelection().isCollapsed]`,
+        ),
+      ).toEqual({ value: [true, `/a/${id}`, false] });
+    });
+  });
+
+  it("brings a large file to an agent's machine whole", async () => {
+    await onRunner("large", async (cwd) => {
+      const large = new Uint8Array(40_000_001).map((_, at) => at % 251);
+      const upload = await fetch(`${worker.url}/files?name=film.mp4`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${worker.token}`, "content-type": "video/mp4" },
+        body: large,
+      });
+      const file: unknown = await upload.json();
+      if (!isJsonObject(file) || typeof file["id"] !== "string") {
+        throw new Error("Upload failed");
+      }
+      const saveTo = join(cwd, "film.mp4");
+      const id = await start(`/read_file_ref ${JSON.stringify({ fileId: file["id"], saveTo })}`, {
+        target: "runner:large",
+        cwd,
+      });
+      await says(id, "assistant", "40000001 bytes");
+      expect(readFileSync(saveTo).equals(large)).toBe(true);
     });
   });
 

@@ -224,7 +224,7 @@ import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
-import { audioBlock, readAudio } from "./audio";
+import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
@@ -378,6 +378,8 @@ const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
+// agent-default (not a user rule): 2026-12-30 — how much of a file goes to an agent's machine at a time, in bytes.
+const FILE_PART = 16_000_000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
@@ -4083,21 +4085,35 @@ export class Agent extends DurableObject<Env> {
           if (meta === undefined) {
             return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
           }
-          const object = await this.env.FILES.get(meta.r2Key);
-          if (object === null) {
-            return {
-              output: [{ type: "text", text: `File ${fileId} is missing from R2 storage.` }],
-              isError: true,
-            };
+          /** The `length` bytes at `offset`: a large file at once is more than this object can hold. */
+          const read = async (offset: number, length: number) => {
+            const object = await this.env.FILES.get(meta.r2Key, { range: { offset, length } });
+            return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
+          };
+          const bytes =
+            meta.size === 0 ? new Uint8Array() : await read(0, Math.min(meta.size, FILE_PART));
+          const missing = {
+            output: [{ type: "text" as const, text: `File ${fileId} is missing from R2 storage.` }],
+            isError: true,
+          };
+          if (bytes === undefined) {
+            return missing;
           }
-          const bytes = new Uint8Array(await object.arrayBuffer());
           const saveTo =
             typeof args["saveTo"] === "string" && args["saveTo"].trim() !== ""
               ? args["saveTo"].trim()
               : undefined;
           if (saveTo !== undefined) {
             await this.#sandboxReady();
-            const written = await this.#executionEnv().writeFile(saveTo, bytes, context);
+            const machine = this.#executionEnv();
+            let written = await machine.writeFile(saveTo, bytes, context);
+            for (let at = bytes.length; written.ok && at < meta.size; at += FILE_PART) {
+              const part = await read(at, Math.min(meta.size - at, FILE_PART));
+              if (part === undefined) {
+                return missing;
+              }
+              written = await machine.appendFile(saveTo, part, context);
+            }
             if (!written.ok) {
               return {
                 output: [
@@ -4110,7 +4126,7 @@ export class Agent extends DurableObject<Env> {
               output: [
                 {
                   type: "text",
-                  text: `Saved file ${fileId} ("${meta.name}", ${bytes.byteLength} bytes) to ${saveTo}.`,
+                  text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
                 },
               ],
             };
@@ -4124,7 +4140,7 @@ export class Agent extends DurableObject<Env> {
             output: [
               {
                 type: "text",
-                text: `File ${fileId} ("${meta.name}", ${meta.contentType}, ${bytes.byteLength} bytes):\n\n${preview}`,
+                text: `File ${fileId} ("${meta.name}", ${meta.contentType}, ${meta.size} bytes):\n\n${preview}`,
               },
             ],
           };
@@ -4500,9 +4516,11 @@ export class Agent extends DurableObject<Env> {
         file !== undefined &&
         (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
       ) {
-        const bytes = await this.env.FILES.get(file.r2Key);
-        const block =
-          bytes === null
+        const isHeard = file.size <= MOST_HEARD;
+        const bytes = isHeard ? await this.env.FILES.get(file.r2Key) : null;
+        const block = !isHeard
+          ? TOO_LONG_TO_HEAR
+          : bytes === null
             ? "Missing WAV file."
             : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
         if (typeof block === "string") {

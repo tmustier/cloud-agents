@@ -205,7 +205,7 @@ function SentFiles({
         shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
       />
       {others.map(({ id, name, size, createdAt }) => (
-        <FileLink key={id} agent={agent} file={id}>
+        <FileLink key={id} agent={agent} file={id} name={name}>
           <FilesIcon />
           <span className="name">{name.replace(EXTENSION, "")}</span>
           <span className="quiet">
