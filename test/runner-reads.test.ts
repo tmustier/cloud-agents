@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import prepare from "../src/read-image.py?raw";
 import { markedPng } from "./region-png";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +36,7 @@ function png(width: number, bytes: number) {
   return data;
 }
 
-describe("paired runner reads", () => {
+describe("remote reads", () => {
   let cwd: string;
   let connection: Connection;
   beforeEach(async () => {
@@ -50,6 +52,7 @@ describe("paired runner reads", () => {
   async function run(
     args: Array<ReadToolInput>,
     reader: ReturnType<typeof runnerReads> | undefined,
+    folder = process.cwd(),
   ) {
     const results = new Map<string, ToolExecutionResult>();
     const faux = fauxProvider({
@@ -82,7 +85,7 @@ describe("paired runner reads", () => {
         ],
       }),
     );
-    const env = new RemoteExecutionEnv({ connection, cwd: process.cwd(), id: "runner:test" });
+    const env = new RemoteExecutionEnv({ connection, cwd: folder, id: "runner:test" });
     const harness = await Harness.open(
       new MemoryStorage(),
       { models, registry, env: () => env },
@@ -153,6 +156,115 @@ describe("paired runner reads", () => {
     if (image?.type === "image") {
       expect(Buffer.from(image.data, "base64").readUInt32BE(20)).toBe(700);
     }
+  });
+
+  it("batches sandbox file reads in the project folder and transfers only the finished previews", async () => {
+    const path = "large study.png";
+    const source = Buffer.concat([markedPng(1400, 820), Buffer.alloc(1_000_000)]);
+    await writeFile(join(cwd, path), source);
+    await writeFile(join(cwd, "invalid.png"), png(800, 32));
+    const args = [{ path }, { path: "invalid.png" }, { path: "test.txt", limit: 1 }];
+    const sent = vi.spyOn(connection, "request");
+    const expected = await run(args, undefined, cwd);
+    const operations = sent.mock.calls.map(([op]) => op);
+    expect(operations.filter((op) => op === "open")).toHaveLength(3);
+    expect(operations.filter((op) => op === "exec")).toHaveLength(2);
+    sent.mockRestore();
+    const real = connection.request.bind(connection);
+    let received = 0;
+    const calls = vi.spyOn(connection, "request").mockImplementation((op, params, options) =>
+      real(op, params, {
+        ...options,
+        onEvent: (event, data) => {
+          received += data.byteLength;
+          options?.onEvent?.(event, data);
+        },
+      }),
+    );
+    const actual = await run(
+      args,
+      runnerReads(() => connection, "sandbox"),
+      cwd,
+    );
+    expect(actual).toEqual(expected);
+    expect(actual[0]?.diagnostics?.[0]?.message).toMatch(/1400x820.*700x410/);
+    expect(actual[1]?.diagnostics?.at(-1)?.code).toBe("crop_image");
+    expect(actual[2]?.structuredOutput).toBe("line 1");
+    expect(calls.mock.calls.map(([op]) => op)).toEqual(["process", "process"]);
+    expect(received).toBeLessThan(source.length / 10);
+  });
+
+  it("streams sandbox crops, errors and model notes in order in one binary process", async () => {
+    const path = "large study.png";
+    await writeFile(join(cwd, path), markedPng(1400, 820));
+    const args = [0, 1400, 700, 1, 1300].map((x) => ({
+      path,
+      region: { x, y: 120, width: 700, height: 700 },
+    }));
+    const expected = await run(args, undefined, cwd);
+    const sent = vi.spyOn(connection, "request");
+    expect(
+      await run(
+        args,
+        runnerReads(() => connection, "sandbox"),
+        cwd,
+      ),
+    ).toEqual(expected);
+    expect(expected[0]?.details).toEqual({ imageUnsupportedByModel: "text-only" });
+    expect(expected[1]?.isError).toBe(true);
+    expect(expected[4]?.diagnostics?.[0]?.message).toContain("Clipped to 100x700");
+    expect(sent.mock.calls.map(([op]) => op)).toEqual(["process"]);
+    const info = await connection.info();
+    vi.spyOn(connection, "info").mockResolvedValue({ ...info, features: [] });
+    sent.mockClear();
+    expect(
+      await run(
+        args,
+        runnerReads(() => connection, "sandbox"),
+        cwd,
+      ),
+    ).toEqual(expected);
+    expect(sent.mock.calls.map(([op]) => op)).toEqual(args.map(() => "exec"));
+  });
+
+  it("opens and decodes one source for adjacent crops, reopening after a change", async () => {
+    const path = join(cwd, "source.png");
+    await writeFile(path, markedPng(1400, 820));
+    const batch = [0, 1, 2, 3].map((x) => ({
+      args: { path },
+      preparation: {
+        region: { x, y: 0, width: 100, height: 100 },
+        limits: { maxWidth: 700, maxHeight: 700, maxBytes: 4_000_000 },
+      },
+    }));
+    const program = `__name__ = "test"
+${prepare}
+
+opened = []
+def count(path):
+    opened.append(path)
+    return original(path)
+original = open_image
+open_image = count
+sent = []
+def send(item, message, data):
+    sent.append(message)
+    if len(sent) == 2:
+        Image.new("RGB", (200, 200)).save(item["args"]["path"])
+send_batch(json.loads(sys.argv[1]))
+print(json.dumps([len(opened), sent]))`;
+    const output = execFileSync("python3", ["-I", "-c", program, JSON.stringify(batch)], {
+      encoding: "utf8",
+    });
+    expect(JSON.parse(output)).toEqual([
+      2,
+      [
+        expect.stringContaining("1400x820"),
+        expect.stringContaining("1400x820"),
+        expect.stringContaining("200x200"),
+        expect.stringContaining("200x200"),
+      ],
+    ]);
   });
 
   it("uses the serial reader on old daemons without process support", async () => {

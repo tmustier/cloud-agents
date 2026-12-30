@@ -609,6 +609,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".used button", "Costly");
       await until(`document.querySelector('.total').innerText.includes("$24.00 in")`);
       await until(`document.querySelector('.total').innerText.includes("in Costly")`);
+      await press(".used button", "D1 databases");
+      await until(`document.querySelector('.total').innerText.includes("for D1 databases")`);
+      expect(
+        (await page.run(`document.querySelector(".used .within button") === null`)).value,
+      ).toBe(true);
+      await press(".usage button", "Show every service");
+      await until(`document.querySelector('.used .within button')?.innerText === "D1 databases"`);
     });
     await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
     await worker.api("DELETE", `/projects/${project}`);
@@ -3922,9 +3929,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.touch("touchMove", x + step * 25, y + step * 20);
       }
       await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      const gaze = `document.querySelector(".hero .look").style.getPropertyValue("--look-x")`;
+      await until(`${gaze} !== ""`);
       await page.touch("touchEnd");
       await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
       await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect((await page.run(gaze)).value).toBe("");
       expect(
         (
           await page.run(
@@ -3961,9 +3971,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const [x, y] = [Number(from["x"]), Number(from["y"])];
       await page.touch("touchStart", x, y);
       await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      const button = `${hero}.querySelector("button")`;
+      const shivering = `${button}.getAnimations().some(a => a.effect.getTiming().iterations === Infinity)`;
+      await until(shivering);
       await page.touch("touchMove", x + 36, y + 6);
+      await until(`new DOMMatrixReadOnly(${button}.style.transform).m12 > 0`);
       await page.touch("touchEnd");
       await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      expect((await page.run(shivering)).value).toBe(false);
       await until(
         `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
       );
@@ -6465,6 +6480,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
         );
+        const expand = ".change .side:last-child .whole-screen";
+        await page.run(`(() => {
+          const video = document.querySelector(".change .side:last-child video");
+          video.requestFullscreen = () => Promise.reject(new DOMException("Full screen refused", "NotAllowedError"));
+          window.pausedAt = video.currentTime;
+        })()`);
+        await press(expand);
+        await until(`(() => {
+          const video = document.querySelector(".recording:popover-open video");
+          return video?.paused && !video.controls && video.currentTime === window.pausedAt &&
+            video.offsetWidth === window.innerWidth && video.offsetHeight === window.innerHeight;
+        })()`);
+        await press('.recording [aria-label="Exit full screen"]');
+        await until(`document.querySelector(".recording[popover]") === null`);
+        await page.run(
+          `delete document.querySelector(".change .side:last-child video").requestFullscreen`,
+        );
+        await page.pressAt(expand, 20);
+        await until(`document.fullscreenElement?.controls === true`);
+        await page.run("document.exitFullscreen()");
+        await until(`document.querySelector(".recording video[controls]") === null`);
+        expect((await page.run(played)).value).toBe(source);
       });
     });
   });
@@ -6997,10 +7034,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
+      const middle = (
+        await page.run(`(() => {
+          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
+          return mark.left + mark.width / 2;
+        })()`)
+      ).value;
+      await press('.group[data-section="sent"] h2 button');
+      await until(`(() => {
+        const head = document.querySelector('.group[data-section="sent"] .head');
+        const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
+        const change = head.querySelector(".sweep").getBoundingClientRect();
+        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
+          Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
+      })()`);
       await press('[aria-label="Change where it went"]');
       await pressed(".said-parts button", "Mend the kite");
       await pressed("[role=option]", "Water the beans");
       await says(beans, "assistant", "You said: Mend the kite.");
+      await press('.group[data-section="sent"] h2 button');
       await until(`${sentRow("Mend the kite")} === undefined`);
       await vi.waitFor(async () => {
         expect(await listed()).not.toContain(kite);
@@ -7191,6 +7243,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
+    });
+  });
+
+  it("has the cloud heave at a phone's list for as long as a finger keeps it pulled down", async () => {
+    await start("Mend the fence");
+    const { page, until, during } = await openThreads();
+    /** Chrome's lists don't bounce as those of an iPhone do. */
+    const pull = (px: number) =>
+      page.run(`(() => {
+        const list = document.querySelector(".list > .scroll");
+        Object.defineProperty(list, "scrollTop", { configurable: true, value: ${-px} });
+        list.dispatchEvent(new Event("scroll"));
+      })()`);
+    const finger = (kind: string) =>
+      page.run(`(() => {
+        const target = document.querySelector(".list > .scroll");
+        const at = new Touch({ identifier: 1, target, clientX: 200, clientY: 400 });
+        target.dispatchEvent(new TouchEvent(${JSON.stringify(kind)}, {
+          bubbles: true, changedTouches: [at], touches: ${kind === "touchend" ? "[]" : "[at]"},
+        }));
+      })()`);
+    const heaves = (isSo: boolean) =>
+      until(
+        `document.querySelector(".list > .scroll").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
+      );
+    const holds = (visibility: string) =>
+      until(`getComputedStyle(document.querySelector(".hold")).visibility === "${visibility}"`);
+    await during(async () => {
+      await until(`${rowNamed("Mend the fence")} !== undefined`);
+      await holds("hidden");
+      await finger("touchstart");
+      await pull(40);
+      await heaves(false);
+      await pull(120);
+      await holds("visible");
+      await heaves(true);
+      await finger("touchend");
+      await heaves(false);
+      await pull(0);
+      await holds("hidden");
+      await pull(120);
+      await heaves(false);
+      await pull(0);
+      await until(`document.querySelector(".list[data-pulled]") === null`);
     });
   });
 
@@ -7753,6 +7849,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
         rows: [],
       });
+      // A phone opens the page it kept, which knows only what the last visit did: here that there is no such switch.
+      await until(`(async () => (await (await caches.open("page")).match("/")) !== undefined &&
+        navigator.serviceWorker.controller !== null)()`);
+      await page.run(`(() => {
+        const name = Object.keys(localStorage).find((one) => one.includes("workspace"));
+        const kept = JSON.parse(localStorage.getItem(name));
+        delete kept.me.recordsUse;
+        localStorage.setItem(name, JSON.stringify(kept));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(`window.isOld === undefined && document.querySelector("#boot") === null &&
+        performance.getEntriesByType("navigation")[0].workerStart > 0 &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
       await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
@@ -8472,7 +8582,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await press(".around .opens");
       await until(`location.pathname === "/a/${parent}/agents"`);
+      await page.run("history.back()");
+      await until(`location.pathname === "/a/${parent}"`);
+      await press(".ring");
+      await press('.chat-sheet [aria-label^="Rename "]');
+      await until(`document.querySelector('dialog[aria-label="Rename"]')?.offsetWidth > 0`);
+      await page.run("history.forward()");
       await until(`document.querySelectorAll(".started-row").length === 9`);
+      expect(
+        (await page.run(`document.querySelector('dialog[aria-label="Rename"]').offsetWidth`)).value,
+      ).toBeGreaterThan(0);
+      await press('dialog[aria-label="Rename"] .plain');
       await page.run(`(() => {
         const input = document.querySelector(".started-find input");
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");

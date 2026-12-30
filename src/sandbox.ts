@@ -1,4 +1,5 @@
 import { uploadArchive } from "./workspace-upload";
+import { runnerReads } from "./runner-reads";
 import { packWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
@@ -25,7 +26,7 @@ import { desktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
-import { LastingEnv, killCommand } from "./lasting-commands";
+import { CommandHistory, LastingEnv, killCommand } from "./lasting-commands";
 import type { CommandRun } from "./lasting-commands";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
@@ -109,7 +110,7 @@ fi`;
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
 
-/** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
+/** The knowledge base snapshot a sandbox mounts on first use: a squashfs image of the store with its search index. */
 export { KB_OBJECT, KB_TARBALL };
 
 export type EgressBinding = (init: { props: EgressProps }) => ReturnType<MachineNetwork["egress"]>;
@@ -391,6 +392,7 @@ export function cpuOf(left: string): number | undefined {
 export class Sandbox {
   readonly #machine: SandboxMachine;
   readonly #profile: SandboxProfile;
+  readonly #commandHistory = new CommandHistory();
   readonly #id: string;
   readonly #agentId: string;
   readonly #usesSettings: () => boolean;
@@ -413,6 +415,7 @@ export class Sandbox {
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
   #isPrepared = false;
+  #loadingKb: Promise<boolean> | undefined;
   readonly #secrets: () => Promise<string>;
   /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
@@ -422,7 +425,8 @@ export class Sandbox {
   /** Whether the running machine is known to prepare its project by itself. */
   #isLaunched = false;
   #launching: Promise<void> | undefined;
-  #isCheckoutTold = false;
+  #checkout: Promise<void> | undefined;
+  #setup: Promise<string> | undefined;
   #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
@@ -436,7 +440,7 @@ export class Sandbox {
   #routine: ReturnType<typeof setTimeout> | undefined;
   /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
-  #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
+  #current: { gen: symbol; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #heldBy: string | undefined;
@@ -1063,17 +1067,24 @@ export class Sandbox {
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
+  readonly read = runnerReads(() => this.#current?.connection, "sandbox");
+
   env(): ExecutionEnv {
     return this.#connect().env;
   }
 
   /** The environment for one command that outlives a restart of the agent's object. */
   envForCommand(run: CommandRun): ExecutionEnv {
-    return new LastingEnv(this.#envOptions(this.#connect().connection), run, async (id) => {
-      if (this.#machine.running) {
-        await this.#read(killCommand(id));
-      }
-    });
+    return new LastingEnv(
+      this.#envOptions(this.#connect().connection),
+      run,
+      async (id) => {
+        if (this.#machine.running) {
+          await this.#read(killCommand(id));
+        }
+      },
+      this.#commandHistory,
+    );
   }
 
   #envOptions(connection: Connection): RemoteExecutionEnvOptions {
@@ -1087,9 +1098,10 @@ export class Sandbox {
 
   #connect(): { connection: Connection; env: ExecutionEnv } {
     if (this.#current === undefined) {
-      const gen = ++this.#epoch;
+      const gen = Symbol();
+      const epoch = this.#epoch;
       const connection = new TrackedConnection(
-        { transport: (token, events) => this.#open(gen, token, events) },
+        { transport: (token, events) => this.#open(epoch, token, events) },
         () => {
           if (this.#current?.gen !== gen) {
             return;
@@ -1504,7 +1516,8 @@ CHECK`);
         const begun = Date.now();
         this.#isPrepared = false;
         this.#isLaunched = false;
-        this.#isCheckoutTold = false;
+        this.#checkout = undefined;
+        this.#setup = undefined;
         this.#loadedSecrets = undefined;
         const hasLostWork = this.#unsaved.get();
         const machine = Symbol("machine");
@@ -1678,14 +1691,10 @@ CHECK`);
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
-        const kb = this.#loadKb().then(
-          (bytes) => (bytes === undefined ? undefined : { ms: Date.now() - begun, bytes }),
-          () => undefined,
-        );
         const project =
           this.#project.get() === undefined
             ? Promise.resolve(undefined)
-            : this.#read(AWAIT_PROJECT).then(
+            : this.#awaitProject().then(
                 () => Date.now() - begun,
                 () => undefined,
               );
@@ -1696,7 +1705,7 @@ CHECK`);
                 (said) => parseNetworkWait(said),
                 () => undefined,
               );
-        void Promise.all([project, kb, network]).then(([projectMs, kbLoad, wait]) =>
+        void Promise.all([project, network]).then(([projectMs, wait]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
@@ -1704,8 +1713,6 @@ CHECK`);
             networkMs: wait?.ms,
             ...(wait?.fails !== undefined && { networkFails: wait.fails }),
             projectMs,
-            kbMs: kbLoad?.ms,
-            kbBytes: kbLoad?.bytes,
           }),
         );
         if (!isForScript) {
@@ -1993,11 +2000,34 @@ CHECK`);
   /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
   async #enter(reason: WakeReason): Promise<void> {
     await this.#start(this.#epoch, reason);
-    if (!this.#isCheckoutTold && this.#project.get() !== undefined) {
-      await this.#project.checkedOut((await this.#read(READ_CHECKOUT)) === "");
-      this.#isCheckoutTold = true;
+    if (this.#project.get() !== undefined) {
+      if (!this.#checkout) {
+        const checkout = this.#read(READ_CHECKOUT).then((result) =>
+          this.#project.checkedOut(result === ""),
+        );
+        this.#checkout = checkout;
+        void checkout.catch(() => {
+          if (this.#checkout === checkout) {
+            this.#checkout = undefined;
+          }
+        });
+      }
+      await this.#checkout;
     }
     await this.#refreshSecrets();
+  }
+
+  #awaitProject(): Promise<string> {
+    if (!this.#setup) {
+      const setup = this.#read(AWAIT_PROJECT);
+      this.#setup = setup;
+      void setup.catch(() => {
+        if (this.#setup === setup) {
+          this.#setup = undefined;
+        }
+      });
+    }
+    return this.#setup;
   }
 
   /** One at a time, as tools that run side by side all ask for it. */
@@ -2048,8 +2078,10 @@ CHECK`);
       }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
-        const problem = await this.#read(AWAIT_PROJECT);
-        this.#project.prepared(problem);
+        const problem = await this.#awaitProject();
+        if (!this.#isPrepared) {
+          this.#project.prepared(problem);
+        }
         if (problem && !this.#isPrepared) {
           this.#tellAgent(`Project preparation: ${problem}. See /run/project/log.`);
         }
@@ -2200,6 +2232,30 @@ CHECK`);
     throw new Error(problem);
   }
 
+  /** Mounts the published store for the first kb command on a running machine. */
+  loadKnowledgeBase(): Promise<boolean> {
+    if (!this.#machine.running) {
+      return Promise.resolve(false);
+    }
+    if (!this.#loadingKb) {
+      const begun = Date.now();
+      this.#loadingKb = this.#loadKb()
+        .then((bytes) => {
+          this.#record({
+            event: "sandbox_kb",
+            instance: this.#running,
+            kbMs: Date.now() - begun,
+            kbBytes: bytes,
+          });
+          return bytes !== undefined;
+        })
+        .finally(() => {
+          this.#loadingKb = undefined;
+        });
+    }
+    return this.#loadingKb;
+  }
+
   /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
   async #loadKb(): Promise<number | undefined> {
     if (!this.managedNetwork) {
@@ -2305,14 +2361,13 @@ CHECK`);
       throw new Error("Container exec did not expose stdio streams");
     }
     const writer = process.stdin.getWriter();
-    void pump(process.stdout, (chunk) => events.data(chunk), drain).finally(() =>
-      events.end("pi-env stdout closed"),
+    const failed = (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`);
+    void pump(process.stdout, (chunk) => events.data(chunk), drain).then(
+      () => events.end("pi-env stdout closed"),
+      failed,
     );
-    void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk)));
-    void process.exitCode.then(
-      (code) => events.end(`pi-env exited with code ${code}`),
-      (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`),
-    );
+    void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk))).catch(failed);
+    void process.exitCode.then((code) => events.end(`pi-env exited with code ${code}`), failed);
     return {
       write: (bytes) => {
         void writer.write(bytes).catch(() => events.end("pi-env stdin closed"));

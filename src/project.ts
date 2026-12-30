@@ -60,30 +60,48 @@ async function listOf(response: Response): Promise<Array<JsonObject>> {
   return Array.isArray(list) ? list.filter(isJsonObject) : [];
 }
 
-/** Throws what to tell whoever asked. */
-export async function openProject({ repo, branch }: RepoRef, ask: AskGitHub): Promise<Project> {
-  const [found, user] = await Promise.all([ask(`/repos/${repo}`), ask("/user")]);
-  if (!found.ok || !user.ok) {
+/** Canonical repository name and checked branch, without reading the repository's files. */
+export async function resolveRepository({ repo, branch }: RepoRef, ask: AskGitHub) {
+  const [found, ref] = await Promise.all([
+    ask(`/repos/${repo}`),
+    branch === undefined ? undefined : ask(`/repos/${repo}/branches/${encodeURIComponent(branch)}`),
+  ]);
+  if (!found.ok) {
     throw new Error(
       found.status === 404
         ? `Your GitHub login can't see a repository ${repo}.`
-        : `GitHub answered ${found.ok ? user.status : found.status} about ${repo}.`,
+        : `GitHub answered ${found.status} about ${repo}.`,
     );
   }
-  const [about, me] = await Promise.all([objectOf(found), objectOf(user)]);
-  const at = branch ?? String(about["default_branch"]);
-  const ref = encodeURIComponent(at);
-  if (branch !== undefined && !(await ask(`/repos/${repo}/branches/${ref}`)).ok) {
+  if (ref !== undefined && !ref.ok) {
     throw new Error(`${repo} has no branch ${branch}.`);
   }
-  const [agentsMd, skills] = await Promise.all([
+  const about = await objectOf(found);
+  if (typeof about["full_name"] !== "string") {
+    throw new Error(`GitHub returned no name for ${repo}.`);
+  }
+  return { repo: about["full_name"], branch: branch ?? String(about["default_branch"]) };
+}
+
+/** Throws what to tell whoever asked. */
+export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Project> {
+  const [{ repo, branch }, user] = await Promise.all([
+    resolveRepository(request, ask),
+    ask("/user"),
+  ]);
+  if (!user.ok) {
+    throw new Error(`GitHub answered ${user.status} about ${repo}.`);
+  }
+  const ref = encodeURIComponent(branch);
+  const [agentsMd, skills, me] = await Promise.all([
     ask(`/repos/${repo}/contents/AGENTS.md?ref=${ref}`, "application/vnd.github.raw"),
     ask(`/repos/${repo}/contents/.agents/skills?ref=${ref}`),
+    objectOf(user),
   ]);
   const login = String(me["login"]);
   const project: Project = {
-    repo: String(about["full_name"]),
-    branch: at,
+    repo,
+    branch,
     author: {
       login,
       name: typeof me["name"] === "string" ? me["name"] : login,
@@ -226,7 +244,20 @@ mv ${FOLDER}/cloned.tmp ${FOLDER}/cloned
 problem=\${problem:-$stale}
 if [ -z "$problem" ]; then
   commit=$(git rev-parse "origin/$PROJECT_BRANCH")
-  if [ -e .agents/setup ] && { [ ! -e ${SET_UP} ] || { [ -e ${FROM} ] && [ "$(cat ${SET_UP})" != "$commit" ]; }; }; then
+  needs_setup() {
+    [ -e ${SET_UP} ] || return 0
+    [ -e ${FROM} ] || return 1
+    local previous paths
+    local -a inputs
+    previous=$(cat ${SET_UP}) || return 0
+    [ "$previous" != "$commit" ] || return 1
+    [ -f .agents/setup-inputs ] && [ ! -L .agents/setup-inputs ] || return 0
+    paths=$(git cat-file blob "$commit:.agents/setup-inputs") || return 0
+    [ -n "$paths" ] || return 0
+    mapfile -t inputs <<< "\${paths//$'\\r'/}"
+    ! git --literal-pathspecs diff --quiet --no-ext-diff --no-textconv --no-renames "$previous" "$commit" -- .agents/setup .agents/setup-inputs "\${inputs[@]}"
+  }
+  if [ -e .agents/setup ] && needs_setup; then
     run .agents/setup
     if [ -z "$problem" ]; then
       echo "$commit" > ${SET_UP}

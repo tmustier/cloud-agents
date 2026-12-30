@@ -16,7 +16,7 @@ type Flyer = {
 };
 type Press = { flyer: Flyer; pointer: number; from: Point; grabbed: Point; trail: Array<Trace> };
 type Trace = Point & { ms: number };
-type Big = { middle: Point; radius: number };
+type Big = { middle: Point; radius: number; eyes: HTMLElement | null };
 
 // agent-default (not a user rule): 2026-12-30 — how a cloud flies once it is let go: how strongly it is drawn home, how fast it loses speed, also as it lands, what is left of its speed after it hits something, and the most it has.
 const PULL = 15;
@@ -164,6 +164,8 @@ export class SkyMotion {
           ? { x: 0, y: 0 }
           : { x: speedOf(event.clientX, first.x), y: speedOf(event.clientY, first.y) };
       this.#run();
+    } else if (this.#frame === undefined) {
+      this.#rest();
     }
   };
 
@@ -190,8 +192,10 @@ export class SkyMotion {
         lean: before?.lean ?? 0,
       };
     });
-    const big = this.#big()?.getBoundingClientRect();
+    const hero = this.#big();
+    const big = hero?.getBoundingClientRect();
     this.#bigAt = big && {
+      eyes: hero?.querySelector<HTMLElement>(".look") ?? null,
       middle: { x: big.left - left + big.width / 2, y: big.top - top + big.height / 2 },
       radius: big.width * 0.44,
     };
@@ -218,13 +222,16 @@ export class SkyMotion {
       this.#draw(flyer, seconds);
     }
     this.#watch();
-    const isMoving =
-      this.#press !== undefined ||
-      this.#flyers.some(
-        ({ at, speed }) => Math.hypot(at.x, at.y) > NEAR_PX || Math.hypot(speed.x, speed.y) > SLOW,
-      );
+    const isMoving = this.#flyers.some((flyer) => {
+      const { at, speed, behind } = flyer;
+      return this.#isHeld(flyer)
+        ? Math.hypot(behind.x, behind.y) > NEAR_PX
+        : Math.hypot(at.x, at.y) > NEAR_PX || Math.hypot(speed.x, speed.y) > SLOW;
+    });
     if (isMoving) {
       this.#frame = requestAnimationFrame(this.#step);
+    } else if (this.#press !== undefined) {
+      this.#frame = undefined;
     } else {
       this.#rest();
     }
@@ -318,7 +325,7 @@ export class SkyMotion {
     behind.x += (within(-speed.x * 0.03, 22) - behind.x) * share;
     behind.y += (within(-speed.y * 0.03, 22) - behind.y) * share;
     flyer.lean += (within(speed.x * 0.03, 22) - flyer.lean) * share;
-    if (Math.hypot(at.x, at.y) > NEAR_PX) {
+    if (!element.hasAttribute("data-flying") && Math.hypot(at.x, at.y) > NEAR_PX) {
       element.dataset["flying"] = "";
     }
     element.style.translate = `${at.x}px ${at.y}px`;
@@ -344,16 +351,15 @@ export class SkyMotion {
 
   /** Has the big cloud look at the one that is played with. */
   #watch(): void {
-    const big = this.#big();
-    if (big === null || this.#bigAt === undefined || this.#thrown === undefined) {
+    if (!this.#bigAt?.eyes || this.#thrown === undefined) {
       return;
     }
-    const { middle } = this.#bigAt;
+    const { middle, eyes } = this.#bigAt;
     const { home, at } = this.#thrown;
     const to = { x: home.x + at.x - middle.x, y: home.y + at.y - middle.y };
     const far = Math.max(Math.hypot(to.x, to.y), 90);
-    big.style.setProperty("--look-x", (to.x / far).toFixed(2));
-    big.style.setProperty("--look-y", (to.y / far).toFixed(2));
+    eyes.style.setProperty("--look-x", (to.x / far).toFixed(2));
+    eyes.style.setProperty("--look-y", (to.y / far).toFixed(2));
   }
 
   #rest(): void {
@@ -369,9 +375,9 @@ export class SkyMotion {
     }
     this.#flyers = [];
     this.#thrown = undefined;
-    const big = this.#big();
-    big?.style.removeProperty("--look-x");
-    big?.style.removeProperty("--look-y");
+    this.#bigAt?.eyes?.style.removeProperty("--look-x");
+    this.#bigAt?.eyes?.style.removeProperty("--look-y");
+    this.#bigAt = undefined;
   }
 }
 
