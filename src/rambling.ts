@@ -13,7 +13,7 @@ import { isOnePiece, REPEATED_CHARS } from "./repeats.ts";
 export const REPEATED_ITSELF =
   "The model got stuck repeating itself, so its stream was interrupted.";
 
-const STARTS_SILENT = new RegExp(`^\\s*${NO_REPLY}(?!\\w)`);
+const STARTS_SILENT = new RegExp(`^\\s*${NO_REPLY}(?![A-Z_])`);
 
 /** Whether something other than the owner is what the model answers: they may ask what `NO_REPLY` is. */
 function isWoken(messages: ReadonlyArray<Pick<Message, "role" | "content">>): boolean {

@@ -18,6 +18,8 @@ import {
   isQuiet,
   quietOutcome,
   parseVerdict,
+  refreshLine,
+  refreshStatusContext,
   SMALL_MODELS,
   stepOf,
   tellAt,
@@ -79,6 +81,41 @@ describe("judging a run", () => {
     const verdict = await judge(complete, { ...EXCHANGE, answer: "" });
     expect(verdict.needsAnswer).toBe(false);
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("flags a reply cut off at the length limit so it does not land silently in Done", async () => {
+    const complete = vi.fn(async () => said("{}"));
+    const verdict = await judge(complete, {
+      ...EXCHANGE,
+      answer: "Half a sentence that stopped",
+      truncated: true,
+    });
+    expect(verdict).toEqual({
+      needsAnswer: true,
+      replies: ["Continue"],
+      line: "Reply cut off at the length limit",
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(tellAt({ ...verdict, owed: true, failed: false, isChild: false }, 100)).toBeGreaterThan(
+      100,
+    );
+  });
+
+  it("refreshes a stale status line on a webhook NO_REPLY and falls back on failure", async () => {
+    const previous = "Reworked cloud peek, release building now";
+    const update = "https://github.com/o/r/commit/abc: All checks passed on abc";
+    expect(JSON.stringify(refreshStatusContext(previous, update))).toContain(previous);
+    expect(
+      await refreshLine(
+        async () => said('{"status":"Reworked cloud peek, checks passed"}'),
+        previous,
+        update,
+      ),
+    ).toBe("Reworked cloud peek, checks passed");
+    expect(await refreshLine(() => Promise.reject(new Error("down")), previous, update)).toBe(
+      previous,
+    );
+    expect(await refreshLine(undefined, previous, update)).toBe(previous);
   });
 
   it("keeps three short replies on one line each, and drops those too long to send unread", () => {

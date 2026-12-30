@@ -139,6 +139,7 @@ import {
   outcomeAlert,
   quietOutcome,
   questionOf,
+  refreshLine,
   withOpenQuestion,
   stepOf,
   tellAt,
@@ -298,7 +299,7 @@ import type {
   RunFailure,
 } from "./protocol";
 import { EntryView } from "./entry-view";
-import { lastSaid } from "./last-said";
+import { lastSaid, previousAnswer } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
 import { earlierContext } from "./earlier-context";
@@ -1370,7 +1371,12 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
-        this.#models.setProvider(providerWithOwnContext(this.#antigravityProvider(images), images));
+        this.#models.setProvider(
+          providerWithOwnContext(
+            providerWithoutRambling(this.#antigravityProvider(images)),
+            images,
+          ),
+        );
         this.#wrapProvider = (provider) =>
           providerWithHeaders(
             providerWithImages(
@@ -4661,6 +4667,7 @@ export class Agent extends DurableObject<Env> {
         envelope.text,
         isUser || (envelope.source !== "agent" && record?.parentId === undefined),
         byOwner,
+        envelope.source,
       );
       if (isUser) {
         this.sandbox.noteInteraction();
@@ -6076,16 +6083,33 @@ export class Agent extends DurableObject<Env> {
    * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
    * question stays open.
    */
-  #runAsked(text: string, owed: boolean, byOwner: boolean): void {
+  #runAsked(text: string, owed: boolean, byOwner: boolean, source?: string): void {
     const { kv } = this.ctx.storage;
     const asked = kv.get<Asked>("asked");
-    const before = byOwner ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
+    const current = kv.get<Outcome>("outcome");
+    const before = byOwner ? undefined : (current ?? asked?.before);
+    const unjudged = byOwner
+      ? undefined
+      : current !== undefined
+        ? undefined
+        : asked?.ended !== undefined
+          ? {
+              asked: asked.text,
+              at: asked.at,
+              owed: asked.owed,
+              ...(asked.byOwner !== undefined && { byOwner: asked.byOwner }),
+              ended: asked.ended,
+              ...(asked.alert !== undefined && { alert: asked.alert }),
+            }
+          : asked?.unjudged;
     kv.put<Asked>("asked", {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
       byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
+      ...(source !== undefined && { source }),
       ...(before !== undefined && { before }),
+      ...(unjudged !== undefined && { unjudged }),
     });
     if (byOwner) {
       kv.delete("question");
@@ -6694,70 +6718,165 @@ export class Agent extends DurableObject<Env> {
     const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
-    if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
-      const quiet = quietOutcome(ended, asked.before, answer.text);
+    const completeFor = async (
+      message: Pick<AssistantMessage, "provider" | "model"> | undefined,
+    ) => {
+      const small = message === undefined ? undefined : await this.#judgeOf(message, record);
+      const model =
+        small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
+      return model === undefined
+        ? undefined
+        : async (context: PiContext) => {
+            const reply = await this.#models.completeSimple(model, context, {
+              maxTokens: JUDGE_MAX_TOKENS,
+              maxRetries: JUDGE_RETRIES,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+            });
+            await this.#bookUsage(model, reply.usage);
+            return reply;
+          };
+    };
+    const isStillSame = async () => {
+      const { busy } = await this.#state();
+      const now = kv.get<Asked>("asked");
+      return !busy && now?.at === asked.at && now.ended?.through === ended.through
+        ? now
+        : undefined;
+    };
+    const applyVerdict = async (
+      verdict: Verdict,
+      title: string | undefined,
+      isStillOpen: boolean | undefined,
+      open: OpenQuestion | undefined,
+      targetAsked: Asked,
+      targetText: string,
+      priorAt: number,
+      quietSince?: number,
+    ) => {
+      const asks = kv.get<Array<Ask>>("asks") ?? [];
+      const final: Verdict =
+        asks.length > 0
+          ? {
+              ...verdict,
+              ...questionOf(asks),
+              needsAnswer: asks.some(({ at }) => at >= priorAt) || verdict.needsAnswer,
+            }
+          : initialAsks.length > 0
+            ? { needsAnswer: false, replies: [] }
+            : verdict;
+      const isAsking = final.needsAnswer && final.unsure !== true;
+      if (initialAsks.length > 0 || asks.length > 0) {
+        kv.delete("question");
+      } else if (isAsking) {
+        const { line, replies } = final;
+        kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
+      } else if (isStillOpen === false) {
+        kv.delete("question");
+      }
+      const told = alreadyAlerted(targetAsked.alert, targetText, asks);
+      this.#keepOutcome(
+        { ...final, ...ended, ...(quietSince !== undefined && { quietSince }) },
+        targetAsked,
+        record,
+        told ? "told" : "answered",
+      );
+      const kept = kv.get<Outcome>("outcome");
+      if (kept !== undefined) {
+        // Only now: the owner was told of this question when it was asked.
+        const before =
+          asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
+        kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
+      }
+      await this.#takeTitle(title);
+      await this.#report(record);
+    };
+    if (
+      answer !== undefined &&
+      answer.message.stopReason !== "length" &&
+      isQuiet(answer.text) &&
+      !isNewlyAsked
+    ) {
+      const shouldRecover =
+        asked.unjudged !== undefined ||
+        (asked.before === undefined && answer.text === NO_REPLY && asked.source !== "user");
+      if (shouldRecover) {
+        const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
+        const prior = previousAnswer(items, answer.entry);
+        if (prior !== undefined) {
+          const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+          const complete = await completeFor(prior.message);
+          const { title, isStillOpen, ...judged } = await judge(complete, {
+            first: isUnnamed(record) ? record.task : undefined,
+            asked: asked.unjudged?.asked ?? prior.asked ?? asked.text,
+            answer: prior.text,
+            open,
+            truncated: prior.message.stopReason === "length",
+          });
+          let line = judged.line;
+          if (answer.text === NO_REPLY && asked.source === "webhook" && line !== undefined) {
+            line = await refreshLine(complete, line, asked.text);
+          }
+          const now = await isStillSame();
+          if (now === undefined) {
+            return;
+          }
+          const priorAsked: Asked =
+            asked.unjudged === undefined
+              ? now
+              : {
+                  text: asked.unjudged.asked,
+                  at: asked.unjudged.at,
+                  owed: asked.unjudged.owed,
+                  ...(asked.unjudged.byOwner !== undefined && { byOwner: asked.unjudged.byOwner }),
+                  ...(asked.unjudged.alert !== undefined && { alert: asked.unjudged.alert }),
+                };
+          await applyVerdict(
+            { ...judged, ...(line !== undefined && { line }) },
+            title,
+            isStillOpen,
+            open,
+            priorAsked,
+            prior.text,
+            asked.unjudged?.at ?? 0,
+            asked.unjudged?.ended.through ?? prior.entry,
+          );
+          return;
+        }
+      }
+      let quiet = quietOutcome(ended, asked.before, answer.text);
+      if (
+        answer.text === NO_REPLY &&
+        asked.source === "webhook" &&
+        asked.before?.line !== undefined
+      ) {
+        const line = await refreshLine(
+          await completeFor(answer.message),
+          asked.before.line,
+          asked.text,
+        );
+        if ((await isStillSame()) === undefined) {
+          return;
+        }
+        quiet = { ...quiet, line };
+      }
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
       kv.delete("asked");
       await this.#report(record);
       return;
     }
     const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
-    const small = answer === undefined ? undefined : await this.#judgeOf(answer.message, record);
-    const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
-    const { title, isStillOpen, ...judged } = await judge(
-      model === undefined
-        ? undefined
-        : async (context) => {
-            const message = await this.#models.completeSimple(model, context, {
-              maxTokens: JUDGE_MAX_TOKENS,
-              maxRetries: JUDGE_RETRIES,
-              signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
-            });
-            await this.#bookUsage(model, message.usage);
-            return message;
-          },
-      {
-        first: isUnnamed(record) ? record.task : undefined,
-        asked: asked.text,
-        answer: answer?.text ?? "",
-        open,
-      },
-    );
-    const { busy } = await this.#state();
-    const now = kv.get<Asked>("asked");
-    if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
+    const { title, isStillOpen, ...judged } = await judge(await completeFor(answer?.message), {
+      first: isUnnamed(record) ? record.task : undefined,
+      asked: asked.text,
+      answer: answer?.text ?? "",
+      open,
+      truncated: answer?.message.stopReason === "length",
+    });
+    const now = await isStillSame();
+    if (now === undefined) {
       return;
     }
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
-    const verdict: Verdict =
-      asks.length > 0
-        ? {
-            ...judged,
-            ...questionOf(asks),
-            needsAnswer: asks.some(({ at }) => at >= asked.at) || judged.needsAnswer,
-          }
-        : initialAsks.length > 0
-          ? { needsAnswer: false, replies: [] }
-          : judged;
-    const isAsking = verdict.needsAnswer && verdict.unsure !== true;
-    if (initialAsks.length > 0 || asks.length > 0) {
-      kv.delete("question");
-    } else if (isAsking) {
-      const { line, replies } = verdict;
-      kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
-    } else if (isStillOpen === false) {
-      kv.delete("question");
-    }
-    const told = alreadyAlerted(now.alert, answer?.text ?? "", asks);
-    this.#keepOutcome({ ...verdict, ...ended }, now, record, told ? "told" : "answered");
-    const kept = kv.get<Outcome>("outcome");
-    if (kept !== undefined) {
-      // Only now: the owner was told of this question when it was asked.
-      const before = asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
-      kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
-    }
-    await this.#takeTitle(title);
-    await this.#report(record);
+    await applyVerdict(judged, title, isStillOpen, open, now, answer?.text ?? "", asked.at);
   }
 
   #keepOutcome(

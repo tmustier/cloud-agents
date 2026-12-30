@@ -2781,6 +2781,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("refreshes a building status line on a quiet webhook without marking it unread, and flags a length-cut reply", async () => {
+    const id = await start("Release is building now");
+    await vi.waitFor(
+      async () =>
+        expect(await agent(id)).toMatchObject({
+          status: "idle",
+          activity: "You said: Release is building now",
+          unread: true,
+        }),
+      WAIT,
+    );
+    const seenThrough = Number((await agent(id))?.["saidThrough"]);
+    await worker.api("POST", `/agents/${id}/seen`, { through: seenThrough });
+    expect((await agent(id))?.["unread"]).toBeUndefined();
+
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "All checks passed on abc123\n/quiet",
+      source: "webhook",
+      author: "GitHub",
+    });
+    await says(id, "assistant", "NO_REPLY");
+    await vi.waitFor(async () => {
+      const after = await agent(id);
+      expect(Number(after?.["saidThrough"])).toBeGreaterThan(seenThrough);
+      expect(after?.["activity"]).toBe("You said: Release is checks passed");
+      expect(after?.["unread"]).toBeUndefined();
+      expect(after?.["needsYou"]).toBeUndefined();
+    }, WAIT);
+
+    const cut = await start("/cutoff");
+    await vi.waitFor(
+      async () =>
+        expect(await agent(cut)).toMatchObject({
+          status: "idle",
+          activity: "Reply cut off at the length limit",
+          needsYou: "question",
+          replies: ["Continue"],
+        }),
+      WAIT,
+    );
+  });
+
   it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
     const id = await start("Shall I bring a coat?");
     await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
