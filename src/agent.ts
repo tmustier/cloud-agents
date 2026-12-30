@@ -763,8 +763,11 @@ export class Agent extends DurableObject<Env> {
       const remote = {
         load: () => ctx.storage.kv.get<RemoteLease>(key),
         save: (lease: RemoteLease | undefined) => {
-          if (lease) ctx.storage.kv.put(key, lease);
-          else ctx.storage.kv.delete(key);
+          if (lease) {
+            ctx.storage.kv.put(key, lease);
+          } else {
+            ctx.storage.kv.delete(key);
+          }
         },
         daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
       };

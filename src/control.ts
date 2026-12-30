@@ -2967,16 +2967,23 @@ export class Control extends DurableObject<Env> {
   /** The only Sailbox ID this agent may address via Egress. */
   sailboxAccess(agentId: string, change?: string | null): string | undefined {
     const key = `sailbox:${agentId}`;
-    if (change === undefined) return this.ctx.storage.kv.get<string>(key);
-    if (change === null) this.ctx.storage.kv.delete(key);
-    else this.ctx.storage.kv.put(key, change);
+    if (change === undefined) {
+      return this.ctx.storage.kv.get<string>(key);
+    }
+    if (change === null) {
+      this.ctx.storage.kv.delete(key);
+    } else {
+      this.ctx.storage.kv.put(key, change);
+    }
     return undefined;
   }
 
   /** For stateless Sailbox management requests. Moves the service's original benchmark key out of guest-facing secrets. */
   sailboxKey(): string | undefined {
     const key = this.secret(this.#owner(), "sailbox")?.trim();
-    if (key) return key;
+    if (key) {
+      return key;
+    }
     const name = "SAIL_API_KEY";
     const secret = this.#secrets
       .valuesForRepoOnly(SERVICE_REPO)
@@ -2991,10 +2998,13 @@ export class Control extends DurableObject<Env> {
       !use.hosts.includes("sailbox-api.sailresearch.com") ||
       !("header" in use) ||
       !/^authorization\s*:\s*bearer\s+\{secret\}$/i.test(use.header.trim())
-    )
+    ) {
       return undefined;
+    }
     const migrated = secret.value.trim();
-    if (!migrated) return undefined;
+    if (!migrated) {
+      return undefined;
+    }
     this.#write(this.#owner(), "sailbox", { type: "api_key", key: migrated });
     this.#secrets.remove(name, [SERVICE_REPO]);
     return migrated;
@@ -3009,14 +3019,20 @@ export class Control extends DurableObject<Env> {
   }
 
   #missingProviderKey(provider: SandboxProvider) {
-    if (provider === "e2b" && !this.e2bKey()) return E2B_NO_KEY;
-    if (provider === "sailbox" && !this.sailboxKey()) return SAILBOX_NO_KEY;
+    if (provider === "e2b" && !this.e2bKey()) {
+      return E2B_NO_KEY;
+    }
+    if (provider === "sailbox" && !this.sailboxKey()) {
+      return SAILBOX_NO_KEY;
+    }
     return undefined;
   }
 
   setSandboxProvider(provider: SandboxProvider): SandboxProviderSettings | { error: string } {
     const error = this.#missingProviderKey(provider);
-    if (error) return { error };
+    if (error) {
+      return { error };
+    }
     this.ctx.storage.kv.put("sandboxProvider", provider);
     return this.sandboxProvider();
   }
@@ -3034,15 +3050,21 @@ export class Control extends DurableObject<Env> {
       (input.network !== undefined && input.network !== "off") ||
       input.model.startsWith(`${ANTIGRAVITY}/`);
     if (incompatible) {
-      if (input.sandboxProvider === "sailbox") throw new Error(SAILBOX_UNSUPPORTED);
+      if (input.sandboxProvider === "sailbox") {
+        throw new Error(SAILBOX_UNSUPPORTED);
+      }
       if (input.sandboxProvider === "e2b") {
         throw new Error(E2B_UNSUPPORTED);
       }
       return runner ? undefined : "cloudflare";
     }
-    if (!input.sandboxProvider) return this.defaultSandboxProvider();
+    if (!input.sandboxProvider) {
+      return this.defaultSandboxProvider();
+    }
     const missing = this.#missingProviderKey(input.sandboxProvider);
-    if (missing) throw new Error(missing);
+    if (missing) {
+      throw new Error(missing);
+    }
     return input.sandboxProvider;
   }
 

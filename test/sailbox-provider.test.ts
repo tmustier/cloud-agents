@@ -6,6 +6,10 @@ import { SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED } from "../src/sandbox-provider.ts"
 import { SailboxMachine } from "../src/sailbox-machine.ts";
 import type { RemoteLease } from "../src/remote-machine.ts";
 
+const unexpected = async () => {
+  throw new Error("unexpected bootstrap");
+};
+
 const owner = "ada";
 const env = fake<Env>({ OWNER: owner, TIME_ZONE: "UTC", PROFILE_KEY: "ab".repeat(32) });
 const input = { owner, requester: owner, name: "one", task: "work", model: "test" };
@@ -76,9 +80,6 @@ it("pins proxy networking across default changes, replay, credential removal and
 it("resumes a sleeping Sailbox without reinstalling, renewing or billing the memory limit", async () => {
   let lease: RemoteLease | undefined = { id: "a", memory: 3072, cpu: 2, until: 0 };
   const call = vi.fn(async () => Response.json({ id: "a", memory: 3072, cpu: 2 }));
-  const unexpected = async () => {
-    throw new Error("unexpected bootstrap");
-  };
   const machine = new SailboxMachine({
     load: () => lease,
     save: (value) => {
@@ -103,4 +104,23 @@ it("resumes a sleeping Sailbox without reinstalling, renewing or billing the mem
     [{ action: "pause", id: "a" }],
     [{ action: "remove", id: "a" }],
   ]);
+});
+
+it("unpins a vanished Sailbox when opening its guest tunnel fails after a Worker restart", async () => {
+  const save = vi.fn();
+  const machine = new SailboxMachine({
+    load: () => ({ id: "sb_gone", memory: 2048, cpu: 2, until: null }),
+    save,
+    call: async (call) => {
+      expect(call).toEqual({ action: "connect", id: "sb_gone" });
+      return new Response(null, { status: 404 });
+    },
+    daemon: unexpected,
+    squashfuse: unexpected,
+  });
+  await machine.configure({ routed: false, egress: () => fake<Fetcher>({}) });
+  await expect(machine.ensureNetwork()).rejects.toThrow("cannot tunnel");
+  expect(machine.running).toBe(false);
+  expect(machine.paused).toBe(false);
+  expect(save).toHaveBeenCalledWith(undefined);
 });

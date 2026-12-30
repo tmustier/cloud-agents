@@ -93,7 +93,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
 
   async sailbox(call: SailboxCall): Promise<Response> {
     const agent = this.ctx.props.agentId;
-    if (!agent) throw new Error("No agent for the Sailbox sandbox");
+    if (!agent) {
+      throw new Error("No agent for the Sailbox sandbox");
+    }
     return sailboxRequest(agent, call, this.#control());
   }
 

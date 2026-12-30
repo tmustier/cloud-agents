@@ -109,7 +109,19 @@ export abstract class RemoteMachine implements SandboxMachine {
       if (!this.#proxy) {
         throw new Error("Guest network not configured");
       }
-      await this.#proxy.ensure(this.lease.id);
+      const lease = this.lease;
+      try {
+        await this.#proxy.ensure(lease.id);
+      } catch (error) {
+        if (lease.until === null && this.lease === lease) {
+          const result = await this.options.call({ action: "connect", id: lease.id });
+          await result.body?.cancel();
+          if (result.status === 404 && this.lease === lease) {
+            this.#keep(undefined);
+          }
+        }
+        throw error;
+      }
     }
   }
   async start(instance = "compact"): Promise<"fresh" | "resumed"> {
@@ -200,7 +212,9 @@ ${SAMPLE_MEMORY}`;
   async setInactivityTimeout() {
     const lease = this.lease;
     const renewal = this.options.renewal;
-    if (!lease || !renewal || this.renewAt === undefined || this.renewAt > Date.now()) return;
+    if (!lease || !renewal || this.renewAt === undefined || this.renewAt > Date.now()) {
+      return;
+    }
     const until = Date.now() + renewal.seconds * 1000;
     const response = await renewal.renew(lease.id);
     if (this.lease === lease) {

@@ -37,10 +37,15 @@ export class E2bMachine extends RemoteMachine {
         renew: (id) => options.call({ action: "renew", id, timeout: LEASE_SECONDS }),
       },
       call: (call) => {
-        if (call.action === "create") return options.call({ ...call, timeout: LEASE_SECONDS });
-        if (call.action === "connect")
+        if (call.action === "create") {
+          return options.call({ ...call, timeout: LEASE_SECONDS });
+        }
+        if (call.action === "connect") {
           return options.call({ action: "connect", id: call.id, timeout: LEASE_SECONDS });
-        if (call.action === "process") return options.call(call);
+        }
+        if (call.action === "process") {
+          return options.call(call);
+        }
         return options.call({ action: call.action, id: call.id });
       },
     });
