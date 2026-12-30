@@ -410,7 +410,7 @@ const PLAN_WAIT_MS = 2000;
  * R2 file index, Slack thread bindings, and sandbox egress logs.
  */
 export class Control extends DurableObject<Env> {
-  readonly #askedLimits = new Map<string, number>();
+  readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
@@ -3832,13 +3832,14 @@ export class Control extends DurableObject<Env> {
       ASKED.map((provider) => {
         const asked = this.#askLimits(owner, provider, now, previous[provider]);
         this.ctx.waitUntil(asked);
-        return (previous[provider]?.windows.length ?? 0) > 0
+        return limitsLeft(previous[provider], now) !== undefined
           ? undefined
           : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
     );
+    const readAt = Date.now();
     const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {
-      const left = limitsLeft(limits, now);
+      const left = limitsLeft(limits, readAt);
       return left === undefined ? [] : [[provider, left] as const];
     });
     const plans = Object.fromEntries(kept);
@@ -3854,7 +3855,7 @@ export class Control extends DurableObject<Env> {
   ): Promise<void> {
     const key = `${provider}:${owner}`;
     const { at = 0, windows = [] } = previous ?? {};
-    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
+    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key)?.at ?? 0);
     if (now - last < PLAN_LIMITS_MS) {
       return;
     }
@@ -3862,16 +3863,25 @@ export class Control extends DurableObject<Env> {
     if (credential === undefined || !mayHavePlan(provider, credential.type)) {
       return;
     }
-    this.#askedLimits.set(key, now);
+    const request = { at: now };
+    this.#askedLimits.set(key, request);
     try {
       const secret = await this.renewedSecret(owner, provider);
+      if (this.#askedLimits.get(key) !== request) {
+        return;
+      }
       const heard = secret === undefined ? undefined : await USAGE_READERS[provider](secret, now);
       if (heard === undefined) {
         throw new Error("The answer has no usage in it");
       }
-      this.keepPlanLimits(owner, { [provider]: heard });
-      this.#unreadLimits.delete(key);
+      if (this.#askedLimits.get(key) === request) {
+        this.#saveLimits(owner, { [provider]: heard }, "provider");
+        this.#unreadLimits.delete(key);
+      }
     } catch (error) {
+      if (this.#askedLimits.get(key) !== request) {
+        return;
+      }
       this.#unreadLimits.add(key);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(
@@ -3891,12 +3901,28 @@ export class Control extends DurableObject<Env> {
   }
 
   keepPlanLimits(owner: string, heard: { [provider: string]: PlanLimits }): void {
+    this.#saveLimits(owner, heard, "agent");
+  }
+
+  #saveLimits(
+    owner: string,
+    heard: { [provider: string]: PlanLimits },
+    from: "agent" | "provider" | "sign-in",
+  ): void {
     const plans = Object.entries(heard);
     if (plans.length === 0) {
       return;
     }
     const kept = this.#keptPlans(owner);
-    const newer = plans.filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
+    const newer = plans.filter(([id, { at }]) => {
+      const previous = kept[id];
+      return (
+        from === "sign-in" ||
+        previous === undefined ||
+        at > previous.at ||
+        (from === "provider" && at === previous.at && previous.windows.length === 0)
+      );
+    });
     if (newer.length > 0) {
       this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });
     }
@@ -3904,7 +3930,7 @@ export class Control extends DurableObject<Env> {
 
   /** What an agent heard before now was about another sign-in. */
   #forgetLimits(owner: string, provider: string): void {
-    this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
+    this.#saveLimits(owner, { [provider]: { at: Date.now(), windows: [] } }, "sign-in");
     this.#askedLimits.delete(`${provider}:${owner}`);
     this.#unreadLimits.delete(`${provider}:${owner}`);
   }
