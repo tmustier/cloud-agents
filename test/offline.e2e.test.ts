@@ -11062,36 +11062,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("goes on to the next chat of the list after archiving one on a phone, past those it started", async () => {
-    const after = await start("Next in line");
-    await says(after, "assistant", "You said: Next in line");
-    const parent = await start(`/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`);
-    const child = await vi.waitFor(async () => {
-      const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
-      expect(found).toMatchObject({ status: "waiting_approval" });
-      return String(found?.["id"]);
-    }, WAIT);
-    const pin = (pinned: boolean) =>
-      Promise.all([after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })));
-    await pin(true);
-    const { until, press, during } = await openThreads();
-    await during(async () => {
-      const row = `.list a[data-agent="${parent}"]`;
-      await press(`.row:has(> a[data-agent="${parent}"]) .started`);
-      await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
-      await press(row);
-      await until(`location.pathname === "/a/${parent}"`);
-      await press('.tools [aria-label="Archive"]');
-      await press("dialog.later button");
-      await until(`location.pathname === "/a/${after}"`);
-      await press('.chat .bar [aria-label^="All agents"]');
-      await until(`location.pathname === "/"`);
-      await press(".toast button");
-      await until(`document.querySelector('${row}') !== null`);
-    });
-    await pin(false);
-    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
-  });
+  it.each(["list", "notification"])(
+    "goes on to the next chat of the list after archiving one on a phone, past those it started (opened from %s)",
+    async (via) => {
+      const after = await start("Next in line");
+      await says(after, "assistant", "You said: Next in line");
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`,
+      );
+      const child = await vi.waitFor(async () => {
+        const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
+        expect(found).toMatchObject({ status: "waiting_approval" });
+        return String(found?.["id"]);
+      }, WAIT);
+      const pin = (pinned: boolean) =>
+        Promise.all(
+          [after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })),
+        );
+      await pin(true);
+      const { page, until, press, during } = await openThreads();
+      await during(async () => {
+        const row = `.list a[data-agent="${parent}"]`;
+        await press(`.row:has(> a[data-agent="${parent}"]) .started`);
+        await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
+        if (via === "notification") {
+          await press(`.list a[data-agent="${after}"]`);
+          await until(`location.pathname === "/a/${after}"`);
+          await page.run(
+            `navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: "/a/${parent}" } }))`,
+          );
+        } else {
+          await press(row);
+        }
+        await until(`location.pathname === "/a/${parent}"`);
+        await press('.tools [aria-label="Archive"]');
+        await press("dialog.later button");
+        await until(`location.pathname === "/a/${after}"`);
+        await press('.chat .bar [aria-label^="All agents"]');
+        await until(`location.pathname === "/"`);
+        await press(".toast button");
+        await until(`document.querySelector('${row}') !== null`);
+      });
+      await pin(false);
+      await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
+    },
+  );
 
   it("spends the touch that closed a swiped row, not the next tap or menu swipe", async () => {
     const id = await start("A row to swipe");

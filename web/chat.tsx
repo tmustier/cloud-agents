@@ -984,7 +984,7 @@ export function Chat({
     const next = pathAfter(family.map((one) => one.id));
     const isInOtherOrder = narrow && ["scheduled", "archive"].includes(lastPlace());
     if (plan !== undefined) {
-      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : go(next, true)));
+      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : backTo(next)));
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
