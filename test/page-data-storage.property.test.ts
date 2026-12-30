@@ -74,7 +74,7 @@ it("recovers the last unsent edit for each writer when the device fills, empties
               expected.set(key, step.text);
             }
           }
-          const actual = unsentOf<{ written: Array<string>; writer: string }>("");
+          const actual = unsentOf("");
           for (const name of names) {
             const value = expected.get(`${here}/${name}`);
             expect(hasUnsent(name)).toBe(value !== undefined);
@@ -86,4 +86,82 @@ it("recovers the last unsent edit for each writer when the device fills, empties
       },
     ),
   );
+});
+
+const broken = fc.oneof(
+  fc.constant("{"),
+  fc.json(),
+  fc
+    .constantFrom(
+      { message: [null], isSaved: false },
+      { message: [{ kind: "quote", id: "x", label: "label", text: null }], isSaved: false },
+      { message: [], isSaved: false, pending: [null] },
+      { message: [], isSaved: false, offered: [{}] },
+      { message: [], isSaved: false, leaving: 42 },
+      { words: 3, picked: {}, looks: {} },
+      { written: [], at: 0, key: "bad", kind: "start" },
+      {
+        written: ["lost"],
+        at: 0,
+        key: "other",
+        kind: "message",
+        agent: "chat",
+        body: { id: "other", text: "lost", files: [], steer: true },
+      },
+    )
+    .map((value) => JSON.stringify(value)),
+);
+
+it("reads each draft, pending message and reply independently of unreadable or misfiled neighbors", async () => {
+  vi.useFakeTimers();
+  try {
+    await fc.assert(
+      fc.asyncProperty(broken, words, async (raw, intact) => {
+        vi.resetModules();
+        device.full = false;
+        device.clear();
+        sessionStorage.clear();
+        const page = await import("../web/draft.ts");
+        const { sendWhatWaits } = await import("../web/outbox.ts");
+        const { afterSends } = await import("../web/sending.ts");
+        const { repliesTo, forgetReplies } = await import("../web/replies-kept.ts");
+        const { api } = await import("../web/api.ts");
+        const sent = vi.spyOn(api, "send").mockResolvedValue({ operationId: "ok" });
+        for (const name of ["draft", "message", "replies"]) {
+          device.setItem(`unsent/${name}/bad`, raw);
+        }
+        sessionStorage.setItem("draft/bad", raw);
+        device.setItem("unsent/draft/good", JSON.stringify({ message: [intact], isSaved: false }));
+        device.setItem(
+          "unsent/replies/good",
+          JSON.stringify({ words: { q: intact }, picked: {}, looks: {} }),
+        );
+        device.setItem(
+          "unsent/message/ok",
+          JSON.stringify({
+            kind: "message",
+            agent: "chat",
+            key: "ok",
+            written: [intact],
+            at: 1,
+            body: { id: "ok", text: intact, files: [], steer: true },
+          }),
+        );
+        page.adoptUnsentDrafts();
+        expect(page.storedDraft("good")).toEqual([intact]);
+        expect(page.storedDraft("bad")).toEqual([]);
+        expect(page.recoverDraft("bad", new Set())).toBeUndefined();
+        expect(repliesTo("good").words["q"]).toEqual(intact);
+        expect(repliesTo("bad")).toEqual({ picked: {}, looks: {}, words: {} });
+        forgetReplies("bad", []);
+        sendWhatWaits();
+        await afterSends("chat");
+        expect(sent.mock.calls.map(([, body]) => body.id)).toEqual(["ok"]);
+        vi.clearAllTimers();
+        vi.restoreAllMocks();
+      }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

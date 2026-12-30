@@ -1,4 +1,5 @@
 import { locks } from "node:worker_threads";
+import type { Posted } from "../web/outbox.ts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 function storageOf(held: Map<string, string>) {
@@ -606,7 +607,29 @@ describe("the end of an owner's page", () => {
       const identity = Promise.withResolvers<Awaited<ReturnType<typeof api.whoami>>>();
       const who = vi.spyOn(api, "whoami").mockReturnValueOnce(identity.promise);
       const row = { task: "Hello", model: "test" };
-      const held = JSON.stringify({ ...message, kind, row, owner: "ada", at: 1 });
+      const settings = {
+        model: row.model,
+        speed: "standard",
+        thinking: "high",
+        sendsDraft: true,
+      } as const;
+      const posted: Posted =
+        kind === "message"
+          ? message
+          : kind === "start"
+            ? {
+                ...message,
+                kind,
+                row,
+                body: { ...settings, files: [], task: row.task, requestId: "new:m1:1" },
+              }
+            : {
+                ...message,
+                kind: "say",
+                row,
+                body: { ...settings, files: [], text: row.task, key: message.key },
+              };
+      const held = JSON.stringify({ ...posted, owner: "ada", at: 1 });
       device.set("unsent/message/m1", held);
       const report = vi.fn();
       box.hearRefusals(report);

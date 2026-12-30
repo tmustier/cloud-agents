@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Message } from "./draft.ts";
 import type { Replies } from "./replies-kept.ts";
 import { holdsDevice, session, stillSignedInHere } from "./owner.ts";
@@ -22,19 +23,26 @@ export function writtenJson<T extends Writing>(value: T): string {
   return JSON.stringify({ ...value, writer: session?.owner });
 }
 
-function writer(json: string): string | undefined {
+export const isStoredObject = (value: unknown): value is JsonObject =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function parse(raw: string): JsonObject | undefined {
   try {
-    const saved: unknown = JSON.parse(json);
-    if (saved !== null && typeof saved === "object") {
-      if ("writer" in saved && typeof saved.writer === "string") {
-        return saved.writer;
-      }
-      if ("owner" in saved && typeof saved.owner === "string") {
-        return saved.owner;
-      }
-    }
+    const saved: unknown = JSON.parse(raw);
+    return isStoredObject(saved) ? saved : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function writerOf(saved: JsonObject | undefined): string | undefined {
+  if (saved) {
+    if (typeof saved.writer === "string") {
+      return saved.writer;
+    }
+    if (typeof saved.owner === "string") {
+      return saved.owner;
+    }
   }
   return undefined;
 }
@@ -114,24 +122,41 @@ export function hasUnsent(name: string): boolean {
 export const tabNames = () => new Set([...namesIn(sessionStorage), ...inMemory.keys()]);
 
 /** What was put under names that start with `kind`, by the rest of the name. */
-export function unsentOf<T>(kind: string): Map<string, T> {
-  const found = new Map<string, T>();
+export function unsentOf(kind: string): Map<string, unknown>;
+export function unsentOf<T>(
+  kind: string,
+  valid: (value: unknown, key: string) => value is T,
+): Map<string, T>;
+export function unsentOf(
+  kind: string,
+  valid?: (value: unknown, key: string) => boolean,
+): Map<string, unknown> {
+  const found = new Map<string, unknown>();
+  if (!stillSignedInHere()) {
+    return found;
+  }
   const prefix = PREFIX + kind;
   for (const name of new Set([...tabNames(), ...namesIn(localStorage)])) {
     if (!name.startsWith(prefix)) {
       continue;
     }
     const json = inTab(name) ?? localStorage.getItem(name);
-    if (json !== null) {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `putUnsent` writes these names.
-      found.set(name.slice(prefix.length), JSON.parse(json) as T);
+    const value = json === null ? undefined : parse(json);
+    const key = name.slice(prefix.length);
+    const writer = writerOf(value);
+    if (
+      value !== undefined &&
+      (writer === undefined || session === undefined || writer === session.owner) &&
+      (valid === undefined || valid(value, key))
+    ) {
+      found.set(key, value);
     }
   }
   return found;
 }
 
 function park(name: string, value: string, previous?: string): void {
-  const recorded = writer(value);
+  const recorded = writerOf(parse(value));
   const owner = recorded ?? previous;
   const prefix = owner === undefined ? `unattributed/${crypto.randomUUID()}/` : parkedFor(owner);
   setInTab(prefix + name, value);
@@ -182,7 +207,7 @@ export function pickUpWriting(owner?: string): void {
       setInTab(name, null);
       setInTab(name.slice(prefix.length), value);
     } else if (isWriting(name)) {
-      const previous = writer(value);
+      const previous = writerOf(parse(value));
       if (previous !== undefined && previous !== owner) {
         setInTab(name, null);
         park(name, value, previous);

@@ -1,15 +1,23 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { isDraftKey } from "../src/drafts.ts";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { api } from "./api.ts";
-import { fileChipsOf, keepWhileSent, offerRetry, pendingMessage, uploadedIn } from "./draft.ts";
+import {
+  fileChipsOf,
+  isMessage,
+  keepWhileSent,
+  offerRetry,
+  pendingMessage,
+  uploadedIn,
+} from "./draft.ts";
 import type { Message } from "./draft.ts";
 import { sendSaying } from "./just-sent.ts";
 import { storedWorkspace } from "./kept.ts";
 import { checkOwner, ownerSignal, session, stillSignedInHere } from "./owner.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";
 import { beginStart } from "./starting.ts";
-import { dropUnsent, hasUnsent, putUnsent, unsentOf } from "./unsent.ts";
+import { dropUnsent, hasUnsent, isStoredObject, putUnsent, unsentOf } from "./unsent.ts";
 
 export type Posted = { key: string; written: Message } & (
   | { kind: "message"; agent: string; body: Parameters<typeof api.send>[1] }
@@ -25,6 +33,50 @@ export type Posted = { key: string; written: Message } & (
     }
 );
 type Kept = Posted & { at: number; owner?: string };
+
+function isPosted(value: unknown, key: string): value is Kept {
+  if (
+    !isStoredObject(value) ||
+    value.key !== key ||
+    !isMessage(value.written) ||
+    typeof value.at !== "number" ||
+    !Number.isFinite(value.at) ||
+    (value.owner !== undefined && typeof value.owner !== "string")
+  ) {
+    return false;
+  }
+  const { body, row } = value;
+  if (
+    !isStoredObject(body) ||
+    !Array.isArray(body.files) ||
+    !body.files.every((file: unknown) => typeof file === "string")
+  ) {
+    return false;
+  }
+  if (value.kind === "message") {
+    return (
+      typeof value.agent === "string" &&
+      isDraftKey(value.agent) &&
+      body.id === key &&
+      typeof body.text === "string" &&
+      typeof body.steer === "boolean"
+    );
+  }
+  if (
+    !isStoredObject(row) ||
+    typeof row.task !== "string" ||
+    typeof row.model !== "string" ||
+    typeof body.sendsDraft !== "boolean" ||
+    typeof body.model !== "string" ||
+    typeof body.thinking !== "string" ||
+    (body.speed !== "standard" && body.speed !== "fast" && body.speed !== "ultrafast")
+  ) {
+    return false;
+  }
+  return value.kind === "say"
+    ? body.key === key && typeof body.text === "string"
+    : value.kind === "start" && typeof body.task === "string" && typeof body.requestId === "string";
+}
 
 // agent-default (not a user rule): 2026-12-29 — how long a message waits before it is tried again, twice as long each time up to the most.
 const FIRST_WAIT_MS = 1000;
@@ -295,7 +347,7 @@ function recoverAbandonedUpload({ key, at, owner }: Kept, draft: string) {
     if (!stillSignedInHere(owner) || currentOwner() !== owner || going.has(key)) {
       return;
     }
-    const latest = unsentOf<Kept>(KIND).get(key);
+    const latest = unsentOf(KIND, isPosted).get(key);
     if (latest?.owner !== owner || latest.at !== at || !isUploading(latest)) {
       return;
     }
@@ -349,7 +401,7 @@ export function sendWhatWaits(): void {
   if (!stillSignedInHere()) {
     return;
   }
-  const waiting = [...unsentOf<Kept>(KIND).values()].toSorted((a, b) => a.at - b.at);
+  const waiting = [...unsentOf(KIND, isPosted).values()].toSorted((a, b) => a.at - b.at);
   lastAt = Math.max(lastAt, waiting.at(-1)?.at ?? 0);
   for (const kept of waiting) {
     const owner = currentOwner();

@@ -1,6 +1,7 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileMark, imageMark } from "../src/image-marks.ts";
+import { isDraftKey } from "../src/drafts.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
 import { ownerSignal, stillSignedInHere } from "./owner.ts";
@@ -8,6 +9,7 @@ import { wordsAfter } from "./shown.ts";
 import {
   dropUnsent,
   inTab,
+  isStoredObject,
   parkWriting,
   pickUpWriting,
   putDraft,
@@ -65,6 +67,50 @@ export type Message = ComposerValue<MessageChip>;
 export type FileChip = Extract<MessageChip, { kind: "file" }>;
 
 export type Written = { text: string; files: Array<string> };
+
+function isChip(chip: unknown): chip is MessageChip {
+  if (!isStoredObject(chip) || typeof chip.id !== "string" || typeof chip.label !== "string") {
+    return false;
+  }
+  const { file, place } = chip;
+  switch (chip.kind) {
+    case "file":
+      return (
+        (chip.type === undefined || typeof chip.type === "string") &&
+        (chip.voice === undefined || typeof chip.voice === "boolean") &&
+        (file === undefined ||
+          (isStoredObject(file) &&
+            typeof file.id === "string" &&
+            typeof file.name === "string" &&
+            typeof file.contentType === "string" &&
+            typeof file.size === "number"))
+      );
+    case "comment":
+      return (
+        typeof chip.on === "string" &&
+        typeof chip.code === "string" &&
+        typeof chip.text === "string" &&
+        (place === undefined ||
+          (isStoredObject(place) &&
+            typeof place.file === "string" &&
+            typeof place.start === "number" &&
+            typeof place.end === "number"))
+      );
+    case "quote":
+      return typeof chip.text === "string";
+    case "answer":
+      return typeof chip.text === "string" && typeof chip.page === "string";
+    case "path":
+      return typeof chip.path === "string";
+    case "reply":
+      return typeof chip.question === "string" && typeof chip.option === "string";
+    default:
+      return false;
+  }
+}
+
+export const isMessage = (value: unknown): value is Message =>
+  Array.isArray(value) && value.every((part: unknown) => typeof part === "string" || isChip(part));
 
 export const fileChipsOf = (message: Message): Array<FileChip> =>
   message.flatMap((part) => (typeof part !== "string" && part.kind === "file" ? [part] : []));
@@ -236,6 +282,23 @@ const held = new Map<string, number>();
 
 const boxes = new Map<string, { take: (message: Message) => void; latest?: Kept | undefined }>();
 
+const isPending = (value: unknown): value is ReadonlyArray<Pending> =>
+  Array.isArray(value) &&
+  value.every(
+    (one: unknown) => isStoredObject(one) && typeof one.key === "string" && isMessage(one.message),
+  );
+
+const isKeptDraft = (value: unknown, key: string): value is Kept =>
+  isDraftKey(key) &&
+  isStoredObject(value) &&
+  isMessage(value.message) &&
+  typeof value.isSaved === "boolean" &&
+  (value.edit === undefined || typeof value.edit === "string") &&
+  (value.revision === undefined || typeof value.revision === "string") &&
+  (value.leaving === undefined || isMessage(value.leaving)) &&
+  (value.pending === undefined || isPending(value.pending)) &&
+  (value.offered === undefined || isPending(value.offered));
+
 function read(key: string): Kept | undefined {
   const latest = boxes.get(key)?.latest;
   if (latest !== undefined) {
@@ -243,8 +306,7 @@ function read(key: string): Kept | undefined {
   }
   try {
     const kept: unknown = JSON.parse(inTab(PREFIX + key) ?? "null");
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `write` puts these keys there.
-    return kept === null ? undefined : (kept as Kept);
+    return isKeptDraft(kept, key) ? kept : undefined;
   } catch {
     return undefined;
   }
@@ -277,7 +339,7 @@ function write(key: string, kept: Kept | undefined): void {
 
 /** Takes in the drafts that the last page here could not give the Worker. */
 export function adoptUnsentDrafts(): void {
-  for (const [key, kept] of unsentOf<Kept>(UNSENT)) {
+  for (const [key, kept] of unsentOf(UNSENT, isKeptDraft)) {
     if (read(key) === undefined) {
       write(key, kept);
     }
@@ -657,16 +719,13 @@ export function saveDrafts(): void {
 export function adoptOldDrafts(): void {
   for (const name of namesIn(localStorage)) {
     const [kind, key] = name.split("/");
-    if ((kind === "draft" || kind === "leaving") && key !== undefined) {
+    if ((kind === "draft" || kind === "leaving") && key !== undefined && isDraftKey(key)) {
       try {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only that release's page wrote these keys.
-        const old = JSON.parse(localStorage.getItem(name) ?? "[]") as Message;
-        const kept = read(key)?.message ?? [];
-        write(key, {
-          message: kind === "leaving" ? before(old, kept) : before(kept, old),
-          edit: crypto.randomUUID(),
-          isSaved: false,
-        });
+        const old: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
+        if (isMessage(old)) {
+          const kept = storedDraft(key);
+          storeDraft(key, kind === "leaving" ? before(old, kept) : before(kept, old));
+        }
       } catch {
         // What can't be read was no draft.
       }
