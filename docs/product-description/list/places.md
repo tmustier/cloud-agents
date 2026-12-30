@@ -48,7 +48,7 @@ Agents are told to show something with every result and question, and to draw wh
 
 **Going between cards.** Swipe left for the next card and right for the one before, or press the arrows, J or K. Nothing is settled by that. From the first card a swipe right shows the menu. Once a card is settled, the first one that wasn’t passed comes next, then those that were.
 
-**The sky.** Up to three agents at work drift by behind the card, juggling as they do in the list but slower, each at its own pace. With nothing left to look at, each has its name under it. They are there to be played with, by finger or mouse:
+**The sky.** Up to three agents at work drift by behind the card, juggling as they do in the list but slower, each at its own pace and with eyes that follow the balls. With nothing left to look at, each has its name under it. They are there to be played with, by finger or mouse:
 
 - A tap has a cloud throw its balls high. Each further tap within a second has it go faster and higher, and at the fifth it drops them, is startled, and gets new ones.
 - A drag picks a cloud up. Let go, it flies on, in front of the card, bounces off the edges and off the other clouds, and floats back to its place. It can be caught on the way.

@@ -1492,7 +1492,7 @@ p.under {
     --round: 1.2s;
   }
 
-  .busy:not([data-face="glad"]) > .eyes {
+  .flyer .busy:not([data-face="glad"]) > .eyes {
     animation: look-round var(--round) linear infinite var(--loops, running);
   }
 
