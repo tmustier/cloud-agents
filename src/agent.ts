@@ -1002,7 +1002,11 @@ export class Agent extends DurableObject<Env> {
               () => this.#sandboxReady(),
               () => this.#takeSandboxNotice(),
               target.kind === "sandbox"
-                ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
+                ? withLastingCommands(
+                    codingTools,
+                    (run) => this.sandbox.envForCommand(run),
+                    () => this.sandbox.checkMemory(),
+                  )
                 : codingTools,
               trial ? { handoff: this.#handoff, env: () => this.#executionEnv() } : undefined,
             ),
@@ -2820,6 +2824,20 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  #sandboxStopTool(): ToolRegistration {
+    return {
+      name: "sandbox_stop",
+      description:
+        "Back up /workspace and stop this machine, for example after it runs out of memory. The next command starts a fresh one with those files. /tmp, running programs, servers and terminal sessions are lost. A command or scheduled script still running prevents the stop.",
+      parameters: { type: "object", properties: {} },
+      replay: "unsafe",
+      execute: async () => {
+        const warning = await this.sandbox.stopForAgent();
+        return toolSays(warning ?? "Sandbox stopped. Your next command starts it again.");
+      },
+    };
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -4339,6 +4357,7 @@ export class Agent extends DurableObject<Env> {
       ...(inSandbox && desktop
         ? [this.#typeSecretTool(self), this.#keepSecretTool(self), this.#connectAccountTool(self)]
         : []),
+      ...(inSandbox ? [this.#sandboxStopTool()] : []),
       ...(inSandbox && network === "managed" ? [this.#networkTool(self)] : []),
     ];
   }

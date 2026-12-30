@@ -1354,6 +1354,71 @@ describe("workspace backups", () => {
     expect(woken).toBe(2);
   });
 
+  it("reports a confirmed OOM once and restores the workspace one step up on request", async () => {
+    let preferred: Size = "compact";
+    const { sandbox, state, restart } = setUp({
+      instance: "compact",
+      size: {
+        preferred: async () => ({ own: preferred }),
+        remember: async ({ size }) => void (preferred = size),
+      },
+    });
+    await sandbox.ready();
+    state.files = "unfinished work";
+    await sandbox.checkMemory();
+    expect(state.notices).toEqual([]);
+    state.usage = "oom 1";
+    await sandbox.checkMemory();
+    expect(state.notices).toEqual([
+      expect.stringMatching(/ran out of memory.*more memory.*sandbox_stop/),
+    ]);
+    expect(preferred).toBe("small-9");
+    expect(state.running).toBe(true);
+    const next = await restart();
+    await next.checkMemory();
+    await next.stopForAgent();
+    expect(state.running).toBe(false);
+    expect(state.notices).toHaveLength(1);
+    state.usage = "oom 0";
+    await next.ready();
+    expect(state.instances.at(-1)).toMatchObject({ memoryMib: 3072 });
+    expect(state.files).toBe("unfinished work");
+    state.usage = "oom 1";
+    await next.checkMemory();
+    expect(state.notices).toHaveLength(2);
+  });
+
+  it("records a background OOM at idle without promising more RAM at the largest tier", async () => {
+    const { sandbox, state } = setUp({ instance: "big" });
+    await sandbox.ready();
+    sandbox.noteWork();
+    state.usage = "oom 1\ndisk 13000000000";
+    vi.setSystemTime(sandbox.restsAt);
+    await sandbox.rest();
+    expect(state.events).toContainEqual(
+      expect.objectContaining({ event: "sandbox_usage", oomKills: 1 }),
+    );
+    expect(state.notices).toEqual([expect.stringContaining("no automatic memory increase")]);
+    expect(state.running).toBe(false);
+  });
+
+  it("keeps the machine if an agent asks to stop during work or a failed backup", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.left = "working";
+    await expect(sandbox.stopForAgent()).rejects.toThrow("still in use");
+    state.left = "";
+    state.packFails = true;
+    await expect(sandbox.stopForAgent()).rejects.toThrow("it broke");
+    state.packFails = false;
+    state.changedWhilePacked = true;
+    await expect(sandbox.stopForAgent()).rejects.toThrow("stable workspace backup");
+    state.changedWhilePacked = false;
+    state.whileUploading = () => sandbox.noteWork();
+    await expect(sandbox.stopForAgent()).rejects.toThrow("still in use");
+    expect(state.running).toBe(true);
+  });
+
   it("moves up only at a fresh start, keeping the active size and cost across object restarts", async () => {
     let preferred: Size = "compact";
     const { sandbox, state, restart } = setUp({

@@ -390,6 +390,7 @@ function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms:
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
 export type SandboxActivity = {
+  oomKills?: number;
   startedAt?: number;
   allocatedAt?: number;
   workedAt: number;
@@ -408,6 +409,7 @@ const isNear = (one: number | undefined, other: number | undefined): boolean =>
 function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
   return (
     kept.startedAt === next.startedAt &&
+    kept.oomKills === next.oomKills &&
     kept.shellUntil === next.shellUntil &&
     kept.instance === next.instance &&
     kept.cpu?.at === next.cpu?.at &&
@@ -540,6 +542,7 @@ export class Sandbox {
   #startedAt: number | undefined;
   #allocatedAt: number | undefined;
   #lastAttempt = 0;
+  #oomKills = 0;
 
   constructor(options: {
     machine: SandboxMachine;
@@ -592,6 +595,7 @@ export class Sandbox {
     if (options.machine.running && activity) {
       this.#startedAt = activity.startedAt;
       this.#allocatedAt = activity.allocatedAt;
+      this.#oomKills = activity.oomKills ?? 0;
       this.#workedAt = activity.workedAt;
       this.#agentWorkedAt = activity.agentWorkedAt ?? activity.workedAt;
       this.#cpu = activity.cpu;
@@ -1325,6 +1329,33 @@ export class Sandbox {
     this.#retired = true;
   }
 
+  async stopForAgent(): Promise<string | undefined> {
+    if (!this.running) {
+      return "The machine is not running.";
+    }
+    const marks = this.#marks;
+    const seen = this.#seenAt;
+    const busy = () =>
+      this.#active > 0 ||
+      this.#waiting > 0 ||
+      this.#transition !== undefined ||
+      this.#marks !== marks ||
+      seen !== this.#seenAt;
+    if (busy()) {
+      throw new Error("Sandbox still in use. Try again when the other work finishes.");
+    }
+    const warning = await this.#profile.saveWithWarning(true);
+    const saved = await this.saveWorkspace();
+    if (!saved || saved.changedWhilePacked) {
+      throw new Error("No stable workspace backup. Try again once files stop changing.");
+    }
+    if ((await this.#read(READ_LEFT)).includes("working") || busy() || this.dirty) {
+      throw new Error("Sandbox still in use. Try again when the other work finishes.");
+    }
+    await this.#destroy("stopped by agent", "asked");
+    return warning && `Sandbox stopped. ${warning}`;
+  }
+
   async stop(options?: { force: boolean }): Promise<string | undefined> {
     if (this.#machine.paused && this.dirty && !options?.force) {
       await this.ready();
@@ -1375,9 +1406,23 @@ export class Sandbox {
     return allocationUsd === undefined ? { startedAt } : { startedAt, allocationUsd };
   }
 
-  async #logUsage(): Promise<void> {
+  async checkMemory(): Promise<void> {
+    if (this.running && !this.#restoring.get()) {
+      await this.#logUsage(true);
+    }
+  }
+
+  async #logUsage(onlyNewKills = false): Promise<void> {
     try {
+      const startedAt = this.#startedAt;
       const usage = parseUsage(await this.#read(READ_USAGE));
+      if (
+        startedAt !== this.#startedAt ||
+        !this.running ||
+        (onlyNewKills && usage.oomKills <= this.#oomKills)
+      ) {
+        return;
+      }
       const instance = this.#running;
       const tier = this.#machine.memoryTier;
       const need = tier
@@ -1403,6 +1448,20 @@ export class Sandbox {
           measured: usage.peakAnon > 0 || usage.oomKills > 0,
           ...(usage.oomKills > 0 && need.moveTo && { oom: true }),
         });
+      }
+      if (usage.oomKills > this.#oomKills && startedAt === this.#startedAt && this.running) {
+        this.#oomKills = usage.oomKills;
+        this.#rememberActivity();
+        const current = tier?.size ?? instance;
+        const more =
+          need?.moveTo &&
+          adaptive(current) &&
+          allocation(need.moveTo).memoryMib > allocation(current).memoryMib &&
+          startedAt !== undefined;
+        const next = more
+          ? "The next start will have more memory. If still on that machine, you can call sandbox_stop to save /workspace and stop it, then rerun the command."
+          : "There is no automatic memory increase available. Running fewer jobs at once may help.";
+        this.#tellAgent(`The sandbox ran out of memory and the kernel killed a process. ${next}`);
       }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -1950,6 +2009,7 @@ CHECK`);
         this.#cpu = undefined;
         this.#startedAt = startedAt;
         this.#allocatedAt = Date.now();
+        this.#oomKills = 0;
         this.noteActivity();
         this.#restoring.set(true);
         // A snapshot has the workspace where it was.
@@ -2176,6 +2236,7 @@ CHECK`);
       startedAt: this.#startedAt,
       allocatedAt: this.#allocatedAt,
       workedAt: this.#workedAt,
+      oomKills: this.#oomKills,
       agentWorkedAt: this.#agentWorkedAt,
       seenAt: this.#seenAt,
       shellUntil: this.#shellUntil,
