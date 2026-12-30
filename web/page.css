@@ -10,23 +10,32 @@
   --semantic-font-family-code: var(--mono);
 }
 
-/* Dusk, the colours of the icon: cream or night, and buttons of the other. Thrice, to win over the dark tokens. */
+/* The sky around the cloud of the icon: by day or at dusk. Thrice, to win over the dark tokens. */
 :root:root:root {
-  --semantic-color-background-canvas: light-dark(#fff7ee, #171930);
-  --semantic-color-background-surface: light-dark(#fff6ed, #12132a);
-  --semantic-color-background-fill-secondary: light-dark(#faebe2, #292c45);
-  --semantic-color-background-fill-secondary-hover: light-dark(#f4e5dc, #30334c);
-  --semantic-color-background-fill-secondary-active: light-dark(#eedfd7, #373a54);
-  --semantic-color-border-secondary: light-dark(#eedfd7, #40435e);
-  --semantic-color-border-primary: light-dark(#81746c, #8a8fad);
-  --semantic-color-text-secondary: light-dark(#595c75, #a9abb6);
+  --semantic-color-background-canvas: light-dark(#f8fafe, #171930);
+  --semantic-color-background-surface: light-dark(#ffffff, #12132a);
+  --semantic-color-background-fill-secondary: light-dark(#ebf0f8, #292c45);
+  --semantic-color-background-fill-secondary-hover: light-dark(#e2e9f3, #30334c);
+  --semantic-color-background-fill-secondary-active: light-dark(#d8e1ee, #373a54);
+  --semantic-color-background-fill-ghost-neutral-hover: light-dark(
+    rgb(38 62 120 / 0.09),
+    oklch(97.31% 0 0 / 0.08)
+  );
+  --semantic-color-background-fill-ghost-neutral-active: light-dark(
+    rgb(38 62 120 / 0.15),
+    oklch(97.31% 0 0 / 0.14)
+  );
+  --semantic-color-background-skeleton: light-dark(#dce4ef, oklch(39.29% 0 0));
+  --semantic-color-border-secondary: light-dark(#dbe3ef, #40435e);
+  --semantic-color-border-primary: light-dark(#6f7893, #8a8fad);
+  --semantic-color-text-secondary: light-dark(#545b76, #a9abb6);
   --semantic-color-text-primary: light-dark(#0d0f22, #fff4ec);
   --semantic-color-icon-primary: light-dark(#0d0f22, #fff4ec);
-  --semantic-color-icon-secondary: light-dark(#595c75, #a9abb6);
+  --semantic-color-icon-secondary: light-dark(#545b76, #a9abb6);
   --semantic-color-background-fill-inverse: light-dark(#2b2d58, #f6d9c8);
   --semantic-color-background-fill-inverse-hover: light-dark(#383b67, #efccb8);
   --semantic-color-background-fill-inverse-active: light-dark(#444875, #e5bea7);
-  --semantic-color-text-on-inverse-fill: light-dark(#fdeee6, #2b2d58);
+  --semantic-color-text-on-inverse-fill: light-dark(#ffffff, #2b2d58);
 }
 
 /* What is pressed first stands out most. */
@@ -50,15 +59,18 @@
   --fill: var(--semantic-color-background-fill-secondary);
   --pressed: var(--semantic-color-background-fill-ghost-neutral-hover);
   --accent: var(--semantic-color-background-fill-primary);
+  --card: light-dark(#ffffff, #212440);
+  --horizon: light-dark(#c4dcf4, #3a3560);
+  --under-menu: light-dark(#e3ebf6, #0e0f22);
   --news: light-dark(#6fb2d6, #6db3da);
   --asks: light-dark(#d9980f, #dba33a);
-  --cloud: light-dark(#f2c6b0, #f6d9c9);
+  --cloud: light-dark(#f6cdb9, #f6d9c9);
   --cloud-eyes: #2b2f55;
-  --cloud-paws: light-dark(#dd9c7d, #dba48c);
+  --cloud-paws: light-dark(#e0a083, #dba48c);
   --cloud-toys: light-dark(#2b2f55, #9aa0d6);
   --cloud-asks: light-dark(#e9a632, #e2ad48);
   --cloud-failed: light-dark(#e0705c, #e67e6c);
-  --cloud-asleep: light-dark(#d9cdca, #9295b8);
+  --cloud-asleep: light-dark(#c3cbdc, #9295b8);
   --on-accent: var(--semantic-color-text-on-primary-fill);
 
   /* All the text there is: a page's title, a card's, what is read, what is listed, and what stands beside it. */

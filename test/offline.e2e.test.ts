@@ -6176,7 +6176,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         '{"speed":1.2}',
       );
       await pick("Light");
-      await background("rgb(255, 247, 238)");
+      await background("rgb(248, 250, 254)");
       await open(`/a/${id}`);
       await saysScheme("light");
       await open("/settings/appearance");
