@@ -33,7 +33,7 @@ export async function answerJobs(
   if (method === "PUT" && action === undefined) {
     let spec;
     try {
-      spec = parseJobSpec(name, await request.json());
+      spec = parseJobSpec(name, await request.json().catch(() => undefined));
     } catch (error) {
       return Response.json({ error: `${name}: ${formatError(error)}` }, { status: 400 });
     }

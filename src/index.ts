@@ -881,15 +881,17 @@ async function answerApi(
         return json(await directory.listTokens(isAdmin ? requestedOwner : owner));
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readJsonObject(request, "optional");
-        const targetOwner =
-          typeof body["owner"] === "string" && body["owner"].trim() !== ""
-            ? body["owner"].trim().toLowerCase()
-            : owner;
+        const { owner: forOwner = owner, label = "cli" } = await readJsonObject(
+          request,
+          "optional",
+        );
+        if (typeof forOwner !== "string" || forOwner.trim() === "" || typeof label !== "string") {
+          return json({ error: "Supply an owner id and a text label, or omit them." }, 400);
+        }
+        const targetOwner = forOwner.trim().toLowerCase();
         if (targetOwner !== owner && !isAdmin) {
           return json({ error: "admin role required to create tokens for another user" }, 403);
         }
-        const label = typeof body["label"] === "string" ? body["label"] : "cli";
         const created = await directory.createToken(targetOwner, label);
         return created === undefined
           ? json({ error: "no such active user" }, 404)
@@ -2382,8 +2384,11 @@ async function answerApi(
           : json({ error: "There is nothing to try again." }, 409);
       }
       if (request.method === "POST" && action === "stop") {
-        const body = await readJsonObject(request, "optional");
-        const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
+        const { tree = false } = await readJsonObject(request, "optional");
+        if (typeof tree !== "boolean") {
+          return json({ error: "tree must be true or false" }, 400);
+        }
+        const plan = tree ? await control.archivePlan(owner, id) : undefined;
         const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
@@ -2401,6 +2406,9 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "archive") {
         const { stops, ends } = await readJsonObject(request, "optional");
+        if (stops !== undefined && typeof stops !== "boolean") {
+          return json({ error: "stops must be true or false" }, 400);
+        }
         if (
           ends !== undefined &&
           (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
