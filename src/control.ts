@@ -85,7 +85,7 @@ import {
   writeSeenBelow,
   writeStep,
 } from "./agent-rows";
-import { prepareEgressLog, writeEgress } from "./egress-rows";
+import { EgressLog } from "./egress-rows";
 import {
   agentPage,
   deliverToOwner,
@@ -367,6 +367,7 @@ export class Control extends DurableObject<Env> {
   readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
+  readonly #egressLog: EgressLog;
   readonly #logins = new Map<string, Logins>();
   readonly #signInTickets = new SignInTickets();
   readonly #projects: AgentProjects;
@@ -399,6 +400,7 @@ export class Control extends DurableObject<Env> {
     if (existing === undefined) {
       ctx.storage.kv.put("usageSince", since);
     }
+    this.#egressLog = new EgressLog(ctx.storage.sql);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#github = new GitHubLedger(ctx.storage.sql);
@@ -607,7 +609,6 @@ export class Control extends DurableObject<Env> {
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
 				PRIMARY KEY (channel, thread_ts))`);
-      prepareEgressLog(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
       );
@@ -3659,7 +3660,7 @@ export class Control extends DurableObject<Env> {
   }
 
   recordEgress(entry: EgressLogEntry): void {
-    writeEgress(this.ctx.storage.sql, entry);
+    this.#egressLog.write(entry);
   }
 
   listEgress(owner: string, agentId?: string, limit = 100): Array<EgressLogEntry> {
