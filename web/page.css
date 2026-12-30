@@ -5765,6 +5765,10 @@ button.view-head:active,
   margin-block-start: -8px;
 }
 
+.chat > .scroll {
+  contain: size;
+}
+
 .dock {
   position: relative;
   flex: none;
@@ -6390,6 +6394,11 @@ button.view-head:active,
   border-color: var(--glass-edge);
   border-radius: 28px;
   background: color-mix(in srgb, var(--fill) 45%, var(--semantic-color-background-canvas));
+}
+
+/* Elanor mirrors each keystroke into a visually hidden textarea for native forms. */
+.field textarea[aria-hidden="true"] {
+  display: none;
 }
 
 .field > [role="presentation"] {
