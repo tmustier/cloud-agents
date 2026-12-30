@@ -54,7 +54,7 @@ export type ClaudeArtifactCall =
       label?: string;
       capabilities?: JsonObject;
       contract?: string;
-      baseVersion?: number;
+      baseVersion?: number | string;
       force?: boolean;
       pin?: boolean;
     }
@@ -318,6 +318,16 @@ async function readErrorBody(response: Response): Promise<string> {
   return text.trim().slice(0, 300) || `HTTP ${response.status}`;
 }
 
+function readVersion(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    return value.trim();
+  }
+  return undefined;
+}
+
 function encodeSegments(path: string): string {
   return path
     .split("/")
@@ -404,21 +414,22 @@ export async function runClaudeArtifact(
 
   const fetchContentBytes = async (
     uuid: string,
-    version: number,
+    version: string,
     assetToken: string,
     requestedPath?: string,
   ): Promise<{ path: string; contentType: string; bytes: Uint8Array }> => {
     const host = contentHost(uuid).replace(/\/+$/, "");
+    const verSeg = encodeURIComponent(version);
     const tokenQuery = `?__frame_t=${encodeURIComponent(assetToken)}`;
     const clean =
       requestedPath !== undefined ? normalizeArtifactFilePath(requestedPath) : "index.html";
     const candidates =
       requestedPath !== undefined
         ? [
-            `/_f/${version}/_src/${encodeSegments(clean)}${tokenQuery}`,
-            `/_f/${version}/${encodeSegments(clean)}${tokenQuery}`,
+            `/_f/${verSeg}/_src/${encodeSegments(clean)}${tokenQuery}`,
+            `/_f/${verSeg}/${encodeSegments(clean)}${tokenQuery}`,
           ]
-        : [`/_f/${version}/_src/index.html${tokenQuery}`, `/_f/${version}/${tokenQuery}`];
+        : [`/_f/${verSeg}/_src/index.html${tokenQuery}`, `/_f/${verSeg}/${tokenQuery}`];
     let lastStatus = 0;
     for (const candidate of candidates) {
       // Never send the OAuth bearer token to claudeusercontent.com; assetToken authenticates it.
@@ -562,11 +573,31 @@ export async function runClaudeArtifact(
         const uuid = parseClaudeArtifactId(call.url);
         const boot = await requestJson("GET", `/api/frame/${uuid}?via=model_read&readback=1`);
         const runtime = await requestJson("GET", `/api/frame/read/${uuid}`).catch(() => undefined);
-        const version = typeof boot["ver"] === "number" ? boot["ver"] : undefined;
-        const assetToken = typeof boot["assetToken"] === "string" ? boot["assetToken"] : undefined;
+        const version =
+          readVersion(boot["ver"]) ??
+          readVersion(boot["version"]) ??
+          (isJsonObject(boot["perm"]) ? readVersion(boot["perm"]["version"]) : undefined);
+        const assetToken =
+          typeof boot["assetToken"] === "string"
+            ? boot["assetToken"]
+            : typeof boot["asset_token"] === "string"
+              ? boot["asset_token"]
+              : undefined;
         let file: { path: string; contentType: string; bytes: Uint8Array } | undefined;
         if (version !== undefined && assetToken !== undefined) {
           file = await fetchContentBytes(uuid, version, assetToken, call.path);
+        } else if (call.path === undefined && typeof runtime?.["html"] === "string") {
+          file = {
+            path: "index.html",
+            contentType: "text/html",
+            bytes: new TextEncoder().encode(runtime["html"]),
+          };
+        } else if (call.path === undefined && typeof runtime?.["content"] === "string") {
+          file = {
+            path: "index.html",
+            contentType: "text/html",
+            bytes: new TextEncoder().encode(runtime["content"]),
+          };
         }
         return {
           ok: true,
@@ -607,8 +638,11 @@ export async function runClaudeArtifact(
             "GET",
             `/api/frame/${existingUuid}?via=model_read&bk=probe`,
           );
-          const liveVersion = typeof live["ver"] === "number" ? live["ver"] : undefined;
-          if (liveVersion !== undefined && liveVersion !== call.baseVersion) {
+          const liveVersion =
+            readVersion(live["ver"]) ??
+            readVersion(live["version"]) ??
+            (isJsonObject(live["perm"]) ? readVersion(live["perm"]["version"]) : undefined);
+          if (liveVersion !== undefined && liveVersion !== String(call.baseVersion)) {
             return {
               ok: false,
               error: `Version conflict on ${claudeArtifactUrl(existingUuid)}: live version is ${liveVersion}, but base_version was ${call.baseVersion}. Read the latest artifact first, merge changes, and publish with the updated base_version (or pass force: true to overwrite).`,

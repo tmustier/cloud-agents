@@ -10,6 +10,9 @@ describe("radius-artifacts helpers", () => {
   it("parses slugs and full URLs and rejects traversal", () => {
     expect(parseRadiusSlug("trip-plan")).toBe("trip-plan");
     expect(parseRadiusSlug("https://radius.pi.dev/a/trip-plan?v=2")).toBe("trip-plan");
+    expect(parseRadiusSlug("https://radius.earendil.com/artifact/01m86yxaqse4nt0t25pq2jz1fj")).toBe(
+      "01m86yxaqse4nt0t25pq2jz1fj",
+    );
     expect(parseRadiusSlug("https://radius.pi.dev/artifacts/trip_2026")).toBe("trip_2026");
     expect(() => parseRadiusSlug("../secret")).toThrow(/Invalid Radius artifact slug/);
     expect(() => parseRadiusSlug("")).toThrow(/required/);

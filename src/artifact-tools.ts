@@ -355,6 +355,7 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
           }
         }
 
+        const baseVersion = num(args, "base_version") ?? str(args, "base_version");
         const capabilities = isJsonObject(args["capabilities"]) ? args["capabilities"] : undefined;
         const result = await host.claudeArtifact({
           action: "publish",
@@ -367,9 +368,7 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
           ...(str(args, "label") !== undefined && { label: str(args, "label") }),
           ...(capabilities !== undefined && { capabilities }),
           ...(str(args, "contract") !== undefined && { contract: str(args, "contract") }),
-          ...(num(args, "base_version") !== undefined && {
-            baseVersion: num(args, "base_version"),
-          }),
+          ...(baseVersion !== undefined && { baseVersion }),
           ...(bool(args, "force") !== undefined && { force: bool(args, "force") }),
           ...(bool(args, "pin") !== undefined && { pin: bool(args, "pin") }),
         });

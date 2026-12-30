@@ -79,7 +79,7 @@ describe("runClaudeArtifact", () => {
       if (url.host === "api.anthropic.com" && url.pathname === `/api/frame/${UUID}`) {
         return Response.json({
           id: UUID,
-          ver: 5,
+          ver: "5",
           title: "Plan",
           perm: { role: "owner", mode: "owner" },
           assetToken: "tok-abc",
@@ -107,7 +107,7 @@ describe("runClaudeArtifact", () => {
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.data["version"]).toBe(5);
+      expect(result.data["version"]).toBe("5");
       expect(result.data["capabilities"]).toEqual({ db: {} });
       expect(new TextDecoder().decode(result.file?.bytes)).toBe("<!doctype html><h1>Hi</h1>");
     }

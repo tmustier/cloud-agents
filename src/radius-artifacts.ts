@@ -139,7 +139,7 @@ export function parseRadiusSlug(raw: string): string {
   if (trimmed === "") {
     throw new Error("Radius artifact slug is required.");
   }
-  const fromUrl = /^https?:\/\/[^/]+\/(?:a|artifacts)\/([^/?#]+)/i.exec(trimmed)?.[1];
+  const fromUrl = /^https?:\/\/[^/]+\/(?:a|artifacts?)\/([^/?#]+)/i.exec(trimmed)?.[1];
   const slug = fromUrl !== undefined ? decodeURIComponent(fromUrl) : trimmed;
   if (!SLUG_RE.test(slug)) {
     throw new Error(`Invalid Radius artifact slug "${raw}".`);
