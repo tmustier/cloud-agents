@@ -1,6 +1,6 @@
 /**
  * Wire format of an agent's timeline (`GET /agents/:id/stream` and `/entries`) and the client half that reads it.
- * No imports: `clients/pi-roam/timeline.ts` is a byte-for-byte copy, because Pi Roam plugins cannot import files
+ * No imports: `clients/pi-roam/shared/timeline.ts` is a byte-for-byte copy, because Pi Roam plugins cannot import files
  * outside their own folder (`npm run check:clients` compares the two).
  */
 
