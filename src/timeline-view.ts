@@ -429,6 +429,7 @@ export function liveAppends(
       return undefined;
     }
   }
+  let appendingOutput = false;
   for (const [index, tool] of tools.entries()) {
     const old = oldTools[index];
     if (
@@ -442,6 +443,14 @@ export function liveAppends(
       return undefined;
     }
     if (tool.output.length > old.output.length) {
+      if (
+        !appendingOutput &&
+        tools.length > 1 &&
+        new Set(tools.map((one) => one.callId)).size !== tools.length
+      ) {
+        return undefined;
+      }
+      appendingOutput = true;
       appends.push({
         to: "tool",
         callId: tool.callId,

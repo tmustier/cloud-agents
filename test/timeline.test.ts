@@ -428,6 +428,23 @@ describe("timeline feed", () => {
     }
   });
 
+  it("never applies an output twice when the provider repeated a call ID", () => {
+    const before = writing("", "first");
+    const after = writing("", "first!");
+    for (const state of [before, after]) {
+      state["pi.live"].tools.push({
+        callId: "c1",
+        name: "bash",
+        status: "running",
+        output: "other",
+      });
+    }
+    for (const feed of [new TimelineFeed(), new TimelineFeed(true)]) {
+      const streamed = follow([feed.snapshot(view([], before)), feed.next(view([], after))]);
+      expect(streamed?.live.tools.map(({ output }) => output)).toEqual(["first!", "other"]);
+    }
+  });
+
   it("sends only the text added while an answer is written", () => {
     const feed = new TimelineFeed();
     const events = [

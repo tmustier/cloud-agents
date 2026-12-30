@@ -293,18 +293,18 @@ it("reads one assistant entry per watched round, not a transcript page for each 
         usage: USAGE,
         stopReason: "toolUse" as const,
         timestamp: 0,
-        content: ["a", "b"].map((key) => ({
+        content: ["a", "b", "a"].map((key, position) => ({
           type: "toolCall" as const,
           name: "read",
           id: key,
-          arguments: { path: `${id}-${key}` },
+          arguments: { path: `${id}-${key}-${position}` },
         })),
       },
     ],
   }));
   const label = watchedCalls(read);
   for (let tick = 0; tick < 20; tick++) {
-    expect(await label(9473, "a")).toContain("9473-a");
+    expect(await label(9473, "a")).toContain("9473-a-0");
     expect(await label(9473, "b")).toContain("9473-b");
   }
   expect(await label(9500, "a")).toContain("9500-a");

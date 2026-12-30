@@ -388,7 +388,8 @@ export function watchedCalls(read: (entry: number) => Promise<Pick<Entry, "model
       const message = (await read(entry))?.model?.find((part) => part.role === "assistant");
       const calls = new Map<string, string>();
       for (const part of message?.content ?? []) {
-        if (part.type === "toolCall") {
+        // Pi resolves a repeated call ID to its first occurrence (pi-durable's readCall).
+        if (part.type === "toolCall" && !calls.has(part.id)) {
           calls.set(part.id, callText(part));
         }
       }
