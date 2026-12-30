@@ -86,11 +86,12 @@ export function usePresence(open: boolean, ms: number) {
       setShown(true);
     }
   }
-  // The timer of a close can still fire after this opened again.
+  // The timer of a close can fire before an opening is drawn.
   if (open && !mounted) {
     setMounted(true);
   }
-  useEffect(() => {
+  // React may let a frame come between a commit and the cleanup of its passive effects, but none before that of these.
+  useLayoutEffect(() => {
     if (open) {
       if (shown) {
         return undefined;
