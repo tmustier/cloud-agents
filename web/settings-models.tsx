@@ -454,8 +454,7 @@ function SignIn({
 }) {
   const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
-  const [step, setStep] = useState<LoginStep>();
-  const [problem, setProblem] = useState<Problem>();
+  const [{ step, problem }, setShown] = useState<{ step?: LoginStep; problem?: Problem }>({});
   useEffect(() => {
     let isShown = true;
     let started: string | undefined;
@@ -470,41 +469,47 @@ function SignIn({
         (first) => {
           started = first.id;
           if (isShown) {
-            setStep(first);
+            setShown({ step: first });
           } else {
             forget(first.id);
           }
         },
         (error: unknown) => {
           if (isShown) {
-            setProblem(problemOf(error));
+            setShown({ problem: problemOf(error) });
           }
         },
       );
     });
     return () => {
       isShown = false;
-      setStep(undefined);
-      setProblem(undefined);
+      setShown({});
       if (started !== undefined) {
         forget(started);
       }
     };
   }, [provider, method, attempt]);
 
-  const id = step?.id;
-  const isPolled = step?.state === "waiting" && step.ask === undefined;
+  /** Goes on from `asked`, unless another step or sign-in took its place while the Worker answered. */
+  const goOn = useCallback(
+    (asked: LoginStep, next: { step: LoginStep; problem?: Problem }) =>
+      setShown((now) => (now.step === asked ? next : now)),
+    [],
+  );
   useEffect(() => {
-    if (id === undefined || !isPolled) {
-      return;
+    if (step?.state !== "waiting" || step.ask !== undefined) {
+      return undefined;
     }
     const timer = setInterval(() => {
       if (!document.hidden) {
-        api.loginStep(id).then(setStep, (error: unknown) => setProblem(problemOf(error)));
+        api.loginStep(step.id).then(
+          (next) => goOn(step, { step: next }),
+          (error: unknown) => goOn(step, { step, problem: problemOf(error) }),
+        );
       }
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [id, isPolled]);
+  }, [step, goOn]);
 
   const isDone = step?.state === "done";
   const told = useRef(onDone);
@@ -559,7 +564,12 @@ function SignIn({
         </>
       )}
       {step.ask !== undefined && (
-        <Answer key={step.ask.message} id={step.id} ask={step.ask} onStep={setStep} />
+        <Answer
+          key={step.ask.message}
+          id={step.id}
+          ask={step.ask}
+          onStep={(next) => goOn(step, { step: next })}
+        />
       )}
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
       <div className="does">

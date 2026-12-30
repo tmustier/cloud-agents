@@ -18,6 +18,7 @@
     "src/**/*.ts",
     "offline/**/*.ts",
     "cli/**/*.ts",
+    "scripts/**/*.ts",
     "test/**/*.ts",
     "cloudflare.config.ts",
     "vite.config.ts",

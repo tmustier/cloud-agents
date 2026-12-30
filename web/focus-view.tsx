@@ -32,7 +32,15 @@ import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, showInstead, useAction, useLasting, useNarrow, useReducedMotion } from "./hooks.ts";
+import {
+  go,
+  showInstead,
+  useAction,
+  useJustCounted,
+  useLasting,
+  useNarrow,
+  useReducedMotion,
+} from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
@@ -170,7 +178,7 @@ function FocusViewScreen({
   useEffect(() => onLook(looked), [onLook, looked]);
   const [pokes, setPokes] = useState(0);
   const [isSquished, setSquished] = useState(false);
-  const isGlad = useGlad(last.settled + pokes);
+  const isGlad = useJustCounted(last.settled + pokes, GLAD_MS);
   const isNarrow = useNarrow();
   const isStill = useReducedMotion();
   const isClear = item === undefined;
@@ -350,19 +358,6 @@ function Pager({ items, at, flips }: { items: ReadonlyArray<Item>; at: number; f
       </button>
     </nav>
   );
-}
-
-/** Whether something was settled just now. */
-function useGlad(settled: number): boolean {
-  const [over, setOver] = useState(settled);
-  useEffect(() => {
-    if (over === settled) {
-      return undefined;
-    }
-    const timer = setTimeout(() => setOver(settled), GLAD_MS);
-    return () => clearTimeout(timer);
-  }, [over, settled]);
-  return over !== settled;
 }
 
 /** Lets an element go smoothly to where another card puts it. */
