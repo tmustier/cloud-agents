@@ -126,6 +126,8 @@ import { Waits } from "./waits.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
+const nearEnd = (element: Element) =>
+  element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
 
 /** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
@@ -564,6 +566,11 @@ export function Chat({
         content.current?.contains(document.activeElement) === true;
       if (!isWritten || changes.some(({ target: one }) => one === scroller.current)) {
         toEnd();
+      }
+      const element = scroller.current;
+      if (!atEnd.current && element !== null && nearEnd(element)) {
+        atEnd.current = true;
+        setAway(false);
       }
     });
     for (const element of [scroller.current, content.current]) {
@@ -1189,12 +1196,10 @@ export function Chat({
           onKeyDown={leaveAsk}
           onScroll={(event) => {
             const element = event.currentTarget;
-            const isNear =
-              element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
             // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
             const wentUp = element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
-            atEnd.current = isNear || (atEnd.current && !wentUp);
+            atEnd.current = nearEnd(element) || (atEnd.current && !wentUp);
             setAway(!atEnd.current && !showsButtons(element.querySelector(".questions"), element));
           }}
         >
