@@ -4124,6 +4124,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.run(`document.querySelector(".menu-cloud")?.click()`);
+      expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
       await page.touch("touchStart", 120, archiveY);
       for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
         await page.touch("touchMove", 120, y);
