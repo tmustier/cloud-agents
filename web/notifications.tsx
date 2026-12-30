@@ -32,12 +32,21 @@ function keyBytes(key: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(plain, (letter) => letter.codePointAt(0) ?? 0);
 }
 
-async function stateNow(): Promise<State> {
+/** What the browser says without a wait; undefined where it may notify, as only its subscription tells whether it does. */
+function stateAtOnce(): State | undefined {
   if (!isSupported()) {
     return isIPhoneOrIPad ? "install" : "none";
   }
-  if (Notification.permission === "denied") {
-    return "blocked";
+  if (Notification.permission === "granted") {
+    return undefined;
+  }
+  return Notification.permission === "denied" ? "blocked" : "off";
+}
+
+async function stateNow(): Promise<State> {
+  const known = stateAtOnce();
+  if (known !== undefined) {
+    return known;
   }
   const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
   const subscription = await registration?.pushManager.getSubscription();
@@ -267,7 +276,8 @@ export function NotificationsOffer() {
 
 /** Whether this device is notified, what of, and the way to change that. */
 export function Notifications() {
-  const [state, setState] = useState<State>();
+  const [state, setState] = useState(stateAtOnce);
+  const shown = state ?? (localStorage.getItem(DECLINED) === null ? "on" : "off");
   const { pending, problem, run } = useAction();
   const look = useCallback(
     () =>
@@ -287,21 +297,19 @@ export function Notifications() {
       }
     });
   return (
-    <Group label="Notifications" note={WORDS[state ?? "off"]}>
+    <Group label="Notifications" note={WORDS[shown]}>
       <div className="item">
         <AddToHomeScreen />
       </div>
       <div className="item-head">
         <span className="what">This device</span>
-        {state === undefined ? (
-          <span className="value quiet">…</span>
-        ) : state === "on" || state === "off" ? (
+        {shown === "on" || shown === "off" ? (
           <Button
-            disabled={pending}
-            hierarchy={state === "on" ? "secondary" : "primary"}
-            onClick={() => change(state === "on" ? turnOff : turnOn)}
+            disabled={pending || state === undefined}
+            hierarchy={shown === "on" ? "secondary" : "primary"}
+            onClick={() => change(shown === "on" ? turnOff : turnOn)}
           >
-            {state === "on" ? "Turn off" : "Turn on"}
+            {shown === "on" ? "Turn off" : "Turn on"}
           </Button>
         ) : (
           <span className="value quiet">Off</span>

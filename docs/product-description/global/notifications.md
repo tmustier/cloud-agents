@@ -12,7 +12,7 @@ Open Settings → Notifications and press “Turn on”. Give the browser permis
 
 ### Starting
 
-The page looks up the browser subscription and whether it is registered for this owner. The text below it distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. “Turn off” removes that registration and unsubscribes here.
+Where the browser allows notifications, the page looks up its subscription and whether it is registered for this owner; until then the button shows what this device was last set to and can’t be pressed. Anywhere else the state shows at once. The text below it distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. “Turn off” removes that registration and unsubscribes here.
 
 An app on a home screen, or installed on a computer, starts without a subscription of its own, also where the one it replaces had one. While it has none, the list and Focus show “Notifications are off” with “Turn on” and a cross. The cross, or turning notifications off in Settings, keeps the line away on that device. A browser tab doesn’t show it.
 
