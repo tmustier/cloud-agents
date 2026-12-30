@@ -73,7 +73,6 @@ const storage = live
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
       AI: bindings.ai(),
-      MEDIA: bindings.media(),
       VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
     }
   : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
@@ -135,6 +134,7 @@ export default defineConfig({
       SPEECH_IDLE_MS: bindings.json(e2e ? 5000 : 15 * 60_000),
       // "off" has a test copy's sandboxes load no knowledge base: the live tests use none, and each would download it.
       KNOWLEDGE_BASE: bindings.text(live ? "" : (process.env["KNOWLEDGE_BASE"] ?? "")),
+      MEDIA: bindings.media(),
       ...storage,
     },
     exports: {

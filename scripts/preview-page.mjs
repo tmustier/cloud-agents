@@ -2360,11 +2360,12 @@ const WRITES = {
     }
   },
   messages: (one, { text, answers, steer, id }) => {
-    const said = (answers ?? []).map(({ id, text: answer }) => {
-      const ask = one.asks.find((other) => other.id === id);
-      return `${ask.question}\n→ ${answer}`;
+    // An answer sent twice finds its question gone.
+    const said = (answers ?? []).flatMap(({ id, text: answer }) => {
+      const ask = one.asks?.find((other) => other.id === id);
+      return ask === undefined ? [] : [`${ask.question}\n→ ${answer}`];
     });
-    one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
+    one.asks = answers && one.asks?.filter(({ id }) => answers.every((other) => other.id !== id));
     const spoken = answers ? said.join("\n\n") : text;
     if (live(one.id).busy) {
       const list = queuedByAgent.get(one.id) ?? [];
@@ -2988,6 +2989,18 @@ async function answer(method, path, body, query) {
   const ofWorkspace = workspaceAnswer(method, kind, id, body, query);
   if (ofWorkspace !== undefined) {
     return ofWorkspace;
+  }
+  if (kind === "connectors" && action === "sign-in" && method === "POST") {
+    const one = agents.find((agent) => agent.id === body.agent);
+    const ask = one?.asks?.find(
+      ({ connect }) => connect?.connector === id && connect.purpose === body.for,
+    );
+    if (ask !== undefined) {
+      WRITES.skip(one, { ids: [ask.id] });
+      one.activity = "Signed in on the preview";
+      add(one, (key) => answered(key, one.activity, Date.now()));
+      return { authUrl: `/a/${one.id}` };
+    }
   }
   if (kind === "connectors" && action === "accounts") {
     if (method === "GET") {

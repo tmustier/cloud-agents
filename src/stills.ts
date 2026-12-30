@@ -26,7 +26,7 @@ export const stillKey = (r2Key: string): string => `stills/${r2Key}`;
 
 /**
  * The first frame of a recording as a JPEG, made once and kept; undefined when Cloudflare can't read the recording, and
- * on test copies and offline, which have no `MEDIA`.
+ * offline, which has no `MEDIA`.
  */
 export async function stillOf(
   { FILES, MEDIA }: { FILES: Files; MEDIA?: Cuts },

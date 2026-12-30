@@ -110,12 +110,18 @@ function setUp({
     environmentFails: false,
     environmentThrows: false,
     versionFails: false,
+    kbHeads: 0,
+    kbGets: 0,
+    kbReused: false,
+    kbShort: false,
+    kbReplace: "",
     secrets: "",
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
     entrypoint: "",
     left: "",
     probeFails: false,
+    daemonFailure: "",
     usage: "",
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
@@ -241,7 +247,31 @@ function setUp({
         state.environments.push(command);
       }
       state.commands.push(command);
+      if (state.daemonFailure && command.includes("pi-env serve")) {
+        const errors = Promise.withResolvers<number>();
+        const out = new TransformStream<Uint8Array>();
+        const err = new TransformStream<Uint8Array>();
+        return {
+          stdin: new WritableStream({
+            write() {
+              const failure = new Error(state.daemonFailure);
+              void out.writable.abort(failure);
+              void err.writable.abort(failure);
+              errors.reject(failure);
+            },
+          }),
+          stdout: out.readable,
+          stderr: err.readable,
+          exitCode: errors.promise,
+          kill: () => {},
+        };
+      }
+      if (args.includes("kb") && args.length === 6) {
+        state.kbReplace = args[2] ?? "";
+      }
       const isFailing =
+        (state.kbShort && args.includes("kb") && args.length === 6) ||
+        (!state.kbReused && args.includes("kb") && args.length === 5) ||
         (!state.settles && command.includes("readlink -f /workspace")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
@@ -319,7 +349,16 @@ function setUp({
       state.routingOff.push(props.routingOff);
       return fake<Fetcher>({});
     },
-    kb: fake<R2Bucket>({ head: async () => null, get: async () => null }),
+    kb: fake<R2Bucket>({
+      head: async (key: string) => {
+        state.kbHeads++;
+        return { key, etag: "current" };
+      },
+      get: async (key: string) => {
+        state.kbGets++;
+        return { key, etag: "current", size: 123, body: new Blob().stream() };
+      },
+    }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
     saveWorkspaceRecord: async (record) => {
@@ -399,6 +438,100 @@ describe("workspace backups", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  it("leaves the KB alone at startup, shares one download between readers and reuses it after restore", async () => {
+    const { state, sandbox } = setUp();
+    expect(await sandbox.loadKnowledgeBase()).toBe(false);
+    await sandbox.ready();
+    expect(state.entrypoint).toContain("/run/kb-on-demand");
+    expect(state.kbHeads).toBe(0);
+    expect(state.kbGets).toBe(0);
+    expect(await Promise.all([sandbox.loadKnowledgeBase(), sandbox.loadKnowledgeBase()])).toEqual([
+      true,
+      true,
+    ]);
+    expect(state.kbHeads).toBe(1);
+    expect(state.kbGets).toBe(1);
+    state.takesSnapshots = true;
+    await sandbox.stop();
+    state.kbReused = true;
+    await sandbox.ready();
+    expect(state.kbHeads).toBe(1);
+    expect(await sandbox.loadKnowledgeBase()).toBe(true);
+    expect(state.kbHeads).toBe(2);
+    expect(state.kbGets).toBe(1);
+    expect(
+      state.events.flatMap((event) => (event.event === "sandbox_kb" ? [event.kbBytes] : [])),
+    ).toEqual([123, 0]);
+  });
+
+  it.runIf(process.platform === "linux")(
+    "loads once per KB mount, even if a saved machine kept its marker but lost the mount",
+    () => {
+      const folder = mkdtempSync(join(tmpdir(), "kb-wrapper-"));
+      try {
+        const store = join(folder, "store");
+        mkdirSync(join(store, "scripts/kb"), { recursive: true });
+        writeFileSync(join(store, "scripts/kb/kb"), 'print("ready")');
+        writeFileSync(
+          join(folder, "curl"),
+          "#!/bin/sh\necho load >> requests; touch store/REVISION; echo 204\n",
+          { mode: 0o755 },
+        );
+        writeFileSync(join(folder, "kb-on-demand"), "");
+        const script = readFileSync("container/kb", "utf8")
+          .replaceAll("/run/kb-", "kb-")
+          .replaceAll("/opt/kb/", "./");
+        const run = () =>
+          execFileSync("sh", ["-c", script], {
+            cwd: folder,
+            env: { PATH: `${folder}:${process.env["PATH"]}` },
+            encoding: "utf8",
+            stdio: "pipe",
+            timeout: 5000,
+          });
+        expect(run()).toBe("ready\n");
+        expect(run()).toBe("ready\n");
+        expect(readFileSync(join(folder, "requests"), "utf8")).toBe("load\n");
+        rmSync(join(store, "REVISION"));
+        expect(run()).toBe("ready\n");
+        expect(readFileSync(join(folder, "requests"), "utf8")).toBe("load\nload\n");
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(process.platform === "linux")(
+    "rejects a short KB download before replacing the image and retries on the next request",
+    async () => {
+      const { state, sandbox } = setUp();
+      state.kbShort = true;
+      await sandbox.ready();
+      expect(await sandbox.loadKnowledgeBase()).toBe(false);
+      const dir = mkdtempSync(join(tmpdir(), "kb-"));
+      try {
+        mkdirSync(join(dir, "kb"));
+        writeFileSync(join(dir, "kb/image.sqfs"), "old");
+        writeFileSync(join(dir, "kb/image.etag"), "old");
+        expect(() =>
+          execFileSync(
+            "sh",
+            ["-c", state.kbReplace.replaceAll("/opt/kb", `${dir}/kb`), "kb", "current", "123"],
+            { input: "half", stdio: "pipe" },
+          ),
+        ).toThrow("image cut short");
+        expect(readFileSync(join(dir, "kb/image.sqfs"), "utf8")).toBe("old");
+        expect(() => readFileSync(join(dir, "kb/next.sqfs"))).toThrow("ENOENT");
+        expect(() => readFileSync(join(dir, "kb/image.etag"))).toThrow("ENOENT");
+        state.kbShort = false;
+        expect(await sandbox.loadKnowledgeBase()).toBe(true);
+        expect(state.kbGets).toBe(2);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
     const { sandbox, state } = setUp({ withProfile: true });
@@ -871,6 +1004,26 @@ describe("workspace backups", () => {
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(r2.size).toBe(0);
+  });
+
+  it("closes Pi cleanly when the machine drops both daemon streams during a request", async () => {
+    const { sandbox, state } = setUp();
+    state.daemonFailure = "E2B SendSignal (502)";
+    const result = await sandbox.env().exists("lost", BACKGROUND_CONTEXT);
+    expect(result.ok).toBe(false);
+    expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
+  });
+
+  it("keeps preparing the project when Pi connects during a warm start", async () => {
+    const owner = Promise.withResolvers<string>();
+    const { sandbox, state } = setUp({ loadOwner: () => owner.promise });
+    state.project = PROJECT;
+    const start = sandbox.prepare();
+    sandbox.env();
+    owner.resolve("ada");
+    await start;
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
   });
 
   it("cancels a start suspended in Control when the owner stops the machine", async () => {
@@ -1457,6 +1610,22 @@ describe("the sandbox's environment", () => {
       await sandbox.ready();
       await sandbox.ready();
       expect([starts(), waits()]).toEqual([machine, machine]);
+      state.running = false;
+    }
+  });
+
+  it("shares checkout and setup waits across telemetry and parallel first tools on each machine", async () => {
+    const { sandbox, state } = setUp();
+    state.project = PROJECT;
+    for (const times of [1, 2]) {
+      await Promise.all(Array.from({ length: 4 }, () => sandbox.ready()));
+      expect(state.commands.filter((c) => c.endsWith("cat /run/project/cloned"))).toHaveLength(
+        times,
+      );
+      expect(state.commands.filter((c) => c.endsWith("cat /run/project/result"))).toHaveLength(
+        times,
+      );
+      expect(state.checkedOut).toHaveLength(2 * times);
       state.running = false;
     }
   });

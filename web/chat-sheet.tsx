@@ -192,7 +192,10 @@ function Sheet({
     <Drawer.Portal>
       <Drawer.Backdrop className="scrim" forceRender={isFurther} />
       <Drawer.Viewport>
-        <Drawer.Popup className="sheet chat-sheet">
+        <Drawer.Popup
+          className="sheet chat-sheet"
+          render={(props, state) => <div {...props} inert={!state.open} />}
+        >
           <Drawer.Content>
             <div className="grab" aria-hidden="true" />
             <Drawer.Title className="name">{title}</Drawer.Title>
