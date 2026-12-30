@@ -22,3 +22,8 @@ export function contentTypeOf(name: string): string | undefined {
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   return TYPES.get(extension);
 }
+
+/** HTTP field value bytes: tab, visible ASCII, space and obs-text (RFC 9110 §5.5). */
+export function isHeaderValue(text: string): boolean {
+  return !/[^\t\u0020-\u007e\u0080-\u00ff]/.test(text);
+}

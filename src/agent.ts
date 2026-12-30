@@ -98,7 +98,7 @@ import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
-import { contentTypeOf } from "./content-type";
+import { contentTypeOf, isHeaderValue } from "./content-type";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { pictureSize } from "./picture-size";
@@ -2151,10 +2151,11 @@ export class Agent extends DurableObject<Env> {
   ): Promise<FileRecord & Partial<PictureSize>> {
     const owner = await this.#owner();
     const { bytes, ...named } = file;
+    named.name = file.name.toWellFormed();
     const r2Key = `files/${owner}/${id}`;
     await this.env.FILES.put(r2Key, bytes, {
       httpMetadata: { contentType: file.contentType },
-      customMetadata: { owner, requester: self, agentId: self, name: file.name },
+      customMetadata: { owner, requester: self, agentId: self, name: named.name },
     });
     const record: FileRecord = {
       ...named,
@@ -4268,7 +4269,10 @@ export class Agent extends DurableObject<Env> {
               );
             }
           }
-          return { output: [{ type: "text", text: lines.join("\n") }], isError };
+          return {
+            output: [{ type: "text", text: lines.join("\n") || "No agents to archive." }],
+            isError,
+          };
         },
       },
       {
@@ -4315,11 +4319,11 @@ export class Agent extends DurableObject<Env> {
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const path = typeof args["path"] === "string" ? args["path"].trim() : undefined;
+          const path = typeof args["path"] === "string" ? args["path"].trim() : "";
           const content = typeof args["content"] === "string" ? args["content"] : undefined;
-          if ((path === undefined || path === "") && content === undefined) {
+          if (Boolean(path) === (content !== undefined)) {
             return {
-              output: [{ type: "text", text: "Provide either `path` or `content`." }],
+              output: [{ type: "text", text: "Provide either `path` or `content`, not both." }],
               isError: true,
             };
           }
@@ -4338,7 +4342,7 @@ export class Agent extends DurableObject<Env> {
           let bytes: Uint8Array;
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
-          if (path !== undefined && path !== "") {
+          if (path !== "") {
             const read = await this.#fileAt(path, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
@@ -4357,6 +4361,12 @@ export class Agent extends DurableObject<Env> {
             typeof args["contentType"] === "string" && args["contentType"].trim() !== ""
               ? args["contentType"].trim()
               : (contentTypeOf(name) ?? defaultContentType);
+          if (!isHeaderValue(contentType)) {
+            return toolSays(
+              "Give a contentType that can be sent as an HTTP header, such as text/plain.",
+              true,
+            );
+          }
           if (contentType.toLowerCase().startsWith(UI_VIEW_TYPES)) {
             return {
               output: [
@@ -4375,7 +4385,7 @@ export class Agent extends DurableObject<Env> {
           const beforePath = typeof args["before"] === "string" ? args["before"].trim() : "";
           let shownBefore = "";
           if (beforePath !== "") {
-            if (path === undefined || path === "") {
+            if (path === "") {
               const text = "`before` goes with `path`: the two are files on your machine.";
               return { output: [{ type: "text", text }], isError: true };
             }
@@ -4409,7 +4419,7 @@ export class Agent extends DurableObject<Env> {
             const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
             const fileRef: FileRef = {
               id: fileId,
-              name,
+              name: record.name,
               contentType,
               size: bytes.byteLength,
               fromAgent: self,
