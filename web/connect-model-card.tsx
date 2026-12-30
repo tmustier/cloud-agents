@@ -11,7 +11,7 @@ const STARTER_PROVIDERS: ReadonlyArray<{
   {
     provider: "radius",
     name: "Radius",
-    detail: "By the makers of Pi",
+    detail: "By the people who make Pi",
   },
   { provider: "anthropic", name: "Anthropic", detail: "Claude Pro/Max or API key" },
   { provider: "openai-codex", name: "OpenAI", detail: "ChatGPT Plus/Pro" },
