@@ -11,7 +11,6 @@
 - **Workers Builds guard (`src/egress-policy.ts`):** If `CLOUDFLARE_BUILDS_TOKEN` is stored, `Egress` restricts requests to `GET`, `HEAD`, and build retries (blocking config mutation).
 - **Approval cards:** Sensitive actions (email sends on `Asks first` connectors, payment cards via `type_secret` by default, global/overwrite `keep_secret`, and Antigravity agents starting work on paired `runner:*` machines) wait for explicit owner approval tied to the exact agent, call, and arguments.
 - **Untrusted web & HTML isolation:** Agent Markdown strips active content; uploaded HTML/SVG downloads with sandbox headers; live HTML cards run in sandboxed opaque-origin iframes and require trusted user interaction to populate the reply box.
-- **Personal-plan models:** Workspace members other than the owner cannot prompt agents running on personal-plan OAuth models.
 
 ### What is NOT a security boundary
 

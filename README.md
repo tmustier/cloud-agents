@@ -38,7 +38,7 @@ npm run test:offline  # full Worker + UI integration tests
 - A **dedicated Cloudflare account** with [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/) and [R2](https://developers.cloudflare.com/r2/get-started/) enabled (one primary `cloud-agents` installation per account).
 - A signed-in Wrangler CLI (`npx wrangler login`).
 - Docker with a Linux `amd64` builder for the initial container image build (sandbox, jobs, and speech images).
-- At least one model provider API key (for example Anthropic or OpenAI).
+- At least one model provider sign-in or API key (for example Anthropic, OpenAI Codex, Google Antigravity, or OpenRouter).
 
 ### Deploy
 

@@ -742,15 +742,7 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** Providers whose OAuth subscription sign-in is disabled in this distribution (use an API key instead). */
-  static readonly #API_KEY_ONLY = new Set(["anthropic", "github-copilot"]);
-
   putCredential(owner: string, provider: string, credential: Credential): void {
-    if (Control.#API_KEY_ONLY.has(provider) && credential.type === "oauth") {
-      throw new Error(
-        `${provider} subscription sign-in is not supported; configure an API key instead.`,
-      );
-    }
     this.#write(owner, provider, credential);
     if (provider === CLOUDFLARE_KEY) {
       this.#cloudflare.invalidate();
@@ -810,11 +802,8 @@ export class Control extends DurableObject<Env> {
         owner,
       )
       .toArray()
-      .flatMap((row) => {
+      .map((row) => {
         const credential = parseStoredCredential(row.credential);
-        if (Control.#API_KEY_ONLY.has(row.provider) && credential.type === "oauth") {
-          return [];
-        }
         const summary: CredentialSummary = {
           provider: row.provider,
           type: credential.type,
@@ -823,7 +812,7 @@ export class Control extends DurableObject<Env> {
         if (credential.type === "oauth") {
           summary.expires = credential.expires;
         }
-        return [summary];
+        return summary;
       });
   }
 
@@ -1064,32 +1053,13 @@ export class Control extends DurableObject<Env> {
       // Only sandboxes get it, from Egress.
       return undefined;
     }
-    const stored = this.#read(owner, provider);
-    if (Control.#API_KEY_ONLY.has(provider) && stored?.type === "oauth") {
-      return undefined;
-    }
     const models = createModels({ credentials: this.#store(owner) });
     const known = this.#provider(provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
     }
-    const current = this.#read(owner, provider);
-    return Control.#API_KEY_ONLY.has(provider) && current?.type === "oauth" ? undefined : current;
-  }
-
-  /** Whether `modelId` runs on an individual OAuth/subscription credential that must not be shared across members. */
-  isPersonalPlanModel(owner: string, modelId: string): boolean {
-    const slash = modelId.indexOf("/");
-    const provider = slash === -1 ? "anthropic" : modelId.slice(0, slash);
-    if (provider === ANTIGRAVITY) {
-      return true;
-    }
-    const stored = this.#read(owner, provider);
-    if (stored === undefined) {
-      return false;
-    }
-    return mayHavePlan(provider, stored.type);
+    return this.#read(owner, provider);
   }
 
   /** Raw secret string for stateless Egress injection. */
@@ -1135,9 +1105,8 @@ export class Control extends DurableObject<Env> {
         return { ok: false, error: `Test copy ${worker} belongs to another agent` };
       }
     }
-    const credential = await this.credential(owner, "anthropic");
-    if (credential?.type !== "api_key" || typeof credential.key !== "string") {
-      return { ok: false, error: "There is no Anthropic API key to lend" };
+    if ((await this.credential(owner, "anthropic"))?.type !== "oauth") {
+      return { ok: false, error: "There is no Anthropic sign-in to lend" };
     }
     if (!this.env.WORKER_ORIGIN) {
       return { ok: false, error: "WORKER_ORIGIN is not configured" };
@@ -1152,9 +1121,11 @@ export class Control extends DurableObject<Env> {
           new URL("/credentials/anthropic", origin),
           copy.token,
           JSON.stringify({
-            type: "api_key",
-            key: token,
-            env: { ANTHROPIC_BASE_URL: proxyAddress(this.env.WORKER_ORIGIN, owner) },
+            type: "oauth",
+            access: token,
+            refresh: "kept-by-the-live-service",
+            expires,
+            baseUrl: proxyAddress(this.env.WORKER_ORIGIN, owner),
           }),
         );
         problem = response.ok ? undefined : `${worker} answered ${response.status}`;
@@ -1170,18 +1141,18 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** For the stateless Worker: the owner's API key for one request that a test copy makes with the token it was lent. */
+  /** For the stateless Worker: the owner's sign-in for one request that a test copy makes with the token it was lent. */
   async useLentLogin(owner: string, token: string): Promise<LentUse> {
     const refusal = await this.#lentLogins.use(token, Date.now());
     if (refusal !== undefined) {
       return { refusal };
     }
     const credential = await this.credential(owner, "anthropic");
-    if (credential?.type !== "api_key" || typeof credential.key !== "string") {
+    if (credential?.type !== "oauth") {
       return { refusal: "signed-out" };
     }
-    const baseUrl = credential.env?.["ANTHROPIC_BASE_URL"];
-    return { key: credential.key, ...(typeof baseUrl === "string" && { baseUrl }) };
+    const { access, baseUrl } = credential;
+    return { access, ...(typeof baseUrl === "string" && { baseUrl }) };
   }
 
   /** For stateless Egress: ends what a test copy was lent, as when an agent deletes it. */

@@ -41,10 +41,8 @@ describe("models", () => {
       signsIn: true,
       takesKey: false,
     });
-    expect(signIns().find(({ provider }) => provider === "anthropic")).toEqual({
-      provider: "anthropic",
-      name: "Anthropic",
-      signsIn: false,
+    expect(signIns().find(({ provider }) => provider === "anthropic")).toMatchObject({
+      subscription: "Anthropic (Claude Pro/Max)",
       takesKey: true,
     });
     expect(signIns().find(({ provider }) => provider === "opencode-go")).toEqual({

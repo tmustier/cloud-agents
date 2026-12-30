@@ -10,14 +10,14 @@ import { Control, fake, nodeState, objects, worker } from "./node-worker.ts";
 const LIVE = "https://cloud-agents.example.workers.dev";
 const PROXY = `${LIVE}/model-proxy/ada/api.anthropic.com`;
 const COPY = "cloud-agents-test-demo";
-const RAW = "sk-ant-api03-owners-own";
+const RAW = "sk-ant-oat-owners-own";
 const env = fake<Env>({
   OWNER: "ada",
   TIME_ZONE: "UTC",
   PROFILE_KEY: "ab".repeat(32),
   PORTAL_DOMAIN: "",
-  WORKER_ORIGIN: LIVE,
   SERVICE_REPO: "example/cloud-agents",
+  WORKER_ORIGIN: LIVE,
 });
 
 let state: DurableObjectState;
@@ -37,18 +37,20 @@ const ask = (
   worker.fetch(
     new Request(`${PROXY}${path}`, {
       method,
-      headers: { "x-api-key": token, ...headers },
+      headers: { authorization: `Bearer ${token}`, ...headers },
       ...(method === "POST" && { body: "{}" }),
     }),
     env,
     fake<ExecutionContext>({}),
   );
 
-const signIn = (key = RAW, baseUrl?: string) =>
+const signIn = (more: JsonObject = {}) =>
   control.putCredential("ada", "anthropic", {
-    type: "api_key",
-    key,
-    ...(baseUrl !== undefined && { env: { ANTHROPIC_BASE_URL: baseUrl } }),
+    type: "oauth",
+    access: RAW,
+    refresh: "again",
+    expires: Date.now() + 86_400_000,
+    ...more,
   });
 
 const agentIn = (repo?: string) =>
@@ -65,7 +67,7 @@ const agentIn = (repo?: string) =>
 async function lend(name = COPY): Promise<string> {
   const lent = await control.lendTestLogin("ada", { worker: name, token: "copy-token" });
   expect(lent.ok).toBe(true);
-  return String(put.at(-1)?.["key"]);
+  return String(put.at(-1)?.["access"]);
 }
 
 /** All of what was sent but the session, which each has of its own. */
@@ -113,21 +115,23 @@ afterEach(() => {
 describe("a sign-in lent to a test copy", () => {
   it("is a token of its own, never the owner's", async () => {
     const lent = await control.lendTestLogin("ada", { worker: COPY, token: "copy-token" });
-    expect(lent).toEqual({ ok: true, expires: expect.any(Number) });
+    expect(lent).toEqual({ ok: true, expires: put[0]?.["expires"] });
     expect(put).toEqual([
       {
         url: `https://${COPY}.example.workers.dev/credentials/anthropic`,
-        type: "api_key",
-        key: expect.stringMatching(/^cloud-agents-lent_[0-9a-f]{48}$/),
-        env: { ANTHROPIC_BASE_URL: PROXY },
+        type: "oauth",
+        access: expect.stringMatching(/^cloud-agents-lent-sk-ant-oat_[0-9a-f]{48}$/),
+        refresh: "kept-by-the-live-service",
+        expires: expect.any(Number),
+        baseUrl: PROXY,
       },
     ]);
     expect(JSON.stringify(put)).not.toContain(RAW);
     const kept = state.storage.sql.exec("SELECT * FROM lent_logins").toArray();
-    expect(JSON.stringify(kept)).not.toContain(String(put[0]?.["key"]));
+    expect(JSON.stringify(kept)).not.toContain(String(put[0]?.["access"]));
   });
 
-  it("has pi-ai ask with the lent API key, and streams the answer back", async () => {
+  it("has pi-ai ask as with a subscription, and streams the answer back", async () => {
     anthropic = answerModel;
     await lend();
     const { url: _, ...sent } = put[0] ?? {};
@@ -152,13 +156,16 @@ describe("a sign-in lent to a test copy", () => {
     const proxied = asked.splice(0);
 
     await credentials.modify("anthropic", async () => ({
-      type: "api_key",
-      key: RAW,
+      type: "oauth",
+      access: RAW,
+      refresh: "again",
+      expires: Date.now() + 86_400_000,
     }));
     await models.completeSimple(model, context, { sessionId: "b" });
     const [first] = proxied;
     expect(first?.url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/);
-    expect(first?.headers.get("x-api-key")).toBe(RAW);
+    expect(first?.headers.get("authorization")).toBe(`Bearer ${RAW}`);
+    expect(first?.headers.get("anthropic-beta")).toContain("oauth-2025-04-20");
     expect(await seen(proxied)).toEqual(await seen(asked));
   });
 
@@ -176,7 +183,7 @@ describe("a sign-in lent to a test copy", () => {
         },
       );
     const answer = await ask(await lend(), "/v1/messages?beta=true", "POST", {
-      authorization: "Bearer other",
+      "x-api-key": "other",
       cookie: "c=d",
       "cf-ray": "1",
       "anthropic-beta": "one,two",
@@ -188,7 +195,7 @@ describe("a sign-in lent to a test copy", () => {
     const [sent] = asked;
     expect(sent?.url).toBe("https://api.anthropic.com/v1/messages?beta=true");
     expect(sent?.headers.get("anthropic-beta")).toBe("one,two");
-    for (const name of ["authorization", "cookie", "cf-ray"]) {
+    for (const name of ["x-api-key", "cookie", "cf-ray"]) {
       expect(sent?.headers.get(name)).toBeNull();
     }
   });
@@ -224,14 +231,14 @@ describe("a sign-in lent to a test copy", () => {
 
   it("refuses any other token, and other owners", async () => {
     await lend();
-    for (const token of [RAW, "copy-token", "cloud-agents-lent_0000"]) {
+    for (const token of [RAW, "copy-token", "cloud-agents-lent-sk-ant-oat_0000"]) {
       expect((await ask(token)).status).toBe(401);
     }
     const other = PROXY.replace("/ada/", "/bob/");
     const answer = await worker.fetch(
       new Request(`${other}/v1/messages`, {
         method: "POST",
-        headers: { "x-api-key": String(put[0]?.["key"]) },
+        headers: { authorization: `Bearer ${String(put[0]?.["access"])}` },
       }),
       env,
       fake<ExecutionContext>({}),
@@ -271,7 +278,7 @@ describe("a sign-in lent to a test copy", () => {
       ok: false,
       error: `${COPY} answered 401`,
     });
-    expect((await ask(String(put.at(-1)?.["key"]))).status).toBe(401);
+    expect((await ask(String(put.at(-1)?.["access"]))).status).toBe(401);
     expect((await ask(first)).status).toBe(200);
     copyAnswers = 200;
     const second = await lend();
@@ -287,25 +294,25 @@ describe("a sign-in lent to a test copy", () => {
     expect((await ask(other)).status).toBe(200);
   });
 
-  it("uses the owner's API key of the moment, and none once removed", async () => {
+  it("uses the owner's sign-in of the moment, and none once they signed out", async () => {
     const token = await lend();
-    signIn("sk-ant-api03-renewed");
+    signIn({ access: "sk-ant-oat-renewed" });
     await ask(token);
-    expect(asked[0]?.headers.get("x-api-key")).toBe("sk-ant-api03-renewed");
+    expect(asked[0]?.headers.get("authorization")).toBe("Bearer sk-ant-oat-renewed");
     control.deleteCredential("ada", "anthropic");
     expect((await ask(token)).status).toBe(401);
     expect(await control.lendTestLogin("ada", { worker: COPY, token: "t" })).toEqual({
       ok: false,
-      error: "There is no Anthropic API key to lend",
+      error: "There is no Anthropic sign-in to lend",
     });
     expect(asked).toHaveLength(1);
   });
 
   it("goes on through the service that lent a test copy its own", async () => {
-    signIn("lent-to-this-copy", "https://live.example/model-proxy/ada/x");
+    signIn({ access: "lent-to-this-copy", baseUrl: "https://live.example/model-proxy/ada/x" });
     await ask(await lend(), "/v1/messages?beta=true");
     expect(asked[0]?.url).toBe("https://live.example/model-proxy/ada/x/v1/messages?beta=true");
-    expect(asked[0]?.headers.get("x-api-key")).toBe("lent-to-this-copy");
+    expect(asked[0]?.headers.get("authorization")).toBe("Bearer lent-to-this-copy");
   });
 
   it("goes only to agents of this Worker's repository, for copies that no other agent deployed", async () => {

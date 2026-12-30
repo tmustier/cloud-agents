@@ -12,7 +12,8 @@ export const LENT_MS = 3 * 60 * 60_000;
 // agent-default (not a user rule): 2026-12-30 — covers several live test runs, and ends a loop or a stolen token.
 export const LENT_REQUESTS = 2000;
 
-const TOKEN_PREFIX = "cloud-agents-lent";
+// pi-ai asks as a subscription's sign-in must only with a token that has "sk-ant-oat" in it.
+const TOKEN_PREFIX = "cloud-agents-lent-sk-ant-oat";
 /** `https://…/model-proxy/<owner>/api.anthropic.com`, as pi-ai uses message threads only with that host in the address. */
 const PROXY = /^\/model-proxy\/([^/]+)\/api\.anthropic\.com(\/.*)$/;
 const ENDPOINTS: ReadonlyMap<string, RegExp> = new Map([
@@ -21,7 +22,7 @@ const ENDPOINTS: ReadonlyMap<string, RegExp> = new Map([
 ]);
 
 /** Other sign-ins, and what Cloudflare adds about the caller. */
-const HELD_BACK = /^(?:authorization|x-api-key|cookie|x-real-ip|x-forwarded-.*|cf-.*)$/;
+const HELD_BACK = /^(?:x-api-key|cookie|x-real-ip|x-forwarded-.*|cf-.*)$/;
 
 /** Where a request through the proxy goes: whose sign-in it asks for, still encoded, and the path at Anthropic. */
 export function proxiedModel({ pathname }: URL): { owner: string; path: string } | undefined {
@@ -32,28 +33,27 @@ export function proxiedModel({ pathname }: URL): { owner: string; path: string }
 export const proxyAddress = (origin: string, owner: string): string =>
   `${origin}/model-proxy/${encodeURIComponent(owner)}/api.anthropic.com`;
 
-/** The owner's own API key for one request. A test copy that lends in turn has it go on to `baseUrl`. */
-export type ProxiedSignIn = { key: string; baseUrl?: string };
+/** The owner's own sign-in for one request. A test copy that lends in turn has it go on to `baseUrl`. */
+export type ProxiedSignIn = { access: string; baseUrl?: string };
 export type LentUse = ProxiedSignIn | { refusal: "ended" | "used-up" | "signed-out" };
 
 const REFUSALS = {
   ended: "This lent sign-in has ended or was replaced. Call test_copy_login again.",
   "used-up": `This lent sign-in has made the ${LENT_REQUESTS} requests it is good for. Call test_copy_login again.`,
-  "signed-out": "The service that lent this sign-in has no Anthropic API key configured.",
+  "signed-out": "The service that lent this sign-in has no Anthropic subscription signed in.",
 };
 
 /** Anthropic's own form, which its clients read. */
 const refuse = (status: number, type: string, message: string): Response =>
   Response.json({ type: "error", error: { type, message } }, { status });
 
-/** Sends `request` on to `path` at Anthropic with the key that `signInFor` gives for its token. */
+/** Sends `request` on to `path` at Anthropic with the sign-in that `signInFor` gives for its token. */
 export async function proxyModel(
   request: Request,
   path: string,
   signInFor: (token: string) => Promise<LentUse>,
 ): Promise<Response> {
-  const token =
-    request.headers.get("x-api-key") ?? extractBearerToken(request.headers.get("authorization"));
+  const token = extractBearerToken(request.headers.get("authorization"));
   if (token === undefined || !token.startsWith(TOKEN_PREFIX)) {
     return refuse(401, "authentication_error", REFUSALS.ended);
   }
@@ -74,7 +74,7 @@ export async function proxyModel(
       forwarded.headers.delete(name);
     }
   }
-  forwarded.headers.set("x-api-key", signIn.key);
+  forwarded.headers.set("authorization", `Bearer ${signIn.access}`);
   // A redirect returns to the copy, so that the sign-in never follows one to another host.
   const answer = await fetch(forwarded, { redirect: "manual" });
   const answered = new Response(answer.body, answer);

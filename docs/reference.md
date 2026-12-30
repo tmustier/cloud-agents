@@ -56,7 +56,7 @@ Press and hold the phone button in a chat (or tap it on **New agent**) to start 
 
 ### Credentials
 
-Add model API keys under **Settings → Models**, or via `cloud-agents creds key <name>`. Anthropic and GitHub Copilot use API keys rather than consumer subscription OAuth. OpenAI Codex and other supported providers can also be configured under **Settings → Models** (remember that personal subscriptions are for the account owner only; shared prompt access is blocked on personal-plan models). Store a GitHub token under **Settings → Connections**, or with `cloud-agents creds github`. Prefer a fine-grained GitHub token scoped to selected repositories over a broad classic token.
+Sign in to model providers or add API keys under **Settings → Models**, or via `cloud-agents login <provider>` / `cloud-agents creds key <name>`. Store a GitHub token under **Settings → Connections**, or with `cloud-agents creds github`. Prefer a fine-grained GitHub token scoped to selected repositories over a broad classic token.
 
 A Google AI plan works through Antigravity: sign in under Models, then pick an `antigravity/…` model. Such an agent runs Google's own `agy` CLI in the sandbox with our tools; [`docs/antigravity/README.md`](antigravity/README.md) explains how. Its sign-in file is in the sandbox while it runs, so software inside the sandbox can read it. Agents on a runner cannot use Antigravity.
 

@@ -40,6 +40,15 @@ if (settings === undefined) {
 const found = settings.bindings.flatMap(({ type, name, text }) =>
   type === "plain_text" && NAMES[name] !== undefined && text !== "" ? [[NAMES[name], text]] : [],
 );
+const visitsBinding = settings.bindings.find(
+  ({ type, name }) => type === "d1" && name === "VISITS",
+);
+if (typeof visitsBinding?.database_name === "string" && visitsBinding.database_name !== "") {
+  found.push(["VISITS_D1_NAME", visitsBinding.database_name]);
+}
+if (typeof settings.placement?.region === "string" && settings.placement.region !== "") {
+  found.push(["CLOUDFLARE_PLACEMENT", settings.placement.region]);
+}
 const [domain] = await read(`workers/domains?service=${worker}`);
 if (domain !== undefined) {
   found.push(["CLOUD_AGENTS_DOMAIN", domain.hostname]);

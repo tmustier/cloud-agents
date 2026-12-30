@@ -372,7 +372,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ...(await startOffline({ port, state: worker.state, build, origin })),
       state: worker.state,
     };
-    const own = { type: "api_key", key: "sk-ant-api03-owner" };
+    const expires = Date.now() + 86_400_000;
+    const own = { type: "oauth", access: "sk-ant-oat-owner", refresh: "again", expires };
     await worker.api("PUT", "/credentials/anthropic", own);
     await worker.api("POST", "/users", { owner: "copy" });
     const { json: made } = await worker.api("POST", "/tokens", { owner: "copy" });
@@ -389,7 +390,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return { is: parseJsonObject(`{"is":${await response.text()}}`)["is"] ?? null };
     };
     expect(await copy("GET", "/credentials")).toMatchObject({
-      is: [{ provider: "anthropic", type: "api_key" }],
+      is: [
+        { provider: "anthropic", type: "oauth", expires: isJsonObject(lent) && lent["expires"] },
+      ],
     });
     const { is: agent } = await copy("POST", "/agents", { task: "Slowly, through the proxy" });
     const id = isJsonObject(agent) ? String(agent["id"]) : "";
@@ -418,7 +421,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       '/test_copy_login {"worker":"cloud-agents-test-copy","token":"anything"}',
       { repo: "offline/cloud-agents" },
     );
-    await says(id, "tool error", "WORKER_ORIGIN is not configured");
+    await says(id, "tool error", "There is no Anthropic sign-in to lend");
     expect(await rows("/approvals?all=1")).toEqual([]);
   });
 
@@ -3907,21 +3910,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
       );
-      const openai = within("Models", "OpenAI");
-      await open(openai);
-      await press(openai, "Use a link instead");
-      await shows("Open auth.openai.com");
-      expect((await page.run("window.signInsStarted")).value).toBe(2);
-      const link = await page.run(`${openai}.querySelector('.fields a').href`);
+      const claude = within("Models", "Anthropic");
+      await open(claude);
+      await press(claude, "Sign in");
+      await shows("Open claude.ai");
+      expect((await page.run("window.signInsStarted")).value).toBe(1);
+      const link = await page.run(`${claude}.querySelector('.fields a').href`);
       expect(String(link.value)).toMatch(
-        /^https:\/\/auth\.openai\.com\/oauth\/authorize\?.*code_challenge=/,
+        /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
       );
-      await fill(
-        "Complete login",
-        "http://localhost:1455/auth/callback?code=fake&state=another-sign-in",
-      );
-      await press(openai, "Continue");
-      await shows("State mismatch");
+      await fill("Paste the code", "code#another-sign-in");
+      await press(claude, "Continue");
+      await shows("OAuth state mismatch");
 
       await page.run(`location.assign("/settings")`);
       await part("Connections");

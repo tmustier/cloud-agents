@@ -877,11 +877,7 @@ async function answerApi(
         if (credential === undefined) {
           return json({ error: "invalid credential" }, 400);
         }
-        try {
-          await control.putCredential(owner, provider, credential);
-        } catch (error) {
-          return json({ error: formatError(error) }, 400);
-        }
+        await control.putCredential(owner, provider, credential);
         return json({ ok: true });
       }
       if (request.method === "DELETE" && parts.length === 2 && provider !== undefined) {
@@ -1957,25 +1953,6 @@ async function answerApi(
       }
       if (action === "voice") {
         if (request.method === "POST" && parts[3] === undefined) {
-          if (
-            reached.access !== "owner" &&
-            (await reached.control
-              .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
-              .catch((error: unknown) => {
-                if (missingMethod(error, "isPersonalPlanModel")) {
-                  return false;
-                }
-                throw error;
-              }))
-          ) {
-            return json(
-              {
-                error:
-                  "Shared voice is disabled for agents using a personal subscription; switch to an API-key model first.",
-              },
-              403,
-            );
-          }
           const body = await readJsonObject(request);
           if (body === undefined || typeof body["active"] !== "boolean") {
             return json({ error: "active boolean is required" }, 400);
@@ -1985,25 +1962,6 @@ async function answerApi(
           return json({ ok: true });
         }
         if (request.method === "GET" && parts[3] === "room") {
-          if (
-            reached.access !== "owner" &&
-            (await reached.control
-              .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
-              .catch((error: unknown) => {
-                if (missingMethod(error, "isPersonalPlanModel")) {
-                  return false;
-                }
-                throw error;
-              }))
-          ) {
-            return json(
-              {
-                error:
-                  "Shared voice is disabled for agents using a personal subscription; switch to an API-key model first.",
-              },
-              403,
-            );
-          }
           if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
             return json({ error: "websocket upgrade required" }, 426);
           }
@@ -2080,25 +2038,6 @@ async function answerApi(
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }
       if (request.method === "POST" && action === "messages") {
-        if (
-          reached.access !== "owner" &&
-          (await reached.control
-            .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
-            .catch((error: unknown) => {
-              if (missingMethod(error, "isPersonalPlanModel")) {
-                return false;
-              }
-              throw error;
-            }))
-        ) {
-          return json(
-            {
-              error:
-                "Shared prompting is disabled for agents using a personal subscription; switch to an API-key model first.",
-            },
-            403,
-          );
-        }
         const body = await readJsonObject(request);
         const answers = readAnswers(body?.["answers"]);
         if (body?.["answers"] !== undefined && answers === undefined) {
@@ -2351,25 +2290,6 @@ async function answerApi(
         return json({ aborted: true, withdrawn: await agent.abort(owner, onlyPending) });
       }
       if (request.method === "POST" && action === "retry") {
-        if (
-          reached.access !== "owner" &&
-          (await reached.control
-            .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
-            .catch((error: unknown) => {
-              if (missingMethod(error, "isPersonalPlanModel")) {
-                return false;
-              }
-              throw error;
-            }))
-        ) {
-          return json(
-            {
-              error:
-                "Shared prompting is disabled for agents using a personal subscription; switch to an API-key model first.",
-            },
-            403,
-          );
-        }
         return (await agent.retry())
           ? json({ ok: true })
           : json({ error: "There is nothing to try again." }, 409);

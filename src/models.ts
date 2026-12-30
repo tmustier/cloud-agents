@@ -53,20 +53,17 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
-/** `provider`, which a test copy asks through the service that lent it its key (`model-proxy.ts`). */
+/** `provider`, which a test copy asks through the service that lent it its sign-in (`model-proxy.ts`). */
 function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
-  const { apiKey } = provider.auth;
-  if (apiKey === undefined) {
+  const { oauth } = provider.auth;
+  if (oauth === undefined) {
     return provider;
   }
-  const resolve: typeof apiKey.resolve = async (input) => {
-    const resolved = await apiKey.resolve(input);
-    const baseUrl = input.credential?.env?.["ANTHROPIC_BASE_URL"];
-    return resolved !== undefined && typeof baseUrl === "string"
-      ? { ...resolved, auth: { ...resolved.auth, baseUrl } }
-      : resolved;
+  const toAuth: typeof oauth.toAuth = async (credential) => {
+    const { baseUrl } = credential;
+    return { ...(await oauth.toAuth(credential)), ...(typeof baseUrl === "string" && { baseUrl }) };
   };
-  return { ...provider, auth: { ...provider.auth, apiKey: { ...apiKey, resolve } } };
+  return { ...provider, auth: { ...provider.auth, oauth: { ...oauth, toAuth } } };
 }
 
 /** Pi's model providers, some asked in a way of our own. Those without chat models are left out. */
@@ -75,18 +72,8 @@ export function modelProviders(): Array<Provider> {
     .filter((provider) => provider.getModels().length > 0)
     .map((provider) => {
       switch (provider.id) {
-        case "anthropic": {
-          const cached = throughLender(cachedForAnHour(provider));
-          return {
-            ...cached,
-            auth: { ...(cached.auth.apiKey !== undefined && { apiKey: cached.auth.apiKey }) },
-          };
-        }
-        case "github-copilot":
-          return {
-            ...provider,
-            auth: { ...(provider.auth.apiKey !== undefined && { apiKey: provider.auth.apiKey }) },
-          };
+        case "anthropic":
+          return throughLender(cachedForAnHour(provider));
         case "openai-codex":
           return providerWithLimitReasons(overEvents(provider));
         case "azure":
