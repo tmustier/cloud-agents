@@ -47,6 +47,15 @@ import { audioBlock } from "../src/audio";
 import { modelProviders, providerWithModes } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 
+/** Everything `items` gives, in order. */
+async function gather<T>(items: AsyncIterable<T>): Promise<Array<T>> {
+  const all: Array<T> = [];
+  for await (const item of items) {
+    all.push(item);
+  }
+  return all;
+}
+
 const IMAGE_SIZE = 1_200_000;
 const COUNT = 40;
 
@@ -60,12 +69,17 @@ class MapStore implements ImageStore {
   save(id: string, data: string): void {
     this.images.set(id, data);
   }
-  *read(id: string): Iterable<string> {
+  async *read(id: string): AsyncIterable<string> {
     const data = this.images.get(id) ?? "";
     for (let at = 0; at < data.length; at += 1_000_000) {
       yield data.slice(at, at + 1_000_000);
     }
   }
+  async warm(): Promise<void> {}
+}
+
+async function whole(store: ImageStore, id: string): Promise<string> {
+  return (await gather(store.read(id))).join("");
 }
 
 function imagesIn(messages: ReadonlyArray<Message>): Array<string> {
@@ -168,28 +182,30 @@ describe("expandBody", () => {
   const id = "0123456789abcdef";
   store.save(id, image(1));
   const ref = `stored:${id}:${IMAGE_SIZE}`;
-  const send = (value: unknown) => {
+  const send = async (value: unknown) => {
     const { length, chunks } = expandBody(JSON.stringify(value), store);
-    const bytes = Buffer.concat([...chunks]);
+    const bytes = Buffer.concat(await gather(chunks));
     expect(bytes.length).toBe(length);
     return JSON.parse(bytes.toString()) as unknown;
   };
 
-  it("puts images into Anthropic and OpenAI bodies, a chunk at a time", () => {
-    expect(send(anthropic(ref))).toEqual(anthropic(image(1)));
-    expect(send(openai(ref))).toEqual(openai(image(1)));
-    const { chunks } = expandBody(JSON.stringify(anthropic(ref)), store);
-    expect(Math.max(...[...chunks].map((chunk) => chunk.length))).toBeLessThanOrEqual(1_000_000);
+  it("puts images into Anthropic and OpenAI bodies, a chunk at a time", async () => {
+    expect(await send(anthropic(ref))).toEqual(anthropic(image(1)));
+    expect(await send(openai(ref))).toEqual(openai(image(1)));
+    const { chunks, ids } = expandBody(JSON.stringify(anthropic(ref)), store);
+    expect(ids).toEqual([id]);
+    const sizes = (await gather(chunks)).map((chunk) => chunk.length);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(1_000_000);
   });
 
-  it("leaves text that looks like a reference alone", () => {
+  it("leaves text that looks like a reference alone", async () => {
     const text = { text: `"type":"base64","media_type":"image/png","data":"${ref}" and ${ref}` };
-    expect(send(text)).toEqual(text);
+    expect(await send(text)).toEqual(text);
   });
 
-  it("fails rather than send an image that is missing", () => {
+  it("fails rather than send an image that is missing", async () => {
     const missing = `data:image/png;base64,stored:${"f".repeat(16)}:5`;
-    expect(() => send({ url: missing })).toThrow("has 0 of 5 characters");
+    await expect(send({ url: missing })).rejects.toThrow("has 0 of 5 characters");
   });
 });
 
@@ -468,10 +484,10 @@ describe("an agent that looks at more images than a request or its memory can ho
       expect(sizeOf(images)).toBeLessThanOrEqual(LIMITS.size);
     }
     const all = requests[COUNT];
-    const load = (ref = "") => [...store.read(ref.split(":")[1] ?? "")].join("");
-    expect(load(all?.images.at(-1))).toBe(image(COUNT - 1));
+    const load = (ref = "") => whole(store, ref.split(":")[1] ?? "");
+    expect(await load(all?.images.at(-1))).toBe(image(COUNT - 1));
     expect((all?.images.length ?? 0) + (all?.notes.length ?? 0)).toBe(COUNT);
-    expect(load(requests.at(-1)?.images.at(-1))).toBe(image(0));
+    expect(await load(requests.at(-1)?.images.at(-1))).toBe(image(0));
 
     const { items } = await storage.scanEntries(
       { conversationId: root.id },
@@ -520,11 +536,10 @@ describe("an agent that looks at more images than a request or its memory can ho
       BACKGROUND_CONTEXT,
     );
     expect(await submission.wait(BACKGROUND_CONTEXT)).toMatchObject({ status: "done" });
-    const load = (id: string) => [...store.read(id)].join("");
     expect(imagesIn(sent).join("").length).toBeLessThan(IMAGE_SIZE);
     expect(sizeOf(imagesIn(sent))).toBeLessThanOrEqual(LIMITS.size);
     expect(imagesIn(sent).length + notesIn(sent).length).toBe(COUNT);
-    expect(notesIn(sent).map(load)).toEqual(
+    expect(await Promise.all(notesIn(sent).map((id) => whole(store, id)))).toEqual(
       Array.from({ length: notesIn(sent).length }, (_, n) => image(n)),
     );
     const { entries } = await root.context(BACKGROUND_CONTEXT);
@@ -886,22 +901,19 @@ describe("readImagesSafely", () => {
 });
 
 describe("withImageData", () => {
-  it("reads only the stored image that is asked for", () => {
+  it("puts in the data of each stored image of the entry", async () => {
     const store = new MapStore();
     store.save("00000000000000aa", "AAAA");
     store.save("00000000000000bb", "BBBB");
-    const read = vi.spyOn(store, "read");
     const content = ["aa", "bb"].map((end) => ({
       type: "image" as const,
       mimeType: "image/png",
       data: `stored:00000000000000${end}:4`,
     }));
     const entry = { model: [{ role: "user" as const, content, timestamp: 0 }] };
-    const block = withImageData(entry, store).model?.[0]?.content[1];
-    expect(read).not.toHaveBeenCalled();
-    const data = typeof block === "object" && block.type === "image" ? block.data : undefined;
-    expect(data).toBe("BBBB");
-    expect(read.mock.calls).toEqual([["00000000000000bb"]]);
+    const found = (await withImageData(entry, store)).model?.[0]?.content;
+    const data = found?.map((block) => (block.type === "image" ? block.data : undefined));
+    expect(data).toEqual(["AAAA", "BBBB"]);
   });
 });
 

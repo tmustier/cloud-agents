@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type {
   Api,
+  AssistantMessageEventStream,
   ImageContent,
   Message,
   Model,
@@ -60,16 +62,72 @@ export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindo
 const SCAN_PAGE = 4;
 /** Durable Object SQLite limits a value to 2 MB. A multiple of 4, so each piece of base64 decodes on its own. */
 const CHUNK = 1_000_000;
+/** The bytes of a whole piece. */
+const PIECE_BYTES = (CHUNK / 4) * 3;
 
-/** Keeps image data, as base64, outside the transcript. Saving under an id that exists changes nothing. */
+/** The most images any model's request may carry; those before them are never sent again unless asked for. */
+export const KEPT_IMAGES: ImageLimits = requestLimits({
+  provider: "anthropic",
+  contextWindow: Infinity,
+});
+// agent-default (not a user rule): 2026-12-30 — base64 characters of the images put in one R2 object, about 25
+// pictures: R2 bills each write, and a range of an object reads as fast as an object of its own.
+const COLD_BATCH = 16_000_000;
+// agent-default (not a user rule): 2026-12-30 — images a batch takes at most, however small.
+const COLD_BATCH_COUNT = 256;
+// agent-default (not a user rule): 2026-12-30 — images brought back from R2 at once for a request.
+const WARMED_AT_ONCE = 8;
+
+/**
+ * Keeps image data, as base64, outside the transcript. Saving under an id that exists keeps the data as it was, and
+ * counts it as newly in the transcript unless `again`, for an image that was there before.
+ */
 export type ImageStore = {
-  save(id: string, data: string): void;
+  save(id: string, data: string, again?: boolean): void;
   /** The image in pieces, each read when asked for; none when it is not stored. */
-  read(id: string): Iterable<string>;
+  read(id: string): AsyncIterable<string>;
+  /** Has the images a request is about to send where they are read fastest. */
+  warm(ids: Iterable<string>): Promise<void>;
 };
 
 /** A stored piece of an image, in the order pieces are kept. */
 export type ChunkKey = { imageId: string; seq: number };
+
+/** Where images that no request will send again are kept: R2, in objects of several images. */
+export type ColdImages = {
+  put(key: string, length: number, body: AsyncIterable<Uint8Array>): Promise<void>;
+  /** `length` bytes of object `key` from `start`; `undefined` when it is gone. */
+  get(key: string, start: number, length: number): Promise<ReadableStream<Uint8Array> | undefined>;
+  /** A new object's key. */
+  key(): string;
+};
+
+/** `bucket` as cold storage for one agent's images, under `prefix`. */
+export function r2ColdImages(bucket: R2Bucket, prefix: string): ColdImages {
+  return {
+    key: () => `${prefix}${crypto.randomUUID()}`,
+    async put(key, length, body) {
+      const { readable, writable } = new FixedLengthStream(length);
+      const written = (async () => {
+        const writer = writable.getWriter();
+        try {
+          for await (const chunk of body) {
+            await writer.write(chunk);
+          }
+          await writer.close();
+        } catch (error: unknown) {
+          await writer.abort(error).catch(() => {});
+          throw error;
+        }
+      })();
+      await Promise.all([bucket.put(key, readable), written]);
+    },
+    async get(key, start, length) {
+      const object = await bucket.get(key, { range: { offset: start, length } });
+      return object?.body;
+    },
+  };
+}
 
 type ChunkStorage = {
   sql: {
@@ -87,33 +145,113 @@ function packed(piece: string): Uint8Array | string {
   return bytes.toString("base64") === piece ? new Uint8Array(bytes) : piece;
 }
 
+function bytesOf(value: SqlStorageValue | Uint8Array): Uint8Array | undefined {
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (typeof value === "object" && value !== null) {
+    return new Uint8Array(value);
+  }
+  return undefined;
+}
+
 function unpacked(value: SqlStorageValue | Uint8Array): string {
   if (typeof value === "string") {
     return value;
   }
-  if (ArrayBuffer.isView(value)) {
-    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64");
+  const bytes = bytesOf(value);
+  if (bytes === undefined) {
+    throw new Error("A stored image piece is neither text nor bytes");
   }
-  if (typeof value === "object" && value !== null) {
-    return Buffer.from(value).toString("base64");
-  }
-  throw new Error("A stored image piece is neither text nor bytes");
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-/** Keeps each piece as its bytes, a quarter smaller than its base64; pieces from before are base64 text. */
+/**
+ * Where an image is: `hot` while its pieces are in `image_chunks`, and at `start` of R2 object `object` once it was
+ * moved there, as its bytes or, with `text`, as its base64. Its row's `used` orders images by when the transcript or a
+ * request last got them.
+ */
+type Place = {
+  size: number;
+  hot: boolean;
+  cold?: { object: string; start: number; length: number; text: boolean };
+};
+
+/** Pieces of base64 from the bytes of `body`, which start at a piece of an image kept as bytes or as `text`. */
+async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): AsyncIterable<string> {
+  const unit = text ? CHUNK : PIECE_BYTES;
+  const encode = (bytes: Uint8Array) =>
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
+      text ? "latin1" : "base64",
+    );
+  let held: Array<Uint8Array> = [];
+  let heldSize = 0;
+  for await (const chunk of body) {
+    held.push(chunk);
+    heldSize += chunk.byteLength;
+    if (heldSize < unit) {
+      continue;
+    }
+    const all = Buffer.concat(held);
+    let at = 0;
+    for (; all.length - at >= unit; at += unit) {
+      yield encode(all.subarray(at, at + unit));
+    }
+    held = at < all.length ? [all.subarray(at)] : [];
+    heldSize = all.length - at;
+  }
+  if (heldSize > 0) {
+    yield encode(Buffer.concat(held));
+  }
+}
+
+/**
+ * Keeps each piece as its bytes, a quarter smaller than its base64; pieces from before are base64 text. Images that no
+ * request will send again, those older than the most recent `KEPT_IMAGES`, go to `cold`, from which they are read as
+ * before, a little later.
+ */
 export class SqlImageStore implements ImageStore {
   readonly #storage: ChunkStorage;
+  readonly #cold: ColdImages | undefined;
+  readonly #background: (work: Promise<unknown>) => void;
+  readonly #recent: (() => AsyncIterable<EntryRecord>) | undefined;
+  #queue: Promise<unknown> = Promise.resolve();
+  #isCooling = false;
+  #isRegistered = false;
 
-  constructor(storage: ChunkStorage) {
+  /**
+   * `recent` gives the transcript's entries, newest first, by which to order the images kept from before; `background`
+   * keeps the object up while images move.
+   */
+  constructor(
+    storage: ChunkStorage,
+    cold?: ColdImages,
+    background: (work: Promise<unknown>) => void = () => {},
+    recent?: () => AsyncIterable<EntryRecord>,
+  ) {
     this.#storage = storage;
+    this.#cold = cold;
+    this.#background = background;
+    this.#recent = recent;
     storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS image_chunks (
          image_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (image_id, seq)
        ) WITHOUT ROWID`,
     );
+    storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS stored_images (
+         image_id TEXT PRIMARY KEY, size INTEGER NOT NULL, used INTEGER NOT NULL, hot INTEGER NOT NULL,
+         object TEXT, start INTEGER, length INTEGER, text INTEGER
+       ) WITHOUT ROWID`,
+    );
+    storage.sql.exec("CREATE INDEX IF NOT EXISTS stored_images_used ON stored_images (used)");
+    storage.sql.exec("CREATE INDEX IF NOT EXISTS stored_images_hot ON stored_images (hot, used)");
   }
 
-  save(id: string, data: string): void {
+  save(id: string, data: string, again = false): void {
+    if (again && this.#place(id) !== undefined) {
+      return;
+    }
     this.#storage.transactionSync(() => {
       for (let seq = 0; seq * CHUNK < data.length; seq++) {
         this.#storage.sql.exec(
@@ -123,19 +261,320 @@ export class SqlImageStore implements ImageStore {
           packed(data.slice(seq * CHUNK, (seq + 1) * CHUNK)),
         );
       }
+      this.#storage.sql.exec(
+        `INSERT INTO stored_images (image_id, size, used, hot) VALUES (?, ?, ?, 1)
+         ON CONFLICT (image_id) DO UPDATE SET used = excluded.used, hot = 1`,
+        id,
+        data.length,
+        this.#nextUse(),
+      );
     });
+    this.#coolSoon();
   }
 
-  *read(id: string): Iterable<string> {
-    for (let seq = 0; ; seq++) {
+  async *read(id: string): AsyncIterable<string> {
+    const pieces = Math.ceil((this.#place(id)?.size ?? Infinity) / CHUNK);
+    for (let seq = 0; seq < pieces; seq++) {
       const [chunk] = this.#storage.sql
         .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
         .toArray();
       if (chunk?.["data"] === undefined) {
+        // It may have gone to R2 since the last piece.
+        const cold = this.#place(id)?.cold;
+        if (cold !== undefined) {
+          yield* this.#readCold(cold, seq);
+        }
         return;
       }
       yield unpacked(chunk["data"]);
     }
+  }
+
+  async warm(ids: Iterable<string>): Promise<void> {
+    const waiting = [...new Set(ids)].filter((id) => {
+      const place = this.#place(id);
+      return place !== undefined && !place.hot && place.cold !== undefined;
+    });
+    const next = async (): Promise<void> => {
+      const id = waiting.shift();
+      if (id === undefined) {
+        return;
+      }
+      const place = this.#place(id);
+      if (place?.cold !== undefined) {
+        let seq = 0;
+        for await (const piece of this.#readCold(place.cold, 0)) {
+          this.#storage.sql.exec(
+            "INSERT OR IGNORE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+            id,
+            seq++,
+            packed(piece),
+          );
+        }
+        if (seq === Math.ceil(place.size / CHUNK)) {
+          this.#storage.sql.exec(
+            "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
+            this.#nextUse(),
+            id,
+          );
+        }
+      }
+      return next();
+    };
+    await Promise.all(Array.from({ length: Math.min(WARMED_AT_ONCE, waiting.length) }, next));
+  }
+
+  #place(id: string): Place | undefined {
+    const [row] = this.#storage.sql
+      .exec(
+        "SELECT size, hot, object, start, length, text FROM stored_images WHERE image_id = ?",
+        id,
+      )
+      .toArray();
+    if (row === undefined || typeof row["size"] !== "number") {
+      return undefined;
+    }
+    const { object, start, length } = row;
+    return {
+      size: row["size"],
+      hot: row["hot"] === 1,
+      ...(typeof object === "string" &&
+        typeof start === "number" &&
+        typeof length === "number" && {
+          cold: { object, start, length, text: row["text"] === 1 },
+        }),
+    };
+  }
+
+  async *#readCold(cold: NonNullable<Place["cold"]>, from: number): AsyncIterable<string> {
+    const skipped = from * (cold.text ? CHUNK : PIECE_BYTES);
+    if (this.#cold === undefined || skipped >= cold.length) {
+      return;
+    }
+    const body = await this.#cold.get(cold.object, cold.start + skipped, cold.length - skipped);
+    if (body !== undefined) {
+      yield* piecesOf(body, cold.text);
+    }
+  }
+
+  #nextUse(): number {
+    const [row] = this.#storage.sql
+      .exec("SELECT MAX(COALESCE(MAX(used), 0), 0) + 1 AS next FROM stored_images")
+      .toArray();
+    return typeof row?.["next"] === "number" ? row["next"] : 1;
+  }
+
+  /** Moves images that no request will send again to R2 in the background, once there are enough for a batch. */
+  #coolSoon(): void {
+    if (this.#cold === undefined || this.#isCooling) {
+      return;
+    }
+    this.#isCooling = true;
+    this.#background(
+      (async () => {
+        try {
+          if (!this.#isRegistered && this.#recent !== undefined) {
+            await this.register(this.#recent(), KEPT_IMAGES);
+          }
+          let more = true;
+          while (more) {
+            more = await this.cool(KEPT_IMAGES, false);
+          }
+        } catch (error: unknown) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "image_cooling_failed", error: formatError(error) }));
+        } finally {
+          this.#isCooling = false;
+        }
+      })(),
+    );
+  }
+
+  /**
+   * Moves a batch of the images older than the most recent `keep` to R2; with `flush`, even fewer than a batch.
+   * Answers whether there are more.
+   */
+  cool(keep: ImageLimits, flush: boolean): Promise<boolean> {
+    const done = this.#queue.then(() => this.#coolOnce(keep, flush));
+    this.#queue = done.catch(() => {});
+    return done;
+  }
+
+  async #coolOnce(keep: ImageLimits, flush: boolean): Promise<boolean> {
+    if (this.#cold === undefined) {
+      return false;
+    }
+    const boundary = this.#boundary(keep);
+    if (boundary === undefined) {
+      return false;
+    }
+    const candidates = this.#storage.sql
+      .exec(
+        `SELECT image_id, size, object FROM stored_images WHERE hot = 1 AND used <= ?
+         ORDER BY used LIMIT ?`,
+        boundary,
+        COLD_BATCH_COUNT + 1,
+      )
+      .toArray();
+    const batch: Array<{ id: string; size: number }> = [];
+    let total = 0;
+    for (const { image_id: id, size, object } of candidates) {
+      if (typeof id !== "string" || typeof size !== "number") {
+        continue;
+      }
+      if (object !== null) {
+        this.#dropPieces(id, boundary);
+      } else if (batch.length < COLD_BATCH_COUNT && (total < COLD_BATCH || batch.length === 0)) {
+        batch.push({ id, size });
+        total += size;
+      }
+    }
+    if (batch.length === 0) {
+      return candidates.length > COLD_BATCH_COUNT;
+    }
+    if (!flush && total < COLD_BATCH && batch.length < COLD_BATCH_COUNT) {
+      return false;
+    }
+    await this.#putCold(batch, boundary);
+    return candidates.length > batch.length;
+  }
+
+  /** The `used` of the newest image beyond `keep`, counted from the most recent; `undefined` when all fit. */
+  #boundary(keep: ImageLimits): number | undefined {
+    const rows = this.#storage.sql
+      .exec("SELECT used, size FROM stored_images ORDER BY used DESC LIMIT ?", keep.count + 1)
+      .toArray();
+    let total = 0;
+    for (const [index, { used, size }] of rows.entries()) {
+      total += typeof size === "number" ? size : 0;
+      if ((index >= keep.count || total > keep.size) && typeof used === "number") {
+        return used;
+      }
+    }
+    return undefined;
+  }
+
+  /** Deletes the pieces of image `id`, which R2 has, unless a request got it again since `boundary`. */
+  #dropPieces(id: string, boundary: number): void {
+    this.#storage.transactionSync(() => {
+      const [row] = this.#storage.sql
+        .exec(
+          "UPDATE stored_images SET hot = 0 WHERE image_id = ? AND used <= ? RETURNING image_id",
+          id,
+          boundary,
+        )
+        .toArray();
+      if (row !== undefined) {
+        this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+      }
+    });
+  }
+
+  async #putCold(batch: ReadonlyArray<{ id: string; size: number }>, boundary: number) {
+    const cold = this.#cold;
+    if (cold === undefined) {
+      return;
+    }
+    const layout = batch.map(({ id, size }) => {
+      const pieces = this.#storage.sql
+        .exec(
+          "SELECT typeof(data) AS type, length(data) AS n FROM image_chunks WHERE image_id = ? ORDER BY seq",
+          id,
+        )
+        .toArray();
+      const isBytes = pieces.every(
+        ({ type, n }, index) =>
+          type === "blob" && (index === pieces.length - 1 || n === PIECE_BYTES),
+      );
+      const length = isBytes
+        ? pieces.reduce((sum, { n }) => sum + (typeof n === "number" ? n : 0), 0)
+        : size;
+      return { id, pieces: pieces.length, text: !isBytes, length };
+    });
+    const key = cold.key();
+    const storage = this.#storage;
+    async function* body(): AsyncIterable<Uint8Array> {
+      for (const { id, pieces, text } of layout) {
+        for (let seq = 0; seq < pieces; seq++) {
+          const [chunk] = storage.sql
+            .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
+            .toArray();
+          const data = chunk?.["data"];
+          if (data === undefined) {
+            throw new Error(`Image ${id} lost piece ${seq} while it was moved`);
+          }
+          const bytes = text ? undefined : bytesOf(data);
+          yield bytes ?? new Uint8Array(Buffer.from(unpacked(data), "latin1"));
+        }
+      }
+    }
+    const length = layout.reduce((sum, image) => sum + image.length, 0);
+    await cold.put(key, length, body());
+    let start = 0;
+    for (const image of layout) {
+      this.#storage.sql.exec(
+        "UPDATE stored_images SET object = ?, start = ?, length = ?, text = ? WHERE image_id = ?",
+        key,
+        start,
+        image.length,
+        image.text ? 1 : 0,
+        image.id,
+      );
+      start += image.length;
+      this.#dropPieces(image.id, boundary);
+    }
+  }
+
+  /**
+   * Notes the images kept from before their places were, ordered by the transcript's `recent` entries, newest first,
+   * so that those a request may send stay here. Answers whether there were any.
+   */
+  async register(recent: AsyncIterable<EntryRecord>, keep: ImageLimits): Promise<boolean> {
+    const unplaced = new Set(
+      this.#storage.sql
+        .exec(
+          `SELECT image_id FROM image_chunks c WHERE seq = 0
+             AND NOT EXISTS (SELECT 1 FROM stored_images s WHERE s.image_id = c.image_id)`,
+        )
+        .toArray()
+        .flatMap(({ image_id: id }) => (typeof id === "string" ? [id] : [])),
+    );
+    this.#isRegistered = true;
+    if (unplaced.size === 0) {
+      return false;
+    }
+    const order = new Map<string, number>();
+    let total = 0;
+    for await (const entry of recent) {
+      for (const ref of refsIn(entry).toReversed()) {
+        if (!order.has(ref.id)) {
+          order.set(ref.id, -(order.size + 1));
+          total += ref.size;
+          unplaced.delete(ref.id);
+        }
+      }
+      if (order.size > keep.count || total > keep.size || unplaced.size === 0) {
+        break;
+      }
+    }
+    const unknown = Number.MIN_SAFE_INTEGER;
+    this.#storage.transactionSync(() => {
+      this.#storage.sql.exec(
+        `INSERT OR IGNORE INTO stored_images (image_id, size, used, hot)
+         SELECT image_id, sum(CASE WHEN typeof(data) = 'text' THEN length(data)
+           ELSE (length(data) + 2) / 3 * 4 END), ?, 1 FROM image_chunks GROUP BY image_id`,
+        unknown,
+      );
+      for (const [id, used] of order) {
+        this.#storage.sql.exec(
+          "UPDATE stored_images SET used = ? WHERE image_id = ? AND used = ?",
+          used,
+          id,
+          unknown,
+        );
+      }
+    });
+    return true;
   }
 
   /**
@@ -191,13 +630,13 @@ function parseRef(data: string): StoredRef | undefined {
   return id === undefined || size === undefined ? undefined : { id, size: Number(size) };
 }
 
-export function storedBlock(image: ImageContent, store: ImageStore): ImageContent {
+export function storedBlock(image: ImageContent, store: ImageStore, again = false): ImageContent {
   const hash = createHash("sha256");
   for (let i = 0; i < image.data.length; i += CHUNK) {
     hash.update(image.data.slice(i, i + CHUNK));
   }
   const id = hash.digest("hex").slice(0, 16);
-  store.save(id, image.data);
+  store.save(id, image.data, again);
   return { ...image, data: `stored:${id}:${image.data.length}` };
 }
 
@@ -205,6 +644,7 @@ export function storedBlock(image: ImageContent, store: ImageStore): ImageConten
 function storeImages<T extends Content>(
   content: ReadonlyArray<T>,
   store: ImageStore,
+  again = false,
 ): ReadonlyArray<T | ImageContent> {
   const result: Array<T | ImageContent> = [];
   let changed = false;
@@ -213,7 +653,7 @@ function storeImages<T extends Content>(
       result.push(block);
       continue;
     }
-    result.push(storedBlock(block, store));
+    result.push(storedBlock(block, store, again));
     changed = true;
   }
   return changed ? result : content;
@@ -233,7 +673,7 @@ async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<
       model.push(message);
       continue;
     }
-    const content = storeImages(message.content, store);
+    const content = storeImages(message.content, store, true);
     changed ||= content !== message.content;
     model.push(content === message.content ? message : { ...message, content: [...content] });
   }
@@ -419,7 +859,7 @@ function leftOutNote(id: string, seen: boolean): string {
 const BODY_REF =
   /(?<="type":"base64","media_type":"[a-z0-9/]{1,20}","data":"|"type":"image",(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"inlineData":\{(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"data:[a-z0-9/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
 
-type ExpandedBody = { length: number; chunks: Iterable<Uint8Array> };
+type ExpandedBody = { length: number; chunks: AsyncIterable<Uint8Array>; ids: Array<string> };
 
 /** A request body with the data of its stored images put in, read from `store` as the body is sent. */
 export function expandBody(body: string, store: ImageStore): ExpandedBody {
@@ -442,14 +882,14 @@ export function expandBody(body: string, store: ImageStore): ExpandedBody {
     }
   }
   addText(body.slice(end));
-  function* chunks(): Iterable<Uint8Array> {
+  async function* chunks(): AsyncIterable<Uint8Array> {
     for (const part of parts) {
       if (!("id" in part)) {
         yield part;
         continue;
       }
       let sent = 0;
-      for (const piece of store.read(part.id)) {
+      for await (const piece of store.read(part.id)) {
         sent += piece.length;
         yield encoder.encode(piece);
       }
@@ -458,7 +898,8 @@ export function expandBody(body: string, store: ImageStore): ExpandedBody {
       }
     }
   }
-  return { length, chunks: chunks() };
+  const ids = parts.flatMap((part) => ("id" in part ? [part.id] : []));
+  return { length, chunks: chunks(), ids };
 }
 
 /**
@@ -485,12 +926,13 @@ function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
     if (typeof init?.body !== "string" || init.body.search(BODY_REF) === -1) {
       return send(input, sent);
     }
-    const { length, chunks } = expandBody(init.body, store);
+    const { length, chunks, ids } = expandBody(init.body, store);
+    await store.warm(ids);
     const { readable, writable } = new FixedLengthStream(length);
     const written = (async () => {
       const writer = writable.getWriter();
       try {
-        for (const chunk of chunks) {
+        for await (const chunk of chunks) {
           await writer.write(chunk);
         }
         await writer.close();
@@ -532,8 +974,12 @@ export function providerWithImages<TApi extends Api>(
       }
       const fitted = fitContext(model, context);
       if (provider.id === INLINE_ONLY) {
-        const messages = fitted.messages.map((message) => withData(message, store));
-        return provider.streamSimple(model, { ...fitted, messages }, options);
+        return afterwards(model, async () => {
+          const messages = await Promise.all(
+            fitted.messages.map((message) => withData(message, store)),
+          );
+          return provider.streamSimple(model, { ...fitted, messages }, options);
+        });
       }
       const audio =
         takesAudio(model.provider, model.id) &&
@@ -571,7 +1017,7 @@ export function imagesExtension(store: ImageStore): Extension {
           let size = 0;
           let mimeType: string | undefined;
           if (REF.test(`stored:${id}:0`)) {
-            for (const piece of store.read(id)) {
+            for await (const piece of store.read(id)) {
               mimeType ??= mimeTypeOf(piece);
               size += piece.length;
             }
@@ -904,11 +1350,13 @@ function failedPreparation(reason: string, original?: ToolExecutionResult): Tool
 /** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */
 export function imageBytes(image: ImageContent, store: ImageStore): ReadableStream<Uint8Array> {
   const ref = parseRef(image.data);
-  const pieces = (ref === undefined ? [image.data] : store.read(ref.id))[Symbol.iterator]();
+  const pieces = (ref === undefined ? toAsync([image.data]) : store.read(ref.id))[
+    Symbol.asyncIterator
+  ]();
   return new ReadableStream({
     type: "bytes",
-    pull(controller) {
-      const next = pieces.next();
+    async pull(controller) {
+      const next = await pieces.next();
       if (next.done === true) {
         controller.close();
         controller.byobRequest?.respond(0);
@@ -919,32 +1367,106 @@ export function imageBytes(image: ImageContent, store: ImageStore): ReadableStre
   });
 }
 
+async function* toAsync<T>(items: Iterable<T>): AsyncIterable<T> {
+  yield* items;
+}
+
 /** An image's base64 data. */
-export function imageData(image: ImageContent, store: ImageStore): string {
+export async function imageData(image: ImageContent, store: ImageStore): Promise<string> {
   const ref = parseRef(image.data);
-  return ref === undefined ? image.data : [...store.read(ref.id)].join("");
+  if (ref === undefined) {
+    return image.data;
+  }
+  const pieces: Array<string> = [];
+  for await (const piece of store.read(ref.id)) {
+    pieces.push(piece);
+  }
+  return pieces.join("");
 }
 
-/** `message` with its stored images, each read once it is looked at. */
-function withData<M extends Message>(message: M, store: ImageStore): M {
-  const whole = <T extends Content>(block: T): T => {
-    const ref = block.type === "image" ? parseRef(block.data) : undefined;
-    return ref === undefined
-      ? block
-      : Object.defineProperty({ ...block }, "data", {
-          get: () => [...store.read(ref.id)].join(""),
-        });
-  };
-  return holdsBlocks(message) ? { ...message, content: message.content.map(whole) } : message;
+/** `message` with the data of its stored images. */
+async function withData<M extends Message>(message: M, store: ImageStore): Promise<M> {
+  if (!holdsBlocks(message)) {
+    return message;
+  }
+  const content: Array<Content> = [];
+  const blocks: ReadonlyArray<Content> = message.content;
+  for (const block of blocks) {
+    if (block.type === "image" && parseRef(block.data) !== undefined) {
+      content.push({ ...block, data: await imageData(block, store) });
+    } else {
+      content.push(block);
+    }
+  }
+  return { ...message, content };
 }
 
-/** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */
-export function withImageData<E extends Pick<EntryRecord, "model">>(
+/** `entry` with the data of its stored images. */
+export async function withImageData<E extends Pick<EntryRecord, "model">>(
   entry: E,
   store: ImageStore,
-): E {
-  const model = entry.model?.map((message) => withData(message, store));
-  return model === undefined ? entry : { ...entry, model };
+): Promise<E> {
+  if (entry.model === undefined) {
+    return entry;
+  }
+  const model: Array<Message> = [];
+  for (const message of entry.model) {
+    model.push(await withData(message, store));
+  }
+  return { ...entry, model };
+}
+
+/** The stored images an entry refers to, in order. */
+function refsIn(entry: Pick<EntryRecord, "model">): Array<StoredRef> {
+  return (entry.model ?? []).flatMap((message) =>
+    holdsBlocks(message)
+      ? message.content.flatMap((block) => {
+          const ref = block.type === "image" ? parseRef(block.data) : undefined;
+          return ref === undefined ? [] : [ref];
+        })
+      : [],
+  );
+}
+
+/** The stream `start` gives once it has it, or a failed answer for `model`. */
+function afterwards(
+  model: Model<Api>,
+  start: () => Promise<AssistantMessageEventStream>,
+): AssistantMessageEventStream {
+  const events = createAssistantMessageEventStream();
+  void (async () => {
+    try {
+      const inner = await start();
+      for await (const event of inner) {
+        events.push(event);
+      }
+      events.end(await inner.result());
+    } catch (error: unknown) {
+      events.push({
+        type: "error",
+        reason: "error",
+        error: {
+          role: "assistant",
+          content: [],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "error",
+          errorMessage: formatError(error),
+          timestamp: Date.now(),
+        },
+      });
+    }
+  })();
+  return events;
 }
 
 /** The images in an entry, a person's or a tool's, in the order its timeline counts them. */
