@@ -443,7 +443,7 @@ function lasting(window: Window, rule: string, problem: string | null): string |
 }
 
 const mismatch = extract(({ document, window }) =>
-  lasting(window, "mismatch", wrongScreen(document)),
+  lasting(window, "mismatch", wrongScreen(document, window)),
 );
 const stuck = extract(({ document, window }) =>
   lasting(window, "stuck", noWayOut(document, window)),

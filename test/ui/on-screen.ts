@@ -5,8 +5,11 @@ const visible = (one: Element) => one.checkVisibility({ visibilityProperty: true
 const isHere = (document: Document, selector: string) =>
   [...document.querySelectorAll(selector)].some(visible);
 
+const keepsFiles = (window: Window) =>
+  window.matchMedia("(width >= 1200px)").matches && window.localStorage.getItem("beside") !== null;
+
 /** An address names a place, something over it, or a panel replacing or beside a specific chat. */
-export function wrongScreen(document: Document): string | null {
+export function wrongScreen(document: Document, window: Window): string | null {
   const { pathname } = document.location;
   const page = pageAt(pathname);
   const main = document.querySelector("main");
@@ -61,7 +64,11 @@ export function wrongScreen(document: Document): string | null {
   if (chat.ariaLabel !== "Agent" && chat.ariaLabel !== document.title) {
     return `${pathname}: title ${document.title}, chat ${chat.ariaLabel}`;
   }
-  return has("main > .agent:not([data-beside]) > .chat");
+  // Files opened in a wide window stay beside whichever chat shows next, until they are closed.
+  const beside = main.querySelector(":scope > .agent[data-beside] > .beside-slot > .changes");
+  return beside !== null && keepsFiles(window)
+    ? has("main > .agent[data-beside] > .chat")
+    : has("main > .agent:not([data-beside]) > .chat");
 }
 
 /** On wide screens the list stays within reach. On a phone the bar leads back, or opens the menu. */
