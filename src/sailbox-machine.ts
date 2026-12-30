@@ -2,7 +2,7 @@ import { RemoteMachine } from "./remote-machine";
 import type { RemoteOptions } from "./remote-machine";
 import type { RangeSource } from "./sandbox-machine";
 import { SAILBOX_UNSUPPORTED } from "./sandbox-provider";
-import { SAILBOX_BOOTSTRAP, SAILBOX_INSTALL } from "./sailbox-bootstrap";
+import { SAILBOX_INSTALL } from "./sailbox-bootstrap";
 import { sailboxExec } from "./sailbox-process";
 
 type SailboxOptions = Omit<RemoteOptions, "proxy" | "renewal"> & {
@@ -21,7 +21,7 @@ export class SailboxMachine extends RemoteMachine {
     this.#squashfuse = options.squashfuse;
   }
   protected async install() {
-    await this.bootstrap(this.daemonScript(SAILBOX_BOOTSTRAP), await this.options.daemon());
+    await this.bootstrap(this.daemonScript(), await this.options.daemon());
     await this.bootstrap(SAILBOX_INSTALL, await this.#squashfuse());
   }
   async stageFile(path: string, source: RangeSource) {

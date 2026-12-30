@@ -1,11 +1,9 @@
-import { E2B_BOOTSTRAP } from "./e2b-bootstrap";
 import { e2bExec } from "./e2b-process";
 import type { E2bCall } from "./e2b-api";
 import type { RangeSource } from "./sandbox-machine";
 import { RemoteMachine } from "./remote-machine";
 import type { RemoteLease, RemoteOptions } from "./remote-machine";
 import { E2B_UNSUPPORTED } from "./sandbox-provider";
-import zstd from "./e2b-zstd.py?raw";
 
 export type E2bLease = RemoteLease;
 type E2bOptions = Omit<RemoteOptions, "call" | "renewal"> & {
@@ -48,16 +46,7 @@ export class E2bMachine extends RemoteMachine {
     });
   }
   protected async install() {
-    await this.bootstrap(
-      this.daemonScript(`if ! command -v zstd >/dev/null; then
-cat > /usr/local/bin/zstd <<'PY'
-${zstd}
-PY
-chmod +x /usr/local/bin/zstd
-fi
-${this.network === "proxy" ? E2B_BOOTSTRAP : ""}`),
-      await this.options.daemon(),
-    );
+    await this.bootstrap(this.daemonScript(), await this.options.daemon());
   }
   async stageFile(path: string, { size, read }: RangeSource) {
     const span = Math.ceil(size / UPLOAD_LANES);
