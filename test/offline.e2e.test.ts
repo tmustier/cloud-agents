@@ -7011,8 +7011,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".chat", '[aria-label="Archive"]');
     await press(".toast", '[aria-label="Dismiss"]');
-    expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);
+    expect(
+      (await page.run(`document.querySelector(".toast:not([data-sending])") === null`)).value,
+    ).toBe(true);
     await vi.waitFor(async () => expect(await listing(id)).toBeUndefined(), WAIT);
+    await until(`document.querySelector(".toast") === null`);
     await page.close();
 
     const other = await start("Tidy me <b>away</b>");
