@@ -41,7 +41,6 @@ import {
   NappingCloud,
   BusyCloud,
   PosingCloud,
-  PulledCloud,
   SunnyCloud,
   useAllClear,
 } from "./cloud.tsx";
@@ -59,6 +58,7 @@ import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { PulledCloud, PulledEdge } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
@@ -421,6 +421,7 @@ export function AgentList({
         {!swipes.narrow && isAnyWorking !== undefined && !isAllClear && (
           <NappingCloud isAsleep={!isAnyWorking} />
         )}
+        <PulledEdge />
       </div>
       {!swipes.narrow && <AppLinks />}
       {!swipes.narrow && isAllClear && <SunnyCloud />}
