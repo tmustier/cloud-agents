@@ -46,7 +46,7 @@ cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
 
 ### Voice
 
-On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
+On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. Its 25 MB limit allows about eight and a half minutes; other files can be up to 100 MB.
 
 With other models, the browser sends short phrases to Whisper on Cloudflare Workers AI while you speak. A live transcript appears above the draft. **Finish** puts it in the message box to edit before sending. **Cancel** drops the preview without changing your draft. If live transcription is unavailable, the browser transcribes the whole recording on Finish. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
 
@@ -88,7 +88,7 @@ An agent that makes a secret on a website keeps it with `keep_secret`, without r
 
 ### Querying transcripts
 
-`cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost at API prices, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
+`cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost at API prices, tool calls and how long they took, and `turns`, kept up to date as messages are copied in. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
 
 ### Feedback
 

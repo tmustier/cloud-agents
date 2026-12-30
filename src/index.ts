@@ -84,6 +84,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
+import { overdueAnswer, settingsPage } from "./sign-in-page";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -91,9 +92,12 @@ import { isCostSource } from "./cost-sources";
 import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
+import { MOST_UPLOADED, tooLargeToSend } from "./upload-limit";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
@@ -289,7 +293,7 @@ export default {
       const owner =
         state !== null && state !== "" ? await getDirectory().consumeOAuthState(state) : undefined;
       if (owner === undefined) {
-        return new Response("Invalid or expired sign-in state.", { status: 400 });
+        return overdueAnswer(request, settingsPage(env.DOMAIN));
       }
       return controlForOwner(owner, env.OWNER).fetch(
         new Request(request.url, { method: "GET", redirect: "manual" }),
@@ -415,6 +419,21 @@ function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
   }));
 }
 
+async function matchingOwn(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+) {
+  try {
+    return await control.matchingAgents(owner, query);
+  } catch (error) {
+    if (!missingMethod(error, "matchingAgents")) {
+      throw error;
+    }
+    return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
+}
+
 async function sharedWith(
   owner: string,
   sharers: ReadonlyArray<string>,
@@ -471,11 +490,11 @@ async function bootFor(
   const { owner, role } = principal;
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
-      controlForOwner(owner, env.OWNER).pageBoot(owner),
+      controlForOwner(owner, env.OWNER).pageBoot(owner, true),
       getDirectory().pageInfo(owner),
     ]);
     const shared = await sharedWith(owner, info.sharers, env.OWNER);
-    const agents = [...boot.agents, ...shared.agents];
+    const agents = [...boot.agents, ...shared.agents.map(compactTask)];
     const snapshot =
       chatId !== undefined && agents.some((agent) => agent.id === chatId)
         ? await exports.Agent.getByName(chatId)
@@ -1117,9 +1136,10 @@ async function answerApi(
       }
     }
     if (parts[0] === "list" && request.method === "GET" && parts.length === 1) {
+      const compact = url.searchParams.get("tasks") === "preview";
       const [from, ...others] = url.searchParams.get("since")?.split(",") ?? [];
       const [own, sharers] = await Promise.all([
-        control.pageList(owner, true, from),
+        control.pageList(owner, true, from, compact),
         directory.sharers(owner),
       ]);
       const shared = await sharedWith(owner, sharers, env.OWNER, own.delta ? others : undefined);
@@ -1128,7 +1148,7 @@ async function answerApi(
         ...(own.cursor !== undefined && { cursor: [own.cursor, ...shared.cursors].join(",") }),
         ...(own.delta && { delta: true, ...(shared.replace && { replaceShared: true }) }),
         ...(shared.removed.length > 0 && { removed: shared.removed }),
-        agents: [...own.agents, ...shared.agents],
+        agents: [...own.agents, ...(compact ? shared.agents.map(compactTask) : shared.agents)],
         ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
       });
     }
@@ -1221,11 +1241,19 @@ async function answerApi(
       return json({ ok: true });
     }
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
-      return json(
-        await exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(
-          url.searchParams.get("q") ?? "",
-        ),
-      );
+      const query = url.searchParams.get("q") ?? "";
+      const tasks = url.searchParams.get("tasks");
+      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
+      if (tasks !== "only" && tasks !== "include") {
+        return json(await said());
+      }
+      const [ids, sharers, found] = await Promise.all([
+        matchingOwn(control, owner, query),
+        directory.sharers(owner),
+        tasks === "only" ? [] : said(),
+      ]);
+      const shared = await sharedWith(owner, sharers, env.OWNER);
+      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
     }
     if (
       parts[0] === "sessions" &&
@@ -2239,8 +2267,6 @@ async function answerApi(
 
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
-// agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
-const MAX_UPLOAD_BYTES = 25_000_000;
 
 /** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 async function uploadFile(
@@ -2254,22 +2280,24 @@ async function uploadFile(
   if (name === "") {
     return json({ error: "name is required" }, 400);
   }
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  const length = request.headers.get("content-length");
+  const size = Number(length);
+  if (length === null || !Number.isSafeInteger(size)) {
+    return json({ error: "content-length is required" }, 411);
   }
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  if (size > MOST_UPLOADED) {
+    return json({ error: tooLargeToSend(name) }, 413);
   }
   const id = crypto.randomUUID();
   const file = {
     id,
     name,
     contentType: request.headers.get("content-type") ?? "application/octet-stream",
-    size: bytes.byteLength,
+    size,
   };
   const r2Key = `files/${owner}/${id}`;
-  await env.FILES.put(r2Key, bytes, {
+  const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
+  await env.FILES.put(r2Key, body, {
     httpMetadata: { contentType: file.contentType },
     customMetadata: { owner, name },
   });

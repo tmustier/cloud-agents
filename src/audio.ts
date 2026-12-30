@@ -37,13 +37,16 @@ function wavDuration(bytes: Buffer): number | undefined {
   return undefined;
 }
 
+export const MOST_HEARD = 50 * 1024 * 1024;
+export const TOO_LONG_TO_HEAR = "Audio exceeds 50 MiB. Read a shorter clip.";
+
 // Pi has only text and image blocks. Keep the audio MIME on its binary block until Codex serializes it.
 export function audioBlock(bytes: Uint8Array, mimeType: string): ImageContent | string {
   if (!bytes.length) {
     return "Audio file is empty.";
   }
-  if (bytes.length > 50 * 1024 * 1024) {
-    return "Audio exceeds 50 MiB. Read a shorter clip.";
+  if (bytes.length > MOST_HEARD) {
+    return TOO_LONG_TO_HEAR;
   }
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
   if (mimeType === "audio/wav") {

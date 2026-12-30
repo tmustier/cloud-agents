@@ -149,8 +149,8 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
   writeFileSync(STATE, JSON.stringify({ id, at: Date.now() }));
   lim("simctl", "--", "ui", "booted", "appearance", isLight ? "light" : "dark");
   // The preview has a service to sign in to at the next port.
-  const ports = [Number(port), Number(port) + 1];
-  lim("tunnel", ...ports.flatMap((one) => ["--selector", `localhost:${one}`]), "--detach");
+  const hosts = [`localhost:${port}`, `127.0.0.1:${Number(port) + 1}`];
+  lim("tunnel", ...hosts.flatMap((host) => ["--selector", host]), "--detach");
   lim("open-url", address);
   await mustShow("Menu");
   if (!isBrowser) {

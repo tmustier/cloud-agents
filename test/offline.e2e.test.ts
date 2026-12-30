@@ -10363,8 +10363,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
     const phone = await openThreads();
-    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
-    const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
+    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace; one that `selects` held a word first. */
+    const swipe = (
+      selector: string,
+      x: number,
+      path: Array<[number, number]>,
+      stepMs: number,
+      selects = false,
+    ) =>
       phone.page.run(`(() => {
         const target = document.querySelector(${JSON.stringify(selector)});
         let timeStamp = performance.now();
@@ -10380,6 +10386,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         let ticks = 0;
         navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
+        if (${selects}) getSelection().selectAllChildren(target);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
           timeStamp += ${stepMs};
@@ -10425,6 +10432,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );
       }
+      expect(await swipe(".chat .said", 150, across, 90, true)).toMatchObject({
+        value: expect.stringContaining(" 0 ticks"),
+      });
+      expect(
+        await phone.page.run(
+          `[document.querySelector("main").dataset.peek === undefined, location.pathname, getSelection().isCollapsed]`,
+        ),
+      ).toEqual({ value: [true, `/a/${id}`, false] });
+    });
+  });
+
+  it("brings a large file to an agent's machine whole", async () => {
+    await onRunner("large", async (cwd) => {
+      const large = new Uint8Array(40_000_001).map((_, at) => at % 251);
+      const upload = await fetch(`${worker.url}/files?name=film.mp4`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${worker.token}`, "content-type": "video/mp4" },
+        body: large,
+      });
+      const file: unknown = await upload.json();
+      if (!isJsonObject(file) || typeof file["id"] !== "string") {
+        throw new Error("Upload failed");
+      }
+      const saveTo = join(cwd, "film.mp4");
+      const id = await start(`/read_file_ref ${JSON.stringify({ fileId: file["id"], saveTo })}`, {
+        target: "runner:large",
+        cwd,
+      });
+      await says(id, "assistant", "40000001 bytes");
+      expect(readFileSync(saveTo).equals(large)).toBe(true);
     });
   });
 
@@ -10527,6 +10564,77 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return chat.style.translate === "" && document.querySelector("main").dataset.peek === undefined
           && chat.contains(document.elementFromPoint(200, 400));
       })()`);
+    });
+  });
+
+  it("keeps archive prefix matches offline and finds deep words on current and older Workers", async () => {
+    const other = await start(`Elsewhere. ${longWord(500)}`, { name: "Town" });
+    await says(other, "assistant", "You said: Elsewhere.");
+    const id = await start(`Opening. Primrose ${"Opening. ".repeat(80)}pimpernel`, {
+      name: "Garden work",
+    });
+    await says(id, "assistant", "You said: Opening.");
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    const { page, until, during } = await openPage("/archive");
+    await during(async () => {
+      const link = `document.querySelector('.archived-link[href="/a/${id}"]')`;
+      await until(`${link} !== null`);
+      await page.run(`(() => {
+        const read = window.fetch;
+        window.fetch = async (path, init) => {
+          const search = String(path).startsWith("/api/search?") && String(path).includes("tasks=only");
+          if (window.offline && search) {window.tried = true; throw new TypeError("Failed to fetch");}
+          const answer = await read(path, init);
+          if (search) {
+            if (window.previous) return Response.json([]);
+            window.found = await answer.clone().json();
+          }
+          if (String(path).startsWith("/api/agents?all=1")) window.fallback = true;
+          return answer;
+        };
+        document.querySelector('.search-archive input').focus();
+      })()`);
+      await page.type("garden pimpernel");
+      await until(`window.found?.ids?.includes("${id}") && ${link} !== null`);
+      await page.run(
+        `window.previous = true; document.querySelector('.search-archive input').select()`,
+      );
+      await page.type("pimpernel");
+      await until(`window.fallback && ${link} !== null`);
+      await page.run(
+        `window.offline = true; document.querySelector('.search-archive input').select()`,
+      );
+      await page.type("primrose");
+      await until(`window.tried && ${link} !== null`);
+      expect(
+        (await page.run(`document.querySelector('.rows.archive > p')?.textContent ?? ""`)).value,
+      ).toBe("");
+    });
+  });
+
+  it("combines task and transcript search in one palette request", async () => {
+    const id = await start(`${"Opening. ".repeat(80)}sundew`, { name: "Garden work" });
+    await says(id, "assistant", "You said: Opening.");
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press('.list button[aria-label="Search"]');
+      await phone.until(`document.querySelector(".palette input") !== null`);
+      await phone.page.run(`(() => {
+        const read = window.fetch;
+        window.searches = [];
+        window.fetch = async (path, init) => {
+          if (String(path).startsWith('/api/search?')) window.searches.push(String(path));
+          return read(path, init);
+        };
+        document.querySelector('.palette input').focus();
+      })()`);
+      await phone.page.type("sundew");
+      await phone.until(
+        `document.querySelector('.palette [aria-label="Agents"] a[href="/a/${id}"]') !== null && document.querySelector('.palette [aria-label="Said in"] a') !== null`,
+      );
+      expect((await phone.page.run("window.searches")).value).toEqual([
+        "/api/search?q=sundew&tasks=include",
+      ]);
     });
   });
 

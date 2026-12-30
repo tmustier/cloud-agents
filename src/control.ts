@@ -18,6 +18,8 @@ import type {
 } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
@@ -73,7 +75,7 @@ import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
-import { signInAnswer } from "./sign-in-page";
+import { settingsPage, signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
@@ -3720,8 +3722,12 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  matchingAgents(owner: string, query: string) {
+    return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
-  async pageList(owner: string, includeArchived = true, since?: string) {
+  async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
@@ -3746,7 +3752,7 @@ export class Control extends DurableObject<Env> {
     }
     const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
-      agents,
+      agents: compact ? agents.map(compactTask) : agents,
       approvals: sameApprovals ? [] : this.#pending,
       cursor: `${cursor}/${this.#pendingRevision}`,
       delta: ids !== undefined,
@@ -3755,13 +3761,16 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Everything the web page needs from Control on first paint, in one call. */
-  async pageBoot(owner: string): Promise<{
+  async pageBoot(
+    owner: string,
+    compact = false,
+  ): Promise<{
     cursor: string;
     agents: Array<AgentRecord>;
     approvals: Array<ApprovalRecord>;
     models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
   }> {
-    const { agents, approvals, cursor } = await this.pageList(owner, true);
+    const { agents, approvals, cursor } = await this.pageList(owner, true, undefined, compact);
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const models = {
       default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
@@ -5161,9 +5170,6 @@ const gmailProfile = async (token: string | undefined): Promise<Response | undef
 
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));
-
-const settingsPage = (domain: string): string | undefined =>
-  domain === "" ? undefined : `https://${domain}/settings`;
 
 function ensureColumns(sql: SqlStorage) {
   const tables = new Map<string, Set<string>>();
