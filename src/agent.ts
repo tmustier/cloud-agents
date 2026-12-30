@@ -1397,14 +1397,15 @@ export class Agent extends DurableObject<Env> {
             providerWithImages(
               providerWithoutSteps(
                 providerWithBriefSummaries(
-                  providerWithoutRambling(providerWithModes(provider, selected)),
+                  providerWithoutRambling(
+                    this.#retries.wrap(providerWithModes(provider, selected)),
+                  ),
                 ),
               ),
               images,
             ),
             (response) => {
               const now = Date.now();
-              this.#retries.heard(response, now);
               const heard = limitsIn(provider.id, response.headers, now);
               if (heard !== undefined) {
                 this.#plans[provider.id] = heard;
