@@ -295,12 +295,14 @@ import { earlierContext } from "./earlier-context";
 import type { EarlierContext } from "./earlier-context";
 import {
   TimelineFeed,
+  watchTimeline,
   toTimelineEntries,
   toTimelineEntry,
   toTimelinePage,
   toUnread,
 } from "./timeline-view";
-import type { UnreadMessage } from "./timeline-view";
+import type { TimelineCursor, UnreadMessage } from "./timeline-view";
+import { REVISION } from "./revision";
 import type {
   LiveTool,
   TimelineEntry,
@@ -5550,16 +5552,26 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
+  async #snapshot(event: Extract<TimelineEvent, { type: "snapshot" }>) {
+    const [live, context] = await Promise.all([
+      this.#withTimes(event.live),
+      this.#earlierContext(event.entries, event.earlier),
+    ]);
+    return { ...event, ...context, revision: REVISION, live };
+  }
+
   /** The newest entries and live state as a single snapshot, without holding a stream open. */
-  async timelineSnapshot(): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
-    const watch = await this.harness.session().watch();
+  async timelineSnapshot(
+    cursor?: TimelineCursor,
+  ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
+    const { watch, after } = await watchTimeline(
+      this.harness.session(),
+      REVISION,
+      TIMELINE_PAGE,
+      cursor,
+    );
     try {
-      const event = new TimelineFeed().snapshot(watch.value);
-      const [live, context] = await Promise.all([
-        this.#withTimes(event.live),
-        this.#earlierContext(event.entries, event.earlier),
-      ]);
-      return { ...event, ...context, live };
+      return await this.#snapshot(new TimelineFeed().snapshot(watch.value, after));
     } finally {
       await watch.stop();
     }
@@ -5582,8 +5594,16 @@ export class Agent extends DurableObject<Env> {
   });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
-  async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
-    const watch = await this.harness.session().watch();
+  async timelineStream(
+    argumentDeltas = false,
+    cursor?: TimelineCursor,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const { watch, after } = await watchTimeline(
+      this.harness.session(),
+      REVISION,
+      TIMELINE_PAGE,
+      cursor,
+    );
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
@@ -5593,18 +5613,15 @@ export class Agent extends DurableObject<Env> {
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
-          const context =
+          const told =
             event.type === "snapshot"
-              ? await this.#earlierContext(event.entries, event.earlier)
-              : undefined;
-          const told = {
-            ...event,
-            ...context,
-            ...(event.live !== undefined && { live: await this.#withTimes(event.live) }),
-          };
+              ? await this.#snapshot(event)
+              : event.live === undefined
+                ? event
+                : { ...event, live: await this.#withTimes(event.live) };
           await writer.write(encoder.encode(`data: ${JSON.stringify(told)}\n\n`));
         })
-        .catch(() => {});
+        .catch((error: unknown) => writer.abort(error).catch(() => {}));
       return sent;
     };
     const ping = setInterval(() => {
@@ -5615,7 +5632,7 @@ export class Agent extends DurableObject<Env> {
       clearInterval(ping);
       return writer.close().catch(() => {});
     });
-    void send(feed.snapshot(watch.value));
+    void send(feed.snapshot(watch.value, after));
     watch.start(async (call) => {
       if (call.kind !== "value") {
         return;

@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vite-plus/test";
-import { PAGE_PATH, webRequest } from "../src/web.ts";
+import { pageWorker } from "../scripts/page-worker.ts";
+import { webRequest } from "../src/web.ts";
+import { pageAt } from "../src/page-route.ts";
 import { PLACE_PATHS } from "../web/places.ts";
 
-const worker = readFileSync(join(import.meta.dirname, "../web/public/notifications.js"), "utf8");
+const worker = await pageWorker();
 const origin = "https://agents.example";
 const script = "/assets/script.js";
 const styles = "/assets/theme.css";
@@ -50,9 +50,8 @@ function device() {
   };
   let answer = new Response("network");
   let fetch: ((event: Fetch) => void) | undefined;
-  runInNewContext(`${worker}\ncheck(PAGE.source);`, {
+  runInNewContext(worker, {
     URL,
-    check: (source: string) => expect(source).toBe(PAGE_PATH.source),
     self: {
       location: { origin },
       addEventListener(kind: string, on: (event: Fetch) => void) {
@@ -99,11 +98,53 @@ it("opens Cost offline and verifies an unchanged install once without rewriting 
   expect(calls.splice(0)).toEqual(["open", "match /", "keys"]);
   expect(await refresh(page)).toBe(page);
   expect(calls).toEqual(["open", "match /", "keys"]);
-  for (const path of [...Object.values(PLACE_PATHS), "/a/a1/agents", "/a/a1/file/f1", "/cost"]) {
-    expect(webRequest(new URL(path, origin))).toEqual({ kind: "page" });
-    expect(await open(path)).toBe(page);
+});
+
+it("opens the same deep links by a tap, in the Worker and from the installed copy", async () => {
+  const { open, refresh } = device();
+  const page = shell("Agents");
+  await refresh(page);
+  const id = "agent-1";
+  for (const path of [
+    ...Object.values(PLACE_PATHS),
+    "/standing",
+    "/new?project=abc",
+    "/cost",
+    "/usage",
+    "/settings",
+    "/settings/models",
+    "/settings/secrets",
+    `/a/${id}`,
+    `/a/${id}/agents`,
+    `/a/${id}/changes`,
+    `/a/${id}/desktop`,
+    `/a/${id}/portal/3000`,
+    `/a/${id}/file/f_5?line=25`,
+  ]) {
+    const url = new URL(path, origin);
+    const chatId = path.startsWith("/a/") ? id : undefined;
+    expect(pageAt(url.pathname), path).toBeDefined();
+    expect(webRequest(url), path).toEqual({ kind: "page", chatId });
+    expect(await open(path), path).toBe(page);
   }
-  expect(await open("/api/list")).toBeUndefined();
+  for (const path of [
+    "/api/list",
+    "/models",
+    "/portal/agent-1/3000",
+    "/settings/extra/path",
+    "/cost/x",
+    "/a/",
+    "/a/a1/file/",
+    "/a/a1/file/a/b",
+    "/a/a1/file/%2F",
+    "/a/a1/portal/123456",
+    `/a/${"x".repeat(101)}`,
+    `/a/a1/file/${"x".repeat(101)}`,
+  ]) {
+    expect(pageAt(path), path).toBeUndefined();
+    expect(webRequest(new URL(path, origin))?.kind, path).not.toBe("page");
+    expect(await open(path), path).toBeUndefined();
+  }
 });
 
 it("repairs a missing asset or a removed page, even with an unchanged release", async () => {
