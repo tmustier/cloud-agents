@@ -188,6 +188,7 @@ import {
   readImagesSafely,
   SqlImageStore,
   waitForWriters,
+  appearedAfterWriters,
   withImageData,
   withStoredImages,
 } from "./images";
@@ -1626,7 +1627,16 @@ export class Agent extends DurableObject<Env> {
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
-    const read = await this.#executionEnv().readBinaryFile(path, context);
+    const env = this.#executionEnv();
+    let read = await env.readBinaryFile(path, context);
+    if (
+      !read.ok &&
+      read.error.code === "not_found" &&
+      api &&
+      (await appearedAfterWriters(path, api, context))
+    ) {
+      read = await env.readBinaryFile(path, context);
+    }
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
     }
@@ -1785,7 +1795,6 @@ export class Agent extends DurableObject<Env> {
     if ("error" in asked) {
       return failed(`${asked.error}\nCall ui({ kind: "file" }) without data to read the schema.`);
     }
-    await waitForWriters(asked.path, api, context);
     const about = {
       path: shownPath(this.#folder(), asked.path),
       at: Date.now(),
@@ -1794,6 +1803,7 @@ export class Agent extends DurableObject<Env> {
     let view: FileView;
     let isCut = false;
     if (asked.changes) {
+      await waitForWriters(asked.path, api, context);
       await this.#sandboxReady();
       const changes = await this.changes();
       if (!("repos" in changes)) {
@@ -1806,7 +1816,7 @@ export class Agent extends DurableObject<Env> {
       const { status, additions, deletions, patch } = file;
       view = { ...about, kind: "changes", status, additions, deletions, patch };
     } else {
-      const read = await this.#fileAt(asked.path, context);
+      const read = await this.#fileAt(asked.path, context, api);
       if ("error" in read) {
         return failed(read.error);
       }
