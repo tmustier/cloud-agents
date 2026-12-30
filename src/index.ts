@@ -95,7 +95,7 @@ import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
 import { overdueAnswer, settingsPage } from "./sign-in-page";
-import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
+import { accessTo, attentionFor, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
 import { isCostSource } from "./cost-sources";
@@ -1895,8 +1895,7 @@ async function answerApi(
           sandboxProvider: agentRecord.sandboxProvider,
           ...(agentRecord.sandboxTrial && { sandboxTrial: agentRecord.sandboxTrial }),
           status: agentRecord.status,
-          pendingApprovals: agentRecord.pendingApprovals,
-          needsYou: agentRecord.needsYou,
+          ...attentionFor(agentRecord, reached.access),
           archivedAt: agentRecord.archivedAt,
         });
       }
