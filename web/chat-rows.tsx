@@ -43,7 +43,7 @@ import { AgentsContext, answerComponents, linkAgents, useAgentIds } from "./agen
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
-import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
+import { imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence } from "./held.tsx";
 import { useRetained } from "./retained.ts";
@@ -61,7 +61,7 @@ import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
 import { NONE_ASKED, shownFor } from "./shown.ts";
 import type { AskedNow } from "./shown.ts";
-import { open, Pictures, PictureStrip } from "./pictures.tsx";
+import { ChipPicture, open, Pictures, PictureStrip } from "./pictures.tsx";
 import { Recording } from "./recording.tsx";
 
 const DesktopShown = lazy(() =>
@@ -79,7 +79,7 @@ import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
 import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
 import type { Sending } from "./sending.ts";
-import { localUrl, useUploads } from "./uploads.ts";
+import { arrivedFile, attachmentUrl, useUploads } from "./uploads.ts";
 import { childOrder, FEW, startedPath, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
@@ -794,6 +794,7 @@ export function Leaving({ agent, one }: { agent: string; one: Sending }) {
   const uploads = useUploads();
   const { text, brings = NO_FILES, key, waits } = one;
   const isUploading = brings.some(({ id }) => uploads.get(id)?.state === "going");
+  const files = brings.map(arrivedFile);
   const note =
     waits === undefined ? (
       isUploading ? (
@@ -810,8 +811,8 @@ export function Leaving({ agent, one }: { agent: string; one: Sending }) {
       </>
     );
   return (
-    <Said text={text} files={brings} note={note} isLeaving>
-      <Files agent={agent} files={brings} />
+    <Said text={text} files={files} agent={agent} note={note} isLeaving>
+      <Files agent={agent} files={files} />
     </Said>
   );
 }
@@ -840,7 +841,7 @@ function MarkedWords({
         aria-label={`View ${piece.name}`}
       >
         <span className="chip-picture">
-          <img src={urlOf(piece)} alt={piece.name} />
+          <ChipPicture key={piece.id} src={urlOf(piece)} alt={piece.name} />
         </span>
         <Chip.Label>Photo</Chip.Label>
       </Chip.Root>
@@ -879,7 +880,7 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
  */
 function useFileUrl(agent: string | undefined): (file: TimelineFile) => string {
   const shared = useSharedAgent(agent);
-  return (file) => localUrl(file.id) ?? fileUrl(file.id, shared);
+  return (file) => attachmentUrl(file, shared);
 }
 
 /** `agent` when it is another member's, through whom its files are read. */

@@ -1,20 +1,11 @@
 import { useCallback, useLayoutEffect } from "react";
 import type { RefObject } from "react";
-import { onForget } from "./kept.ts";
+import { ownerSignal } from "./owner.ts";
 
 type Place = RefObject<HTMLElement | null>;
 type Owner = { place: Place; stop: () => void };
 let current: Owner | undefined;
-let signedIn = new AbortController();
-
-onForget(() => {
-  signedIn.abort();
-  current?.stop();
-  signedIn = new AbortController();
-});
-
-/** The lifetime of the person making a recording, including while the last audio arrives after stopping. */
-export const recordingOwner = (): AbortSignal => signedIn.signal;
+ownerSignal.addEventListener("abort", () => current?.stop());
 
 type When = "call" | "recording" | "handoff";
 
@@ -39,7 +30,7 @@ const shown = (at: HTMLElement | null) =>
   at.checkVisibility({ visibilityProperty: true });
 
 function own(place: Place, kind: When, onLost: () => void) {
-  if ((kind !== "handoff" && document.hidden) || !shown(place.current)) {
+  if (ownerSignal.aborted || (kind !== "handoff" && document.hidden) || !shown(place.current)) {
     return undefined;
   }
   current?.stop();

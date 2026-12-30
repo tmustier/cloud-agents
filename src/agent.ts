@@ -164,6 +164,7 @@ import type { CatalogTool, Connector, Gate } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
+import { saveAttachments } from "./gmail-attachments";
 import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
 import {
   draftUpdate,
@@ -187,7 +188,9 @@ import {
   imageData,
   imagesExtension,
   imagesOf,
+  KEPT_IMAGES,
   providerWithImages,
+  r2ColdImages,
   readImagesSafely,
   SqlImageStore,
   waitForWriters,
@@ -682,6 +685,7 @@ export class Agent extends DurableObject<Env> {
   #piSession: SessionConnection | undefined;
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
+  #imageStore: SqlImageStore | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
@@ -917,7 +921,7 @@ export class Agent extends DurableObject<Env> {
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         this.#submissions = storage;
-        const images = new SqlImageStore(this.ctx.storage);
+        const images = this.#images();
         this.registry.install(imagesExtension(images));
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
@@ -954,6 +958,9 @@ export class Agent extends DurableObject<Env> {
             async (tool, args, api, context) => {
               const call = await signedGmail(tool, args, catalog, api, context);
               try {
+                if (tool.isOwn === true) {
+                  return await this.#saveAttachments(tool.connector, args, context);
+                }
                 return await this.#callConnector(call.tool, call.args, api, context);
               } catch (error) {
                 if (formatError(error).includes(notSignedIn(call.tool.connector))) {
@@ -2638,7 +2645,11 @@ export class Agent extends DurableObject<Env> {
 
   /** Public sandbox declarations for fictional choice tests, independent of this agent's owner and session. */
   choiceSurface(): ChoiceSurface {
-    const images = imagesExtension({ save() {}, read: () => [] });
+    const images = imagesExtension({
+      save() {},
+      async *read() {},
+      warm: async () => {},
+    });
     const tools = [
       ...(images.tools ?? []),
       ...(codingExtension().tools ?? []),
@@ -4489,7 +4500,7 @@ export class Agent extends DurableObject<Env> {
         if (typeof block === "string") {
           text += `\n${file.name}: ${block}`;
         } else {
-          images.push(storedBlock(block, new SqlImageStore(this.ctx.storage)));
+          images.push(storedBlock(block, this.#images()));
         }
         continue;
       }
@@ -4955,7 +4966,7 @@ export class Agent extends DurableObject<Env> {
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
-      withImageData: (entry) => withImageData(entry, new SqlImageStore(this.ctx.storage)),
+      withImageData: (entry) => withImageData(entry, this.#images()),
       onMessage: (text) => {
         this.#runAsked(text, true, true);
         this.ctx.waitUntil(this.#nameFromMessage(text));
@@ -5384,7 +5395,28 @@ export class Agent extends DurableObject<Env> {
 
   /** Keeps some of the image pieces this agent stored as base64 text as bytes instead; see `SqlImageStore.pack`. */
   packImages(limit: number, after: ChunkKey | null): ChunkKey | null {
-    return new SqlImageStore(this.ctx.storage).pack(limit, after ?? undefined) ?? null;
+    return this.#images().pack(limit, after ?? undefined) ?? null;
+  }
+
+  /**
+   * Moves a batch of the images that no request of this agent will send again to R2, all of them with `all`; first
+   * notes the order of those kept from before. Answers whether there are more to move.
+   */
+  async coolImages(all: boolean): Promise<boolean> {
+    const images = this.#images();
+    await images.register(this.#entriesBack(), KEPT_IMAGES);
+    return images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);
+  }
+
+  /** This agent's images, of which those no request will send again are kept in R2. */
+  #images(): SqlImageStore {
+    this.#imageStore ??= new SqlImageStore(
+      this.ctx.storage,
+      r2ColdImages(this.env.FILES, `images/${this.#selfId()}/`),
+      (work) => this.ctx.waitUntil(work),
+      () => this.#entriesBack(),
+    );
+    return this.#imageStore;
   }
 
   /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
@@ -5567,7 +5599,7 @@ export class Agent extends DurableObject<Env> {
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
-      : pictureAnswer(imageBytes(image, new SqlImageStore(this.ctx.storage)), image.mimeType);
+      : pictureAnswer(imageBytes(image, this.#images()), image.mimeType);
   }
 
   async #entry(id: number): Promise<EntryRecord | undefined> {
@@ -5749,6 +5781,25 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
+  async #saveAttachments(
+    connector: string,
+    args: JsonObject,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ToolExecutionResult> {
+    const gmail = this.ctx.exports.Egress({
+      props: { owner: await this.#owner(), agentId: this.#selfId(), target: connector },
+    });
+    return saveAttachments(args, {
+      list: (messageId) => gmail.gmailFiles(messageId),
+      fetch: (messageId, attachmentId) => gmail.gmailFile(messageId, attachmentId),
+      write: async (path, bytes) => {
+        await this.#sandboxReady();
+        const written = await this.#executionEnv().writeFile(path, bytes, context);
+        return written.ok ? undefined : written.error.message;
+      },
+    });
+  }
+
   async #callConnector(
     askedTool: CatalogTool,
     asked: JsonObject,

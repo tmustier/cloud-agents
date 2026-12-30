@@ -11,6 +11,16 @@ import { controlNameForOwner } from "./auth";
 import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
+import type { Connector } from "./connectors";
+import { isGmail } from "./connector-policy";
+import {
+  attachmentAddress,
+  fileBytes,
+  filesIn,
+  googleProblem,
+  messageAddress,
+} from "./gmail-attachments";
+import type { MailFiles } from "./gmail-attachments";
 import {
   buildsRequestAllowed,
   connectEntry,
@@ -24,7 +34,7 @@ import {
   leavesUntouched,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { formatError } from "./parse";
+import { formatError, parseJsonObject } from "./parse";
 import { mergedIn, pushesIn } from "./pushes";
 import type { Merge, Push } from "./pushes";
 import { parseKept } from "./keep-secret";
@@ -119,6 +129,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (connector === undefined || url.origin !== new URL(connector.url).origin) {
       return new Response("Forbidden", { status: 403 });
     }
+    return this.#signedIn(connector, url, request);
+  }
+
+  /** Sends a request with a connection's sign-in, renewed when it is refused. */
+  async #signedIn(connector: Connector, url: URL, request: Request): Promise<Response> {
+    const control = this.#control();
     const token = await control.connectorBearer(this.ctx.props.owner, connector.id);
     if (token === undefined) {
       return new Response(notSignedIn(connector.id), { status: 401 });
@@ -710,6 +726,32 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return results;
+  }
+
+  /** Asks Gmail itself with the sign-in that agents read email through, as Google's server for them hands out no files. */
+  async #readGmail(url: URL): Promise<Response> {
+    const { target = "" } = this.ctx.props;
+    const connector = await this.#control().connector(target);
+    if (connector === undefined || !isGmail(connector)) {
+      return new Response(`${target} is no connection to Gmail`, { status: 403 });
+    }
+    return this.#signedIn(connector, url, new Request(url));
+  }
+
+  /** The files of an email, for an agent whose `target` is a connection to Gmail. */
+  async gmailFiles(messageId: string): Promise<MailFiles> {
+    const response = await this.#readGmail(messageAddress(messageId));
+    return response.ok
+      ? { files: filesIn(parseJsonObject(await response.text())["payload"]) }
+      : { problem: await googleProblem(response) };
+  }
+
+  /** What is in one of them, or an answer that isn't ok and says why. */
+  async gmailFile(messageId: string, attachmentId: string): Promise<Response> {
+    const response = await this.#readGmail(attachmentAddress(messageId, attachmentId));
+    return response.ok
+      ? new Response(response.body?.pipeThrough(fileBytes()))
+      : new Response(await googleProblem(response), { status: response.status });
   }
 
   /** Sends a draft through the owner's own sign-in to Gmail, once, and only when they approved it. */

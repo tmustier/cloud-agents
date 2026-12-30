@@ -1,0 +1,245 @@
+/** Cloudflare Access wants the reader to sign in again, or another tab has replaced this sign-in. */
+export class SignedOut extends Error {
+  override name = "SignedOut";
+  readonly wasWriting =
+    typeof document !== "undefined" &&
+    Boolean(document.activeElement?.closest("[contenteditable], input, textarea"));
+  constructor(readonly elsewhere = false) {
+    super("You're signed out.");
+  }
+}
+
+const lifetime = new AbortController();
+/** One document belongs to one sign-in. Signing back in opens a new document. */
+export const ownerSignal = lifetime.signal;
+export let departure: SignedOut | undefined;
+function leave(reason: SignedOut): void {
+  departure = reason;
+  lifetime.abort(reason);
+}
+
+export function onDeparture(notify: () => void) {
+  ownerSignal.addEventListener("abort", notify, { once: true });
+  return () => ownerSignal.removeEventListener("abort", notify);
+}
+export const SESSION = "kept/list-session";
+type Session = { id: string; owner?: string };
+export let session: Session | undefined;
+let marker: string | undefined;
+let onDevice = false;
+
+function current(): string | undefined {
+  try {
+    return localStorage.getItem(SESSION) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sessionOf(raw: string | undefined): Session | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  try {
+    const saved: unknown = JSON.parse(raw);
+    if (
+      saved !== null &&
+      typeof saved === "object" &&
+      "id" in saved &&
+      typeof saved.id === "string"
+    ) {
+      const owner = "owner" in saved && typeof saved.owner === "string" ? saved.owner : undefined;
+      return { id: saved.id, ...(owner !== undefined && { owner }) };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/** Picks up the sign-in the other tabs know. */
+export function readDeviceSession(): void {
+  marker = current();
+  session = sessionOf(marker);
+  onDevice = session !== undefined;
+}
+
+/** Reserves a generation before even the first request, so a late response cannot revive it. */
+export function reserveSession(owner?: string): void {
+  if (ownerSignal.aborted) {
+    return;
+  }
+  const id =
+    session !== undefined && session.owner === undefined ? session.id : crypto.randomUUID();
+  session = { id, ...(owner !== undefined && { owner }) };
+  const next = JSON.stringify(session);
+  try {
+    localStorage.setItem(SESSION, next);
+    marker = next;
+    onDevice = true;
+  } catch {
+    marker = current();
+    onDevice = false;
+  }
+}
+
+/** Checks the device too: another tab may have changed it before the storage event was delivered. */
+export function stillSignedInHere(owner?: string): boolean {
+  if (!ownerSignal.aborted && session !== undefined) {
+    const now = current();
+    if (marker !== now) {
+      const confirmed = sessionOf(now);
+      if (confirmed && confirmed.id === session.id && session.owner === undefined) {
+        session = confirmed;
+        marker = now;
+        onDevice = true;
+      } else {
+        leave(new SignedOut(true));
+      }
+    }
+  }
+  if (
+    !ownerSignal.aborted &&
+    owner !== undefined &&
+    session?.owner !== undefined &&
+    session.owner !== owner
+  ) {
+    leave(new SignedOut());
+  }
+  return !ownerSignal.aborted;
+}
+
+export const holdsDevice = (): boolean => onDevice && stillSignedInHere();
+export const canPersist = (): boolean => !challenged && holdsDevice();
+
+export function forgetAll(): void {
+  if (stillSignedInHere()) {
+    leave(new SignedOut());
+  }
+}
+
+export function checkOwner(owner?: string): void {
+  if (!stillSignedInHere(owner)) {
+    ownerSignal.throwIfAborted();
+  }
+}
+
+export function forOwner(signal?: AbortSignal | null): AbortSignal {
+  checkOwner();
+  return signal ? AbortSignal.any([ownerSignal, signal]) : ownerSignal;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "storage",
+    ({ key }) => {
+      if (key === SESSION || key === null) {
+        stillSignedInHere();
+      }
+    },
+    { signal: ownerSignal },
+  );
+  window.addEventListener("pageshow", () => stillSignedInHere(), { signal: ownerSignal });
+}
+
+// agent-default (not a user rule): 2026-12-22
+export const TIMEOUT_MS = 30_000;
+let certified = false;
+let confirming: Promise<void> | undefined;
+let requests = new AbortController();
+export let challenged = false;
+
+/** Only a live answer identifies the writer. The device tells us whom to expect. */
+export function confirmOwner(owner: string): void {
+  if (typeof owner !== "string" || owner.length === 0) {
+    throw new TypeError("Couldn't confirm who is signed in.");
+  }
+  checkOwner(owner);
+  if (session !== undefined && session.owner === undefined) {
+    reserveSession(owner);
+  }
+  certified = true;
+}
+
+const refused = (response: Response) =>
+  response.status === 401 || response.type === "opaqueredirect";
+const WHO = "/api/whoami";
+
+async function verify(): Promise<void> {
+  const response = await fetchForOwner(WHO, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const person: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
+  if (
+    typeof person !== "object" ||
+    person === null ||
+    !("owner" in person) ||
+    typeof person.owner !== "string"
+  ) {
+    throw new TypeError("Couldn't confirm who is signed in.");
+  }
+  confirmOwner(person.owner);
+  challenged = false;
+}
+
+function confirm(): Promise<void> {
+  confirming ??= verify().finally(() => {
+    confirming = undefined;
+  });
+  return confirming;
+}
+
+/** An initial write from a cached page or a request after a refusal waits for the current login. */
+export function beforeRequest(writing: boolean): Promise<void> | undefined {
+  checkOwner();
+  return challenged || (writing && !certified && session !== undefined) ? confirm() : undefined;
+}
+
+/** The Worker compares this with the actual sign-in before acting, even on a retry. */
+export function ownerHeaders(init?: HeadersInit): Headers {
+  const headers = new Headers(init);
+  if (session?.owner !== undefined) {
+    headers.set("x-page-owner", encodeURIComponent(session.owner));
+  }
+  return headers;
+}
+
+/** A resource may refuse a request without the whole page having lost its sign-in. */
+export async function checkAccess(response: Response, signal: AbortSignal): Promise<void> {
+  checkOwner();
+  signal.throwIfAborted();
+  if (refused(response) && !challenged) {
+    challenged = true;
+    certified = false;
+    const previous = requests;
+    requests = new AbortController();
+    previous.abort(new TypeError("Checking who is signed in."));
+  }
+  if (challenged) {
+    await confirm();
+    if (refused(response)) {
+      throw new TypeError("The server refused this request. Try again.");
+    }
+  }
+}
+
+export async function fetchForOwner(url: string, init: RequestInit = {}): Promise<Response> {
+  const identity = url === WHO;
+  const writing = init.method !== undefined && init.method !== "GET";
+  const wait = identity ? undefined : beforeRequest(writing);
+  if (wait !== undefined) {
+    await wait;
+  }
+  const owner = forOwner(init.signal);
+  const signal = identity || writing ? owner : AbortSignal.any([owner, requests.signal]);
+  signal.throwIfAborted();
+  const headers = url.startsWith("/api/") ? ownerHeaders(init.headers) : new Headers(init.headers);
+  const response = await fetch(url, { ...init, headers, redirect: "manual", signal });
+  if (identity) {
+    if (refused(response)) {
+      forgetAll();
+    }
+    checkOwner();
+  } else {
+    await checkAccess(response, signal);
+  }
+  return response;
+}
