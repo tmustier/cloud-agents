@@ -3909,7 +3909,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const row = list.agents.find(one => one.id === "${id}");
         const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: "Chat "+i, pinned: true}));
         window.fetch = async (input, init) => {
-          if (String(input) !== "/api/list") return real(input, init);
+          if (String(input).split("?")[0] !== "/api/list") return real(input, init);
           if (window.fail) throw new TypeError("offline");
           if (window.hold) await new Promise(resolve => { window.releaseOld = resolve; });
           return Response.json({ agents, approvals: [] });

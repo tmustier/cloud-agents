@@ -1,4 +1,5 @@
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
+import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
@@ -306,7 +307,10 @@ export const api = {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
-  list: () => read<{ agents: Array<AgentRow>; approvals: Array<Approval> }>("/list"),
+  list: (cursor?: string) =>
+    read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
+      cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
+    ),
   snapshot: async (
     id: string,
     signal?: AbortSignal,
