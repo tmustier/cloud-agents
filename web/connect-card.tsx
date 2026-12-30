@@ -4,7 +4,7 @@ import { api } from "./api.ts";
 import { AskCard } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";
 import { canComeBack } from "./home-screen.tsx";
-import { useAction } from "./hooks.ts";
+import { useAction, useStillHere } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
 type SignInAsk = AgentAsk & { connect: AskedSignIn };
@@ -25,6 +25,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
   const { agent, ask } = props;
   const { connector, purpose, client, service = connector, serviceId = connector } = ask.connect;
   const signIn = useAction();
+  const stillHere = useStillHere();
   return (
     <AskCard {...props} label="Sign-in">
       {(skip) => (
@@ -48,6 +49,9 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
                     for: purpose,
                     returns: canComeBack,
                   });
+                  if (!stillHere()) {
+                    return;
+                  }
                   if (authUrl === undefined) {
                     throw new Error(`${service} gave no page to sign in on.`);
                   }
