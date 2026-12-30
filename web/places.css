@@ -253,6 +253,8 @@ main > .place {
 
 .sky svg {
   inline-size: 46px;
+  block-size: auto;
+  margin: 0;
   overflow: visible;
   opacity: 0.5;
 }
@@ -433,6 +435,19 @@ main > .place {
 
   .sky > span {
     animation: drift 14s ease-in-out infinite alternate;
+  }
+
+  /* agent-default (not a user rule): 2026-12-30 — how long a round of the balls takes here: slower than in a list, and no two alike. */
+  .sky .busy {
+    --round: 2s;
+  }
+
+  .sky > :nth-child(2) .busy {
+    --round: 1.7s;
+  }
+
+  .sky > :nth-child(3) .busy {
+    --round: 2.3s;
   }
 
   .sky > :nth-child(2) {

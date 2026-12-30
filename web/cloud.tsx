@@ -47,7 +47,7 @@ function SmallEyes() {
   );
 }
 
-/** The same cloud as small as a letter, for an agent at work: it juggles, and its eyes follow the balls over its head. */
+/** The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls over its head. */
 export function BusyCloud() {
   return (
     <svg className="small-cloud busy" viewBox="15 19 71 60" aria-hidden="true">

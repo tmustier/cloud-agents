@@ -1377,16 +1377,20 @@ p.under {
     animation: look-about 4s step-end infinite;
   }
 
+  .busy {
+    --round: 1.2s;
+  }
+
   .busy > .look {
-    animation: look-round 1.2s linear infinite;
+    animation: look-round var(--round) linear infinite;
   }
 
   .busy > .paws > * {
-    animation: toss 600ms ease-in-out infinite;
+    animation: toss calc(var(--round) / 2) ease-in-out infinite;
   }
 
   .busy > .paws > :last-child {
-    animation-delay: -300ms;
+    animation-delay: calc(var(--round) / -4);
   }
 
   .squeezed {
@@ -1402,15 +1406,15 @@ p.under {
   }
 
   .balls > * {
-    animation: juggle 1.2s linear infinite;
+    animation: juggle var(--round) linear infinite;
   }
 
   .balls > :nth-child(2) {
-    animation-delay: -400ms;
+    animation-delay: calc(var(--round) / -3);
   }
 
   .balls > :nth-child(3) {
-    animation-delay: -800ms;
+    animation-delay: calc(var(--round) / -1.5);
   }
 
   .small-cloud .arm {

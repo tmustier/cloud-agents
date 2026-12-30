@@ -16,7 +16,7 @@ import { archivePlan } from "./archive.ts";
 import { ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
-import { Cloud, Loading } from "./cloud.tsx";
+import { BusyCloud, Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
 import { storedDraft, storeDraft } from "./draft.ts";
@@ -185,7 +185,7 @@ export function FocusView({
       <div className="sky" aria-hidden="true">
         {working.slice(0, MOST_DRIFTING).map((name) => (
           <span key={name}>
-            <Cloud mood="open" />
+            <BusyCloud />
             <span>{name}</span>
           </span>
         ))}

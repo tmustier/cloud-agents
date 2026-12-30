@@ -48,6 +48,8 @@ Agents are told to show something with every result and question, and to draw wh
 
 **Going between cards.** Swipe left for the next card and right for the one before, or press the arrows, J or K. Nothing is settled by that. From the first card a swipe right shows the menu. Once a card is settled, the first one that wasn’t passed comes next, then those that were.
 
+**The sky.** Up to three agents at work drift by behind the card, juggling as they do in the list but slower, each at its own pace. With nothing left to look at, each has its name under it.
+
 Every card has “Open thread” and “Later”, which puts its family off. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
 
 **A new agent.** On a phone the + of Threads is under the card, in the same place as there: a press opens New agent, a hold shows the projects, and a pull to the left listens. Back returns to the card. Once something is sent, Threads shows it at work. The row with the + and the arrows makes room while something is written in the card. On a computer the + is above the list beside Focus.
