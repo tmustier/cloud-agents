@@ -33,6 +33,13 @@ describe("the room a page takes above a phone's keyboard", () => {
     expect(roomAbove(told({ ...iPhone, left: 812 })).height).toBeUndefined();
   });
 
+  it("keeps the page usable while a turn still reports the portrait keyboard", () => {
+    const turning = { whole: 402, left: 402 - 396, wasTurned: true };
+    expect(roomAbove(told(turning))).toEqual({ height: 201, isOnGlass: false });
+    expect(roomAbove(told({ ...turning, kept: 292 }))).toEqual({ height: 110, isOnGlass: false });
+    expect(roomAbove(told({ ...turning, left: 110 }))).toEqual({ height: 110, isOnGlass: true });
+  });
+
   it("is never under a keyboard as high as the one kept, whatever iOS says once the device was turned", () => {
     for (const { whole, kept } of PAGES) {
       for (const left of said(whole).filter((one) => one < whole)) {
