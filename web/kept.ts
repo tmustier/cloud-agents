@@ -5,6 +5,7 @@ import type { SignInRow } from "../src/models.ts";
 import type { Limits } from "../src/plan-limits.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
+import { earlierContextOf } from "../src/earlier-context.ts";
 import type { UsageReport } from "../src/usage.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
@@ -170,18 +171,55 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+function knownOf(source: Known): Known {
+  const { entries, earlier, opening, prompt, beforePrompt, gaps } = source;
+  return {
+    entries,
+    ...(earlier !== undefined && { earlier }),
+    ...(opening !== undefined && { opening }),
+    ...(prompt !== undefined && { prompt }),
+    ...(beforePrompt !== undefined && { beforePrompt }),
+    ...(gaps !== undefined && gaps.length > 0 && { gaps }),
+  };
+}
+
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
-export function endOf({ entries, earlier }: Known): Known {
+export function endOf(known: Known): Known {
+  const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
   let room = DEVICE_CHAT_CHARS;
   let from = entries.length;
   while (from > 0) {
     room -= JSON.stringify(entries[from - 1]).length;
     if (room < 0) {
-      return { entries: entries.slice(from), earlier: entries[from - 1]?.id };
+      const keptEntries = entries.slice(from);
+      const nextEarlier = entries[from - 1]?.id;
+      const dropped = entries.slice(0, from);
+      const isHelper =
+        opening?.source === "agent" || prompt?.source === "agent" || entries[0]?.source === "agent";
+      const older = [
+        ...(opening !== undefined ? [opening] : []),
+        ...(prompt !== undefined && prompt.id !== opening?.id ? [prompt] : []),
+        ...dropped,
+      ];
+      const context = earlierContextOf(older, keptEntries[0], isHelper);
+      const firstKept = keptEntries[0]?.id ?? Number.POSITIVE_INFINITY;
+      const keptGaps = gaps?.filter((gap) => gap.after >= firstKept);
+      return knownOf({
+        entries: keptEntries,
+        earlier: nextEarlier,
+        opening: context.opening ?? opening,
+        prompt: context.prompt,
+        beforePrompt:
+          context.prompt !== undefined
+            ? (context.beforePrompt ??
+              (context.prompt.id === prompt?.id ? beforePrompt : undefined))
+            : undefined,
+        gaps: keptGaps,
+      });
     }
     from -= 1;
   }
-  return { entries, earlier };
+  return knownOf({ entries, earlier, opening, prompt, beforePrompt, gaps });
 }
 
 function persistChatNow(id: string): void {
@@ -287,9 +325,8 @@ function ensureBoot(): void {
     if (boot.chat !== undefined) {
       const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
       if (timeline !== undefined) {
-        const { entries, earlier } = timeline;
         const row = boot.agents?.find((one) => one.id === boot.chat?.id);
-        keep(boot.chat.id, { timeline, known: { entries, earlier } }, row?.updatedAt, "now");
+        keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
     }
@@ -328,9 +365,10 @@ export function kept(id: string): KeptChat | undefined {
   }
   const found = readJson<DeviceChat>(CHAT_PREFIX + id);
   if (Array.isArray(found?.entries) && found.live !== undefined) {
-    const { entries, earlier, live } = found;
-    const timeline = { entries, live, ...(earlier !== undefined && { earlier }) };
-    const clean = stripLive({ timeline, known: { entries, earlier } });
+    const known = knownOf(found);
+    const { gaps: _gaps, ...timelineKnown } = known;
+    const timeline: Timeline = { ...timelineKnown, live: found.live };
+    const clean = stripLive({ timeline, known });
     chats.set(id, clean);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
@@ -387,13 +425,7 @@ export async function fetchAhead(
       const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
-        const { entries, earlier } = timeline;
-        keep(
-          id,
-          { timeline, known: { entries, earlier } },
-          updatedAt,
-          isPersisted ? "now" : "never",
-        );
+        keep(id, { timeline, known: knownOf(timeline) }, updatedAt, isPersisted ? "now" : "never");
       }
     } catch {
       // Opening the chat reads it again and shows what is wrong.

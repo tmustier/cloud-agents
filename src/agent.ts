@@ -282,6 +282,8 @@ import { EntryView } from "./entry-view";
 import { lastSaid } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
+import { earlierContext } from "./earlier-context";
+import type { EarlierContext } from "./earlier-context";
 import {
   TimelineFeed,
   toTimelineEntries,
@@ -386,6 +388,12 @@ const notRun = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
   isError: true,
 });
+
+async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
+  for await (const entry of rows) {
+    yield* toTimelineEntries([entry]);
+  }
+}
 
 export const ChildResult = defineSignal({
   name: "agent.child_result",
@@ -5244,8 +5252,9 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async *#entriesBack(): AsyncGenerator<EntryRecord> {
-    let max: EntryId | undefined;
+  async *#entriesBack(from?: number): AsyncGenerator<EntryRecord> {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+    let max: EntryId | undefined = from === undefined ? undefined : (from as EntryId);
     for (;;) {
       const { items, next } = await this.harness
         .session()
@@ -5327,12 +5336,44 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  async #earlierContext(
+    entries: ReadonlyArray<TimelineEntry>,
+    earlier: number | undefined,
+  ): Promise<EarlierContext> {
+    if (earlier === undefined) {
+      return {};
+    }
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const isHelper = record?.parentId !== undefined;
+    const fromStart = async function* (pages: AsyncIterable<ReadonlyArray<EntryRecord>>) {
+      for await (const page of pages) {
+        for (const entry of page) {
+          if (Number(entry.id) > earlier) {
+            return;
+          }
+          yield* toTimelineEntries([entry]);
+        }
+      }
+    };
+    return earlierContext(
+      entries[0],
+      earlier,
+      isHelper,
+      fromStart(this.#history()),
+      toTimelineEntryStream(this.#entriesBack(earlier)),
+    );
+  }
+
   /** The newest entries and live state as a single snapshot, without holding a stream open. */
   async timelineSnapshot(): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
     const watch = await this.harness.session().watch();
     try {
       const event = new TimelineFeed().snapshot(watch.value);
-      return { ...event, live: await this.#withTimes(event.live) };
+      const [live, context] = await Promise.all([
+        this.#withTimes(event.live),
+        this.#earlierContext(event.entries, event.earlier),
+      ]);
+      return { ...event, ...context, live };
     } finally {
       await watch.stop();
     }
@@ -5366,10 +5407,15 @@ export class Agent extends DurableObject<Env> {
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
-          const told =
-            event.live === undefined
-              ? event
-              : { ...event, live: await this.#withTimes(event.live) };
+          const context =
+            event.type === "snapshot"
+              ? await this.#earlierContext(event.entries, event.earlier)
+              : undefined;
+          const told = {
+            ...event,
+            ...context,
+            ...(event.live !== undefined && { live: await this.#withTimes(event.live) }),
+          };
           await writer.write(encoder.encode(`data: ${JSON.stringify(told)}\n\n`));
         })
         .catch(() => {});
@@ -5428,7 +5474,8 @@ export class Agent extends DurableObject<Env> {
       { maxEntryId: through as EntryId },
       TIMELINE_PAGE + 1,
     );
-    return toTimelinePage(items, TIMELINE_PAGE);
+    const page = toTimelinePage(items, TIMELINE_PAGE);
+    return { ...page, ...(await this.#earlierContext(page.entries, page.earlier)) };
   }
 
   /** The durable task whose settled result the reader opened. */

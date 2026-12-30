@@ -1030,6 +1030,23 @@ main > .place {
     font-size: var(--text-body);
   }
 
+  .place-menu .place-link[data-over],
+  .place-menu > div .place-link[data-over] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .place-menu .place-link[data-over] svg,
+  .place-menu .place-link[data-over] .count:not([data-asks]) {
+    color: inherit;
+  }
+
+  [data-menu-button] {
+    position: relative;
+    overflow: clip;
+    touch-action: none;
+  }
+
   .place-menu .add-steps {
     display: grid;
     gap: 8px;
