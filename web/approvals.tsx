@@ -81,7 +81,7 @@ export function ApprovalCards({
     if (leaving.length === 0) {
       return undefined;
     }
-    const timer = setTimeout(() => setLeaving([]), EXIT_MS);
+    const timer = setTimeout(() => setLeaving((now) => (now === leaving ? [] : now)), EXIT_MS);
     return () => clearTimeout(timer);
   }, [leaving]);
   return (

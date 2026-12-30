@@ -4680,6 +4680,11 @@ img[data-awaited] {
   color: var(--quiet);
 }
 
+.letter [data-hidden-in-mail] {
+  outline: 1px dashed var(--warning);
+  padding-inline: 2px;
+}
+
 .letter-line {
   display: flex;
   align-items: baseline;
@@ -8548,6 +8553,80 @@ button.setup-line:is(:active, [data-popup-open]) {
   .file-text[data-asks] :is([data-line], tbody tr):hover {
     box-shadow: inset 2px 0 var(--semantic-color-focus-ring);
   }
+}
+
+.file-document img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.file-document {
+  overflow-x: auto;
+}
+
+.file-document :is(ul, ol) {
+  padding-inline-start: 24px;
+}
+
+.file-document table {
+  border-collapse: collapse;
+}
+
+.file-document :is(td, th) {
+  padding: 8px 10px;
+  border: var(--line);
+  overflow-wrap: normal;
+  text-align: start;
+  vertical-align: top;
+}
+
+.file-document :is(td, th) > * {
+  margin-block: 0;
+}
+
+.file-document :is(td, th) > * + * {
+  margin-block-start: 8px;
+}
+
+.file-text[data-look="sheets"] {
+  max-inline-size: none;
+  padding-inline: 0;
+}
+
+.file-text[data-look="sheets"] h2 {
+  padding: 16px 16px 8px;
+  font-size: var(--text-head);
+  font-weight: 600;
+}
+
+.file-table [data-row]::before,
+.file-table [data-letters]::before {
+  display: table-cell;
+  color: var(--quiet);
+  content: attr(data-letters);
+}
+
+.file-table [data-row]::before {
+  padding: 8px 4px 8px 16px;
+  border-block-end: var(--line);
+  content: attr(data-row);
+  font-size: var(--text-label);
+  text-align: end;
+}
+
+.file-table [data-row] > td {
+  min-inline-size: 64px;
+  padding-inline-start: 12px;
+}
+
+.file-text[data-look="sheets"] table {
+  inline-size: max-content;
+}
+
+.file-table [data-number] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 ::highlight(commented) {

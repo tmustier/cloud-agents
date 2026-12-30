@@ -24,6 +24,10 @@ const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
   recordTestCopy: vi.fn<(agentId: string, worker: string) => Promise<void>>(async () => {}),
+  testCopyOwner: vi.fn<
+    (worker: string) => Promise<{ agentId: string; deployedAt: number | null } | undefined>
+  >(async () => undefined),
+  agentRepo: vi.fn<(agentId: string) => Promise<string | undefined>>(async () => undefined),
   recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
@@ -98,7 +102,13 @@ async function send(
   };
   const egress = new Egress(
     fake<ExecutionContext<EgressProps>>(context),
-    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a", FILES: files, ...deployment }),
+    fake<Env>({
+      OWNER: "ada",
+      ACCOUNT_ID: "a",
+      ANSWER_CHECK_REPOS: "tmustier/cloud-agents",
+      FILES: files,
+      ...deployment,
+    }),
   );
   const response = await egress.fetch(
     typeof url === "string" ? new Request(url, { headers }) : url,
@@ -109,6 +119,8 @@ async function send(
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   control.recordEgress.mockClear();
+  control.testCopyOwner.mockReset().mockResolvedValue(undefined);
+  control.agentRepo.mockReset().mockResolvedValue(undefined);
   control.agentSecretHosts.mockImplementation(async () => secretHosts(secrets));
   control.agentSecretHeaders.mockImplementation(async (_, host, path) =>
     secretHeaders(secrets, { host, path }),
@@ -375,6 +387,87 @@ describe("a sandbox's requests", () => {
     const { request, response } = await send("https://api.pay.example/v1/");
     expect(request).toBeUndefined();
     expect(response.status).toBe(502);
+  });
+
+  it("restricts Workers Builds secrets to reads and retries", async () => {
+    const builds = [
+      {
+        name: "CLOUDFLARE_BUILDS_TOKEN",
+        value: "builds-secret",
+        updatedAt: 1,
+        use: parseSecretUse({
+          kind: "proxy",
+          hosts: ["api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/builds/"],
+        }),
+      },
+    ];
+    control.agentSecretHosts.mockResolvedValue(secretHosts(builds));
+    control.agentSecretHeaders.mockImplementation(async (_, host, path) =>
+      secretHeaders(builds, { host, path }),
+    );
+    const base =
+      "https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/builds";
+    const read = await send(`${base}/workers/cloud-agents/builds`);
+    expect(read.response.status).toBe(200);
+    expect(read.request?.headers.get("authorization")).toBe("Bearer builds-secret");
+    const retry = await send(new Request(`${base}/builds/build-123/retry`, { method: "POST" }));
+    expect(retry.response.status).toBe(200);
+    const patch = await send(
+      new Request(`${base}/workers/cloud-agents`, { method: "PATCH", body: "{}" }),
+    );
+    expect(patch.response.status).toBe(403);
+    expect(patch.request).toBeUndefined();
+  });
+
+  it("never injects E2B_API_KEY into sandbox requests to api.e2b.dev", async () => {
+    const e2b = [
+      {
+        name: "E2B_API_KEY",
+        value: "e2b-account-secret",
+        updatedAt: 1,
+        use: parseSecretUse({
+          kind: "proxy",
+          hosts: ["api.e2b.dev"],
+          header: "X-API-Key: {secret}",
+        }),
+      },
+    ];
+    control.agentSecretHosts.mockResolvedValue(secretHosts(e2b));
+    control.agentSecretHeaders.mockImplementation(async (_, host, path) =>
+      secretHeaders(e2b, { host, path }),
+    );
+    const { request, response } = await send("https://api.e2b.dev/v2/sandboxes");
+    expect(response.status).toBe(200);
+    expect(request?.headers.get("x-api-key")).toBeNull();
+  });
+
+  it("blocks unrelated sandboxes from pushing to the live service repository with the general GitHub login", async () => {
+    control.agentRepo.mockResolvedValue("tmustier/other-repo");
+    const push = await send(
+      new Request("https://github.com/tmustier/cloud-agents.git/git-receive-pack", {
+        method: "POST",
+      }),
+    );
+    expect(push.response.status).toBe(403);
+    expect(push.request).toBeUndefined();
+    const refPatch = await send(
+      new Request("https://api.github.com/repos/tmustier/cloud-agents/git/refs/heads/release", {
+        method: "PATCH",
+        body: "{}",
+      }),
+    );
+    expect(refPatch.response.status).toBe(403);
+    expect(refPatch.request).toBeUndefined();
+    const read = await send("https://api.github.com/repos/tmustier/cloud-agents");
+    expect(read.response.status).toBe(200);
+    control.agentRepo.mockResolvedValue("tmustier/cloud-agents");
+    const ownPush = await send(
+      new Request("https://github.com/tmustier/cloud-agents.git/git-receive-pack", {
+        method: "POST",
+      }),
+    );
+    expect(ownPush.response.status).toBe(200);
+    expect(ownPush.request?.headers.get("authorization")).toMatch(/^Basic /);
   });
 });
 

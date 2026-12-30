@@ -549,12 +549,14 @@ export function Whole({
             {file === undefined ? (
               <p className="quiet">No picture for this one</p>
             ) : isLivePage(file.contentType) ? (
-              <LivePage
-                id={file.id}
-                src={livePageUrl(file.id, agent)}
-                name={file.name}
-                option={options[shown.includes(look) ? look : (shown[0] ?? 0)]?.label}
-              />
+              <LiveAnswersContext value={undefined}>
+                <LivePage
+                  id={file.id}
+                  src={livePageUrl(file.id, agent)}
+                  name={file.name}
+                  option={options[shown.includes(look) ? look : (shown[0] ?? 0)]?.label}
+                />
+              </LiveAnswersContext>
             ) : (
               <Large
                 src={fileUrl(file.id, agent)}

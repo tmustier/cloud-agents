@@ -33,7 +33,7 @@ stateDiagram-v2
 
 The address ends in `/changes`. Below 1200 px the panel covers the chat and has a back arrow and “Chat”, “Files” and “Desktop”. At 860–1199 the list still shows. From 1200 px the panel shares a column with tabs for other available views, including Desktop. “Close” returns that space to the chat. The wide preference can reopen Changes for another agent that has changed files.
 
-“Sent” has the pictures an agent sent in a strip, which open in the viewer, and a line for each other file with its kind, size and age, which downloads it. It leaves out what went to another agent and what a map or a picture of the desktop is made of. The page can show a recent reading while it fetches another. The round arrow reads again, and its title says how old the reading is: “read” from the running sandbox, or “saved” earlier. A failed request leaves the previous files visible with the notice, if there were any.
+“Sent” has the pictures an agent sent in a strip, which open in the viewer, and a line for each other file with its kind, size and age, which opens it ([Reading a file](made-things.md#reading-a-file)). It leaves out what went to another agent and what a map or a picture of the desktop is made of. The page can show a recent reading while it fetches another. The round arrow reads again, and its title says how old the reading is: “read” from the running sandbox, or “saved” earlier. A failed request leaves the previous files visible with the notice, if there were any.
 
 ### Ending at once
 

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import { useAction } from "./hooks.ts";
+import { SetUpByAgent } from "./set-up-by-agent.tsx";
 import { Notice } from "./notice.tsx";
 import { SaveForm } from "./settings-part.tsx";
 
@@ -171,12 +172,15 @@ const isWhole = (app: OwnApp) => Object.values(trimmed(app)).every((part) => par
 
 /** The steps to the owner's own sign-in to Gmail, which sends what they approve. */
 export function SenderForm({
+  id,
   setup: { redirectUri, setup },
   typed,
   onType,
   give,
   onClose,
 }: {
+  /** The connection to Gmail it sends for. */
+  id: string;
   setup: SenderSetup;
   typed: OwnApp | undefined;
   onType: (app: OwnApp) => void;
@@ -188,6 +192,12 @@ export function SenderForm({
     setApp(next);
     onType(next);
   };
+  const [isByHand, setByHand] = useState(typed !== undefined);
+  if (!isByHand) {
+    return (
+      <SetUpByAgent id={id} purpose="send" onByHand={() => setByHand(true)} onClose={onClose} />
+    );
+  }
   return (
     <Form
       label="Sign in to Google"
@@ -218,12 +228,15 @@ export function SenderForm({
 
 /** The steps to make an app of your own at a provider, whose id and secret go in here. */
 export function OwnAppForm({
+  id,
   needed,
   typed,
   onType,
   give,
   onClose,
 }: {
+  /** The connection it is for. */
+  id: string;
   needed: NeededApp;
   typed: OwnApp | undefined;
   onType: (app: OwnApp) => void;
@@ -236,6 +249,12 @@ export function OwnAppForm({
     onType(next);
   };
   const other = useAction();
+  const [isByHand, setByHand] = useState(typed !== undefined);
+  if (!isByHand) {
+    return (
+      <SetUpByAgent id={id} purpose="agents" onByHand={() => setByHand(true)} onClose={onClose} />
+    );
+  }
   return (
     <Form
       label={`Sign in to ${needed.name}`}

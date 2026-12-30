@@ -526,7 +526,7 @@ function Card({
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
   const isTold = item.kind === "result" || item.kind === "said";
-  const hasReply = isTold || item.kind === "failure";
+  const hasReply = item.kind !== "approval";
   const reply = () => setReplying(true);
   const { report } = useHeld();
   const gotIt = () => {
