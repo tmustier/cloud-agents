@@ -80,6 +80,21 @@ const SCENES = {
   "list, idle": { path: "/", act: () => sleep(WATCH_MS) },
   "focus, idle": { path: "/focus", act: () => sleep(WATCH_MS) },
   "list, scrolling": { path: "/threads", act: scroll(".scroll, main, .list") },
+  "chat, opening long history": {
+    path: "/threads",
+    act: async (page) => {
+      await page.run(
+        `history.pushState(null, "", "/a/long"); dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+      await until(
+        page,
+        `document.querySelector(".chat .rows .spoken") !== null && !document.querySelector(".chat .cover")`,
+      );
+      await page.run(
+        `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+      );
+    },
+  },
   "chat, idle": { path: "/a/long", ready: `${BOX} !== null`, act: () => sleep(WATCH_MS) },
   "chat, scrolling": {
     path: "/a/long",

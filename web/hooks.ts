@@ -3,6 +3,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
+import { onSecond } from "./seconds.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -617,22 +619,22 @@ export function useAgents() {
  * before shows at once as it was then, and `isFromBefore` until it is read again.
  */
 export function useTimeline(id: string) {
-  const [timeline, setTimeline] = useState(() => kept(id)?.timeline);
-  const [known, setKnown] = useState(() => kept(id)?.known);
+  const [chat, setChat] = useState(() => kept(id));
+  const currentTimeline = useEffectEvent(() => chat?.timeline);
   const [problem, setProblem] = useState<Problem>();
   const [fresh, setFresh] = useState(() => isBootedChat(id));
-  const [isFromBefore, setFromBefore] = useState(() => kept(id) !== undefined && !isBootedChat(id));
+  const [isFromBefore, setFromBefore] = useState(() => chat !== undefined && !fresh);
   const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
-    if (timeline !== undefined && known !== undefined) {
-      keep(id, { timeline, known });
+    if (chat !== undefined) {
+      keep(id, chat);
     }
-  }, [id, timeline, known]);
+  }, [id, chat]);
 
   useEffect(() => {
     const ended = new AbortController();
     let attempt = new AbortController();
-    let current = kept(id)?.timeline;
+    let current = currentTimeline();
     let due: ReturnType<typeof setTimeout> | undefined;
     let wake = () => {};
     let warm = claimWarmStream(id);
@@ -640,9 +642,15 @@ export function useTimeline(id: string) {
       clearTimeout(due);
       due = undefined;
       if (current !== undefined && !ended.signal.aborted) {
-        const { entries, earlier } = current;
-        setTimeline(current);
-        setKnown((before) => joinKnown(before, { entries, earlier }));
+        const timeline = current;
+        const { entries, earlier } = timeline;
+        setChat((before) => ({
+          timeline,
+          known:
+            before?.timeline.entries === entries
+              ? before.known
+              : joinKnown(before?.known, { entries, earlier }),
+        }));
       }
     };
     const state = {
@@ -689,8 +697,8 @@ export function useTimeline(id: string) {
         );
         for await (const event of readTimelineEvents(heard)) {
           current = applyTimelineEvent(current, event);
-          setProblem(undefined);
           if (event.type === "snapshot") {
+            setProblem(undefined);
             draw();
             setFresh(!ended.signal.aborted);
             setFromBefore(false);
@@ -760,11 +768,13 @@ export function useTimeline(id: string) {
   const earlier = useCallback(
     async (through: number) => {
       const page = await api.earlier(id, through);
-      setKnown((now) => (now?.earlier === through ? withPage(now, page) : now));
+      setChat((now) =>
+        now?.known.earlier === through ? { ...now, known: withPage(now.known, page) } : now,
+      );
     },
     [id],
   );
-  return { live: timeline?.live, known, problem, earlier, fresh, isFromBefore };
+  return { live: chat?.timeline.live, known: chat?.known, problem, earlier, fresh, isFromBefore };
 }
 
 /**
@@ -931,9 +941,6 @@ export function useAction(report?: (problem: Problem) => void) {
 /** The time, told each second. */
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => onSecond(setNow), []);
   return now;
 }

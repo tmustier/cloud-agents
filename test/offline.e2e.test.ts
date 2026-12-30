@@ -5017,6 +5017,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await key("r");
       await until(`document.activeElement === ${BOX}`);
       await page.type("j2e");
+      expect(
+        (await page.run(`getComputedStyle(document.querySelector(".chat > .scroll")).contain`))
+          .value,
+      ).toContain("size");
+      expect(
+        (
+          await page.run(
+            `document.querySelector('.field textarea[aria-hidden="true"]')?.getClientRects().length ?? 0`,
+          )
+        ).value,
+      ).toBe(0);
       expect((await page.run(`${BOX}.innerText`)).value).toContain("j2e");
       await key("Escape");
       await until(`document.activeElement !== ${BOX}`);

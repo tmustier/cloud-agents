@@ -1791,7 +1791,7 @@ p.under {
   margin: 0;
 }
 
-.rows:has(> .cover) {
+.rows[data-cover] {
   min-block-size: 100%;
 }
 
@@ -1837,7 +1837,7 @@ p.under {
 }
 
 /* Beside what it asks or plans, which says more, it takes one line. */
-.rows:has(.agent-plan, .questions, .approval) > .cover {
+.cover:has(~ :is(.agent-plan, .questions, .approval), ~ * :is(.questions, .approval)) {
   grid-template-columns: auto 1fr;
   justify-items: start;
   align-items: center;
@@ -5764,6 +5764,10 @@ button.view-head:active,
   margin-block-start: -8px;
 }
 
+.chat > .scroll {
+  contain: size;
+}
+
 .dock {
   position: relative;
   flex: none;
@@ -6391,6 +6395,11 @@ button.view-head:active,
   background: color-mix(in srgb, var(--fill) 45%, var(--semantic-color-background-canvas));
 }
 
+/* Elanor mirrors each keystroke into a visually hidden textarea for native forms. */
+.field textarea[aria-hidden="true"] {
+  display: none;
+}
+
 .field > [role="presentation"] {
   --composer-padding: 0px;
   --composer-prompt-padding: 8px;
@@ -6879,7 +6888,7 @@ dialog.later {
   }
 
   .said:not([data-acts]):not([data-leaving]) > .acts,
-  .spoken:not([data-acts]):has(~ .spoken) > .acts {
+  .spoken:not([data-acts]):nth-last-child(n + 2 of .spoken) > .acts {
     display: none;
   }
 }
@@ -8242,8 +8251,8 @@ button.number {
   }
 
   :where(
-    .scroll:has(> .drag-strip)
-      > .rows
+    .drag-strip
+      + .rows
       :is(
         a,
         button,
