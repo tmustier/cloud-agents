@@ -7,7 +7,7 @@ import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules";
 
 it("keeps a failing case when the next run passes, without recording test data or credentials", () => {
   const cwd = mkdtempSync(join(tmpdir(), "check-"));
-  const run = (code: number) =>
+  const run = (code: number, check = "test:e2e") =>
     spawnSync(
       process.execPath,
       [
@@ -16,6 +16,11 @@ it("keeps a failing case when the next run passes, without recording test data o
         `
       console.log("Sign in with token fictional-preview-token");
       if (${code}) {
+        if (process.env.npm_lifecycle_event === "test:ui") {
+          console.log("✗ aPressIsHeard");
+          console.log("UI evidence: test-ui-run1/output.log");
+          process.exit(${code});
+        }
         console.error("\\u001b[31m FAIL \\u001b[0m test/jobs.test.ts > restores job for private@example.org");
         console.error("AssertionError: expected fictional-job-data");
         console.error(" ❯ test/jobs.test.ts:32:9");
@@ -27,7 +32,7 @@ it("keeps a failing case when the next run passes, without recording test data o
         cwd,
         env: {
           ...process.env,
-          npm_lifecycle_event: "test:e2e",
+          npm_lifecycle_event: check,
           CHECK_REVISION: "a".repeat(40),
           CHECK_DIR: ".wrangler/checks",
         },
@@ -51,6 +56,10 @@ it("keeps a failing case when the next run passes, without recording test data o
     );
     expect(log).not.toMatch(/private|fictional|unrelated/);
     expect(run(0).stderr).not.toContain(INVESTIGATE_FAILED_CHECK);
+    expect(run(1, "test:ui").status).toBe(1);
+    const after = run(0, "test:ui");
+    expect(after.stderr).toContain("aPressIsHeard test-ui-run1/output.log");
+    expect(after.stderr).not.toContain("fictional-preview-token");
   } finally {
     rmSync(cwd, { recursive: true });
   }
