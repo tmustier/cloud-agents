@@ -6480,6 +6480,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
         );
+        const expand = ".change .side:last-child .whole-screen";
+        await page.run(`(() => {
+          const video = document.querySelector(".change .side:last-child video");
+          video.requestFullscreen = () => Promise.reject(new DOMException("Full screen refused", "NotAllowedError"));
+          window.pausedAt = video.currentTime;
+        })()`);
+        await press(expand);
+        await until(`(() => {
+          const video = document.querySelector(".recording:popover-open video");
+          return video?.paused && !video.controls && video.currentTime === window.pausedAt &&
+            video.offsetWidth === window.innerWidth && video.offsetHeight === window.innerHeight;
+        })()`);
+        await press('.recording [aria-label="Exit full screen"]');
+        await until(`document.querySelector(".recording[popover]") === null`);
+        await page.run(
+          `delete document.querySelector(".change .side:last-child video").requestFullscreen`,
+        );
+        await page.pressAt(expand, 20);
+        await until(`document.fullscreenElement?.controls === true`);
+        await page.run("document.exitFullscreen()");
+        await until(`document.querySelector(".recording video[controls]") === null`);
+        expect((await page.run(played)).value).toBe(source);
       });
     });
   });
