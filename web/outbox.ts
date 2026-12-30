@@ -75,9 +75,17 @@ function isPosted(value: unknown, key: string): value is Kept {
   ) {
     return false;
   }
-  return value.kind === "say"
-    ? body.key === key && typeof body.text === "string"
-    : value.kind === "start" && typeof body.task === "string" && typeof body.requestId === "string";
+  if (value.kind === "say") {
+    return body.key === key && typeof body.text === "string";
+  }
+  const prefix = `new:${key}:`;
+  return (
+    value.kind === "start" &&
+    typeof body.task === "string" &&
+    typeof body.requestId === "string" &&
+    (body.requestId === key ||
+      (body.requestId.startsWith(prefix) && body.requestId.length > prefix.length))
+  );
 }
 
 // agent-default (not a user rule): 2026-12-29 — how long a message waits before it is tried again, twice as long each time up to the most.
