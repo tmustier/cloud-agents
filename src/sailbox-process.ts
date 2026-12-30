@@ -176,7 +176,7 @@ export async function sailboxExec(
         typeof next !== "number" ||
         !Number.isSafeInteger(next) ||
         next < offset ||
-        next > (stream ? end : offset + body.byteLength)
+        next > Math.max(stream?.sentThrough ?? 0, offset + body.byteLength)
       ) {
         throw new Error("Invalid Sailbox stdin acknowledgement");
       }
