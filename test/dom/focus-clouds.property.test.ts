@@ -14,7 +14,7 @@ import type { ticks as webTicks } from "../../web/haptics.ts";
 
 type MediaListener = (event: { matches: boolean }) => void;
 
-const { motionState, pendingBriefs } = vi.hoisted(() => {
+const { motionState, pendingBriefs, loops } = vi.hoisted(() => {
   const motion = {
     reduced: false,
     listeners: new Set<MediaListener>(),
@@ -72,20 +72,31 @@ const { motionState, pendingBriefs } = vi.hoisted(() => {
     },
   );
   Element.prototype.getAnimations = () => [];
+  const running = new Set<object>();
   Object.defineProperty(Element.prototype, "animate", {
     configurable: true,
-    value: () => ({
-      addEventListener() {},
-      cancel() {},
-      finish() {},
-      finished: Promise.resolve(),
-      ready: Promise.resolve(),
-      updatePlaybackRate() {},
-      effect: { getComputedTiming: () => ({ iterations: 1 }) },
-    }),
+    value: (_frames: unknown, options?: number | KeyframeAnimationOptions) => {
+      const iterations = typeof options === "object" ? (options.iterations ?? 1) : 1;
+      const animation = {
+        addEventListener() {},
+        cancel() {
+          running.delete(animation);
+        },
+        finish() {},
+        finished: Promise.resolve(),
+        ready: Promise.resolve(),
+        updatePlaybackRate() {},
+        effect: { getComputedTiming: () => ({ iterations }) },
+      };
+      if (iterations === Infinity) {
+        running.add(animation);
+      }
+      return animation;
+    },
   });
   return {
     motionState: motion,
+    loops: running,
     pendingBriefs: new Array<{
       id: string;
       resolve: (value: SinceAsked) => void;
@@ -168,6 +179,7 @@ beforeEach(() => {
     ],
   });
   pendingBriefs.length = 0;
+  loops.clear();
   motionState.set(false);
   forgetAll();
 });
@@ -234,56 +246,84 @@ const emptyBrief: SinceAsked = {
 
 let pointerSeq = 1;
 
-function holdAndReleaseHero(hero: HTMLElement, expectSquish: boolean): void {
+type Lift = "heard" | "clicked" | "pressed again" | "covered";
+
+function touchHero(target: EventTarget, kind: string, pointerId: number): void {
+  flushSync(() => {
+    target.dispatchEvent(
+      new PointerEvent(kind, {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        isPrimary: true,
+        button: 0,
+        clientX: 200,
+        clientY: 280,
+      }),
+    );
+  });
+}
+
+function pass(frames: number): void {
+  for (let frame = 0; frame < frames; frame++) {
+    flushSync(() => {
+      vi.advanceTimersByTime(16);
+    });
+  }
+}
+
+/** Long enough for the cloud to charge fully and shiver, until its lift is heard, or what else says that it is over. */
+function holdAndReleaseHero(
+  hero: HTMLElement,
+  expectSquish: boolean,
+  lift: Lift,
+  cover: () => void,
+): void {
   const button = hero.querySelector<HTMLElement>("button");
   if (button === null) {
     throw new Error("Expected button inside .hero");
   }
   hero.getBoundingClientRect = () => new DOMRect(116, 201, 170, 156);
   const pointerId = pointerSeq++;
-  const down = new PointerEvent("pointerdown", {
-    bubbles: true,
-    cancelable: true,
-    pointerId,
-    isPrimary: true,
-    button: 0,
-    clientX: 200,
-    clientY: 280,
-  });
-  flushSync(() => {
-    button.dispatchEvent(down);
-  });
-  for (let frame = 0; frame < 24; frame++) {
-    flushSync(() => {
-      vi.advanceTimersByTime(16);
-    });
-  }
+  touchHero(button, "pointerdown", pointerId);
+  pass(80);
   if (expectSquish) {
     expect(hero.dataset["squish"]).toBe("");
     expect(hero.dataset["mood"]).toBe("squish");
     expect(button.style.transform).not.toBe("");
+    expect(loops.size).toBe(1);
   } else {
     expect(hero.dataset["squish"]).toBeUndefined();
     expect(hero.dataset["mood"]).not.toBe("squish");
   }
-  const up = new PointerEvent("pointerup", {
-    bubbles: true,
-    cancelable: true,
-    pointerId,
-    isPrimary: true,
-    button: 0,
-    clientX: 200,
-    clientY: 280,
-  });
-  flushSync(() => {
-    window.dispatchEvent(up);
-  });
-  if (expectSquish) {
-    expect(hero.dataset["mood"]).toBe("glad");
-    for (let frame = 0; frame < 90; frame++) {
+  switch (lift) {
+    case "heard":
+      touchHero(window, "pointerup", pointerId);
+      break;
+    case "clicked":
       flushSync(() => {
-        vi.advanceTimersByTime(16);
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
       });
+      break;
+    case "pressed again": {
+      const next = pointerSeq++;
+      touchHero(button, "pointerdown", next);
+      expect(loops.size).toBe(0);
+      pass(24);
+      touchHero(window, "pointerup", next);
+      break;
+    }
+    case "covered":
+      cover();
+      break;
+  }
+  expect(loops.size).toBe(0);
+  if (expectSquish) {
+    if (lift === "covered") {
+      expect(hero.dataset["mood"]).not.toBe("squish");
+    } else {
+      expect(hero.dataset["mood"]).toBe("glad");
+      pass(90);
     }
     expect(hero.dataset["squish"]).toBeUndefined();
     expect(button.style.transform).toBe("");
@@ -300,6 +340,9 @@ const stepArb = fc.constantFrom(
   "toggle-motion",
   "toggle-shown",
   "hold-hero",
+  "hold-hero-clicked",
+  "hold-hero-pressed-again",
+  "hold-hero-covered",
 );
 
 const cardKindArb = fc.constantFrom<CardKind>("result", "questions", "missed");
@@ -365,6 +408,16 @@ it("attaches HeroPuff to any mounted Focus big cloud across arbitrary load, brie
               ),
             );
           });
+        };
+
+        const hold = (lift: Lift) => {
+          const hero = host.querySelector<HTMLElement>(".hero");
+          if (hero !== null) {
+            holdAndReleaseHero(hero, !motionState.reduced, lift, () => {
+              isShown = false;
+              render();
+            });
+          }
         };
 
         try {
@@ -442,13 +495,20 @@ it("attaches HeroPuff to any mounted Focus big cloud across arbitrary load, brie
                 render();
                 break;
               }
-              case "hold-hero": {
-                const hero = host.querySelector<HTMLElement>(".hero");
-                if (hero !== null) {
-                  holdAndReleaseHero(hero, !motionState.reduced);
+              case "hold-hero":
+                hold("heard");
+                break;
+              case "hold-hero-clicked":
+                hold("clicked");
+                break;
+              case "hold-hero-pressed-again":
+                hold("pressed again");
+                break;
+              case "hold-hero-covered":
+                if (isShown) {
+                  hold("covered");
                 }
                 break;
-              }
             }
           }
           const hero = host.querySelector<HTMLElement>(".hero");

@@ -1,3 +1,4 @@
+import { note } from "./note.ts";
 import { SLOP } from "./swipe.ts";
 
 type Point = { x: number; y: number };
@@ -98,6 +99,15 @@ export class HeroPuff {
     this.#rest();
   }
 
+  /** Puts the cloud down when its screen leaves from under the finger. */
+  letGo(): void {
+    if (this.#press !== undefined) {
+      this.#press.over.abort();
+      this.#press = undefined;
+      this.#rest();
+    }
+  }
+
   #button(): HTMLElement | null {
     return this.#target();
   }
@@ -110,6 +120,11 @@ export class HeroPuff {
   }
 
   readonly #click = (event: MouseEvent) => {
+    // iOS at times clicks without saying that the finger left.
+    if (this.#press !== undefined && event.detail !== 0) {
+      note("lost lift", { by: "click" });
+      this.#lift(this.#press, false);
+    }
     if (this.#wasPuffed) {
       this.#wasPuffed = false;
       event.stopPropagation();
@@ -118,9 +133,11 @@ export class HeroPuff {
   };
 
   readonly #down = (event: PointerEvent) => {
-    if (event.button !== 0 || !event.isPrimary || this.#press !== undefined) {
+    if (event.button !== 0 || !event.isPrimary) {
       return;
     }
+    // The first finger of a new touch says that the one before has left, though iOS may not have.
+    this.#press?.over.abort();
     const { left, top, width, height } = this.#hero.getBoundingClientRect();
     const over = new AbortController();
     const { signal } = over;
@@ -135,7 +152,7 @@ export class HeroPuff {
       moved: false,
       over,
     };
-    this.#charge = Math.max(this.#charge, 0.04);
+    this.#charge = 0.04;
     this.#hero.dataset["squish"] = "";
     window.addEventListener("pointermove", this.#move, { signal, passive: true });
     window.addEventListener("pointerup", this.#up, { signal });
@@ -160,9 +177,12 @@ export class HeroPuff {
 
   readonly #up = (event: PointerEvent) => {
     const press = this.#press;
-    if (press === undefined || event.pointerId !== press.pointer) {
-      return;
+    if (press !== undefined && event.pointerId === press.pointer) {
+      this.#lift(press, event.type === "pointercancel");
     }
+  };
+
+  #lift(press: Press, isCancelled: boolean): void {
     press.over.abort();
     this.#press = undefined;
     const elapsed = performance.now() - press.downAt;
@@ -175,7 +195,7 @@ export class HeroPuff {
     this.#wasPuffed = true;
     const power = this.#charge;
     this.#charge = 0;
-    if (event.type === "pointercancel") {
+    if (isCancelled) {
       this.#setPhase("rest");
       this.#run();
       return;
@@ -189,7 +209,7 @@ export class HeroPuff {
     this.#setPhase("pop");
     this.#onPop(press.origin, power);
     this.#run();
-  };
+  }
 
   #spawnRing(power: number): void {
     const ring = document.createElement("span");

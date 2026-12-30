@@ -222,13 +222,19 @@ function FocusViewScreen({
   useEffect(() => {
     behindCard.current = !isClear;
   }, [isClear]);
+  const puff = useRef<HeroPuff | null>(null);
+  useLayoutEffect(() => {
+    if (!isShown) {
+      puff.current?.letGo();
+    }
+  }, [isShown]);
   const attachHero = useCallback(
     (element: HTMLDivElement | null) => {
       hero.current = element;
       if (element === null || isStill) {
         return undefined;
       }
-      const puff = new HeroPuff(
+      const pressed = new HeroPuff(
         element,
         () => behindCard.current,
         (phase) => setSquished(phase === "squish"),
@@ -237,8 +243,12 @@ function FocusViewScreen({
           sky.current?.gust(origin, power);
         },
       );
+      puff.current = pressed;
       return () => {
-        puff.stop();
+        pressed.stop();
+        if (puff.current === pressed) {
+          puff.current = null;
+        }
         if (hero.current === element) {
           hero.current = null;
         }
