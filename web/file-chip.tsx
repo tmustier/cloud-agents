@@ -5,8 +5,8 @@ import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { fileUrl } from "./api.ts";
 import { isPicture } from "./draft.ts";
 import type { FileChip } from "./draft.ts";
-import { open } from "./pictures.tsx";
-import { localUrl, retryUpload, useUploads } from "./uploads.ts";
+import { ChipPicture, open } from "./pictures.tsx";
+import { retryUpload, uploadedFile, useUploads } from "./uploads.ts";
 
 // The editor selects a chip that is pressed, and a mouse takes the focus from it, which closes a phone's keyboard.
 const ownPress = {
@@ -25,11 +25,15 @@ export function FileChipView({
   to: string | undefined;
   onRemove: () => void;
 }) {
-  const upload = useUploads().get(chip.id);
+  const uploads = useUploads();
+  const upload = uploads.get(chip.id);
   const [isUnseen, setUnseen] = useState(false);
-  const { label, file } = chip;
+  const file = uploadedFile(chip, uploads);
+  const label = file?.name ?? chip.label;
   const src = isPicture(chip)
-    ? (localUrl(chip.id) ?? (file === undefined ? undefined : fileUrl(file.id, to)))
+    ? file === undefined
+      ? upload?.url
+      : fileUrl(file.id, to)
     : undefined;
   const shows = src !== undefined && !isUnseen;
   const isGoing = file === undefined && upload?.state === "going";
@@ -54,7 +58,7 @@ export function FileChipView({
             open(event);
           }}
         >
-          <img src={src} alt={label} draggable={false} onError={() => setUnseen(true)} />
+          <ChipPicture key={src} src={src} alt={label} onError={() => setUnseen(true)} />
         </button>
       ) : (
         <Chip.Icon>
@@ -74,7 +78,7 @@ export function FileChipView({
           {...ownPress}
           onClick={(event) => {
             event.stopPropagation();
-            retryUpload(chip.id);
+            retryUpload(chip);
           }}
         >
           Retry
