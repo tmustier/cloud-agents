@@ -246,6 +246,7 @@ export class SqlImageStore implements ImageStore {
   readonly #background: (work: Promise<unknown>) => void;
   readonly #recent: (() => AsyncIterable<EntryRecord>) | undefined;
   #queue: Promise<unknown> = Promise.resolve();
+  readonly #warming = new Map<string, Promise<void>>();
   #isCooling = false;
   #isAskedAgain = false;
   #isRegistered = false;
@@ -338,37 +339,14 @@ export class SqlImageStore implements ImageStore {
       }
       const place = this.#place(id);
       if (place?.cold !== undefined && !place.hot) {
-        const clear = () =>
-          this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
-        clear();
-        let seq = 0;
-        let size = 0;
-        try {
-          for await (const piece of this.#readCold(id, place.cold, 0)) {
-            this.#storage.sql.exec(
-              "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
-              id,
-              seq++,
-              packed(piece),
-            );
-            size += piece.length;
-          }
-          if (size !== place.size) {
-            throw new Error(
-              `Image ${id} came back from R2 with ${size} of ${place.size} characters`,
-            );
-          }
-        } catch (error: unknown) {
-          if (this.#place(id)?.hot !== true) {
-            clear();
-          }
-          throw error;
+        let warming = this.#warming.get(id);
+        if (!warming) {
+          warming = this.#warmOne(id, place.cold, place.size).finally(() =>
+            this.#warming.delete(id),
+          );
+          this.#warming.set(id, warming);
         }
-        this.#storage.sql.exec(
-          "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
-          this.#nextUse(),
-          id,
-        );
+        await warming;
       }
       return next();
     };
@@ -385,6 +363,37 @@ export class SqlImageStore implements ImageStore {
         throw new Error(`No stored image ${id}`);
       }
     }
+  }
+
+  async #warmOne(id: string, cold: NonNullable<Place["cold"]>, expected: number): Promise<void> {
+    const clear = () => this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+    clear();
+    let seq = 0;
+    let size = 0;
+    try {
+      for await (const piece of this.#readCold(id, cold, 0)) {
+        this.#storage.sql.exec(
+          "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+          id,
+          seq++,
+          packed(piece),
+        );
+        size += piece.length;
+      }
+      if (size !== expected) {
+        throw new Error(`Image ${id} came back from R2 with ${size} of ${expected} characters`);
+      }
+    } catch (error: unknown) {
+      if (this.#place(id)?.hot !== true) {
+        clear();
+      }
+      throw error;
+    }
+    this.#storage.sql.exec(
+      "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
+      this.#nextUse(),
+      id,
+    );
   }
 
   #place(id: string): Place | undefined {
@@ -563,7 +572,10 @@ export class SqlImageStore implements ImageStore {
   }
 
   #dropPiecesNow(id: string, used: number, carried: Carried | undefined): void {
-    if (this.#carried !== carried && this.#carried?.ids.has(id) === true) {
+    if (
+      this.#warming.has(id) ||
+      (this.#carried !== carried && this.#carried?.ids.has(id) === true)
+    ) {
       return;
     }
     const [row] = this.#storage.sql
