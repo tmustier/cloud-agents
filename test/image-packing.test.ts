@@ -285,6 +285,40 @@ describe("images no request will send again", () => {
     expect(reads).toEqual([]);
   });
 
+  it("fail, and stay in R2 alone, when R2 lost them or gives too little", async () => {
+    const { database, storage } = chunkStorage();
+    const { cold, objects } = coldBucket();
+    const store = new SqlImageStore(storage, cold);
+    const data = base64Of(2_600_000, 3);
+    store.save("a", data);
+    store.save("b", base64Of(10, 4));
+    await store.cool({ count: 1, size: 100_000_000 }, true);
+    const [key] = objects.keys();
+    const stored = key === undefined ? undefined : objects.get(key);
+    if (key === undefined || stored === undefined) {
+      throw new Error("nothing went to R2");
+    }
+    // A piece left by an earlier attempt that was cut off.
+    storage.sql.exec(
+      "INSERT INTO image_chunks (image_id, seq, data) VALUES ('a', 3, ?)",
+      new Uint8Array(10),
+    );
+
+    objects.set(key, stored.subarray(0, 2_400_000));
+    await expect(store.warm(["a"])).rejects.toThrow("R2 gave 2400000 of 2600000 bytes");
+    expect(hot(database)).toEqual(["b"]);
+    await expect(whole(store, "a")).rejects.toThrow("R2 gave");
+
+    objects.delete(key);
+    await expect(store.warm(["a"])).rejects.toThrow(`R2 lacks object ${key}`);
+    expect(hot(database)).toEqual(["b"]);
+
+    objects.set(key, stored);
+    await store.warm(["a"]);
+    expect(hot(database)).toEqual(["a", "b"]);
+    expect(await whole(store, "a")).toBe(data);
+  });
+
   it("are read on from R2 when they go there while being read", async () => {
     const { storage } = chunkStorage();
     const { cold } = coldBucket();
