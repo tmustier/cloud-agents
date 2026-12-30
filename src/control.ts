@@ -63,6 +63,7 @@ import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
 import { ListChanges } from "./list-changes";
+import { listDigest, PublishedList } from "./published-list";
 import { sessionAgent } from "./session-agents";
 import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
@@ -369,8 +370,9 @@ export class Control extends DurableObject<Env> {
   readonly #detailsChanged = new Set<string>();
   #listed: { owner: string; cursor: string; rows: Map<string, AgentRecord> } | undefined;
   #pending: Array<ApprovalRecord> | undefined;
-  #pendingRevision = 0;
-  readonly #sharedChanges = new ListChanges();
+  #pendingRevision = "-";
+  readonly #published = new PublishedList("own");
+  readonly #sharedChanges = new PublishedList("shared");
   #sharedCursor: string | undefined;
   readonly #sharedRows = new Map<string, AgentRecord>();
   readonly #sessionQueries = new SessionQueries();
@@ -3706,8 +3708,11 @@ export class Control extends DurableObject<Env> {
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const [from, approvalsAt] = since?.split("/") ?? [];
-    const { cursor, ids } = this.#listChanges.since(includeArchived ? from : undefined);
     const rows = this.#rowsById(owner);
+    const { cursor, ids: changed } = includeArchived
+      ? this.#published.since(this.ctx.storage, owner, rows, this.#listChanges, from)
+      : this.#listChanges.since();
+    const ids = changed?.every((id) => rows.has(id)) ? changed : undefined;
     const agents =
       ids === undefined
         ? this.listAgents(owner, includeArchived)
@@ -3715,12 +3720,12 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     if (this.#pending === undefined) {
       this.#pending = this.approvals(true);
-      this.#pendingRevision++;
+      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
     } else if (this.#pending.some(({ until }) => until <= now)) {
       this.#pending = this.#pending.filter(({ until }) => until > now);
-      this.#pendingRevision++;
+      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
     }
-    const sameApprovals = ids !== undefined && String(this.#pendingRevision) === approvalsAt;
+    const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
       agents,
       approvals: sameApprovals ? [] : this.#pending,
@@ -3772,14 +3777,19 @@ export class Control extends DurableObject<Env> {
       for (const row of this.#listRows(owner, ids)) {
         if (row.archived_at === null && (row.sharing === "view" || row.sharing === "prompt")) {
           this.#sharedRows.set(row.id, toAgentRecord(row));
-          this.#sharedChanges.change(row.id);
-        } else if (this.#sharedRows.delete(row.id)) {
-          this.#sharedChanges.change(row.id);
+        } else {
+          this.#sharedRows.delete(row.id);
         }
       }
     }
     this.#sharedCursor = cursor;
-    const changes = this.#sharedChanges.since(since);
+    const changes = this.#sharedChanges.since(
+      this.ctx.storage,
+      owner,
+      this.#sharedRows,
+      this.#listChanges,
+      since,
+    );
     return {
       cursor: changes.cursor,
       delta: changes.ids !== undefined,

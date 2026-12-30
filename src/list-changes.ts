@@ -7,24 +7,41 @@ type Change = {
 
 /** Newest change per agent, newest first. A read costs the number of changed agents, whatever the age of the cursor. */
 export class ListChanges {
-  readonly #epoch = `${crypto.randomUUID()}:`;
+  readonly #epoch: string;
   readonly #byId = new Map<string, Change>();
   #latest: Change | undefined;
   #revision = 0;
 
-  change(id: string): void {
+  constructor(
+    epoch: string = crypto.randomUUID(),
+    history: Array<{ id: string; revision: number }> = [],
+  ) {
+    this.#epoch = `${epoch}:`;
+    for (const { id, revision } of history.sort((a, b) => a.revision - b.revision)) {
+      this.#revision = revision;
+      this.#link(id);
+    }
+  }
+
+  change(id: string): number {
+    this.#revision++;
     const old = this.#byId.get(id);
     if (old !== undefined) {
       if (old.newer === undefined) {
-        old.revision = ++this.#revision;
-        return;
+        old.revision = this.#revision;
+        return this.#revision;
       }
       old.newer.older = old.older;
       if (old.older !== undefined) {
         old.older.newer = old.newer;
       }
     }
-    const item = { id, revision: ++this.#revision, newer: undefined, older: this.#latest };
+    this.#link(id);
+    return this.#revision;
+  }
+
+  #link(id: string): void {
+    const item = { id, revision: this.#revision, newer: undefined, older: this.#latest };
     if (this.#latest !== undefined) {
       this.#latest.newer = item;
     }

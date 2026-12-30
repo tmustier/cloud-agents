@@ -6,6 +6,7 @@ import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { flushSync } from "react-dom";
+import { elementOf, SLOP } from "./swipe.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { askView, isRelinked, RELINKED } from "../src/ask-view.ts";
@@ -173,6 +174,77 @@ function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
   return { finished, reverse: () => moves.forEach((move) => move.reverse()) };
 }
 
+// agent-default (not a user rule): 2026-12-30 — within how long a second press belongs to the one before.
+const DOUBLE_MS = 300;
+// agent-default (not a user rule): 2026-12-30 — how long after a card has gone a tap may have begun before that.
+const GONE_MS = 500;
+
+/**
+ * Has a tap press what it lands on while a card goes. iOS would give it to a field of the card, or to nothing when the
+ * card goes under the finger. The second press of a double one, on a button that is going, presses nothing.
+ */
+function pressWhileGoing(): () => void {
+  const from = performance.now();
+  const over = new AbortController();
+  const heard = { capture: true, signal: over.signal };
+  const isDouble = (at: number) => at - from < DOUBLE_MS;
+  /** Whether the press that the browser makes of what was pressed last is one too many. */
+  let isSpent = false;
+  let began: { at: number; x: number; y: number } | undefined;
+  window.addEventListener(
+    "touchstart",
+    ({ timeStamp, touches }) => {
+      const [touch] = touches;
+      isSpent = false;
+      began =
+        touch !== undefined && touches.length === 1
+          ? { at: timeStamp, x: touch.clientX, y: touch.clientY }
+          : undefined;
+    },
+    { ...heard, passive: true },
+  );
+  window.addEventListener(
+    "touchend",
+    (event) => {
+      const [touch] = event.changedTouches;
+      if (began === undefined || touch === undefined) {
+        return;
+      }
+      const { at, x, y } = began;
+      const pressed = elementOf(event.target)?.closest<HTMLElement>("a, button, summary, label");
+      if (Math.hypot(touch.clientX - x, touch.clientY - y) < SLOP && (isDouble(at) || pressed)) {
+        // iOS may send its own click all the same, to where the tap before this one was.
+        event.preventDefault();
+        isSpent = true;
+        if (!isDouble(at)) {
+          pressed?.click();
+        }
+      }
+    },
+    { ...heard, passive: false },
+  );
+  window.addEventListener(
+    "pointerdown",
+    ({ timeStamp, pointerType }) => {
+      isSpent = pointerType === "mouse" && isDouble(timeStamp);
+    },
+    heard,
+  );
+  for (const type of ["mousedown", "click"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (isSpent && event.isTrusted) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },
+      heard,
+    );
+  }
+  return () => setTimeout(() => over.abort(), GONE_MS);
+}
+
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
@@ -221,6 +293,8 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     beforeSmall();
     current.querySelector<HTMLElement>(":focus")?.blur();
     current.inert = true;
+    const isGone = pressWhileGoing();
+    document.documentElement.removeAttribute("data-covered");
     await keyboardGone();
     const small = shell.current?.getBoundingClientRect();
     if (opening.current !== undefined) {
@@ -229,6 +303,7 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     } else if (small !== undefined) {
       await grow(current, small, false)?.finished;
     }
+    isGone();
     if (card.current !== current) {
       return;
     }
