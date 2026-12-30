@@ -14,6 +14,7 @@ type Answer = {
   revision: number | undefined;
   ids: ReadonlySet<string>;
   found: Array<Found>;
+  corrected?: string | undefined;
   problem?: string;
 };
 
@@ -53,16 +54,15 @@ export function useMatching(agents: ReadonlyArray<AgentRow>, query: string, with
     const request = new AbortController();
     const search = async () => {
       try {
-        const tasks = revision === undefined ? undefined : withSaid ? "include" : "only";
+        const tasks = withSaid ? "include" : "only";
         const result = await api.search(query, request.signal, tasks);
         const found = Array.isArray(result) ? result : result.found;
         const ids = Array.isArray(result)
-          ? tasks === undefined
-            ? []
-            : matching(await api.agents(), query).map((row) => row.id)
+          ? matching(await api.agents(), query).map((row) => row.id)
           : result.ids;
         if (!request.signal.aborted) {
-          setAnswer({ query, revision, ids: new Set(ids), found });
+          const corrected = Array.isArray(result) ? undefined : result.corrected;
+          setAnswer({ query, revision, ids: new Set(ids), found, corrected });
         }
       } catch (error) {
         if (!request.signal.aborted) {
@@ -91,7 +91,10 @@ export function useMatching(agents: ReadonlyArray<AgentRow>, query: string, with
     }
     const localSet = new Set(local);
     const rows = agents.filter(
-      (row) => localSet.has(row) || (row.taskVersion !== undefined && current.ids.has(row.id)),
+      (row) =>
+        localSet.has(row) ||
+        ((row.taskVersion !== undefined || current.corrected !== undefined) &&
+          current.ids.has(row.id)),
     );
     return rows.toSorted((a, b) => b.updatedAt - a.updatedAt);
   }, [agents, local, current]);
@@ -99,6 +102,8 @@ export function useMatching(agents: ReadonlyArray<AgentRow>, query: string, with
     matches,
     pending: needed && current === undefined,
     problem: current?.problem,
+    /** What was searched for instead of a query that nothing has. */
+    corrected: current?.corrected,
     found: query === "" ? NOTHING : (answer?.found ?? NOTHING),
   };
 }

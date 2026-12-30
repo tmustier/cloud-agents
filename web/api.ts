@@ -34,7 +34,7 @@ import type { Given } from "../src/fill-ask.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
-import type { Found } from "../src/said.ts";
+import type { Found, Search } from "../src/said.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import type { CostSettings } from "../src/cost-settings.ts";
 import type { CostSource } from "../src/cost-sources.ts";
@@ -449,9 +449,9 @@ export const api = {
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
-  search: (text: string, signal: AbortSignal, tasks: "only" | "include" | undefined) =>
-    read<Array<Found> | { found: Array<Found>; ids: Array<string> }>(
-      `/search?q=${encodeURIComponent(text)}${tasks === undefined ? "" : `&tasks=${tasks}`}`,
+  search: (text: string, signal: AbortSignal, tasks: "only" | "include") =>
+    read<Array<Found> | (Search & { ids: Array<string> })>(
+      `/search?q=${encodeURIComponent(text)}&tasks=${tasks}`,
       signal,
     ),
   /** `requestId` makes a retry after a lost answer start the same agent. */

@@ -31,6 +31,7 @@ import {
 } from "./auth";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
+import type { Search } from "./said";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
 import { readMailEdit } from "./mail-edit";
@@ -452,6 +453,24 @@ async function matchingOwn(
       throw error;
     }
     return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
+}
+
+/** Searches what was said, putting the owner's own threads before those of the agents they started. */
+async function searchThreads(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+  mayCorrect: boolean,
+): Promise<Search> {
+  const index = exports.Directory.getByName(searchNameForOwner(owner));
+  try {
+    return await index.searchThreads(query, await control.threadIds(owner), mayCorrect);
+  } catch (error) {
+    if (!missingMethod(error, "searchThreads") && !missingMethod(error, "threadIds")) {
+      throw error;
+    }
+    return { found: await index.searchSaid(query) };
   }
 }
 
@@ -1264,17 +1283,26 @@ async function answerApi(
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
       const query = url.searchParams.get("q") ?? "";
       const tasks = url.searchParams.get("tasks");
-      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
       if (tasks !== "only" && tasks !== "include") {
-        return json(await said());
+        return json((await searchThreads(control, owner, query, false)).found);
       }
-      const [ids, sharers, found] = await Promise.all([
-        matchingOwn(control, owner, query),
-        directory.sharers(owner),
-        tasks === "only" ? [] : said(),
+      const shared = async () =>
+        (await sharedWith(owner, await directory.sharers(owner), env.OWNER)).agents;
+      const inTasks = async (words: string) => {
+        const [ids, others] = await Promise.all([matchingOwn(control, owner, words), shared()]);
+        return [...ids, ...matching(others, words).map(({ id }) => id)];
+      };
+      if (tasks === "only") {
+        return json({ found: [], ids: await inTasks(query) });
+      }
+      const [ids, said] = await Promise.all([
+        inTasks(query),
+        searchThreads(control, owner, query, true),
       ]);
-      const shared = await sharedWith(owner, sharers, env.OWNER);
-      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
+      if (ids.length > 0 || said.corrected === undefined) {
+        return json({ found: said.corrected === undefined ? said.found : [], ids });
+      }
+      return json({ ...said, ids: await inTasks(said.corrected) });
     }
     if (
       parts[0] === "sessions" &&

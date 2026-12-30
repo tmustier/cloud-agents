@@ -4044,6 +4044,13 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  /** The ids of the agents that no other agent started. */
+  threadIds(owner: string): Array<string> {
+    return [...this.#rowsById(owner).values()].flatMap(({ id, parentId }) =>
+      parentId === undefined ? [id] : [],
+    );
+  }
+
   matchingAgents(owner: string, query: string) {
     return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
   }
