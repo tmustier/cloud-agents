@@ -143,6 +143,9 @@ const SAVED = "/run/workspace-saved";
 const SAVE_EVERY_MS = 10 * 60_000;
 // agent-default (not a user rule): 2026-12-24 — tries at restoring a backup before giving up.
 const RESTORE_TRIES = 3;
+// agent-default (not a user rule): 2026-12-30 — sleep is counted in minutes, so an object that restarts may find the
+// last work and use up to this much older than they were.
+const ACTIVITY_LAG_MS = 15_000;
 
 const UNPACK = `
 set -o pipefail
@@ -352,6 +355,24 @@ export type SandboxActivity = {
   instance: string;
 };
 
+const isNear = (one: number | undefined, other: number | undefined): boolean =>
+  one === other ||
+  (one !== undefined && other !== undefined && Math.abs(one - other) < ACTIVITY_LAG_MS);
+
+/** Whether `next` tells a restarted object nothing that `kept` doesn't, but times that moved less than ACTIVITY_LAG_MS. */
+function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
+  return (
+    kept.startedAt === next.startedAt &&
+    kept.shellUntil === next.shellUntil &&
+    kept.instance === next.instance &&
+    kept.cpu?.at === next.cpu?.at &&
+    kept.cpu?.used === next.cpu?.used &&
+    isNear(kept.workedAt, next.workedAt) &&
+    isNear(kept.agentWorkedAt, next.agentWorkedAt) &&
+    isNear(kept.seenAt, next.seenAt)
+  );
+}
+
 type SizeMemory = {
   preferred: () => Promise<{ own: Size; project?: Size }>;
   remember: (sample: SizeSample) => Promise<void>;
@@ -464,6 +485,7 @@ export class Sandbox {
   #cpu: { at: number; used: number } | undefined;
   readonly #awake: () => Promise<void>;
   readonly #keepActivity: (activity: SandboxActivity) => void;
+  #keptActivity: SandboxActivity | undefined;
   readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   readonly #sleep: () => SandboxSleep;
@@ -1802,7 +1824,7 @@ CHECK`);
   }
 
   #rememberActivity(): void {
-    this.#keepActivity({
+    const activity = {
       startedAt: this.#startedAt,
       workedAt: this.#workedAt,
       agentWorkedAt: this.#agentWorkedAt,
@@ -1810,7 +1832,11 @@ CHECK`);
       shellUntil: this.#shellUntil,
       cpu: this.#cpu,
       instance: this.#running,
-    });
+    };
+    if (this.#keptActivity === undefined || !isNearly(this.#keptActivity, activity)) {
+      this.#keptActivity = activity;
+      this.#keepActivity(activity);
+    }
   }
 
   /** The agent, or a program it started, works in the machine. */
@@ -2006,6 +2032,10 @@ CHECK`);
         this.#cpu = undefined;
       } else if (why === "asked" && this.#machine.paused) {
         await this.#machine.destroy(reason);
+      }
+      if (!this.#machine.running) {
+        clearTimeout(this.#routine);
+        this.#routine = undefined;
       }
     })();
     this.#transition = going;

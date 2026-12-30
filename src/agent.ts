@@ -567,6 +567,8 @@ export type TranscriptLine = { role: string; text: string; at?: number };
  */
 class AgentSyncCapability extends LifecycleCapability {
   readonly #reconcile: () => Promise<number | undefined>;
+  /** Whether this object pushed a sync that hasn't begun yet, which will read whatever changed meanwhile. */
+  #isPushed = false;
 
   /** `reconcile` answers in how many milliseconds it has to run again, if at all. */
   constructor(reconcile: () => Promise<number | undefined>) {
@@ -579,6 +581,11 @@ class AgentSyncCapability extends LifecycleCapability {
     if (jobs === undefined) {
       return;
     }
+    const pushed = this.#isPushed ? jobs.get("sync") : undefined;
+    if (pushed !== undefined && pushed.time <= Date.now()) {
+      return;
+    }
+    this.#isPushed = true;
     void jobs
       .push({
         id: "sync",
@@ -586,7 +593,9 @@ class AgentSyncCapability extends LifecycleCapability {
         time: Date.now(),
         singleflight: true,
       })
-      .catch(() => {});
+      .catch(() => {
+        this.#isPushed = false;
+      });
   }
 
   override onStart(): void {
@@ -594,6 +603,7 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
+    this.#isPushed = false;
     const again = await this.#reconcile();
     return again === undefined ? undefined : { rescheduleAt: Date.now() + again };
   }

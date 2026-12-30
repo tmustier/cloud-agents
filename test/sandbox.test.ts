@@ -70,6 +70,7 @@ function setUp({
     snapshotFolder: "/workspace",
     running: false,
     profileSaves: 0,
+    activityWrites: 0,
     profileDeleted: false,
     unavailableSettings: false,
     routingOff: new Array<boolean | undefined>(),
@@ -318,7 +319,13 @@ function setUp({
   };
   let activity: SandboxActivity | undefined;
   const options: ConstructorParameters<typeof Sandbox>[0] = {
-    activity: { get: () => activity, put: (next) => void (activity = next) },
+    activity: {
+      get: () => activity,
+      put: (next) => {
+        state.activityWrites++;
+        activity = next;
+      },
+    },
     awake: async () => awake(),
     machine: new CloudflareMachine(fake<Container>(container), instance),
     profile: {
@@ -760,6 +767,33 @@ describe("workspace backups", () => {
     expect(state.record?.r2Key).toBe(FIRST);
     expect(state.warnings).toEqual([expect.stringContaining("37 min ago")]);
     expect(state.warnings[0]).toContain("Pushing");
+  });
+
+  it("stores the agent's work once in a while, but its owner's first use at once", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    const writes = state.activityWrites;
+    for (let second = 0; second < 10; second++) {
+      sandbox.noteWork();
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(1);
+    sandbox.noteInteraction();
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(2);
+    vi.setSystemTime(Date.now() + 20_000);
+    sandbox.noteWork();
+    const worked = Date.now();
+    const next = await restart();
+    expect(next.restsAt).toBe(Math.max(worked + 60_000, worked - 20_000 + 20 * 60_000));
+  });
+
+  it("leaves no backup timer behind once its machine stops", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    sandbox.noteWork();
+    await sandbox.stop();
+    expect(state.running).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("leaves a failed first idle backup running for the agent to rescue its work", async () => {
