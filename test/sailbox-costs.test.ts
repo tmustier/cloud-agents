@@ -6,9 +6,11 @@ const now = Date.parse("2026-12-30T10:40:15Z");
 const start = "2026-12-30T00:00:00Z";
 function ledger() {
   const sql = nodeSql();
-  sql.exec("CREATE TABLE agents (owner TEXT, id TEXT, sandbox_provider TEXT, created_at INTEGER)");
   sql.exec(
-    `INSERT INTO agents VALUES ('ada','a','sailbox',?),('ada','b','e2b',?),('eve','c','sailbox',?)`,
+    "CREATE TABLE agents (owner TEXT, id TEXT, sandbox_provider TEXT, sandbox_trial TEXT, created_at INTEGER)",
+  );
+  sql.exec(
+    `INSERT INTO agents VALUES ('ada','a','sailbox',NULL,?),('ada','b','e2b',NULL,?),('eve','c','sailbox',NULL,?)`,
     Date.parse("2026-11-30T18:00:00Z"),
     now,
     now,
