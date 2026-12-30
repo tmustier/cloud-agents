@@ -178,7 +178,8 @@ export class Watchdog<Id extends string | number> {
       now - watched.startedAt >= this.#timing.minRunMs &&
       watched.callsSinceCheck >= MIN_CALLS &&
       watched.nudges < MAX_NUDGES;
-    const mayStop = !watched.interrupted && this.#blocking(work).length > 0;
+    const observed = new Set(this.#blocking(work).map(({ id }) => id));
+    const mayStop = !watched.interrupted && observed.size > 0;
     if (now - watched.checkedAt < this.#timing.checkIntervalMs || (!mayNudge && !mayStop)) {
       return;
     }
@@ -193,11 +194,16 @@ export class Watchdog<Id extends string | number> {
       }
     }
     if (finding !== undefined && !signal.aborted) {
-      await this.#act(finding, watched.anchor, mayNudge);
+      await this.#act(finding, watched.anchor, mayNudge, observed);
     }
   }
 
-  async #act({ kind, reason }: Finding, anchor: number, mayNudge: boolean): Promise<void> {
+  async #act(
+    { kind, reason }: Finding,
+    anchor: number,
+    mayNudge: boolean,
+    observed: ReadonlySet<Id>,
+  ): Promise<void> {
     // The call may have returned, or a new message come, while the model answered.
     const work = await this.#agent.work();
     if (work === undefined) {
@@ -209,7 +215,7 @@ export class Watchdog<Id extends string | number> {
     }
     const now = Date.now();
     const isCooling = now - watched.actedAt < this.#timing.cooldownMs;
-    const blocking = this.#blocking(work);
+    const blocking = this.#blocking(work).filter(({ id }) => observed.has(id));
     const isHung = kind === "hung" && blocking.length > 0;
     if (isHung ? watched.interrupted : isCooling || !mayNudge) {
       return;
