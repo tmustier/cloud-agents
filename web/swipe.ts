@@ -112,7 +112,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         { x: touch.clientX, at: event.timeStamp },
       ];
       // A finger that held a word is selecting text, and goes on to the words beside it.
-      if (getSelection()?.isCollapsed === false) {
+      if (event.touches.length !== 1 || getSelection()?.isCollapsed === false) {
         if (isSwiping) {
           swipes.end(from.what, 0, 0, undefined);
         }
@@ -146,7 +146,8 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   const end = (event: TouchEvent) => {
     const touch = event.changedTouches[0];
     if (from !== undefined && isSwiping) {
-      const isLetGo = event.type === "touchend" && touch !== undefined;
+      const isLetGo =
+        event.type === "touchend" && event.touches.length === 0 && touch !== undefined;
       const since = trail.find(({ at }) => event.timeStamp - at < SPEED_MS);
       const speed =
         isLetGo && since !== undefined

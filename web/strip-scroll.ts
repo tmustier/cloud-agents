@@ -79,8 +79,10 @@ export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => vo
   );
   scroller.addEventListener(
     "touchmove",
-    ({ touches: [touch], timeStamp }) => {
-      if (from === undefined || touch === undefined) {
+    ({ touches, timeStamp }) => {
+      const touch = touches[0];
+      if (from === undefined || touch === undefined || touches.length !== 1) {
+        from = undefined;
         return;
       }
       const last = trail.at(-1)?.y ?? touch.clientY;
@@ -108,8 +110,9 @@ export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => vo
   );
   scroller.addEventListener(
     "touchend",
-    ({ changedTouches: [touch], timeStamp }) => {
-      if (from === undefined || touch === undefined) {
+    ({ touches, changedTouches: [touch], timeStamp }) => {
+      if (from === undefined || touch === undefined || touches.length !== 0) {
+        from = undefined;
         return;
       }
       const since = trail.find(({ at }) => timeStamp - at < SPEED_MS);
