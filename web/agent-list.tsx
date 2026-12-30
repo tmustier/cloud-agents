@@ -7,6 +7,7 @@ import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import {
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -26,7 +27,7 @@ import {
   canArchive,
   familyOf,
   isInPlay,
-  treeOf,
+  currentTrees,
 } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack } from "../clients/pi-roam/later.ts";
@@ -161,10 +162,11 @@ function useDeferredListData(
   scroller: RefObject<HTMLDivElement | null>,
   isSwiping: boolean,
 ): ListData {
-  const [gate] = useState(() => new InteractionGate<ListData>({ agents, approvals }, sameListData));
+  const incoming = useMemo(() => ({ agents, approvals }), [agents, approvals]);
+  const [gate] = useState(() => new InteractionGate<ListData>(incoming, sameListData));
   useLayoutEffect(() => {
-    gate.receive({ agents, approvals });
-  }, [gate, agents, approvals]);
+    gate.receive(incoming);
+  }, [gate, incoming]);
   useEffect(() => {
     gate.setSwiping(isSwiping);
   }, [gate, isSwiping]);
@@ -197,7 +199,7 @@ function useDeferredListData(
       window.removeEventListener("pointercancel", release);
     };
   }, [gate, scroller]);
-  return useSyncExternalStore(gate.subscribe, gate.getSnapshot);
+  return useSyncExternalStore(gate.subscribe, () => gate.showing(incoming));
 }
 
 function keepRowsInView(notice: HTMLDivElement | null) {
@@ -215,7 +217,7 @@ function keepRowsInView(notice: HTMLDivElement | null) {
   };
 }
 
-export function AgentList({
+function List({
   agents: incomingAgents,
   approvals: incomingApprovals,
   models,
@@ -223,6 +225,8 @@ export function AgentList({
   selected,
   isInSight,
   counts,
+  now,
+  current,
   onMenu,
   refresh,
 }: {
@@ -234,9 +238,12 @@ export function AgentList({
   /** Whether nothing lies over it, as a chat does on a phone. */
   isInSight: boolean;
   counts: MenuCounts;
+  now: number;
+  current: ReturnType<typeof sectionsOf>;
   onMenu: () => void;
   refresh: () => Promise<void>;
 }) {
+  const mouse = useSyncExternalStore(listenMouse, () => fine.matches);
   const reducedMotion = useReducedMotion();
   const swipes = useRowSwipes(incomingAgents ?? [], refresh);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
@@ -248,11 +255,18 @@ export function AgentList({
   );
   const saying = useJustSent();
   const words = useWordsSent(saying);
-  const { sections, now } = useSections(agents, useKept(agents, selected), words);
+  const kept = useKept(agents, selected);
+  const sections = useMemo(
+    () =>
+      agents === incomingAgents && kept === undefined && words.size === 0
+        ? current
+        : sectionsOf(agents ?? [], now, kept, words),
+    [agents, incomingAgents, current, now, kept, words],
+  );
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);
   const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
-  const projects = projectsIn(sections);
+  const projects = useMemo(() => projectsIn(sections), [sections]);
   const [picked, setPicked] = useState<{ id: string | undefined }>();
   const project = picked && projects.find(({ id }) => id === picked.id);
   if (picked !== undefined && (project === undefined || projects.length < 2)) {
@@ -268,11 +282,16 @@ export function AgentList({
       ),
     [approvals.waiting],
   );
-  const isShown = (node: AgentNode) => project === undefined || inProject(node, project.id);
-  const shown = sections.flatMap(({ nodes, resting, ...section }) => {
-    const inIt = { nodes: nodes.filter(isShown), resting: resting.filter(isShown) };
-    return inIt.nodes.length + inIt.resting.length === 0 ? [] : [{ ...section, ...inIt }];
-  });
+  const shown = useMemo(() => {
+    if (project === undefined) {
+      return sections;
+    }
+    const isShown = (node: AgentNode) => inProject(node, project.id);
+    return sections.flatMap(({ nodes, resting, ...section }) => {
+      const inIt = { nodes: nodes.filter(isShown), resting: resting.filter(isShown) };
+      return inIt.nodes.length + inIt.resting.length === 0 ? [] : [{ ...section, ...inIt }];
+    });
+  }, [sections, project]);
   const { meta, sectionCounts } = useMemo(() => {
     const nextMeta = new Map<string, AgentMeta>();
     const counts = new Map<SectionName, number>();
@@ -305,7 +324,7 @@ export function AgentList({
       row?.scrollIntoView({ block: "nearest", behavior: isStill ? "auto" : "smooth" });
     }
   }, [agents, selected, reducedMotion, isInSight, swipes.scroller]);
-  useChatsAhead(agents, selected, swipes.scroller);
+  useChatsAhead(isInSight ? agents : undefined, selected, swipes.scroller);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const alreadyHere = location.pathname + location.search === start;
@@ -383,6 +402,7 @@ export function AgentList({
         )}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope
+          isInSight={isInSight}
           scroller={swipes.scroller}
           meta={meta}
           sectionCounts={sectionCounts}
@@ -391,31 +411,33 @@ export function AgentList({
           reducedMotion={reducedMotion}
           layoutVersion={layoutVersion}
         >
-          <CallsContext value={calls}>
-            <OneProjectContext value={project !== undefined}>
-              <WordsContext value={words}>
-                <SwipedContext value={swipes.context}>
-                  {shown.map(({ name, heading, nodes, resting }) => (
-                    <Group
-                      key={name}
-                      id={name}
-                      heading={heading}
-                      saying={saying}
-                      agents={agents ?? []}
-                      nodes={nodes}
-                      resting={resting}
-                      selected={selected}
-                      now={now}
-                      folded={folds.has(name)}
-                      onToggle={() => toggleFold(name)}
-                      onLayoutChange={bumpLayout}
-                      refresh={refresh}
-                    />
-                  ))}
-                </SwipedContext>
-              </WordsContext>
-            </OneProjectContext>
-          </CallsContext>
+          <MouseContext value={mouse}>
+            <CallsContext value={calls}>
+              <OneProjectContext value={project !== undefined}>
+                <WordsContext value={words}>
+                  <SwipedContext value={swipes.context}>
+                    {shown.map(({ name, heading, nodes, resting }) => (
+                      <Group
+                        key={name}
+                        id={name}
+                        heading={heading}
+                        saying={saying}
+                        agents={agents ?? []}
+                        nodes={nodes}
+                        resting={resting}
+                        selected={selected}
+                        now={now}
+                        folded={folds.has(name)}
+                        onToggle={() => toggleFold(name)}
+                        onLayoutChange={bumpLayout}
+                        refresh={refresh}
+                      />
+                    ))}
+                  </SwipedContext>
+                </WordsContext>
+              </OneProjectContext>
+            </CallsContext>
+          </MouseContext>
         </FlipScope>
         {!swipes.narrow && isAnyWorking !== undefined && !isAllClear && (
           <NappingCloud isAsleep={!isAnyWorking} />
@@ -436,6 +458,16 @@ export function AgentList({
     </section>
   );
 }
+
+export const AgentList = memo(
+  List,
+  (before, next) =>
+    !before.isInSight &&
+    !next.isInSight &&
+    before.selected === next.selected &&
+    (before.agents === undefined) === (next.agents === undefined) &&
+    before.problem === next.problem,
+);
 
 const projectKey = (id: string | undefined) => id ?? "none";
 
@@ -551,9 +583,10 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
       }
       return node.agent.unread === true && node.agent.access === undefined ? node.agent : below;
     };
-    treeOf(agents.filter((one) => one.archivedAt === undefined)).forEach(first);
+    currentTrees(agents).forEach(first);
     return found;
   }, [agents]);
+  const justClosed = useCallback(() => Date.now() - closedAt.current < CLOSED_MS, []);
   const context = useMemo(() => {
     const act = (id: string, one: RowAct) => {
       setSwiped(undefined);
@@ -608,9 +641,8 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
               ask: () => archive([archivePlan(agents, agent)]),
             },
           ];
-    const justClosed = () => Date.now() - closedAt.current < CLOSED_MS;
     return { swiped, actsOf, act, justClosed, changes };
-  }, [agents, swiped, changes, refresh, archive, news]);
+  }, [agents, swiped, changes, refresh, archive, news, justClosed]);
   const latestContext = useRef(context);
   useEffect(() => {
     latestContext.current = context;
@@ -704,27 +736,68 @@ const actsStyle = (acts: number): CSSProperties & { "--acts": number } => ({ "--
 
 /** What a swipe offers, under a mouse. */
 function Under({ agent }: { agent: AgentRow }) {
+  const mouse = useContext(MouseContext);
+  return mouse ? <MouseActions agent={agent} /> : null;
+}
+
+const MouseContext = createContext(false);
+const fine = window.matchMedia("(hover: hover) and (pointer: fine)");
+const listenMouse = (notify: () => void) => {
+  fine.addEventListener("change", notify);
+  return () => fine.removeEventListener("change", notify);
+};
+
+function MouseActions({ agent }: { agent: AgentRow }) {
   const { actsOf, act } = useContext(SwipedContext);
   const acts = actsOf(agent);
+  const latest = useRef({ acts, act });
+  useLayoutEffect(() => {
+    latest.current = { acts, act };
+  });
+  const run = useCallback(
+    (label: string) => {
+      const current = latest.current;
+      const action = current.acts.find((one) => one.label === label);
+      if (action !== undefined) {
+        current.act(agent.id, action);
+      }
+    },
+    [agent.id],
+  );
   return acts.length === 0 ? null : (
     <div className="under-mouse">
-      {acts.map((one) => (
-        <button
-          key={one.label}
-          type="button"
-          className="icon"
-          aria-label={`${one.label}: ${agent.name}`}
-          title={one.label}
-          onClick={() => act(agent.id, one)}
-        >
-          <ActIcon act={one} />
-        </button>
+      {acts.map(({ name, label }) => (
+        <MouseAction key={label} agent={agent.name} name={name} label={label} run={run} />
       ))}
     </div>
   );
 }
 
-function ActIcon({ act: { name, label } }: { act: RowAct }) {
+const MouseAction = memo(function MouseAction({
+  agent,
+  name,
+  label,
+  run,
+}: {
+  agent: string;
+  name: string;
+  label: string;
+  run: (label: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon"
+      aria-label={`${label}: ${agent}`}
+      title={label}
+      onClick={() => run(label)}
+    >
+      <ActIcon act={{ name, label }} />
+    </button>
+  );
+});
+
+function ActIcon({ act: { name, label } }: { act: Pick<RowAct, "name" | "label"> }) {
   switch (name) {
     case "mark":
       return label === "Unread" ? <MarkChatUnreadIcon /> : <DoneIcon />;
@@ -896,19 +969,31 @@ function Sweep({
 }
 
 /** What has been quiet in a section, behind one line. */
-function useExpansion(key: string, selected: string | undefined, inside: ReadonlyArray<AgentRow>) {
-  const [expanded, setExpanded] = useState(() => localStorage.getItem(key) === "open");
+function useExpansion(
+  key: string | undefined,
+  selected: string | undefined,
+  inside: ReadonlyArray<AgentRow>,
+) {
+  const [expanded, setExpanded] = useState<boolean | undefined>(() =>
+    key === undefined ? undefined : localStorage.getItem(key) === "open",
+  );
+  if (expanded === undefined && key !== undefined) {
+    setExpanded(localStorage.getItem(key) === "open");
+  }
   const [closedOn, setClosedOn] = useState<string>();
   if (closedOn !== undefined && closedOn !== selected) {
     setClosedOn(undefined);
   }
-  const shows = expanded || (closedOn !== selected && inside.some((one) => one.id === selected));
+  const shows =
+    expanded === true || (closedOn !== selected && inside.some((one) => one.id === selected));
   return {
     shows,
     toggle: () => {
       setExpanded(!shows);
       setClosedOn(shows ? selected : undefined);
-      localStorage.setItem(key, shows ? "closed" : "open");
+      if (key !== undefined) {
+        localStorage.setItem(key, shows ? "closed" : "open");
+      }
     },
   };
 }
@@ -1136,10 +1221,19 @@ type RowsOf = {
 };
 
 function Rows({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
+  const { swiped, actsOf, justClosed, changes } = useContext(SwipedContext);
   return (
     <ul>
       {nodes.map((node) => (
-        <Item key={rowIdOf(node.agent.id)} node={node} {...of} />
+        <Item
+          key={rowIdOf(node.agent.id)}
+          node={node}
+          {...of}
+          swiped={swiped?.id === node.agent.id ? swiped : undefined}
+          acts={swiped?.id === node.agent.id ? actsOf(node.agent).length : 0}
+          change={changes.get(node.agent.id)}
+          justClosed={justClosed}
+        />
       ))}
     </ul>
   );
@@ -1165,19 +1259,38 @@ function RowsByDay({
 }
 
 /** An agent's row, and those of the agents it started once they are asked for or one of them is open. */
-function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
+const Item = memo(function Item({
+  node,
+  isBelow = false,
+  swiped,
+  change,
+  justClosed,
+  acts,
+  ...of
+}: RowsOf & {
+  node: AgentNode;
+  swiped: Swiped | undefined;
+  change: Problem | "pending" | undefined;
+  justClosed: () => boolean;
+  acts: number;
+}) {
   const { agent, children } = node;
   const { section, selected, now, onLayoutChange } = of;
-  const { swiped, actsOf, justClosed, changes } = useContext(SwipedContext);
-  const change = changes.get(agent.id);
+
   const warm = isStarting(agent.id) ? undefined : () => warmStream(agent.id);
-  const key = `started/${markOf(agent.id)}`;
+  const key = children.length === 0 ? undefined : `started/${markOf(agent.id)}`;
   const below = children.flatMap(familyOf);
   const inPlay = below.filter(isInPlay);
-  const live = children.filter((child) => familyOf(child).some(isInPlay));
-  const finished = children.filter((child) => !live.includes(child));
+
   const { shows: expanded, toggle } = useExpansion(key, selected, below);
   const shows = expanded && (inPlay.length > 0 || below.some((row) => row.id === selected));
+  const live: Array<AgentNode> = [];
+  const finished: Array<AgentNode> = [];
+  if (shows) {
+    for (const child of children) {
+      (familyOf(child).some(isInPlay) ? live : finished).push(child);
+    }
+  }
   return (
     <li
       data-flip-id={isBelow ? undefined : `agent:${rowIdOf(agent.id)}`}
@@ -1188,7 +1301,7 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
         className="row"
         aria-busy={change === "pending" || undefined}
         data-open={swiped?.id === agent.id && swiped.isOpen ? "" : undefined}
-        style={actsStyle(actsOf(agent).length)}
+        style={swiped === undefined ? undefined : actsStyle(acts)}
       >
         {swiped?.id === agent.id && <Behind agent={agent} />}
         <a
@@ -1233,7 +1346,7 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
       {shows && finished.length > 0 && <Finished {...of} parent={agent.id} nodes={finished} />}
     </li>
   );
-}
+});
 
 /** The agents of a family that are over, behind one line, which leads to their page when they are many. */
 function Finished({

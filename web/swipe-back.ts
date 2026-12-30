@@ -110,10 +110,11 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         settling = undefined;
         if (moving !== screen) {
           endSlide();
+          moving = screen;
+          const under = placeAt(to);
+          element.dataset["peek"] =
+            under === undefined ? "" : under === "threads" ? "list" : "place";
         }
-        moving = screen;
-        const under = placeAt(to);
-        element.dataset["peek"] = under === undefined ? "" : under === "threads" ? "list" : "place";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
         if (!hasTicked) {
