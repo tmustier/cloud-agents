@@ -29,8 +29,14 @@ const BY_KEY = "api_key";
 
 const RADIUS = "radius";
 /** Shown before you add one. The others are found under "Add provider". */
-// agent-default (not a user rule): 2026-12-30
-const USUAL: ReadonlySet<string> = new Set(["anthropic", "antigravity", "openai-codex", "xai"]);
+const USUAL: ReadonlySet<string> = new Set([
+  RADIUS,
+  "anthropic",
+  "antigravity",
+  "openai-codex",
+  "opencode-go",
+  "xai",
+]);
 
 const isListed = ({ provider, signedIn, isCustom }: SignInRow): boolean =>
   signedIn !== undefined || isCustom === true || USUAL.has(provider);
@@ -106,6 +112,9 @@ export function SignInsCover() {
   return (
     <>
       <div className="settings-card">
+        <CoverRow width={26} hasPlan />
+      </div>
+      <div className="settings-card">
         {COVER_ROWS.map((row) => (
           <CoverRow key={row.width} {...row} />
         ))}
@@ -154,6 +163,7 @@ export function ModelSignIns({
   );
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
+  const radius = rows?.find(({ provider }) => provider === RADIUS);
   const { planOf, isUnread } = plans;
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
     const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
@@ -162,9 +172,11 @@ export function ModelSignIns({
       <Item
         key={row.provider}
         {...namesOf(row)}
-        {...(row.provider === RADIUS && {
+        {...(row === radius && {
           detail:
-            plan?.limits.plan === undefined ? "Many makers’ models" : `${plan.limits.plan} plan`,
+            plan?.limits.plan === undefined
+              ? "From the people who make Pi · No affiliation"
+              : `${plan.limits.plan} plan`,
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
@@ -193,9 +205,14 @@ export function ModelSignIns({
       <Notice problem={signIns.problem} />
       {rows !== undefined && (
         <>
+          {radius !== undefined && (
+            <div className="radius">
+              <Group label="Radius">{rowOf(radius)}</Group>
+            </div>
+          )}
           <Group label="Models">
             {rows
-              .filter(isListed)
+              .filter((row) => row !== radius && isListed(row))
               .toSorted(byName)
               .map((row) => rowOf(row))}
           </Group>

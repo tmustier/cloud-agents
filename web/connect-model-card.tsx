@@ -8,10 +8,16 @@ const STARTER_PROVIDERS: ReadonlyArray<{
   name: string;
   detail: string;
 }> = [
+  {
+    provider: "radius",
+    name: "Radius",
+    detail: "From the people who make Pi · No affiliation",
+  },
   { provider: "anthropic", name: "Anthropic", detail: "Claude Pro/Max or API key" },
   { provider: "openai-codex", name: "OpenAI", detail: "ChatGPT Plus/Pro" },
   { provider: "antigravity", name: "Google Antigravity", detail: "Google AI plan" },
   { provider: "xai", name: "xAI", detail: "Grok/X or API key" },
+  { provider: "opencode-go", name: "OpenCode Go", detail: "OpenCode Go subscription" },
 ];
 
 /** Shown on `/` and `New agent` when no model providers are configured yet. */
