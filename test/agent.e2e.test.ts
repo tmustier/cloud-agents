@@ -1465,6 +1465,67 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
   });
 
+  it("restores the latest edit from R2 when the workspace archive cannot fit on disk", async ({
+    expect,
+  }) => {
+    // A named Chrome profile disables Cloudflare container snapshots, so only R2 can restore the files.
+    const profile = `disk-${RUN}`;
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    try {
+      const started = await api("POST", "/agents", {
+        profile,
+        ...QUICK,
+        task: "Reply ok, no tools.",
+      });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      let shell = terminal(id, expect);
+      try {
+        await shell.see('{"type":"live"}');
+        // stat -f %f includes blocks reserved for root, which runs the backup.
+        shell.type(
+          [
+            "cd /workspace",
+            "dd if=/dev/urandom of=payload bs=1M count=192 status=none",
+            "sha256sum payload > checksum",
+            "echo before > revision",
+            "free_bytes() { stat -f -c '%f %S' /tmp | awk '{printf \"%.0f\", $1*$2}'; }",
+            "sync",
+            "fallocate -l $(($(stat -f -c '%a*%S' /tmp) - 64*1024*1024)) /tmp/ballast",
+            "sync",
+            "test $(free_bytes) -lt $(stat -c %s payload)",
+            "echo disk-''full\r",
+          ].join(" && "),
+        );
+        await shell.see("disk-full");
+        expect(await api("POST", `/agents/${id}/checkpoint-sandbox`)).toMatchObject({
+          status: 200,
+          json: { workspace: { r2Key: expect.any(String) } },
+        });
+        shell.type(
+          "echo after > revision && test $(free_bytes) -lt $(stat -c %s payload) && echo edit-''ready\r",
+        );
+        await shell.see("edit-ready");
+        expect(await api("POST", `/agents/${id}/stop-sandbox`)).toMatchObject({ status: 200 });
+        shell.close();
+        expect((await api("GET", `/agents/${id}`)).json).toMatchObject({ sandbox: false });
+        shell = terminal(id, expect);
+        await shell.see('{"type":"live"}');
+        shell.type(
+          "test ! -e /tmp/ballast && grep -qx after revision && sha256sum -c checksum && echo restore-''ok\r",
+        );
+        await shell.see("restore-ok");
+      } finally {
+        shell.close();
+        await api("POST", `/agents/${id}/stop`);
+      }
+    } finally {
+      await api("DELETE", `/profiles/${profile}`);
+    }
+  });
+
   it("gives an agent its files back, and tells it, when its sandbox ends while it works", async ({
     expect,
   }) => {
