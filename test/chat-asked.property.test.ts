@@ -1,4 +1,6 @@
 import { expect, it } from "vite-plus/test";
+import { EntryView } from "../src/entry-view.ts";
+import { repliesAt, settledEntry } from "../web/settled.ts";
 import { formatShown } from "../src/asks.ts";
 import { formatSentBefore, formatSentFile } from "../src/protocol.ts";
 import { briefOf } from "../web/since-asked.ts";
@@ -145,6 +147,95 @@ it("Focus keeps the last run that delivered something and the last visible work 
         ...(before?.files.map((file) => file.id) ?? []),
         ...(before?.changes.map((pair) => pair.after.id) ?? []),
       ]).toEqual(shown);
+    }),
+  );
+});
+
+it("suggested replies survive summaries but not later work, missing data or a busy chat", async () => {
+  await fc.assert(
+    fc.property(
+      fc.oneof(
+        fc.array(fc.constant("summary" as const)),
+        fc.array(fc.constantFrom("summary", "reset", "assistant", "user", "tool")),
+      ),
+      fc.constantFrom("idle", "idle", "busy", "queued", "cut", "unknown"),
+      fc.integer({ min: 1, max: 1000 }),
+      (after, state, id) => {
+        const entries = [
+          { role: "assistant" as const, id },
+          ...after.map((role, i) => ({ id: id + 2 * (i + 1), role })),
+        ];
+        const live =
+          state === "unknown"
+            ? undefined
+            : {
+                busy: state === "busy",
+                queued: state === "queued" ? [{ id, text: "Wait!", steer: true }] : [],
+              };
+        const newest = settledEntry({ entries }, live, state === "cut");
+        const replies = ["Yes", "Not now"];
+        expect(repliesAt(newest, { replies, saidThrough: id }, entries)).toEqual(
+          state === "idle" && after.every((role) => role === "summary") ? replies : [],
+        );
+        expect(
+          repliesAt(newest, { replies, saidThrough: id + 2 * after.length + 1 }, entries),
+        ).toEqual([]);
+      },
+    ),
+  );
+});
+
+it("overlapping transcript readers share each revision and retry only its own failures", async () => {
+  const step = fc.record({
+    action: fc.constantFrom("clear", "read", "finish", "fail"),
+    index: fc.nat(10),
+  });
+  await fc.assert(
+    fc.asyncProperty(fc.array(step), async (steps) => {
+      const pending: Array<PromiseWithResolvers<number>> = [];
+      const view = new EntryView(() => {
+        const read = Promise.withResolvers<number>();
+        pending.push(read);
+        return read.promise;
+      });
+      let current: Promise<number> | undefined;
+      const clients = new Map<PromiseWithResolvers<number>, Promise<number>>();
+      for (const { action, index } of steps) {
+        if (action === "clear") {
+          view.clear();
+          current = undefined;
+        } else if (action !== "read" && pending.length > 0) {
+          const [request] = pending.splice(index % pending.length, 1);
+          if (!request) {
+            throw new Error("Missing request");
+          }
+          const client = clients.get(request);
+          if (action === "finish") {
+            request.resolve(index);
+            expect(await client).toBe(index);
+          } else {
+            request.reject(new Error("Read failed"));
+            await expect(client).rejects.toThrow("Read failed");
+            if (client === current) {
+              current = undefined;
+            }
+          }
+        }
+        const count = pending.length;
+        const read = view.get();
+        if (current === undefined) {
+          expect(pending).toHaveLength(count + 1);
+          const request = pending.at(-1);
+          if (!request) {
+            throw new Error("Expected a new read");
+          }
+          clients.set(request, read);
+          current = read;
+        } else {
+          expect(read).toBe(current);
+          expect(pending).toHaveLength(count);
+        }
+      }
     }),
   );
 });
