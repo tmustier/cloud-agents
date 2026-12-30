@@ -48,11 +48,9 @@ const FIRST: ReadonlyArray<ReadonlyArray<Mark>> = [
 const placeOf = (node: AgentNode) => FIRST.findIndex((marks) => marks.includes(signOf(node)));
 
 /** The newest first: by when it last did something, or by its start while it works, so that rows at work keep their places. */
-function newestFirst({ agent: a }: AgentNode, { agent: b }: AgentNode): number {
-  return a.status === "running" && b.status === "running"
-    ? b.createdAt - a.createdAt
-    : b.updatedAt - a.updatedAt;
-}
+const orderAt = ({ agent }: AgentNode) =>
+  agent.status === "running" ? agent.createdAt : agent.updatedAt;
+const newestFirst = (a: AgentNode, b: AgentNode) => orderAt(b) - orderAt(a);
 
 export const childOrder = (a: AgentNode, b: AgentNode) =>
   placeOf(a) - placeOf(b) || newestFirst(a, b);

@@ -8,7 +8,7 @@ import {
   treeOf,
 } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
+import { isBack, isPutOff, returnAt } from "../clients/pi-roam/later.ts";
 import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -153,7 +153,7 @@ export function keep(
 
 /** When a family last did something, or came back into sight. */
 export const lastNews = (node: AgentNode): number =>
-  Math.max(lastActive(node), node.agent.later?.until ?? 0);
+  Math.max(lastActive(node), returnAt(node.agent, familyOf(node)) ?? 0);
 
 const lastAsked = ({ agent }: AgentNode) => agent.askedAt ?? agent.createdAt;
 

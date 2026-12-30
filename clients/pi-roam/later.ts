@@ -27,8 +27,14 @@ export function isPutOffIn(agents: readonly AgentRow[], agent: AgentRow, now = D
 	return head !== undefined && isPutOff(agent, familyOf(head), now);
 }
 
+/** The time it comes back, absent if interrupted or waiting for news. */
+export function returnAt(agent: Row, family: readonly Row[]): number | undefined {
+	const until = agent.later?.until;
+	return until !== undefined && !isCutShort(agent, family) ? until : undefined;
+}
+
 /** Whether the time it was put off to has come, and the person has not looked at it since. */
 export function isBack(agent: Row, family: readonly Row[], now: number): boolean {
-	const until = agent.later?.until;
-	return until !== undefined && until <= now && (agent.seenAt ?? 0) < until && !isCutShort(agent, family);
+	const until = returnAt(agent, family);
+	return until !== undefined && until <= now && (agent.seenAt ?? 0) < until;
 }
