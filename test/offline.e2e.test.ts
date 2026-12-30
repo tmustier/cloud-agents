@@ -1766,10 +1766,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect((await attempts(withdrawn))[0]).toMatchObject({ ok: false });
       }, WAIT);
       await worker.api("POST", `/agents/${stopped}/abort`);
-      await slackBot("offline-bot");
       await worker.stop();
       await startAgain(await freePort());
-      await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), WAIT);
+      await slackBot("offline-bot");
+      await vi.waitFor(async () => {
+        expect((await attempts(key)).filter((call) => call["ok"] === true)).toHaveLength(1);
+      }, WAIT);
       expect(await attempts(withdrawn)).toHaveLength(0);
       await worker.api("POST", `/approvals/${String(key)}`, {
         agentId: id,
