@@ -377,6 +377,33 @@ const outOfLine = extract(({ document }) => {
 /** Thomas, 28 December 2026: "we have inconsistencies in alignment/form between similar rows". */
 export const similarRowsLineUp = always(() => outOfLine.current.length === 0);
 
+const overlappedLines = extract(({ document }) => {
+  const list = document.querySelector(".list > .scroll");
+  if (list === null || list.getBoundingClientRect().width === 0) {
+    return [];
+  }
+  return [...list.querySelectorAll<HTMLElement>(".row > a")].flatMap((link) => {
+    if (!link.checkVisibility()) {
+      return [];
+    }
+    const name = link.querySelector<HTMLElement>(".name");
+    const line = link.querySelector<HTMLElement>(".line");
+    if (name === null || line === null) {
+      return [];
+    }
+    const nameRect = name.getBoundingClientRect();
+    const lineRect = line.getBoundingClientRect();
+    return lineRect.top < nameRect.bottom - 1
+      ? [
+          `${name.textContent?.slice(0, 40)}: line top ${Math.round(lineRect.top)} < name bottom ${Math.round(nameRect.bottom)}`,
+        ]
+      : [];
+  });
+});
+
+/** Thomas, 30 December 2026: two-line question overlapped the agent name after narrowing on iOS Safari. */
+export const rowLinesStayBelowNames = always(() => overlappedLines.current.length === 0);
+
 const plusOverRow = extract(({ document }) => {
   const plus = document.querySelector(".list .hold-new > button.new");
   const list = document.querySelector(".list > .scroll");

@@ -11,16 +11,16 @@ RUN curl -fsSL --retry 3 -o /usr/local/bin/pi-speech \
  && chmod +x /usr/local/bin/pi-speech
 
 COPY models.txt /tmp/models.txt
-RUN set -eu \
- && mkdir -p /opt/pi-speech/models \
- && cd /opt/pi-speech/models \
- && while read -r sha path url; do \
+RUN set -eu; \
+    mkdir -p /opt/pi-speech/models; \
+    cd /opt/pi-speech/models; \
+    while read -r sha path url; do \
       [ -n "$sha" ] || continue; \
       mkdir -p "$(dirname "$path")"; \
       curl -fsSL --retry 3 -o "$path" "$url"; \
       printf '%s  %s\n' "$sha" "$path" | sha256sum -c -; \
-    done < /tmp/models.txt \
- && rm -f /tmp/models.txt
+    done < /tmp/models.txt; \
+    rm -f /tmp/models.txt
 
 COPY THIRD-PARTY-NOTICES.md /opt/pi-speech/THIRD-PARTY-NOTICES.md
 COPY licenses /opt/pi-speech/licenses
