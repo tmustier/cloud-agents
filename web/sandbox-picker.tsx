@@ -1,17 +1,31 @@
+import { Button, Input } from "@earendil-works/elanor-react";
+import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
+import { useState } from "react";
+import type { RunnerRecord } from "../src/runner-protocol.ts";
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
 import { api } from "./api.ts";
 import { useAction } from "./hooks.ts";
-import { DoneIcon, SandboxIcon } from "./icons.tsx";
+import { DesktopIcon, DoneIcon, SandboxIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { Picker, useClosePicker } from "./picker.tsx";
-import type { sandboxChoice } from "./sandbox-choice.ts";
+import { isRunnerChoice, runnerIdOf } from "./sandbox-choice.ts";
+import type { MachineChoice, sandboxChoice } from "./sandbox-choice.ts";
 import { Group } from "./settings-part.tsx";
 import type { Answered } from "./question.ts";
 
 const name = (provider: SandboxProvider | undefined) =>
   provider === "e2b" ? "E2B" : provider === "cloudflare" ? "Cloudflare" : "Default";
-function SandboxDetails() {
+
+function runnerMeta(runner: RunnerRecord): string {
+  const parts = [
+    runner.hostname !== undefined && runner.hostname !== runner.name ? runner.hostname : undefined,
+    runner.defaultCwd,
+  ].filter((part): part is string => part !== undefined && part !== "");
+  return parts.join(" · ");
+}
+
+function SandboxDetails({ hasRunners = false }: { hasRunners?: boolean }) {
   return (
     <>
       <p className="quiet">
@@ -23,6 +37,12 @@ function SandboxDetails() {
         Choose Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing through
         paired runners or Antigravity.
       </p>
+      {hasRunners && (
+        <p className="quiet">
+          Runners work directly on your paired machine with its local files, without a GitHub clone
+          or Chrome profile.
+        </p>
+      )}
     </>
   );
 }
@@ -33,11 +53,13 @@ function Options({
   onPick,
   selection,
   hasKey,
+  runners,
 }: {
-  value: SandboxProvider | undefined;
-  onPick: (provider: SandboxProvider | undefined) => void;
+  value: MachineChoice | undefined;
+  onPick: (choice: MachineChoice | undefined) => void;
   selection?: Selection;
   hasKey: boolean;
+  runners?: ReadonlyArray<RunnerRecord> | undefined;
 }) {
   const close = useClosePicker();
   const option = (
@@ -82,6 +104,39 @@ function Options({
           : selection.unavailable,
         !hasKey || selection?.unavailable !== undefined,
       )}
+      {runners !== undefined && runners.length > 0 && (
+        <div className="sandbox-group">
+          <h3 className="sandbox-heading">Runners</h3>
+          {runners.map((runner) => {
+            const target: `runner:${string}` = `runner:${runner.id}`;
+            const meta = runnerMeta(runner);
+            return (
+              <button
+                key={runner.id}
+                type="button"
+                className="item-head"
+                aria-pressed={value === target}
+                onClick={() => {
+                  close();
+                  onPick(target);
+                }}
+              >
+                <DesktopIcon />
+                <span className="what">
+                  {runner.name || runner.id}
+                  <span className="quiet">
+                    <span className="runner-state" data-online={runner.online ? "" : undefined}>
+                      {runner.online ? "Online" : "Offline"}
+                    </span>
+                    {meta !== "" && ` · ${meta}`}
+                  </span>
+                </span>
+                {value === target && <DoneIcon />}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
@@ -116,7 +171,7 @@ export function SandboxSettings({
               value={settings.value.provider}
               hasKey={settings.value.hasKey}
               onPick={(provider) => {
-                if (provider !== undefined) {
+                if (provider === "cloudflare" || provider === "e2b") {
                   void action.run(async () => {
                     await api.setSandboxProvider(provider);
                     await settings.refresh();
@@ -134,40 +189,148 @@ export function SandboxSettings({
 
 export function SandboxPicker({
   value,
+  runners,
   selection,
   settings,
   onChange,
 }: {
-  value: SandboxProvider | undefined;
+  value: MachineChoice | undefined;
+  runners: ReadonlyArray<RunnerRecord> | undefined;
   selection: Selection;
   settings: Answered<SandboxProviderSettings>;
-  onChange: (provider: SandboxProvider | undefined) => void;
+  onChange: (choice: MachineChoice | undefined) => void;
 }) {
+  const hasRunners = (runners?.length ?? 0) > 0;
+  const pickedRunner = isRunnerChoice(value)
+    ? runners?.find((runner) => runner.id === runnerIdOf(value))
+    : undefined;
   return (
     <Picker
-      label="Sandbox"
-      title="Sandbox for this agent"
+      label={hasRunners ? "Sandbox or runner" : "Sandbox"}
+      title={hasRunners ? "Where this agent runs" : "Sandbox for this agent"}
       className="setup-line sandbox-line"
       opener={
-        <>
-          <SandboxIcon />
-          <span className="gist">{name(value ?? selection.automatic)}</span>
-          <span className="from">Sandbox</span>
-          <UnfoldMoreIcon />
-        </>
+        isRunnerChoice(value) ? (
+          <>
+            <DesktopIcon />
+            <span className="gist">{pickedRunner?.name || runnerIdOf(value)}</span>
+            <span className="from">
+              {pickedRunner?.online === false ? "Runner · offline" : "Runner"}
+            </span>
+            <UnfoldMoreIcon />
+          </>
+        ) : (
+          <>
+            <SandboxIcon />
+            <span className="gist">{name(value ?? selection.automatic)}</span>
+            <span className="from">Sandbox</span>
+            <UnfoldMoreIcon />
+          </>
+        )
       }
     >
       <div className="sandbox-options">
         <Notice problem={settings.problem} retry={() => void settings.refresh()} />
         <Options
           value={value}
+          runners={runners}
           selection={selection}
           hasKey={settings.value?.hasKey === true}
           onPick={onChange}
         />
-        <SandboxDetails />
-        <p className="quiet">You can’t change this agent’s sandbox after it starts.</p>
+        <SandboxDetails hasRunners={hasRunners} />
+        <p className="quiet">
+          {hasRunners
+            ? "You can’t change where this agent runs after it starts."
+            : "You can’t change this agent’s sandbox after it starts."}
+        </p>
       </div>
+    </Picker>
+  );
+}
+
+function FolderForm({
+  runner,
+  value,
+  onChange,
+}: {
+  runner: RunnerRecord | undefined;
+  value: string;
+  onChange: (cwd: string) => void;
+}) {
+  const close = useClosePicker();
+  const [draft, setDraft] = useState(value);
+  return (
+    <form
+      className="folder-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onChange(draft.trim());
+        close();
+      }}
+    >
+      <Input
+        aria-label="Working folder"
+        placeholder={runner?.defaultCwd ?? "/path/to/folder"}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <p className="quiet">
+        {runner?.defaultCwd !== undefined && runner.defaultCwd !== ""
+          ? `Leave blank to use ${runner.defaultCwd}.`
+          : "Path on the runner machine. Leave blank to use its default folder."}
+      </p>
+      <div className="share-acts">
+        <Button type="submit">Use folder</Button>
+        {value.trim() !== "" && (
+          <button
+            type="button"
+            className="plain"
+            onClick={() => {
+              onChange("");
+              close();
+            }}
+          >
+            Use default
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Picks an optional working folder on a paired runner. */
+export function RunnerFolderPicker({
+  runner,
+  value,
+  className,
+  onChange,
+}: {
+  runner: RunnerRecord | undefined;
+  value: string;
+  className: string;
+  onChange: (cwd: string) => void;
+}) {
+  const shown = value.trim();
+  return (
+    <Picker
+      label="Working folder"
+      title="Working folder"
+      className={className}
+      opener={
+        <>
+          <FolderIcon />
+          <span className={shown === "" ? "gist quiet" : "gist"}>
+            {shown || runner?.defaultCwd || "Default folder"}
+          </span>
+          <span className="from">Folder</span>
+          <UnfoldMoreIcon />
+        </>
+      }
+    >
+      <FolderForm runner={runner} value={value} onChange={onChange} />
     </Picker>
   );
 }

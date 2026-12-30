@@ -25,9 +25,9 @@ import { ModelPicker } from "./model-picker.tsx";
 import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
-import type { SandboxProvider } from "../src/sandbox-provider.ts";
-import { SandboxPicker } from "./sandbox-picker.tsx";
-import { sandboxChoice } from "./sandbox-choice.ts";
+import { RunnerFolderPicker, SandboxPicker } from "./sandbox-picker.tsx";
+import { activeRunners, isRunnerChoice, runnerIdOf, sandboxChoice } from "./sandbox-choice.ts";
+import type { MachineChoice } from "./sandbox-choice.ts";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { ANYWHERE, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
@@ -114,7 +114,7 @@ export function NewAgent({
   const savedProfiles = useAnswer(answers.profiles);
   const { value: profiles } = savedProfiles;
   const again = () => {
-    for (const { refresh } of [listed, found, savedProfiles]) {
+    for (const { refresh } of [listed, found, savedProfiles, pairedRunners]) {
       void refresh();
     }
   };
@@ -122,8 +122,14 @@ export function NewAgent({
     () => missingList(listed.problem, found.problem),
     [listed.problem, found.problem],
   );
+  const pairedRunners = useAnswer(answers.runners);
+  const runners = useMemo(
+    () => (pairedRunners.value === undefined ? undefined : activeRunners(pairedRunners.value)),
+    [pairedRunners.value],
+  );
   const sandbox = useAnswer(answers.sandbox);
-  const [provider, setProvider] = useState<SandboxProvider>();
+  const [machine, setMachine] = useState<MachineChoice>();
+  const [cwd, setCwd] = useState("");
   const [profile, setProfile] = useState<string>();
   const [picks, setPicks] = useState<Place>();
   const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
@@ -148,14 +154,43 @@ export function NewAgent({
     (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
   const missing = isFinding && places !== undefined;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
-  const selection = sandboxChoice(sandbox.value, provider, profile, choice?.model);
+  const hasRepo =
+    place.kind === "repository" || (place.kind === "project" && place.repo !== undefined);
+  const runnerTarget = isRunnerChoice(machine) ? machine : undefined;
+  const pickedRunner =
+    runnerTarget === undefined
+      ? undefined
+      : runners?.find((runner) => runner.id === runnerIdOf(runnerTarget));
+  const hasRunners = (runners?.length ?? 0) > 0;
+  const selection = sandboxChoice(
+    sandbox.value,
+    machine,
+    runnerTarget === undefined ? profile : undefined,
+    choice?.model,
+    hasRepo,
+  );
   const pickPlace = (next: Place) => {
     setPicks(next);
     if (next.kind === "any") {
-      setProvider(undefined);
+      setMachine(undefined);
+      setCwd("");
       setProfile(undefined);
     }
     rememberPlace(next);
+  };
+  const pickMachine = (next: MachineChoice | undefined) => {
+    setMachine(next);
+    if (next !== undefined && place.kind === "any") {
+      setPicks(NOWHERE);
+    }
+    if (isRunnerChoice(next)) {
+      setProfile(undefined);
+      if (hasRepo) {
+        setPicks(NOWHERE);
+      }
+    } else {
+      setCwd("");
+    }
   };
   const pickChoice = (all: Models, next: Choice) => {
     setPicked(next);
@@ -240,18 +275,23 @@ export function NewAgent({
     if (selection.conflict !== undefined) {
       throw new Error(selection.conflict);
     }
+    const provider = machine === "cloudflare" || machine === "e2b" ? machine : undefined;
+    const trimmedCwd = runnerTarget !== undefined ? cwd.trim() : "";
     const settings = {
       ...(provider !== undefined && { sandboxProvider: provider }),
+      ...(runnerTarget !== undefined && { target: runnerTarget }),
+      ...(trimmedCwd !== "" && { cwd: trimmedCwd }),
       task: text,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
       ...(place.kind === "repository" && { repo: place.repo }),
-      ...(profile !== undefined && { profile }),
+      ...(runnerTarget === undefined && profile !== undefined && { profile }),
     };
     const row = {
       task: text,
       model: choice.model,
+      ...(runnerTarget !== undefined && { target: runnerTarget }),
       ...(place.kind === "project" && { project: { id: place.id, name: place.name } }),
       ...(place.kind === "repository" && { repo: place.repo }),
     };
@@ -326,8 +366,9 @@ export function NewAgent({
           </p>
         )}
         <Notice problem={problem} retry={again} />
-        {selection.conflict !== undefined && (
-          <p role="alert">{selection.conflict} Choose another sandbox.</p>
+        {selection.conflict !== undefined && <p role="alert">{selection.conflict}</p>}
+        {selection.conflict === undefined && pickedRunner?.online === false && (
+          <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
         )}
         {missing && <p>Choose a project or No project before starting.</p>}
         <div className="setup-room">
@@ -367,27 +408,39 @@ export function NewAgent({
                 onChange={(next) => pickChoice(models, next)}
               />
             )}
-            {place.kind !== "any" && (
+            {(place.kind !== "any" || hasRunners) && (
               <SandboxPicker
                 settings={sandbox}
+                runners={runners}
                 selection={selection}
-                value={provider}
-                onChange={setProvider}
+                value={machine}
+                onChange={pickMachine}
               />
             )}
-            {place.kind !== "any" && profiles !== undefined && profiles.length > 0 && (
-              <ProfilePicker
-                className="setup-line profile-line"
-                profiles={profiles}
-                value={profile}
-                onChange={setProfile}
-                onAdded={(created) => {
-                  answers.profiles.change((all) => [...all, created]);
-                  setProfile(created.name);
-                }}
-                onNamed={() => actions.current?.focus()}
+            {place.kind !== "any" && runnerTarget !== undefined && (
+              <RunnerFolderPicker
+                className="setup-line cwd-line"
+                runner={pickedRunner}
+                value={cwd}
+                onChange={setCwd}
               />
             )}
+            {place.kind !== "any" &&
+              runnerTarget === undefined &&
+              profiles !== undefined &&
+              profiles.length > 0 && (
+                <ProfilePicker
+                  className="setup-line profile-line"
+                  profiles={profiles}
+                  value={profile}
+                  onChange={setProfile}
+                  onAdded={(created) => {
+                    answers.profiles.change((all) => [...all, created]);
+                    setProfile(created.name);
+                  }}
+                  onNamed={() => actions.current?.focus()}
+                />
+              )}
           </div>
         </div>
       </div>

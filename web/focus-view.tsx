@@ -26,10 +26,18 @@ import { fly, spotOf, useFlight } from "./flight.ts";
 import type { Item } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
+import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, showInstead, useAction, useLasting, useNarrow, useNow } from "./hooks.ts";
-
+import {
+  go,
+  showInstead,
+  useAction,
+  useLasting,
+  useNarrow,
+  useNow,
+  useReducedMotion,
+} from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
@@ -44,6 +52,7 @@ import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { poke, Sky } from "./sky.tsx";
+import type { SkyHandle } from "./sky.tsx";
 import { BRIEF_MS, useBrief, useFirstBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
@@ -165,15 +174,45 @@ export function FocusView({
   const looked = item?.key;
   useEffect(() => onLook(looked), [onLook, looked]);
   const [pokes, setPokes] = useState(0);
+  const [isSquished, setSquished] = useState(false);
   const isGlad = useGlad(last.settled + pokes);
   const isNarrow = useNarrow();
+  const isStill = useReducedMotion();
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
+  const sky = useRef<SkyHandle | null>(null);
+  const behindCard = useRef(!isClear);
+  useEffect(() => {
+    behindCard.current = !isClear;
+  }, [isClear]);
+  useEffect(() => {
+    if (hero.current === null || isStill) {
+      return undefined;
+    }
+    const puff = new HeroPuff(
+      hero.current,
+      () => behindCard.current,
+      (phase) => setSquished(phase === "squish"),
+      (origin, power) => {
+        setPokes((before) => before + 1);
+        sky.current?.gust(origin, power);
+      },
+    );
+    return () => puff.stop();
+  }, [isReady, isStill]);
   useFlight(hero, isShown);
   const screen = useRef<HTMLElement>(null);
   useFlipSwipe(screen, flips);
   useMoves(hero, item?.key);
-  const mood: Mood = isGlad ? "glad" : !isClear ? "open" : working.length > 0 ? "glad" : "asleep";
+  const mood: Mood = isSquished
+    ? "squish"
+    : isGlad
+      ? "glad"
+      : !isClear
+        ? "open"
+        : working.length > 0
+          ? "glad"
+          : "asleep";
   return (
     <section
       ref={screen}
@@ -189,6 +228,7 @@ export function FocusView({
       <Sky
         names={working.slice(0, MOST_DRIFTING)}
         hero={hero}
+        skyRef={sky}
         onBump={() => {
           setPokes((before) => before + 1);
           poke(hero.current, false);
@@ -407,7 +447,7 @@ function useArriving(
 }
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, [data-base-ui-swipe-ignore]";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, .hero, [data-base-ui-swipe-ignore]";
 
 /**
  * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on

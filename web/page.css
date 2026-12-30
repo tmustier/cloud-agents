@@ -7464,6 +7464,7 @@ dialog.later {
 }
 
 .setup-line > svg {
+  --provider-mark-size: 20px;
   flex: none;
   inline-size: 20px;
   block-size: 20px;
@@ -7545,11 +7546,11 @@ button.setup-line:is(:active, [data-popup-open]) {
     border-inline-start: var(--line);
   }
 
-  .setup-room > .setup > :is(.profile-line, .sandbox-line) {
+  .setup-room > .setup > :is(.profile-line, .cwd-line, .sandbox-line) {
     grid-column: 1 / -1;
   }
 
-  .setup-room > .setup > :is(.profile-line, .sandbox-line)::before {
+  .setup-room > .setup > :is(.profile-line, .cwd-line, .sandbox-line)::before {
     inset: 0 12px auto 48px;
     border: 0;
     border-block-start: var(--line);
@@ -7582,17 +7583,17 @@ button.setup-line:is(:active, [data-popup-open]) {
     --extra-lines: 50px;
   }
 
-  .setup-room:has(.profile-line) {
+  .setup-room:has(:is(.profile-line, .cwd-line)) {
     --extra-lines: 100px;
   }
 
   @container setup (height < 298px) {
-    .setup:has(.profile-line) > .levels ~ .levels {
+    .setup:has(:is(.profile-line, .cwd-line)) > .levels ~ .levels {
       display: none;
     }
   }
   @container setup (height < 252px) {
-    .setup:has(.profile-line) > .levels {
+    .setup:has(:is(.profile-line, .cwd-line)) > .levels {
       display: none;
     }
   }
@@ -7605,13 +7606,13 @@ button.setup-line:is(:active, [data-popup-open]) {
     .setup:has(.sandbox-line) > .levels {
       display: none;
     }
-    .setup:has(.profile-line) {
+    .setup:has(:is(.profile-line, .cwd-line)) {
       flex-flow: row wrap;
     }
-    .setup:has(.profile-line) > .setup-line {
+    .setup:has(:is(.profile-line, .cwd-line)) > .setup-line {
       flex: 1 1 50%;
     }
-    .setup:has(.profile-line) > .setup-line > .from {
+    .setup:has(:is(.profile-line, .cwd-line)) > .setup-line > .from {
       display: none;
     }
   }
@@ -7628,12 +7629,12 @@ button.setup-line:is(:active, [data-popup-open]) {
     .setup-room > .setup:has(.sandbox-line) > .setup-line ~ .setup-line {
       flex-shrink: 1;
     }
-    .setup-room > .setup:has(.sandbox-line) > :is(.profile-line, .sandbox-line) {
+    .setup-room > .setup:has(.sandbox-line) > :is(.profile-line, .cwd-line, .sandbox-line) {
       flex: 0 0 44px;
       padding: 0;
       justify-content: center;
     }
-    .setup-room > .setup > :is(.profile-line, .sandbox-line) > .gist {
+    .setup-room > .setup > :is(.profile-line, .cwd-line, .sandbox-line) > .gist {
       display: none;
     }
 
@@ -7725,7 +7726,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   border-radius: var(--round-card);
 }
 
-.sheet.picker:has(.sandbox-options) {
+.sheet.picker:has(:is(.sandbox-options, .folder-form)) {
   block-size: auto;
 }
 .sandbox-options {
@@ -7734,6 +7735,32 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 .sandbox-options > p {
   padding: 8px 16px 0;
+  font-size: var(--text-dense);
+  line-height: 1.45;
+}
+.sandbox-group {
+  margin-block-start: 6px;
+  padding-block-start: 6px;
+  border-block-start: var(--line);
+}
+.sandbox-heading {
+  margin: 0;
+  padding: 6px 16px 2px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+.runner-state[data-online] {
+  color: var(--semantic-color-text-positive);
+}
+.folder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 16px max(16px, env(safe-area-inset-bottom));
+}
+.folder-form > p {
+  margin: 0;
   font-size: var(--text-dense);
   line-height: 1.45;
 }
@@ -7877,8 +7904,22 @@ button.setup-line:is(:active, [data-popup-open]) {
 .picker-list [role="group"] > :first-child {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding-inline: 12px;
+}
+
+.picker-list [role="group"] > :first-child > svg {
+  --provider-mark-size: 16px;
+  --radius-symbol-inset: 0;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 2px;
+}
+
+.picker-list [data-indented] > :first-child:not(:has(> svg)),
+.picker-list [data-indented] > .pick-row {
+  padding-inline-start: 44px;
 }
 
 .pick-row {

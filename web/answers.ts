@@ -82,6 +82,7 @@ export const answers = {
   projects: kept("projects", api.projects),
   profiles: kept("profiles", api.profiles),
   sandbox: kept("sandbox", api.sandboxProvider),
+  runners: kept("runners", api.runners),
   person: kept("person", api.whoami),
   workspace: kept("workspace", api.workspace),
   repositories: kept("repositories", async () =>

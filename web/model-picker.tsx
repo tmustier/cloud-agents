@@ -83,7 +83,7 @@ export function ModelPicker({
         className={inCard ? "setup-line" : undefined}
         opener={
           <>
-            {inCard && <MakerLogo model={value.model} />}
+            {inCard && <MakerLogo provider={providerIn(value.model)} />}
             <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
             {chosen !== undefined && (
               <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
@@ -163,7 +163,7 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
       key: info.model,
       label: info.name,
       from,
-      icon: <MakerLogo model={info.model} />,
+      ...(from !== undefined && { icon: <MakerLogo provider={providerIn(info.model)} /> }),
       choice: saved ?? fitToValue(model, info.model, value),
     };
   };
@@ -178,10 +178,14 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
       return [
         {
           label: family,
+          icon: <MakerLogo provider={provider} />,
           aside: <PlanLeft provider={provider} />,
+          indented: true,
           rows: newest.map((model) => rowOf(model)),
         },
-        ...(older.length === 0 ? [] : [{ label: "Older", rows: older.map((one) => rowOf(one)) }]),
+        ...(older.length === 0
+          ? []
+          : [{ label: "Older", indented: true, rows: older.map((one) => rowOf(one)) }]),
       ];
     }
     const topIds = new Set(top.map(({ choice }) => choice.model));
@@ -194,7 +198,7 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
                 key: choice.model,
                 label: model?.name ?? modelName(choice.model),
                 from: model?.provider,
-                icon: <MakerLogo model={choice.model} />,
+                icon: <MakerLogo provider={providerIn(choice.model)} />,
                 ...(hasSavedMode && hasModes(model) && { note: modeOf(choice) }),
                 choice,
               })),
@@ -207,7 +211,9 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
         const visible = isTrimmed ? remaining.slice(0, SHOW_IN_ALL) : remaining;
         return {
           label: family,
+          icon: <MakerLogo provider={provider} />,
           aside: <PlanLeft provider={provider} />,
+          indented: true,
           rows: visible.map((model) => rowOf(model)),
           ...(isTrimmed && {
             footer: (

@@ -295,6 +295,22 @@ curl --max-time 10 -sS https://denied.example.test/`,
   };
   try {
     expect(await machine.start()).toBe("fresh");
+    const fixture = Buffer.from("a quick brown fox jumped over the lazy dog");
+    const file = "/opt/kb/probe.sqfs";
+    await machine.stageFile(file, {
+      size: fixture.length,
+      read: async (offset, length) =>
+        new Blob([fixture.subarray(offset, offset + length)]).stream(),
+    });
+    const staged = await (await machine.exec(["cat", file])).output();
+    expect(Buffer.from(staged.stdout)).toEqual(fixture);
+    await expect(
+      machine.stageFile(`${file}.short`, {
+        size: fixture.length,
+        read: async (offset, length) =>
+          new Blob([fixture.subarray(offset, offset + length - (offset === 0 ? 1 : 0))]).stream(),
+      }),
+    ).rejects.toThrow("E2B could not write a file range");
     await check();
     await machine.pause();
     expect(await machine.start()).toBe("resumed");

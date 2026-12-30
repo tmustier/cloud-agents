@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
+import { joinSockets } from "./join-sockets";
 import { formatError } from "./parse";
 import { filterRoomCommand, parseSampleRequest, parseSilence } from "./speech-protocol";
 import { REVISION } from "./revision";
@@ -18,9 +19,6 @@ export {
 
 const PORT = 8000;
 const MAX_CLIENT_BYTES = 64 * 1024;
-const UNSENDABLE = new Set([1005, 1006, 1015]);
-// agent-default (not a user rule): 2026-12-28 — keep the speech container warm past pi-speech's 10-minute model unload.
-const INACTIVITY_MS = 15 * 60_000;
 // agent-default (not a user rule): 2026-12-28 — container start and HTTP server bind timeout.
 const READY_TIMEOUT_MS = 30_000;
 const READY_POLL_MS = 250;
@@ -31,60 +29,6 @@ const INSTANCE = "standard-2";
 export function roomName(owner: string, agentId: string): string {
   const hash = createHash("sha256").update(`${owner}/${agentId}`).digest("hex").slice(0, 40);
   return `p2-ca-${hash}`;
-}
-
-/** Bridges a browser voice room socket to pi-speech's `/room`, filtering client commands. */
-export function bridgeSpeechRoom(
-  client: WebSocket,
-  upstream: WebSocket,
-  onActivity?: () => void,
-): Promise<void> {
-  return new Promise((resolve) => {
-    let closed = false;
-    const finish = (peer: WebSocket, code: number, reason: string) => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      if (peer.readyState === WebSocket.OPEN) {
-        peer.close(UNSENDABLE.has(code) ? 1011 : code, reason);
-      }
-      resolve();
-    };
-    client.binaryType = "arraybuffer";
-    upstream.binaryType = "arraybuffer";
-    client.addEventListener("message", (event) => {
-      if (upstream.readyState !== WebSocket.OPEN) {
-        return;
-      }
-      onActivity?.();
-      if (typeof event.data === "string") {
-        const filtered = filterRoomCommand(event.data);
-        if (filtered !== undefined) {
-          upstream.send(filtered);
-        }
-        return;
-      }
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" non-string frames are ArrayBuffer.
-      const binary = event.data as ArrayBuffer;
-      if (binary.byteLength <= MAX_CLIENT_BYTES) {
-        upstream.send(binary);
-      }
-    });
-    upstream.addEventListener("message", (event) => {
-      if (client.readyState !== WebSocket.OPEN) {
-        return;
-      }
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
-      client.send(event.data as string | ArrayBuffer);
-    });
-    client.addEventListener("close", ({ code, reason }) => finish(upstream, code, reason));
-    client.addEventListener("error", () => finish(upstream, 1011, "client connection lost"));
-    upstream.addEventListener("close", ({ code, reason }) => finish(client, code, reason));
-    upstream.addEventListener("error", () => finish(client, 1011, "speech server disconnected"));
-    client.accept();
-    upstream.accept();
-  });
 }
 
 function randomToken(): string {
@@ -106,7 +50,7 @@ export class Speech extends DurableObject<Env> {
     super(ctx, env);
     const { container } = ctx;
     if (container?.running === true) {
-      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_MS));
+      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(env.SPEECH_IDLE_MS));
     }
   }
 
@@ -126,7 +70,7 @@ export class Speech extends DurableObject<Env> {
     this.#lastTouch = now;
     const { container } = this.ctx;
     if (container?.running === true) {
-      void container.setInactivityTimeout(INACTIVITY_MS).catch(() => {});
+      void container.setInactivityTimeout(this.env.SPEECH_IDLE_MS).catch(() => {});
     }
   }
 
@@ -166,7 +110,7 @@ export class Speech extends DurableObject<Env> {
         VOICE_TOKEN: token,
       },
     });
-    await container.setInactivityTimeout(INACTIVITY_MS);
+    await container.setInactivityTimeout(this.env.SPEECH_IDLE_MS);
     this.#lastTouch = Date.now();
     const deadline = Date.now() + READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -267,7 +211,15 @@ export class Speech extends DurableObject<Env> {
         );
       }
       const { 0: client, 1: server } = new WebSocketPair();
-      this.ctx.waitUntil(bridgeSpeechRoom(server, upstream, () => this.#touch()));
+      this.ctx.waitUntil(
+        joinSockets(server, upstream, (frame) => {
+          this.#touch();
+          if (typeof frame === "string") {
+            return filterRoomCommand(frame);
+          }
+          return frame.byteLength <= MAX_CLIENT_BYTES ? frame : undefined;
+        }),
+      );
       return new Response(null, { status: 101, webSocket: client });
     }
     return Response.json({ error: "not found" }, { status: 404 });
