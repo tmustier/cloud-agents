@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isDaemonToken, isDesktopBookkeeping, isOnlyPings, relayDaemon } from "../src/machine";
+import {
+  isDaemonToken,
+  isDesktopBookkeeping,
+  isDaemonBookkeeping,
+  relayDaemon,
+} from "../src/machine";
 
 function setUp(output: ReadableStream<Uint8Array>) {
   const written: Array<string> = [];
@@ -115,12 +120,17 @@ function joined(...frames: Array<Uint8Array>): ArrayBuffer {
 describe("a client's keepalive", () => {
   it("is told apart from requests, which are work", () => {
     const ping = frame(6, "{}");
-    expect(isOnlyPings(joined(ping))).toBe(true);
-    expect(isOnlyPings(joined(ping, ping))).toBe(true);
-    expect(isOnlyPings(joined(frame(1, '{"op":"exec"}')))).toBe(false);
-    expect(isOnlyPings(joined(ping, frame(1, "{}")))).toBe(false);
-    expect(isOnlyPings(joined(ping.subarray(0, 8)))).toBe(false);
-    expect(isOnlyPings(new ArrayBuffer(0))).toBe(false);
+    expect(isDaemonBookkeeping(joined(ping))).toBe(true);
+    expect(isDaemonBookkeeping(joined(ping, ping))).toBe(true);
+    for (const op of ["ptyList", "ptyForeground", "ptyResize"]) {
+      const lookup = frame(1, JSON.stringify({ op }));
+      expect(isDaemonBookkeeping(joined(ping, lookup))).toBe(true);
+      expect(isDaemonBookkeeping(joined(lookup, frame(1, '{"op":"ptyWrite"}')))).toBe(false);
+    }
+    expect(isDaemonBookkeeping(joined(frame(1, '{"op":"exec"}')))).toBe(false);
+    expect(isDaemonBookkeeping(joined(ping, frame(1, "{}")))).toBe(false);
+    expect(isDaemonBookkeeping(joined(ping.subarray(0, 8)))).toBe(false);
+    expect(isDaemonBookkeeping(new ArrayBuffer(0))).toBe(false);
   });
 });
 
@@ -139,8 +149,14 @@ describe("a desktop viewer's messages", () => {
     expect(isDesktopBookkeeping(JSON.stringify({ type: "clipboard-write", text: "a" }))).toBe(
       false,
     );
-    expect(isDesktopBookkeeping("release")).toBe(false);
+    expect(isDesktopBookkeeping("acquire")).toBe(true);
+    expect(isDesktopBookkeeping("release")).toBe(true);
     expect(isDesktopBookkeeping("{not json")).toBe(false);
+    const record = new Uint8Array(16);
+    for (const type of [1, 2, 3, 4, 5, 6, 8]) {
+      record[1] = type;
+      expect(isDesktopBookkeeping(record.buffer)).toBe(type === 5 || type === 6);
+    }
     expect(isDesktopBookkeeping(new ArrayBuffer(4))).toBe(false);
   });
 });

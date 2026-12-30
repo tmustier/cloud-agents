@@ -1,5 +1,6 @@
 import type { Point } from "./desktop-two-fingers.ts";
 
+export const DESKTOP_ASLEEP = '{"type":"desktop-asleep"}';
 export const FIELD_OFFER = '{"type":"desktop-fields"}';
 export const FIELD_REQUEST = "desktop-fields";
 

@@ -1,3 +1,4 @@
+import { CloudflareMachine, sandboxInstance, WAIT_FOREVER } from "../src/cloudflare-machine";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { scheduler } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
@@ -10,11 +11,12 @@ import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { parseNetworkWait, Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
+import { parseNetworkWait, Sandbox } from "../src/sandbox";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
-import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
+import type { SandboxInstance } from "../src/cloudflare-machine";
+import type { SandboxActivity } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
@@ -286,7 +288,7 @@ function setUp({
   const options: ConstructorParameters<typeof Sandbox>[0] = {
     activity: { get: () => activity, put: (next) => void (activity = next) },
     awake: async () => awake(),
-    container: fake<Container>(container),
+    machine: new CloudflareMachine(fake<Container>(container), instance),
     profile: {
       selected: () => active,
       load: async () => (state.profileDeleted ? undefined : null),
@@ -305,7 +307,6 @@ function setUp({
     record: (event) => state.events.push(event),
     id: "id",
     agentId: "agent",
-    instance,
     ...(size !== undefined && { size }),
     ...(sleep !== undefined && { sleep }),
     usesSettings: () => withProfile || route !== "off",
@@ -789,6 +790,22 @@ describe("workspace backups", () => {
     state.left = `programs\ncpu ${used}`;
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
+  });
+
+  it("reports owner holds relative to the agent's work even after a restart", async () => {
+    const { sandbox, restart } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    sandbox.noteInteraction();
+    const log = vi.spyOn(console, "log");
+    try {
+      await (await restart()).rest();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('"why":"owner","workedMinutesAgo":31,"seenMinutesAgo":0'),
+      );
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("keeps the owner's deadline, not the restart time, across deploys", async () => {

@@ -241,6 +241,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
   });
 
+  it("checks sandbox provider requests before registering a new agent", async () => {
+    const path = "/sandbox-provider";
+    const pick = (provider: string) => worker.api("PUT", path, { provider });
+    const startWith = (sandboxProvider: string, extras: JsonObject = {}) =>
+      worker.api("POST", "/agents", { task: "hello", sandboxProvider, ...extras });
+    expect((await worker.api("GET", path)).json).toEqual({ provider: "cloudflare", hasKey: false });
+    await expect(pick("other")).rejects.toThrow("answered 400");
+    await expect(pick("e2b")).rejects.toThrow("answered 400");
+    await expect(startWith("other")).rejects.toThrow("answered 400");
+    await expect(startWith("e2b")).rejects.toThrow("answered 400");
+    await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
+    await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
+    expect(await listed()).toEqual([]);
+    expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
+  });
+
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
   });
@@ -3528,7 +3545,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `(() => {
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
-        window.fetch = (url, init) => String(url).endsWith('/desktop') ? Promise.resolve(Response.json({ok:true})) : request(url, init);
+        window.starts = 0;
+        window.fetch = (url, init) => {
+          if (!String(url).endsWith('/desktop')) return request(url, init);
+          window.starts++;
+          return Promise.resolve(Response.json({ok:true}));
+        };
         const Real = window.WebSocket;
         window.clicks = [];
         window.commits = [];
@@ -3543,7 +3565,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
               if (this.readyState === 3) return;
               this.readyState = 1;
               this.dispatchEvent(new Event('open'));
-              if (String(url).endsWith('/control')) {
+              if (new URL(url).pathname.endsWith('/control')) {
+                window.asleep = () => this.tell({type:"desktop-asleep"});
+                window.drop = code => {this.close(); this.dispatchEvent(new CloseEvent('close', {code}));};
                 window.grant = () => this.tell({type:'control-state', state:'active'});
                 this.tell({type:'desktop-fields'});
               }
@@ -3632,6 +3656,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
       await until(`!window.wasOpen && window.offered === true`);
+      await page.run("window.initial = starts; window.offered = false; drop(1012)");
+      await until("window.offered === true");
+      expect((await page.run("starts === initial")).value).toBe(true);
+      await page.run("window.offered = false; asleep()");
+      await until(
+        `document.querySelector('.desktop .note button')?.textContent === 'Wake desktop'`,
+      );
+      expect((await page.run("starts === initial")).value).toBe(true);
+      await press(".desktop .note button");
+      await until("window.offered === true && starts > initial");
       expect(
         (
           await page.run(
@@ -7214,7 +7248,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await has("Claude Fable 5.2", "Low");
       await open();
-      await until(`document.querySelector(".picker")?.innerText.includes("Recent") === true`);
+      await until(`document.querySelector(".picker")?.innerText.includes("Your picks") === true`);
       expect((await page.run(`document.querySelector('.pick-row .from')?.textContent`)).value).toBe(
         "Anthropic",
       );

@@ -39,6 +39,10 @@ export class Sessions extends DurableObject<Env> {
     this.#store.addSandboxEvent(agentId, at, event);
   }
 
+  e2bCosts(month: string) {
+    return this.#store.e2bCosts(month);
+  }
+
   // Busy agents running the pre-queue Worker still call query directly during a rolling deployment.
   async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {
     const notCopied = await this.copy(owner);

@@ -1,3 +1,4 @@
+import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
@@ -253,6 +254,9 @@ export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
 export const api = {
+  sandboxProvider: () => read<SandboxProviderSettings>("/sandbox-provider"),
+  setSandboxProvider: (provider: SandboxProvider) =>
+    write<SandboxProviderSettings>("/sandbox-provider", { provider }, TIMEOUT_MS, "PUT"),
   transcribe: async (file: File, signal: AbortSignal): Promise<string> => {
     const result = await call(
       "/voice/transcribe",
@@ -390,6 +394,7 @@ export const api = {
     /** A project's id. Without `repo` the agent starts in the project's repository. */
     project?: string;
     repo?: string;
+    sandboxProvider?: SandboxProvider;
     /** Saved Chrome profile name for a sandbox. */
     profile?: string;
     /** The Worker forgets the draft for a new agent when it takes this. */
@@ -599,10 +604,16 @@ export const api = {
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };
 
-/** Starts an agent's desktop if need be, and opens one of its sockets. */
-export async function desktopSocket(id: string, channel: DesktopChannel): Promise<WebSocket> {
-  await api.startDesktop(id);
-  const url = new URL(`/api/agents/${id}/desktop/${channel}`, location.href);
+/** Opens a desktop socket. An explicit visit starts the desktop first, a reconnect does not. */
+export async function desktopSocket(
+  id: string,
+  channel: DesktopChannel,
+  wake: boolean,
+): Promise<WebSocket> {
+  if (wake) {
+    await api.startDesktop(id);
+  }
+  const url = new URL(`/api/agents/${id}/desktop/${channel}?resume=1`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return new WebSocket(url);
 }

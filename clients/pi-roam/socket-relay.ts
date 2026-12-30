@@ -94,7 +94,9 @@ export async function relay(
 	const address = await ctx.get(WorkerAddress, { connection });
 	const { url, token } = await address.read({}, ctx).finally(() => address.release());
 	if (socket.readyState !== socket.OPEN) return;
-	const target = new URL(`${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}/desktop/${channel}`);
+	const target = new URL(
+		`${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}/desktop/${channel}?resume=1`,
+	);
 	const opened = connect(target, token);
 	upstream = opened;
 	opened.binaryType = "arraybuffer";

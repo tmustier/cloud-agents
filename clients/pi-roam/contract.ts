@@ -154,7 +154,12 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		agentOf: method(obj({ session: SessionId }), obj({ agent: union([str(), nul()]) })),
 		/** Starts an agent's desktop. Answers where this person's page opens one of its sockets, once within a minute. */
 		desktop: method(
-			obj({ workspace: WorkspaceId, agent: str({ max: 100 }), channel: oneOf("stream", "control") }),
+			obj({
+				workspace: WorkspaceId,
+				agent: str({ max: 100 }),
+				channel: oneOf("stream", "control"),
+				wake: opt(bool()),
+			}),
 			obj({ url: str() }),
 		),
 		decide: method(

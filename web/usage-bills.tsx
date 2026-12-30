@@ -30,6 +30,7 @@ const firstOf = (month: string): number => Date.parse(`${month}-01`);
 const SERVICES = new Map([
   ["cloudflare", "Cloudflare"],
   ["github", "GitHub"],
+  ["e2b", "E2B"],
   ["anthropic", "Claude"],
   ["openai-codex", "ChatGPT"],
   ["antigravity", "Google AI"],
@@ -146,6 +147,9 @@ function Report({
             ` Its models would have cost ${costText(worth)} without your subscriptions.`}
         </span>
       </p>
+      {bills.e2bUnavailable && (
+        <p className="low">E2B usage couldn’t be read and isn’t included.</p>
+      )}
       <Days
         days={bills.days}
         rows={inPart}

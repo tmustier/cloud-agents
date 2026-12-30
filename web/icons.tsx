@@ -20,6 +20,7 @@ function icon(paths: ReactNode) {
   };
 }
 
+export const SandboxIcon = icon(<path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10" />);
 export const BackIcon = icon(<path d="M15 5l-7 7 7 7" />);
 export const DoneIcon = icon(<path d="M5 12.5l4.5 4.5L19 7.5" />);
 export const CheckedIcon = icon(

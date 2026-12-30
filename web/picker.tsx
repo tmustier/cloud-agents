@@ -18,6 +18,8 @@ export type PickGroup<Row extends PickRow> = {
   /** Stands beside the label. */
   aside?: ReactNode;
   rows: ReadonlyArray<Row>;
+  /** Stands below the group's rows. */
+  footer?: ReactNode;
 };
 
 const Close = createContext(() => {});
@@ -128,6 +130,7 @@ export function PickList<Row extends PickRow>({
   value,
   onPick,
   above,
+  scrollKey,
   empty,
 }: {
   /** Names the search. */
@@ -139,6 +142,8 @@ export function PickList<Row extends PickRow>({
   value: string | ReadonlyArray<string> | undefined;
   onPick: (row: Row) => void;
   above?: ReactNode;
+  /** Changing this scrolls the list back to the top. */
+  scrollKey?: string | undefined;
   /** Shown when nothing matches. */
   empty: ReactNode;
 }) {
@@ -181,10 +186,10 @@ export function PickList<Row extends PickRow>({
         <SearchableDropdown.Input aria-label={search} placeholder={search} enterKeyHint="done" />
       </SearchableDropdown.InputGroup>
       {above}
-      <div key={groups[0]?.label} className="picker-scroll">
+      <div key={scrollKey ?? groups[0]?.label} className="picker-scroll">
         <SearchableDropdown.Empty>{empty}</SearchableDropdown.Empty>
         <SearchableDropdown.List aria-label={search} className="picker-list">
-          {groups.map(({ label, aside, rows: own }) =>
+          {groups.map(({ label, aside, rows: own, footer }) =>
             label === undefined ? (
               own.map(line)
             ) : (
@@ -194,6 +199,7 @@ export function PickList<Row extends PickRow>({
                   {aside}
                 </SearchableDropdown.GroupLabel>
                 {own.map(line)}
+                {footer}
               </SearchableDropdown.Group>
             ),
           )}

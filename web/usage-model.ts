@@ -66,7 +66,7 @@ const PRODUCTS: Record<CloudflareProduct, string> = {
 /** What a service charged for one thing on a day. */
 export type Charge = {
   day: string;
-  /** `cloudflare`, `github` or a model provider. */
+  /** `cloudflare`, `github`, `e2b` or a model provider. */
   service: string;
   /** What of it, in words. */
   part: string;
@@ -82,8 +82,9 @@ export type Charge = {
 export function chargesOf({
   cloudflare,
   github,
+  e2b,
   keys,
-}: Pick<Bills, "cloudflare" | "github" | "keys">): Array<Charge> {
+}: Pick<Bills, "cloudflare" | "github" | "e2b" | "keys">): Array<Charge> {
   return [
     ...(cloudflare?.rows ?? []).map(({ day, product, agentId, source, cost }) => ({
       day,
@@ -102,6 +103,12 @@ export function chargesOf({
       source: agentId === undefined && repo !== undefined ? `repo:${repo}` : undefined,
       cost,
       minutes,
+    })),
+    ...(e2b ?? []).map((row) => ({
+      ...row,
+      service: "e2b",
+      part: "E2B sandboxes (estimate)",
+      minutes: 0,
     })),
     ...keys.map(({ day, model, agentId, cost }) => ({
       day,
@@ -127,7 +134,7 @@ function merged<Row extends { cost: number }>(
 }
 
 /** `bills` without the agents and other sources of its charges, which are most of it. */
-export function withoutAgents({ cloudflare, github, keys, ...rest }: Bills): Bills {
+export function withoutAgents({ cloudflare, github, e2b, keys, ...rest }: Bills): Bills {
   return {
     ...rest,
     covered: [],
@@ -162,6 +169,13 @@ export function withoutAgents({ cloudflare, github, keys, ...rest }: Bills): Bil
           }),
         ),
       },
+    }),
+    ...(e2b !== undefined && {
+      e2b: merged(
+        e2b.map((row) => ({ ...row, agentId: "" })),
+        ({ day }) => day,
+        (sum, { cost }) => ({ ...sum, cost: sum.cost + cost }),
+      ),
     }),
     keys: merged(
       keys.map((row) => ({ ...row, agentId: "" })),

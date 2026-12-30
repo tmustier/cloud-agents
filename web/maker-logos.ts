@@ -56,6 +56,7 @@ const PROVIDERS: ReadonlyMap<string, Maker> = new Map([
   ["openai", "openai"],
   ["openai-codex", "openai"],
   ["google", "google"],
+  ["google-vertex", "google"],
   ["antigravity", "antigravity"],
   ["xai", "grok"],
   ["kimi-coding", "kimi"],
@@ -67,6 +68,10 @@ const PROVIDERS: ReadonlyMap<string, Maker> = new Map([
   ["minimax-cn", "minimax"],
   ["mistral", "mistral"],
   ["nvidia", "nvidia"],
+  ["qwen-token-plan", "qwen"],
+  ["qwen-token-plan-cn", "qwen"],
+  ["qwen-token-plan-individual", "qwen"],
+  ["qwen-token-plan-individual-cn", "qwen"],
   ["zai", "zai"],
   ["zai-coding-cn", "zai"],
 ]);

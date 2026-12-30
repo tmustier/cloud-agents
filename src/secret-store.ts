@@ -74,6 +74,13 @@ export class SecretStore {
       .map((row) => summaryOf(row, placesOf(row, rows)));
   }
 
+  globalSecret(name: string): StoredSecret | undefined {
+    const [row] = this.#sql
+      .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", EVERY, name)
+      .toArray();
+    return row === undefined ? undefined : { ...summaryOf(row, [EVERY]), value: row.value };
+  }
+
   /** What an agent in `repo` gets: a project's own secret replaces the one for every agent with the same name. */
   forRepo(repo: string | undefined): Array<SecretSummary> {
     const rows = this.#sql

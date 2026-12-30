@@ -104,6 +104,8 @@ export class Portals {
   readonly #opening = new Map<number, { name: symbol | undefined; ended: Promise<void> }>();
   readonly #problems = new Map<number, Problem>();
   readonly #used: () => Promise<void>;
+  readonly #interaction: () => void;
+  readonly #assets = new Map<number, Set<string>>();
   readonly #isOn: boolean;
   /** Ends what is still open to a portal once that closes. */
   readonly #open = new Map<number, AbortController>();
@@ -120,6 +122,7 @@ export class Portals {
     isOn: boolean;
     /** Hears of every request an app answered, and of messages and the end on its sockets. */
     used: () => Promise<void>;
+    interaction: () => void;
   }) {
     this.#kv = options.kv;
     this.#machine = options.machine;
@@ -127,6 +130,7 @@ export class Portals {
     this.#changed = options.changed;
     this.#publishLater = options.publishLater;
     this.#used = options.used;
+    this.#interaction = options.interaction;
     this.#isOn = options.isOn;
   }
 
@@ -201,6 +205,7 @@ export class Portals {
       }
       this.#open.get(one)?.abort();
       this.#open.delete(one);
+      this.#assets.delete(one);
       this.#problems.delete(one);
     }
     if (this.#isOn) {
@@ -238,12 +243,35 @@ export class Portals {
       return notePage(404, CLOSED);
     }
     const { port, title } = portal;
+    if (request.method === "POST" && request.headers.get(INPUT_HEADER) === "1") {
+      this.#interaction();
+      return new Response(null, { status: 204 });
+    }
     const opens = isNavigation(request);
     const { signal } = this.#opened(port);
     const answer = await this.#machine.visit(port, new Request(localUrl(url, port), request));
     if (answer !== undefined) {
+      if (opens) {
+        this.#assets.set(port, new Set());
+        this.#interaction();
+      } else if (
+        request.method === "GET" &&
+        ASSETS.has(request.headers.get("sec-fetch-dest") ?? "")
+      ) {
+        const seen = this.#assets.get(port);
+        if (seen && !seen.has(url.pathname) && seen.size < MAX_ASSETS) {
+          seen.add(url.pathname);
+          this.#interaction();
+        }
+      }
       await this.#used();
-      return untilClosed(answer, signal, () => {
+      const page =
+        opens &&
+        answer.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "text/html" &&
+        answer.body !== null
+          ? withInput(answer)
+          : answer;
+      return untilClosed(page, signal, () => {
         this.#used().catch((error: unknown) => logFailure("portal_save_not_planned", error));
       });
     }
@@ -305,6 +333,38 @@ function logFailure(event: string, error: unknown): void {
 }
 
 const CLOSED = "This portal is closed.";
+const ASSETS = new Set(["image", "style", "script", "font", "audio", "video"]);
+// agent-default (not a user rule): 2026-12-30 — bound per-page memory even for an app that generates new asset paths forever.
+const MAX_ASSETS = 1024;
+const INPUT_HEADER = "x-cloud-agents-portal-input";
+// agent-default (not a user rule): 2026-12-30 — coalesce a burst of input without a timer in an idle page.
+const INPUT_INTERVAL_MS = 10_000;
+
+/** Socket frames and fetches can be automatic. A page reports trusted input without sending what was typed. */
+function withInput(answer: Response): Response {
+  const script = `<script>(()=>{
+    let next = 0;
+    const input = event => {
+      if (!event.isTrusted || Date.now() < next) return;
+      next = Date.now() + ${INPUT_INTERVAL_MS};
+      fetch(location.origin + "/", {method:"POST",headers:{"${INPUT_HEADER}":"1"},keepalive:true}).catch(()=>{});
+    };
+    for (const type of ["pointerdown", "keydown", "input", "wheel", "touchstart"]) {
+      addEventListener(type, input, {capture:true, passive:true});
+    }
+  })()</script>`;
+  let added = false;
+  return new HTMLRewriter()
+    .on("head, body", {
+      element: (element) => {
+        if (!added) {
+          element.append(script, { html: true });
+          added = true;
+        }
+      },
+    })
+    .transform(answer);
+}
 
 /** `answer`, whose socket or endless body ends when `signal` says that the portal closed. */
 export function untilClosed(answer: Response, signal: AbortSignal, used: () => void): Response {

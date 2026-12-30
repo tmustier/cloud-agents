@@ -155,8 +155,8 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 						const here = kept.at === "cloud" && kept.connection === thing;
 						return { agent: here ? agentOf(session, kept) : null };
 					},
-					desktop: async ({ workspace, agent, channel }, ctx) => {
-						await withApi(ctx, (api) => api.startDesktop(agent));
+					desktop: async ({ workspace, agent, channel, wake }, ctx) => {
+						if (wake !== false) await withApi(ctx, (api) => api.startDesktop(agent));
 						return socketUrl(desktopPath(workspace, thing, agent, channel), ctx);
 					},
 					configure: (args, ctx) => configure(args, ctx),

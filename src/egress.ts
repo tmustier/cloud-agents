@@ -1,3 +1,5 @@
+import { e2bRequest } from "./e2b-api";
+import type { E2bCall } from "./e2b-api";
 import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { choiceRequest } from "./choices/route";
@@ -60,6 +62,14 @@ const secretHostsOf = new Map<string, { until: number; hosts: ReadonlyArray<stri
 const CLOUDFLARE_ANALYTICS_PATH = "/client/v4/graphql";
 
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
+  async e2b(call: E2bCall): Promise<Response> {
+    const agent = this.ctx.props.agentId;
+    if (!agent) {
+      throw new Error("No agent for the E2B sandbox");
+    }
+    return e2bRequest(agent, call, this.#control());
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const target = this.ctx.props.target ?? "sandbox";

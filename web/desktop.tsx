@@ -21,6 +21,7 @@ function loadTouchMode(): TouchMode {
 
 function said(state: DesktopState): string | undefined {
   switch (state.kind) {
+    case "asleep":
     case "live":
       return undefined;
     case "starting":
@@ -50,7 +51,7 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
     }
     const started = new DesktopSession(
       canvas.current,
-      (channel) => desktopSocket(id, channel),
+      (channel, wake) => desktopSocket(id, channel, wake),
       setState,
       {
         onPointer: (next) => {
@@ -130,6 +131,13 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
           />
         )}
       </div>
+      {state.kind === "asleep" && (
+        <div className="note">
+          <button type="button" onClick={() => session.current?.wake()}>
+            Wake desktop
+          </button>
+        </div>
+      )}
       {note !== undefined && (
         <p className="quiet note" role="status">
           {note}
