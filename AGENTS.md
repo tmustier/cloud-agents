@@ -64,6 +64,6 @@ Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colou
 
 ## Releasing
 
-Open a pull request for contributions. Do not push directly to `main` or release to production unless the repository owner has configured automated deploys and explicitly asked for it in their deployment instructions.
+External contributors should open a pull request (see `CONTRIBUTING.md`). On `tmustier/cloud-agents`, push finished work to `main` directly and release finished work without waiting to be asked (Thomas: "we should release by default"); use a branch while something is unfinished or waiting for a decision. On forks or other deployments, follow the repository owner's release policy.
 
 To release a self-hosted deployment backed by Cloudflare Workers Builds, move the `release` branch to a tested commit on `main`. See `docs/reference.md` ("Deploy") for the command, verification steps, and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.
