@@ -1,0 +1,34 @@
+import { inspect } from "node:util";
+import { closeChrome } from "../chrome.ts";
+import { backToSchedule } from "./history.ts";
+import { pressRow } from "./press-row.ts";
+import { readChat } from "./read-chat.ts";
+import { returnToDraft } from "./return.ts";
+
+const say = (line: string) => process.stdout.write(`${line}\n`);
+
+/** Longer sequences which need control of both the browser and the incoming news. */
+export async function walk(url: string, seed: number): Promise<boolean> {
+  const started = performance.now();
+  const replay = `npm run test:ui -- --walk ${seed}`;
+  say(`Order ${seed}: ${replay}`);
+  const walks = [pressRow, readChat, returnToDraft, backToSchedule];
+  let broken = 0;
+  try {
+    for (const check of walks) {
+      try {
+        say(`✓ ${await check(url, seed)}`);
+      } catch (error) {
+        broken++;
+        say(`✗ ${check.name}`);
+        say(inspect(error));
+        say(`Replay: ${replay}`);
+      }
+    }
+  } finally {
+    await closeChrome();
+  }
+  const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+  say(`${walks.length} actions in ${elapsed} s in the seeded walk: ${broken} broken.`);
+  return broken === 0;
+}

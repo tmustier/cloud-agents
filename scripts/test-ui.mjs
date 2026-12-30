@@ -1,6 +1,8 @@
 // npm run test:ui -- [seconds] [width] [height] [--at /a/patches --press More --press 'Rename Security patches']
 // npm run test:ui -- --reproduce trace.bin [width] [height]
+// npm run test:ui -- --walk 20261230
 import { spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,12 +13,13 @@ import { parseArgs } from "node:util";
 
 const root = join(import.meta.dirname, "..");
 const {
-  values: { reproduce, at, press },
+  values: { reproduce, at, press, walk: seed },
   positionals,
 } = parseArgs({
   allowPositionals: true,
   options: {
     reproduce: { type: "string" },
+    walk: { type: "string" },
     at: { type: "string", default: "/" },
     press: { type: "string", multiple: true, default: [] },
   },
@@ -30,26 +33,54 @@ const [width = "402", height = "780"] = positionals;
 const LAST_ACTIONS = 6;
 /** Below this width the page is laid out for a phone, as in web/page.css. */
 const NARROW = 860;
+async function preview(phone) {
+  const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PREVIEW_MANY: "1",
+      ...(phone && { PREVIEW_IPHONE: "1" }),
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  process.on("exit", () => page.kill());
+  for await (const line of createInterface({ input: page.stdout })) {
+    if (/^http:\/\/localhost:\d+$/.test(line)) {
+      return { page, url: line };
+    }
+  }
+  throw new Error("The preview failed to start");
+}
+
+if (seed !== undefined || process.argv.length === 2) {
+  if (
+    seed !== undefined &&
+    (!/^\d+$/.test(seed) || !Number.isSafeInteger(Number(seed)) || reproduce || press.length > 0)
+  ) {
+    throw new Error("Use --walk with a numeric seed, without --reproduce or --press");
+  }
+  const { walk } = await import("../test/ui/walk.ts");
+  const first = await preview(true);
+  try {
+    process.exitCode = (await walk(
+      first.url,
+      seed === undefined ? randomInt(2 ** 31) : Number(seed),
+    ))
+      ? 0
+      : 1;
+  } finally {
+    first.page.kill();
+  }
+}
+if (seed !== undefined) {
+  process.exit(process.exitCode);
+}
+
 const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");
 const started = performance.now();
 
-const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
-  cwd: root,
-  env: { ...process.env, ...(Number(width) < NARROW && { PREVIEW_IPHONE: "1" }) },
-  stdio: ["ignore", "pipe", "inherit"],
-});
-process.on("exit", () => page.kill());
-let url;
-for await (const line of createInterface({ input: page.stdout })) {
-  if (/^http:\/\/localhost:\d+$/.test(line)) {
-    url = line;
-    break;
-  }
-}
-if (url === undefined) {
-  throw new Error("The preview failed to start");
-}
+const { page, url } = await preview(Number(width) < NARROW);
 const start = new URL(at, url);
 if (start.origin !== url) {
   throw new Error("--at needs a page in the preview, such as /a/patches");
@@ -64,8 +95,9 @@ if (press.length > 0) {
      export const useThePage = replay(${JSON.stringify(press)});`,
   );
 }
+const bombadil = join(root, "node_modules/.bin/bombadil");
 const explorer = spawn(
-  join(root, "node_modules/.bin/bombadil"),
+  bombadil,
   ["browser", "test", "--headless", "--no-sandbox"].concat(
     reproduce === undefined ? ["--time-limit", `${seconds}s`] : ["--reproduce", reproduce],
     ["--width", width, "--height", height, "--output-path", trace],
@@ -151,5 +183,7 @@ if (existsSync(trace)) {
   console.log(`Look at each step: npx bombadil browser inspect ${saved}`);
   console.log(replay);
 }
-process.exitCode = failed ? 1 : 0;
+if (failed) {
+  process.exitCode = 1;
+}
 page.kill();

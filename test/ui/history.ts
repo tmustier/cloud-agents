@@ -1,0 +1,94 @@
+import { openInChrome } from "../chrome.ts";
+import { fc } from "../property.ts";
+import { SCREENS } from "./screens.ts";
+
+const dialogs = SCREENS.flatMap(({ name, path, open, shows }) =>
+  open === undefined || shows === undefined ? [] : [{ name, path, open, shows }],
+);
+const trip = fc.record({
+  // agent-default (not a user rule): 2026-12-30 — start partway down a phone's schedule, return with room for two panes.
+  from: fc.integer({ min: 10, max: 90 }),
+  height: fc.integer({ min: 600, max: 820 }),
+  wide: fc.integer({ min: 1200, max: 1500 }),
+  order: fc.shuffledSubarray(dialogs, { minLength: dialogs.length }),
+});
+
+/** Walk both ways through the entry opened by a notification. Widen the chat and try its dialogs in any order. */
+export async function backToSchedule(url: string, seed: number): Promise<string> {
+  const [sample] = await fc.sample(trip, { seed, numRuns: 1 });
+  if (!sample) {
+    throw new Error("No history walk");
+  }
+  const { from, height, wide, order } = sample;
+  const page = await openInChrome(`${url}/scheduled`, { width: 402, height }, "", false);
+  const until = async (what: string) => {
+    // agent-default (not a user rule): 2026-12-30 — allow for lazy modules and the slide into the new screen.
+    const { value } = await page.run(`(async () => {
+      const end = performance.now() + 5000;
+      while (document.documentElement?.hasAttribute('data-nav') || !(${what})) {
+        if (performance.now() >= end) return location.pathname + ': ' + document.title;
+        await new Promise(requestAnimationFrame);
+      }
+      return true;
+    })()`);
+    if (value !== true) {
+      throw new Error(`Still waiting for ${what} on ${String(value)}`);
+    }
+  };
+  const schedule = `document.querySelector('.place .scheduled')?.parentElement`;
+  const chat = `location.pathname === '/a/merged' && document.querySelector('.agent .chat')`;
+  try {
+    await until(pageReady(schedule));
+    const { value: top } = await page.run(`(() => {
+      const view = ${schedule};
+      view.scrollTop = (view.scrollHeight - view.clientHeight) * ${from} / 100;
+      return view.scrollTop;
+    })()`);
+    if (typeof top !== "number" || top <= 0) {
+      throw new Error("The sample schedule did not scroll");
+    }
+    await page.run(
+      `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{open:'/a/merged'}}))`,
+    );
+    for (const goBack of [
+      `document.querySelector('.agent .bar button[aria-label^="All agents"]').click()`,
+      "history.back()",
+    ]) {
+      await until(chat);
+      await page.run(goBack);
+      await until(pageReady(schedule));
+      const { value } = await page.run(`${schedule}.scrollTop`);
+      if (typeof value !== "number" || Math.abs(value - top) > 1) {
+        throw new Error(`Scheduled at ${String(value)}px, expected ${top}px after ${goBack}`);
+      }
+      await page.run("history.forward()");
+    }
+    await until(chat);
+    await page.resize({ width: wide, height });
+    await until(`document.querySelector('.list .bar')?.checkVisibility()`);
+    for (const { name, path, open, shows } of order) {
+      await page.run(open);
+      const selector = JSON.stringify(shows);
+      const { value } = await page.run(`(() => {
+        const dialog = document.querySelector(${selector});
+        if (!dialog?.contains(document.activeElement)) return 'focus on ' + document.activeElement?.outerHTML.slice(0,120);
+        const close = [...dialog.querySelectorAll('button')].find(one => ['Cancel','Close'].includes(one.textContent.trim()));
+        if (!close) return 'no close button';
+        const {x,y,width,height} = close.getBoundingClientRect();
+        if (!close.contains(document.elementFromPoint(x + width/2, y + height/2))) return 'close is covered';
+        close.click();
+        return location.pathname;
+      })()`);
+      if (value !== path) {
+        throw new Error(`${name}: ${String(value)}`);
+      }
+      await until(`!document.querySelector(${selector}) && ${chat}`);
+    }
+    return `Back and Forward at ${top}px, ${order.length} dialogs at ${wide}px`;
+  } finally {
+    await page.close();
+  }
+}
+
+const pageReady = (schedule: string) =>
+  `location.pathname === '/scheduled' && ${schedule}?.checkVisibility()`;
