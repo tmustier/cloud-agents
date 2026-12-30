@@ -49,17 +49,32 @@ async function readAll(input: NodeJS.ReadableStream): Promise<string> {
 }
 
 function askHidden(question: string): Promise<string> {
-  process.stderr.write(question);
-  const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const lines = createInterface({ input: process.stdin, output: silent, terminal: true });
+  return askLine(question, true);
+}
+
+/** Asks on stderr, without echo for hidden answers. An interrupt or end of input cancels the question. */
+export function askLine(question: string, hidden: boolean): Promise<string> {
+  const output = hidden
+    ? new Writable({ write: (_chunk, _encoding, done) => done() })
+    : process.stderr;
+  const lines = createInterface({
+    input: process.stdin,
+    output,
+    terminal: hidden || process.stderr.isTTY,
+  });
+  if (hidden) {
+    process.stderr.write(question);
+  }
   return new Promise((resolve, reject) => {
-    lines.on("SIGINT", () => {
+    const cancelled = () => reject(new Error("cancelled"));
+    lines.once("SIGINT", () => lines.close());
+    lines.once("close", cancelled);
+    lines.question(hidden ? "" : question, (answer) => {
+      lines.off("close", cancelled);
       lines.close();
-      reject(new Error("cancelled"));
-    });
-    lines.question("", (answer) => {
-      lines.close();
-      process.stderr.write("\n");
+      if (hidden) {
+        process.stderr.write("\n");
+      }
       resolve(answer);
     });
   });
