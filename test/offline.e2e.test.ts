@@ -9300,7 +9300,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await page.touch("touchEnd", undefined, undefined, began + 60);
     };
-    /** Holds the row where it is a little after the next finger lifts, still on its way, until a project is pressed. */
+    const tap = async (x: number, y: number) => {
+      const began = Date.now();
+      await Promise.all([
+        page.touch("touchStart", x, y, began),
+        page.touch("touchEnd", undefined, undefined, began + 60),
+      ]);
+    };
+    /** Holds the row one frame into its glide. A late first frame can carry every button past the tap. */
     const holdOnTheWay = () =>
       page.run(`(() => {
         const row = ${row};
@@ -9310,12 +9317,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
         let liftedAt = Infinity;
         window.isHeld = false;
         window.requestAnimationFrame = (run) => {
+          const nextFrame = liftedAt === Infinity ? undefined : performance.now() + 1000 / 60;
           const id = ask((now) => {
             window.isHeld ||= row.scrollLeft > liftedAt;
             if (window.isHeld) {
               held.set(id, run);
             } else {
-              run(now);
+              run(nextFrame ?? now);
             }
           });
           return id;
@@ -9361,8 +9369,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await flick(220, 60, y);
       await until("window.isHeld");
       const { value: heldAt } = await page.run(`${row}.scrollLeft`);
-      await page.touch("touchStart", 150, y);
-      await page.touch("touchEnd");
+      await tap(150, y);
       await until(`${chosen} !== null`);
       const { value: landed } = await page.run(`(() => {
         const { at, x, still, left, right } = window.landings.at(-1);
@@ -9378,8 +9385,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--room-start") === "0px"`,
       );
       expect((await page.run("window.presses")).value).toBe(1);
-      await page.touch("touchStart", 150, y);
-      await page.touch("touchEnd");
+      await tap(150, y);
       await until("window.presses === 2");
       await until(atStart);
 
@@ -9387,8 +9393,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${last}.click()`);
       await until(`${last}.ariaPressed === "true" && ${atStart}`);
       const { value: x } = await page.run(`${last}.getBoundingClientRect().left + 20`);
-      await page.touch("touchStart", Number(x), y);
-      await page.touch("touchEnd");
+      await tap(Number(x), y);
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
