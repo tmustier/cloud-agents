@@ -44,7 +44,7 @@ const peopleIn = (value: JsonValue | undefined): Array<string> => {
     : (Array.isArray(value) ? value : [value]).map((one) => words(one));
 };
 
-const nameOf = (tool: string): string => tool.slice(tool.lastIndexOf("__") + 2);
+const nameOf = (tool: string): string => tool.split("__").at(-1) ?? tool;
 
 const hasItems = (value: JsonValue | undefined) => Array.isArray(value) && value.length > 0;
 
@@ -239,8 +239,8 @@ export function editedCall(
         }
       : {};
   const isAnswer = name === "reply" || name === "forward";
-  if (isAnswer && subject !== undefined) {
-    // Gmail's own reply and forward take no subject.
+  // Gmail's reply fills an empty To with the original sender. Neither reply nor forward takes a subject.
+  if ((isAnswer && subject !== undefined) || (name === "reply" && changes.to?.length === 0)) {
     const everyone = { ...people("to", true), ...people("cc", true), ...people("bcc", true) };
     const original = draft["forwarded"];
     return {
@@ -248,7 +248,7 @@ export function editedCall(
       args: {
         ...rest,
         ...everyone,
-        subject,
+        subject: subject ?? shown.subject ?? "",
         ...(isJsonObject(original)
           ? forwarded(
               text ?? { body: shown.body, ...(shown.html !== undefined && { html: shown.html }) },
@@ -263,7 +263,7 @@ export function editedCall(
     };
   }
   // Everyone is named on the card, so that nobody is left for the service to add.
-  const isNamed = replyAll === true;
+  const isNamed = name === "reply";
   return {
     name,
     args: {
