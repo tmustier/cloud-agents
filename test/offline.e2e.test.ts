@@ -7213,6 +7213,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${BOX}.innerText.includes("Blue bars.")`);
       await page.run(`document.querySelector(".chat > .scroll").scrollTop = 0`);
       await until(`document.querySelector(".chat .to-end[data-visible]") !== null`);
+      await page.resize({ width: 874, height: 160 });
+      await until(`document.querySelector(".chat .to-end") === null`);
+      await page.resize({ width: 874, height: 402 });
+      await until(`document.querySelector(".chat .to-end[data-visible]") !== null`);
       await page.resize({ width: 1280, height: 3500 });
       await until(`document.querySelector(".chat .to-end") === null`);
     });

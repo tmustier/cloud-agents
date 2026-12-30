@@ -107,6 +107,14 @@ export function useSwipeBack(
       capture: true,
       signal: pressed.signal,
     });
+    // Suspense can replace its fallback at the same address. Touch events keep targeting the detached node.
+    const replaced = new MutationObserver(() => {
+      if (moving !== undefined && !moving.isConnected) {
+        replaced.disconnect();
+        rest(moving);
+        settled();
+      }
+    });
     const stop = followSwipes<Grip>(element, {
       start: (target) => {
         const screen = shown();
@@ -124,6 +132,7 @@ export function useSwipeBack(
         if (grip.caughtAt === undefined) {
           grip.caughtAt =
             settling?.screen === screen ? screen.getBoundingClientRect().left : endSlide(screen);
+          replaced.observe(element, { childList: true });
           tickDrag(target);
         }
         clearTimeout(settling?.timer);
@@ -141,6 +150,10 @@ export function useSwipeBack(
         screen.style.translate = `${Math.max(grip.caughtAt + by, 0)}px 0`;
       },
       end: ({ screen, caughtAt = 0 }, by, speed) => {
+        replaced.disconnect();
+        if (!screen.isConnected) {
+          return;
+        }
         const width = screen.clientWidth;
         if (by + speed * CARRY_MS > width * FAR) {
           const ms = (width - caughtAt - by) / Math.max(speed, LEAVE_SPEED);
@@ -151,6 +164,7 @@ export function useSwipeBack(
       },
     });
     return () => {
+      replaced.disconnect();
       stop();
       pressed.abort();
       clearTimeout(settling?.timer);

@@ -186,6 +186,7 @@ const underBar = (scroller: Element) =>
 const PANEL_EXIT_MS = 300;
 const WORKING_EXIT_MS = 180;
 const TO_END_EXIT_MS = 160;
+const TO_END_SPACE = 52 + 4;
 // agent-default (not a user rule): 2026-12-29 — how long a chat may be behind before it says so; most opens and returns catch up sooner.
 const BEHIND_MS = 2000;
 
@@ -295,6 +296,7 @@ export function Chat({
     [agentNames, workspace],
   );
   const [away, setAway] = useState(false);
+  const [roomForArrow, setRoomForArrow] = useState(false);
   const [isOpen, setOpen] = useState(busy);
   if (isOpen !== busy && (busy || !away)) {
     setOpen(busy);
@@ -789,6 +791,10 @@ export function Chat({
   useEffect(() => {
     const resized = new ResizeObserver((changes) => {
       const view = scroller.current;
+      const viewport = changes.find((change) => change.target === view);
+      if (viewport !== undefined) {
+        setRoomForArrow(viewport.contentRect.height >= TO_END_SPACE);
+      }
       if (view?.clientHeight === 0) {
         coveredAt.current ??= atEnd.current ? undefined : scrolledTo.current;
         return;
@@ -802,7 +808,7 @@ export function Chat({
       const isWritten =
         document.activeElement?.closest("[contenteditable], textarea") !== null &&
         content.current?.contains(document.activeElement) === true;
-      if (!isWritten || changes.some(({ target: one }) => one === scroller.current)) {
+      if (!isWritten || viewport !== undefined) {
         toEnd();
       }
       const element = scroller.current;
@@ -1883,7 +1889,7 @@ export function Chat({
               {savingInDock ? "Saving model settings…" : "Reconnecting…"}
             </p>
           )}
-          {toEndPresence.mounted && (
+          {roomForArrow && toEndPresence.mounted && (
             <button
               type="button"
               className="to-end"
