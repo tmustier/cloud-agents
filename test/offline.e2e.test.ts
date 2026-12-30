@@ -7302,7 +7302,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
-    const { press, shows, during, until } = await openPage("/scheduled");
+    const { page, press, shows, during, until } = await openPage("/scheduled");
     const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
     const endPlants = async () => {
       await until(
@@ -7342,6 +7342,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ).toBe(0);
       });
       await phone.page.close();
+      expect(
+        await page.run(`(async () => {
+          const row = ${plants};
+          row.querySelector(".slot-head").click();
+          await Promise.resolve();
+          const details = row.querySelector(".slot-body");
+          for (const opening of details.getAnimations()) {
+            opening.currentTime = 0;
+          }
+          return details.offsetHeight;
+        })()`),
+      ).toEqual({ value: 0 });
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");

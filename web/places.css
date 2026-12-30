@@ -469,6 +469,9 @@ main > .place {
 .slot-body > div {
   min-block-size: 0;
   overflow: hidden;
+}
+
+.slot-body .job-details {
   padding-block: 2px 18px;
 }
 

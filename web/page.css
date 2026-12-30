@@ -6276,8 +6276,11 @@ img[data-awaited] {
 .job-item[data-leaving] {
   grid-template-rows: 0fr;
   opacity: 0;
-  margin-block-end: -8px;
   pointer-events: none;
+}
+
+.around > .job-item[data-leaving] {
+  margin-block-end: -8px;
 }
 
 .job-item-inner {
