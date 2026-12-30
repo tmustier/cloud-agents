@@ -98,12 +98,21 @@ export function wholeStream(data: Uint8Array): ReadableStream<Uint8Array> {
       ? { done: true, value: undefined }
       : { done: false, value: transferred.subarray(0, count) };
   };
+  let locked = false;
   return fake({
-    getReader: () => ({
-      readAtLeast: async (_least: number, view: Uint8Array<ArrayBuffer>) => take(view),
-      read: async (view: Uint8Array<ArrayBuffer>) => take(view),
-      cancel: async () => {},
-      releaseLock: () => {},
-    }),
+    get locked() {
+      return locked;
+    },
+    getReader() {
+      locked = true;
+      return {
+        readAtLeast: async (_least: number, view: Uint8Array<ArrayBuffer>) => take(view),
+        read: async (view: Uint8Array<ArrayBuffer>) => take(view),
+        cancel: async () => {},
+        releaseLock: () => {
+          locked = false;
+        },
+      };
+    },
   });
 }
