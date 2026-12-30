@@ -59,8 +59,18 @@ export function modelProviders(): Array<Provider> {
     .filter((provider) => provider.getModels().length > 0)
     .map((provider) => {
       switch (provider.id) {
-        case "anthropic":
-          return cachedForAnHour(provider);
+        case "anthropic": {
+          const cached = cachedForAnHour(provider);
+          return {
+            ...cached,
+            auth: { ...(cached.auth.apiKey !== undefined && { apiKey: cached.auth.apiKey }) },
+          };
+        }
+        case "github-copilot":
+          return {
+            ...provider,
+            auth: { ...(provider.auth.apiKey !== undefined && { apiKey: provider.auth.apiKey }) },
+          };
         case "openai-codex":
           return providerWithLimitReasons(overEvents(provider));
         case "azure":

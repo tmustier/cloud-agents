@@ -7,13 +7,19 @@ function lines(value: string) {
 }
 
 function github() {
+  const repo =
+    process.env["CLOUD_AGENTS_REPO"] ||
+    execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" })
+      .trim()
+      .replace(/^(?:https:\/\/github\.com\/|git@github\.com:)/, "")
+      .replace(/\.git$/, "");
   return lines(
     execFileSync(
       "gh",
       [
         "api",
         "--paginate",
-        "repos/tmustier/cloud-agents/dependabot/alerts?state=open&per_page=100",
+        `repos/${repo}/dependabot/alerts?state=open&per_page=100`,
         "--jq",
         `.[] | [ .number, .dependency.manifest_path, .dependency.package.name, .security_advisory.ghsa_id, (.security_advisory.cve_id // "none"), .security_vulnerability.severity, (.security_vulnerability.first_patched_version.identifier // "unpatched"), .security_advisory.updated_at ] | @tsv`,
       ],

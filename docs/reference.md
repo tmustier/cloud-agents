@@ -1,0 +1,246 @@
+# cloud-agents reference
+
+Detailed configuration, features, local development, testing, and deployment guide. For the overview, quick start, cost estimates, and trust boundaries, see [README.md](../README.md).
+
+## The parts
+
+| Part                                               | Where                                                                         |
+| -------------------------------------------------- | ----------------------------------------------------------------------------- |
+| An agent: a Durable Object running pi-durable      | `src/agent.ts`                                                                |
+| Its sandbox container                              | `src/sandbox.ts`, `container/`                                                |
+| Each owner's credentials, agents and settings      | `Control`, `src/control.ts`                                                   |
+| Users, tokens, Slack routing                       | `Directory`, `src/directory.ts`                                               |
+| Every request out of a sandbox; adds credentials   | `Egress`, `src/egress.ts`                                                     |
+| A paired Mac or other machine instead of a sandbox | `src/runner.ts`, `cli/runner.ts`                                              |
+| Scheduled jobs in containers of their own          | `src/job.ts`, `src/job-spec.ts`, `container-jobs/`                            |
+| The page for phones and browsers                   | `web/`, `src/web.ts`                                                          |
+| Slack                                              | `src/slack.ts`, `slack-app-manifest.yaml`                                     |
+| Pi sessions on the Worker, and the Pi Roam plugin  | `src/pi-session/`, `clients/pi-roam` ([README](../clients/pi-roam/README.md)) |
+| The command line                                   | `cli/cloud-agents.ts`                                                         |
+| Races, recovery and TLA+ models                    | [State checks](../specs/README.md)                                            |
+
+`Control` stores sign-ins. `Egress` adds credentials to eligible requests outside the sandbox. Software in the sandbox can still use those permissions. Antigravity runs signed in inside its sandbox; environment secrets and approved form values also enter the sandbox. See [Secrets](#secrets), [build and release security](build-trust.md), [SECURITY.md](../SECURITY.md), and the [architecture map](architecture.html).
+
+## Use it
+
+```sh
+npm ci --ignore-scripts
+node cli/cloud-agents.ts config https://cloud-agents.<your-subdomain>.workers.dev <API_TOKEN>
+node cli/cloud-agents.ts start --wait "Clone <owner>/<repo> and count its files"
+node cli/cloud-agents.ts ls
+node cli/cloud-agents.ts --help        # every command
+```
+
+The examples below call it `cloud-agents`. The default model is in `DEFAULT_MODEL` in `src/models.ts`; `--model provider/model` picks another.
+
+On the page, choose speed next to the thinking level when starting an agent or in its chat. **Fast** requests priority on Codex models or the Fast beta on Claude Opus 4.6. **Ultrafast** is available on GPT-6 Astra, 6.1 Sol, 6.2 Astra and 6.2 Sol. Choose **Standard** to stop requesting acceleration. Access and usage rates depend on your plan; the cost estimate may not reflect the higher rate.
+
+On GPT-6.3 Astra, pick **persistent** instead of a thinking level to work towards a verified result with a rolling 24-hour budget. It can use much more quota. Pick any ordinary level to turn it off. Persistent is per agent and works with Fast. Changes apply from the next request.
+
+```sh
+cloud-agents start --model openai-codex/gpt-6.3-astra --thinking persistent --speed fast "…"
+cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
+```
+
+### Voice
+
+On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
+
+With other models, the browser sends short phrases to Whisper on Cloudflare Workers AI while you speak. A live transcript appears above the draft. **Finish** puts it in the message box to edit before sending. **Cancel** drops the preview without changing your draft. If live transcription is unavailable, the browser transcribes the whole recording on Finish. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
+
+In a chat, tap the phone button to start **live voice** directly with the agent (powered by `pi-speech` in the `Speech` container: Silero VAD + Parakeet STT + Supertonic 3 TTS, running on CPU with barge-in and streaming sentence-by-sentence speech for any model). Saying "stop" cancels speech and stops the agent. Pick your voice, language, speed and pause under Settings → Voice. Note that Supertonic 3 uses the BigScience Open RAIL-M licence; see [`container-speech/THIRD-PARTY-NOTICES.md`](../container-speech/THIRD-PARTY-NOTICES.md).
+
+With **Choose for me** as its project, **New agent** takes several things at once, written or spoken, and sends each in your own words to the thread it is about, or to a new one when unsure. The list then starts with **Just sent**, where **Change** moves one to another thread, starts a new one with it, or takes it back. A question about your threads is answered there. Pulling the **+** aside and talking works the same way while the list shows all projects.
+
+Press and hold the phone button in a chat (or tap it on **New agent**) to start a two-way call with **Codex Live** using your OpenAI Codex sign-in instead. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
+
+### Credentials
+
+Add model API keys under **Settings → Models**, or via `cloud-agents creds key <name>`. Anthropic and GitHub Copilot use API keys rather than consumer subscription OAuth. OpenAI Codex and other supported providers can also be configured under **Settings → Models** (remember that personal subscriptions are for the account owner only; shared prompt access is blocked on personal-plan models). Store a GitHub token under **Settings → Connections**, or with `cloud-agents creds github`. Prefer a fine-grained GitHub token scoped to selected repositories over a broad classic token.
+
+A Google AI plan works through Antigravity: sign in under Models, then pick an `antigravity/…` model. Such an agent runs Google's own `agy` CLI in the sandbox with our tools; [`docs/antigravity/README.md`](antigravity/README.md) explains how. Its sign-in file is in the sandbox while it runs, so software inside the sandbox can read it. Agents on a runner cannot use Antigravity.
+
+### Your details
+
+Your addresses, phone number and email address, for forms that agents fill in: under **Settings → Your details**, or with `cloud-agents details`. Agents read them with `owner_details`, so they are not secret. The first address is the default, and a card is billed to it unless you pick another. A phone number is stored with its country code, and an agent gets it in each form a website may want (`src/phone.ts`).
+
+### Secrets
+
+An agent gets the secrets of the repository it works in, and those set for every agent. One secret can be for several repositories, which then share it. Repositories keep secrets tidy; they are not a hard wall between agents, since an agent can start another agent in any repository.
+
+```sh
+cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com   # usable, not readable
+cloud-agents secrets set SIGNING_KEY --repo me/shop --env                  # in the sandbox's environment
+cloud-agents secrets set NPM_KEY --repo me/shop --repo me/site --env       # one secret for both
+cloud-agents secrets set CARD --repo me/trip --card                        # typed into payment forms (asks by default)
+cloud-agents secrets
+```
+
+An agent that needs a secret asks for it in the conversation (`secret` in `ask_owner`).
+
+- **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would still show it to the agent.
+- **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
+- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. New payment cards require your approval before each `type_secret` call by default (pass `--no-approve` or toggle "Ask me each time" in Settings → Secrets to change it). The value goes from `Control` through `Egress` to the page in the sandbox's Chrome, matched strictly against the target HTTPS host. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose sandbox tools talk to Google's model directly). It does not stop hostile code inside the sandbox from reading the form while Chrome holds it. A card with a low limit bounds what that could cost.
+
+An agent that creates a secret on a website keeps it with `keep_secret`, without reading it: `src/take-secret.mjs` presses the page's button, puts dots in the value's place and hands the value to `Egress` with a one-time ticket. Global secrets and overwrites require owner approval, and dangerous runtime environment variable names (such as `LD_PRELOAD` or `NODE_OPTIONS`) are rejected.
+
+### Querying transcripts
+
+`cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`).
+
+### Feedback
+
+Agents report snags, blockers, or missing capabilities with the `feedback` tool. Reports stay in your `Sessions` database after their agent is archived and never leave your deployment:
+
+```sh
+cloud-agents sql "SELECT kind, surface, count(*) AS reports, count(DISTINCT agent_id) AS agents FROM feedback GROUP BY kind, surface ORDER BY reports DESC"
+cloud-agents sql "SELECT datetime(at/1000,'unixepoch'), kind, repo, surface, note, wanted, agent_id, entry FROM feedback ORDER BY at DESC"
+```
+
+### Connectors
+
+`cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or **Settings → Connections**. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. Note that Linear, Notion, and Granola allow changes by default when connected; review their access mode in **Settings → Connections**.
+
+**The directory** (`src/connector-directory.ts`, `cloud-agents connectors directory`) lists ~155 MCP services sourced from [integrations.sh](https://github.com/UsefulSoftwareCo/integrations) (MIT). Directory connectors default to reading freely and asking before changes. Whether a tool is classified as read-only depends on the MCP server's own annotations and tool name, so connect only servers you trust.
+
+**Google** (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts) connects to [Google's MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers) through your own OAuth app. Settings guides you through creating it. Each Gmail connection also exposes `save_attachments` (`src/gmail-attachments.ts`) via `Egress`.
+
+**Sending email** through a connection set to "Asks first" waits for your approval card. For saved drafts, the agent checks the current version before sending. Optionally configure a dedicated Send button under **Settings → Connections → Gmail** (`src/gmail-sender.ts`) to send approved drafts without Google's MCP link rewriting.
+
+You can also add any custom MCP server by URL (`cloud-agents connectors add`).
+
+### Sharing and members
+
+The users of a deployment share one workspace; each has their own `Control`. An agent can be shared with other members to `view` or to `prompt` (`cloud-agents share`, or the page). **An agent shared to `prompt` works for that member with the owner's sign-ins, machine, money, and read access to the owner's agent transcripts (via `sessions_sql`).** Personal-plan models cannot be prompted by other members; use API keys or organizational billing for shared prompt agents. What each level allows is in `src/sharing.ts`. Add members with `cloud-agents users add` and tokens with `cloud-agents tokens create`.
+
+### Runners and browsing from home
+
+`cloud-agents runners add mac --save && cloud-agents runner start mac` pairs a machine; `start --target runner:mac` runs an agent there instead of in a sandbox. **A paired runner is not a sandbox:** commands run directly as your local user, and `allowedDomains` is not enforced on a runner. `runner start mac --share-network` lets sandboxes browse through that machine (`cloud-agents network <agent> on`). Share only a computer you trust: it sees plain HTTP, cookies included.
+
+For large pictures, `read` prepares a preview on the machine holding the file (using Python 3 and Pillow).
+
+### Sandbox providers & saved Chrome sign-ins
+
+**Settings → Sandbox** chooses the default provider for new agents (Cloudflare by default, or E2B). For E2B, run `node scripts/e2b-templates.mjs` once with `E2B_API_KEY` set, then store the key under **Settings → Platform keys** (as the platform `e2b` credential, not a sandbox request secret). See [Sandbox providers](sandbox-providers.md).
+
+Manage saved Chrome profiles under **Settings → Chrome profiles** or `cloud-agents profiles create Travel`. **Anything running in a sandbox with an attached profile can use those signed-in accounts.** Profiles are encrypted with `PROFILE_KEY`; without it they are disabled.
+
+### Scheduled jobs
+
+A job runs a command on a schedule in its own container, with no agent:
+
+```sh
+cloud-agents jobs push jobs.json    # { "<name>": { ...settings in src/job-spec.ts } }
+cloud-agents jobs                   # last run, next run, hours this month
+cloud-agents jobs run <name>
+cloud-agents jobs watch jobs.json   # Slack messages when one fails or doesn't run
+```
+
+`scripts/alerts.sh --job-watch <email>` adds an email alert from Cloudflare if the watching itself stops.
+
+## Setting it up
+
+Copy `.env.example` to `.env` and fill in the required fields. One primary `cloud-agents` installation is supported per Cloudflare account (the fixed production Worker and bucket names underpin the deploy guard in `src/cloudflare-deploy.ts`).
+
+- **Slack.** Create an app from `slack-app-manifest.yaml` with your `workers.dev` subdomain in its two URLs. Install it, then `cloud-agents slack-config --bot-token xoxb-… --signing-secret …`. Link users with `users add --slack <id>`.
+- **The page on your own domain.** Put it behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application and set `CLOUD_AGENTS_DOMAIN` and the `ACCESS_` settings. **Every address in `ACCESS_EMAILS` that is not linked to a workspace member signs in as the primary admin owner.** The `workers.dev` address skips Access by design and is protected by `API_TOKEN` alone.
+- **Portals**, the web apps agents open for you:
+  1. Use a separate domain used for nothing else (not a subdomain of `CLOUD_AGENTS_DOMAIN`, so apps cannot share cookies with the control plane).
+  2. Add a DNS record: `AAAA`, name `*`, content `100::`, proxied. Deeper names (e.g. `*.portals.example.dev`) need an [advanced certificate](https://developers.cloudflare.com/ssl/edge-certificates/advanced-certificate-manager/).
+  3. Set `PORTAL_DOMAIN` and deploy. Leave Cloudflare Access off that domain; the Worker signs you in there itself.
+  `PORTAL_DOMAIN=off` switches portals off again.
+- **Map tiles.** The map UI shows place pins and Google Maps links out of the box without any tile server. To render background map tiles, configure `MAP_TILE_LIGHT_URL`, `MAP_TILE_DARK_URL` (HTTPS templates containing `{z}`, `{x}`, `{y}` from a provider whose terms you hold a licence for), and `MAP_TILE_ATTRIBUTION`.
+- **Fast starts.** `FAST_STARTS=on` snapshots a repository's machine after `.agents/setup` succeeds so the next agent starts faster. Note that selecting a repository in a new agent runs `.agents/setup` and `.agents/resume` automatically — only attach repositories you trust. A repo can list its setup inputs in `.agents/setup-inputs`.
+- **Woken by failing Workers** (`worker_watch`). Store a secret: `PUT /credentials/cloudflare-alerts` with `{"type":"api_key","key":"…"}`, and add a Cloudflare webhook destination pointing to `POST /cloudflare/events/<owner>` on `workers.dev`.
+- **Reading failures** (`worker_failures`). Create an account API token with only "Workers Observability Read" and store it as `cloudflare-observability`.
+- **Cloudflare usage & cost alerts.** Create an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. By default, qualifying cost jumps start an agent set to **report** what changed (without making edits or releases). You can change the cost-alert action in Settings.
+- **GitHub usage.** Create a fine-grained token with only "Plan: Read" and store it as `github-billing`.
+- **Optional knowledge base.** A [scheduled job](#scheduled-jobs) with `"knowledgeBase": "<file>"` publishes a squashfs image (`container-jobs/pack-kb`) to the `cloud-agents-kb` R2 bucket. Set `KNOWLEDGE_BASE=off` if you do not use one.
+- **Optional site visits.** Set `VISITS_D1_ID` only if you have a bespoke D1 `events` database for `site_visits`; otherwise leave it unset and the tool is omitted.
+- **Answers checked first.** `ANSWER_CHECK_REPOS` is a comma-separated list of `owner/repo` names (or `*`) where a second model pass checks answers before notifying you. Empty (off) by default.
+- **Standing instructions.** Set `SHARED_INSTRUCTIONS_URL` for workspace-wide guidance, or push personal instructions with `cloud-agents instructions push <file>`.
+- **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
+
+Store platform keys on the page under **Settings → Platform keys**, or with `cloud-agents creds key <name>`.
+
+## Checks and tests
+
+```sh
+npm run check          # regenerate cf types, oxfmt check, type-aware oxlint, tsc
+npm test               # fast unit tests (Vitest)
+npm run check:specs    # TLA+ model checks under specs/
+npm run test:state     # specs plus race, replay and recovery checks
+npm run check:clients  # lint & tests for clients/pi-roam
+npm run test:offline   # full Worker + page integration tests with stand-in model
+npm run test:ui        # Bombadil finger-exploration UI property tests
+```
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for contributor setup, Chrome requirements, and optional live tests (`npm run test:e2e`).
+
+To run a self-hosted hourly check on your own fork, set `CLOUD_AGENTS_REPO=<owner>/<repo>` and run [`scripts/hourly.sh`](../scripts/hourly.sh) from a local checkout (it runs your local `scripts/check-main.sh` against your configured repository).
+
+## Local development
+
+- `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The stand-in model echoes your message and calls tools named on lines such as `/schedule {"action":"list"}`.
+- `npm run test:offline` tests that Worker and page in about two minutes (`OFFLINE_SEED=123` reproduces a run order; `-- -t "email"` filters tests).
+- `npm run dev:pi` runs a Pi instance with the `clients/pi-roam` plugin against the local offline Worker.
+- `npm run test:ui -- [seconds] [width] [height]` runs [Bombadil](https://github.com/antithesishq/bombadil) UI rules (`test/ui/page.rules.ts`) against the preview.
+- `node scripts/preview-page.mjs` serves the page with sample agents.
+- `npm run speed:page` benchmarks typing and scrolling with 900 agents under 6× CPU throttling.
+- `npm run phone -- help` controls an optional remote iOS simulator via [Limrun](https://docs.limrun.com) (`LIMRUN_API_KEY`).
+
+## Deploy
+
+### First deployment
+
+Both `API_TOKEN` and `PROFILE_KEY` are required secrets on first deploy. Generate strong random values into an untracked local file (keep a copy of `PROFILE_KEY` safely — losing it loses saved Chrome profiles):
+
+```sh
+cat > .secrets.local <<EOF
+API_TOKEN=$(openssl rand -hex 32)
+PROFILE_KEY=$(openssl rand -hex 32)
+EOF
+chmod 600 .secrets.local
+npm run deploy -- --secrets-file .secrets.local
+rm -f .secrets.local
+```
+
+`scripts/deploy.sh` requires a signed-in Wrangler session (`npx wrangler login`), a Cloudflare Workers Paid + R2 account, and Docker (Linux amd64) on the first deploy or whenever a container image changes. With Colima on Apple silicon, start it with `--vz-rosetta` and set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml` ([moby/moby#48214](https://github.com/moby/moby/issues/48214)).
+
+### Ongoing releases (Cloudflare Workers Builds)
+
+If you connect your repository to Cloudflare Workers Builds watching a `release` branch, release by moving `release` to a tested commit on `main`:
+
+```sh
+gh api -X PATCH repos/<owner>/<repo>/git/refs/heads/release -f sha=<commit on main> -F force=false
+```
+
+To roll back, move `release` to an earlier commit with `-F force=true`. A hosted build has no `.env`: it reads live settings (`scripts/live-settings.mjs`) and refuses to clear an existing setting (`scripts/check-settings.mjs`). To change a setting, deploy once from a local checkout whose `.env` has it (`npm run deploy`). `ALLOW_OUTDATED_DEPLOY=1` overrides the check against `origin/main` when rolling back locally.
+
+### Building an image before testing
+
+You can optionally configure a separate Workers Builds project watching a `build-images` branch that prepares container inputs and builds/pushes images without deploying the Worker. Review its inputs as you would a release, because the build runs with your registry login.
+
+### Releasing while agents work
+
+`code_update_strategy` lets a busy Durable Object keep its old code for up to an hour before restarting ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)). Running `bash` commands, sandboxes, schedules, and jobs continue across updates.
+
+Because Durable Objects can update in either order, `npm run check:rpc` compares public Durable Object method names against `origin/release` (removed methods fail; newly added methods should keep a temporary fallback until the previous release drains). Release an upgrade of `@earendil-works/pi-durable` on its own.
+
+### Test copies
+
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout (provision `cloud-agents-test-files` and `cloud-agents-test-kb` R2 buckets first, or run `npm run test:e2e` which deploys with provisioning enabled). `scripts/test-copy.sh <name> --delete` removes it. Note that `npm run test:e2e` cleans up stale `cloud-agents-test-e2e-*` Workers older than 24 hours. Copies share test-only buckets and can read each other's data, so put nothing private there.
+
+If you store a `cloudflare-deploy` token, agents in sandboxes can manage test copies and other Workers in that Cloudflare account, but `src/cloudflare-deploy.ts` blocks access to `cloud-agents` itself, its buckets, container SSH, KV values, and protected Worker secrets/content. Use a dedicated Cloudflare account if you run unrelated production Workers. If you also store `CLOUDFLARE_BUILDS_TOKEN`, `Egress` restricts it to `GET`, `HEAD`, and build retries.
+
+## Notes for maintainers
+
+- [Refresh container image inputs](image-inputs.md) (base digests and npm and Python locks).
+- `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
+- `@earendil-works/pi-roam` has an exact version because `vite.config.ts` uses source files it does not export. Try a Pi session after upgrading it (`npm run dev:pi`).
+- `clients/pi-roam/timeline.ts` is a copy of `src/timeline.ts`, as Pi Roam plugins cannot import files outside their folder; `npm run check:clients` fails when they differ.
+- Unrequested defaults are marked `agent-default` in the code: `rg agent-default`.
+
+## Licence
+
+Original code is licensed under MIT ([LICENSE](../LICENSE)). Third-party code, fonts, icons, skills, container recipes, and speech models have their own terms; see [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).

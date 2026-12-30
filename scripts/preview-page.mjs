@@ -982,7 +982,12 @@ const PREVIEW_FILES = new Map([
         mode: "places",
         route: false,
         pickPrompt: "Pick for tonight",
-        anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+        anchor: {
+          name: "Circular Quay Station",
+          lat: -33.8612,
+          lng: 151.2108,
+          note: "Starting point",
+        },
         places: [
           {
             id: "odenbar",
@@ -1005,11 +1010,16 @@ const PREVIEW_FILES = new Map([
         version: 1,
         viewId: "sydney-dinner",
         title: "Sydney Dinner Tonight · Sun 27 Dec",
-        subtitle: "6 spots open late near Spicers Potts Point",
+        subtitle: "6 spots open late near Circular Quay",
         mode: "places",
         route: false,
         pickPrompt: "Pick for tonight",
-        anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+        anchor: {
+          name: "Circular Quay Station",
+          lat: -33.8612,
+          lng: 151.2108,
+          note: "Starting point",
+        },
         places: [
           {
             id: "odenbar",
@@ -1135,7 +1145,7 @@ const PREVIEW_FILES = new Map([
         mode: "itinerary",
         route: true,
         pickPrompt: "Update stops",
-        anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Base" },
+        anchor: { name: "Circular Quay Station", lat: -33.8612, lng: 151.2108, note: "Base" },
         days: [
           { id: "mon", label: "Mon 28", summary: "Bondi to Bronte coastal walk & Paddington" },
           { id: "tue", label: "Tue 29", summary: "Art Gallery, harbour ferry & Kiln rooftop" },

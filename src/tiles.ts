@@ -1,12 +1,13 @@
 /**
- * Proxies map tiles for native interactive maps (`web/slippy-map.tsx`) from Esri basemaps so the page keeps
- * `img-src 'self'` and readers' devices never contact third-party tile servers directly.
+ * Proxies map tiles for native interactive maps (`web/slippy-map.tsx`) from a deployment-configured licensed tile
+ * provider so the page keeps `img-src 'self'` and readers' devices never contact third-party tile servers directly.
  */
 
 export type TileStyle = "light" | "dark";
 export type TileRequest = { style: TileStyle; z: number; x: number; y: number };
+export type TileConfig = { lightUrl?: string; darkUrl?: string };
 
-// agent-default (not a user rule): 2026-12-27 — Esri street/dark canvas basemaps cover z 0..19 cleanly.
+// agent-default (not a user rule): 2026-12-27 — standard web mercator slippy tile zoom range.
 const MAX_ZOOM = 19;
 // agent-default (not a user rule): 2026-12-27 — map tiles change rarely; cache for a week.
 const TILE_CACHE = "private, max-age=604800, immutable";
@@ -46,18 +47,41 @@ export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | un
   return { style, z, x, y };
 }
 
-/** Canonical upstream Esri basemap tile URL for a validated tile coordinate (ArcGIS uses z/y/x). */
-export function tileUpstreamUrl({ style, z, x, y }: TileRequest): string {
-  const service = style === "dark" ? "Canvas/World_Dark_Gray_Base" : "World_Street_Map";
-  return `https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/${z}/${y}/${x}`;
+/** Expands a configured HTTPS tile URL template (`{z}`, `{x}`, `{y}`); returns undefined when unconfigured or invalid. */
+export function tileUpstreamUrl(
+  { style, z, x, y }: TileRequest,
+  config: TileConfig = {},
+): string | undefined {
+  const raw =
+    (style === "dark" ? config.darkUrl || config.lightUrl : config.lightUrl)?.trim() ?? "";
+  if (raw === "" || !raw.startsWith("https://")) {
+    return undefined;
+  }
+  const expanded = raw
+    .replaceAll("{z}", String(z))
+    .replaceAll("{x}", String(x))
+    .replaceAll("{y}", String(y));
+  try {
+    const parsed = new URL(expanded);
+    return parsed.protocol === "https:" ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Fetches a map tile (using Cloudflare edge cache when present) and returns it with safe static image headers. */
 export async function tileAnswer(
   tile: TileRequest,
+  config: TileConfig = {},
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
-  const upstream = tileUpstreamUrl(tile);
+  const upstream = tileUpstreamUrl(tile, config);
+  if (upstream === undefined) {
+    return new Response("Map tiles are not configured.", {
+      status: 404,
+      headers: { "cache-control": "no-store" },
+    });
+  }
   const cache = typeof caches === "undefined" ? undefined : caches.default;
   const cacheKey = new Request(upstream, { method: "GET" });
   const cached = cache === undefined ? undefined : await cache.match(cacheKey);

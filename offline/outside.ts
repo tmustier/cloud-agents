@@ -97,8 +97,8 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       }
       return Response.json({ error: "not found" }, { status: 404 });
     }
-    case "server.arcgisonline.com": {
-      const isDark = pathname.includes("World_Dark_Gray_Base");
+    case "tiles.example.test": {
+      const isDark = pathname.startsWith("/dark/");
       const bg = isDark ? "#232528" : "#f4f2ec";
       const line = isDark ? "#2f3338" : "#e3dfd5";
       const road = isDark ? "#383d44" : "#ffffff";

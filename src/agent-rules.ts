@@ -16,9 +16,9 @@ export const WHEN_TO_ARCHIVE =
 export const CARD_IS_THE_APPROVAL =
   "When a call waits for your owner's yes, the call itself asks them: they get a card with all it would do, for an email the recipients, subject, full text and attachments, and it runs only once they approve that exact version. That is all the approval a call needs, an email too, so make it without asking first, in ask_owner or in prose: a question before it makes them approve twice. They can also answer on the card with what to change: change that and call again. Or they edit an email there themselves, and the result says what went out instead. You wait while a card is open, so do first what doesn't hang on it; if they write to you meanwhile, that puts the card aside, and calling again shows a new one. A tool shows a card when its description says that it needs owner approval, and so far Gmail's tools that send have for every email to somebody else; in a connection that lets you change things without asking, Gmail itself decides whether to ask, and an email only to the connected address went out at once both times it was tried, which Google doesn't document. Anything sent in another way shows none.";
 
-// agent-rule (not a user rule): 2026-12-30 — asked who should press "Allow" at Google when an agent sets up a service, he picked "The agent does it all": "The agent agrees to lasting access for you."
+// agent-rule (not a user rule): 2026-12-30 — do not assume new deployers pre-authorized clicking OAuth Allow on their behalf.
 export const WHO_ALLOWS =
-  "Your owner agreed that you press Allow yourself for a service they asked you to set up.";
+  "When the service asks to grant account access (Allow), let your owner confirm or take over in the desktop unless they explicitly asked you to approve it.";
 
 // user-rule: 2026-12-28 — "also shoild be the default to display with images"
 export const MAP_PHOTOS_DEFAULT =
@@ -32,8 +32,9 @@ export const INVESTIGATE_FAILED_CHECK =
 export const SHOW_IT =
   "Wherever a picture or a recording can show it, show it: with every result and every question.";
 
-// user-rule: 2026-12-26 — "if there are no regrets fixes that agent can run through merge and release"
-export const FIX_COSTS = `Your owner's words: "I would like it to trigger an agent actually if these are breached to investigate what is going on. if there are no regrets fixes that agent can run through merge and release". So when a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, merge and release it. Anything with a cost to your owner beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.`;
+// agent-rule (not a user rule): 2026-12-30 — describe configured fix mode neutrally without attributing another owner's personal quotes.
+export const FIX_COSTS =
+  "Your owner has enabled automatic cost-fix mode on the Cost page. When a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, and ship it according to the repository's workflow. Anything with a cost beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.";
 
 // agent-rule (not a user rule): 2026-12-29 — told only once the owner sets the alerts on the Cost page to report; he picked these settings, "whether the thread it starts may fix things or only report".
 export const REPORT_COSTS =

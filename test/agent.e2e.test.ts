@@ -2212,7 +2212,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         command: [
           "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | grep -q '^cloned:'",
           "git -C /root/repo rev-parse --verify HEAD >/dev/null && echo own-repo-ok",
-          "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
+          "! git ls-remote https://github.com/octocat/Hello-World.git HEAD 2>/dev/null && echo other-repo-refused",
           "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
           "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
           "exit 3",

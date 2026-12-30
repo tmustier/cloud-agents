@@ -155,17 +155,17 @@ describe("a question by a connector's server", () => {
       subject: "Hi – you",
       body: "Hello\n\n+44 1",
     };
-    const real = String.raw`To: alice＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Thomas,${"\n\n"}\- The formatting should stay${"\n"}\- See https://www.google.com/url?q=https://test.com`;
+    const real = String.raw`To: alex＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Alex,${"\n\n"}\- The formatting should stay${"\n"}\- See https://www.google.com/url?q=https://test.com`;
     const listed = {
       mail: "gmail",
-      from: "alice@example.com",
+      from: "alex.sender@gmail.com",
       connection: "gmail",
-      to: ["alice@example.com"],
+      to: ["alex@example.com"],
       subject: "Test 3: edit me on the card",
       attachments: [{ filename: "menu.txt" }],
       body: "",
       htmlBody:
-        '<p>Hi Thomas,</p><ul><li>The formatting should stay</li><li><b>See</b><a href="https://test.com"> this</a></li></ul>',
+        '<p>Hi Alex,</p><ul><li>The formatting should stay</li><li><b>See</b><a href="https://test.com"> this</a></li></ul>',
     };
 
     it("adds nothing with the email itself, however Gmail lays its text out", () => {

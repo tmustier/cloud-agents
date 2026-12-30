@@ -385,7 +385,7 @@ it("names the dearest agents and jobs of a day, and briefs the agent that looks 
   expect(task).toContain("Cloudflare cost $9.00 on 2026-12-25");
   expect(task).toContain("Build things (agent a1) $0.12");
   expect(task).toContain("account acct");
-  expect(task).toContain('"I would like it to trigger an agent actually');
+  expect(task).toContain("automatic cost-fix mode");
   const report = investigationTask({ ...of, mayFix: false });
   expect(report).toContain("report only");
   expect(report).not.toMatch(/merge and release|changed and released/);

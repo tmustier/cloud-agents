@@ -48,7 +48,7 @@ npm run test:e2e:delete # deletes the test copy the live tests kept in this chec
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
-In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. From the checkout: `mkdir -p .wrangler; npm run test:e2e > .wrangler/e2e.log 2>&1 &` then `node scripts/e2e-wait.mjs` (pass the log path if different). If it asks for `test_copy_login`, call it and wait with `node scripts/e2e-wait.mjs --after-login`. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account. See [the sandbox walkthrough](docs/overnight/devloop/e2e.md).
+In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. From the checkout: `mkdir -p .wrangler; npm run test:e2e > .wrangler/e2e.log 2>&1 &` then `node scripts/e2e-wait.mjs` (pass the log path if different). If it asks for `test_copy_login`, call it and wait with `node scripts/e2e-wait.mjs --after-login`. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account.
 
 Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
@@ -56,6 +56,6 @@ Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colou
 
 ## Releasing
 
-Push finished work to `main` directly; no pull request is needed unless Thomas asks for one. Use a branch while something is unfinished or waits for his decision. An hourly cloud check tests the latest `main` when it changes and alerts Thomas on Slack about breaks. It posts no GitHub check on pushes or pull requests. Watch the GitHub image builds when triggered and fix or revert failures.
+Open a pull request for contributions. Do not push directly to `main` or release to production unless the repository owner has configured automated deploys and explicitly asked for it in their deployment instructions.
 
-Release finished work too, without waiting to be asked; Thomas: "we should release by default". To release, move the `release` branch to a commit on `main`; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Releasing needs no Cloudflare login. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and the owner's other Workers, never cloud-agents itself (README "Test copies").
+To release a self-hosted deployment backed by Cloudflare Workers Builds, move the `release` branch to a tested commit on `main`. See `docs/reference.md` ("Deploy") for the command, verification steps, and rollback. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and other Workers in that account, never `cloud-agents` itself.

@@ -108,7 +108,7 @@ Call \`ui({ kind: "map", id: "<optional-slug>", data: { ... } })\`. Reuse the sa
   "data": {
     "title": "Dinner tonight",
     "pickPrompt": "Book",
-    "anchor": { "name": "Spicers Potts Point", "lat": -33.8698, "lng": 151.2244 },
+    "anchor": { "name": "Circular Quay Station", "lat": -33.8612, "lng": 151.2108 },
     "places": [
       {
         "name": "O'denbar UMAMI",

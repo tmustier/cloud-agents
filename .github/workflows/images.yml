@@ -55,5 +55,3 @@ jobs:
         with:
           context: ${{ matrix.context }}
           push: false
-          cache-from: type=gha,scope=${{ matrix.context }}
-          cache-to: type=gha,scope=${{ matrix.context }},mode=max

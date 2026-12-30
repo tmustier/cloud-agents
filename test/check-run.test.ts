@@ -99,7 +99,11 @@ it.runIf(process.platform === "linux")(
         ],
         {
           cwd,
-          env: { ...process.env, fixture: join(import.meta.dirname, "..") },
+          env: {
+            ...process.env,
+            CLOUD_AGENTS_REPO: "example/cloud-agents",
+            fixture: join(import.meta.dirname, ".."),
+          },
           encoding: "utf8",
         },
       );

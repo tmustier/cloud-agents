@@ -109,6 +109,7 @@ console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:FP,think
         encoding: "utf8",
         env: {
           PATH: `${cwd}:${process.env["PATH"]}`,
+          CLOUD_AGENTS_REPO: "example/cloud-agents",
           MODE: "passed",
           BUILD: "success",
           CLIENT: client,

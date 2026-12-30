@@ -528,7 +528,10 @@ async function answerApi(
       if (tile === undefined) {
         return json({ error: "invalid tile coordinates" }, 400);
       }
-      return await tileAnswer(tile);
+      return await tileAnswer(tile, {
+        lightUrl: env.MAP_TILE_LIGHT_URL,
+        darkUrl: env.MAP_TILE_DARK_URL,
+      });
     }
     if (url.pathname === "/voice/call" && request.method === "POST") {
       const offer = await readOptionalJsonObject(request);
@@ -1780,6 +1783,25 @@ async function answerApi(
       }
       if (action === "voice") {
         if (request.method === "POST" && parts[3] === undefined) {
+          if (
+            reached.access !== "owner" &&
+            (await reached.control
+              .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
+              .catch((error: unknown) => {
+                if (missingMethod(error, "isPersonalPlanModel")) {
+                  return false;
+                }
+                throw error;
+              }))
+          ) {
+            return json(
+              {
+                error:
+                  "Shared voice is disabled for agents using a personal subscription; switch to an API-key model first.",
+              },
+              403,
+            );
+          }
           const body = await readJsonObject(request);
           if (body === undefined || typeof body["active"] !== "boolean") {
             return json({ error: "active boolean is required" }, 400);
@@ -1865,6 +1887,25 @@ async function answerApi(
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }
       if (request.method === "POST" && action === "messages") {
+        if (
+          reached.access !== "owner" &&
+          (await reached.control
+            .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
+            .catch((error: unknown) => {
+              if (missingMethod(error, "isPersonalPlanModel")) {
+                return false;
+              }
+              throw error;
+            }))
+        ) {
+          return json(
+            {
+              error:
+                "Shared prompting is disabled for agents using a personal subscription; switch to an API-key model first.",
+            },
+            403,
+          );
+        }
         const body = await readJsonObject(request);
         const answers = readAnswers(body?.["answers"]);
         if (body?.["answers"] !== undefined && answers === undefined) {

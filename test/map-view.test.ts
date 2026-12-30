@@ -122,7 +122,12 @@ describe("map view schema", () => {
       viewId: "sydney-dinner",
       title: "Sydney Dinner Tonight",
       subtitle: "Open now near Potts Point",
-      anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+      anchor: {
+        name: "Circular Quay Station",
+        lat: -33.8612,
+        lng: 151.2108,
+        note: "Starting point",
+      },
       places: [
         {
           name: "O'denbar UMAMI",
@@ -160,7 +165,7 @@ describe("map view schema", () => {
     expect(parsed.spec.viewId).toBe("sydney-dinner");
     expect(parsed.spec.mode).toBe("places");
     expect(parsed.spec.route).toBe(false);
-    expect(parsed.spec.anchor?.name).toBe("Spicers Potts Point");
+    expect(parsed.spec.anchor?.name).toBe("Circular Quay Station");
     const [first, second] = parsed.spec.places;
     expect(first?.id).toBe("o-denbar-umami");
     expect(second?.id).toBe("o-denbar-umami-2");
@@ -422,16 +427,19 @@ describe("map media mirroring and Google Places enrichment", () => {
 });
 
 describe("map tile proxy", () => {
-  it("validates style and z/x/y bounds and constructs Esri basemap URLs", () => {
+  it("validates style and z/x/y bounds and expands configured HTTPS tile templates", () => {
+    const config = {
+      lightUrl: "https://tiles.example.com/light/{z}/{x}/{y}.png",
+      darkUrl: "https://tiles.example.com/dark/{z}/{x}/{y}.png",
+    };
     const light = parseTileRequest(["tiles", "light", "15", "30143", "19655"]);
     expect(light).toEqual({ style: "light", z: 15, x: 30_143, y: 19_655 });
-    expect(light && tileUpstreamUrl(light)).toBe(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/15/19655/30143",
+    expect(light && tileUpstreamUrl(light)).toBeUndefined();
+    expect(light && tileUpstreamUrl(light, config)).toBe(
+      "https://tiles.example.com/light/15/30143/19655.png",
     );
     const dark = parseTileRequest(["tiles", "dark", "0", "0", "0"]);
-    expect(dark && tileUpstreamUrl(dark)).toBe(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/0/0/0",
-    );
+    expect(dark && tileUpstreamUrl(dark, config)).toBe("https://tiles.example.com/dark/0/0/0.png");
     for (const bad of [
       ["tiles", "satellite", "1", "0", "0"],
       ["tiles", "light", "20", "0", "0"],

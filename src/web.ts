@@ -3,7 +3,7 @@ import type { PortalPlace } from "./portals";
 const PAGE =
   /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|file\/[\w-]{1,100}|portal\/\d{1,5}))?$)/;
 const FILE =
-  /^\/(?:assets\/(?:[\w.-]+\/)?[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
+  /^\/(?:assets\/(?:[\w.-]+\/)?[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js|THIRD-PARTY-NOTICES\.txt)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";
 

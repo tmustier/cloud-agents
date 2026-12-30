@@ -3475,18 +3475,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
       );
-      const claude = within("Models", "Anthropic");
-      await open(claude);
-      await press(claude, "Sign in");
-      await shows("Open claude.ai");
-      expect((await page.run("window.signInsStarted")).value).toBe(1);
-      const link = await page.run(`${claude}.querySelector('.fields a').href`);
+      const openai = within("Models", "OpenAI");
+      await open(openai);
+      await press(openai, "Use a link instead");
+      await shows("Open auth.openai.com");
+      expect((await page.run("window.signInsStarted")).value).toBe(2);
+      const link = await page.run(`${openai}.querySelector('.fields a').href`);
       expect(String(link.value)).toMatch(
-        /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
+        /^https:\/\/auth\.openai\.com\/oauth\/authorize\?.*code_challenge=/,
       );
-      await fill("Paste the code", "code#another-sign-in");
-      await press(claude, "Continue");
-      await shows("OAuth state mismatch");
+      await fill(
+        "Complete login",
+        "http://localhost:1455/auth/callback?code=fake&state=another-sign-in",
+      );
+      await press(openai, "Continue");
+      await shows("State mismatch");
 
       await page.run(`location.assign("/settings")`);
       await part("Connections");
@@ -4834,7 +4837,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${row}.innerText.includes('Stop after 90 minutes')`);
     });
     expect(await settings()).toMatchObject({
-      alerts: { then: "fix" },
+      alerts: { then: "report" },
       sleep: { quiet: 90, programs: 5, used: 20 },
     });
     const id = await start("/told It also stops");
@@ -6646,7 +6649,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       title: "Sydney Dinner Tonight",
       subtitle: "Open late near Potts Point",
       pickPrompt: "Book",
-      anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+      anchor: {
+        name: "Circular Quay Station",
+        lat: -33.8612,
+        lng: 151.2108,
+        note: "Starting point",
+      },
       places: [
         {
           id: "odenbar",

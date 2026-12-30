@@ -457,7 +457,12 @@ function buildPreamble(
   parentId?: string,
   sleep = USUAL_SLEEP,
   network: Sandbox["capabilities"]["network"] = "managed",
+  options: { hasVisits?: boolean; hasKb?: boolean } = {},
 ): string {
+  const { hasVisits = false, hasKb = true } = options;
+  const kbParagraph = hasKb
+    ? `\n\nKnowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The first call on a machine loads the store and may take some seconds; then \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`
+    : "";
   const parent =
     parentId === undefined
       ? ""
@@ -471,9 +476,7 @@ function buildPreamble(
           ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
-Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
-
-Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The first call on a machine loads the store and may take some seconds; then \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
+Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.${kbParagraph}`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
 
 ${machineParagraph}${parent}
@@ -508,7 +511,7 @@ They go through what waits for them in Focus, one card at a time: your question 
 
 GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep the machine busy. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
 
-Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since. site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it.
+Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since.${hasVisits ? " site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it." : ""}
 
 Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. ${target.kind === "sandbox" ? "For anything code can check, such as a site, a feed or a number, a scheduled script can run without waking you. Its output or a failure wakes you." : "A schedule sends a message to this agent. It does not run a script on the paired machine."}
 
@@ -1145,6 +1148,10 @@ export class Agent extends DurableObject<Env> {
                     record?.parentId,
                     target.kind === "sandbox" ? await this.#readSandboxSleep() : undefined,
                     this.sandbox.capabilities.network,
+                    {
+                      hasVisits: this.env.VISITS !== undefined,
+                      hasKb: this.env.KNOWLEDGE_BASE !== "off",
+                    },
                   ),
                 {
                   tag: false,
@@ -3610,35 +3617,46 @@ export class Agent extends DurableObject<Env> {
           return { output: [{ type: "text", text }], isError: true };
         },
       },
-      {
-        name: "site_visits",
-        description:
-          "Read how your owner's knowledge base sites were used: which pages or tools, how often, when last, and whether they answered. For seeing whether a page that failed has worked since a fix. It leaves out who came and what they searched for.",
-        parameters: {
-          type: "object",
-          required: ["site", "since"],
-          properties: {
-            site: { type: "string", enum: [...SITE_NAMES] },
-            since: { type: "string", description: "From when, such as 2026-12-23T18:30:00Z." },
-            page: {
-              type: "string",
-              description: "Only pages with this in them, such as item, /mcp search or x/2133.",
+      ...(this.env.VISITS === undefined
+        ? []
+        : [
+            {
+              name: "site_visits",
+              description:
+                "Read how your owner's knowledge base sites were used: which pages or tools, how often, when last, and whether they answered. For seeing whether a page that failed has worked since a fix. It leaves out who came and what they searched for.",
+              parameters: {
+                type: "object",
+                required: ["site", "since"],
+                properties: {
+                  site: { type: "string", enum: [...SITE_NAMES] },
+                  since: {
+                    type: "string",
+                    description: "From when, such as 2026-12-23T18:30:00Z.",
+                  },
+                  page: {
+                    type: "string",
+                    description:
+                      "Only pages with this in them, such as item, /mcp search or x/2133.",
+                  },
+                },
+              },
+              replay: "safe" as const,
+              execute: async (rawArgs: unknown) => {
+                const args = isJsonObject(rawArgs) ? rawArgs : {};
+                const given = (name: string) =>
+                  typeof args[name] === "string" ? args[name].trim() : "";
+                const query = parseVisitsQuery(given("site"), given("since"), given("page"));
+                if (query === undefined) {
+                  const text = `site must be one of ${SITE_NAMES.join(", ")}, and since a time.`;
+                  return { output: [{ type: "text" as const, text }], isError: true };
+                }
+                const { text, isError } = await this.#controlFor(await this.#owner()).siteVisits(
+                  query,
+                );
+                return { output: [{ type: "text" as const, text }], isError };
+              },
             },
-          },
-        },
-        replay: "safe",
-        execute: async (rawArgs) => {
-          const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const given = (name: string) => (typeof args[name] === "string" ? args[name].trim() : "");
-          const query = parseVisitsQuery(given("site"), given("since"), given("page"));
-          if (query === undefined) {
-            const text = `site must be one of ${SITE_NAMES.join(", ")}, and since a time.`;
-            return { output: [{ type: "text", text }], isError: true };
-          }
-          const { text, isError } = await this.#controlFor(await this.#owner()).siteVisits(query);
-          return { output: [{ type: "text", text }], isError };
-        },
-      },
+          ]),
       {
         name: "schedule",
         description: inSandbox

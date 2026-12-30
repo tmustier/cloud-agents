@@ -1,0 +1,21 @@
+Third-Party Notices for cloud-agents Web App
+============================================
+
+Original code in cloud-agents is licensed under the MIT License (Copyright (c) 2026 Thomas Mustier).
+Bundled third-party components keep their own licences:
+
+- Niphra Sans / Arabic / Mono fonts (@earendil-works/elanor-fonts): SIL Open Font License 1.1 (OFL-1.1)
+- Elanor Icons (@earendil-works/elanor-icons-react): Apache License 2.0
+- Elanor React (@earendil-works/elanor-react) & Design Tokens (@earendil-works/design-tokens): MIT / ISC
+- Pi libraries (@earendil-works/pi-*): MIT License (Copyright (c) 2026 Earendil Inc.)
+- React & React DOM: MIT License (Copyright Meta Platforms, Inc. and affiliates)
+- pi-roam-voice & pi-roam-computer-use excerpts: MIT License (Copyright (c) 2026 Mario Zechner)
+- Waymote client: MIT License
+- Google Material Symbols: Apache License 2.0
+- LobeHub Lobe Icons: MIT License (Copyright (c) 2023 LobeHub)
+- UsefulSoftwareCo integrations directory: MIT License (Copyright (c) 2026 Rhys Sullivan)
+
+Third-party service icons and provider logos are trademarks of their respective owners, are not
+covered by the MIT License, and are shown solely to indicate compatibility.
+
+See THIRD-PARTY-NOTICES.md in the source repository for full details and links.

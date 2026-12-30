@@ -695,7 +695,15 @@ export class Control extends DurableObject<Env> {
     });
   }
 
+  /** Providers whose OAuth subscription sign-in is disabled in this distribution (use an API key instead). */
+  static readonly #API_KEY_ONLY = new Set(["anthropic", "github-copilot"]);
+
   putCredential(owner: string, provider: string, credential: Credential): void {
+    if (Control.#API_KEY_ONLY.has(provider) && credential.type === "oauth") {
+      throw new Error(
+        `${provider} subscription sign-in is not supported; configure an API key instead.`,
+      );
+    }
     this.#write(owner, provider, credential);
     if (provider === CLOUDFLARE_KEY) {
       this.#cloudflare.invalidate();
@@ -1006,13 +1014,27 @@ export class Control extends DurableObject<Env> {
       // Only sandboxes get it, from Egress.
       return undefined;
     }
+    const stored = this.#read(owner, provider);
+    if (Control.#API_KEY_ONLY.has(provider) && stored?.type === "oauth") {
+      return undefined;
+    }
     const models = createModels({ credentials: this.#store(owner) });
     const known = this.#provider(provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
     }
-    return this.#read(owner, provider);
+    const current = this.#read(owner, provider);
+    return Control.#API_KEY_ONLY.has(provider) && current?.type === "oauth" ? undefined : current;
+  }
+
+  /** Whether `modelId` runs on an individual OAuth/subscription credential that must not be shared across members. */
+  isPersonalPlanModel(owner: string, modelId: string): boolean {
+    const provider = modelId.split("/", 2)[0] ?? "";
+    if (provider === ANTIGRAVITY) {
+      return true;
+    }
+    return this.#read(owner, provider)?.type === "oauth";
   }
 
   /** Raw secret string for stateless Egress injection. */

@@ -14,23 +14,23 @@ What matters is total image bytes, not the number of images.
 
 | Agent | Outcome | Memory errors | Peak memory |
 | --- | --- | --- | --- |
-| `737507bd` | failed | 29 | 220 MB |
-| `e0826cd9` | failed | 23 | 220 MB |
-| `bc6c0db8` | failed | 5 | 238 MB |
-| `371c81a9` | finished | 2 | 148 MB |
+| `agent-A` | failed | 29 | 220 MB |
+| `agent-B` | failed | 23 | 220 MB |
+| `agent-C` | failed | 5 | 238 MB |
+| `agent-D` | finished | 2 | 148 MB |
 
 Memory is measured for the whole isolate, which agents can share, and it can pass 128 MB for a while before Cloudflare resets the object. Agents active in the same minute reported different amounts, so sharing was probably not a factor. Lightly used agents sit at 12 to 20 MB, so the code itself is not using much.
 
-**The three resets in the captured log belong to a failed agent.** They are all on object `05fbea9c…`, which is `e0826cd9`.
+**The three resets in the captured log belong to a failed agent.** They are all on `agent-B`.
 
 **Total bytes separate the failed agents from the finished one.** I replayed each agent's commands in a local copy of its sandbox to rebuild the image files:
 
 | Agent | Outcome | Images rebuilt | Total base64 |
 | --- | --- | --- | --- |
-| `bc6c0db8` | failed | 80 | 48.2 MB |
-| `e0826cd9` | failed | 41 | 42.1 MB |
-| `737507bd` | failed | 50 | 42.0 MB |
-| `03ccf89e` | finished | 106 | 21.6 MB |
+| `agent-C` | failed | 80 | 48.2 MB |
+| `agent-B` | failed | 41 | 42.1 MB |
+| `agent-A` | failed | 50 | 42.0 MB |
+| `agent-E` | finished | 106 | 21.6 MB |
 
 The finished agent mostly read JPEG crops; the failed ones mostly read PNG crops. The two other finished agents in the report were not replayed.
 
@@ -71,7 +71,7 @@ An earlier version of this fix kept only 8 to 16 MB of images in each request. I
 
 A Cloudflare monitor, "cloud-agents: agent out of memory", checks the Worker's logs every 5 minutes and sends an email. `scripts/alerts.sh <email>...` creates or updates it. It counts two things:
 
-- Cloudflare's own "exceeded its memory limit" errors. These covered all three failed agents, but only 21 entries were logged for the 59 errors, and none for `371c81a9`.
+- Cloudflare's own "exceeded its memory limit" errors. These covered all three failed agents, but only 21 entries were logged for the 59 errors, and none for `agent-D`.
 - An `agent_out_of_memory` event, which the agent logs when a run fails because its host kept stopping. This covers resets that Cloudflare does not log.
 
 Two temporary copies of the monitor, one matching the crashes above and one with the real monitor's timing, each sent an email 6 to 10 minutes after they were created.
@@ -87,7 +87,7 @@ An agent that is reset, recovers and is not logged by Cloudflare will not raise 
 
 ## What remains
 
-- The real genealogy jobs have not been rerun on the new code.
+- The original image-heavy batch jobs have not been rerun on the new code.
 - The three failed agents have not been resumed. A message to one restores and reruns it.
 - Files that existed only in a failed agent's sandbox may be gone; this fix cannot bring them back.
 - Images moved out of an old transcript also stay in their original entries, so those agents use more storage. Stored images are never deleted.

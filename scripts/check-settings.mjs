@@ -3,13 +3,9 @@
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
 /** Those that cloudflare.config.ts gives a value when none is set. */
-const COMPUTED = new Set([
-  "ACCOUNT_ID",
-  "WORKER_ORIGIN",
-  "SANDBOX_INSTANCE",
-  "KNOWLEDGE_BASE",
-  "ANSWER_CHECK_REPOS",
-]);
+const COMPUTED = new Set(["ACCOUNT_ID", "WORKER_ORIGIN", "SANDBOX_INSTANCE", "KNOWLEDGE_BASE"]);
+/** Plain-text settings whose default value matches an unset environment variable. */
+const DEFAULTS = new Map([["TIME_ZONE", "UTC"]]);
 
 async function read(path) {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/${path}`, {
@@ -26,7 +22,10 @@ async function read(path) {
 
 const settings = await read(`workers/scripts/${worker}/settings`);
 const cleared = (settings?.bindings ?? [])
-  .filter(({ type, name, text }) => type === "plain_text" && text !== "" && !COMPUTED.has(name))
+  .filter(
+    ({ type, name, text }) =>
+      type === "plain_text" && text !== "" && !COMPUTED.has(name) && DEFAULTS.get(name) !== text,
+  )
   .filter(({ name }) => !process.env[name] && !process.env[`CLOUD_AGENTS_${name}`])
   .map(({ name }) => name);
 const domains = (await read(`workers/domains?service=${worker}`)) ?? [];

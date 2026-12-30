@@ -27,8 +27,8 @@ export type SandboxSleep = {
 
 export type CostSettings = { alerts: CostAlerts; sleep: SandboxSleep };
 
-// agent-default (not a user rule): 2026-12-26 — the amounts; $10 a day is about $300 a month.
-export const USUAL_ALERTS: CostAlerts = { then: "fix", times: 3, least: 3, day: 10 };
+// agent-default (not a user rule): 2026-12-30 — new installations default to report-only cost alerts.
+export const USUAL_ALERTS: CostAlerts = { then: "report", times: 3, least: 3, day: 10 };
 // agent-default (not a user rule): 2026-12-28 — Thomas chose these.
 export const USUAL_SLEEP: SandboxSleep = { quiet: 1, programs: 5, used: 20 };
 

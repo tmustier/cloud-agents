@@ -786,8 +786,6 @@ export function SlippyMap({
           {locationNote}
         </div>
       )}
-
-      <span className="slippy-attr">© Esri</span>
     </div>
   );
 }

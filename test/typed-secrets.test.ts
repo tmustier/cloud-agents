@@ -300,7 +300,7 @@ describe("what a tool printed after a secret was typed", () => {
 
 describe("a call of type_secret", () => {
   it("names a secret, a site and a reason, and of a card a part", () => {
-    const reason = "A$50 deposit, North Salon, Tue 29 Dec 12:15";
+    const reason = "A$50 deposit, Harbour Salon, Tue 29 Dec 12:15";
     expect(
       parseTyping({ secret: "CARD", site: "https://WWW.Fresha.com/checkout?x=1", reason }),
     ).toEqual({

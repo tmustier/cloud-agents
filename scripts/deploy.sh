@@ -38,7 +38,12 @@ if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" = cloud-agents ] && [ "${ALLOW_OUTDA
   fi
 fi
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-  CLOUDFLARE_API_TOKEN="$(./node_modules/.bin/wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')"
+  auth_json="$(./node_modules/.bin/wrangler auth token --json 2>/dev/null || true)"
+  CLOUDFLARE_API_TOKEN="$(printf '%s' "$auth_json" | node -e 'try { const d = JSON.parse(require("fs").readFileSync(0, "utf8")); if (d.token) process.stdout.write(d.token); } catch {}')"
+  if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+    echo "Not deploying: Wrangler is not signed in and CLOUDFLARE_API_TOKEN is not set. Run 'npx wrangler login' first." >&2
+    exit 1
+  fi
   export CLOUDFLARE_API_TOKEN
 fi
 # Workers Builds and cloud agents' sandboxes have no .env.
@@ -47,7 +52,15 @@ if [ ! -f .env ]; then
   eval "$settings"
 fi
 : "${CLOUD_AGENTS_OWNER:?Set CLOUD_AGENTS_OWNER in .env (see .env.example)}"
+if [ "$CLOUD_AGENTS_OWNER" = "owner" ] || [ "$CLOUD_AGENTS_OWNER" = "admin" ]; then
+  echo "Not deploying: CLOUD_AGENTS_OWNER cannot be reserved name '$CLOUD_AGENTS_OWNER'. Pick a handle such as your GitHub username." >&2
+  exit 1
+fi
 export CLOUD_AGENTS_OWNER
+if [ -n "${API_TOKEN:-}" ] && [ "${#API_TOKEN}" -lt 32 ]; then
+  echo "Not deploying: API_TOKEN must be at least 32 characters (generate one with: openssl rand -hex 32)." >&2
+  exit 1
+fi
 node scripts/prepare-container.mjs
 node scripts/prepare-skills.mjs
 images="$(node scripts/images.mjs)"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=tmustier/cloud-agents
+repo="${CLOUD_AGENTS_REPO:-$( (git remote get-url origin 2>/dev/null || true) | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')}"
+: "${repo:?Set CLOUD_AGENTS_REPO=owner/name or run inside a GitHub checkout}"
 state=$PWD/.wrangler/hourly
 mkdir -p "$state"
 exec 9>"$state/lock"

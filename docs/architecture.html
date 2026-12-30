@@ -1086,7 +1086,7 @@
           title: "Cloud Sandbox Container",
           sub: "Debian, pi-env, /workspace, kb",
           badge: "standard-2 · persistent",
-          files: ["src/sandbox.ts", "container/Dockerfile", "scripts/publish-kb.sh"],
+          files: ["src/sandbox.ts", "container/Dockerfile", "container-jobs/pack-kb"],
           regions: ["sandbox-life"],
           summary:
             "Per-agent Linux container spoken to over pi-env stdio. Checkpoints /workspace to R2 tar+zstd + Cloudflare snapshotContainer on idle/stop; streams KB snapshot from R2.",
@@ -1155,14 +1155,14 @@
           title: "R2 Buckets",
           sub: "cloud-agents-files & -kb",
           badge: "Durable blobs",
-          files: ["scripts/publish-kb.sh", "scripts/install-kb-publisher.sh"],
+          files: ["src/job.ts", "container-jobs/pack-kb"],
           regions: ["sandbox-life", "orchestration"],
           summary:
-            "Two private R2 buckets: cloud-agents-files (agent send_file artifacts + per-agent workspace.tar.zst backups) and cloud-agents-kb (hourly knowledge base snapshot).",
+            "Two private R2 buckets: cloud-agents-files (agent send_file artifacts + per-agent workspace.tar.zst backups) and cloud-agents-kb (optional knowledge base snapshot).",
           responsibilities: [
             "Keys workspace backups under workspaces/<owner>/<agentId>/workspace.tar.zst.",
             "Keys agent hand-off files under files/<owner>/<fileId>.",
-            "Mac LaunchAgent publishes kb-store.tar.zst only when the knowledge base's origin/main advances.",
+            "Optional scheduled container job publishes the knowledge base squashfs image.",
           ],
           security: "Buckets are private; sandboxes never receive R2 credentials (streamed by Agent DO).",
         },

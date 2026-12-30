@@ -105,8 +105,8 @@ const USAGE = `cloud-agents <command>
                                 must hold the value
   secrets set <NAME> [--repo owner/name]... (--card [--billing <address name>] | --typed) [--approve | --no-approve]
                                 For web forms. Agents can't read it: when typed into a page it is shown as dots and
-                                kept out of what the agent reads. Pass --approve to require your approval before each
-                                typing (off by default; --no-approve turns it off again). --card asks for number,
+                                kept out of what the agent reads. Payment cards ask for your approval by default
+                                (--no-approve turns it off); text secrets default off (--approve turns it on). --card asks for number,
                                 expiry, security code and name, or takes them as JSON; leave the number empty to keep
                                 the card. --billing is one of your addresses (details), if not the default. --typed is
                                 one line of text, such as a passport number
@@ -1241,7 +1241,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
       'usage: cloud-agents secrets set <NAME> [--repo owner/name]... (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--approve | --no-approve] [--value-cmd "<command>"]',
     );
   }
-  const approve = isApprove ? true : isNoApprove ? false : undefined;
+  const approve = isApprove ? true : isNoApprove ? false : isCard ? true : undefined;
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
     value: isCard ? await readCard(name, command) : await readSecretValue(name, command),
     use: isEnv
