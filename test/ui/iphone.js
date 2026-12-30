@@ -1,7 +1,8 @@
 /**
  * What an iPhone does that Chrome doesn't, put in the preview before the page's own script: its keyboard covers the page
  * instead of making it smaller, and a finger that has nothing to scroll pushes all of the page, which then goes on by
- * itself for a second. How far and how long was measured on an iPhone simulator with iOS 27.
+ * itself for a second. How far and how long was measured on an iPhone simulator with iOS 27. So was that a finger on the
+ * results of Search pushes the page too while the keyboard is there, and that a press is lost once a move was prevented.
  */
 {
   const KEYBOARD_PX = 396;
@@ -22,7 +23,7 @@
         return undefined;
       }
       if (room >= 1 && (overflow === "auto" || overflow === "scroll")) {
-        return up;
+        return covered > 0 && up.closest(".palette") !== null ? "page" : up;
       }
     }
     return isSideways ? undefined : "page";
@@ -93,6 +94,17 @@
 
   let finger;
   let glide = 0;
+  let isPressLost = false;
+  addEventListener(
+    "click",
+    (event) => {
+      if (isPressLost && event.isTrusted) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    { capture: true },
+  );
   const moveBy = (what, isSideways, by) => {
     if (what === "page") {
       push(pushed + by);
@@ -102,10 +114,12 @@
   };
   addEventListener("touchstart", ({ target, touches: [touch] }) => {
     cancelAnimationFrame(glide);
+    isPressLost = false;
     finger = { target, x: touch.clientX, y: touch.clientY, trail: [] };
   });
   addEventListener("touchmove", (event) => {
     const [touch] = event.touches;
+    isPressLost ||= event.defaultPrevented;
     if (finger === undefined || (finger.what === undefined && event.defaultPrevented)) {
       finger = undefined;
       return;

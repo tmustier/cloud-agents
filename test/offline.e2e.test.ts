@@ -11497,6 +11497,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("scrolls the results above an iPhone's keyboard, and opens one that a shaky finger presses", async () => {
+    const id = await start("Prune the medlar", { name: "Medlar" });
+    await says(id, "assistant", "You said: Prune the medlar");
+    const { page, until, press, during } = await openPage(
+      "/archive",
+      { width: 402, height: 812 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await page.enableTouch();
+      await press(".place .cloud-button");
+      await press('.place-menu a[href="/"]');
+      await until(`document.querySelector(".place") === null`);
+      await press('.list button[aria-label="Search"]');
+      await until(`document.querySelector(".palette input") !== null`);
+      const opensKeyboard = async () => {
+        await page.run(`document.querySelector(".palette input").focus()`);
+        await until(`document.documentElement.style.getPropertyValue("--page-height") === "416px"`);
+      };
+      await opensKeyboard();
+      const top = `document.querySelector(".palette [role=listbox] [role=option]").getBoundingClientRect().top`;
+      const { value: before } = await page.run(top);
+      await page.touch("touchStart", 200, 330);
+      for (const y of [300, 260, 210, 160]) {
+        await page.touch("touchMove", 200, y);
+      }
+      await page.touch("touchEnd");
+      await until(`${top} <= ${Number(before) - 60}`);
+      await until(`!document.activeElement.matches("input")`);
+      expect(await page.run("window.visualViewport.offsetTop")).toEqual({ value: 0 });
+
+      await opensKeyboard();
+      await page.type("medlar");
+      const found = `document.querySelector('.palette a[href^="/a/${id}"]')`;
+      await until(
+        `${found} !== null && document.querySelectorAll(".palette [role=option]").length === 1`,
+      );
+      const { value: at } = await page.run(`${found}.getBoundingClientRect().top + 20`);
+      await page.touch("touchStart", 200, Number(at));
+      await page.touch("touchMove", 202, Number(at) + 3);
+      await page.touch("touchEnd");
+      await until(`location.pathname === "/a/${id}"`);
+    });
+  });
+
   it("corrects a typo in a search", async () => {
     const ids: Array<string> = [];
     for (const task of ["A gentian", "Two gentians", "Water the gentian"]) {

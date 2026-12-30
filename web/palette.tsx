@@ -2,9 +2,10 @@ import { reveal } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode, TouchEvent } from "react";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useMatching } from "./matching.ts";
+import { useSwipedResults } from "./swipe-results.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
@@ -339,6 +340,7 @@ function Results({
   }, [known, named, found, matches, isSearching]);
   const count = named.length + actions.length + said.length + helpers.length;
   const list = useRef<HTMLDivElement>(null);
+  useSwipedResults(list);
   const [shown, show] = useState({ query, rows: BATCH });
   if (shown.query !== query) {
     show({ query, rows: BATCH });
@@ -394,7 +396,7 @@ function Results({
     </AgentResult>
   );
   return (
-    <SearchDialog.Results {...hidesKeyboard}>
+    <SearchDialog.Results>
       <SearchDialog.Status>
         {isSearching ? "Searching" : `${count} ${count === 1 ? "result" : "results"}`}
       </SearchDialog.Status>
@@ -448,24 +450,6 @@ function plainName(agent: AgentRow): string {
   plainNames.set(agent, name);
   return name;
 }
-
-// agent-default (not a user rule): 2026-12-30 — how far a finger goes before it is no press but a swipe, as on iOS.
-const SWIPED = 10;
-
-let landedAt: number | undefined;
-
-/** As in iOS's own searches, a finger that swipes the results has the keyboard make room for them. */
-const hidesKeyboard = {
-  onTouchStart: ({ touches }: TouchEvent) => {
-    landedAt = touches[0]?.clientY;
-  },
-  onTouchMove: ({ touches }: TouchEvent) => {
-    const y = touches[0]?.clientY;
-    if (landedAt !== undefined && y !== undefined && Math.abs(y - landedAt) > SWIPED) {
-      document.querySelector<HTMLElement>(".palette input:focus")?.blur();
-    }
-  },
-};
 
 function Section({ title, children }: { title: string; children: ReadonlyArray<ReactNode> }) {
   return children.length === 0 ? null : (
