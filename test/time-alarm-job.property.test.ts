@@ -302,3 +302,38 @@ it("a late or repeated alarm starts once, polls through errors and keeps the res
     ),
   );
 });
+
+it("only runs started in the current UTC month consume its budget, across forward and backward jumps", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 0, max: 11 }),
+      fc.integer({ min: 1, max: hour }),
+      fc.boolean(),
+      async (month, duration, backwards) => {
+        const f = fixture();
+        const at = (offset: number) => Date.UTC(2026, month + offset, 15);
+        vi.setSystemTime(at(0));
+        await f.job.configure("ada", { ...spec, maxMinutes: 60, maxHoursPerMonth: 1 });
+        for (const span of [duration, hour - duration]) {
+          if (span === 0) {
+            continue;
+          }
+          expect((await f.job.runNow()).id).toBeDefined();
+          vi.setSystemTime(Date.now() + span);
+          await f.job.stopRun();
+        }
+        expect(f.job.status()?.hoursThisMonth).toBe(1);
+        const starts = f.container.starts;
+        await f.deliver();
+        expect(f.job.status()?.runs[0]?.outcome).toBe("over budget");
+        expect(f.container.starts).toBe(starts);
+        expect(f.alarm).toBeGreaterThan(Date.now());
+        f.restart();
+        vi.setSystemTime(at(backwards ? -1 : 1));
+        expect(f.job.status()?.hoursThisMonth).toBe(0);
+        expect((await f.job.runNow()).id).toBeDefined();
+        expect(f.container.starts).toBe(starts + 1);
+      },
+    ),
+  );
+});

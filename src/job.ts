@@ -630,10 +630,12 @@ export class Job extends DurableObject<Env> {
   }
 
   #hours(month: string): number {
+    const first = new Date(`${month}-01T00:00:00Z`);
     const { ms } = this.ctx.storage.sql
       .exec<{ ms: number }>(
-        "SELECT COALESCE(SUM(ended_at - started_at), 0) AS ms FROM runs WHERE started_at >= ?",
-        Date.parse(`${month}-01T00:00:00Z`),
+        "SELECT COALESCE(SUM(ended_at - started_at), 0) AS ms FROM runs WHERE started_at >= ? AND started_at < ?",
+        first.getTime(),
+        Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1),
       )
       .one();
     return ms / 3_600_000;
