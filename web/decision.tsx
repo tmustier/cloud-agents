@@ -676,17 +676,18 @@ type Fit = "whole" | "down" | "across";
 
 /** A picture shown whole, or filling the screen and moved about when it is long; a press changes between the two. */
 function Large({ src, alt }: { src: string; alt: string }) {
-  const [{ fit, other }, setFit] = useState<{ fit: Fit; other: Fit }>({
+  const [{ fit, other }, setFit] = useState<{ fit: Fit; other?: Fit; isPressed?: boolean }>({
     fit: "whole",
-    other: "whole",
   });
   return (
     <button
       type="button"
       className="large"
       data-fit={fit}
-      aria-disabled={fit === other}
-      onClick={() => setFit({ fit: other, other: fit })}
+      aria-disabled={other === undefined}
+      onClick={() =>
+        setFit(other === undefined ? { fit, isPressed: true } : { fit: other, other: fit })
+      }
     >
       <img
         src={mediaNow(src)?.url ?? src}
@@ -697,7 +698,12 @@ function Large({ src, alt }: { src: string; alt: string }) {
           const ratio = image.naturalWidth / Math.max(image.naturalHeight, 1);
           const fills = ratio * clientHeight > clientWidth ? "across" : "down";
           const isLong = ratio * clientHeight < clientWidth * LEAST_WIDTH;
-          setFit(isLong ? { fit: fills, other: "whole" } : { fit: "whole", other: fills });
+          // It is on screen a moment before this, and may have been pressed by then.
+          setFit(({ isPressed }) =>
+            isPressed === true || isLong
+              ? { fit: fills, other: "whole" }
+              : { fit: "whole", other: fills },
+          );
         }}
       />
     </button>

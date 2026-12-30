@@ -7,25 +7,23 @@ import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import { api } from "./api.ts";
-import { fetchAhead, isKeptCurrent, kept } from "./kept.ts";
+import { fetchAhead, isKeptCurrent, kept, onForget } from "./kept.ts";
 import { shownFor } from "./shown.ts";
 
-type Read = { since: SinceAsked; updatedAt: number };
+/** `isRead` once it is known what there is, or that it can't be read now. */
+type Read = {
+  since: SinceAsked | undefined;
+  isRead: boolean;
+  updatedAt: number | undefined;
+  work?: Promise<void>;
+};
 type About = Pick<AgentRow, "id" | "updatedAt" | "parentId">;
 
 const known = new Map<string, Read>();
-const reading = new Map<string, Promise<void>>();
-/** The agents whose brief can't be read now. */
-const unread = new Set<string>();
+onForget(() => known.clear());
 const listeners = new Set<() => void>();
 
-function note(id: string, read: Read | undefined): void {
-  if (read === undefined) {
-    unread.add(id);
-  } else {
-    known.set(id, read);
-    unread.delete(id);
-  }
+function tell(): void {
   for (const listener of listeners) {
     listener();
   }
@@ -48,39 +46,40 @@ async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined
   return await sinceAsked(newestFirst(), parentId !== undefined);
 }
 
-/** Reads what an agent was last asked and what came of it, and its chat too, as that is where its reader may go next. */
-export function readSinceAsked(agent: About): Promise<void> {
+/** Reads what the card shows, and its chat too when this is the card being looked at. */
+export function readSinceAsked(agent: About, withChat = false): Promise<void> {
   const { id, updatedAt } = agent;
-  const underway = reading.get(id);
-  if (underway !== undefined) {
-    return underway;
-  }
   const isCurrent = isKeptCurrent(id, updatedAt);
-  const chat = fetchAhead(id, updatedAt);
-  if (known.get(id)?.updatedAt === updatedAt) {
-    return Promise.resolve();
+  const chat = withChat ? fetchAhead(id, updatedAt) : undefined;
+  const old = known.get(id);
+  if (old?.updatedAt === updatedAt) {
+    return old.work ?? Promise.resolve();
   }
-  const read = (async () => {
+  const current: Read = { since: old?.since, isRead: old?.isRead === true, updatedAt };
+  known.set(id, current);
+  current.work = (async () => {
     const asked = api.sinceAsked(id);
     try {
-      if (isCurrent && !known.has(id)) {
+      if (isCurrent && current.since === undefined) {
         const since = await fromKept(agent);
         if (since?.asked !== undefined) {
-          note(id, { since, updatedAt: 0 });
+          current.since = since;
+          current.isRead = true;
+          tell();
         }
       }
-      note(id, { since: await asked, updatedAt });
+      current.since = await asked;
     } catch {
-      // The page says by itself that it has no connection, and the next look asks again.
       await chat;
-      const since = await fromKept(agent);
-      note(id, known.get(id) ?? (since === undefined ? undefined : { since, updatedAt: 0 }));
+      current.since ??= await fromKept(agent);
+      current.updatedAt = undefined;
     } finally {
-      reading.delete(id);
+      current.isRead = true;
+      delete current.work;
+      tell();
     }
   })();
-  reading.set(id, read);
-  return read;
+  return current.work;
 }
 
 type Asked = Extract<Row, { kind: "message" }>;
@@ -132,7 +131,7 @@ export function briefNow(id: string): Brief | undefined {
   return since === undefined ? undefined : briefOf(since);
 }
 
-const isBriefRead = (id: string) => known.has(id) || unread.has(id);
+const isBriefRead = (id: string) => known.get(id)?.isRead === true;
 
 /** The brief is undefined until it is read, or when it can't be: `isRead` tells which. */
 export function useBrief(agent: AgentRow) {

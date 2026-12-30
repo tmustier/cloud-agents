@@ -538,7 +538,8 @@ main > .place {
 
 /* To be told from the big one that it passes. */
 .flyer[data-flying] > .busy {
-  --cloud: light-dark(#e8b399, #fff1e8);
+  --cloud: light-dark(#dfebfb, #fff1e8);
+  --cloud-edge: light-dark(#8fb1de, #fff1e8);
 }
 
 .flyer[data-flying] > .flyer-name {

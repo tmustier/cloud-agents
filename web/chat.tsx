@@ -41,7 +41,7 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { Questions } from "./questions.tsx";
 import type { AboutAsk } from "./questions.tsx";
-import { askedNow, hasShown, lastSent } from "./shown.ts";
+import { askedNow, hasShown, lastSent, previewRows } from "./shown.ts";
 import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { AgentIdsContext, AgentsContext } from "./agent-mentions.tsx";
@@ -1277,8 +1277,13 @@ export function Chat({
       open: () => go(`/a/${id}/portal/${port}`),
     })),
   ];
-  const newestRow = rows.findLastIndex((row) => row.kind !== "made");
-  const lastKind = rows[newestRow]?.kind;
+  const shownRows = useMemo(
+    () =>
+      rows.flatMap<(typeof rows)[number]>((row) => (row.kind === "made" ? previewRows(row) : row)),
+    [rows],
+  );
+  const newestRow = shownRows.findLastIndex((row) => row.kind !== "made");
+  const lastKind = shownRows[newestRow]?.kind;
   const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
   const waitsToRetry = busy && live?.retry !== undefined;
   const hasFailed = !busy && live?.failure !== undefined && live.failure.reason !== "aborted";
@@ -1598,7 +1603,7 @@ export function Chat({
                       <NodesContext value={nodes}>
                         <LiveDesktopContext value={liveDesktop}>
                           <SupersededViewsContext value={supersededViews}>
-                            {rows.map((row, index) => {
+                            {shownRows.map((row, index) => {
                               const promotedGap =
                                 row.kind === "turn" && row.key.startsWith("turn-")
                                   ? gapByAfter.get(Number(row.key.slice(5)))
@@ -1614,7 +1619,7 @@ export function Chat({
                                     ? () => loadEarlierSteps(promotedGap.through, promotedGap)
                                     : undefined;
                               const trailingGap =
-                                row.kind === "message" && rows[index + 1]?.kind !== "turn"
+                                row.kind === "message" && shownRows[index + 1]?.kind !== "turn"
                                   ? gapByAfter.get(row.entry)
                                   : undefined;
                               return (
