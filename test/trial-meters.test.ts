@@ -85,7 +85,13 @@ it("isolates credentials and prices only participating VMs before allowances", a
   expect(rows).toEqual([
     { provider: "cloudflare", agentId: "cf", complete: true, cost: expect.closeTo(0.02502257, 10) },
     { provider: "sailbox", agentId: "sail", complete: true, cost: 0.02 },
-    { provider: "e2b", agentId: "e", complete: true, cost: expect.closeTo(0.1332, 10) },
+    {
+      provider: "e2b",
+      agentId: "e",
+      complete: true,
+      runningSeconds: 3600,
+      cost: expect.closeTo(0.1332, 10),
+    },
   ]);
 });
 
@@ -137,6 +143,7 @@ it("paginates E2B, counts each execution once, clips both ends and identifies mi
   expect(rows[0]).toMatchObject({
     complete: false,
     cost: expect.closeTo(0.1332 * 1.5, 10),
+    runningSeconds: 5400,
     problem: expect.stringMatching(/Awaiting.*Missing/),
   });
   expect(rows[1]).toMatchObject({
@@ -193,4 +200,63 @@ it("keeps errors private and failures local to one provider", async () => {
     { complete: true },
   ]);
   expect(JSON.stringify(rows)).not.toContain("token");
+});
+
+it("attributes running seconds and hourly resource charges across repeated Sailbox names, without pricing a missing measurement as zero", async () => {
+  const group = {
+    name: "sail",
+    key: "sail",
+    cost_usd_nanos: 55_000_000,
+    running_seconds: 1800,
+    vcpu_seconds: 900,
+    memory_gib_seconds: 5400,
+    state_disk_gib_seconds: 3600,
+  };
+  async function read(complete: boolean) {
+    const send: typeof fetch = async (input) =>
+      String(input).includes("/spend?")
+        ? Response.json({
+            group_by: "name",
+            pricing_configured: true,
+            has_more: false,
+            rates: {
+              vcpu_hour_usd_nanos: 40_000_000,
+              memory_gib_hour_usd_nanos: 20_000_000,
+              state_disk_gib_hour_usd_nanos: 15_000_000,
+            },
+            groups: [
+              group,
+              { ...group, memory_gib_seconds: complete ? 5400 : null },
+              { ...group, name: "other" },
+            ],
+          })
+        : Response.json({ id: "app_sail", name: "cloud-agents-runtime" });
+    return trialMeters(
+      { ...request, agents: [{ agentId: "sail", provider: "sailbox" }] },
+      keys,
+      send,
+      to,
+    );
+  }
+  expect(await read(true)).toEqual([
+    {
+      provider: "sailbox",
+      agentId: "sail",
+      cost: 0.11,
+      complete: true,
+      runningSeconds: 3600,
+      sailUsage: {
+        runningSeconds: 3600,
+        cpuSeconds: 1800,
+        memoryGiBSeconds: 10_800,
+        diskGiBSeconds: 7200,
+        cpuUsd: 0.02,
+        memoryUsd: 0.06,
+        diskUsd: 0.03,
+      },
+    },
+  ]);
+  expect(await read(false)).toEqual([
+    { provider: "sailbox", agentId: "sail", cost: 0.11, complete: true },
+  ]);
 });

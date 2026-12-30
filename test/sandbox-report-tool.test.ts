@@ -31,3 +31,8 @@ it("rejects unzoned strings, unsafe boundaries, and unknown report scopes", () =
     expect(reportWindow(value, now)).toBeUndefined();
   }
 });
+
+it("includes per-agent costs only with an explicit boolean", () => {
+  expect(reportWindow({ from: 1, agentCosts: true }, now)?.agentCosts).toBe(true);
+  expect(reportWindow({ from: 1, agentCosts: "true" }, now)).toBeUndefined();
+});

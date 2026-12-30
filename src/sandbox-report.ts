@@ -46,7 +46,28 @@ const report = obj(
     ),
     meters: arr(
       obj(
-        { ...row, provider, cost: nullable(num()), complete: bool(), problem: opt(str()) },
+        {
+          ...row,
+          provider,
+          cost: nullable(num()),
+          complete: bool(),
+          problem: opt(str()),
+          runningSeconds: opt(duration),
+          sailUsage: opt(
+            obj(
+              {
+                runningSeconds: duration,
+                cpuSeconds: duration,
+                memoryGiBSeconds: duration,
+                diskGiBSeconds: duration,
+                cpuUsd: duration,
+                memoryUsd: duration,
+                diskUsd: duration,
+              },
+              { open: true },
+            ),
+          ),
+        },
         { open: true },
       ),
     ),
@@ -139,7 +160,35 @@ function problemLabel(problem: string | undefined): string {
   return reasons?.length ? `: ${reasons.join("; ")}` : "";
 }
 
-function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
+type Meter = Report["meters"][number];
+
+function resourceLine(rows: Array<Meter>) {
+  const total = rows.reduce((sum, row) => sum + (row.cost ?? 0), 0);
+  const parts = [rows.some((row) => row.cost !== null) ? `$${total.toFixed(5)}` : "unavailable"];
+  const partial = rows.some((row) => row.cost === null || !row.complete);
+  if (partial) {
+    parts.push("partial");
+  }
+  if (rows.every((row) => row.runningSeconds !== undefined)) {
+    const hours = rows.reduce((sum, row) => sum + (row.runningSeconds ?? 0), 0) / 3600;
+    parts.push(`${hours.toFixed(4)} machine-hours`);
+    if (hours > 0 && !partial) {
+      parts.push(`$${(total / hours).toFixed(4)}/machine-hour`);
+    }
+  }
+  const usage = rows.flatMap((row) => (row.sailUsage ? [row.sailUsage] : []));
+  if (usage.length === rows.length) {
+    const sum = (field: keyof (typeof usage)[number]) => usage.reduce((n, u) => n + u[field], 0);
+    parts.push(
+      `CPU ${(sum("cpuSeconds") / 3600).toFixed(4)}h $${sum("cpuUsd").toFixed(5)}`,
+      `RAM ${(sum("memoryGiBSeconds") / 3600).toFixed(4)} GiB-h $${sum("memoryUsd").toFixed(5)}`,
+      `disk ${(sum("diskGiBSeconds") / 3600).toFixed(4)} GiB-h $${sum("diskUsd").toFixed(5)}`,
+    );
+  }
+  return parts.join(", ");
+}
+
+function summarize(data: Report, arm: (typeof arms)[number], scope: Scope, agentCosts: boolean) {
   const agents = data.agents.filter((a) => a.arm === arm);
   const ids = new Set(agents.map((a) => a.agentId));
   const assigned = (r: { agentId: string }) => ids.has(r.agentId);
@@ -193,6 +242,17 @@ function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
   lines.push(
     `Sandbox cost: ${money}${partial ? " (partial data)" : ""}; per active agent-hour: ${rate}`,
   );
+  for (const [actual, rows] of Map.groupBy(meters, (m) => m.provider)) {
+    lines.push(`  ${actual}${actual === arm ? "" : " fallback"} meter: ${resourceLine(rows)}`);
+    if (agentCosts) {
+      for (const m of rows.toSorted((a, b) => (b.cost ?? -1) - (a.cost ?? -1))) {
+        const label = /^[\da-f]{8}-[\da-f-]{27}$/i.test(m.agentId)
+          ? m.agentId.slice(0, 8)
+          : "unknown";
+        lines.push(`    ${label}: ${resourceLine([m])}`);
+      }
+    }
+  }
   for (const [problem, rows] of Map.groupBy(problems, (p) => p)) {
     lines.push(`  ${problem} (${rows.length})`);
   }
@@ -245,7 +305,7 @@ function summarize(data: Report, arm: (typeof arms)[number], scope: Scope) {
 
 const schema = compile(report);
 
-export function formatSandboxReport(value: unknown, scope: Scope): string {
+export function formatSandboxReport(value: unknown, scope: Scope, agentCosts = false): string {
   if (!schema.check(value)) {
     throw new Error(scope === "trial" ? "Invalid trial report" : "Invalid sandbox report");
   }
@@ -255,7 +315,7 @@ export function formatSandboxReport(value: unknown, scope: Scope): string {
       : "Sandbox agents by provider (trial agents by original assignment)";
   return [
     `${title}: ${new Date(value.from).toISOString()} to ${new Date(value.to).toISOString()}`,
-    ...arms.flatMap((arm) => summarize(value, arm, scope)),
+    ...arms.flatMap((arm) => summarize(value, arm, scope, agentCosts)),
   ].join("\n");
 }
 

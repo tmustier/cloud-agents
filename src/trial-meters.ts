@@ -4,6 +4,7 @@ import { e2bHourly } from "./e2b-api";
 import { isJsonObject } from "./parse";
 import { sailboxAppId } from "./sailbox-api";
 import { sailboxGroups } from "./sailbox-costs";
+import type { SailUsage } from "./sailbox-costs";
 
 type Agent = { provider: SandboxProvider; agentId: string; sandboxIds?: Array<string> };
 /** UTC epoch milliseconds, [from,to). Sailbox resolves whole minutes. */
@@ -13,6 +14,8 @@ export type TrialMeterRequest = { from: number; to: number; agents: Array<Agent>
 export type TrialMeterRow = Pick<Agent, "provider" | "agentId"> & {
   cost: number | null;
   complete: boolean;
+  runningSeconds?: number;
+  sailUsage?: SailUsage;
   problem?: string;
 };
 type Keys = { account: string } & Partial<Record<SandboxProvider, string>>;
@@ -51,11 +54,33 @@ export async function trialMeters(
           return await e2b(group, from, to, key, send, now);
         }
         const costs = new Map<string, number>();
+        const resources = new Map<string, SailUsage | undefined>();
         if (provider === "cloudflare") {
           await cloudflare(costs, from, to, keys.account, key, send);
         } else {
           const app = await sailboxAppId(key, send);
-          for (const { key: id, nanos } of await sailboxGroups(key, app, "name", from, to, send)) {
+          for (const { key: id, nanos, usage } of await sailboxGroups(
+            key,
+            app,
+            "name",
+            from,
+            to,
+            send,
+          )) {
+            const prev = resources.get(id);
+            if (!resources.has(id)) {
+              resources.set(id, usage);
+            } else if (prev && usage) {
+              prev.runningSeconds += usage.runningSeconds;
+              prev.cpuSeconds += usage.cpuSeconds;
+              prev.memoryGiBSeconds += usage.memoryGiBSeconds;
+              prev.diskGiBSeconds += usage.diskGiBSeconds;
+              prev.memoryUsd += usage.memoryUsd;
+              prev.cpuUsd += usage.cpuUsd;
+              prev.diskUsd += usage.diskUsd;
+            } else {
+              resources.set(id, undefined);
+            }
             costs.set(id, (costs.get(id) ?? 0) + nanos / 1e9);
           }
         }
@@ -64,13 +89,15 @@ export async function trialMeters(
           if (cost === undefined) {
             return reading(agent, null, "No attributed meter row yet");
           }
-          return reading(
+          const row = reading(
             agent,
             cost,
             provider === "sailbox" && (from % 60_000 || to % 60_000)
               ? "Sailbox resolves whole minutes only"
               : undefined,
           );
+          const sailUsage = resources.get(agent.agentId);
+          return sailUsage ? { ...row, runningSeconds: sailUsage.runningSeconds, sailUsage } : row;
         });
       } catch (error) {
         return group.map((agent) =>
@@ -153,7 +180,7 @@ async function checkMeter(response: Response) {
   }
 }
 
-type Execution = { start?: number; cost?: number; bad?: boolean };
+type Execution = { start?: number; charge?: { cost: number; seconds: number }; bad?: boolean };
 // https://docs.e2b.dev/sandbox/lifecycle-events-api
 const retention = 7 * 86_400_000;
 async function e2b(
@@ -211,9 +238,9 @@ async function e2b(
         event.type === "sandbox.lifecycle.killed"
       ) {
         const execution = isJsonObject(event.eventData) ? event.eventData.execution : undefined;
-        if (run.cost === undefined) {
-          run.cost = executionCost(execution, from, to);
-          run.bad = run.cost === undefined;
+        if (run.charge === undefined) {
+          run.charge = executionCost(execution, from, to);
+          run.bad = run.charge === undefined;
         }
       }
     }
@@ -236,6 +263,7 @@ async function e2b(
       problems.add("Range exceeds E2B’s seven-day default event retention");
     }
     let cost: number | null = null;
+    let runningSeconds = 0;
     for (const id of ids) {
       const vm = machines.get(id);
       if (!vm?.size) {
@@ -244,8 +272,9 @@ async function e2b(
       for (const run of vm?.values() ?? []) {
         if (run.bad) {
           problems.add("Missing E2B execution details");
-        } else if (run.cost !== undefined) {
-          cost = (cost ?? 0) + run.cost;
+        } else if (run.charge !== undefined) {
+          cost = (cost ?? 0) + run.charge.cost;
+          runningSeconds += run.charge.seconds;
         } else if (run.start === undefined || !(run.start >= to)) {
           problems.add("Awaiting E2B pause or kill");
         }
@@ -254,7 +283,10 @@ async function e2b(
     if (cost === null && !problems.size) {
       problems.add("No E2B execution in range");
     }
-    return reading(agent, cost, [...problems].join("; "));
+    return {
+      ...reading(agent, cost, [...problems].join("; ")),
+      ...(cost !== null && { runningSeconds }),
+    };
   });
 }
 
@@ -277,5 +309,5 @@ function executionCost(value: unknown, from: number, to: number) {
     return undefined;
   }
   const overlap = Math.max(0, Math.min(to, start + ms) - Math.max(from, start));
-  return (overlap * e2bHourly({ cpu, memory })) / 3_600_000;
+  return { cost: (overlap * e2bHourly({ cpu, memory })) / 3_600_000, seconds: overlap / 1000 };
 }

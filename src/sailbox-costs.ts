@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 import type { Sql } from "./sql";
 import type { Bills } from "./bills";
@@ -5,7 +6,58 @@ import type { Bills } from "./bills";
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 
-type Spend = { key: string; nanos: number };
+export type SailUsage = {
+  runningSeconds: number;
+  cpuSeconds: number;
+  memoryGiBSeconds: number;
+  diskGiBSeconds: number;
+  cpuUsd: number;
+  memoryUsd: number;
+  diskUsd: number;
+};
+
+type Spend = { key: string; nanos: number; usage?: SailUsage };
+
+function quantity(value: JsonObject[string] | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function usage(group: JsonObject, rates: unknown): SailUsage | undefined {
+  if (!isJsonObject(rates)) {
+    return;
+  }
+  const {
+    running_seconds: runningSeconds,
+    vcpu_seconds: cpuSeconds,
+    memory_gib_seconds: memoryGiBSeconds,
+    state_disk_gib_seconds: diskGiBSeconds,
+  } = group;
+  const {
+    vcpu_hour_usd_nanos: cpu,
+    memory_gib_hour_usd_nanos: memory,
+    state_disk_gib_hour_usd_nanos: disk,
+  } = rates;
+  if (
+    !quantity(runningSeconds) ||
+    !quantity(cpuSeconds) ||
+    !quantity(memoryGiBSeconds) ||
+    !quantity(diskGiBSeconds) ||
+    !quantity(cpu) ||
+    !quantity(memory) ||
+    !quantity(disk)
+  ) {
+    return;
+  }
+  return {
+    runningSeconds,
+    cpuSeconds,
+    memoryGiBSeconds,
+    diskGiBSeconds,
+    cpuUsd: (cpuSeconds * cpu) / 3600 / 1e9,
+    memoryUsd: (memoryGiBSeconds * memory) / 3600 / 1e9,
+    diskUsd: (diskGiBSeconds * disk) / 3600 / 1e9,
+  };
+}
 
 /** https://docs.sailresearch.com/api-reference/usage/get-sailbox-spend */
 export async function sailboxGroups(
@@ -63,6 +115,7 @@ export async function sailboxGroups(
       found.push({
         key: by === "day" ? iso(Date.parse(id)).slice(0, 10) : id,
         nanos: group["cost_usd_nanos"],
+        usage: usage(group, page["rates"]),
       });
     }
     if (!page["has_more"]) {

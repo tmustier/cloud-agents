@@ -3275,7 +3275,7 @@ export class Control extends DurableObject<Env> {
   }
 
   async sandboxReport(window: ReportWindow): Promise<string> {
-    return formatSandboxReport(await this.#sandboxReport(window), window.scope);
+    return formatSandboxReport(await this.#sandboxReport(window), window.scope, window.agentCosts);
   }
 
   async sandboxTrialReport(from: number, to: number) {

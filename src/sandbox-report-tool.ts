@@ -2,7 +2,7 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
 export type ReportScope = "all" | "trial";
-export type ReportWindow = { from: number; to: number; scope: ReportScope };
+export type ReportWindow = { from: number; to: number; scope: ReportScope; agentCosts?: boolean };
 
 function timestamp(value: unknown): number {
   if (typeof value === "number") {
@@ -21,17 +21,19 @@ export function reportWindow(raw: unknown, now: number): ReportWindow | undefine
   // agent-default (not a user rule): 2026-12-30 — Sailbox bills whole minutes; skip the current partial minute.
   const to = raw["to"] === undefined ? Math.floor(now / 60_000) * 60_000 : timestamp(raw["to"]);
   const scope = raw["scope"] ?? "all";
+  const agentCosts = raw["agentCosts"];
   if (
     !Number.isSafeInteger(from) ||
     !Number.isSafeInteger(to) ||
     from <= 0 ||
     from >= to ||
     to > now ||
+    (agentCosts !== undefined && typeof agentCosts !== "boolean") ||
     (scope !== "all" && scope !== "trial")
   ) {
     return undefined;
   }
-  return { from, to, scope };
+  return { from, to, scope, ...(agentCosts && { agentCosts }) };
 }
 
 export function sandboxReportTool(
@@ -48,6 +50,11 @@ export function sandboxReportTool(
       properties: {
         from: { ...time, description: "Inclusive start, e.g. 2026-12-30T12:00:00Z." },
         to: { ...time, description: "Exclusive end. Defaults to the last completed minute." },
+        agentCosts: {
+          type: "boolean",
+          description:
+            "Include individual meter rows by short agent ID, sorted by cost, including E2B and Sailbox running hours and Sailbox resource charges where available.",
+        },
         scope: {
           type: "string",
           enum: ["all", "trial"],
@@ -65,7 +72,7 @@ export function sandboxReportTool(
           output: [
             {
               type: "text",
-              text: "Use from before to, through the present, as ISO timestamps with time zone or Unix milliseconds. Scope is all or trial.",
+              text: "Use from before to, through the present, as ISO timestamps with time zone or Unix milliseconds. Scope is all or trial. agentCosts is a boolean.",
             },
           ],
         };

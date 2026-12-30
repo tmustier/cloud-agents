@@ -159,3 +159,49 @@ describe("shared sandbox report", () => {
     expect(result).toContain("failed sailbox/unknown: 1");
   });
 });
+
+it("splits provider charges, keeps denominators separate and makes per-agent rows opt-in", () => {
+  const id = "f2b1a6c8-3fc9-4546-aeb6-86d12a61dc76";
+  const input = {
+    ...data,
+    agents: [{ ...agent, agentId: id }],
+    meters: [
+      {
+        ...meter,
+        agentId: id,
+        runningSeconds: 7200,
+        sailUsage: {
+          runningSeconds: 7200,
+          cpuSeconds: 1800,
+          memoryGiBSeconds: 10_800,
+          diskGiBSeconds: 7200,
+          cpuUsd: 0.02,
+          memoryUsd: 0.06,
+          diskUsd: 0.02,
+        },
+      },
+      { ...meter, provider: "cloudflare", agentId: id, cost: 0.25 },
+    ],
+  };
+  const summary = formatSandboxReport(input, "trial");
+  expect(summary).toContain("per active agent-hour: $0.7000");
+  expect(summary).toContain(
+    "sailbox meter: $0.10000, 2.0000 machine-hours, $0.0500/machine-hour, CPU 0.5000h $0.02000, RAM 3.0000 GiB-h $0.06000, disk 2.0000 GiB-h $0.02000",
+  );
+  expect(summary).toContain("cloudflare fallback meter: $0.25000");
+  expect(summary).not.toContain("f2b1a6c8");
+  const detail = formatSandboxReport(input, "trial", true);
+  expect(detail).toContain("f2b1a6c8: $0.10000");
+  expect(detail).not.toContain(id);
+  expect(
+    formatSandboxReport(
+      {
+        ...data,
+        agents: [{ ...agent, agentId: "private" }],
+        meters: [{ ...meter, agentId: "private", complete: false, runningSeconds: 3 }],
+      },
+      "trial",
+      true,
+    ),
+  ).not.toMatch(/private|\/machine-hour/);
+});
