@@ -7651,7 +7651,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin: 2px 8px 8px;
 }
 
-.setup[data-pending] {
+.setup-room[data-pending] {
   visibility: hidden;
 }
 

@@ -3205,6 +3205,11 @@ const serve = async (request, response) => {
       response.end(JSON.stringify(snapshotOf(readOne)));
       return;
     }
+    if (/^\/agents\/[\w-]+\/profile$/.test(path)) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ profile: null }));
+      return;
+    }
     const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];
     const askedOne = agents.find((one) => one.id === asked);
     if (askedOne !== undefined) {

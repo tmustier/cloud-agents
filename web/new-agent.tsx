@@ -377,12 +377,11 @@ export function NewAgent({
           <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
         )}
         {missing && <p>Choose a project or No project before starting.</p>}
-        <div className="setup-room">
+        <div className="setup-room" data-pending={isPending ? "" : undefined}>
           <PeekingCloud isOff={busy} />
           <div
             inert={busy}
             className="setup"
-            data-pending={isPending ? "" : undefined}
             role="group"
             aria-label="Where it works, and with what"
           >
