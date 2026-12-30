@@ -90,8 +90,7 @@ it("hangs up without waiting for permission and stops a late microphone", async 
   call.abort.abort();
   await call.done;
   call.allow();
-  await Promise.resolve();
-  expect(call.input.stop).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(call.input.stop).toHaveBeenCalledOnce());
   expect(call.fetch).not.toHaveBeenCalled();
 });
 

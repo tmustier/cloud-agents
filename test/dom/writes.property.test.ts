@@ -94,7 +94,7 @@ it("one pending form write excludes every other submit and beside action until i
           }
           await Promise.resolve();
         });
-        expect(box.querySelector("[role=alert]")?.textContent?.trim()).toBe(
+        expect(box.querySelector("[role=alert] > p")?.textContent?.trim()).toBe(
           refused ? "Out of date" : undefined,
         );
         await act(() => entered(first === "Remove" ? "Save" : "Remove"));
