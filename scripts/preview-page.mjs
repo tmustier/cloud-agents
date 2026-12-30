@@ -460,6 +460,23 @@ const agents = [
       ...(at === 2 && { needsYou: "question" }),
     }),
   ),
+  agent("battery", "Battery use on phones", 50 * MINUTE, {
+    repo: APP,
+    activity: "Started a check of the real draw, goes on once it is back",
+  }),
+  agent("battery-draw", "Measure the real draw", 2 * MINUTE, {
+    repo: APP,
+    parentId: "battery",
+    requestId: "start:battery:b0",
+    status: "running",
+    activity: "Measuring with the screen on",
+  }),
+  agent("battery-probe", "Find a power probe", 4 * HOUR, {
+    repo: APP,
+    parentId: "battery",
+    requestId: "start:battery:b1",
+    activity: "Found one that reads once a second",
+  }),
   agent("merged", "Dark mode for the charts", 2 * HOUR, {
     repo: APP,
     unread: true,

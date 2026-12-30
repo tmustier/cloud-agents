@@ -72,6 +72,12 @@ export function isRowUnread(node: AgentNode, now: number): boolean {
   return agent.unread === true || (agent.later !== undefined && isBack(agent, familyOf(node), now));
 }
 
+/** Whether agents below `node`'s own are at work while it is not. */
+export function isWorkBelow(node: AgentNode): boolean {
+  const sign = signOf(node);
+  return (sign === "working" || sign === "retrying") && node.agent.status !== "running";
+}
+
 /** Whether the family has something unread, including a return timed by its owner. */
 export function isReady(node: AgentNode, now: number): boolean {
   return signOf(node) === "unread" || isBack(node.agent, familyOf(node), now);

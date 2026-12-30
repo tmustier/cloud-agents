@@ -5,6 +5,7 @@ import { timelineOf } from "../web/scheduled.ts";
 import {
   archivedIn,
   isRowUnread,
+  isWorkBelow,
   keep,
   keepsSection,
   projectsIn,
@@ -398,5 +399,28 @@ describe("row unread bolding", () => {
       ]),
     ).toBe(true);
     expect(isHeadUnread([agent("back", { later: { at: NOW - 5, until: NOW - 1 } })])).toBe(true);
+  });
+});
+
+const isBelow = (parent: Partial<AgentRow>, child: Partial<AgentRow>) =>
+  treesOf([agent("parent", parent), agent("child", { parentId: "parent", ...child })]).map(
+    isWorkBelow,
+  );
+
+describe("work below", () => {
+  const retry = { at: NOW + 1000, why: "rate limit" };
+
+  it("is only that of agents an idle one started", () => {
+    expect(isBelow({}, { status: "running" })).toEqual([true]);
+    expect(isBelow({ unread: true }, { status: "running" })).toEqual([true]);
+    expect(isBelow({}, { status: "running", retry })).toEqual([true]);
+    expect(isBelow({ status: "running" }, { status: "running" })).toEqual([false]);
+    expect(isBelow({ status: "running" }, {})).toEqual([false]);
+    expect(isBelow({}, {})).toEqual([false]);
+  });
+
+  it("leaves a request or a failure in the family to its own mark", () => {
+    expect(isBelow({ needsYou: "question" }, { status: "running" })).toEqual([false]);
+    expect(isBelow({ needsYou: "failure" }, { status: "running" })).toEqual([false]);
   });
 });

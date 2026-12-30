@@ -76,6 +76,7 @@ import {
   inProject,
   isInMiddle,
   isRowUnread,
+  isWorkBelow,
   keep,
   keepsSection,
   lastNews,
@@ -1094,9 +1095,21 @@ function markIn(node: AgentNode, now: number): ShownMark {
   return (mark === "none" || mark === "done") && familyOf(node).some(isInMiddle) ? "waiting" : mark;
 }
 
-/** The mark of a family; an unread one that goes on by itself shows both. */
-export function NodeSign({ node, now }: { node: AgentNode; now: number }) {
-  const mark = markIn(node, now);
+/**
+ * The mark of a family; an unread one that goes on by itself shows both. Once the rows below are open and show who is
+ * at work, an agent that only waits for them says so.
+ */
+export function NodeSign({
+  node,
+  now,
+  isOpen = false,
+}: {
+  node: AgentNode;
+  now: number;
+  isOpen?: boolean;
+}) {
+  const family = markIn(node, now);
+  const mark = isOpen && family !== "missed" && isWorkBelow(node) ? "waiting" : family;
   return <MarkSign mark={mark} goesOn={mark === "unread" && isAwaiting(node)} />;
 }
 
@@ -1327,6 +1340,7 @@ const Item = memo(function Item({
           <AgentLine
             node={node}
             now={now}
+            isOpen={shows}
             isSent={section === "sent"}
             isDone={section === "done" && !isBelow}
           />
@@ -1396,11 +1410,14 @@ function Finished({
 export function AgentLine({
   node,
   now,
+  isOpen = false,
   isSent,
   isDone,
 }: {
   node: AgentNode;
   now: number;
+  /** Whether the rows of the agents it started show below it. */
+  isOpen?: boolean;
   isSent: boolean;
   isDone: boolean;
 }) {
@@ -1475,7 +1492,7 @@ export function AgentLine({
           Sending…
         </span>
       ) : (
-        <NodeSign node={node} now={now} />
+        <NodeSign node={node} now={now} isOpen={isOpen} />
       )}
       {line !== "" && (
         <span className="line" data-kind={kind}>
