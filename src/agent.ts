@@ -274,6 +274,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { EntryView } from "./entry-view";
 import { lastSaid } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
@@ -1184,15 +1185,27 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        const clearViews = () => {
+          this.#lastSaid.clear();
+          this.#sinceAsked.clear();
+        };
         pi.observeCommits({
           advance: ({ changes }) => {
+            if (
+              changes.some(
+                (change) =>
+                  change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID,
+              )
+            ) {
+              clearViews();
+            }
             this.#afterFailedRun.observe(changes);
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
               showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
             }
           },
-          end: () => {},
+          end: clearViews,
         });
         this.#afterFailedRun.initialize(await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context));
         await removeTurnLimits(pi, context);
@@ -4960,12 +4973,12 @@ export class Agent extends DurableObject<Env> {
   async *#entriesBack(): AsyncGenerator<EntryRecord> {
     let max: EntryId | undefined;
     for (;;) {
-      const { items } = await this.harness
+      const { items, next } = await this.harness
         .session()
         .entries(max === undefined ? {} : { maxEntryId: max }, TIMELINE_PAGE);
       yield* items;
       const oldest = items.at(-1);
-      if (oldest === undefined) {
+      if (oldest === undefined || next === undefined) {
         return;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
@@ -4977,7 +4990,7 @@ export class Agent extends DurableObject<Env> {
   async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     let last = after;
     for (;;) {
-      const { items } = await this.harness.session().entries(
+      const { items, next } = await this.harness.session().entries(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
         { minEntryId: (last + 1) as EntryId, order: "ascending" },
         TIMELINE_PAGE,
@@ -4987,6 +5000,9 @@ export class Agent extends DurableObject<Env> {
         return;
       }
       yield items;
+      if (next === undefined) {
+        return;
+      }
       last = Number(newest.id);
     }
   }
@@ -5047,7 +5063,11 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** What was last asked of this agent, however long ago, and what came of it. */
-  async sinceAsked(): Promise<SinceAsked> {
+  sinceAsked(): Promise<SinceAsked> {
+    return this.#sinceAsked.get();
+  }
+
+  readonly #sinceAsked = new EntryView(async () => {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     const entries = this.#entriesBack();
     const newestFirst = async function* () {
@@ -5055,8 +5075,8 @@ export class Agent extends DurableObject<Env> {
         yield* toTimelineEntries([entry]);
       }
     };
-    return await sinceAsked(newestFirst(), record?.parentId !== undefined);
-  }
+    return sinceAsked(newestFirst(), record?.parentId !== undefined);
+  });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
   async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
@@ -5261,14 +5281,14 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The answer to the last message, and when the conversation last grew. */
-  async #lastSaid() {
+  readonly #lastSaid = new EntryView(async () => {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     return lastSaid(items);
-  }
+  });
 
   /** What it last told its owner, for what answers their questions about their threads. */
   async lastAnswer(): Promise<string | undefined> {
-    return (await this.#lastSaid()).answer?.text;
+    return (await this.#lastSaid.get()).answer?.text;
   }
 
   /** Keeps which inputs' answers reached the Slack thread that asked. */
@@ -5713,7 +5733,7 @@ export class Agent extends DurableObject<Env> {
   /** What a second reader, the agent's own model, sends it back with over the answer it just gave, once for each time it was woken. */
   async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
     const { kv } = this.ctx.storage;
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (answer === undefined || asked === undefined || record === undefined) {
@@ -5765,7 +5785,7 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined) {
       return;
     }
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
     if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
@@ -5867,7 +5887,7 @@ export class Agent extends DurableObject<Env> {
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
     const { kv } = this.ctx.storage;
-    const { through } = await this.#lastSaid();
+    const { through } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     if (asked === undefined) {
       return undefined;
@@ -5908,7 +5928,7 @@ export class Agent extends DurableObject<Env> {
     if (outcome.tellAt > Date.now()) {
       return outcome.tellAt - Date.now();
     }
-    const { answer, settledBy } = await this.#lastSaid();
+    const { answer, settledBy } = await this.#lastSaid.get();
     const inThread = await this.#repliedInSlack({
       failed: failure?.inputs ?? [],
       ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
@@ -5958,7 +5978,6 @@ export class Agent extends DurableObject<Env> {
   /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
-    const { models } = await pi.usage(BACKGROUND_CONTEXT);
     const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
     const busy = live?.run !== undefined;
     const ending = busy ? undefined : live?.runFailure;
@@ -5969,14 +5988,17 @@ export class Agent extends DurableObject<Env> {
       failure,
       aborted: ending?.reason === "aborted",
       retry: live?.generation?.retry,
-      models,
+      pi,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, retry, models } = await this.#state();
+    const { busy, stopped, failure, retry, pi } = await this.#state();
+    const [{ models }, said] = await Promise.all([
+      pi.usage(BACKGROUND_CONTEXT),
+      this.#lastSaid.get(),
+    ]);
     const usage = sumUsage(models);
-    const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
     const outcome = kv.get<Outcome>("outcome");
     const asked = kv.get<Asked>("asked");
@@ -6041,7 +6063,6 @@ export class Agent extends DurableObject<Env> {
     if (waiting === undefined || waiting.length === 0) {
       return;
     }
-    const pi = await this.harness.pi();
     const closed: Array<string> = [];
     for (const id of waiting) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
