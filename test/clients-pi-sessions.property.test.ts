@@ -7,6 +7,7 @@ import {
   sessionOf,
   Things,
 } from "../clients/pi-roam/test/property-host.ts";
+import { archiveOf } from "../clients/pi-roam/archive-rows.ts";
 import { ArchiveSync } from "../clients/pi-roam/cloud-archive.ts";
 import { SessionList } from "../clients/pi-roam/session-list.ts";
 import { HERE, PlacementStore } from "../clients/pi-roam/placements.ts";
@@ -173,4 +174,75 @@ it("Pi follows archive changes without echoing them and rolls back a busy archiv
   } finally {
     await pi.close();
   }
+});
+
+const family = fc.record({
+  restore: fc.constantFrom("local", "cloud", "runner"),
+  parent: fc.constantFrom("none", "self", "active", "missing"),
+  kept: fc.boolean(),
+  at: fc.nat(5),
+  children: fc.array(fc.nat(5), { maxLength: 4 }),
+});
+
+const local = (id: string, at: number) => ({
+  kind: ids.kind("pi.session"),
+  name: id,
+  workspace: ids.workspace(`s-${id}`),
+  parent: ids.workspace("pi"),
+  archivedAt: ids.epochMs(at),
+});
+const agent = (id: string) => ({
+  id,
+  name: id,
+  task: "",
+  model: "chat",
+  pendingApprovals: 0,
+  usageCost: 0,
+  status: "idle",
+  createdAt: 0,
+  updatedAt: 0,
+});
+
+it("Pi's archive has one entry per restorable family, however many of its agents also have Pi sessions", async () => {
+  await fc.assert(
+    fc.property(fc.array(family), (families) => {
+      const locals = families.flatMap(({ at, children, kept, restore }, i) =>
+        !kept && restore !== "local"
+          ? []
+          : [local(`a${i}`, at), ...children.map((t, j) => local(`a${i}-${j}`, t))],
+      );
+      const sessions = locals.map(({ workspace, name }) => ({ session: workspace, agent: name }));
+      const agents = families.flatMap(({ restore, parent, at, children }, i) => {
+        const id = `a${i}`;
+        const parentId = parent === "none" ? undefined : parent === "self" ? id : `parent-${id}`;
+        if (restore === "local") {
+          return [agent(id)];
+        }
+        return [
+          ...(parent === "active" ? [agent(`parent-${id}`)] : []),
+          {
+            ...agent(id),
+            parentId,
+            archivedAt: at,
+            target: restore === "runner" ? "runner:mac" : "sandbox",
+          },
+          ...children.map((t, j) => ({ ...agent(`${id}-${j}`), parentId: id, archivedAt: t })),
+        ];
+      });
+      const rows = archiveOf(locals, agents.toReversed(), sessions);
+      const expected = families.flatMap(({ restore, children }, i) => {
+        if (restore === "runner") {
+          return [];
+        }
+        if (restore === "cloud") {
+          return [`cloud:a${i}`];
+        }
+        return [`local:s-a${i}`, ...children.map((_, j) => `local:s-a${i}-${j}`)];
+      });
+      expect(rows.map((row) => `${row.kind}:${row.id}`).sort()).toEqual(expected.sort());
+      const times = rows.map((row) => row.at);
+      expect(times).toEqual(times.toSorted((a, b) => b - a));
+      expect(archiveOf(locals, [], sessions)).toHaveLength(locals.length);
+    }),
+  );
 });
