@@ -133,7 +133,7 @@ export type WorkspaceSnapshotRecord = {
   containerSnapshotId?: string;
   r2Key?: string;
   savedAt: number;
-  /** The backup before this one, in case this one turns out to be bad. */
+  /** The backup before this one, keeping the last whole one through consecutive changes during packing. */
   previous?: Backup;
   /** Files changed while this one was packed, so some of them may be half written in it. */
   changedWhilePacked?: true;
@@ -1528,12 +1528,18 @@ export class Sandbox {
         // Snapshot failure never discards the R2 backup or blocks container shutdown.
       }
     }
+    const retired = (going ?? []).map((key) => ({ key }));
+    if (retired.length) {
+      this.#loose.set([...this.#loose.get(), ...retired]);
+    }
     await this.#saveWorkspaceRecord(record);
-    if (marks === this.#marks && !wasBusy) {
+    if (record.changedWhilePacked) {
+      this.#markUnsaved();
+    } else if (marks === this.#marks && !wasBusy) {
       this.#unsaved.set(false);
     }
     if (!reuse) {
-      await this.#deleteLoose((going ?? []).map((key) => ({ key })));
+      await this.#deleteLoose(retired);
     }
     const event = {
       event: "workspace_saved",
@@ -1613,16 +1619,24 @@ export class Sandbox {
     if (whole !== "whole\n") {
       record.changedWhilePacked = true;
     }
-    if (existing?.r2Key !== undefined) {
-      record.previous = backupOf({ ...existing, r2Key: existing.r2Key });
+    if (existing?.r2Key === undefined) {
+      return { record, size, uploading };
     }
-    // Packs the latest needs are known only from its list.
-    const isLatestKnown = existing?.files === undefined || latest !== undefined;
+    const last = backupOf({ ...existing, r2Key: existing.r2Key });
+    const keepEarlier =
+      record.changedWhilePacked &&
+      last.changedWhilePacked &&
+      existing.previous !== undefined &&
+      !existing.previous.changedWhilePacked;
+    record.previous = keepEarlier ? existing.previous : last;
+    const dropping = keepEarlier ? last : existing.previous;
+    const keeping = keepEarlier ? previous : latest;
+    const known = record.previous?.files === undefined || keeping !== undefined;
     const going =
-      existing?.previous === undefined
+      dropping === undefined
         ? undefined
-        : this.#objectsOf(folder, existing.previous, isLatestKnown ? previous : undefined, [
-            latest,
+        : this.#objectsOf(folder, dropping, known ? (keepEarlier ? latest : previous) : undefined, [
+            keeping,
             pieces?.list,
           ]);
     return { record, size, uploading, going };
@@ -1806,26 +1820,31 @@ CHECK`);
     return result !== "checked\n";
   }
 
-  /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
-  async deleteBackups(): Promise<boolean> {
-    if (this.#machine.running || this.#transition !== undefined) {
+  async #whileStopped<T>(change: () => Promise<T>): Promise<T | false> {
+    if (this.#machine.running || this.#transition !== undefined || this.#saving !== undefined) {
       return false;
     }
-    const deleting = this.#deleteBackups();
-    // A start that comes meanwhile waits, and goes ahead even if this fails.
-    const settled = deleting.catch(() => {});
+    const changing = change();
+    const settled = changing.then(
+      () => {},
+      () => {},
+    );
     this.#transition = settled;
     try {
-      await deleting;
+      return await changing;
     } finally {
       if (this.#transition === settled) {
         this.#transition = undefined;
       }
     }
-    return true;
   }
 
-  async #deleteBackups(): Promise<void> {
+  /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
+  deleteBackups(): Promise<boolean> {
+    return this.#whileStopped(() => this.#deleteBackups());
+  }
+
+  async #deleteBackups(): Promise<boolean> {
     if (this.#machine.paused) {
       await this.#machine.destroy("its files were deleted");
     }
@@ -1865,16 +1884,18 @@ CHECK`);
         `The files you had in ${SANDBOX_CWD} were deleted, as you had not worked for a while. What you pushed or sent is still there.`,
       );
     }
+    return true;
   }
 
   /**
    * Deletes the backup before the latest, unless files changed while the latest was packed; false while the sandbox
    * runs, as its next backup would take the latest's place.
    */
-  async keepLatestBackup(): Promise<boolean> {
-    if (this.#machine.running || this.#transition !== undefined) {
-      return false;
-    }
+  keepLatestBackup(): Promise<boolean> {
+    return this.#whileStopped(() => this.#keepLatestBackup());
+  }
+
+  async #keepLatestBackup(): Promise<boolean> {
     const saved = await this.#loadWorkspace();
     if (saved?.previous === undefined || saved.changedWhilePacked) {
       return true;
@@ -1888,8 +1909,9 @@ CHECK`);
     if (latest.files !== undefined && latestList === undefined) {
       return true;
     }
+    await this.#cleanUp(folder, saved, [latestList, previousList]);
     const going = this.#objectsOf(folder, previous, previousList, [latestList]);
-    const loose = [...this.#loose.get(), ...going.map((key) => ({ key }))];
+    const loose = going.map((key) => ({ key }));
     this.#loose.set(loose);
     await this.#saveWorkspaceRecord(latest);
     await this.#deleteLoose(loose);
@@ -1898,9 +1920,14 @@ CHECK`);
 
   /** Has the next container start with the backup before the latest, which then takes that one's place. */
   async usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
-    if (this.#machine.running || this.#transition !== undefined) {
+    const record = await this.#whileStopped(() => this.#usePreviousBackup());
+    if (record === false) {
       throw new Error("The sandbox is running. Stop it first.");
     }
+    return record;
+  }
+
+  async #usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
     const saved = await this.#loadWorkspace();
     if (saved?.previous === undefined) {
       throw new Error("There is no earlier backup");
