@@ -3,6 +3,8 @@ import { isJsonObject } from "./parse.ts";
 
 export type LimitWindow = {
   hours: number;
+  /** The only models it counts, such as "Fable", when it isn't for all of the plan's. */
+  models?: string;
   /** How much of it is used, 0 to 1. */
   used: number;
   resetsAt: number;
@@ -20,7 +22,7 @@ export type PlanLimits = {
 
 /** Known windows of a provider reading, with overages counting as a spent allowance. */
 export function planReading(reading: PlanLimits): PlanLimits | undefined {
-  const windows = reading.windows.flatMap(({ hours, used, resetsAt, dollars }) => {
+  const windows = reading.windows.flatMap(({ hours, used, resetsAt, dollars, models }) => {
     if (
       !(hours > 0) ||
       !Number.isFinite(hours) ||
@@ -29,7 +31,12 @@ export function planReading(reading: PlanLimits): PlanLimits | undefined {
     ) {
       return [];
     }
-    const window = { hours, used: Math.max(0, Math.min(1, used)), resetsAt };
+    const window = {
+      hours,
+      used: Math.max(0, Math.min(1, used)),
+      resetsAt,
+      ...(models !== undefined && { models }),
+    };
     if (dollars === undefined) {
       return [window];
     }
@@ -156,6 +163,23 @@ export function agyLimits(printed: string, now: number): PlanLimits | undefined 
   return planReading({ at: now, windows });
 }
 
+export const ofSomeModels = ({ models }: LimitWindow): boolean => models !== undefined;
+export const ofAllModels = ({ models }: LimitWindow): boolean => models === undefined;
+
+/** `heard`, with the limits of single models as `asked` has them: a provider says those only when asked, not with its answers to agents. */
+export const withModelLimits = (heard: PlanLimits, asked: PlanLimits): PlanLimits => ({
+  ...heard,
+  windows: [...heard.windows.filter(ofAllModels), ...asked.windows.filter(ofSomeModels)],
+});
+
+/** Whether `window` counts what `model` uses, such as `anthropic/claude-fable-5-2`. */
+export function countsModel({ models }: LimitWindow, model: string): boolean {
+  const words = new Set(wordsOf(model));
+  return models === undefined || wordsOf(models).every((word) => words.has(word));
+}
+
+const wordsOf = (name: string): Array<string> => name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+
 /** `limits` without the windows that have ended since, of which only the next answer can tell. */
 export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLimits | undefined {
   return limits === undefined
@@ -167,8 +191,8 @@ export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLim
 export function plansLine(plans: Limits["plans"]): string {
   const said = Object.entries(plans).map(([provider, { at, windows }]) => {
     const parts = windows.map(
-      ({ hours, used, resetsAt, dollars }) =>
-        `${dollars === undefined ? "" : `$${(dollars.of - dollars.used).toFixed(2)} of $${dollars.of}, `}${Math.round((1 - used) * 100)}% of ${hours} h until ${new Date(resetsAt).toISOString().slice(0, 16)}Z`,
+      ({ hours, used, resetsAt, dollars, models }) =>
+        `${dollars === undefined ? "" : `$${(dollars.of - dollars.used).toFixed(2)} of $${dollars.of}, `}${Math.round((1 - used) * 100)}% of ${hours} h${models === undefined ? "" : ` for ${models}`} until ${new Date(resetsAt).toISOString().slice(0, 16)}Z`,
     );
     return `${provider} ${parts.join(", ")} (as of ${new Date(at).toISOString().slice(0, 16)}Z)`;
   });

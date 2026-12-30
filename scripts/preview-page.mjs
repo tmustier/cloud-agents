@@ -2440,6 +2440,7 @@ const LIMITS = {
       windows: [
         { hours: 5, used: 0.13, resetsAt: Date.now() + 2 * 3_600_000 },
         { hours: 168, used: 0.18, resetsAt: Date.now() + 3 * DAY_MS },
+        { hours: 168, used: 0.62, resetsAt: Date.now() + 3 * DAY_MS, models: "Fable" },
       ],
     },
     "openai-codex": {

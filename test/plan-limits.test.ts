@@ -2,11 +2,13 @@ import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
 import { usageIn } from "../src/chatgpt-usage.ts";
+import { claudeUsageIn } from "../src/claude-usage.ts";
 import { creditsIn } from "../src/grok-usage.ts";
 import { goUsageIn } from "../src/opencode-usage.ts";
 import { membershipIn } from "../src/radius-usage.ts";
 import {
   agyLimits,
+  countsModel,
   limitsIn,
   limitsLeft,
   plansLine,
@@ -33,6 +35,43 @@ it("reads the limits a subscription's answers carry, and nothing from others", (
   expect(
     limitsIn("anthropic", { "anthropic-ratelimit-requests-remaining": "50" }, 5),
   ).toBeUndefined();
+});
+
+it("reads the weekly limit Claude has for one model beside the plan's own", () => {
+  const resets_at = "2027-01-05T03:00:00Z";
+  const resetsAt = Date.parse(resets_at);
+  const scoped = (more: {
+    percent_precise?: number;
+    resets_at?: null;
+    scope?: { model: { display_name: string }; surface: string };
+  }) => ({
+    kind: "weekly_scoped",
+    percent: 62,
+    resets_at,
+    scope: { model: { display_name: "Fable" } },
+    ...more,
+  });
+  const answer = {
+    five_hour: null,
+    seven_day: { utilization: 36, resets_at },
+    limits: [
+      { kind: "weekly_all", percent: 36, resets_at, scope: null },
+      scoped({ percent_precise: 62.5 }),
+      scoped({ scope: { model: { display_name: "Fable" }, surface: "cowork" } }),
+      scoped({ resets_at: null }),
+    ],
+  };
+  const read = claudeUsageIn(answer, 5);
+  const week = { hours: 168, used: 0.36, resetsAt };
+  const fable = { hours: 168, used: 0.625, resetsAt, models: "Fable" };
+  expect(read).toEqual({ at: 5, windows: [week, fable] });
+  expect(limitsLeft(read, 6)).toEqual(read);
+  expect(plansLine({ anthropic: { at: 0, windows: [fable] } })).toContain("38% of 168 h for Fable");
+  expect(claudeUsageIn({ ...answer, limits: null }, 5)?.windows).toEqual([week]);
+  expect(claudeUsageIn({}, 5)).toBeUndefined();
+  expect(countsModel(fable, "anthropic/claude-fable-5-2")).toBe(true);
+  expect(countsModel(fable, "anthropic/claude-opus-5-6")).toBe(false);
+  expect(countsModel(week, "anthropic/claude-opus-5-6")).toBe(true);
 });
 
 it("says nothing of a window that has ended", () => {

@@ -87,9 +87,8 @@ import { BackIcon, DesktopIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.
 import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
-import { providerIn } from "./model-families.ts";
 import { LiveDesktopContext, newestDesktop } from "./live-desktop.ts";
-import { Arc, leastLeft, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
+import { Arc, lowOf, PlanLine, PlanRing, usePlan } from "./plan-limits.tsx";
 import { Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -1253,7 +1252,7 @@ export function Chat({
       setShowUsage(true);
     },
   };
-  const readPlan = usePlan(providerIn(choice.model), busy);
+  const readPlan = usePlan(choice.model, busy);
   const subscription = isMine ? readPlan : undefined;
   const facts =
     models === undefined || live === undefined
@@ -1500,12 +1499,7 @@ export function Chat({
                 aria-busy={action.pending || undefined}
                 data-low={subscription === undefined ? undefined : lowOf(subscription.left)}
                 aria-label="More"
-                aria-description={[
-                  agent?.name,
-                  move && moveLine(move),
-                  facts,
-                  subscription && `${leastLeft(subscription.limits)} of ${subscription.name} left`,
-                ]
+                aria-description={[agent?.name, move && moveLine(move), facts, subscription?.says]
                   .filter(Boolean)
                   .join(", ")}
                 aria-haspopup="dialog"

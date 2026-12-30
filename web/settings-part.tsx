@@ -37,7 +37,7 @@ export function Item({
   name,
   detail,
   value,
-  since,
+  isUsedUp = false,
   isToDo = false,
   icon,
   isAdd = false,
@@ -51,8 +51,8 @@ export function Item({
   detail?: ReactNode;
   /** How it stands, in a word or two at the end of the row. */
   value?: string | undefined;
-  /** Below `value`, in small: how old it is. */
-  since?: string | undefined;
+  /** Whether `value` says when it can be used again. */
+  isUsedUp?: boolean;
   /** Whether `value` is something to do yet, such as to sign in. */
   isToDo?: boolean;
   icon?: ReactNode;
@@ -78,9 +78,8 @@ export function Item({
         {detail !== undefined && <span className="quiet">{detail}</span>}
       </span>
       {value !== undefined && (
-        <span className={isToDo ? "value" : "value quiet"}>
+        <span className={isToDo ? "value" : "value quiet"} data-low={isUsedUp ? "" : undefined}>
           {value}
-          {since !== undefined && <small>{since}</small>}
         </span>
       )}
     </>

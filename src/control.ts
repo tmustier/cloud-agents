@@ -156,10 +156,11 @@ import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { chatGptUsage } from "./chatgpt-usage";
+import { claudeUsage } from "./claude-usage";
 import { grokUsage } from "./grok-usage";
 import { openCodeGoUsage } from "./opencode-usage";
 import { radiusUsage } from "./radius-usage";
-import { limitsLeft, mayHavePlan } from "./plan-limits";
+import { limitsLeft, mayHavePlan, withModelLimits } from "./plan-limits";
 import type { Limits, PlanLimits } from "./plan-limits";
 import { costByDay, UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
@@ -402,13 +403,16 @@ const QUIET_CHECK_MS = 60_000;
 
 /** The providers that say what is left of a subscription when asked. The others only say it with an agent's answers. */
 const USAGE_READERS = {
+  anthropic: claudeUsage,
   "openai-codex": chatGptUsage,
   "opencode-go": openCodeGoUsage,
   radius: radiusUsage,
   xai: grokUsage,
 };
 type Asked = keyof typeof USAGE_READERS;
-const ASKED: ReadonlyArray<Asked> = ["openai-codex", "opencode-go", "radius", "xai"];
+const ASKED: ReadonlyArray<Asked> = ["anthropic", "openai-codex", "opencode-go", "radius", "xai"];
+/** Asked even when agents just heard of the plan, for the limits of single models. */
+const HAS_MODEL_LIMITS: ReadonlySet<Asked> = new Set(["anthropic"]);
 // agent-default (not a user rule): 2026-12-28 — how old what a provider said of its plan may get.
 const PLAN_LIMITS_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-29 — how long a page waits for what a provider says of its plan. A later answer is there when it next reads.
@@ -3952,7 +3956,8 @@ export class Control extends DurableObject<Env> {
   ): Promise<void> {
     const key = `${provider}:${owner}`;
     const { at = 0, windows = [] } = previous ?? {};
-    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key)?.at ?? 0);
+    const heardAt = windows.length > 0 && !HAS_MODEL_LIMITS.has(provider) ? at : 0;
+    const last = Math.max(heardAt, this.#askedLimits.get(key)?.at ?? 0);
     if (now - last < PLAN_LIMITS_MS) {
       return;
     }
@@ -4011,14 +4016,18 @@ export class Control extends DurableObject<Env> {
       return;
     }
     const kept = this.#keptPlans(owner);
-    const newer = plans.filter(([id, { at }]) => {
+    const newer = plans.flatMap(([id, next]) => {
       const previous = kept[id];
-      return (
-        from === "sign-in" ||
-        previous === undefined ||
-        at > previous.at ||
-        (from === "provider" && at === previous.at && previous.windows.length === 0)
-      );
+      if (from === "sign-in" || previous === undefined) {
+        return [[id, next] as const];
+      }
+      const isNewer =
+        next.at > previous.at ||
+        (from === "provider" && next.at === previous.at && previous.windows.length === 0);
+      if (from === "provider") {
+        return [[id, isNewer ? next : withModelLimits(previous, next)] as const];
+      }
+      return isNewer ? [[id, withModelLimits(next, previous)] as const] : [];
     });
     if (newer.length > 0) {
       this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });

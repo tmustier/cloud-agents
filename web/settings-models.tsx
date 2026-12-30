@@ -14,7 +14,7 @@ import { signInsChanged, useAction } from "./hooks.ts";
 import { RowsCover } from "./in-order.tsx";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, PlanBarCover, PlanUnread, saidText } from "./plan-limits.tsx";
+import { backText, PlanBar, PlanBarCover, PlanDetail, PlanUnread } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { usePlansLeft } from "./plan-limits.tsx";
 import type { Answered } from "./question.ts";
@@ -179,8 +179,8 @@ export function ModelSignIns({
               : `${plan.limits.plan} plan`,
         })}
         icon={icon}
-        value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
-        since={plan && saidText(plan.limits, plan.now)}
+        value={plan === undefined ? stateOf(row) : backText(plan.limits)}
+        isUsedUp={plan !== undefined}
         startsOpen={row.provider === initialProvider}
         below={
           hasPlan &&
@@ -196,7 +196,12 @@ export function ModelSignIns({
         }
         isToDo={row.signedIn === undefined}
       >
-        {(close) => <Provider row={row} onClose={close} />}
+        {(close) => (
+          <>
+            {plan !== undefined && <PlanDetail {...plan} />}
+            <Provider row={row} onClose={close} />
+          </>
+        )}
       </Item>
     );
   };

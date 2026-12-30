@@ -161,3 +161,52 @@ it("a delayed success or failure belongs to the sign-in that requested it, even 
     }),
   );
 });
+
+it("asks Claude for the limits of single models while agents hear of the others, and keeps both", async () => {
+  vi.stubGlobal("scheduler", scheduler);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  using database = new DatabaseSync(":memory:");
+  const state = nodeState("control", nodeSql(database));
+  const control = new Control(state, env);
+  state.storage.sql.exec(
+    "INSERT INTO credentials (owner,provider,credential,updated_at) VALUES (?,?,?,?)",
+    owner,
+    "anthropic",
+    JSON.stringify({ type: "oauth", access: "a", refresh: "r", expires: now + 9e9 }),
+    now,
+  );
+  vi.spyOn(control, "renewedSecret").mockResolvedValue("a");
+  const resetsAt = now + 86_400_000;
+  const week = (used: number) => ({ hours: 168, used, resetsAt });
+  const fable = (used: number) => ({ ...week(used), models: "Fable" });
+  const reply = Promise.withResolvers<Response>();
+  const ask = vi.fn(() => reply.promise);
+  vi.stubGlobal("fetch", ask);
+  const kept = async () => (await control.planLimits(owner)).plans["anthropic"];
+
+  control.keepPlanLimits(owner, { anthropic: { at: now, windows: [week(0.3)] } });
+  expect(await kept()).toEqual({ at: now, windows: [week(0.3)] });
+  expect(ask).toHaveBeenCalledOnce();
+  control.keepPlanLimits(owner, { anthropic: { at: now + 1, windows: [week(0.31)] } });
+  const resets_at = new Date(resetsAt).toISOString();
+  reply.resolve(
+    Response.json({
+      seven_day: { utilization: 30, resets_at },
+      limits: [
+        {
+          kind: "weekly_scoped",
+          percent: 60,
+          resets_at,
+          scope: { model: { display_name: "Fable" } },
+        },
+      ],
+    }),
+  );
+  await vi.waitFor(async () => {
+    expect(await kept()).toEqual({ at: now + 1, windows: [week(0.31), fable(0.6)] });
+  });
+  clock.mockReturnValue(now + 2);
+  control.keepPlanLimits(owner, { anthropic: { at: now + 2, windows: [week(0.32)] } });
+  expect(await kept()).toEqual({ at: now + 2, windows: [week(0.32), fable(0.6)] });
+  expect(ask).toHaveBeenCalledOnce();
+});

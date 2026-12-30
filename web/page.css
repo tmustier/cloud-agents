@@ -7126,10 +7126,29 @@ button.chip-picture {
   gap: 8px;
 }
 
+/* The leading bars of all plans are as long, whether something stands beside them or not. */
 .plan-bar {
   inline-size: 100%;
   display: grid;
+  grid-template-columns: 3fr 1fr;
+  gap: 8px 12px;
+}
+
+.plan-bar > .quiet {
+  grid-column: 1 / -1;
+}
+
+.plan-meter,
+.plan-beside {
+  display: grid;
+  align-content: start;
   gap: 8px;
+}
+
+.plan-meter b {
+  color: var(--semantic-color-text-primary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .plan-bar .quiet {
@@ -7156,8 +7175,17 @@ button.chip-picture {
   background: var(--accent);
 }
 
-.plan-bar[data-low] .bar-left > span {
+.plan-meter[data-minor] .bar-left > span {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.plan-meter[data-low] .bar-left > span {
   background: var(--semantic-color-text-warning);
+}
+
+.plan-meter[data-low] b,
+.item-head > .value[data-low] {
+  color: var(--semantic-color-text-warning);
 }
 
 .detail dt {
@@ -10444,13 +10472,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   text-align: end;
 }
 
-.item-head > .value > small {
-  display: block;
-  color: var(--quiet);
-  font-size: var(--text-label);
-  font-weight: 400;
-}
-
 .item-head > .value:not(.quiet) {
   font-weight: 600;
 }
@@ -10504,6 +10525,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .settings-card > .item-body {
   padding-block: 8px;
+}
+
+.item-body > .detail {
+  inline-size: 100%;
+  font-size: var(--text-dense);
 }
 
 .item-body > .quiet {

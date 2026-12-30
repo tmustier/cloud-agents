@@ -46,6 +46,21 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       if (pathname.startsWith("/api/frame/") || pathname === "/v1/mcp_servers") {
         return answerClaudeFrame(request);
       }
+      if (pathname === "/api/oauth/usage") {
+        const resets_at = new Date(Date.now() + 3 * 86_400_000).toISOString();
+        return Response.json({
+          five_hour: null,
+          seven_day: { utilization: 36, resets_at },
+          limits: [
+            {
+              kind: "weekly_scoped",
+              percent: 62,
+              resets_at,
+              scope: { model: { display_name: "Fable" } },
+            },
+          ],
+        });
+      }
       return request.headers.get("authorization")?.includes("-lent-") === true
         ? Response.json({ type: "error", error: { type: "authentication_error" } }, { status: 401 })
         : answerModel(request);
