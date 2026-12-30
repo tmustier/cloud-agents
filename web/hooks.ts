@@ -30,6 +30,7 @@ import {
   keep,
   kept,
   noteSignedIn,
+  onForget,
   storeList,
   storedList,
   storedModels,
@@ -410,6 +411,20 @@ export function useAgents() {
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
   const isSlow = useRef(false);
+  useEffect(() => {
+    const reset = () => {
+      latest.current++;
+      isAsking.current = false;
+      confirmed.current = undefined;
+      optimistic.current = false;
+      setAgents(undefined);
+      setApprovals({ waiting: [], problem: undefined });
+    };
+    const callbacks = onForget(reset);
+    return () => {
+      callbacks.delete(reset);
+    };
+  }, []);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
       return;
@@ -451,7 +466,7 @@ export function useAgents() {
         return;
       }
       lastRead.current = Date.now();
-      noteSignedIn();
+      noteSignedIn(answer.owner);
       const recovered = hasFailed.current;
       if (recovered) {
         hasFailed.current = false;
@@ -499,7 +514,6 @@ export function useAgents() {
       }
       const problem = problemOf(error);
       if (problem.signedOut) {
-        confirmed.current = undefined;
         forgetAll();
       }
       hasFailed.current = true;

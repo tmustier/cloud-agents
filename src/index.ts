@@ -1022,6 +1022,7 @@ async function answerApi(
       ]);
       const shared = await sharedWith(owner, sharers, env.OWNER, own.delta ? others : undefined);
       return json({
+        ...(!own.delta && { owner }),
         ...(own.cursor !== undefined && { cursor: [own.cursor, ...shared.cursors].join(",") }),
         ...(own.delta && { delta: true, ...(shared.replace && { replaceShared: true }) }),
         ...(shared.removed.length > 0 && { removed: shared.removed }),

@@ -44,7 +44,7 @@ const storage = {
   removeItem: (key: string) => void device.delete(key),
 };
 const fresh = { agents: before, approvals: [], cursor: "fresh" };
-async function page(boot?: typeof fresh) {
+async function page(boot?: typeof fresh & { workspace?: { me: { owner: string } } }) {
   vi.resetModules();
   vi.stubGlobal("localStorage", storage);
   vi.stubGlobal("sessionStorage", storage);
@@ -106,4 +106,28 @@ it("reads legacy rows without a cursor, and a full device doesn't displace live 
   });
   expect(tab.storedList()).toEqual(fresh);
   expect(tab.wasBootedFresh()).toBe(true);
+});
+
+it("rejects a hidden tab's writes after sign-out or a switch to another owner", async () => {
+  const alice = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
+  alice.storedList();
+  (await page()).forgetAll();
+  alice.screen.dispatchEvent(new Event("pagehide"));
+  expect(device.size).toBe(0);
+  const bob = await page({
+    ...fresh,
+    agents: [{ ...first, id: "bob" }],
+    cursor: "bob:0/1",
+    workspace: { me: { owner: "bob" } },
+  });
+  bob.storedList();
+  alice.screen.dispatchEvent(new Event("pagehide"));
+  expect((await page()).storedList()).toBeUndefined();
+  bob.screen.dispatchEvent(new Event("pagehide"));
+  alice.storeList(fresh);
+  alice.screen.dispatchEvent(new Event("pagehide"));
+  expect((await page()).storedList()?.cursor).toBe("bob:0/1");
+  const switched = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
+  expect(switched.storedList()?.cursor).toBe("fresh");
+  expect((await page()).storedList()).toBeUndefined();
 });

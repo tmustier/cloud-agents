@@ -43,6 +43,7 @@ const NOTED_MS = 60_000;
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
 const LIST = `${PREFIX}list/1`;
+const SESSION = `${PREFIX}list-session`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
@@ -81,10 +82,36 @@ let bootedChatId: string | undefined;
 const hasDevice = (): boolean => typeof document !== "undefined";
 
 let notedAt = 0;
+type ListSession = { id: string; owner?: string };
+let session: ListSession | undefined;
+
+function sessionHere(): boolean {
+  return readJson<ListSession>(SESSION)?.id === session?.id;
+}
+
+function startSession(owner: string | undefined): void {
+  const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
+  if (previous !== undefined && previous !== owner) {
+    clearDevice();
+    forgetSavedDrafts();
+    notedAt = 0;
+    session = undefined;
+  }
+  if (session === undefined || owner === undefined || session.owner !== owner) {
+    session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
+    writeJson(SESSION, session);
+  }
+}
 
 /** Notes that the Worker just answered whoever is signed in, which is what the device may keep something for. */
-export function noteSignedIn(): void {
-  if (hasDevice() && Date.now() - notedAt > NOTED_MS) {
+export function noteSignedIn(owner?: string): void {
+  if (!hasDevice()) {
+    return;
+  }
+  if (owner !== undefined && session?.owner !== owner && sessionHere()) {
+    startSession(owner);
+  }
+  if (Date.now() - notedAt > NOTED_MS && sessionHere()) {
     notedAt = Date.now();
     writeJson(SIGNED_IN_AT, notedAt);
   }
@@ -199,6 +226,7 @@ function ensureBoot(): void {
   if (Date.now() - (readJson<number>(SIGNED_IN_AT) ?? 0) > SIGNED_IN_MS) {
     clearDevice();
   }
+  session = readJson<ListSession>(SESSION);
   const element = document.querySelector("#boot");
   if (element === null) {
     return;
@@ -212,6 +240,7 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
+      startSession(boot.workspace?.me?.owner);
       storeList({
         agents: boot.agents,
         approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
@@ -445,14 +474,16 @@ export function storedList(): SavedList | undefined {
   ensureBoot();
   if (!readDeviceList && savedList === undefined) {
     readDeviceList = true;
-    const saved = readJson<SavedList>(LIST);
+    const saved = readJson<{ session: string; list: SavedList }>(LIST);
     if (
-      Array.isArray(saved?.agents) &&
-      saved.agents.every(isRow) &&
-      Array.isArray(saved.approvals)
+      saved?.session !== undefined &&
+      saved.session === session?.id &&
+      Array.isArray(saved.list?.agents) &&
+      saved.list.agents.every(isRow) &&
+      Array.isArray(saved.list.approvals)
     ) {
-      savedList = saved;
-    } else {
+      savedList = saved.list;
+    } else if (session === undefined) {
       const agents = readJson<Array<AgentRow>>(AGENTS);
       if (Array.isArray(agents) && agents.every(isRow)) {
         const approvals = readJson<Array<Approval>>(APPROVALS);
@@ -468,6 +499,9 @@ export function storedList(): SavedList | undefined {
 }
 
 export function storeList(list: SavedList): void {
+  if (session === undefined && hasDevice() && sessionHere()) {
+    startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
+  }
   savedList = list;
   changedList = true;
   if (hasDevice() && document.visibilityState === "hidden") {
@@ -476,14 +510,14 @@ export function storeList(list: SavedList): void {
 }
 
 function flushList(): void {
-  if (!changedList || savedList === undefined) {
+  if (!changedList || savedList === undefined || session === undefined || !sessionHere()) {
     return;
   }
   changedList = false;
   try {
     localStorage.removeItem(AGENTS);
     localStorage.removeItem(APPROVALS);
-    localStorage.setItem(LIST, JSON.stringify(savedList));
+    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
   } catch {
     // A full store only costs the head start.
   }
@@ -616,6 +650,7 @@ export function forgetAll(): void {
   pendingPersist.clear();
   wanted = [];
   savedList = undefined;
+  session = undefined;
   changedList = false;
   readDeviceList = true;
   knownBills = undefined;

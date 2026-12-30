@@ -308,7 +308,7 @@ export const api = {
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   list: (cursor?: string) =>
-    read<ListUpdate<AgentRow> & { approvals?: Array<Approval> }>(
+    read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
       cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
     ),
   snapshot: async (
