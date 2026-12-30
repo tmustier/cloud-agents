@@ -7250,7 +7250,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await endsBy(488, 741);
       await leaves(488);
       await endsBy(400, 488);
-      await page.run(`${BOX}.blur()`);
+      // iOS takes the focus from the box between a press and its click, which has to find what was pressed.
+      expect(
+        await page.run(`(() => {
+          const model = document.querySelector('.start [aria-label="Model"]');
+          const { top } = model.getBoundingClientRect();
+          ${BOX}.blur();
+          model.focus();
+          return model.getBoundingClientRect().top - top;
+        })()`),
+      ).toEqual({ value: 0 });
       await leaves(874);
       await endsBy(741, 874);
       // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
@@ -7302,6 +7311,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(
         `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
           .find((one) => one.textContent === "Off").click()`,
+      );
+      await until(
+        `[...document.querySelectorAll('[aria-label="Record how the app runs"] button')]
+          .map((one) => one.getAttribute("aria-pressed")).join() === "false,true"`,
       );
       await vi.waitUntil(async () => (await refused()).includes("answered 410"), WAIT);
       await worker.api("PUT", "/app-events", { on: true });
