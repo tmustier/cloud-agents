@@ -327,6 +327,12 @@ export function unsureVerdict(answer: string): Verdict {
 export class Judging {
   #current: { askedAt: number; ended: AbortController } | undefined;
 
+  /** Stops any in-flight judgement so its completion will not trigger `done`. */
+  cancel(): void {
+    this.#current?.ended.abort();
+    this.#current = undefined;
+  }
+
   /** False when this run is being judged already. */
   start(askedAt: number, work: (signal: AbortSignal) => Promise<void>, done: () => void): boolean {
     if (this.#current?.askedAt === askedAt) {
@@ -352,7 +358,7 @@ const TELL_AFTER_MS = 15_000;
 // agent-default (not a user rule): 2026-12-26 — waits between tries double from the first to the last.
 const TELL_AGAIN_MS = { first: 60_000, last: 60 * 60_000 };
 
-type AlertReceipt = { message: string; questions: Array<string> };
+export type AlertReceipt = { message: string; questions: Array<string> };
 
 /** The open questions a successful direct alert actually repeated, identified before sending. */
 export function alertReceipt(

@@ -125,8 +125,6 @@ import {
 import { changedAt, excerptOf, noteIn, readFileRequest, shownPath } from "./work-views";
 import type { DesktopView, FileView } from "./work-views";
 import {
-  alertReceipt,
-  alreadyAlerted,
   automaticName,
   isUnnamed,
   nameContext,
@@ -134,7 +132,6 @@ import {
   failureLine,
   isInputOf,
   judge,
-  afterTelling,
   JUDGE_MAX_TOKENS,
   JUDGE_RETRIES,
   judgeModelFor,
@@ -145,15 +142,22 @@ import {
   MAX_TOLD,
   NO_REPLY,
   outcomeAlert,
-  quietOutcome,
-  questionOf,
   refreshLine,
-  withOpenQuestion,
   stepOf,
-  tellAt,
   textOf as answerText,
 } from "./outcome";
-import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
+import type { Ended, RunEnd, Verdict } from "./outcome";
+import {
+  activeRunOf,
+  needsSelfArchive,
+  readTurnState,
+  reportProjectionOf,
+  scheduledAlertOf,
+  settledOutcomeOf,
+  transitionTurn,
+  writeTurnState,
+} from "./turn-outcome.ts";
+import type { ActiveRun, TurnEvent, TurnState } from "./turn-outcome.ts";
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
@@ -1372,10 +1376,7 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 }
                 const now = Date.now();
-                return persistentInstructions(
-                  this.ctx.storage.kv.get<Asked>("asked")?.at ?? now,
-                  now,
-                );
+                return persistentInstructions(activeRunOf(this.#turn())?.at ?? now, now);
               }),
               section("added-connectors", () =>
                 addedConnectorsText(connections.connectors, connections.problems),
@@ -4088,7 +4089,7 @@ export class Agent extends DurableObject<Env> {
         execute: async (rawArgs, api, context) => {
           const { kv } = this.ctx.storage;
           const record = await this.ctx.storage.get<AgentRecord>("record");
-          if (record?.parentId !== undefined && kv.get<Asked>("asked")?.owed !== true) {
+          if (record?.parentId !== undefined && activeRunOf(this.#turn())?.owed !== true) {
             return toolSays(
               "Another agent started you. Put your questions to it, in your answer.",
               true,
@@ -4111,8 +4112,10 @@ export class Agent extends DurableObject<Env> {
               ask.connect = connect;
             }
           }
-          kv.put<Array<Ask>>("asks", asks);
-          kv.delete("question");
+          this.ctx.storage.transactionSync(() => {
+            kv.put<Array<Ask>>("asks", asks);
+            this.#applyTurn({ kind: "asksReplaced" });
+          });
           this.sync.trigger();
           return toolSays(
             asks.length === 0
@@ -4229,15 +4232,11 @@ export class Agent extends DurableObject<Env> {
           }
           const control = this.#controlFor(await this.#owner());
           const { kv } = this.ctx.storage;
-          const start = kv.get<Asked>("asked")?.at;
+          const start = activeRunOf(this.#turn())?.at;
           const open = kv.get<Array<Ask>>("asks") ?? [];
           const failed = await control.alertOwner(this.#selfId(), message);
-          const current = kv.get<Asked>("asked");
-          if (failed === undefined && current !== undefined && current.at === start) {
-            kv.put<Asked>("asked", {
-              ...current,
-              alert: alertReceipt(message, open, current.alert),
-            });
+          if (failed === undefined && start !== undefined) {
+            this.#applyTurn({ kind: "directAlertSent", runAt: start, message, openAsks: open });
           }
           const text =
             failed === undefined
@@ -5050,7 +5049,7 @@ export class Agent extends DurableObject<Env> {
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
-    const outcome = sent.suggestedFor === undefined ? undefined : kv.get<Outcome>("outcome");
+    const outcome = sent.suggestedFor === undefined ? undefined : settledOutcomeOf(this.#turn());
     const stale =
       sent.suggestedFor !== undefined &&
       (!byOwner ||
@@ -5163,7 +5162,7 @@ export class Agent extends DurableObject<Env> {
       }
       kv.delete("stopped");
       const record = kv.get<AgentRecord>("record");
-      const offered = kv.get<Outcome>("outcome")?.replies ?? [];
+      const offered = settledOutcomeOf(this.#turn())?.replies ?? [];
       if (byOwner && offered.length > 0) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(
@@ -5230,16 +5229,7 @@ export class Agent extends DurableObject<Env> {
       }
       kv.put<Array<Ask>>("asks", left);
       kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
-      const outcome = kv.get<Outcome>("outcome");
-      if (outcome !== undefined && outcome.needsAnswer) {
-        if (left.length === 0) {
-          const { tellAt: _, tellTries: __, ...rest } = outcome;
-          kv.put<Outcome>("outcome", { ...rest, needsAnswer: false, replies: [] });
-          kv.delete("question");
-        } else {
-          kv.put<Outcome>("outcome", { ...outcome, ...questionOf(left) });
-        }
-      }
+      this.#applyTurn({ kind: "asksSkipped", remainingAsks: left });
     });
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -5606,13 +5596,8 @@ export class Agent extends DurableObject<Env> {
           operationId,
           JSON.stringify(inputs),
         );
-        const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
-        if (asked !== undefined) {
-          const { ended: _, ...again } = asked;
-          kv.put<Asked>("asked", { ...again, at });
-        }
+        this.#applyTurn({ kind: "retryResumed", at });
         kv.delete("stopped");
-        kv.delete("outcome");
       });
     });
     if (admitted) {
@@ -5637,7 +5622,10 @@ export class Agent extends DurableObject<Env> {
         });
         return undefined;
       }
-      this.ctx.storage.kv.put("stopped", true);
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.kv.put("stopped", true);
+        this.#applyTurn({ kind: "selfArchiveCancelled" });
+      });
       await this.#abortRun(by);
       await this.#runnerTarget?.stop();
       await this.schedules.remove();
@@ -5879,7 +5867,7 @@ export class Agent extends DurableObject<Env> {
   /** A session starts without a task, so its first message names it. */
   async #nameFromMessage(text: string): Promise<void> {
     await this.ctx.storage.delete("stopped");
-    this.ctx.storage.kv.delete("archiveOnceDone");
+    this.#applyTurn({ kind: "selfArchiveCancelled" });
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
       this.#noteAsked(record.owner);
@@ -6675,43 +6663,38 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
+  #turn(): TurnState {
+    return readTurnState(this.ctx.storage.kv);
+  }
+
+  #applyTurn(event: TurnEvent) {
+    const prev = this.#turn();
+    const { state, effects } = transitionTurn(prev, event);
+    const changed = state !== prev;
+    if (changed) {
+      writeTurnState(this.ctx.storage.kv, state);
+    }
+    for (const effect of effects) {
+      if (effect.kind === "cancelJudging") {
+        this.#judging.cancel();
+      }
+    }
+    return { state, effects, changed };
+  }
+
   /**
    * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
    * question stays open.
    */
   #runAsked(text: string, owed: boolean, byOwner: boolean, source?: string): void {
-    const { kv } = this.ctx.storage;
-    const asked = kv.get<Asked>("asked");
-    const current = kv.get<Outcome>("outcome");
-    const before = byOwner ? undefined : (current ?? asked?.before);
-    const unjudged = byOwner
-      ? undefined
-      : current !== undefined
-        ? undefined
-        : asked?.ended !== undefined
-          ? {
-              asked: asked.text,
-              at: asked.at,
-              owed: asked.owed,
-              ...(asked.byOwner !== undefined && { byOwner: asked.byOwner }),
-              ended: asked.ended,
-              ...(asked.alert !== undefined && { alert: asked.alert }),
-            }
-          : asked?.unjudged;
-    kv.put<Asked>("asked", {
-      text: shortened(text, MAX_JUDGED),
-      at: Date.now(),
-      owed: owed || asked?.owed === true,
-      byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
+    this.#applyTurn({
+      kind: "runStarted",
+      text,
+      owed,
+      byOwner,
       ...(source !== undefined && { source }),
-      ...(before !== undefined && { before }),
-      ...(unjudged !== undefined && { unjudged }),
+      at: Date.now(),
     });
-    if (byOwner) {
-      kv.delete("question");
-    }
-    kv.delete("outcome");
-    kv.delete("archiveOnceDone");
   }
 
   /** The agents below this one that are still at work, and those with it that wait, which keep it from being archived. */
@@ -6723,7 +6706,7 @@ export class Agent extends DurableObject<Env> {
     // Control from before the rollout returns only members and ends.
     const waiting = "waiting" in plan ? plan.waiting : await ctrl.waitingIn(owner, self);
     if (busy.length + waiting.length === 0) {
-      this.ctx.storage.kv.put("archiveOnceDone", true);
+      this.#applyTurn({ kind: "selfArchiveRequested" });
     }
     return { busy: busy.map(({ name }) => name), waiting };
   }
@@ -6733,22 +6716,16 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
   ): Promise<void> {
-    const { kv } = this.ctx.storage;
-    const outcome = kv.get<Outcome>("outcome");
-    if (kv.get<boolean>("archiveOnceDone") !== true) {
+    if (!needsSelfArchive(this.#turn())) {
+      if (end !== "answered") {
+        this.#applyTurn({ kind: "selfArchiveCancelled" });
+      }
       return;
     }
-    if (end === "answered" && outcome === undefined) {
-      return;
-    }
-    // agent-default (not a user rule): 2026-12-28 — keep an unjudged answer meant for the owner visible; archiving also marks it read.
-    const asksOwner =
-      (outcome?.needsAnswer === true && (outcome.unsure !== true || outcome.owed)) ||
-      (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
-    if (end === "answered" && !asksOwner) {
+    if (end === "answered") {
       await this.#controlFor(record.owner).archiveAtRest(record.owner, record.id);
     }
-    kv.delete("archiveOnceDone");
+    this.#applyTurn({ kind: "selfArchiveCompleted" });
   }
 
   /** The answer to the last message, and when the conversation last grew. */
@@ -7248,7 +7225,7 @@ export class Agent extends DurableObject<Env> {
       this.env.ANSWER_CHECK_REPOS,
       record,
       kv.get<Project>("project"),
-      kv.get<Asked>("asked"),
+      activeRunOf(this.#turn()),
       kv.get<number>("answerChecked"),
     );
   }
@@ -7257,7 +7234,7 @@ export class Agent extends DurableObject<Env> {
   async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
     const { kv } = this.ctx.storage;
     const { answer } = await this.#lastSaid.get();
-    const asked = kv.get<Asked>("asked");
+    const asked = activeRunOf(this.#turn());
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (answer === undefined || asked === undefined || record === undefined) {
       return undefined;
@@ -7305,15 +7282,25 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
-  async #judgeRun(asked: Asked, ended: Ended, signal: AbortSignal): Promise<void> {
+  async #judgeRun(run: ActiveRun, ended: Ended, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
       return;
     }
+    const startTurn = this.#turn();
+    if (
+      startTurn.phase.kind !== "judging" ||
+      startTurn.phase.run.at !== run.at ||
+      startTurn.phase.ended.through !== ended.through
+    ) {
+      return;
+    }
+    const { carry } = startTurn.phase;
     const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
-    const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
+    const hadAsksAtEnd = initialAsks.length > 0;
+    const isNewlyAsked = initialAsks.some(({ at }) => at >= run.at);
     const completeFor = async (
       message: Pick<AssistantMessage, "provider" | "model"> | undefined,
     ) => {
@@ -7332,58 +7319,35 @@ export class Agent extends DurableObject<Env> {
             return reply;
           };
     };
-    const isStillSame = async () => {
-      const { busy } = await this.#state();
-      const now = kv.get<Asked>("asked");
-      return !busy && now?.at === asked.at && now.ended?.through === ended.through
-        ? now
-        : undefined;
-    };
-    const applyVerdict = async (
-      verdict: Verdict,
+    const commitVerdict = async (
+      verdict: Omit<Verdict, "title" | "isStillOpen">,
       title: string | undefined,
       isStillOpen: boolean | undefined,
-      open: OpenQuestion | undefined,
-      targetAsked: Asked,
+      recoveredRun: ActiveRun | undefined,
       targetText: string,
       priorAt: number,
       quietSince?: number,
     ) => {
-      const asks = kv.get<Array<Ask>>("asks") ?? [];
-      const final: Verdict =
-        asks.length > 0
-          ? {
-              ...verdict,
-              ...questionOf(asks),
-              needsAnswer: asks.some(({ at }) => at >= priorAt) || verdict.needsAnswer,
-            }
-          : initialAsks.length > 0
-            ? { needsAnswer: false, replies: [] }
-            : verdict;
-      const isAsking = final.needsAnswer && final.unsure !== true;
-      if (initialAsks.length > 0 || asks.length > 0) {
-        kv.delete("question");
-      } else if (isAsking) {
-        const { line, replies } = final;
-        kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
-      } else if (isStillOpen === false) {
-        kv.delete("question");
+      if ((await this.#state()).busy) {
+        return;
       }
-      const told = alreadyAlerted(targetAsked.alert, targetText, asks);
-      this.#keepOutcome(
-        { ...final, ...ended, ...(quietSince !== undefined && { quietSince }) },
-        targetAsked,
-        record,
-        told ? "told" : "answered",
-      );
-      const kept = kv.get<Outcome>("outcome");
-      if (kept !== undefined) {
-        // Only now: the owner was told of this question when it was asked.
-        const before =
-          asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
-        const outcome = withOpenQuestion(kept, before);
-        // An answer to another agent stands last in the chat: a "Yes" under it would seem to go to that.
-        kv.put<Outcome>("outcome", outcome.owed ? outcome : { ...outcome, replies: [] });
+      const { changed } = this.#applyTurn({
+        kind: "verdictApplied",
+        runAt: run.at,
+        endedThrough: ended.through,
+        verdict,
+        ...(isStillOpen !== undefined && { isStillOpen }),
+        ...(recoveredRun !== undefined && { recoveredRun }),
+        targetText,
+        priorAt,
+        ...(quietSince !== undefined && { quietSince }),
+        hadAsksAtEnd,
+        currentAsks: kv.get<Array<Ask>>("asks") ?? [],
+        isChild: record.parentId !== undefined,
+        now: Date.now(),
+      });
+      if (!changed) {
+        return;
       }
       await this.#takeTitle(title);
       await this.#report(record);
@@ -7400,98 +7364,100 @@ export class Agent extends DurableObject<Env> {
       !isNewlyAsked
     ) {
       const shouldRecover =
-        asked.unjudged !== undefined ||
-        (asked.before === undefined && answer.text === NO_REPLY && asked.source !== "user");
+        carry?.unjudged !== undefined ||
+        (carry?.before === undefined && answer.text === NO_REPLY && run.source !== "user");
       if (shouldRecover) {
         const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
         const prior = previousAnswer(items, answer.entry);
         if (prior !== undefined) {
-          const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+          const open = hadAsksAtEnd ? undefined : this.#turn().openQuestion;
           const complete = await completeFor(prior.message);
           const { title, isStillOpen, ...judged } = await judge(complete, {
             first: isUnnamed(record) ? record.task : undefined,
-            asked: asked.unjudged?.asked ?? prior.asked ?? asked.text,
+            asked: carry?.unjudged?.asked ?? prior.asked ?? run.text,
             answer: prior.text,
             open,
             truncated: prior.message.stopReason === "length",
           });
           let line = judged.line;
-          if (answer.text === NO_REPLY && asked.source === "webhook" && line !== undefined) {
-            line = await refreshLine(complete, line, asked.text);
+          if (answer.text === NO_REPLY && run.source === "webhook" && line !== undefined) {
+            line = await refreshLine(complete, line, run.text);
           }
-          const now = await isStillSame();
-          if (now === undefined) {
-            return;
-          }
-          const priorAsked: Asked =
-            asked.unjudged === undefined
-              ? now
+          const unjudged = carry?.unjudged;
+          const recoveredRun: ActiveRun | undefined =
+            unjudged === undefined
+              ? undefined
               : {
-                  text: asked.unjudged.asked,
-                  at: asked.unjudged.at,
-                  owed: asked.unjudged.owed,
-                  ...(asked.unjudged.byOwner !== undefined && { byOwner: asked.unjudged.byOwner }),
-                  ...(asked.unjudged.alert !== undefined && { alert: asked.unjudged.alert }),
+                  text: unjudged.asked,
+                  at: unjudged.at,
+                  owed: unjudged.owed,
+                  byOwner: unjudged.byOwner === true,
+                  ...(unjudged.alert !== undefined && { alert: unjudged.alert }),
                 };
-          await applyVerdict(
+          await commitVerdict(
             { ...judged, ...(line !== undefined && { line }) },
             title,
             isStillOpen,
-            open,
-            priorAsked,
+            recoveredRun,
             prior.text,
-            asked.unjudged?.at ?? 0,
-            asked.unjudged?.ended.through ?? prior.entry,
+            unjudged?.at ?? 0,
+            unjudged?.ended.through ?? prior.entry,
           );
           return;
         }
       }
-      let quiet = quietOutcome(ended, asked.before, answer.text);
+      let refreshedLine: string | undefined;
       if (
         answer.text === NO_REPLY &&
-        asked.source === "webhook" &&
-        asked.before?.line !== undefined
+        run.source === "webhook" &&
+        carry?.before?.outcome.line !== undefined
       ) {
-        const line = await refreshLine(
+        refreshedLine = await refreshLine(
           await completeFor(answer.message),
-          asked.before.line,
-          asked.text,
+          carry.before.outcome.line,
+          run.text,
         );
-        if ((await isStillSame()) === undefined) {
-          return;
-        }
-        quiet = { ...quiet, line };
       }
-      kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
-      kv.delete("asked");
-      await this.#report(record);
+      if ((await this.#state()).busy) {
+        return;
+      }
+      const { changed } = this.#applyTurn({
+        kind: "quietSettled",
+        runAt: run.at,
+        endedThrough: ended.through,
+        answer: answer.text,
+        ...(refreshedLine !== undefined && { refreshedLine }),
+        currentAsks: kv.get<Array<Ask>>("asks") ?? [],
+      });
+      if (changed) {
+        await this.#report(record);
+      }
       return;
     }
-    const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+    const open = hadAsksAtEnd ? undefined : this.#turn().openQuestion;
     const { title, isStillOpen, ...judged } = await judge(await completeFor(answer?.message), {
       first: isUnnamed(record) ? record.task : undefined,
-      asked: asked.text,
+      asked: run.text,
       answer: answer?.text ?? "",
       open,
       truncated: answer?.message.stopReason === "length",
     });
-    const now = await isStillSame();
-    if (now === undefined) {
-      return;
-    }
-    await applyVerdict(judged, title, isStillOpen, open, now, answer?.text ?? "", asked.at);
+    await commitVerdict(judged, title, isStillOpen, undefined, answer?.text ?? "", run.at);
   }
 
   /** Has the agent's own model write what its owner may want to send next, where the answer to them leaves that open. */
   async #suggestNext(record: AgentRecord, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
-    const isOpen = (outcome: Outcome | undefined): outcome is Outcome =>
-      outcome?.owed === true &&
-      outcome.replies.length === 0 &&
-      (kv.get<Array<Ask>>("asks")?.length ?? 0) === 0;
-    const before = kv.get<Outcome>("outcome");
+    const isOpen = (turn: TurnState): number | undefined =>
+      turn.phase.kind === "settled" &&
+      turn.phase.outcome.owed &&
+      turn.phase.outcome.replies.length === 0 &&
+      (kv.get<Array<Ask>>("asks")?.length ?? 0) === 0
+        ? turn.phase.outcome.through
+        : undefined;
+    const beforeThrough = isOpen(this.#turn());
     const { answer } = await this.#lastSaid.get();
-    if (!isOpen(before) || answer === undefined) {
+    if (beforeThrough === undefined || answer === undefined) {
       return;
     }
     const { provider, model: id } = answer.message;
@@ -7509,8 +7475,14 @@ export class Agent extends DurableObject<Env> {
     });
     await this.#bookUsage(model, message.usage);
     const replies = message.stopReason === "stop" ? parseNextMessages(answerText(message)) : [];
-    const outcome = kv.get<Outcome>("outcome");
-    const isSame = isOpen(outcome) && outcome.through === before.through;
+    const hasAsks = (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
+    const { changed } = this.#applyTurn({
+      kind: "repliesSuggested",
+      through: beforeThrough,
+      replies,
+      hasAsks,
+    });
+    const isSame = isOpen(this.#turn()) === beforeThrough || changed;
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
       JSON.stringify({
@@ -7522,34 +7494,9 @@ export class Agent extends DurableObject<Env> {
         ms: message.durationMs,
       }),
     );
-    if (isSame && replies.length > 0) {
-      kv.put<Outcome>("outcome", { ...outcome, replies });
+    if (changed) {
       await this.#report(record);
     }
-  }
-
-  #keepOutcome(
-    outcome: Omit<Outcome, "owed">,
-    asked: Asked,
-    record: AgentRecord,
-    end: "told" | "answered" | "failed",
-  ): void {
-    const { kv } = this.ctx.storage;
-    const run = { ...outcome, owed: asked.owed };
-    const at =
-      end === "told"
-        ? undefined
-        : tellAt(
-            {
-              ...run,
-              failed: end === "failed",
-              isChild: record.parentId !== undefined,
-              byOwner: asked.byOwner === true,
-            },
-            Date.now(),
-          );
-    kv.put<Outcome>("outcome", at === undefined ? run : { ...run, tellAt: at });
-    kv.delete("asked");
   }
 
   /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
@@ -7557,32 +7504,32 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
-    const { kv } = this.ctx.storage;
     const { through } = await this.#lastSaid.get();
-    const asked = kv.get<Asked>("asked");
-    if (asked === undefined) {
+    if (activeRunOf(this.#turn()) === undefined) {
       return undefined;
     }
-    const ended = asked.ended?.through === through ? asked.ended : { at: Date.now(), through };
-    if (end === "answered") {
-      kv.put<Asked>("asked", { ...asked, ended });
-      this.#judging.start(
-        asked.at,
-        (signal) => this.#judgeRun(asked, ended, signal),
-        () => this.sync.trigger(),
-      );
-      return JUDGE_MS;
+    const { effects } = this.ctx.storage.transactionSync(() => {
+      if (end === "aborted") {
+        this.ctx.storage.kv.delete("asks");
+      }
+      return this.#applyTurn({
+        kind: "runEnded",
+        end,
+        through,
+        isChild: record.parentId !== undefined,
+        now: Date.now(),
+      });
+    });
+    for (const effect of effects) {
+      if (effect.kind === "startJudging") {
+        this.#judging.start(
+          effect.run.at,
+          (signal) => this.#judgeRun(effect.run, effect.ended, signal),
+          () => this.sync.trigger(),
+        );
+        return JUDGE_MS;
+      }
     }
-    if (end === "aborted") {
-      kv.delete("asks");
-      kv.delete("question");
-    }
-    if (end === "failed") {
-      const outcome = { ...ended, needsAnswer: false, replies: [] };
-      this.#keepOutcome(outcome, asked, record, "failed");
-      kv.put<Asked>("failedAsked", asked);
-    }
-    kv.delete("asked");
     return undefined;
   }
 
@@ -7591,43 +7538,47 @@ export class Agent extends DurableObject<Env> {
     record: AgentRecord,
     failure: LiveFailure | undefined,
   ): Promise<number | undefined> {
-    const { kv } = this.ctx.storage;
-    const outcome = kv.get<Outcome>("outcome");
-    if (outcome?.tellAt === undefined) {
+    const scheduled = scheduledAlertOf(this.#turn());
+    if (scheduled === undefined) {
       return undefined;
     }
-    if (outcome.tellAt > Date.now()) {
-      return outcome.tellAt - Date.now();
+    if (scheduled.at > Date.now()) {
+      return scheduled.at - Date.now();
     }
     const { answer, settledBy } = await this.#lastSaid.get();
     const inThread = await this.#repliedInSlack({
       failed: failure?.inputs ?? [],
       ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
     });
-    const current = kv.get<Outcome>("outcome");
-    if (current?.through !== outcome.through || current.tellAt !== outcome.tellAt) {
+    const current = scheduledAlertOf(this.#turn());
+    if (current?.outcome.through !== scheduled.outcome.through || current.at !== scheduled.at) {
       return undefined;
     }
     const text =
       failure === undefined
         ? outcomeAlert(
-            current.line,
+            current.outcome.line,
             answer?.text.replace(NO_REPLY, "") ?? "",
-            kv.get<Array<Ask>>("asks") ?? [],
+            this.ctx.storage.kv.get<Array<Ask>>("asks") ?? [],
           )
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
       inThread ||
       (await this.#controlFor(record.owner)
-        .alertUnlessSeen(record.owner, record.id, outcome.through, text)
+        .alertUnlessSeen(record.owner, record.id, scheduled.outcome.through, text)
         .catch(() => false));
-    const latest = kv.get<Outcome>("outcome");
-    if (latest?.through !== outcome.through || latest.tellAt !== outcome.tellAt) {
+    const { state, changed } = this.#applyTurn({
+      kind: "alertDelivered",
+      through: scheduled.outcome.through,
+      scheduledAt: scheduled.at,
+      delivered: isDone,
+      now: Date.now(),
+    });
+    if (!changed) {
       return undefined;
     }
-    const next = afterTelling(latest, isDone, Date.now());
-    kv.put<Outcome>("outcome", next);
-    return next.tellAt === undefined ? undefined : next.tellAt - Date.now();
+    const next = scheduledAlertOf(state);
+    return next === undefined ? undefined : next.at - Date.now();
   }
 
   /** Whether a Slack thread got this run's answer. */
@@ -7671,9 +7622,7 @@ export class Agent extends DurableObject<Env> {
     ]);
     const usage = sumUsage(models);
     const { kv } = this.ctx.storage;
-    const outcome = kv.get<Outcome>("outcome");
-    const asked = kv.get<Asked>("asked");
-    const ended: Ended | undefined = outcome ?? asked?.ended;
+    const { ended, owed, outcome } = reportProjectionOf(this.#turn());
     const report: AgentFleetReport = {
       status: deriveAgentRunState({
         busy,
@@ -7691,10 +7640,10 @@ export class Agent extends DurableObject<Env> {
     };
     if (ended !== undefined) {
       report.saidThrough = ended.through;
-      report.owed = (outcome ?? asked)?.owed === true;
+      report.owed = owed === true;
     }
     if (outcome !== undefined) {
-      report.replies = outcome.replies;
+      report.replies = [...outcome.replies];
       if (outcome.line !== undefined) {
         report.activity = outcome.line;
       }
@@ -7774,7 +7723,7 @@ export class Agent extends DurableObject<Env> {
     if (busy) {
       this.callChain.trigger();
     }
-    if (busy && this.ctx.storage.kv.get("asked") === undefined) {
+    if (busy && this.#turn().phase.kind !== "running") {
       this.#runAsked("", record.parentId === undefined, false);
     }
     const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
