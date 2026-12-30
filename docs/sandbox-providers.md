@@ -20,6 +20,12 @@ The owner default starts at Cloudflare. Registration stores the resolved choice;
 
 Add an E2B API key in **Settings → Platform keys** or with `cloud-agents creds key e2b`. Control can also use an existing global request secret `E2B_API_KEY` scoped to `api.e2b.dev`, header `X-API-Key: {secret}`. The dedicated platform key takes precedence and isn't a guest request secret. Only Control and the stateless Egress Worker handle the account key and envd access token. The Agent stores a machine ID and lease, not either credential. The opt-in `SUITE=e2b-live node_modules/.bin/vp test run --test-timeout=180000` uses a real, billable E2B machine and the request secret.
 
+## E2B machine sizes
+
+Run `node scripts/e2b-templates.mjs` once per E2B account with its `E2B_API_KEY` available (a request secret works too). This builds or refreshes four private templates from E2B’s `base`, without additional layers. Egress checks that the selected template is private, ready and correctly sized before creating by ID. A new account needs these builds even if another account has templates with the same names.
+
+E2B uses two vCPUs and the same memory choices as Cloudflare: 2 GiB to start, then 3, 4 or 6 GiB according to agent and project history. Disk is fixed. A paused VM keeps its RAM unless it needs more and its workspace has been saved; in that case the replacement restores `/workspace`, not running processes. At [E2B list prices](https://e2b.dev/pricing), these sizes cost $0.1332, $0.1494, $0.1656 and $0.198 per active hour. Estimates use the actual allocation returned by E2B.
+
 ## Portable networking
 
 `MachineNetwork` supplies the same agent-scoped Egress binding, route and domain policy to every machine. Cloudflare intercepts at the host. E2B keeps direct internet and public traffic disabled at the provider boundary. A local HTTP(S) proxy on loopback uses its own guest CA. Git, gh and curl reach it through their environment. The proxy sends HTTP messages over a private, bidirectional process stream, not a public port. Bypassing the proxy does not bypass policy.

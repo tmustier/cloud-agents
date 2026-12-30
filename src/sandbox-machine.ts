@@ -1,3 +1,5 @@
+import type { Size } from "./sandbox-size";
+
 export type ProcessOptions = {
   cwd?: string;
   env?: Record<string, string>;
@@ -35,6 +37,8 @@ export interface SandboxMachine {
   pause?(): Promise<void>;
   readonly image: string;
   readonly instance: string;
+  /** Machines with fixed disk can select a memory tier independently of the billing instance. */
+  readonly memoryTier?: { size: Size; memoryMib: number; vcpu: number };
   readonly network: "managed" | "proxy" | "offline";
   readonly builtInSkills: boolean;
   readonly antigravity: boolean;
