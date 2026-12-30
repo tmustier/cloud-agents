@@ -70,8 +70,9 @@ export const KEPT_IMAGES: ImageLimits = requestLimits({
   provider: "anthropic",
   contextWindow: Infinity,
 });
-// agent-default (not a user rule): 2026-12-30 — the most base64 characters of images put in one R2 object, about 25
-// pictures, when many go at once: R2 bills each write, and a range of an object reads as fast as an object of its own.
+// agent-default (not a user rule): 2026-12-30 — base64 characters of images put in one R2 object, about 25 pictures:
+// images a request no longer carries wait in SQLite until there are this many, as R2 bills each write ($4.50 a
+// million) and a range of an object reads as fast as an object of its own.
 const COLD_BATCH = 16_000_000;
 // agent-default (not a user rule): 2026-12-30 — images a batch takes at most, however small.
 const COLD_BATCH_COUNT = 256;
@@ -372,8 +373,8 @@ export class SqlImageStore implements ImageStore {
   }
 
   /**
-   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 straight away: the
-   * next request carries the same, and the ones that came since.
+   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 once there are a
+   * batch of them: the next request carries the same, and the ones that came since.
    */
   carried(ids: Iterable<string>): void {
     this.#carried = { through: this.#nextUse() - 1, ids: new Set(ids) };
@@ -407,7 +408,7 @@ export class SqlImageStore implements ImageStore {
           let more = true;
           while (more) {
             this.#isAskedAgain = false;
-            more = (await this.cool(KEPT_IMAGES)) || this.#isAskedAgain;
+            more = (await this.cool(KEPT_IMAGES, false)) || this.#isAskedAgain;
           }
         } catch (error: unknown) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -421,15 +422,15 @@ export class SqlImageStore implements ImageStore {
 
   /**
    * Moves a batch of the images no request will send again to R2: those the last request left out of what came before
-   * it, and any older than the most recent `keep`. Answers whether there are more.
+   * it, and any older than the most recent `keep`; with `flush`, even fewer than a batch. Answers whether there are more.
    */
-  cool(keep: ImageLimits): Promise<boolean> {
-    const done = this.#queue.then(() => this.#coolOnce(keep));
+  cool(keep: ImageLimits, flush: boolean): Promise<boolean> {
+    const done = this.#queue.then(() => this.#coolOnce(keep, flush));
     this.#queue = done.catch(() => {});
     return done;
   }
 
-  async #coolOnce(keep: ImageLimits): Promise<boolean> {
+  async #coolOnce(keep: ImageLimits, flush: boolean): Promise<boolean> {
     if (this.#cold === undefined) {
       return false;
     }
@@ -465,7 +466,7 @@ export class SqlImageStore implements ImageStore {
       batch.push(image);
       total += image.size;
     }
-    if (batch.length === 0) {
+    if (batch.length === 0 || (!flush && total < COLD_BATCH && batch.length < COLD_BATCH_COUNT)) {
       return false;
     }
     await this.#putCold(batch, carried);

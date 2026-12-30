@@ -16,7 +16,7 @@ const FAR = 0.3;
 const CARRY_MS = 200;
 
 const NOT_FROM =
-  ".field:focus-within, .desktop .screen, .slippy, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
+  ".field:focus-within, .desktop .screen, .slippy, .poked, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
 type Grip = { screen: HTMLElement; target: Element; caughtAt?: number };
 

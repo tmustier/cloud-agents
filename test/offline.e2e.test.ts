@@ -3789,9 +3789,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
-  it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
+  it("names an agent by what it is for while it works on its first message", async () => {
+    await onRunner("names-early", async (cwd) => {
+      const task = 'This is about Biscuits. Go\n/bash {"command":"sleep 600"}';
+      const id = await start(task, { target: "runner:names-early", cwd });
+      await vi.waitFor(
+        async () =>
+          expect(await listing(id)).toMatchObject({ name: "Biscuits", status: "running" }),
+        WAIT,
+      );
+      await worker.api("POST", `/agents/${id}/stop`);
+    });
+    const chosen = await start("This is about Jam. Go", { name: "Mine" });
+    await says(chosen, "assistant", "You said: ");
+    expect(await listing(chosen)).toMatchObject({ name: "Mine" });
+  });
+
+  it("names an agent once its first run ends if its first message did not tell, and leaves the name otherwise", async () => {
     const [named, unnamed] = await Promise.all([
-      start("This is about Tea time. Shall I put the kettle on?"),
+      start("This is about Tea time. Unnamed at first. Shall I put the kettle on?"),
       start("Shall I put the kettle on?"),
     ]);
     const asks = expect.objectContaining({ needsYou: "question" });
@@ -4481,6 +4497,113 @@ describe("the Worker and its page, without containers and with a stand-in model"
           )
         ).value,
       ).toEqual(["/focus", "", key]);
+    });
+  });
+
+  it("lets the opening splash cloud and chat loading cloud be pressed to squish without breaking navigation", async () => {
+    const id = await start(ask({ question: "Proceed?" }));
+    await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
+    const holdList = `(() => {
+      try { localStorage.clear(); } catch {}
+      new MutationObserver((_, o) => {
+        const boot = document.getElementById("boot");
+        if (boot) { boot.remove(); o.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      // After six seconds without a list the splash leaves for a word about the connection.
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
+      const original = window.fetch.bind(window);
+      window.releaseList = () => {};
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/api/list")) {
+          return new Promise((resolve) => {
+            window.releaseList = () => resolve(original(url, init));
+          });
+        }
+        return original(url, init);
+      };
+    })()`;
+    const { page, until, during } = await openPage("/", { width: 402, height: 780 }, holdList);
+    await during(async () => {
+      await page.enableTouch();
+      await page.run(`(() => {
+        const opening = document.getElementById("opening");
+        if (opening) {
+          opening.style.cssText = "position:fixed;inset:0;z-index:10;display:grid;place-items:center";
+          const cloud = opening.querySelector("div");
+          if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
+          for (const layer of cloud?.children ?? []) {
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto;pointer-events:none";
+          }
+        }
+      })()`);
+      const { value: spot } = await page.run(`(() => {
+        const { left, top, width, height } = document.querySelector("#opening > div").getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(spot)) {
+        throw new Error("No opening cloud");
+      }
+      const [x, y] = [Number(spot["x"]), Number(spot["y"])];
+      await page.touch("touchStart", x, y);
+      await until(
+        `document.getElementById("opening")?.dataset.squish === "" && document.querySelector("#opening .lids-squish")?.style.display !== "none"`,
+      );
+      await page.touch("touchEnd");
+      await until(`document.querySelector("#opening .lids-glad")?.style.display !== "none"`);
+      await until(
+        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening > div")?.style.transform === ""`,
+      );
+      await page.run(`window.releaseList()`);
+      await until(`document.getElementById("opening") === null`);
+      await until(`location.pathname === "/focus"`);
+    });
+
+    const holdSnapshot = `(() => {
+      try { localStorage.clear(); } catch {}
+      new MutationObserver((_, o) => {
+        const boot = document.getElementById("boot");
+        if (boot) { boot.remove(); o.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      const original = window.fetch.bind(window);
+      const waiting = [];
+      window.releaseSnap = () => waiting.splice(0).forEach((go) => go());
+      window.fetch = (url, init) => {
+        const path = String(url);
+        if (path.includes("/snapshot") || path.includes("/stream")) {
+          return new Promise((resolve) => {
+            waiting.push(() => resolve(original(url, init)));
+          });
+        }
+        return original(url, init);
+      };
+    })()`;
+    const chat = await openPage(`/a/${id}`, { width: 402, height: 780 }, holdSnapshot);
+    await chat.during(async () => {
+      await chat.page.enableTouch();
+      const poked = `document.querySelector(".rows .poked")`;
+      await chat.until(
+        `${poked}?.checkVisibility() && getComputedStyle(document.querySelector(".rows .cover")).opacity === "1"`,
+      );
+      const { value: spot } = await chat.page.run(`(() => {
+        const { left, top, width, height } = ${poked}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(spot)) {
+        throw new Error("No chat loading cloud");
+      }
+      const [x, y] = [Number(spot["x"]), Number(spot["y"])];
+      await chat.page.touch("touchStart", x, y);
+      await chat.until(`${poked}.dataset.squish === "" && ${poked}.dataset.mood === "squish"`);
+      await chat.page.touch("touchMove", x + 36, y + 4);
+      await chat.page.touch("touchEnd");
+      await chat.until(`${poked}.dataset.mood === "glad"`);
+      await chat.until(
+        `${poked}.dataset.squish === undefined && ${poked}.querySelector(":scope > span").style.transform === ""`,
+      );
+      expect((await chat.page.run(`location.pathname`)).value).toBe(`/a/${id}`);
+      await chat.page.run(`window.releaseSnap()`);
+      await chat.until(`document.querySelector(".cover") === null`);
     });
   });
 
