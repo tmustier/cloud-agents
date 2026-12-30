@@ -231,6 +231,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
   });
 
+  it("checks sandbox provider requests before registering a new agent", async () => {
+    const path = "/sandbox-provider";
+    const pick = (provider: string) => worker.api("PUT", path, { provider });
+    const startWith = (sandboxProvider: string, extras: JsonObject = {}) =>
+      worker.api("POST", "/agents", { task: "hello", sandboxProvider, ...extras });
+    expect((await worker.api("GET", path)).json).toEqual({ provider: "cloudflare", hasKey: false });
+    await expect(pick("other")).rejects.toThrow("answered 400");
+    await expect(pick("e2b")).rejects.toThrow("answered 400");
+    await expect(startWith("other")).rejects.toThrow("answered 400");
+    await expect(startWith("e2b")).rejects.toThrow("answered 400");
+    await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
+    await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
+    expect(await listed()).toEqual([]);
+    expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
+  });
+
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
   });

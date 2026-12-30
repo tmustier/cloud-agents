@@ -1,3 +1,5 @@
+import { E2B_NO_KEY, E2B_UNSUPPORTED } from "./sandbox-provider";
+import type { SandboxProvider, SandboxProviderSettings } from "./sandbox-provider";
 import type { ChromeProfile } from "./chrome-profile";
 import { profileKey } from "./chrome-profile";
 import { archiveSize, profileArchive, profilesEnabled, PROFILES_DISABLED } from "./profile-archive";
@@ -203,6 +205,7 @@ export type SpawnAgentInput = {
   task: string;
   model: string;
   target?: string;
+  sandboxProvider?: SandboxProvider;
   cwd?: string;
   allowedDomains?: Array<string>;
   repo?: string;
@@ -509,6 +512,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "usage_cost", "REAL");
       ensureColumn(this.ctx.storage.sql, "agents", "updated_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "sandbox_provider", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
@@ -2324,6 +2328,67 @@ export class Control extends DurableObject<Env> {
     );
   }
 
+  /** For the stateless Worker making requests to api.e2b.dev. */
+  e2bKey(): string | undefined {
+    const key = this.secret(this.#owner(), "e2b")?.trim();
+    if (key) {
+      return key;
+    }
+    const secret = this.#secrets.globalSecret("E2B_API_KEY");
+    const use = secret?.use;
+    if (
+      use?.kind !== "proxy" ||
+      !use.hosts.includes("api.e2b.dev") ||
+      !("header" in use) ||
+      !/^x-api-key\s*:\s*\{secret\}$/i.test(use.header.trim())
+    ) {
+      return undefined;
+    }
+    return secret?.value.trim() || undefined;
+  }
+
+  sandboxProvider(): SandboxProviderSettings {
+    return {
+      provider: this.ctx.storage.kv.get<SandboxProvider>("sandboxProvider") ?? "cloudflare",
+      hasKey: this.e2bKey() !== undefined,
+    };
+  }
+
+  setSandboxProvider(provider: SandboxProvider): SandboxProviderSettings | { error: string } {
+    const { hasKey } = this.sandboxProvider();
+    if (provider === "e2b" && !hasKey) {
+      return { error: E2B_NO_KEY };
+    }
+    this.ctx.storage.kv.put("sandboxProvider", provider);
+    return { provider, hasKey };
+  }
+
+  defaultSandboxProvider(): SandboxProvider {
+    const { provider, hasKey } = this.sandboxProvider();
+    return hasKey ? provider : "cloudflare";
+  }
+
+  #providerFor(input: SpawnAgentInput): SandboxProvider | undefined {
+    const runner = input.target?.startsWith("runner:");
+    const incompatible =
+      runner ||
+      input.repo !== undefined ||
+      input.profile !== undefined ||
+      input.allowedDomains !== undefined ||
+      (input.network !== undefined && input.network !== "off") ||
+      input.model.startsWith(`${ANTIGRAVITY}/`);
+    if (incompatible) {
+      if (input.sandboxProvider === "e2b") {
+        throw new Error(E2B_UNSUPPORTED);
+      }
+      return runner ? undefined : "cloudflare";
+    }
+    if (input.sandboxProvider === "e2b" && !this.sandboxProvider().hasKey) {
+      throw new Error(E2B_NO_KEY);
+    }
+    return input.sandboxProvider ?? this.defaultSandboxProvider();
+  }
+
   /** Idempotently registers a new agent. Replaying with the same `(owner, requestId)` returns the existing record. */
   spawnAgent(input: SpawnAgentInput): SpawnAgentResult {
     if (input.requestId !== undefined) {
@@ -2338,8 +2403,16 @@ export class Control extends DurableObject<Env> {
         return this.#registration(this.#agentRecord(existing), false);
       }
     }
+    if (input.id !== undefined) {
+      const kept = this.agent(input.owner, input.id);
+      if (kept !== undefined) {
+        return this.#registration(kept, false);
+      }
+    }
+    const sandboxProvider = this.#providerFor(input);
     const now = Date.now();
     const record: AgentRecord = {
+      ...(sandboxProvider !== undefined && { sandboxProvider }),
       id: input.id ?? crypto.randomUUID(),
       owner: input.owner,
       requester: input.requester,
@@ -2375,9 +2448,8 @@ export class Control extends DurableObject<Env> {
     }
     const parent =
       input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
-    const kept = input.id === undefined ? undefined : this.agent(input.owner, input.id);
-    const own = parent === undefined && kept === undefined ? this.#projectOfNew(input) : undefined;
-    const project = own ?? (kept ?? parent)?.project;
+    const own = parent === undefined ? this.#projectOfNew(input) : undefined;
+    const project = own ?? parent?.project;
     if (project !== undefined) {
       record.project = { id: project.id, name: project.name };
     }
@@ -2399,8 +2471,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -2424,6 +2496,7 @@ export class Control extends DurableObject<Env> {
         record.repo ?? null,
         record.sharing ?? null,
         record.project?.id ?? null,
+        record.sandboxProvider ?? null,
       );
     });
     return this.#registration(record, true);
@@ -3929,6 +4002,7 @@ type AgentSqlRow = {
   cwd: string | null;
   repo: string | null;
   allowed_domains: string | null;
+  sandbox_provider: SandboxProvider | null;
   created_at: number;
   status: string | null;
   activity: string | null;
@@ -4027,6 +4101,7 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   const record: AgentRecord = {
     id: row.id,
     owner: row.owner,
+    ...(row.sandbox_provider !== null && { sandboxProvider: row.sandbox_provider }),
     requester: row.requester ?? row.owner,
     name: row.name,
     task: row.task,

@@ -13,6 +13,8 @@ import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
+import { isSandboxProvider } from "../src/sandbox-provider.ts";
+import type { SandboxProvider } from "../src/sandbox-provider.ts";
 import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
@@ -34,6 +36,7 @@ type StartAgentPayload = {
   speed?: string;
   thinking?: string;
   target?: string;
+  sandboxProvider?: SandboxProvider;
   cwd?: string;
   repo?: string;
   project?: string;
@@ -139,7 +142,13 @@ const USAGE = `cloud-agents <command>
   accounts <id> [add]           The accounts a connector reaches, such as each Gmail account in superhuman;
                                 add prints the link to sign in to one more
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
-  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+  sandbox-provider [cloudflare|e2b]
+                                Show or change your default for new agents. Add a key with creds key e2b.
+                                E2B: offline shell, files, terminal, backups and pause. No network, credentials,
+                                knowledge base, skills, desktop or previews. Repositories, profiles, domain lists,
+                                network routes and Antigravity use Cloudflare unless you explicitly request E2B,
+                                which rejects them. Without a key the E2B default falls back to Cloudflare.
+  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
@@ -591,6 +600,19 @@ async function main(argv: Array<string>): Promise<void> {
       console.log(`${id}: ${result["removed"] === true ? "removed" : "was not connected"}`);
       return;
     }
+    case "sandbox-provider": {
+      const provider = rest[0];
+      if (rest.length > 1 || (provider !== undefined && !isSandboxProvider(provider))) {
+        throw new Error("usage: cloud-agents sandbox-provider [cloudflare|e2b]");
+      }
+      const settings = await (provider === undefined
+        ? apiObject("GET", "/sandbox-provider")
+        : apiObject("PUT", "/sandbox-provider", { provider }));
+      console.log(
+        `${String(settings["provider"])}\tE2B key: ${settings["hasKey"] === true ? "configured" : "missing"}`,
+      );
+      return;
+    }
     case "start": {
       const { options, words } = messageArgs(rest, ["--no-internet", "--wait"]);
       const name = option(options, "--name");
@@ -598,6 +620,7 @@ async function main(argv: Array<string>): Promise<void> {
       const speed = option(options, "--speed");
       const thinking = option(options, "--thinking");
       const target = option(options, "--target");
+      const sandboxProvider = option(options, "--sandbox-provider");
       const cwd = option(options, "--cwd");
       const repo = option(options, "--repo");
       const project = option(options, "--project");
@@ -610,7 +633,7 @@ async function main(argv: Array<string>): Promise<void> {
       const task = words.join(" ");
       if (task.trim() === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
       const payload: StartAgentPayload = { task, network, profile, speed, thinking };
@@ -623,6 +646,12 @@ async function main(argv: Array<string>): Promise<void> {
           throw new Error(`No such model available: ${model}`);
         }
         payload.model = model;
+      }
+      if (sandboxProvider !== undefined) {
+        if (!isSandboxProvider(sandboxProvider)) {
+          throw new Error("--sandbox-provider must be cloudflare or e2b");
+        }
+        payload.sandboxProvider = sandboxProvider;
       }
       if (target) {
         payload.target = target;
