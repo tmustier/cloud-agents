@@ -1290,8 +1290,9 @@ async function answerApi(
       if (!isCostSource(source) || (project !== null && typeof project !== "string")) {
         return json({ error: "source must be one of a bill, project an id or null" }, 400);
       }
-      return (await control.setCostProject(source, project ?? undefined))
-        ? json({ ok: true })
+      const home = await control.setCostProject(source, project ?? undefined);
+      return home !== undefined
+        ? json({ ok: true, home })
         : json({ error: "no such project" }, 404);
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {

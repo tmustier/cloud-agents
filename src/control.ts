@@ -163,7 +163,7 @@ import type { Billed, Bills, CostProject, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
-import type { CostSource } from "./cost-sources";
+import type { CostSource, SourceHome } from "./cost-sources";
 import { USUAL_ALERTS, USUAL_SLEEP } from "./cost-settings";
 import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
@@ -3528,9 +3528,11 @@ export class Control extends DurableObject<Env> {
       .map(({ id, name, repo }) => ({ id, name, ...(repo !== undefined && { repo }) }));
   }
 
-  /** False when there is no such project. */
-  setCostProject(source: CostSource, project: string | undefined): boolean {
-    return this.#projects.chooseHome(source, project);
+  /** The resulting project, including any inheritance when a choice is removed. Undefined for an unknown project. */
+  setCostProject(source: CostSource, project: string | undefined): SourceHome | undefined {
+    return this.#projects.chooseHome(source, project)
+      ? this.#projects.homesOf([source])[0]
+      : undefined;
   }
 
   costSettings(): CostSettings {

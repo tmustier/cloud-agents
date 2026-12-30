@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Bills, PlanPrice } from "../src/bills.ts";
 import { ago } from "./agent-list.tsx";
+import { keepPlanPrice } from "./answers.ts";
 import { api } from "./api.ts";
 import { CostAsk } from "./cost-ask.tsx";
 import { CostControls } from "./cost-settings.tsx";
@@ -179,13 +180,7 @@ function Report({
       )}
       {byAgent === "loading" && <TableCover title="Project" />}
       {byAgent === "read" && project === undefined && (
-        <ProjectTable
-          charges={charges}
-          covered={covered}
-          places={places}
-          onPick={setProject}
-          refresh={refresh}
-        />
+        <ProjectTable charges={charges} covered={covered} places={places} onPick={setProject} />
       )}
       {total > 0 && (
         <CostAsk
@@ -206,16 +201,12 @@ function Report({
       />
       {isMonth && <Allowance bills={bills} />}
       {isMonth && bills.settings !== undefined && (
-        <CostControls
-          settings={bills.settings}
-          hasCloudflare={bills.cloudflare !== undefined}
-          refresh={refresh}
-        />
+        <CostControls settings={bills.settings} hasCloudflare={bills.cloudflare !== undefined} />
       )}
       {asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       {byAgent === "loading" && <TableCover title="Agent" />}
       {byAgent === "read" && <ByAgent charges={charges} agents={agents} places={places} />}
-      {byAgent === "read" && <SourceTable charges={charges} places={places} refresh={refresh} />}
+      {byAgent === "read" && <SourceTable charges={charges} places={places} />}
       {!asksMore && isMonth && <Fixed bills={bills} refresh={refresh} />}
       <Sources bills={bills} />
     </>
@@ -384,7 +375,7 @@ function Fixed({ bills, refresh }: { bills: Bills; refresh: () => Promise<void> 
       {bills.plans.length > 0 && (
         <Group title="Fixed plans">
           {bills.plans.map((plan) => (
-            <Plan key={plan.provider} plan={plan} refresh={refresh} />
+            <Plan key={plan.provider} plan={plan} />
           ))}
         </Group>
       )}
@@ -414,16 +405,10 @@ function GitHubKey({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved
   );
 }
 
-function Plan({
-  plan: { provider, monthly },
-  refresh,
-}: {
-  plan: PlanPrice;
-  refresh: () => Promise<void>;
-}) {
+function Plan({ plan: { provider, monthly } }: { plan: PlanPrice }) {
   const save = async (price: number | null) => {
     await api.setPlanPrice(provider, price);
-    await refresh();
+    keepPlanPrice(price === null ? { provider } : { provider, monthly: price });
   };
   return (
     <Item
@@ -452,7 +437,17 @@ function PriceForm({
       isReady={typed.trim() !== "" && Number.isFinite(price) && price >= 0}
       save={() => save(price)}
       onSaved={onSaved}
-      beside={monthly !== undefined && <Act label="Remove" run={() => save(null)} />}
+      beside={
+        monthly !== undefined && (
+          <Act
+            label="Remove"
+            run={async () => {
+              await save(null);
+              onSaved();
+            }}
+          />
+        )
+      }
     >
       <label>
         <span>US dollars a month</span>

@@ -74,7 +74,7 @@ export function ProjectDialog({
   onClose,
 }: {
   title: string;
-  act: string;
+  act: "Move" | "Save";
   /** The id of the project it is in. */
   current: string | undefined;
   save: (project: Pick<ProjectRow, "id" | "name"> | undefined) => Promise<void>;
@@ -155,7 +155,7 @@ export function ProjectDialog({
               (chosen === NEW && name.trim() === "")
             }
           >
-            {act}
+            {action.pending ? (act === "Move" ? "Moving…" : "Saving…") : act}
           </Button>
           <button type="button" className="plain" onClick={onClose}>
             Cancel

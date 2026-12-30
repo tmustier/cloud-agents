@@ -936,7 +936,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".usage button", "Show every service");
       await until(`document.querySelector('.used .within button')?.innerText === "D1 databases"`);
     });
-    await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
+    expect(
+      (await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null })).json,
+    ).toMatchObject({ ok: true, home: { source: "worker:kb", isChosen: false } });
+    await worker.api("PUT", "/cost-projects", { source: "jobs", project });
+    expect(
+      (await worker.api("PUT", "/cost-projects", { source: "job:nightly", project: null })).json,
+    ).toMatchObject({ ok: true, home: { source: "job:nightly", isChosen: true, project } });
+    await worker.api("PUT", "/cost-projects", { source: "jobs", project: null });
     await worker.api("DELETE", `/projects/${project}`);
   });
 
