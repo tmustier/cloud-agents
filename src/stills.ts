@@ -5,6 +5,8 @@ import type { FileRecord } from "./protocol";
 const STILL_PX = 1000;
 // https://developers.cloudflare.com/stream/transform-videos/#limitations
 const MOST_BYTES = 100_000_000;
+// agent-default (not a user rule): 2026-12-30 — how long the page may wait for a still; the largest seen took half a second.
+const LONGEST_MS = 10_000;
 
 /** What it takes of an `R2Bucket` and a `MediaBinding`. */
 type Files = {
@@ -37,7 +39,8 @@ export async function stillOf(
   if (kept !== null) {
     return await kept.arrayBuffer();
   }
-  if (MEDIA === undefined || size > MOST_BYTES) {
+  // Cloudflare reads MP4s. Asked for a frame of a WebM, it never answered, on 30 December 2026.
+  if (MEDIA === undefined || size > MOST_BYTES || contentType.startsWith("video/webm")) {
     return undefined;
   }
   const recording = await FILES.get(r2Key);
@@ -47,11 +50,17 @@ export async function stillOf(
   const bytes = recording.body.pipeThrough(new FixedLengthStream(recording.size));
   const from = Date.now();
   const said = { event: "still", file: id, contentType, size };
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const answer = await MEDIA.input(bytes)
-      .transform({ width: STILL_PX, height: STILL_PX, fit: "scale-down" })
-      .output({ mode: "frame", time: "0s", format: "jpg" })
-      .response();
+    const answer = await Promise.race([
+      MEDIA.input(bytes)
+        .transform({ width: STILL_PX, height: STILL_PX, fit: "scale-down" })
+        .output({ mode: "frame", time: "0s", format: "jpg" })
+        .response(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer")), LONGEST_MS);
+      }),
+    ]);
     if (!answer.ok) {
       throw new Error(`${answer.status} ${await answer.text()}`);
     }
@@ -64,5 +73,7 @@ export async function stillOf(
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(JSON.stringify({ ...said, error: formatError(error), ms: Date.now() - from }));
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
