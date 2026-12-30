@@ -47,6 +47,8 @@ type Browser = {
   /** Hears what Chrome tells by itself about the page of `sessionId`. */
   hear: (sessionId: string, told: (method: string, params: JsonObject) => void) => void;
   close: () => Promise<void>;
+  /** Where its debugging port answers. */
+  address: string;
 };
 
 let shared: Promise<Browser> | undefined;
@@ -56,6 +58,12 @@ export async function closeChrome(): Promise<void> {
   const browser = await shared;
   shared = undefined;
   await browser?.close();
+}
+
+/** Where the Chrome of the suite takes commands, for a script that connects to one by itself. */
+export async function chromeAddress(): Promise<string> {
+  shared ??= startChrome();
+  return (await shared).address;
 }
 
 async function startChrome(): Promise<Browser> {
@@ -128,6 +136,7 @@ async function startChrome(): Promise<Browser> {
       }
       return result;
     },
+    address: `http://${new URL(address).host}`,
     hear: (sessionId, told) => void hearing.set(sessionId, told),
     close: async () => {
       socket.close();

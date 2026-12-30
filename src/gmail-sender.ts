@@ -1,6 +1,7 @@
 import { bytesOf, fromBase64Url, withOwnLinks } from "./mail-links";
 import type { OwnApp } from "./connector-policy";
 import { readOwnApp } from "./connector-policy";
+import type { AskedBy } from "./sign-in-view";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 
@@ -14,7 +15,14 @@ export type GmailSender = {
 };
 
 /** A sign-in on its way, kept until Google sends the owner back. */
-export type SenderAsk = { connector: string; app: OwnApp; verifier: string; returnsTo?: string };
+export type SenderAsk = {
+  connector: string;
+  app: OwnApp;
+  verifier: string;
+  returnsTo?: string;
+  /** The agent that asked for it. */
+  by?: AskedBy;
+};
 
 /** What an owner has to do before they can sign in, as for `NeededApp`. */
 export type SenderSetup = { redirectUri: string; setup: string };

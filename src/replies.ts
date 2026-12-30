@@ -1,3 +1,6 @@
+import { LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import type { CommitChange } from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse";
 import { NO_REPLY } from "./outcome";
 import { deriveChildResultOperationId, formatChildResultMessage, childAnswer } from "./protocol";
 import type { ChildResultPayload } from "./protocol";
@@ -17,10 +20,41 @@ export type PendingReplyRow = {
   slack_thread_ts: string | null;
 };
 
+// Pi keeps only the latest runFailure. Its inputs, unlike queued withdrawals in the same commit, belonged to that run.
+export function failedRun(changes: ReadonlyArray<CommitChange>) {
+  if (
+    !changes.some((change) => change.type === "submission" && change.value.status === "unanswered")
+  ) {
+    return undefined;
+  }
+  for (const change of changes) {
+    if (
+      change.type === "document" &&
+      change.kind === "change" &&
+      change.record.kind === LiveDoc.definition.kind &&
+      change.conversationId === ROOT_CONVERSATION_ID
+    ) {
+      const failure = change.value["runFailure"];
+      if (
+        isJsonObject(failure) &&
+        typeof failure["taskId"] === "number" &&
+        Array.isArray(failure["inputs"])
+      ) {
+        return {
+          taskId: failure["taskId"],
+          inputs: failure["inputs"].filter((id): id is number => typeof id === "number"),
+        };
+      }
+    }
+  }
+  return undefined;
+}
+
 type Replies = {
   outstanding: () => Array<PendingReplyRow>;
   wait: (id: string) => Promise<ChildResultPayload | undefined>;
-  answer: (id: string) => Promise<number | undefined>;
+  settlement: (id: string) => Promise<string | undefined>;
+  current: (id: string) => boolean;
   message: (parent: string, id: string, text: string) => Promise<void>;
   signal: (parent: string, task: string, key: string, payload: ChildResultPayload) => Promise<void>;
   slack: (
@@ -52,10 +86,10 @@ function sameRecipient(row: PendingReplyRow, other: PendingReplyRow): boolean {
   );
 }
 
-async function sharingAnswer(
+async function sharingSettlement(
   replies: Replies,
   row: PendingReplyRow,
-  answer: number,
+  key: string,
 ): Promise<Array<string>> {
   // Pi commits all inputs' answers in one transaction. Read the rows *after* seeing settlement:
   // a steer may have joined after the first scan, even after harness.pending().
@@ -64,7 +98,7 @@ async function sharingAnswer(
     if (
       sameRecipient(row, other) &&
       (other.operation_id === row.operation_id ||
-        (await replies.answer(other.operation_id)) === answer)
+        (await replies.settlement(other.operation_id)) === key)
     ) {
       ids.push(other.operation_id);
     }
@@ -97,23 +131,25 @@ export async function flushReplies(
       }
       const payload = childAnswer(saved);
       let ids = [id];
-      let key = id;
-      if (
-        payload.status === "done" &&
-        (asynchronous(row) || (row.parent_id === null && row.slack_channel !== null))
-      ) {
-        const answer = await replies.answer(id);
-        if (answer === undefined) {
+      let settlement: string | undefined;
+      if (asynchronous(row) || (row.parent_id === null && row.slack_channel !== null)) {
+        settlement = await replies.settlement(id);
+        if (settlement === undefined && payload.status === "done") {
           throw new Error(`Missing answer for ${id}`);
         }
-        ids = await sharingAnswer(replies, row, answer);
-        if (!ids.includes(id)) {
-          continue;
+        if (settlement !== undefined) {
+          ids = await sharingSettlement(replies, row, settlement);
+          if (!ids.includes(id)) {
+            continue;
+          }
+          for (const member of ids) {
+            attempted.add(member);
+          }
         }
-        for (const member of ids) {
-          attempted.add(member);
-        }
-        key = `answer:${answer}`;
+      }
+      if (!replies.current(id)) {
+        retry = true;
+        continue;
       }
       if (row.parent_id !== null) {
         if (row.task_id !== null && row.signal_key !== null) {
@@ -122,8 +158,8 @@ export async function flushReplies(
           if (!isNothing(payload, ids)) {
             await replies.message(
               row.parent_id,
-              deriveChildResultOperationId(payload.childId, key),
-              formatChildResultMessage(payload, ids),
+              deriveChildResultOperationId(payload.childId, settlement ?? id),
+              formatChildResultMessage(payload, ids, settlement !== undefined),
             );
           }
         }

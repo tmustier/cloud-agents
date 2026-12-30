@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
+import { createServer as createWebServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
-import { closeChrome, openInChrome } from "./chrome.ts";
+import { chromeAddress, closeChrome, openInChrome } from "./chrome.ts";
 import { SLACK_SECRET, slackMention } from "./slack-event.ts";
 import { assertConforms } from "./conform.ts";
 
@@ -79,6 +80,15 @@ function mail(to: string): string {
 }
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
+
+const askSignIn = (purpose: string) =>
+  ask({
+    question: "Sign in for the Send button?",
+    connect: { connector: "gmail", for: purpose },
+  });
+
+/** A script that an agent's sandbox runs. */
+const scriptNamed = (name: string) => readFileSync(join(ROOT, "src", name), "utf8");
 
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
 const dotted = (...labels: Array<string>) => ({
@@ -904,15 +914,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     expect(await (await signIn("unticked")).text()).toContain("tick that box");
     await gmailIs({ sender: null });
-    if (PICTURES !== undefined) {
-      const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
-      await settings.during(async () => {
-        await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
-        await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
-        await settings.shows("Client secret");
+    const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Client secret");
+      if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
-      });
-    }
+      }
+      await settings.page.run(`navigator.clipboard.writeText = async () => {
+        throw new DOMException("Clipboard denied", "NotAllowedError");
+      }`);
+      await settings.press(".how-to button[data-copy-state]");
+      await settings.shows("copy it manually");
+      await settings.shows(`${worker.url}/connectors/callback`);
+    });
     const back = await signIn("fine");
     expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?sends=gmail`);
     await gmailIs({ sender: "ada@example.com" });
@@ -1031,6 +1047,160 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await gmailIs({ sender: null });
     expect((await gmailCalls()).at(-1)).toMatchObject({ action: "revoked" });
     await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("lets an agent ask its owner to sign in from a card, and shows both what was allowed", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    const steps = await start('/connect_account {"connector":"gmail","for":"send"}');
+    await says(steps, "assistant", `with this redirect address: ${worker.url}/connectors/callback`);
+    await says(await start(askSignIn("send")), "assistant", "needs an app first");
+    await says(await start(askSignIn("post")), "assistant", `expected one of ["agents","send"]`);
+
+    const own = { id: "offline-sender", secret: "offline-secret" };
+    const back = async (authUrl: unknown, code: string) => {
+      const asked = new URL(String(authUrl)).searchParams;
+      expect(asked.get("client_id")).toBe(own.id);
+      const state = encodeURIComponent(asked.get("state") ?? "");
+      return fetch(`${worker.url}/connectors/callback?code=${code}&state=${state}`, {
+        redirect: "manual",
+      });
+    };
+    const { authUrl } = await askSender({ app: own });
+    expect(await (await back(authUrl, "other")).text()).toContain("Sign in as ada@example.com");
+    await gmailIs({ sender: null });
+    const first = await askSender({ app: own });
+    await back(first["authUrl"], "fine");
+    await gmailIs({ sender: "ada@example.com" });
+
+    const id = await start(askSignIn("send"));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`, { width: 402, height: 874 });
+    const card = question("Sign in for the Send button?");
+    await until(`(${card})?.innerText.includes("Kept, not in the chat")`);
+    await until(`(${card}).innerText.includes("Sign in to Google")`);
+    if (PICTURES !== undefined) {
+      writeFileSync(join(PICTURES, "sign-in-card.png"), await page.picture());
+    }
+    const press = async (agent: string) =>
+      (await worker.api("POST", "/connectors/gmail/sign-in", { agent, for: "send", returns: true }))
+        .json;
+    await expect(press("nobody")).rejects.toThrow("There is no such agent.");
+    const wrong = await press(id);
+    await back(isJsonObject(wrong) && wrong["authUrl"], "other");
+    await says(id, "assistant", "The sign-in didn't work. This connection is to ada@example.com");
+    expect(await listing(id)).toMatchObject({ needsYou: "question" });
+    const right = await press(id);
+    const answer = await back(isJsonObject(right) && right["authUrl"], "fine");
+    expect(answer.headers.get("location")).toBe(`${worker.url}/a/${id}`);
+    await says(id, "assistant", "Signed in as ada@example.com.");
+    await until(`${card} === undefined`);
+    await until(`document.querySelector(".signed-in")?.innerText.includes("ada@example.com")`);
+    await until(`document.querySelector(".signed-in").innerText.includes("By you, from the card")`);
+    if (PICTURES !== undefined) {
+      writeFileSync(join(PICTURES, "signed-in.png"), await page.picture());
+    }
+    const { json } = await worker.api("GET", `/agents/${id}/transcript`);
+    expect(JSON.stringify(json)).not.toContain(own.secret);
+    await worker.api("DELETE", "/connectors/gmail/sender");
+    await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("keeps what was typed into the form for an app while its owner is elsewhere on the page", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    const { page, until } = await openPage("/settings/connections", { width: 402, height: 874 });
+    await until(`(${settingsRow("Gmail")}.click(), true)`);
+    await until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+    const field = `[...document.querySelectorAll("label")].find((one) => one.innerText.startsWith("Client ID"))?.querySelector("input")`;
+    await until(`${field} !== undefined && (${field}.focus(), true)`);
+    await page.type("506-typed-by-hand");
+    const to = (path: string) =>
+      page.run(
+        `history.pushState(null, "", "${path}"); dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+    await to("/");
+    await until(`${field} === undefined`);
+    await to("/settings/connections");
+    await until(`${field}?.value === "506-typed-by-hand"`);
+    await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("takes a secret off a page that shows it once, with dots in its place and none of it in what the agent reads", async () => {
+    const secret = `GOCSPX-${randomBytes(21).toString("base64url")}`;
+    const taken: Array<unknown> = [];
+    let refuses = false;
+    const shown = `<h2>Client created</h2><p>The client secret is shown once</p><div>Client ID</div><div>506-abc1.apps.example.com</div><button>content_copy</button><div>Client secret</div><div id="v">${secret}</div><button data-copy="${secret}">Copy</button><pre>curl -u me:${secret}</pre>`;
+    const service = createWebServer((asked, answer) => {
+      void text(asked).then((body) => {
+        if (asked.url?.startsWith("/kept/")) {
+          if (!refuses) {
+            taken.push(JSON.parse(body));
+          }
+          answer.statusCode = refuses ? 409 : 200;
+          answer.end(refuses ? "No room." : "Kept as KEY.");
+          return;
+        }
+        answer.setHeader("content-type", "text/html; charset=utf-8");
+        answer.end(
+          asked.url === "/made"
+            ? shown
+            : `<button id="b">Create</button><div id="o"></div><script>b.onclick = async (press) => {
+                if (!press.isTrusted) return;
+                o.innerHTML = await (await fetch("/made")).text();
+                const drawn = v.innerHTML;
+                setTimeout(() => { v.innerHTML = "<b>" + drawn + "</b>"; }, 600);
+              }</script>`,
+        );
+      });
+    });
+    await new Promise<void>((resolve) => {
+      service.listen(0, "127.0.0.1", resolve);
+    });
+    const address = service.address();
+    const port = typeof address === "object" ? address?.port : undefined;
+    const library = scriptNamed("sandbox-chrome.mjs")
+      .replace("http://127.0.0.1:9222", await chromeAddress())
+      .replace("https://environment.cloud-agents.internal", `http://127.0.0.1:${port}`);
+    const script = scriptNamed("take-secret.mjs").replace(
+      '"./sandbox-chrome.mjs"',
+      JSON.stringify(`data:text/javascript,${encodeURIComponent(library)}`),
+    );
+    const take = async (of: JsonObject) => {
+      const run = spawn(process.execPath, ["--input-type=module", "-e", script]);
+      run.stdin.end(JSON.stringify({ site: "keys.localhost", ticket: "t", ...of }));
+      const [said, problem] = await Promise.all([text(run.stdout), text(run.stderr)]);
+      expect(said + problem).not.toContain(secret);
+      return said + problem;
+    };
+    const page = await openInChrome(`http://keys.localhost:${port}/`, { width: 900, height: 700 });
+    const reads = async () =>
+      String((await page.run("document.body.innerText + document.body.innerHTML")).value);
+
+    const hint = await take({ press: "Create", label: "Secret value" });
+    expect(hint).toContain("call again without press");
+    expect(hint).toContain(
+      "Client secret | [hidden, 28 characters]".replace("28", String(secret.length)),
+    );
+    expect((await page.run("document.body.innerText")).value).not.toContain(secret);
+    refuses = true;
+    expect(await take({ label: "Client secret" })).toContain("No room. The page still has it");
+    refuses = false;
+    expect(await take({ label: "Client secret", idLabel: "Client ID" })).toBe(
+      `Kept as KEY. It has ${secret.length} characters, and keys.localhost shows dots in its place.\n`,
+    );
+    expect(taken).toEqual([{ secret, id: "506-abc1.apps.example.com" }]);
+    await vi.waitUntil(
+      async () => (await page.run(`document.querySelector("#v b") !== null`)).value,
+    );
+    expect(await reads()).not.toContain(secret);
+    expect(await reads()).toContain("506-abc1.apps.example.com");
+    expect(await take({ press: "Delete", label: "Client secret" })).toContain(
+      "Nothing was pressed",
+    );
+    service.close();
   });
 
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
@@ -1801,10 +1971,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect((await attempts(withdrawn))[0]).toMatchObject({ ok: false });
       }, WAIT);
       await worker.api("POST", `/agents/${stopped}/abort`);
-      await slackBot("offline-bot");
       await worker.stop();
       await startAgain(await freePort());
-      await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), WAIT);
+      await slackBot("offline-bot");
+      await vi.waitFor(async () => {
+        expect((await attempts(key)).filter((call) => call["ok"] === true)).toHaveLength(1);
+      }, WAIT);
       expect(await attempts(withdrawn)).toHaveLength(0);
       await worker.api("POST", `/approvals/${String(key)}`, {
         agentId: id,
@@ -6249,6 +6421,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
       await page.run("release()");
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
+    });
+  });
+
+  it("shows a retry in progress even when the projects fail to load twice", async () => {
+    const { page, until, press, during } = await openPage(
+      "/new",
+      { width: 402, height: 780 },
+      `(() => {
+        const ask = window.fetch;
+        let reads = 0;
+        window.fetch = async (path, init) => {
+          if (path === "/api/repositories") return Response.json([]);
+          if (path === "/api/projects" && ++reads <= 2) {
+            if (reads === 2) await new Promise(resolve => { window.release = resolve; });
+            return Response.json({ error: "Unavailable" }, { status: 503 });
+          }
+          return ask(path, init);
+        };
+      })()`,
+    );
+    const retry = ".start .notice button";
+    await during(async () => {
+      await press(retry);
+      await until(
+        `typeof window.release === "function" && document.querySelector("${retry}:disabled")?.innerText === "Trying…"`,
+      );
+      await page.run("release()");
+      await until(`document.querySelector("${retry}:enabled")?.innerText === "Try again"`);
+      await press(retry);
+      await until(`document.querySelector(".start .notice") === null`);
     });
   });
 

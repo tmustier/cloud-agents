@@ -1,14 +1,21 @@
 // Runs in a sandbox, with node: types a secret into a page of its Chrome, or with `check` only says whether it could.
 // Reads { site, wholeCard, ticket } as JSON on stdin, or { site, wholeCard, check: true }. Prints one line for the agent,
 // never the secret.
-import process from "node:process";
 import { setTimeout } from "node:timers/promises";
+import {
+  ENVIRONMENT,
+  REFUSAL,
+  Refusal,
+  ask,
+  evaluate,
+  framesOf,
+  hostOf,
+  inChrome,
+  pageOf,
+} from "./sandbox-chrome.mjs";
 
 // agent-default (not a user rule): 2026-12-27 — how long a page may take to rewrite or redraw what was filled in.
 const SETTLE_MS = 500;
-const CHROME = "http://127.0.0.1:9222";
-const ENVIRONMENT = "https://environment.cloud-agents.internal";
-const WORLD = "typed-secret";
 
 const CARD_NUMBER = [
   'input[autocomplete~="cc-number"]',
@@ -77,140 +84,6 @@ const MASK_FIELD = `function () {
 
 const IS_SHOWN = "function () { return this.getClientRects().length > 0; }";
 const IS_FILLED = "function () { return this.value.length > 0; }";
-
-const REFUSAL = "Refusal";
-
-class Refusal extends Error {
-  name = REFUSAL;
-}
-
-async function connect() {
-  let version;
-  try {
-    version = await (await fetch(`${CHROME}/json/version`)).json();
-  } catch {
-    throw new Refusal("Chrome is not running. Open the page with agent-browser first.");
-  }
-  const socket = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener("open", resolve);
-    socket.addEventListener("error", reject);
-  });
-  let last = 0;
-  const waiting = new Map();
-  const attached = [];
-  socket.addEventListener("message", ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === "Target.attachedToTarget") {
-      attached.push({
-        parent: message.sessionId,
-        sessionId: message.params.sessionId,
-        type: message.params.targetInfo.type,
-      });
-    }
-    const call = waiting.get(message.id);
-    if (call === undefined) {
-      return;
-    }
-    waiting.delete(message.id);
-    if (message.error) {
-      call.reject(new Error(message.error.message));
-    } else {
-      call.resolve(message.result);
-    }
-  });
-  return {
-    send: (method, params = {}, sessionId) =>
-      new Promise((resolve, reject) => {
-        last += 1;
-        waiting.set(last, { resolve, reject });
-        socket.send(JSON.stringify({ id: last, method, params, sessionId }));
-      }),
-    framesUnder: (sessionId) =>
-      attached.filter(({ parent, type }) => parent === sessionId && type === "iframe"),
-    close: () => socket.close(),
-  };
-}
-
-const hostOf = (url) => {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return "";
-  }
-};
-
-async function pageOf(chrome, site) {
-  const { targetInfos } = await chrome.send("Target.getTargets");
-  const pages = targetInfos.filter(({ type }) => type === "page");
-  const there = pages.filter(({ url }) => {
-    const host = hostOf(url);
-    return host === site || host.endsWith(`.${site}`);
-  });
-  if (there.length === 0) {
-    const open = [...new Set(pages.map(({ url }) => hostOf(url)).filter((host) => host !== ""))];
-    throw new Refusal(
-      `No page of ${site} is open in Chrome${open.length === 0 ? "." : `; it has ${open.join(", ")}.`} Give the site of the page that holds the form, as its address bar shows it.`,
-    );
-  }
-  const sessions = [];
-  for (const { targetId, url } of there) {
-    const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
-    const { result } = await chrome.send(
-      "Runtime.evaluate",
-      { expression: "document.visibilityState", returnByValue: true },
-      sessionId,
-    );
-    sessions.push({ sessionId, url, isShown: result.value === "visible" });
-  }
-  return sessions.find(({ isShown }) => isShown) ?? sessions[0];
-}
-
-/** Every frame of the page, also those Chrome runs apart because they come from another site. */
-async function framesOf(chrome, sessionId) {
-  await chrome.send(
-    "Target.setAutoAttach",
-    { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
-    sessionId,
-  );
-  const { frameTree } = await chrome.send("Page.getFrameTree", {}, sessionId);
-  const frames = [];
-  const walk = (node) => {
-    frames.push({ sessionId, frameId: node.frame.id, url: node.frame.url });
-    (node.childFrames ?? []).forEach(walk);
-  };
-  walk(frameTree);
-  for (const child of chrome.framesUnder(sessionId)) {
-    frames.push(...(await framesOf(chrome, child.sessionId)));
-  }
-  return frames;
-}
-
-async function evaluate(chrome, frame, expression) {
-  if (frame.contextId === undefined) {
-    const world = await chrome.send(
-      "Page.createIsolatedWorld",
-      { frameId: frame.frameId, worldName: WORLD },
-      frame.sessionId,
-    );
-    frame.contextId = world.executionContextId;
-  }
-  const { result } = await chrome.send(
-    "Runtime.evaluate",
-    { expression, contextId: frame.contextId },
-    frame.sessionId,
-  );
-  return result;
-}
-
-async function ask(chrome, frame, objectId, functionDeclaration) {
-  const { result } = await chrome.send(
-    "Runtime.callFunctionOn",
-    { objectId, functionDeclaration, returnByValue: true },
-    frame.sessionId,
-  );
-  return result.value;
-}
 
 async function cardNumberFields(chrome, frames) {
   const fields = [];
@@ -319,51 +192,30 @@ async function redeemed(ticket) {
   return response.json();
 }
 
-async function stdin() {
-  let text = "";
-  for await (const chunk of process.stdin.setEncoding("utf8")) {
-    text += chunk;
-  }
-  return text;
-}
-
-async function main() {
-  const { site, wholeCard, ticket, check } = JSON.parse(await stdin());
-  const chrome = await connect();
-  try {
-    const page = await pageOf(chrome, site);
-    const frames = await framesOf(chrome, page.sessionId);
-    const on = hostOf(page.url);
-    if (wholeCard) {
-      const fields = await cardNumberFields(chrome, frames);
-      if (check) {
-        return "ready";
-      }
-      const { card } = await redeemed(ticket);
-      const frame = await fillCard(chrome, frames, fields, card);
-      const owner = hostOf(frame.url);
-      return `Card typed into the payment form on ${on}${owner === on ? "" : `, which belongs to ${owner}`}. Its fields show as dots.`;
-    }
-    const field = await focusedField(chrome, frames);
+await inChrome(async (chrome, { site, wholeCard, ticket, check }) => {
+  const page = await pageOf(chrome, site);
+  const frames = await framesOf(chrome, page.sessionId);
+  const on = hostOf(page.url);
+  if (wholeCard) {
+    const fields = await cardNumberFields(chrome, frames);
     if (check) {
       return "ready";
     }
-    if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD))) {
-      throw new Refusal(
-        "This page would show the value on screen, so nothing was typed. Ask your owner to fill it in in the desktop.",
-      );
-    }
-    const { text } = await redeemed(ticket);
-    await chrome.send("Input.insertText", { text }, page.sessionId);
-    return `Typed into the field with the cursor on ${on}. It shows as dots.`;
-  } finally {
-    chrome.close();
+    const { card } = await redeemed(ticket);
+    const frame = await fillCard(chrome, frames, fields, card);
+    const owner = hostOf(frame.url);
+    return `Card typed into the payment form on ${on}${owner === on ? "" : `, which belongs to ${owner}`}. Its fields show as dots.`;
   }
-}
-
-try {
-  process.stdout.write(`${await main()}\n`);
-} catch (error) {
-  process.stderr.write(`${error.name === REFUSAL ? "" : "Chrome refused: "}${error.message}\n`);
-  process.exitCode = 1;
-}
+  const field = await focusedField(chrome, frames);
+  if (check) {
+    return "ready";
+  }
+  if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD))) {
+    throw new Refusal(
+      "This page would show the value on screen, so nothing was typed. Ask your owner to fill it in in the desktop.",
+    );
+  }
+  const { text } = await redeemed(ticket);
+  await chrome.send("Input.insertText", { text }, page.sessionId);
+  return `Typed into the field with the cursor on ${on}. It shows as dots.`;
+});

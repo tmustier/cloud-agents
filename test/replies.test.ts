@@ -31,7 +31,10 @@ function fixture(answerText = "All done") {
       status: "done",
       text: answerText,
     })),
-    answer: async (id: string) => answers.get(id),
+    current: vi.fn(() => true),
+    settlement: vi.fn(
+      async (id: string): Promise<string | undefined> => `answer:${answers.get(id)}`,
+    ),
     message: vi.fn(async (parent: string, id: string, text: string) => {
       const key = `${parent}:${id}`;
       if (!inbox.has(key)) {
@@ -93,10 +96,11 @@ it("separates identical answers, recipients, waiting calls and Slack threads", a
   expect(rows.size).toBe(0);
 });
 
-it("keeps failures per operation", async () => {
+it("keeps withdrawals without a run per operation", async () => {
   const { add, replies, inbox, flush } = fixture();
   add("a", 1);
   add("b", 1);
+  replies.settlement.mockResolvedValue(undefined);
   replies.wait.mockImplementation(async (operationId) => ({
     childId: "kid",
     childName: "Bo",
@@ -106,6 +110,73 @@ it("keeps failures per operation", async () => {
   }));
   expect(await flush()).toBe(false);
   expect([...inbox.keys()]).toEqual(["parent:result:kid:a", "parent:result:kid:b"]);
+});
+
+it("sends one failure per run and recipient, including after a lost acknowledgement", async () => {
+  const { add, replies, inbox, flush, rows } = fixture();
+  add("a", 1);
+  add("b", 1);
+  add("c", 2);
+  add("d", 1, { parent_id: "other" });
+  for (const id of ["e", "f"]) {
+    add(id, 1, { task_id: "10", signal_key: id });
+  }
+  replies.wait.mockImplementation(async (operationId) => ({
+    childId: "kid",
+    childName: "Bo",
+    operationId,
+    status: "unanswered",
+    reason: "model_error",
+  }));
+  replies.settlement.mockImplementation(async (id) => `failure:${id === "c" ? 2 : 1}`);
+  replies.delivered.mockImplementationOnce(() => {
+    throw new Error("restart");
+  });
+  expect(await flush("b")).toBe(true);
+  expect([...rows.keys()]).toEqual(["a", "b"]);
+  expect(await flush("a")).toBe(false);
+  expect([...inbox.keys()]).toEqual([
+    "parent:result:kid:failure:1",
+    "parent:result:kid:failure:2",
+    "other:result:kid:failure:1",
+  ]);
+  expect([...inbox.values()][0]).toContain(
+    "on operation IDs a, b. The messages were delivered but got no answer.",
+  );
+  expect([...inbox.values()][1]).toContain(
+    "on operation c. The message was delivered but got no answer.",
+  );
+  expect(replies.signal).toHaveBeenCalledTimes(2);
+  expect(rows.size).toBe(0);
+});
+
+it("discards a superseded failure while a continuation takes over, including for waiters", async () => {
+  const { add, replies, inbox, flush } = fixture();
+  add("a", 1);
+  add("b", 1, { task_id: "10", signal_key: "b" });
+  replies.settlement.mockResolvedValueOnce("failure:2");
+  replies.wait.mockImplementation(async (operationId) => ({
+    childId: "kid",
+    childName: "Bo",
+    operationId,
+    status: "unanswered",
+    reason: "aborted",
+  }));
+  replies.current.mockReturnValue(false);
+  await flush();
+  expect(inbox.size).toBe(0);
+  expect(replies.signal).not.toHaveBeenCalled();
+  replies.current.mockReturnValue(true);
+  replies.wait.mockReset();
+  await flush("a", "b");
+  await flush();
+  expect([...inbox.keys()]).toEqual(["parent:result:kid:answer:1"]);
+  expect(replies.signal).toHaveBeenCalledExactlyOnceWith(
+    "parent",
+    "10",
+    "b",
+    expect.objectContaining({ status: "done" }),
+  );
 });
 
 it("retries timeouts and a lost acknowledgement without waking the recipient twice", async () => {

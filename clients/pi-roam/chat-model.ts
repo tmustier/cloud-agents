@@ -116,6 +116,8 @@ export type Row =
 			readonly title: string;
 			readonly more: string;
 			readonly at: number | undefined;
+			/** What the platform shows with it. */
+			readonly files?: readonly TimelineFile[];
 			/** It sent the agent back to the answer it had just given, so both belong to one turn. */
 			readonly within?: boolean;
 	  }
@@ -297,6 +299,7 @@ function committedRows(
 					from: entry.author ?? entry.source,
 					...news,
 					at: entry.at,
+					...(entry.files !== undefined && entry.files.length > 0 && { files: entry.files }),
 					...(entry.source === "check" && { within: true }),
 				});
 				continue;
@@ -525,6 +528,10 @@ export function withSteps(rows: readonly Row[]): Shown[] {
 		}
 		close();
 		shown.push(row);
+		if (row.kind === "event" && row.files !== undefined) {
+			const { files } = row;
+			shown.push(...madeRow(row.key, { changes: [], files, pictures: [], agents: [], asked: [] }));
+		}
 	}
 	close();
 	return shown;

@@ -55,6 +55,7 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { readFleet } from "./fleet";
 import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
+import { isPurpose } from "./keep-secret";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
@@ -942,6 +943,25 @@ async function answerApi(
           }
           return json(result);
         }
+      }
+      if (
+        connectorId !== undefined &&
+        parts.length === 3 &&
+        parts[2] === "sign-in" &&
+        request.method === "POST"
+      ) {
+        const { agent, for: purpose, returns } = await readOptionalJsonObject(request);
+        if (typeof agent !== "string" || !isPurpose(purpose)) {
+          return json({ error: "agent is who asked, and for is agents or send" }, 400);
+        }
+        const settings = env.DOMAIN === "" ? url.origin : `https://${env.DOMAIN}`;
+        const started = await control.askToSignIn(
+          { agentId: agent, where: "card" },
+          connectorId,
+          purpose,
+          { isAgain: true, ...(returns === true && { returnsTo: `${settings}/a/${agent}` }) },
+        );
+        return json(started, "error" in started ? 400 : 200);
       }
       if (connectorId !== undefined && parts.length === 3 && parts[2] === "accounts") {
         const accountTools = (await control.connector(connectorId))?.accountTools;

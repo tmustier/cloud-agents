@@ -156,6 +156,20 @@ export function parseSecretUse(value: unknown): SecretUse {
   return { kind: "proxy", hosts: hosts.map(parseHost), ...parseHeader(value) };
 }
 
+/** Whether agents use a secret the same way, whatever its owner chose about it, such as to be asked first. */
+export function isSameUse(one: SecretUse, other: SecretUse): boolean {
+  const how = (use: SecretUse) =>
+    use.kind === "proxy"
+      ? JSON.stringify([
+          use.hosts.toSorted((a, b) => a.localeCompare(b)),
+          "header" in use ? ["header", use.header] : ["user", use.basicUser],
+        ])
+      : use.kind === "typed"
+        ? use.form
+        : use.kind;
+  return how(one) === how(other);
+}
+
 /** For `?repo=`: the secrets an agent without a repository gets. */
 export const NO_REPO = "none";
 

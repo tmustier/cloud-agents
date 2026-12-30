@@ -339,13 +339,17 @@ export function childAnswer(result: ChildResultPayload): ChildResultPayload {
 export function formatChildResultMessage(
   result: ChildResultPayload,
   ids: ReadonlyArray<string> = [result.operationId],
+  placed = false,
 ): string {
   if (result.status === "done") {
     const body = peerText(childAnswer(result).text?.trim() || "(no text answer)");
     return `Child agent "${oneLine(result.childName)}" (${result.childId}) finished operation${ids.length > 1 ? "s" : ""} ${ids.join(", ")}:\n\n${body}`;
   }
   const reason = result.reason ?? "unknown";
-  return `Child agent "${oneLine(result.childName)}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;
+  const delivery = placed
+    ? ` The ${ids.length > 1 ? "messages were" : "message was"} delivered but got no answer.`
+    : "";
+  return `Child agent "${oneLine(result.childName)}" (${result.childId}) ended unanswered (${reason}) on operation ${ids.length > 1 ? "IDs " : ""}${ids.join(", ")}.${delivery} Use agent_transcript for details.`;
 }
 
 /** `send_file`'s answer. Clients read the file from it, so old transcripts keep this form. */

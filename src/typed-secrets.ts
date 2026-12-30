@@ -172,7 +172,7 @@ export function parseTyping(args: unknown): Typing | Error {
       "Say in reason what your owner is approving: what is paid or sent, to whom and how much.",
     );
   }
-  const host = typeof site === "string" ? hostOf(site) : undefined;
+  const host = typeof site === "string" ? siteOf(site) : undefined;
   if (host === undefined) {
     return new Error("Give the site of the page that holds the form, such as www.example.com.");
   }
@@ -182,7 +182,8 @@ export function parseTyping(args: unknown): Typing | Error {
   return { secret, site: host, ...(part !== undefined && { part }) };
 }
 
-function hostOf(site: string): string | undefined {
+/** The host of a site as an agent gives it, with or without the rest of an address. */
+export function siteOf(site: string): string | undefined {
   const address = site.trim();
   try {
     const { hostname } = new URL(
