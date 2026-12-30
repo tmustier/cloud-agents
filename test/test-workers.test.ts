@@ -17,8 +17,9 @@ it("fits concurrent workers to the memory available, within the CPU allowance", 
   ] as const) {
     expect(testWorkers("offline", size * gib, 4)).toBe(offline);
     expect(testWorkers("unit", size * gib, 4)).toBe(unit);
-    expect(serializeChecks(size * gib)).toBe(size < 6);
+    expect(serializeChecks(size * gib, 4)).toBe(true);
   }
+  expect(serializeChecks(16 * gib, 4)).toBe(false);
   expect(testWorkers("offline", 0, 4)).toBe(1);
   expect(testWorkers("unit", 4 * gib, 1)).toBe(1);
   expect(testWorkers("offline", 16 * gib, 2)).toBe(2);

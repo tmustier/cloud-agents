@@ -33,13 +33,18 @@ const lock =
   process.platform === "linux" &&
   !process.env["CHECK_LOCKED"] &&
   serializeChecks() &&
-  existsSync("/usr/bin/flock");
+  existsSync("/usr/bin/flock")
+    ? join(tmpdir(), `cloud-agents-check-${process.getuid?.()}.lock`)
+    : undefined;
+if (lock && spawnSync("/usr/bin/flock", ["-n", lock, "true"]).status === 1) {
+  process.stderr.write(
+    `Waiting for another check to finish before ${check}; the two together may run out of memory.\n`,
+  );
+}
 const shell = ["-c", `${command} "$@"`, "sh", ...args];
 const child = spawn(
   lock ? "/usr/bin/flock" : "sh",
-  lock
-    ? ["--close", join(tmpdir(), `cloud-agents-check-${process.getuid?.()}.lock`), "sh", ...shell]
-    : shell,
+  lock ? ["--close", lock, "sh", ...shell] : shell,
   {
     env: lock ? { ...process.env, CHECK_LOCKED: "1" } : process.env,
     stdio: ["inherit", "pipe", "pipe"],
