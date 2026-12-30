@@ -6835,12 +6835,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${BOX}.blur()`);
       await leaves(874);
       await endsBy(741, 874);
-      // As an iPhone had it, which took a keyboard that was gone for one as high as the screen.
-      await leaves(488);
+      // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
       await page.run(`${BOX}.focus()`);
-      await endsBy(400, 488);
       await leaves(-62);
+      await endsBy(400, 488);
+      await page.run(`localStorage.removeItem("keyboard/402x874")`);
+      await endsBy(350, 437);
+      // And with one that was gone, or that another app had opened.
+      await page.run(`${BOX}.blur()`);
       await endsBy(741, 874);
+      await leaves(488);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(741, 874);
+      // It moves the whole page to the caret at each key, unless something fixed holds it.
+      expect(
+        await page.run(`(() => {
+          let at = ${BOX};
+          while (at !== null && getComputedStyle(at).position !== "fixed") {
+            at = at.parentElement;
+          }
+          return at !== null;
+        })()`),
+      ).toEqual({ value: true });
+    });
+  });
+
+  it("has an iPhone leave the page in place when the message box is pressed, with the caret at the press", async () => {
+    const { page, until, during } = await openPage(
+      "/new",
+      { width: 402, height: 874 },
+      `Object.defineProperty(navigator, "userAgent", { value: "iPhone" })`,
+    );
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.run(`${BOX}.focus()`);
+      await page.type("wide words");
+      await page.run(`(() => {
+        ${BOX}.blur();
+        getSelection().removeAllRanges();
+        window.asked = [];
+        const { focus } = HTMLElement.prototype;
+        HTMLElement.prototype.focus = function (options) {
+          window.asked.push(options?.preventScroll === true);
+          return focus.call(this, options);
+        };
+      })()`);
+      const { value: at } = await page.run(`(() => {
+        const words = document.createTreeWalker(${BOX}, NodeFilter.SHOW_TEXT).nextNode();
+        const second = document.createRange();
+        second.setStart(words, "wide ".length);
+        second.setEnd(words, "wide w".length);
+        const { left, top, height } = second.getBoundingClientRect();
+        return { x: left + 1, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(at)) {
+        throw new Error("The words have no place.");
+      }
+      await page.enableTouch();
+      await page.touch("touchStart", Number(at["x"]), Number(at["y"]));
+      await page.touch("touchEnd");
+      await until(`${BOX}.contains(document.activeElement)`);
+      await page.type("X");
+      await until(`${BOX}.textContent.startsWith("wide Xwords")`);
+      expect(await page.run("window.asked")).toEqual({ value: [true, true] });
     });
   });
 

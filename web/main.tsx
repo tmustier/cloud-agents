@@ -45,7 +45,7 @@ import {
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
 import { BackIcon } from "./icons.tsx";
-import { followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
+import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
@@ -552,6 +552,7 @@ ignoreRounds();
 stirClouds();
 
 resizeAboveKeyboard();
+focusInPlace();
 if (window.visualViewport !== null) {
   followKeyboard(window.visualViewport);
 }

@@ -139,8 +139,14 @@ body {
   }
 }
 
-/* Elanor/Base UI portals mount in <body> with z-index: auto, so #root must isolate internal z-indices. */
+/*
+ * Elanor/Base UI portals mount in <body> with z-index: auto, so #root must isolate internal z-indices. It is fixed
+ * because iOS moves the whole page to the caret at each key, wherever it takes that to be under its keyboard, unless
+ * the caret is in something fixed.
+ */
 #root {
+  position: fixed;
+  inset: 0;
   isolation: isolate;
 }
 
