@@ -327,7 +327,7 @@ export async function mailSnapshot(
     connection: connector,
     ...(typeof ownAddress === "string" && {
       isOwnSend: true,
-      from: letter["from"] ?? ownAddress,
+      ...(ownAddress !== "" && { from: letter["from"] ?? ownAddress }),
     }),
     ...(mail !== undefined && { mail }),
     ...(Array.isArray(files) &&

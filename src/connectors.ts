@@ -414,7 +414,7 @@ export class ConnectorProxyPool {
   readonly #asking = new Set<string>();
 
   readonly drafts: DraftFiles | undefined;
-  /** The address that what the owner approves goes out from, when it does through their own sign-in to Gmail. */
+  /** The address that what the owner approves goes out from, when it does through their own sign-in to Gmail; empty when unknown. */
   readonly sendsAsOwner: ((connectorId: string) => Promise<string | undefined>) | undefined;
 
   /** `added` finds a connector that is not built in; `drafts` keeps the files that go into Gmail drafts. */

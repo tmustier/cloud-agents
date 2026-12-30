@@ -793,10 +793,12 @@ export class Agent extends DurableObject<Env> {
         }),
       async (connectorId) => (await this.#control()).connector(connectorId),
       new DraftFiles(this.env.FILES, () => this.#owner()),
-      // A Control from before the last release can't tell, and the email then goes out as it did.
+      // A Control from before the last release tells only that there is one.
       async (connectorId) => {
         const control = await this.#control();
-        return control.senderAddress(connectorId).catch((): string | undefined => undefined);
+        return control
+          .senderAddress(connectorId)
+          .catch(async () => ((await control.hasSender(connectorId)) ? "" : undefined));
       },
     );
     this.sync = new AgentSyncCapability(async () => {
