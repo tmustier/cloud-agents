@@ -17,6 +17,7 @@ import type { EgressLogEntry } from "./egress-policy";
 import { formatError } from "./parse";
 import { mergedIn, pushesIn } from "./pushes";
 import type { Merge, Push } from "./pushes";
+import { parseKept } from "./keep-secret";
 import { sendDraft } from "./gmail-sender";
 import type { DraftToSend, OwnSend } from "./gmail-sender";
 import type { ApprovedCall } from "./approvals";
@@ -368,7 +369,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return exports.Control.getByName(controlNameForOwner(this.ctx.props.owner, this.env.OWNER));
   }
 
-  /** What the sandbox puts in its environment, or a secret to type into a page. Pages in its Chrome must not read this. */
+  /** What the sandbox puts in its environment, and secrets on their way into a page or off one. Pages in its Chrome must not reach this. */
   async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
@@ -401,6 +402,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return typed === undefined
         ? new Response("Not found", { status: 404 })
         : Response.json(typed, { headers: { "cache-control": "no-store" } });
+    }
+    const taken = /^\/kept\/([\w-]+)$/.exec(url.pathname)?.[1];
+    if (taken !== undefined) {
+      const kept = request.method === "POST" ? parseKept(await request.json()) : undefined;
+      if (kept === undefined) {
+        return new Response("Not a secret.", { status: 400 });
+      }
+      const result = await this.#control().keepTaken(agentId, taken, kept);
+      return "said" in result
+        ? new Response(result.said)
+        : new Response(result.error, { status: 409 });
     }
     return new Response(await this.#control().agentSecretExports(agentId), {
       headers: { "cache-control": "no-store" },

@@ -565,6 +565,9 @@ export const api = {
       of,
       PROVIDER_TIMEOUT_MS,
     ),
+  /** Starts a sign-in that an agent asked for. */
+  signInFor: (id: string, of: { agent: string; for: "agents" | "send"; returns: boolean }) =>
+    write<{ authUrl?: string }>(`/connectors/${id}/sign-in`, of, PROVIDER_TIMEOUT_MS),
   disconnectSender: (id: string) => remove(`/connectors/${id}/sender`),
   accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
   addAccount: (id: string) =>

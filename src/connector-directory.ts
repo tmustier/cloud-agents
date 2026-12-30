@@ -108,6 +108,10 @@ const CLOSED: ReadonlyArray<ClosedService> = [
   { name: "GitHub", why: "Agents already use GitHub with the key under Keys." },
 ];
 
+/** A service as people know it; its id for a server that its owner added. */
+export const serviceName = (id: string): string =>
+  [...BUILT_IN, ...SERVICES].find((one) => one.id === id)?.name ?? id;
+
 /** What the page shows: every service by name, and why some can't be connected. */
 export function directory() {
   const services = [

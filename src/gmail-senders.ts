@@ -10,9 +10,12 @@ import {
 } from "./gmail-sender";
 import type { GmailSender, SenderAsk, SenderSetup } from "./gmail-sender";
 import { formatError } from "./parse";
+import type { AskedBy, SignInNews } from "./sign-in-view";
 
 const ASK = "senderAsk:";
-const WHERE = "Your owner can sign in again in Settings, under Connections, Gmail.";
+const WHERE =
+  "connect_account signs in again, or your owner does it from ask_owner's `connect`, or in Settings, under Connections, Gmail.";
+const ALLOWS = "Manage drafts and send the emails you approve, not open your other mail";
 
 type Keep = {
   kv: SyncKvStorage;
@@ -20,6 +23,15 @@ type Keep = {
   read: (connector: string) => string | undefined;
   write: (connector: string, sender: string) => void;
   forget: (connector: string) => void;
+  /** Apps that agents made, until a sign-in through them worked. */
+  apps: {
+    read: (connector: string) => OwnApp | undefined;
+    forget: (connector: string) => void;
+  };
+  /** The address that a connection reaches, when Google says it. */
+  accountOf: (connector: string) => Promise<string | undefined>;
+  /** Tells the agent that asked for a sign-in how it went. */
+  tell: (by: AskedBy, news: SignInNews) => void;
   callbackUrl: () => string;
   /** What a sign-in ends on when it goes back to no page. */
   page: (said: string) => string;
@@ -38,14 +50,20 @@ export class GmailSenders implements DurableObjectCapability {
     return parseSender(this.#keep.read(connector));
   }
 
+  /** The app that a sign-in goes through: the one an agent made for it last, when an agent asks for it. */
+  appOf(connector: string, isForAgent: boolean): OwnApp | undefined {
+    const made = isForAgent ? this.#keep.apps.read(connector) : undefined;
+    return made ?? this.of(connector)?.app;
+  }
+
   /** Starts a sign-in, or says what it needs first. */
   async connect(
     connector: string,
-    { app: given, returnsTo }: { app?: OwnApp; returnsTo?: string },
+    { app: given, returnsTo, by }: { app?: OwnApp; returnsTo?: string; by?: AskedBy },
   ): Promise<{ authUrl: string } | { needsApp: SenderSetup }> {
     const { kv, callbackUrl } = this.#keep;
     const redirectUri = callbackUrl();
-    const app = given ?? this.of(connector)?.app;
+    const app = given ?? this.appOf(connector, by !== undefined);
     if (app === undefined) {
       return { needsApp: { redirectUri, setup: SENDER_SETUP } };
     }
@@ -58,6 +76,7 @@ export class GmailSenders implements DurableObjectCapability {
       app,
       verifier,
       ...(returnsTo !== undefined && { returnsTo }),
+      ...(by !== undefined && { by }),
     };
     kv.put(`${ASK}${state}`, ask);
     return { authUrl };
@@ -69,7 +88,7 @@ export class GmailSenders implements DurableObjectCapability {
   }: Parameters<NonNullable<DurableObjectCapability["onRequest"]>>[0]): Promise<
     Response | undefined
   > {
-    const { kv, write, callbackUrl, page } = this.#keep;
+    const { kv, write, callbackUrl, page, apps, tell } = this.#keep;
     const { pathname, searchParams } = new URL(request.url);
     const key = `${ASK}${searchParams.get("state") ?? ""}`;
     const ask = pathname === "/connectors/callback" ? kv.get<SenderAsk>(key) : undefined;
@@ -88,12 +107,45 @@ export class GmailSenders implements DurableObjectCapability {
         throw new Error(searchParams.get("error") ?? "Google gave no code.");
       }
       const sender = await signedInToSend(ask, code, callbackUrl());
+      await this.#checkAccount(ask, sender);
       write(ask.connector, JSON.stringify(sender));
+      if (apps.read(ask.connector)?.secret === ask.app.secret) {
+        apps.forget(ask.connector);
+      }
+      if (ask.by !== undefined) {
+        tell(ask.by, {
+          connector: ask.connector,
+          service: "Gmail",
+          serviceId: "gmail",
+          purpose: "send",
+          account: sender.address,
+          allows: ALLOWS,
+          where: ask.by.where,
+          at: Date.now(),
+        });
+      }
       return ask.returnsTo === undefined
         ? answer(`What you approve now goes out from ${sender.address}.`, 200)
         : new Response(null, { status: 303, headers: { location: ask.returnsTo } });
     } catch (error) {
+      if (ask.by !== undefined) {
+        const { connector } = ask;
+        tell(ask.by, { connector, service: "Gmail", problem: formatError(error) });
+      }
       return answer(`The Send button could not be set up: ${formatError(error)}`, 400);
+    }
+  }
+
+  // agent-rule (not a user rule): 2026-12-30 — drafts are in the connection's account, so another could send none of them.
+  // When Google doesn't say which that is, an agent can't put another account in place of the one that sends now.
+  async #checkAccount({ connector, by }: SenderAsk, sender: GmailSender): Promise<void> {
+    const reached = await this.#keep.accountOf(connector);
+    const expected = reached ?? (by === undefined ? undefined : this.of(connector)?.address);
+    if (expected !== undefined && expected !== sender.address) {
+      await forgetAtGoogle(sender).catch(() => {});
+      throw new Error(
+        `This connection is to ${expected}, and the sign-in was as ${sender.address}. Sign in as ${expected}.`,
+      );
     }
   }
 

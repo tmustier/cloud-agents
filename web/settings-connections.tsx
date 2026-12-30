@@ -19,6 +19,7 @@ import { isListed } from "./connector-rows.ts";
 import { go, useAction, useRead } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { GitHub } from "./settings-keys.tsx";
+import { keepUnsentApp, unsentApp } from "./unsent-app.ts";
 import { Act, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
@@ -27,6 +28,11 @@ const AGAIN_MS = 2000;
 const NO_SERVICES: Directory = { services: [], closed: [] };
 
 const serviceOf = (row: ConnectorStatusRow): string => row.service ?? row.id;
+/** What was typed into the form for its app before its owner left the page. */
+const typedFor = (id: string, purpose: "agents" | "send"): OwnApp | undefined => {
+  const unsent = unsentApp();
+  return unsent?.id === id && unsent.purpose === purpose ? unsent.app : undefined;
+};
 const isConnected = ({ state }: ConnectorStatusRow): boolean => state === "ready";
 const isSettled = ({ state }: ConnectorStatusRow): boolean =>
   ["ready", "authenticating", "failed", "not connected"].includes(state);
@@ -73,7 +79,14 @@ export function Connections({
 }) {
   const { value: rows, refresh } = connectors;
   const { value: directory = NO_SERVICES, problem: noDirectory } = services;
-  const [needed, setNeeded] = useState<{ id: string; service: string; app: NeededApp }>();
+  const [needed, setNeeded] = useState<{ id: string; service: string; app: NeededApp } | undefined>(
+    () => {
+      const unsent = unsentApp();
+      return unsent?.purpose === "agents"
+        ? { id: unsent.id, service: unsent.service, app: unsent.setup }
+        : undefined;
+    },
+  );
   /** The one of the directory whose key is asked for. */
   const [keyed, setKeyed] = useState<string>();
   const [adding, setAdding] = useState<"service" | "server">();
@@ -120,6 +133,7 @@ export function Connections({
       await refresh();
       return;
     }
+    keepUnsentApp(undefined);
     setNeeded(undefined);
     if (authUrl !== undefined) {
       location.assign(authUrl);
@@ -150,8 +164,11 @@ export function Connections({
     needed?.id === row.id && (
       <OwnAppForm
         needed={needed.app}
+        typed={typedFor(row.id, "agents")}
+        onType={(app) => keepUnsentApp({ ...row, purpose: "agents", setup: needed.app, app })}
         give={(app) => connect(row, { app })}
         onClose={() => {
+          keepUnsentApp(undefined);
           setNeeded(undefined);
           void api.disconnect(row.id).then(refresh);
         }}
@@ -181,6 +198,7 @@ export function Connections({
             value={stateOf(row)}
             isToDo={isSettled(row) && !isConnected(row)}
             icon={<ServiceIcon id={serviceOf(row)} />}
+            startsOpen={typedFor(row.id, "send") !== undefined}
             below={appForm({ id: row.id, service: serviceOf(row) })}
           >
             {(close) =>
@@ -393,19 +411,34 @@ function Sender({
   address: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const [setup, setSetup] = useState<SenderSetup>();
+  const [setup, setSetup] = useState<SenderSetup | undefined>(() => {
+    const unsent = unsentApp();
+    return unsent?.purpose === "send" && unsent.id === id ? unsent.setup : undefined;
+  });
   const signIn = async (app?: OwnApp) => {
     const { authUrl, needsApp } = await api.connectSender(id, {
       ...(app !== undefined && { app }),
       returns: !isOnHomeScreen,
     });
     if (authUrl !== undefined) {
+      keepUnsentApp(undefined);
       location.assign(authUrl);
     }
     setSetup(needsApp);
   };
   if (setup !== undefined) {
-    return <SenderForm setup={setup} give={signIn} onClose={() => setSetup(undefined)} />;
+    return (
+      <SenderForm
+        setup={setup}
+        typed={typedFor(id, "send")}
+        onType={(app) => keepUnsentApp({ id, purpose: "send", setup, app })}
+        give={signIn}
+        onClose={() => {
+          keepUnsentApp(undefined);
+          setSetup(undefined);
+        }}
+      />
+    );
   }
   return address === undefined ? (
     <>

@@ -2334,6 +2334,45 @@ button.view-head:active,
   opacity: 1;
 }
 
+/* What a sign-in gives, and to whom. */
+.allowed {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  inline-size: 100%;
+  margin: 0;
+}
+
+.allowed > * {
+  margin: 0;
+  padding-block: 10px;
+  border-block-end: var(--line);
+}
+
+.allowed > dt {
+  padding-inline-end: 16px;
+  color: var(--quiet);
+}
+
+.allowed > dd {
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.signed-in > .allowed {
+  padding-inline: 14px;
+  border-block-start: var(--line);
+  font-size: var(--text-dense);
+}
+
+.signed-in > .allowed > :nth-last-child(-n + 2) {
+  border: 0;
+}
+
+.signed-in .logo {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
 .view > figcaption {
   padding: 10px 14px 12px;
   border-block-start: var(--line);

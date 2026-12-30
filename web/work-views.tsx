@@ -14,7 +14,7 @@ import { ChevronIcon, DesktopIcon, FilesIcon } from "./icons.tsx";
 import { LiveDesktopContext } from "./live-desktop.ts";
 import { Notice } from "./notice.tsx";
 
-type Shown = {
+export type Shown = {
   id: string;
   /** Another member's agent, through whom its files are read. */
   shared: string | undefined;
@@ -22,7 +22,7 @@ type Shown = {
   updatedBy: string | undefined;
 };
 
-function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
+export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
   const { value: view, problem } = useRead(
     useCallback(async () => {
       const response = await fetch(fileUrl(id, shared));

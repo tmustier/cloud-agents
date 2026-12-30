@@ -272,6 +272,7 @@ export function Chat({
       asks.length === 1 &&
       asks[0] !== undefined &&
       asks[0].secret === undefined &&
+      asks[0].connect === undefined &&
       !hasShown(asks[0])
         ? lastSent(rows)
         : undefined,

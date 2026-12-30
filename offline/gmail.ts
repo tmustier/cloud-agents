@@ -388,7 +388,7 @@ export async function answerSender(request: Request): Promise<Response> {
       form.get("code") === "unticked"
         ? "openid"
         : "openid https://www.googleapis.com/auth/gmail.compose",
-    id_token: `head.${btoa(JSON.stringify({ email: "Ada@example.com" }))}.signature`,
+    id_token: `head.${btoa(JSON.stringify({ email: form.get("code") === "other" ? "Bob@example.com" : "Ada@example.com" }))}.signature`,
   });
 }
 

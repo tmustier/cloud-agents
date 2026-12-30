@@ -114,6 +114,8 @@ export type Row =
 			readonly title: string;
 			readonly more: string;
 			readonly at: number | undefined;
+			/** What the platform shows with it. */
+			readonly files?: readonly TimelineFile[];
 	  }
 	| Call;
 
@@ -248,7 +250,14 @@ export function rowsOf(
 			}
 			if (entry.source === "webhook" || entry.source === "schedule" || entry.source === "watchdog") {
 				const news = newsOf(text, entry.source);
-				rows.push({ kind: "event", key: `${entry.id}`, from: entry.author ?? entry.source, ...news, at: entry.at });
+				rows.push({
+					kind: "event",
+					key: `${entry.id}`,
+					from: entry.author ?? entry.source,
+					...news,
+					at: entry.at,
+					...(entry.files !== undefined && entry.files.length > 0 && { files: entry.files }),
+				});
 				continue;
 			}
 			const agent = entry.source === "agent" ? senderOf(textOf(entry.parts)) : undefined;
@@ -463,6 +472,10 @@ export function withSteps(rows: readonly Row[]): Shown[] {
 		}
 		close();
 		shown.push(row);
+		if (row.kind === "event" && row.files !== undefined) {
+			const { files } = row;
+			shown.push(...madeRow(row.key, { changes: [], files, pictures: [], agents: [], asked: [] }));
+		}
 	}
 	close();
 	return shown;

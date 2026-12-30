@@ -49,6 +49,17 @@ export type AskedSecret = {
 	readonly link?: string | undefined;
 };
 
+export type AskedSignIn = {
+	readonly connector: string;
+	readonly purpose: "agents" | "send";
+	/** The name of the service. */
+	readonly service?: string | undefined;
+	/** Which of the directory it is. */
+	readonly serviceId?: string | undefined;
+	/** The ID of the app it goes through. */
+	readonly client?: string | undefined;
+};
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
@@ -61,6 +72,8 @@ export type AgentAsk = {
 	readonly shows?: ShownFile | undefined;
 	/** The secret it asks for (`SecretAsk` in the Worker), which its owner fills in on a form. */
 	readonly secret?: AskedSecret | undefined;
+	/** The sign-in it asks for (`ConnectAsk` in the Worker), which its owner does from a card. */
+	readonly connect?: AskedSignIn | undefined;
 };
 
 /** An agent in the Worker's list (`GET /agents`). */

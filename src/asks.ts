@@ -3,6 +3,8 @@ import { isLivePage } from "./live-page.ts";
 import { formatError, isJsonObject } from "./parse.ts";
 import { parseSecretAsk } from "./secret-ask.ts";
 import type { SecretAsk } from "./secret-ask.ts";
+import { parseConnectAsk } from "./connect-ask.ts";
+import type { ConnectAsk } from "./connect-ask.ts";
 
 /** A picture or a web page that shows what a question or an option is about. */
 export type Shown = { id: string; name: string; contentType: string; size: number };
@@ -28,6 +30,8 @@ export type Ask = {
   shows?: Shown;
   /** The secret it asks for, which its owner fills in on a form in place of options. */
   secret?: SecretAsk;
+  /** The sign-in it asks for, which its owner does from a card in place of options. */
+  connect?: ConnectAsk;
   at: number;
 };
 
@@ -155,6 +159,18 @@ function readAsk(
       return new Error(`"${question}": ${formatError(error)}`);
     }
   }
+  if (given["connect"] !== undefined) {
+    if (["options", "pick", "shows", "secret"].some((name) => given[name] !== undefined)) {
+      return new Error(
+        `"${question}" asks for a sign-in, so it has no options, pick, shows or secret`,
+      );
+    }
+    try {
+      ask.connect = parseConnectAsk(given["connect"]);
+    } catch (error) {
+      return new Error(`"${question}": ${formatError(error)}`);
+    }
+  }
   const same = before.find(
     (one) =>
       one.question === question &&
@@ -162,6 +178,8 @@ function readAsk(
       one.pick === ask.pick &&
       one.shows?.id === ask.shows?.id &&
       JSON.stringify(one.secret) === JSON.stringify(ask.secret) &&
+      one.connect?.connector === ask.connect?.connector &&
+      one.connect?.purpose === ask.connect?.purpose &&
       one.options.length === options.length &&
       options.every((option, index) => isSameOption(one.options[index], option)),
   );
@@ -297,11 +315,12 @@ export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
 /** The questions as an agent's owner reads them where there is no page. */
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
-    .map(({ question, why, options, pick, secret }, index) =>
+    .map(({ question, why, options, pick, secret, connect }, index) =>
       [
         `**${asks.length > 1 ? `${index + 1}. ` : ""}${question}**`,
         ...(why === undefined ? [] : [why]),
         ...(secret === undefined ? [] : ["Open the conversation to add it there."]),
+        ...(connect === undefined ? [] : ["Open the conversation to sign in there."]),
         ...options.map(({ label, about, effect }) => {
           const words = [about, effect].filter((one) => one !== undefined).join(" ");
           return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;

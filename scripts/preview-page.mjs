@@ -213,6 +213,27 @@ const agents = [
       },
     ],
   }),
+  agent("connect", "Send button for Gmail", 4 * MINUTE, {
+    unread: true,
+    needsYou: "question",
+    activity: "Asks you to sign in to Google",
+    replies: [],
+    asks: [
+      {
+        id: "sender",
+        question: "Sign in to Google for your Send button?",
+        why: "Google wants your passkey, which I don't have.",
+        options: [],
+        connect: {
+          connector: "gmail",
+          purpose: "send",
+          service: "Gmail",
+          serviceId: "gmail",
+          client: "506412907731-8h2k1v.apps.googleusercontent.com",
+        },
+      },
+    ],
+  }),
   agent("forecast", "Forecast screen", 6 * MINUTE, {
     repo: APP,
     unread: true,
