@@ -3426,15 +3426,23 @@ export class Control extends DurableObject<Env> {
     return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
+  #watched(ids?: ReadonlyArray<string>) {
+    const watched = this.#watches.addresses(ids);
+    for (const { agentId, url } of [
+      ...this.#workerWatches.all(ids),
+      ...this.#runnerWatches.all(ids),
+    ]) {
+      watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
+    }
+    return watched;
+  }
+
   #rowsById(owner: string): Map<string, AgentRecord> {
     const { cursor, ids } = this.#listChanges.since(
       this.#listed?.owner === owner ? this.#listed.cursor : undefined,
     );
     if (ids === undefined || this.#listed === undefined) {
-      const watched = this.#watches.addresses();
-      for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
-        watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
-      }
+      const watched = this.#watched();
       const landed = this.#landings.book.all();
       const rows = new Map<string, AgentRecord>();
       for (const row of this.#listRows(owner, undefined)) {
@@ -3449,16 +3457,12 @@ export class Control extends DurableObject<Env> {
       this.#listed = { owner, cursor, rows };
     } else if (ids.length > 0) {
       const { rows } = this.#listed;
+      const watched =
+        this.#detailsChanged.size === 0 ? undefined : this.#watched([...this.#detailsChanged]);
       for (const row of this.#listRows(owner, ids)) {
         const fresh = this.#detailsChanged.has(row.id);
         const prior = rows.get(row.id);
-        const watches = fresh
-          ? [
-              ...this.#watches.list(row.id),
-              ...this.#workerWatches.all(row.id),
-              ...this.#runnerWatches.all(row.id),
-            ].map(({ url }) => url)
-          : prior?.watches;
+        const watches = fresh ? watched?.get(row.id) : prior?.watches;
         const landings = fresh ? this.#landings.book.all(row.id).get(row.id) : prior?.landings;
         rows.set(row.id, {
           ...this.#agentRecord(row),
@@ -3502,11 +3506,11 @@ export class Control extends DurableObject<Env> {
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
-    const archived = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt).flatMap(
-      (root) => this.archiveAgentTree(owner, root).archived,
-    );
-    for (const id of archived) {
-      if (this.agent(owner, id)?.portals !== undefined) {
+    const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
+    const archived = quiet.map(({ id }) => id);
+    this.#markArchived(owner, archived);
+    for (const { id, portals } of quiet) {
+      if (portals !== undefined) {
         await exports.Agent.getByName(id).closePortals();
       }
     }
@@ -3755,18 +3759,37 @@ export class Control extends DurableObject<Env> {
   /** What an archive of this family would stop, from the last reports. */
   archivePlan(owner: string, rootId: string) {
     const tree = this.agentTree(owner, rootId);
-    const rows = new Map(this.#listRows(owner, tree).map((row) => [row.id, row]));
+    const rows = this.ctx.storage.sql
+      .exec<
+        Pick<
+          AgentSqlRow,
+          "id" | "name" | "status" | "pending_approvals" | "schedules" | "portals" | "created_at"
+        >
+      >(
+        `SELECT id, name, status, pending_approvals, schedules, portals, created_at FROM agents
+        WHERE owner = ? AND id IN (SELECT value FROM json_each(?))`,
+        owner,
+        JSON.stringify(tree),
+      )
+      .toArray();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const watched = this.#watched(tree);
     const family = tree.flatMap((id) => {
-      const row = rows.get(id);
+      const row = byId.get(id);
       if (row === undefined) {
         return [];
       }
-      const watches = [
-        ...this.#watches.list(id),
-        ...this.#workerWatches.all(id),
-        ...this.#runnerWatches.all(id),
-      ].map((watch) => watch.url);
-      return [{ ...this.#agentRecord(row), watches }];
+      return [
+        {
+          id,
+          name: row.name,
+          status: parseRunState(row.status),
+          pendingApprovals: row.pending_approvals ?? 0,
+          createdAt: row.created_at,
+          watches: watched.get(id) ?? [],
+          ...wakesOf(row.schedules, this.env.PORTAL_DOMAIN === "" ? null : row.portals),
+        },
+      ];
     });
     const members = family.map(({ id, name, status, pendingApprovals }) => ({
       id,
@@ -3798,6 +3821,11 @@ export class Control extends DurableObject<Env> {
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
+    this.#markArchived(owner, tree);
+    return { archived: tree, busy: [] };
+  }
+
+  #markArchived(owner: string, tree: ReadonlyArray<string>): void {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
@@ -3808,7 +3836,6 @@ export class Control extends DurableObject<Env> {
       );
       this.#listChanges.change(id);
     }
-    return { archived: [...tree], busy: [] };
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
@@ -4753,10 +4780,24 @@ function routeAgent(row: RouteRow): RouteAgent {
   };
 }
 
+function wakesOf(schedules: string | null, portals: string | null) {
+  const record: Pick<AgentRecord, "schedules" | "portals"> = {};
+  if (schedules !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
+    record.schedules = JSON.parse(schedules);
+  }
+  if (portals !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
+    record.portals = JSON.parse(portals);
+  }
+  return record;
+}
+
 function toAgentRecord(row: AgentSqlRow): AgentRecord {
   const record: AgentRecord = {
     ...routeAgent(row),
     ...(row.sandbox_egress === "proxy" && { sandboxEgress: row.sandbox_egress }),
+    ...wakesOf(row.schedules, row.portals),
     requester: row.requester ?? row.owner,
     name: row.name,
     task: row.task,
@@ -4826,14 +4867,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.project !== null && row.project_name !== null) {
     record.project = { id: row.project, name: row.project_name };
-  }
-  if (row.schedules !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
-    record.schedules = JSON.parse(row.schedules);
-  }
-  if (row.portals !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
-    record.portals = JSON.parse(row.portals);
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);

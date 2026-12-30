@@ -1,3 +1,4 @@
+import { watchFilter } from "./sql";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
@@ -149,22 +150,16 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   /** The addresses each agent watches. */
-  addresses(): Map<string, Array<string>> {
+  addresses(agents?: ReadonlyArray<string>): Map<string, Array<string>> {
     const found = new Map<string, Array<string>>();
-    for (const { agentId, url } of this.#all()) {
+    for (const { agentId, url } of this.#all(agents)) {
       found.set(agentId, [...(found.get(agentId) ?? []), url]);
     }
     return found;
   }
 
   list(agentId: string): Array<Watch> {
-    return this.#sql
-      .exec<WatchRow>(
-        "SELECT * FROM github_watches WHERE agent_id = ? ORDER BY created_at",
-        agentId,
-      )
-      .toArray()
-      .map(watchOf);
+    return this.#all(agentId);
   }
 
   /** Ends the agent's watch of `url`, or all of them. */
@@ -364,9 +359,10 @@ export class GitHubWatches extends LifecycleCapability {
     }
   }
 
-  #all(): Array<Watch> {
+  #all(agents?: string | ReadonlyArray<string>): Array<Watch> {
+    const { where, values } = watchFilter(agents);
     return this.#sql
-      .exec<WatchRow>("SELECT * FROM github_watches ORDER BY created_at")
+      .exec<WatchRow>(`SELECT * FROM github_watches ${where} ORDER BY created_at`, ...values)
       .toArray()
       .map(watchOf);
   }
