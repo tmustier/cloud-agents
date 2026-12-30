@@ -110,7 +110,7 @@ fi`;
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
 
-/** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
+/** The knowledge base snapshot a sandbox mounts on first use: a squashfs image of the store with its search index. */
 export { KB_OBJECT, KB_TARBALL };
 
 export type EgressBinding = (init: { props: EgressProps }) => ReturnType<MachineNetwork["egress"]>;
