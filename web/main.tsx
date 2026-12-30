@@ -142,27 +142,30 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
 const AWAY_MS = 10 * 60_000;
 
 /** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
-function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersion: number): void {
-  const isOpening = useRef(location.pathname === "/");
-  const [readAt, setReadAt] = useState(() => (wasBootedFresh() ? -1 : 0));
+function useOpensOnFocus(
+  isHome: boolean,
+  items: ReadonlyArray<Item>,
+  isReady: boolean,
+  listVersion: number,
+): boolean {
+  const [readAt, setReadAt] = useState(() => (!isHome ? undefined : wasBootedFresh() ? -1 : 0));
   useEffect(() => {
     let hiddenAt = Infinity;
     const look = () => {
       if (document.visibilityState === "hidden") {
         hiddenAt = Date.now();
       } else if (Date.now() - hiddenAt > AWAY_MS) {
-        isOpening.current = true;
-        setReadAt(listVersion);
+        setReadAt(location.pathname === "/" ? listVersion : undefined);
       }
     };
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   }, [listVersion]);
   useEffect(() => {
-    // Once its owner does something, the page stays where they are, however late the list comes.
-    const stay = () => {
-      isOpening.current = false;
-    };
+    if (readAt === undefined) {
+      return undefined;
+    }
+    const stay = () => setReadAt(undefined);
     const kinds = ["pointerdown", "keydown", "wheel"];
     for (const kind of kinds) {
       window.addEventListener(kind, stay, { capture: true, passive: true });
@@ -172,18 +175,18 @@ function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersi
         window.removeEventListener(kind, stay, { capture: true });
       }
     };
-  }, []);
-  const needs = items.some(({ kind }) => kind !== "result");
+  }, [readAt]);
+  const opens =
+    isHome && readAt !== undefined && isReady && items.some(({ kind }) => kind !== "result");
+  if (readAt !== undefined && (!isHome || (isReady && !opens && listVersion > readAt))) {
+    setReadAt(undefined);
+  }
   useLayoutEffect(() => {
-    if (!isOpening.current || !isReady) {
-      return;
-    }
-    // What was kept from before may not know yet of what came since.
-    isOpening.current = !needs && listVersion <= readAt;
-    if (needs && location.pathname === "/") {
+    if (opens && location.pathname === "/") {
       showInstead("/focus");
     }
-  }, [needs, isReady, listVersion, readAt]);
+  }, [opens]);
+  return opens;
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
@@ -380,13 +383,22 @@ function Page() {
     }),
     [items.length, sections, agents, now],
   );
-  useOpensOnFocus(items, agents !== undefined, listVersion);
-  useMediaAhead(items, focusAt);
-  const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const opensOnFocus = useOpensOnFocus(
+    route.path === "/",
+    items,
+    agents !== undefined,
+    listVersion,
+  );
+  const shown = opensOnFocus ? "focus" : route.place;
+  useMediaAhead(items, shown, focusAt);
+  const under = shown ?? (narrow ? lastPlace() : "threads");
+  if (under !== "focus" && focusAt !== undefined) {
+    setFocusAt(undefined);
+  }
   const isReady = agents !== undefined || problem !== undefined;
   const listNeeded = useListNeeded(!narrow || (under === "threads" && isReady));
-  const isOver = route.place === undefined;
-  const isInside = route.path !== "/";
+  const isOver = shown === undefined;
+  const isInside = shown !== "threads";
   useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {

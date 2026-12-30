@@ -2372,6 +2372,13 @@ img[data-awaited] {
   opacity: 0;
 }
 
+.grid-wait {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 125cqi;
+}
+
 :is(.recording, .view, .side > button):has(> img[data-awaited]) {
   background: var(--semantic-color-background-skeleton);
 }

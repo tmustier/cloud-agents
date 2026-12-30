@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AgentAsk, AgentRow, ShownFile } from "../clients/pi-roam/agent-row.ts";
+import type { AgentAsk, ShownFile } from "../clients/pi-roam/agent-row.ts";
 import { filesIn } from "../clients/pi-roam/chat-model.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
 import type { PictureSize } from "../src/picture-size.ts";
@@ -7,7 +7,8 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { fileUrl } from "./api.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
-import { askedOf } from "./shown.ts";
+import type { Place } from "./places.ts";
+import { askedOf, hasShown } from "./shown.ts";
 import { briefNow, readSinceAsked } from "./since-asked.ts";
 
 /** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
@@ -26,8 +27,7 @@ type Kept = { media: Media; bytes: number; users: number; image: HTMLImageElemen
 
 const held = new Map<string, Kept>();
 const coming = new Map<string, Promise<Media | undefined>>();
-let wanted: Array<string> = [];
-let reading = 0;
+const reading = new Set<Promise<Media | undefined>>();
 let signedIn = 0;
 
 export const mediaNow = (src: string): Media | undefined => held.get(src)?.media;
@@ -62,7 +62,12 @@ async function read(src: string): Promise<Media | undefined> {
   if (!blob.type.startsWith("video/")) {
     image = new Image();
     image.src = url;
-    await image.decode();
+    try {
+      await image.decode();
+    } catch {
+      URL.revokeObjectURL(url);
+      return undefined;
+    }
   }
   if (during !== signedIn) {
     URL.revokeObjectURL(url);
@@ -87,7 +92,11 @@ export function readMedia(src: string): Promise<Media | undefined> {
   }
   const next = read(src)
     .catch(() => undefined)
-    .finally(() => coming.delete(src));
+    .finally(() => {
+      if (coming.get(src) === next) {
+        coming.delete(src);
+      }
+    });
   coming.set(src, next);
   return next;
 }
@@ -126,20 +135,23 @@ export function useMedia(src: string): Media | undefined {
   return media;
 }
 
-/** Reads these ahead a few at a time, in this order, instead of any that were still to come. */
-function readEachAhead(next: ReadonlyArray<string>): void {
-  wanted = [...new Set(next)].filter((src) => !held.has(src) && !coming.has(src));
-  while (reading < AT_ONCE && wanted.length > 0) {
-    void readNext();
+async function readEachAhead(files: ReadonlySet<string>, signal: AbortSignal): Promise<void> {
+  const done = [];
+  for (const src of files) {
+    while (!signal.aborted && !held.has(src) && !coming.has(src) && reading.size >= AT_ONCE) {
+      await Promise.race(reading);
+    }
+    if (signal.aborted) {
+      return;
+    }
+    if (!held.has(src)) {
+      const read = readMedia(src);
+      reading.add(read);
+      done.push(read);
+      void read.then(() => reading.delete(read));
+    }
   }
-}
-
-async function readNext(): Promise<void> {
-  reading += 1;
-  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
-    await readMedia(next);
-  }
-  reading -= 1;
+  await Promise.all(done);
 }
 
 type Sent = Pick<TimelineFile | ShownFile, "id" | "contentType" | "size">;
@@ -172,54 +184,103 @@ function shownBy(ask: AgentAsk): Array<ShownFile> {
   return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
 }
 
-function filesOn({ agent, kind }: Pick<Item, "agent" | "kind">): Array<string> {
+function filesOn({ agent, kind }: Item): Set<string> {
   const brief = briefNow(agent.id);
-  const asked = kind === "questions" ? (agent.asks ?? []).flatMap(shownBy) : [];
-  return aheadOf(
-    [
-      ...asked,
-      ...madeFiles(brief?.before),
-      ...madeFiles(brief?.made),
-      ...(brief?.asked?.files ?? []),
-    ],
-    agent.access === undefined ? undefined : agent.id,
+  const questions = kind === "questions" ? (agent.asks ?? []) : [];
+  const sent =
+    kind === "said" || kind === "result" || (kind === "questions" && !questions.some(hasShown));
+  return new Set(
+    aheadOf(
+      [
+        ...questions.flatMap(shownBy),
+        ...(sent ? madeFiles(brief?.before) : []),
+        ...(brief?.asked?.files ?? []),
+        ...(sent ? madeFiles(brief?.made) : []),
+      ],
+      agent.access === undefined ? undefined : agent.id,
+    ),
   );
 }
 
-const next = (items: ReadonlyArray<Item>, at: string | undefined): ReadonlyArray<Item> => {
+export function cardsAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): ReadonlyArray<Item> {
+  if (place !== "focus") {
+    return place === "threads" ? items.slice(0, 1) : [];
+  }
   const from = Math.max(
     items.findIndex(({ key }) => key === at),
     0,
   );
   return items.slice(from, from + CARDS_AHEAD);
-};
+}
+
+/** Finishes the card in view before spending the connection on later cards. */
+export async function readCards(
+  cards: ReadonlyArray<Item>,
+  inFocus: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const [index, card] of cards.entries()) {
+    if (signal.aborted) {
+      return;
+    }
+    if (card.kind === "missed") {
+      continue;
+    }
+    const known = filesOn(card);
+    const first = readEachAhead(known, signal);
+    await readSinceAsked(card.agent, inFocus && index === 0);
+    if (signal.aborted) {
+      return;
+    }
+    const added = filesOn(card);
+    for (const src of known) {
+      added.delete(src);
+    }
+    await Promise.all([first, readEachAhead(added, signal)]);
+  }
+}
 
 /** Has what the card `at` in Focus and those after it show ready before they are looked at. */
-export function useMediaAhead(items: ReadonlyArray<Item>, at?: string): void {
-  const cards = next(items, at);
+export function useMediaAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): void {
+  const cards = cardsAhead(items, place, at);
   const key = cards.map((item) => `${item.key} ${item.agent.updatedAt}`).join("\n");
   useEffect(() => {
-    let isLeft = false;
+    if (!key) {
+      return undefined;
+    }
+    let looking: AbortController | undefined;
+    const stop = () => looking?.abort();
     const look = () => {
-      if (!isLeft) {
-        readEachAhead(cards.flatMap(filesOn));
+      stop();
+      if (document.visibilityState === "visible") {
+        looking = new AbortController();
+        void readCards(cards, place === "focus", looking.signal);
       }
     };
     look();
-    const agents = new Map<string, AgentRow>(cards.map(({ agent }) => [agent.id, agent]));
-    for (const agent of agents.values()) {
-      void readSinceAsked(agent).then(look);
-    }
+    const forgets = onForget(stop);
+    document.addEventListener("visibilitychange", look);
     return () => {
-      isLeft = true;
+      stop();
+      forgets.delete(stop);
+      document.removeEventListener("visibilitychange", look);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` changes with what the cards show, and the list is new at each reading of it.
-  }, [key]);
+  }, [key, place]);
 }
 
 onForget(() => {
   signedIn += 1;
-  wanted = [];
+  coming.clear();
+  reading.clear();
   for (const { media } of held.values()) {
     URL.revokeObjectURL(media.url);
   }
