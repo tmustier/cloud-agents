@@ -863,15 +863,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     expect(await (await signIn("unticked")).text()).toContain("tick that box");
     await gmailIs({ sender: null });
-    if (PICTURES !== undefined) {
-      const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
-      await settings.during(async () => {
-        await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
-        await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
-        await settings.shows("Client secret");
+    const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Client secret");
+      if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
-      });
-    }
+      }
+      await settings.page.run(`navigator.clipboard.writeText = async () => {
+        throw new DOMException("Clipboard denied", "NotAllowedError");
+      }`);
+      await settings.press(".how-to button[data-copy-state]");
+      await settings.shows("copy it manually");
+      await settings.shows(`${worker.url}/connectors/callback`);
+    });
     const back = await signIn("fine");
     expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?sends=gmail`);
     await gmailIs({ sender: "ada@example.com" });
