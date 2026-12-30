@@ -531,6 +531,7 @@ main > .place {
   pointer-events: none;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+  transform: translateX(var(--drift, 0));
 }
 
 .flyer > :is(.busy, .flyer-name) {
@@ -797,33 +798,6 @@ main > .place {
   .cloud-button > [data-hop] > svg {
     animation: bar-hop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 2;
   }
-
-  .flyer {
-    animation: drift 14s ease-in-out infinite alternate var(--loops, running);
-  }
-
-  /* agent-default (not a user rule): 2026-12-30 — how long a round of the balls takes here: slower than in a list, and no two alike. */
-  .sky .busy {
-    --round: 2s;
-  }
-
-  .sky > :nth-child(2) .busy {
-    --round: 1.7s;
-  }
-
-  .sky > :nth-child(3) .busy {
-    --round: 2.3s;
-  }
-
-  .sky > :nth-child(2) {
-    /* WebKit can't accelerate alternate-reverse. Start one leg into alternate instead. */
-    animation-duration: 18s;
-    animation-delay: -18s;
-  }
-
-  .sky > :nth-child(3) {
-    animation-duration: 21s;
-  }
 }
 
 @keyframes card-in {
@@ -846,16 +820,6 @@ main > .place {
 
   70% {
     transform: translateY(3px);
-  }
-}
-
-@keyframes drift {
-  from {
-    transform: translateX(-8px);
-  }
-
-  to {
-    transform: translateX(12px);
   }
 }
 

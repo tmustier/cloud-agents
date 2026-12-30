@@ -4977,17 +4977,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("gives a working row its juggling only while it is in sight", async () => {
+  it("has a working row juggle, catch its balls and keep still, and juggle only while it is in sight", async () => {
     await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
     const { page, until, during } = await openPage("/", { width: 402, height: 780 });
     await during(async () => {
       const cloud = `document.querySelector(".list .row .sign .busy")`;
-      const loops = `${cloud}?.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations === Infinity)`;
-      const juggles = `${loops}?.length >= 5 && ${loops}.every(a => a.playState === "running")`;
+      const moves = `${cloud}?.getAnimations({ subtree: true })`;
+      const juggles = `${moves}?.length >= 6 && ${moves}.every(a => a.playState === "running" && a.effect.getTiming().iterations === 1)`;
+      const places = `[...${cloud}.querySelectorAll(".balls > i, .paws > i")].map(one => getComputedStyle(one).translate).join()`;
+      await until(`${moves}?.length === 0`);
+      const { value: held } = await page.run(places);
+      await until(juggles);
+      expect((await page.run(places)).value).not.toBe(held);
+      await until(`${cloud}.dataset.tada === ""`);
+      await until(`${moves}.length === 0 && document.getAnimations().length === 0`);
+      expect((await page.run(places)).value).toBe(held);
+      await until(`${cloud}.dataset.tada === undefined`);
       await until(juggles);
       await page.resize({ width: 402, height: 60 });
       await until(`${cloud}.getBoundingClientRect().top > innerHeight`);
-      await until(`${loops}.length === 0`);
+      await until(`${moves}.length === 0`);
+      const { value: stayed } = await page.run(
+        `new Promise((done) => {
+          const since = performance.now();
+          const look = () => {
+            if (${moves}.length > 0) {
+              done(false);
+            } else if (performance.now() - since > 9000) {
+              done(true);
+            } else {
+              setTimeout(look, 100);
+            }
+          };
+          look();
+        })`,
+      );
+      expect(stayed).toBe(true);
       await page.resize({ width: 402, height: 780 });
       await until(juggles);
     });

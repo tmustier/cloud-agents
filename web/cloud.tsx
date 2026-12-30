@@ -48,8 +48,8 @@ function Layer({ of, children }: { of?: string; children: ReactNode }) {
 export type BusyFace = "busy" | "glad" | "startled";
 
 /**
- * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and in the sky
- * its eyes follow the balls over its head.
+ * The cloud for an agent at work, as small as a letter or in the sky of Focus: it holds its three balls up, and
+ * `cloud-acts.ts` has it juggle them now and then, in the sky with eyes that follow them.
  */
 export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
@@ -59,6 +59,7 @@ export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
       </Layer>
       <Layer of={face === "glad" ? "eyes" : "eyes blink"}>
         {face === "glad" ? <path className="face" d={FACES.news} /> : <SmallEyes />}
+        {face === "busy" && <path className="face proud" d={FACES.news} />}
         {face === "startled" && <circle cx="50" cy="63" r="4" fill="var(--cloud-eyes)" />}
       </Layer>
       <Paws />
@@ -354,7 +355,13 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   }, [justWoke]);
   const mood = isAsleep ? "asleep" : justWoke ? "glad" : "open";
   return (
-    <div className="napping" data-flip-id="foot" data-mood={mood} aria-hidden="true">
+    <div
+      ref={seenWhileInSight}
+      className="napping"
+      data-flip-id="foot"
+      data-mood={mood}
+      aria-hidden="true"
+    >
       <div>
         <Cloud mood={mood} />
       </div>

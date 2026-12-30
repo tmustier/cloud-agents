@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { isJuggling, juggle, juggleAt, stopJuggling } from "./cloud-acts.ts";
 import { BusyCloud } from "./cloud.tsx";
 import type { BusyFace } from "./cloud.tsx";
 import { ticks } from "./haptics.ts";
@@ -83,10 +84,13 @@ function Flyer({ name, isStill }: { name: string; isStill: boolean }) {
     hop(cloud);
     if (drops) {
       dropBalls(cloud);
-    } else {
+      stopJuggling(cloud);
+    } else if (isJuggling(cloud)) {
       throwHigh(cloud, count);
+    } else {
+      juggle(cloud);
     }
-    juggleAt(cloud, drops ? 1 : 1 + count * FASTER);
+    juggleAt(cloud, 1 + count * FASTER);
     clearTimeout(timer.current);
     timer.current = setTimeout(
       () => {
@@ -151,14 +155,6 @@ function dropBalls(cloud: HTMLElement): void {
     delay: DROPPED_MS,
     duration: 260,
   });
-}
-
-function juggleAt(cloud: HTMLElement, rate: number): void {
-  for (const animation of cloud.getAnimations({ subtree: true })) {
-    if (animation.effect?.getComputedTiming().iterations === Infinity) {
-      animation.updatePlaybackRate(rate);
-    }
-  }
 }
 
 // agent-default (not a user rule): 2026-12-30 — how long the big cloud hides behind the card when it is poked.

@@ -57,15 +57,15 @@ A card can be judged without opening its thread:
 
 **Going between cards.** Swipe left for the next card and right for the one before (90 px, or a flick with 200 ms carry), or press the pager arrows, `J` or `K`. The pager shows dots up to eight cards, then “N of M”. Swiping past a card settles nothing. From the first card, swiping right opens the menu. Once a card is settled, the first unpassed card comes next, then those that were passed.
 
-**The sky.** Up to three agents at work drift behind the card, juggling at their own pace with eyes that follow the balls. When Focus is all clear, each shows its name underneath. They respond to touch and mouse:
+**The sky.** Up to three agents at work drift behind the card. Each holds a ball up in either paw and has a third on its head; every ten seconds or so they lower them, juggle a round at their own pace with eyes that follow the balls, send the last one high, catch it on the head and show all three, glad for a moment. When Focus is all clear, each shows its name underneath. They respond to touch and mouse:
 
-- Tapping a cloud makes it throw its balls higher. Further taps within a second speed it up, and on the fifth tap it drops them, looks startled, and gets new ones.
+- Tapping a cloud that holds its balls makes it juggle at once; one that juggles throws them higher. Further taps within a second speed it up, and on the fifth tap it drops them, looks startled, and gets new ones.
 - Dragging picks a cloud up; letting go flings it in front of the card, bouncing off the edges, other clouds and the big cloud before floating back.
 - The big cloud watches a thrown cloud and hops when bumped. Tapped, it hops (or ducks behind the card and peeks back out). Pressed and held, it squashes flatter with scrunched eyes; letting go pops it back with a gust that scatters the little clouds.
 
 None of this settles or opens anything, and with reduced motion the clouds keep still.
 
-**Clouds at rest.** Clouds anywhere blink one at a time at their own moments, and those that ask take turns waving. Screens covered by another view stay still.
+**Clouds at rest.** All that clouds do by themselves happens in the same four seconds or so, anywhere in the app: those at work juggle, each blinks at a moment of its own, one that asks waves, those that wait breathe, and the sleeping one at the foot of the list breathes out a z. Then all keep still for seven seconds, but for one blink half way, so that a phone’s screen can rest (`docs/battery/README.md`). A cloud at work that comes into sight juggles at once if the last time is over a second and a half ago. Screens covered by another view stay still.
 
 **Starting from Focus.** On a phone, the `+` button sits under the card in the same spot as in Threads: tap to open New agent, hold or slide up to pick a project, or pull left to talk (using “Choose for me”, then switching to Threads once sent). Back returns to Focus. The `+` and pager make room while writing in a card’s reply box. On a wide screen, `+` is in the list bar beside Search.
 

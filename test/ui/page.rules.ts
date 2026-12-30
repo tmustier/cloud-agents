@@ -21,6 +21,16 @@ declare global {
   }
 }
 
+const movesElement = (effect: AnimationEffect | null): effect is KeyframeEffect =>
+  effect !== null && "target" in effect;
+
+/** What the clouds do by themselves now and then (`web/cloud-acts.ts`), which is no sign that the page still settles. */
+const CLOUDS = ".small-cloud, .napping, .flyer";
+const isCloudsOwn = ({ effect }: Animation) =>
+  movesElement(effect) && effect.target?.closest(CLOUDS) != null;
+const settles = (one: Animation) =>
+  one.effect?.getComputedTiming().iterations !== Infinity && !isCloudsOwn(one);
+
 const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
 const labelOf = (one: HTMLElement) =>
   (one.getAttribute("aria-label") ?? (one.innerText || one.className)).slice(0, 40);
@@ -214,7 +224,7 @@ const fingerPress = registerCustomAction(
           (animation) =>
             !previous.has(animation) &&
             animation.playState === "running" &&
-            animation.effect?.getComputedTiming().iterations !== Infinity &&
+            settles(animation) &&
             !("transitionProperty" in animation),
         ) ||
       shown() !== before;
@@ -628,10 +638,7 @@ const outOfLine = extract(({ document }) => {
   if (list === null || list.getBoundingClientRect().width === 0) {
     return [];
   }
-  // The dots of an agent at work never rest.
-  const isMoving = document
-    .getAnimations()
-    .some((one) => one.effect?.getComputedTiming().iterations !== Infinity);
+  const isMoving = document.getAnimations().some(settles);
   if (isMoving) {
     return [];
   }
@@ -699,11 +706,7 @@ const plusOverRow = extract(({ document }) => {
   if (list.scrollTop + list.clientHeight < list.scrollHeight - 1) {
     return false;
   }
-  if (
-    list
-      .getAnimations({ subtree: true })
-      .some((one) => one.effect?.getComputedTiming().iterations !== Infinity)
-  ) {
+  if (list.getAnimations({ subtree: true }).some(settles)) {
     return false;
   }
   const bottom = plus.getBoundingClientRect().top;
@@ -725,9 +728,6 @@ const juggling = extract(
 /** Thomas, 29 December 2026, of three in one chat: "lotta clouds". */
 export const onlyTheChatsOwnAgentJuggles = always(() => juggling.current <= 1);
 
-const movesElement = (effect: AnimationEffect | null): effect is KeyframeEffect =>
-  effect !== null && "target" in effect;
-
 const costlyLoops = extract(({ document }) =>
   document
     .getAnimations()
@@ -741,10 +741,7 @@ const costlyLoops = extract(({ document }) =>
       const isDrawing = target?.namespaceURI === "http://www.w3.org/2000/svg";
       const direction = one.effect?.getTiming().direction;
       const runsBackwards = direction === "reverse" || direction === "alternate-reverse";
-      const alteredRate =
-        one.playbackRate !== 1 &&
-        !one.pending &&
-        !target?.closest('.flyer .busy[data-face="glad"]');
+      const alteredRate = one.playbackRate !== 1 && !one.pending;
       return target !== null && (isDrawing || !isSeen || runsBackwards || alteredRate)
         ? [target.outerHTML.slice(0, 120)]
         : [];
@@ -757,6 +754,26 @@ const costlyLoops = extract(({ document }) =>
  * https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/ca/GraphicsLayerCA.cpp#L1313
  */
 export const endlessMotionIsCheap = always(() => costlyLoops.current.length === 0);
+
+const restlessClouds = extract(({ document }) =>
+  document
+    .getAnimations()
+    .filter(
+      (one) =>
+        one.effect?.getComputedTiming().iterations === Infinity &&
+        isCloudsOwn(one) &&
+        movesElement(one.effect) &&
+        one.effect.target?.closest(".loading") == null,
+    )
+    .map((one) => (movesElement(one.effect) ? one.effect.target?.className : "") ?? ""),
+);
+
+/**
+ * Thomas, 31 December 2026: "cloud actually catches the balls, pauses naturally, and then throws them back up". An
+ * iPhone's screen rests only while no animation exists, so a cloud has none that never ends
+ * (`docs/battery/README.md`). The one that shows while something loads goes with it.
+ */
+export const cloudsComeToRest = always(() => restlessClouds.current.length === 0);
 
 const appClouds = extract(({ document, window }) =>
   window.innerWidth >= 860

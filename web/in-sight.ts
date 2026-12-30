@@ -1,3 +1,5 @@
+import { cloudShows } from "./cloud-acts.ts";
+
 /**
  * WebKit's compositor on iOS goes on working for an endless animation that is out of sight, also once it is paused: in an
  * iPhone simulator a list whose juggling rows were below the fold kept `backboardd` at 9 to 10 mW, and at none when
@@ -9,6 +11,9 @@ const watcher =
     : new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
           target.toggleAttribute("data-seen", isIntersecting);
+        }
+        if (entries.some((one) => one.isIntersecting && one.target.matches(".busy"))) {
+          cloudShows();
         }
       });
 

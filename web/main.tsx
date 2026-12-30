@@ -29,6 +29,7 @@ import { awaitingWriter } from "./draft.ts";
 import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
 import type { SignedOut } from "./owner.ts";
 import { Notice } from "./notice.tsx";
+import { startClouds } from "./cloud-acts.ts";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
@@ -65,7 +66,7 @@ import { note } from "./note.ts";
 import { followRecording } from "./recording.ts";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette, useListNeeded } from "./palette.tsx";
-import { ignoreRounds, stirClouds } from "./stirring.ts";
+import { ignoreRounds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
@@ -680,7 +681,7 @@ function Account() {
 followAppearance();
 keepShell();
 ignoreRounds();
-stirClouds();
+startClouds();
 followRecording();
 
 resizeAboveKeyboard();
