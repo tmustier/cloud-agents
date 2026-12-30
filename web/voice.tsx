@@ -11,7 +11,7 @@ import { ticks } from "./haptics.ts";
 import { record, voiceSamples, wav } from "./record.ts";
 import { forgetRecording, keepInterrupted, useLeftRecording, wordsIn } from "./spoken.ts";
 import { useHeld } from "./held.tsx";
-import { recordingOwner } from "./microphone-owner.ts";
+import { ownerSignal } from "./owner.ts";
 import type { useMicrophoneOwner } from "./microphone-owner.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
@@ -313,7 +313,6 @@ export function useVoice(options: Voice) {
     if (current.current || speechSession.current) {
       return;
     }
-    const person = recordingOwner();
     let interrupted = false;
     const release = options.own("recording", () => {
       interrupted = true;
@@ -391,7 +390,7 @@ export function useVoice(options: Voice) {
         cancel();
       }
       if (interrupted && audio !== undefined) {
-        keepInterrupted(person, audio, report, boxId);
+        keepInterrupted(ownerSignal, audio, report, boxId);
       }
     }
   };

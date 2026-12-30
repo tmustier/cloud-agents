@@ -131,16 +131,13 @@ export class Question<T> {
     return this.isFinal && this.known().value !== undefined;
   }
 
-  /** For when another person or nobody is signed in: what was asked before is not heard any more, and asked anew for a screen that shows it. */
+  /** For when the person is signed out: what was asked before is not heard any more. */
   #forget(): void {
     this.#asked += 1;
     this.#answered = this.#asked;
     this.#underway = undefined;
     this.#known = { value: undefined, isWhole: false, problem: undefined, isAsked: false };
     this.#tell({});
-    if (this.#listeners.size > 0) {
-      this.again();
-    }
   }
 
   #tell(change: Partial<Known<T>>): void {

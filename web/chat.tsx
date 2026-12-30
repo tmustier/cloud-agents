@@ -1123,16 +1123,18 @@ export function Chat({
         written: message,
         body: bodyWith(uploadedIn(message)),
       });
+    const signal = written === undefined ? undefined : holdNow(written);
     const deliver = async (waits: (why: string) => void) => {
       try {
         const ids = (await files?.()) ?? [];
         await ready;
         await decided;
         const body = bodyWith(ids);
-        const ask = () => api.send(id, body);
+        const ask = (attempt?: AbortSignal) => api.send(id, body, attempt);
         if (written === undefined) {
           await ask();
         } else {
+          signal?.throwIfAborted();
           holdNow(withArrived(written));
           await sendHeld(key, ask, (why) => {
             waits(why);
@@ -1141,7 +1143,7 @@ export function Chat({
           });
         }
       } catch (error) {
-        letGo(key);
+        letGo(key, signal?.reason ?? error);
         reply?.failed();
         onLiveBusy?.(reportedBusy);
         throw error;
@@ -1152,11 +1154,7 @@ export function Chat({
         reply.delivered();
       }
     };
-    return send(
-      { key, text, brings },
-      deliver,
-      written === undefined ? undefined : holdNow(written),
-    );
+    return send({ key, text, brings }, deliver, signal);
   };
   const orReport = async (sent: Promise<void>) => {
     try {

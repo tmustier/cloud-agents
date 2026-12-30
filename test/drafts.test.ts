@@ -92,7 +92,9 @@ describe("a draft on the page", () => {
     worker.fails = true;
     drafts.storeDraft("a", ["Unsaved"]);
     await vi.runAllTimersAsync();
-    drafts.forgetSavedDrafts();
+    drafts.forgetSavedDrafts("ada");
+    expect(drafts.storedDraft("a")).toEqual([]);
+    drafts.resumeDrafts("ada");
     expect(drafts.storedDraft("a")).toEqual(["Unsaved"]);
     worker.fails = false;
     drafts.saveDrafts();

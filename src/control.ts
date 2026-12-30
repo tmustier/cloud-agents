@@ -23,6 +23,7 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { ImageCooling } from "./image-cooling";
 import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
@@ -382,6 +383,7 @@ export class Control extends DurableObject<Env> {
   readonly #approvalAlerts: ApprovalAlertJobs;
   readonly #slackCards: SlackCards;
   readonly #imagePacking: ImagePacking;
+  readonly #imageCooling: ImageCooling;
   readonly #secrets: SecretStore;
   readonly #keepTickets: KeepTickets;
   readonly #details: DetailsStore;
@@ -534,6 +536,9 @@ export class Control extends DurableObject<Env> {
     this.#imagePacking = new ImagePacking(ctx.storage.sql, ctx.storage.kv, {
       pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
     });
+    this.#imageCooling = new ImageCooling(ctx.storage.sql, ctx.storage.kv, {
+      cool: (agentId, all) => exports.Agent.getByName(agentId).coolImages(all),
+    });
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
       .use(this.#senders)
@@ -543,7 +548,8 @@ export class Control extends DurableObject<Env> {
       .use(this.#landings)
       .use(this.#jobWatches)
       .use(this.#slackCards)
-      .use(this.#imagePacking);
+      .use(this.#imagePacking)
+      .use(this.#imageCooling);
     void ctx.blockConcurrencyWhile(async () => {
       const ensureColumn = ensureColumns(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
@@ -3569,6 +3575,20 @@ export class Control extends DurableObject<Env> {
     return archived;
   }
 
+  /** Moves all images of an agent archived long enough that its files go to R2, where they are cheaper to keep. */
+  async #coolAllImages(id: string): Promise<void> {
+    try {
+      const agent = exports.Agent.getByName(id);
+      let more = true;
+      while (more) {
+        more = await agent.coolImages(true);
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "images_not_cooled", id, error: formatError(error) }));
+    }
+  }
+
   async #deleteOldBackups(owner: string): Promise<void> {
     if (this.#isDeletingBackups) {
       return;
@@ -3576,7 +3596,9 @@ export class Control extends DurableObject<Env> {
     this.#isDeletingBackups = true;
     try {
       for (const id of withOldBackups(this.ctx.storage.sql, owner, Date.now())) {
-        if (await exports.Agent.getByName(id).deleteBackups()) {
+        const agent = exports.Agent.getByName(id);
+        await this.#coolAllImages(id);
+        if (await agent.deleteBackups()) {
           this.ctx.storage.sql.exec(
             "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
             Date.now(),

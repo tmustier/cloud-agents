@@ -3,8 +3,20 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { fileMark, imageMark } from "../src/image-marks.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
+import { ownerSignal, stillSignedInHere } from "./owner.ts";
 import { wordsAfter } from "./shown.ts";
-import { dropUnsent, leaveUnsentToTab, namesIn, putUnsentJson, unsentOf } from "./unsent.ts";
+import {
+  dropUnsent,
+  inTab,
+  parkWriting,
+  pickUpWriting,
+  putDraft,
+  writtenJson,
+  tabNames,
+  namesIn,
+  putUnsentJson,
+  unsentOf,
+} from "./unsent.ts";
 
 /** `code` is what the comment is about: the line of a diff, or the words that `place` marks in a file the agent sent. */
 export type CommentChip = {
@@ -219,7 +231,7 @@ function read(key: string): Kept | undefined {
     return latest;
   }
   try {
-    const kept: unknown = JSON.parse(sessionStorage.getItem(PREFIX + key) ?? "null");
+    const kept: unknown = JSON.parse(inTab(PREFIX + key) ?? "null");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `write` puts these keys there.
     return kept === null ? undefined : (kept as Kept);
   } catch {
@@ -228,23 +240,27 @@ function read(key: string): Kept | undefined {
 }
 
 function write(key: string, kept: Kept | undefined): void {
-  const json = JSON.stringify(kept);
-  if (json === undefined) {
-    sessionStorage.removeItem(PREFIX + key);
-  } else {
-    sessionStorage.setItem(PREFIX + key, json);
+  if (!stillSignedInHere()) {
+    return;
   }
   const box = boxes.get(key);
   if (box) {
     box.latest = kept;
   }
-  if (kept === undefined || kept.isSaved) {
+  if (kept === undefined) {
+    putDraft(PREFIX + key, undefined);
+    dropUnsent(UNSENT + key);
+    return;
+  }
+  const json = writtenJson(kept);
+  putDraft(PREFIX + key, json);
+  if (kept.isSaved) {
     dropUnsent(UNSENT + key);
   } else if (kept.pending === undefined) {
     putUnsentJson(UNSENT + key, json);
   } else {
     const { pending: _, ...draft } = kept;
-    putUnsentJson(UNSENT + key, JSON.stringify(draft));
+    putUnsentJson(UNSENT + key, writtenJson(draft));
   }
 }
 
@@ -283,7 +299,7 @@ export const draftRevision = (key: string) => read(key)?.revision ?? "";
 function save(key: string): Promise<void> {
   clearTimeout(due.get(key));
   due.delete(key);
-  if ((held.get(key) ?? 0) > 0) {
+  if (ownerSignal.aborted || (held.get(key) ?? 0) > 0) {
     return Promise.resolve();
   }
   const already = saving.get(key);
@@ -324,7 +340,7 @@ function save(key: string): Promise<void> {
 
 function saveSoon(key: string): void {
   clearTimeout(due.get(key));
-  if ((held.get(key) ?? 0) === 0) {
+  if (!ownerSignal.aborted && (held.get(key) ?? 0) === 0) {
     due.set(
       key,
       setTimeout(() => void save(key), SAVE_MS),
@@ -400,6 +416,22 @@ export async function holdDraft(key: string): Promise<() => void> {
     }
   };
 }
+
+/** Whether a message on its way still needs a chip that undo also brought back to the editor. */
+export function isFileSending(key: string, id: string): boolean {
+  const active = flying.get(key);
+  return (
+    active !== undefined &&
+    (read(key)?.pending?.some(
+      (one) => active.has(one.key) && fileChipsOf(one.message).some((chip) => chip.id === id),
+    ) ??
+      false)
+  );
+}
+
+/** This tab’s copy of a send, including files that arrived while it waited for its turn. */
+export const pendingMessage = (key: string, id: string): Message | undefined =>
+  read(key)?.pending?.find((one) => one.key === id)?.message;
 
 /**
  * Keeps `message` in this tab while it is on its way, apart from the draft, so that it is neither lost with a
@@ -559,20 +591,43 @@ export async function newerDraft(
 }
 
 const keysHere = (): Array<string> =>
-  namesIn(sessionStorage).flatMap((name) =>
-    name.startsWith(PREFIX) ? [name.slice(PREFIX.length)] : [],
-  );
+  [...tabNames()].flatMap((name) => (name.startsWith(PREFIX) ? [name.slice(PREFIX.length)] : []));
 
-/** Forgets the drafts the Worker has. What it could not be given yet stays, for as long as this tab does. */
-export function forgetSavedDrafts(): void {
-  leaveUnsentToTab();
+export const awaitingWriter = (): boolean =>
+  [...tabNames()].some((name) => name.startsWith("waiting/"));
+let resumed: string | undefined;
+
+/** What the Worker could not be given stays in this tab, for that writer's next sign-in. */
+export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
+  resumed = undefined;
+  for (const timer of due.values()) {
+    clearTimeout(timer);
+  }
+  due.clear();
   counts.clear();
   reads.clear();
+  boxes.clear();
+  flying.clear();
+  held.clear();
+  saving.clear();
   for (const key of keysHere()) {
     const kept = read(key);
-    if (kept?.isSaved === true && kept.leaving === undefined && kept.pending === undefined) {
-      write(key, undefined);
+    if (
+      kept?.isSaved === true &&
+      kept.leaving === undefined &&
+      kept.pending === undefined &&
+      kept.offered === undefined
+    ) {
+      sessionStorage.removeItem(PREFIX + key);
     }
+  }
+  parkWriting(owner, leavesDevice);
+}
+
+export function resumeDrafts(owner?: string): void {
+  if (owner === undefined || resumed !== owner) {
+    resumed = owner;
+    pickUpWriting(owner);
   }
 }
 

@@ -9,7 +9,7 @@ type Sql = {
 
 // agent-default (not a user rule): 2026-12-28 — Thomas agreed to 30 days after archiving, or sooner; a week is when Amp
 // deletes an idle machine.
-const BACKUPS_KEPT_MS = 7 * 24 * 3_600_000;
+export const BACKUPS_KEPT_MS = 7 * 24 * 3_600_000;
 // agent-default (not a user rule): 2026-12-28 — agents whose backups are deleted at a time, as each one's object wakes for it.
 const DELETED_AT_ONCE = 20;
 

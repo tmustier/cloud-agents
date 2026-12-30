@@ -77,6 +77,20 @@ export function open(event: MouseEvent<HTMLButtonElement>): void {
   viewer.open({ pictures, index: images.findIndex((image) => pressed.contains(image)) }, pressed);
 }
 
+/** An attachment thumbnail, from the same cache as the picture beside the message. */
+export function ChipPicture({
+  src,
+  alt,
+  onError,
+}: {
+  src: string;
+  alt: string;
+  onError?: () => void;
+}) {
+  const media = useMedia(src);
+  return <img src={media?.url} data-src={src} alt={alt} draggable={false} onError={onError} />;
+}
+
 /** A picture that takes its room before it is there, and is drawn at once when the page has read it already. */
 export function Picture({
   src,

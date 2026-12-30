@@ -5,7 +5,19 @@ import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, Workspace } from "./api.ts";
-import { forgetSavedDrafts } from "./draft.ts";
+import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
+import {
+  canPersist,
+  confirmOwner,
+  departure,
+  ownerSignal,
+  reserveSession,
+  SESSION,
+  session,
+  stillSignedInHere,
+  readDeviceSession,
+} from "./owner.ts";
+export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
 import { namesIn } from "./unsent.ts";
 
 type Place = { row: string | undefined; top: number; through?: number | undefined };
@@ -39,7 +51,6 @@ const NOTED_MS = 60_000;
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
 const LIST = `${PREFIX}list/1`;
-const SESSION = `${PREFIX}list-session`;
 const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
@@ -75,71 +86,51 @@ let bootedChatId: string | undefined;
 const hasDevice = (): boolean => typeof document !== "undefined";
 
 let notedAt = 0;
-type ListSession = { id: string; owner?: string };
-let session: ListSession | undefined;
-let onDevice = false;
-
-function sessionHere(): boolean {
-  return session !== undefined && readJson<ListSession>(SESSION)?.id === session.id;
-}
-
 function startSession(owner: string | undefined): void {
   const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
   if (previous !== undefined && previous !== owner) {
     clearDevice();
-    forgetSavedDrafts();
+    forgetSavedDrafts(previous);
     notedAt = 0;
-    session = undefined;
   }
-  if (session === undefined || owner === undefined || session.owner !== owner) {
-    session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
-    writeJson(SESSION, session);
-    onDevice = sessionHere();
+  if (session === undefined || session.owner !== owner) {
+    reserveSession(owner);
+  }
+  resumeDrafts(owner);
+}
+
+/** Reserves the sign-in before the first request, including when there was no bootstrap. */
+function beginListRead(): void {
+  if (session === undefined && hasDevice() && stillSignedInHere()) {
+    startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
   }
 }
 
-/** Reserves the sign-in that a request started under, including the first one after signing back in. */
-export function beginListRead(): void {
-  if (session === undefined && hasDevice()) {
-    session = readJson<ListSession>(SESSION);
-    onDevice = session !== undefined;
-    if (session === undefined) {
-      startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
-    }
-  }
-}
-
-/** A sign-out in another tab invalidates both a read in flight and the list already on screen. */
-export function stillSignedInHere(): boolean {
-  if (onDevice && !sessionHere()) {
-    forgetLocally();
-    return false;
-  }
-  return true;
-}
-
-/** Notes that the Worker just answered whoever is signed in, which is what the device may keep something for. */
+/** A different owner starts with a fresh page, rather than inheriting any of this one's work. */
 export function noteSignedIn(owner?: string): void {
-  if (!hasDevice()) {
+  if (!hasDevice() || !stillSignedInHere(owner)) {
     return;
   }
-  if (owner !== undefined && session?.owner !== owner && sessionHere()) {
-    startSession(owner);
+  if (owner !== undefined) {
+    confirmOwner(owner);
+    resumeDrafts(owner);
   }
-  if (Date.now() - notedAt > NOTED_MS && sessionHere()) {
+  if (Date.now() - notedAt > NOTED_MS && canPersist()) {
     notedAt = Date.now();
     writeJson(SIGNED_IN_AT, notedAt);
   }
 }
 
-function clearDevice(): void {
+function clearDevice(keepReservation = false): void {
   for (const name of namesIn(localStorage).filter(isKept)) {
-    localStorage.removeItem(name);
+    if (!keepReservation || name !== SESSION) {
+      localStorage.removeItem(name);
+    }
   }
 }
 
 function readJson<T>(key: string): T | undefined {
-  if (!hasDevice()) {
+  if (!hasDevice() || ownerSignal.aborted) {
     return undefined;
   }
   try {
@@ -152,7 +143,7 @@ function readJson<T>(key: string): T | undefined {
 }
 
 function writeJson(key: string, value: unknown): void {
-  if (!hasDevice()) {
+  if (!canPersist()) {
     return;
   }
   try {
@@ -216,7 +207,7 @@ export function endOf(known: Known, reserved = 0): Known {
 function persistChatNow(id: string): void {
   clearTimeout(pendingPersist.get(id));
   pendingPersist.delete(id);
-  if (!hasDevice()) {
+  if (!canPersist()) {
     return;
   }
   const chat = chats.get(id);
@@ -276,31 +267,36 @@ if (typeof document !== "undefined") {
       persistChatNow(id);
     }
   };
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      flushChats();
-    }
-  });
-  window.addEventListener("pagehide", flushChats);
-  window.addEventListener("storage", ({ key }) => {
-    if (key === SESSION || key === null) {
-      stillSignedInHere();
-    }
-  });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "hidden") {
+        flushChats();
+      }
+    },
+    { signal: ownerSignal },
+  );
+  window.addEventListener("pagehide", flushChats, { signal: ownerSignal });
 }
 
 function ensureBoot(): void {
-  if (bootRead || typeof document === "undefined") {
+  if (bootRead || typeof document === "undefined" || ownerSignal.aborted) {
     return;
   }
   bootRead = true;
-  if (Date.now() - (readJson<number>(SIGNED_IN_AT) ?? 0) > SIGNED_IN_MS) {
-    clearDevice();
+  readDeviceSession();
+  const last = readJson<number>(SIGNED_IN_AT);
+  if (last === undefined || Date.now() - last > SIGNED_IN_MS) {
+    const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
+    if (last !== undefined || previous === undefined) {
+      forgetSavedDrafts(previous);
+    }
+    clearDevice(last === undefined);
+    readDeviceSession();
   }
-  session = readJson<ListSession>(SESSION);
-  onDevice = session !== undefined;
   const element = document.querySelector("#boot");
   if (element === null) {
+    resumeDrafts(session?.owner);
     return;
   }
   const raw = element.textContent;
@@ -312,7 +308,9 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
-      startSession(boot.workspace?.me?.owner);
+      startSession(
+        boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
+      );
       storeList({
         agents: boot.agents,
         approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
@@ -390,6 +388,9 @@ export function keep(
   updatedAt?: number,
   persists: "soon" | "now" | "never" = "soon",
 ): void {
+  if (ownerSignal.aborted) {
+    return;
+  }
   const place = chats.get(id)?.place;
   chats.delete(id);
   chats.set(
@@ -580,6 +581,9 @@ export function storedList(): SavedList | undefined {
 }
 
 export function storeList(list: SavedList): void {
+  if (ownerSignal.aborted) {
+    return;
+  }
   savedList = list;
   changedListAt = Date.now();
   if (hasDevice() && document.visibilityState === "hidden") {
@@ -594,7 +598,7 @@ function flushList(): void {
   const current = readJson<number>(SAVED_AT);
   const savedAt = changedListAt;
   changedListAt = undefined;
-  if (!sessionHere() || (current !== undefined && current > savedAt)) {
+  if (!canPersist() || (current !== undefined && current > savedAt)) {
     return;
   }
   try {
@@ -624,6 +628,7 @@ export function storedWorkspace(): Workspace | undefined {
 }
 
 export function storeWorkspace(workspace: Workspace): void {
+  noteSignedIn(workspace.me.owner);
   writeJson(WORKSPACE, workspace);
 }
 
@@ -689,33 +694,20 @@ export function dropDeviceAnswers(): boolean {
   return wasUsed;
 }
 
-const forgets = new Set<() => void>();
-
-/** Has `forget` run too when the person is signed out. */
-export const onForget = (forget: () => void): Set<() => void> => forgets.add(forget);
-
-/** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
-export function forgetAll(): void {
-  forgetLocally();
-  if (hasDevice()) {
+ownerSignal.addEventListener("abort", () => {
+  const elsewhere = departure?.elsewhere === true;
+  forgetSavedDrafts(session?.owner, !elsewhere);
+  if (hasDevice() && !elsewhere) {
     clearDevice();
   }
-  forgetSavedDrafts();
-}
-
-function forgetLocally(): void {
   dropWarm();
-  for (const forget of forgets) {
-    forget();
-  }
+  ahead.clear();
   for (const timer of pendingPersist.values()) {
     clearTimeout(timer);
   }
   pendingPersist.clear();
   wanted = [];
   savedList = undefined;
-  session = undefined;
-  onDevice = false;
   changedListAt = undefined;
   readDeviceList = true;
   bootedAt = 0;
@@ -723,7 +715,7 @@ function forgetLocally(): void {
   chats.clear();
   chatVersions.clear();
   notedAt = 0;
-}
+});
 
 /** Clears cached chats after reading a timeline event when another tab or action needs it. */
 export { readTimelineEvents };

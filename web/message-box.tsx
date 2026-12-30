@@ -27,7 +27,7 @@ import {
   toSend,
   fileChipsOf,
 } from "./draft.ts";
-import type { Message, MessageChip } from "./draft.ts";
+import type { FileChip, Message, MessageChip } from "./draft.ts";
 import { FileChipView } from "./file-chip.tsx";
 import { useFileDrop } from "./file-drop.ts";
 import { ticks } from "./haptics.ts";
@@ -46,7 +46,15 @@ import { useVoice } from "./voice.tsx";
 import { useMicrophoneOwner } from "./microphone-owner.ts";
 import type { SpeechChat } from "./voice.tsx";
 import type { TimelineFile } from "../src/timeline.ts";
-import { arrivedIds, startUpload, stopUpload, sizeOf, useUploads, withArrived } from "./uploads.ts";
+import {
+  arrivedIds,
+  startUpload,
+  stopUpload,
+  restoreUploads,
+  shownFile,
+  useUploads,
+  withArrived,
+} from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
 
@@ -82,14 +90,6 @@ const chipsOf = (picked: ReadonlyArray<File>) =>
 
 const saidIn = (message: Message): string =>
   JSON.stringify([toSend(message).text, fileChipsOf(message).map(({ id }) => id)]);
-
-const shownOf = (message: Message): Array<TimelineFile> =>
-  fileChipsOf(message).map(({ id, label, type, file }) => ({
-    id: file?.id ?? id,
-    name: label,
-    contentType: file?.contentType ?? type ?? "",
-    size: file?.size ?? sizeOf(id),
-  }));
 
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
@@ -224,10 +224,11 @@ export function MessageBox({
   }, [focused, actionsRef]);
 
   const attach = ({ chip, file }: ReturnType<typeof chipsOf>[number]) =>
-    startUpload(chip.id, file, { draft, to: uploadTo });
-  const withoutChip = (id: string) => {
+    startUpload(chip, file, { draft, to: uploadTo });
+  const withoutChip = (chip: FileChip) => {
+    stopUpload(chip);
     isTouched.current = true;
-    setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== id));
+    setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
   };
 
   const { text } = toSend(message);
@@ -270,7 +271,7 @@ export function MessageBox({
           if (isOpen.current) {
             voice.recover(result);
             setFailed(problemOf(error));
-            withoutChip(chip.id);
+            withoutChip(chip);
           }
         });
       }
@@ -308,7 +309,7 @@ export function MessageBox({
     const written = message;
     const said = saidIn(written);
     const files = () => arrivedIds(written);
-    const brings = shownOf(written);
+    const brings = fileChipsOf(written).map(shownFile);
     const retry = retryDraft(draft);
     const key = retry && saidIn(retry.message) === said ? retry.key : crypto.randomUUID();
     isTouched.current = true;
@@ -368,21 +369,17 @@ export function MessageBox({
         isTouched.current = true;
         setFailed(undefined);
         for (const chip of details.removedChips) {
-          stopUpload(chip.id);
+          if (chip.kind === "file") {
+            stopUpload(chip);
+          }
         }
+        restoreUploads(next);
         setMessage(next);
       }}
       toText={(value) => toSend(value).text}
       renderChip={(chip) =>
         chip.kind === "file" ? (
-          <FileChipView
-            chip={chip}
-            to={uploadTo}
-            onRemove={() => {
-              stopUpload(chip.id);
-              withoutChip(chip.id);
-            }}
-          />
+          <FileChipView chip={chip} to={uploadTo} onRemove={() => withoutChip(chip)} />
         ) : (
           <MessageChipView chip={chip} />
         )

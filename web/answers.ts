@@ -4,6 +4,7 @@ import type { UsageReport } from "../src/usage.ts";
 import { parseSignedIn } from "../src/sign-in-view.ts";
 import { parseDesktopView, parseFileView } from "../src/work-views.ts";
 import { api } from "./api.ts";
+import { fetchForOwner } from "./owner.ts";
 import { Question } from "./question.ts";
 import { isReadOnce, usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
@@ -60,7 +61,7 @@ async function readBills(month: string, note: (bills: Bills) => void): Promise<B
 const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) =>
   each((url: string) => {
     const read = async (): Promise<View> => {
-      const response = await fetch(url);
+      const response = await fetchForOwner(url);
       const view = response.ok ? parse(await response.json()) : undefined;
       if (view === undefined) {
         throw new Error("This couldn’t be loaded.");
@@ -83,7 +84,7 @@ export const answers = {
   profiles: kept("profiles", api.profiles),
   sandbox: kept("sandbox", api.sandboxProvider),
   runners: kept("runners", api.runners),
-  person: kept("person", api.whoami),
+  person: kept("person", () => api.whoami()),
   workspace: kept("workspace", api.workspace),
   repositories: kept("repositories", async () =>
     (await api.repositories()).map(({ repo }) => repo),

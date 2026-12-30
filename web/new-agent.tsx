@@ -244,18 +244,20 @@ export function NewAgent({
       key,
       shown,
       async () => {
-        if (kept !== undefined) {
-          hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
-        }
+        const held =
+          kept === undefined
+            ? undefined
+            : hold({ kind: "say", key, written: kept, body: bodyWith(uploadedIn(kept)), row });
         const body = bodyWith((await files?.()) ?? []);
         await ready;
         if (kept === undefined) {
           return api.say(body);
         }
+        held?.throwIfAborted();
         hold({ kind: "say", key, written: withArrived(kept), body, row });
         return sendHeld(
           key,
-          () => api.say(body),
+          (signal) => api.say(body, signal),
           (why) => shown.waits(why, key),
         );
       },
@@ -322,10 +324,11 @@ export function NewAgent({
         draftRevision: draftRevision("new"),
       };
     };
+    let held: AbortSignal | undefined;
     const asked = async () => {
       if (kept !== undefined) {
         const body = await bodyWith(uploadedIn(kept));
-        hold({ kind: "start", key, written: kept, body, row });
+        held = hold({ kind: "start", key, written: kept, body, row });
       }
       const ids = (await files?.()) ?? [];
       await ready;
@@ -334,7 +337,13 @@ export function NewAgent({
     starting.current = startAgent(shown, asked, {
       brings,
       ...(kept !== undefined && {
-        held: { key, now: () => ({ row, written: withArrived(kept) }) },
+        held: {
+          key,
+          now: () => {
+            held?.throwIfAborted();
+            return { row, written: withArrived(kept) };
+          },
+        },
       }),
     });
     try {

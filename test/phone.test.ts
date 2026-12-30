@@ -7,7 +7,6 @@ import {
   claimWarmStream,
   endOf,
   fetchAhead,
-  forgetAll,
   keep,
   kept,
   setPlace,
@@ -171,7 +170,7 @@ describe("chats kept for another visit", () => {
     expect(kept("b")?.timeline.live).toEqual(live);
   });
 
-  it("hands off a stream warmed on touch-down and aborts superseded ones", () => {
+  it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = () => new Promise(() => {});
     try {
@@ -188,9 +187,12 @@ describe("chats kept for another visit", () => {
       expect(third?.id).toBe("w3");
       third?.controller.abort();
 
-      warmStream("w4");
-      forgetAll();
-      expect(claimWarmStream("w4")).toBeUndefined();
+      // Signing out ends a page for good, so it has one of its own here.
+      vi.resetModules();
+      const page = await import("../web/kept.ts");
+      page.warmStream("w4");
+      page.forgetAll();
+      expect(page.claimWarmStream("w4")).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -340,7 +342,6 @@ describe("chats that are ready before they are opened", () => {
       expect(snapshot).toHaveBeenCalledTimes(3);
     } finally {
       snapshot.mockRestore();
-      forgetAll();
     }
   });
 });

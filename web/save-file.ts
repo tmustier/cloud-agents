@@ -1,3 +1,4 @@
+import { checkOwner, fetchForOwner } from "./owner.ts";
 import { useRef, useState } from "react";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { problemOf } from "./problem.ts";
@@ -42,7 +43,7 @@ async function handOver(file: File): Promise<"done" | "needs another press"> {
 }
 
 export async function fetchFile(url: string, name: string): Promise<File> {
-  const response = await fetch(url);
+  const response = await fetchForOwner(url);
   if (!response.ok) {
     throw new Error("This file couldn’t be loaded.");
   }
@@ -69,6 +70,7 @@ export function useSaving(read: () => Promise<File>): Saving {
         setState("reads");
         here.current = await read();
       }
+      checkOwner();
       const isDone = (await handOver(here.current)) === "done";
       if (isDone) {
         here.current = undefined;

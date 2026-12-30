@@ -45,24 +45,28 @@ async function deliver(
       written: message,
       body: bodyWith(uploadedIn(message)),
     });
-  if (written !== undefined) {
-    keep(written);
-  }
+  const signal = written === undefined ? undefined : keep(written);
   try {
-    await sendInOrder(id, { key, text, brings }, async (waits) => {
-      const ids = (await files?.()) ?? [];
-      await ready;
-      const body = bodyWith(ids);
-      if (written === undefined) {
-        await api.send(id, body);
-      } else {
-        keep(withArrived(written));
-        await sendHeld(key, () => api.send(id, body), waits);
-      }
-    });
+    await sendInOrder(
+      id,
+      { key, text, brings },
+      async (waits) => {
+        const ids = (await files?.()) ?? [];
+        await ready;
+        const body = bodyWith(ids);
+        if (written === undefined) {
+          await api.send(id, body);
+        } else {
+          signal?.throwIfAborted();
+          keep(withArrived(written));
+          await sendHeld(key, (attempt) => api.send(id, body, attempt), waits);
+        }
+      },
+      signal,
+    );
     reply.delivered();
   } catch (error) {
-    letGo(key);
+    letGo(key, signal?.reason ?? error);
     reply.failed();
     throw error;
   }

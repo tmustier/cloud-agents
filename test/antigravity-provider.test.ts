@@ -104,7 +104,7 @@ async function agent(
       await client().cancel();
     }
   };
-  const images = { dataOf: () => "aW1hZ2U=" };
+  const images = { dataOf: async () => "aW1hZ2U=" };
   const faux = fauxProvider({ provider: "faux", models: [{ id: "faux" }] });
   const models = createModels();
   models.setProvider(providerWithoutSteps(faux.provider));

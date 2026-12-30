@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { isChanging } from "./api.ts";
+import { fetchForOwner } from "./owner.ts";
 import { liveCall } from "./live-call.ts";
 import { scriptIn } from "./page-script.ts";
 
@@ -11,7 +12,7 @@ async function isNewerOut(): Promise<boolean> {
     return false;
   }
   try {
-    const answer = await fetch("/", { redirect: "manual", cache: "no-store" });
+    const answer = await fetchForOwner("/", { cache: "no-store" });
     const newest = answer.ok ? scriptIn(await answer.text()) : undefined;
     return newest !== undefined && newest !== mine;
   } catch {

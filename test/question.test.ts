@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Question } from "../web/question.ts";
 import { forgetAll } from "../web/kept.ts";
+import { reserveSession } from "../web/owner.ts";
 
 /** A question whose answers come when the test gives them, in any order. */
 function asked<T>(options?: ConstructorParameters<typeof Question<T>>[2], name = "things") {
@@ -41,6 +42,7 @@ beforeEach(() => {
       return items.size;
     },
   });
+  reserveSession("ada");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -141,20 +143,6 @@ it("keeps the newest answers about single things on the device, and no more than
     (name) => asked<string>({ device: whole }, name).question.known().value !== undefined,
   );
   expect(kept).toEqual([false, true, true]);
-});
-
-it("asks anew for a screen that is open when another person signs in", async () => {
-  const { question, at } = asked<string>();
-  question.listen(() => undefined);
-  void question.refresh();
-  at(0).give("theirs");
-  await settled();
-  forgetAll();
-  expect(question.known().value).toBeUndefined();
-  await settled();
-  at(1).give("mine");
-  await settled();
-  expect(question.known().value).toBe("mine");
 });
 
 it("shows nothing of one person to the next, an answer on its way included", async () => {

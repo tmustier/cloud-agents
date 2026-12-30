@@ -19,7 +19,8 @@ import { PullMotion } from "./pull-motion.ts";
 import type { PullPhase } from "./pull-motion.ts";
 import { wav } from "./record.ts";
 import { hear, keepInterrupted, leaveRecording, wordsIn } from "./spoken.ts";
-import { recordingOwner, useMicrophoneOwner } from "./microphone-owner.ts";
+import { useMicrophoneOwner } from "./microphone-owner.ts";
+import { ownerSignal } from "./owner.ts";
 import type { Hearing } from "./spoken.ts";
 import { startAgent } from "./start-agent.ts";
 import { beginStart } from "./starting.ts";
@@ -151,7 +152,7 @@ export function usePullToTalk({
           hold({ kind: "say", key, written: [said], body, row: { ...row, task: said } });
           return sendHeld(
             key,
-            () => api.say(body),
+            (signal) => api.say(body, signal),
             (why) => shown.waits(why, key),
           );
         },
@@ -245,7 +246,7 @@ export function usePullToTalk({
 
     const arm = () => {
       const abort = new AbortController();
-      const person = recordingOwner();
+      const person = ownerSignal;
       let interrupted = false;
       const interrupt = () => {
         interrupted = one.arming?.abort === abort && one.phase === "listening";
