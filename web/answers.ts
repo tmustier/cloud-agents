@@ -5,7 +5,7 @@ import type { UsageReport } from "../src/usage.ts";
 import { parseSignedIn } from "../src/sign-in-view.ts";
 import { parseDesktopView, parseFileView } from "../src/work-views.ts";
 import { api } from "./api.ts";
-import type { ProfileRow } from "./api.ts";
+import type { ProfileRow, SecretRow } from "./api.ts";
 import { fetchForOwner } from "./owner.ts";
 import { Question } from "./question.ts";
 import { isReadOnce, usageWithoutAgents, withoutAgents } from "./usage-model.ts";
@@ -160,4 +160,34 @@ export function keepProfile(saved: ProfileRow): void {
     ),
   );
   void answers.profiles.refresh();
+}
+
+/** The same name may be used for different values in different repositories. */
+export function changedSecret(
+  name: string,
+  repos: ReadonlyArray<string> | null,
+  saved?: SecretRow,
+): void {
+  const matches = (one: SecretRow, sites: ReadonlyArray<string> | undefined) =>
+    one.name === name &&
+    (one.repos === undefined
+      ? sites === undefined
+      : one.repos.some((repo) => sites?.includes(repo)));
+  answers.secrets.change((all) => {
+    const others = all.filter(
+      (one) =>
+        !matches(one, repos ?? undefined) && (saved === undefined || !matches(one, saved.repos)),
+    );
+    return saved === undefined
+      ? others
+      : [...others, saved].toSorted((a, b) => a.name.localeCompare(b.name));
+  });
+  void answers.secrets.refresh();
+}
+
+/** Keeps only the summary returned after the write. */
+export async function saveSecret(
+  ...[name, repos, change]: Parameters<typeof api.setSecret>
+): Promise<void> {
+  changedSecret(name, repos, await api.setSecret(name, repos, change));
 }

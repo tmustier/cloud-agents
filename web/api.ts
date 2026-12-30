@@ -819,7 +819,7 @@ export const api = {
       createOnly?: true;
       moveTo?: ReadonlyArray<string> | null;
     },
-  ) => change(`/secrets/${name}${ofRepos(repos)}`, of, "PUT"),
+  ) => write<SecretRow>(`/secrets/${name}${ofRepos(repos)}`, of, TIMEOUT_MS, "PUT"),
   removeSecret: (name: string, repos: ReadonlyArray<string> | null) =>
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };

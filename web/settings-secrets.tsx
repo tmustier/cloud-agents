@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { SecretUse } from "../src/secrets.ts";
 import { addressLine, billedTo } from "../src/addresses.ts";
 import type { SavedAddress } from "../src/addresses.ts";
+import { changedSecret, saveSecret } from "./answers.ts";
 import { api } from "./api.ts";
 import type { SecretRow } from "./api.ts";
 import { useAction } from "./hooks.ts";
@@ -51,7 +52,7 @@ export function Secrets({
   secrets: Answered<Array<SecretRow>>;
   addresses: ReadonlyArray<SavedAddress> | undefined;
 }) {
-  const { value: secrets, refresh } = read;
+  const { value: secrets } = read;
   const places = [...new Set((secrets ?? []).map(placeOf))].toSorted(
     (a, b) => Number(b === EVERY_REPOSITORY) - Number(a === EVERY_REPOSITORY) || a.localeCompare(b),
   );
@@ -73,9 +74,7 @@ export function Secrets({
                     : undefined
                 }
               >
-                {(close) => (
-                  <Secret secret={secret} addresses={addresses} refresh={refresh} onSaved={close} />
-                )}
+                {(close) => <Secret secret={secret} addresses={addresses} onSaved={close} />}
               </Item>
             ))}
         </Group>
@@ -83,15 +82,7 @@ export function Secrets({
       {secrets !== undefined && (
         <Group label="New secret">
           <Item name="Add secret" isAdd>
-            {(close) => (
-              <SecretForm
-                save={async (name, repos, of) => {
-                  await api.setSecret(name, repos, of);
-                  await refresh();
-                }}
-                onSaved={close}
-              />
-            )}
+            {(close) => <SecretForm save={saveSecret} onSaved={close} />}
           </Item>
         </Group>
       )}
@@ -103,28 +94,23 @@ export function Secrets({
 function Secret({
   secret,
   addresses,
-  refresh,
   onSaved,
 }: {
   secret: SecretRow;
   addresses: ReadonlyArray<SavedAddress> | undefined;
-  refresh: () => Promise<void>;
   onSaved: () => void;
 }) {
   const { name, use } = secret;
   const repos = secret.repos ?? null;
   const [isReplacing, setReplacing] = useState(false);
-  const change = async (of: Parameters<typeof api.setSecret>[2]) => {
-    await api.setSecret(name, repos, of);
-    await refresh();
-  };
+  const change = (of: Parameters<typeof api.setSecret>[2]) => saveSecret(name, repos, of);
   const remove = (
     <Act
       label="Remove"
       isRisky
       run={async () => {
         await api.removeSecret(name, repos);
-        await refresh();
+        changedSecret(name, repos);
       }}
     />
   );
@@ -169,6 +155,7 @@ function ForAgentsIn({
   const action = useAction();
   const [chosen, setChosen] = useState(repos);
   const isChanged = chosen?.toSorted().join() !== repos?.toSorted().join();
+  const apply = () => void action.run(() => save(chosen));
   return (
     <div className="fields">
       <div className="starts-in">
@@ -180,12 +167,12 @@ function ForAgentsIn({
             if (chosen?.length === 0) {
               setChosen(repos);
             } else if (isChanged) {
-              void action.run(() => save(chosen)).then((isSaved) => isSaved || setChosen(repos));
+              apply();
             }
           }}
         />
       </div>
-      <Notice problem={action.problem} />
+      {isChanged && <Notice problem={action.problem} retry={apply} />}
     </div>
   );
 }
