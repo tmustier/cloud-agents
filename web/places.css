@@ -419,7 +419,6 @@ main > .place {
 .scheduled .now {
   align-items: center;
   min-block-size: calc(var(--row) * 2 + 1.45rem);
-  scroll-margin-block: 80px;
 }
 
 .now > time {
