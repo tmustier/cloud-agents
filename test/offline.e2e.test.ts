@@ -4092,6 +4092,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const Real = window.WebSocket;
         window.clicks = [];
         window.commits = [];
+        window.keys = [];
         window.copies = [];
         window.WebSocket = class extends EventTarget {
           static OPEN = 1;
@@ -4121,6 +4122,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               const record = new DataView(frame);
               if (record.getUint8(1) === 1) this.at = [4,8].map(offset => record.getUint32(offset,true) / 65535);
               if (record.getUint8(1) === 2 && record.getUint8(2) === 1) clicks.push(this.at);
+              if (record.getUint8(1) === 4 && record.getUint8(2) === 1) keys.push(record.getUint32(4,true));
             } else if (frame.startsWith('{')) {
               const data = JSON.parse(frame);
               if (data.type === 'text' && data.action === 'commit') commits.push(data.text);
@@ -4196,8 +4198,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
         clipboardData.setData('text/plain', 'sample-Ù');
         document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable:true}));
       })()`);
-      expect((await page.run("document.activeElement.value")).value).toBe("");
+      expect((await page.run("document.activeElement.value")).value).toBe("sample-Ù");
       expect((await page.run("commits.at(-1)")).value).toBe("sample-Ù");
+      // What iOS 27 does to fill a password: keys, the whole text if the field lacks it, then the value itself.
+      const filled = await page.run(`(() => {
+        const field = document.activeElement;
+        const before = commits.length;
+        const seen = [];
+        const sent = () => seen.push([field.value, keys.splice(0), commits.splice(before)]);
+        const insert = data => field.dispatchEvent(new InputEvent('beforeinput', {data, inputType:'insertText', cancelable:true}));
+        const put = data => { field.value = data; field.dispatchEvent(new InputEvent('input', {data, inputType:'insertText'})); };
+        const again = () => { field.blur(); field.focus(); grant(); keys.length = 0; };
+        again();
+        for (const key of ['q','w']) for (const type of ['keydown','keyup'])
+          field.dispatchEvent(new KeyboardEvent(type, {key, code:'Key' + key.toUpperCase(), cancelable:true}));
+        sent();
+        put('qw');
+        sent();
+        put('q7-Ù');
+        sent();
+        again();
+        sent();
+        insert('kiwi42');
+        put('kiwi42');
+        sent();
+        return seen;
+      })()`);
+      expect(filled.value).toEqual([
+        ["qw", [16, 17], []],
+        ["qw", [], []],
+        ["q7-Ù", [14], ["7-Ù"]],
+        ["", [], []],
+        ["kiwi42", [], ["kiwi42"]],
+      ]);
       await page.run(
         `navigator.clipboard.readText = () => new Promise(resolve => { window.finishPaste = resolve })`,
       );
@@ -6194,6 +6227,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("Water the plants");
       await shows("Every 10 hours");
       await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      const phone = await openPage("/focus", { width: 402, height: 780 });
+      await phone.during(async () => {
+        await phone.page.run(
+          `window.slid = 0; document.addEventListener("scroll", () => { slid = Math.max(slid, document.querySelector("main").scrollLeft); }, true)`,
+        );
+        const goTo = async (path: string) => {
+          await phone.press("main > .place [data-menu-button]");
+          await phone.until(
+            `document.querySelector("main").dataset.menu === "open" && document.querySelector("main > .place").getAnimations().length === 0`,
+          );
+          await phone.press(`.place-menu a[href="${path}"]`);
+          await phone.until(
+            `location.pathname === "${path}" && document.querySelector("main > .place").getBoundingClientRect().left === 0`,
+          );
+        };
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        await goTo("/focus");
+        // Its code is there by now, so that the timeline comes while the screen is still on its way in.
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        expect(
+          (await phone.page.run("Math.max(slid, document.querySelector('main').scrollLeft)")).value,
+        ).toBe(0);
+      });
+      await phone.page.close();
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");
@@ -6542,7 +6601,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         '{"speed":1.2}',
       );
       await pick("Light");
-      await background("rgb(255, 247, 238)");
+      await background("rgb(248, 250, 254)");
       await open(`/a/${id}`);
       await saysScheme("light");
       await open("/settings/appearance");
@@ -7831,7 +7890,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(atStart);
 
       await flick(150, 330, y);
-      await flick(60, 330, y);
+      await flick(150, 330, y);
+      expect((await page.run("window.landings")).value).toHaveLength(4);
       await until(
         `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--room-start") === "0px"`,
       );
@@ -9379,14 +9439,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(`document.querySelector(".chat .said") !== null`);
         await page.run("history.back()");
         await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
-        const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
-        await until(withDoneOpen(`${row} !== null`));
-        const slide = await page.run(`(async () => {
+        const observe = withDoneOpen(`(async () => {
+          const row = document.querySelector('a[data-agent="${id}"]${LIVE}');
+          if (row === null) return false;
           const style = document.createElement("style");
           style.textContent = "html[data-nav] main > :is(.agent, .list) { " +
             "animation-duration: 10s !important; animation-timing-function: linear !important; }";
           document.head.append(style);
-          ${row}.click();
+          row.click();
           await new Promise(requestAnimationFrame);
           const chat = document.querySelector("main > .agent");
           const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
@@ -9402,7 +9462,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
           }
           return state;
         })()`);
-        expect(slide.value).toEqual([true, "running", "forward"]);
+        const slide = await vi.waitUntil(async () => (await page.run(observe)).value, WAIT);
+        expect(slide).toEqual([true, "running", "forward"]);
         if (end === "caught") {
           const began = Date.now();
           await page.touch("touchStart", 240, 400, began);

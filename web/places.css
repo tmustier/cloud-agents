@@ -425,7 +425,6 @@ main > .place {
 .scheduled .now {
   align-items: center;
   min-block-size: calc(var(--row) * 2 + 1.45rem);
-  scroll-margin-block: 80px;
 }
 
 .now > time {
@@ -503,10 +502,7 @@ main > .place {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  background: linear-gradient(
-    var(--semantic-color-background-canvas) 20%,
-    light-dark(#fbdcc9, #3a3560) 105%
-  );
+  background: linear-gradient(var(--semantic-color-background-canvas) 20%, var(--horizon) 105%);
 }
 
 .sky {
@@ -782,7 +778,7 @@ main > .place {
   min-block-size: 0;
   border: var(--line);
   border-radius: var(--round-card);
-  --under-card: light-dark(#fffaf5, #212440);
+  --under-card: var(--card);
   background: var(--under-card);
   transition: translate 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -956,7 +952,7 @@ main > .place {
   inset-block-end: 0;
   padding-block: 20px 4px;
   margin-block-start: -12px;
-  background: linear-gradient(transparent, light-dark(#fffaf5, #212440) 16px);
+  background: linear-gradient(transparent, var(--card) 16px);
 }
 
 .focus-card .what > .buttons {
@@ -1030,7 +1026,7 @@ main > .place {
   min-block-size: 0;
   padding: 2px 8px;
   border-radius: var(--round-full);
-  background: light-dark(#fffaf5, #212440);
+  background: var(--card);
 }
 
 .asked:has(.said > :first-child img) > .clipped[data-state="cut"] + .plain {
@@ -1194,7 +1190,7 @@ main > .place {
   /* The menu lies under the place on screen, as that lies under a chat. */
   main {
     --menu: min(78vw, 320px);
-    background: light-dark(#f4e5dc, #0e0f22);
+    background: var(--under-menu);
   }
 
   main > .place-menu {
