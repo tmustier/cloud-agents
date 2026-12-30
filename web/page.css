@@ -1646,23 +1646,6 @@ p.under {
     animation: look-about 4s step-end infinite var(--loops, running);
   }
 
-  /*
-   * WebKit gives what an animation moves a layer of its own and takes it away when the animation ends, painting both
-   * times. In an iPhone simulator that cost Focus and a list of working rows about 10 mW more than their animations
-   * did (`docs/battery/README.md`). So what the clouds move keeps its layer for as long as its cloud shows.
-   */
-  .small-cloud[data-seen]:is(.busy, [data-pose="waiting"], [data-pose="retrying"]) {
-    will-change: transform, scale;
-  }
-
-  .small-cloud[data-seen] > :is(.eyes, .arm) {
-    will-change: transform, scale, rotate;
-  }
-
-  .small-cloud[data-seen].busy > :is(.balls, .paws) > i {
-    will-change: translate;
-  }
-
   /* `cloud-acts.ts` marks them while all clouds move, and nothing of these exists in between. */
   [data-acting] > .squeezed {
     animation: squeeze 2s ease-in-out 2;
