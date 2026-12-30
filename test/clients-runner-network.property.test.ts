@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type Net from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vite-plus/test";
-import { SharedNetwork } from "../cli/network.ts";
+import { SharedNetwork, publicAddress } from "../cli/network.ts";
 import { WINDOW } from "../src/network.ts";
 import { decodeRunnerDataFrame, parseRunnerControlMessage } from "../src/runner-protocol.ts";
 import { fc } from "./property.ts";
@@ -232,5 +232,45 @@ it("does not reply after cancellation and releases a paused download on credit o
         runner.disconnect();
       },
     ),
+  );
+});
+
+const subnet = fc.boolean().chain((v6) => {
+  const width = v6 ? 128 : 32;
+  const bits = v6 ? 112 : 24;
+  const prefix = v6 ? 0x26_10n : 23n;
+  return fc
+    .record({
+      hostBits: fc.nat(bits - 1),
+      suffix: fc.bigInt({ min: 0n, max: (1n << BigInt(bits)) - 1n }),
+    })
+    .map(({ hostBits, suffix }) => {
+      const local = (prefix << BigInt(bits)) | suffix;
+      const boundary = 1n << BigInt(hostBits);
+      const text = (ip: bigint) =>
+        v6
+          ? (ip.toString(16).padStart(32, "0").match(/.{4}/g)?.join(":") ?? "")
+          : [24n, 16n, 8n, 0n].map((shift) => (ip >> shift) & 255n).join(".");
+      return {
+        address: text(local),
+        netmask: text((1n << BigInt(width)) - boundary),
+        family: v6 ? ("IPv6" as const) : ("IPv4" as const),
+        cidr: `${text(local)}/${width - hostBits}`,
+        inside: text(local ^ (boundary - 1n)),
+        outside: text(local ^ boundary),
+      };
+    });
+});
+
+it("excludes the sharing runner's whole local subnet but not the address across its boundary", async () => {
+  await fc.assert(
+    fc.property(subnet, ({ inside, outside, ...network }) => {
+      const local = { ...network, scopeid: 0, mac: "", internal: false };
+      const interfaces = { en0: [local] };
+      expect(publicAddress(inside, {})).toBe(true);
+      expect(publicAddress(inside, interfaces)).toBe(false);
+      expect(publicAddress(outside, interfaces)).toBe(true);
+      expect(publicAddress(local.address, { en0: [{ ...local, cidr: null }] })).toBe(false);
+    }),
   );
 });
