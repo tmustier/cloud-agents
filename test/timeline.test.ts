@@ -1,6 +1,12 @@
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { expandedCall, rowsOf, withPage } from "../clients/pi-roam/chat-model.ts";
+import {
+  expandedCall,
+  prepareTurns,
+  rowsOf,
+  withPage,
+  withTurns,
+} from "../clients/pi-roam/chat-model.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
@@ -23,6 +29,47 @@ function user(id: number, text: string): Source {
     model: [{ role: "user", content: text, timestamp: id }],
   };
 }
+
+it("keeps earlier turns by reference as the live answer and outstanding calls change", () => {
+  const call = {
+    type: "tool_call" as const,
+    callId: "c",
+    name: "bash",
+    arguments: { command: "date" },
+  };
+  const entries: Array<TimelineEntry> = [
+    { id: 1, role: "user", parts: [{ type: "text", text: "First" }] },
+    {
+      id: 2,
+      role: "assistant",
+      parts: [
+        { type: "thinking", text: "considering" },
+        { type: "text", text: "Done" },
+      ],
+    },
+    { id: 3, role: "user", parts: [{ type: "text", text: "Again" }] },
+    { id: 4, role: "assistant", parts: [call] },
+    { id: 5, role: "user", parts: [{ type: "text", text: "Go on" }] },
+    { id: 6, role: "assistant", parts: [], error: "trying again" },
+  ];
+  const draw = prepareTurns(entries, new Map());
+  const before = draw(IDLE, false);
+  expect(before.map((row) => row.kind).slice(0, 3)).toEqual(["message", "turn", "answer"]);
+  for (const text of ["👍", "Here", "Here it is"]) {
+    const live: Timeline["live"] = {
+      ...IDLE,
+      busy: true,
+      tools: [{ name: "bash", callId: "c", status: "running", output: text }],
+      partial: [call, { type: "text", text }],
+    };
+    const after = draw(live, true);
+    expect(after).toEqual(withTurns(rowsOf(entries, live), true));
+    for (const [index, row] of before.slice(0, 3).entries()) {
+      expect(after[index]).toBe(row);
+    }
+  }
+  expect(draw(IDLE, false)).toEqual(before);
+});
 
 it("keeps a withdrawn file and its sender without putting the message into model input", () => {
   const file = { id: "f", name: "menu.txt", contentType: "text/plain", size: 5 };

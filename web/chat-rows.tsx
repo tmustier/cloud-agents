@@ -39,7 +39,7 @@ import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
-import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
+import { AgentsContext, answerComponents, linkAgents, useAgentIds } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
@@ -937,7 +937,10 @@ function AnswerRow({
   }
   const arrived = row.at !== undefined && wasWriting;
   const [showsActs, setShowsActs] = useState(false);
-  const { lead, rest } = useMemo(() => leadOf(row.text), [row.text]);
+  const { lead, rest } = useMemo(
+    () => (part === undefined ? { lead: row.text, rest: "" } : leadOf(row.text)),
+    [part, row.text],
+  );
   const isLead = part === "lead" && rest !== "";
   if (part === "rest" && rest === "") {
     return null;
@@ -999,15 +1002,15 @@ function AnswerRow({
   );
 }
 
-function Answer({ text, writing }: { text: string; writing: boolean }) {
-  const agents = useContext(AgentsContext);
+const Answer = memo(function Answer({ text, writing }: { text: string; writing: boolean }) {
+  const agents = useAgentIds();
   const linked = useMemo(() => linkAgents(text, agents), [text, agents]);
   return (
     <div className="answer" data-text-context="prose">
       <Markdown breaks text={linked} writing={writing} components={answerComponents} />
     </div>
   );
-}
+});
 
 const PROOF: Record<ProofKind, string> = {
   chose: "Chose for you",
