@@ -1,12 +1,11 @@
 # Third-party notices
 
-The speech server code in this repository is under the [MIT licence](../LICENSE). The speech container image bakes in
-the third-party models and software below, each of which keeps its own licence. Do not redistribute prebuilt container
-images containing proprietary or restricted components without complying with every applicable licence below.
+The plugin and its speech server are under the [MIT licence](LICENSE). It covers none of what follows, which keeps its own
+licences.
 
-## Voice client and speech server code
-
-Portions of `web/voice/` and `container-speech/` adapt `pi-roam-voice` (MIT License, © 2026 Mario Zechner).
+The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The two
+large models are not part of this package: the server downloads them from Hugging Face, unchanged, when somebody chooses
+"On this machine". It converts them only in memory (most of the voice model to 8 bits, on processors fast at that).
 
 ## Supertonic 3: the voices
 
@@ -14,12 +13,17 @@ Portions of `web/voice/` and `container-speech/` adapt `pi-roam-voice` (MIT Lice
 (18 August 2022), whole in [licenses/supertonic-3-OpenRAIL-M.txt](licenses/supertonic-3-OpenRAIL-M.txt). Taken from
 [Supertone/supertonic-3](https://huggingface.co/Supertone/supertonic-3), commit `3cadd1ee6394adea1bd021217a0e650ede09a323`.
 
-The container Dockerfile downloads these model files into the image at build time; at runtime, on fast processors, most
-weights are rounded to 8 bits in memory only (no modified weights are written to disk or redistributed).
+**Changed by this program, in memory only:** where the processor is fast at it, most of the model's numbers are rounded to
+8 bits when it is loaded; elsewhere it is used at the precision it comes in. Its files stay as they were downloaded, and
+no changed file is written or passed on. The rounded model is under the same licence and the same restrictions. Whoever
+does pass a changed file on must say in it that it was changed (paragraph 4.c) and give this licence with it (4.b).
 
-**Hosted / multi-user use:** Paragraphs 4–5 and Attachment A require downstream users to be bound by the use
-restrictions and to receive notice that speech is machine-generated. Do not expose Supertonic TTS to third-party
-workspace members unless you pass through the Open RAIL-M notice and restrictions.
+It may be used commercially and for free. **It is subject to the use restrictions of its paragraph 5 and Attachment A,
+and whoever uses these voices, or passes the model on, must keep to them and pass them on.** In short, not: against the
+law; to harm or exploit minors or others; to spread falsehoods meant to harm; to defame or harass; to imitate a person
+without their consent; to discriminate; to decide automatically about somebody's rights; to give medical advice or
+interpret medical results; for law enforcement, justice, immigration or asylum; and not to publish what it says without
+saying that a machine made it. The licence's own words count, not this summary.
 
 ## Parakeet TDT 0.6B v3: speech to text
 
