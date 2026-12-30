@@ -148,9 +148,11 @@ const USAGE = `cloud-agents <command>
                                 E2B and Sailbox use a local HTTP(S) proxy, not direct network access. They support
                                 GitHub repositories, domain lists, request and environment secrets, the knowledge
                                 base, shell, files, Pi, terminal, backups and pause. Older offline agents stay offline.
-                                Use Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing
-                                through paired runners or Antigravity. A missing key or incompatible start falls
-                                back to Cloudflare by default; an explicit choice fails instead.
+                                Both include built-in skill files and instructions. Some document and browser
+                                tools need installation or Cloudflare.
+                                Use Cloudflare for desktop, Chrome profiles, previews, routing through paired
+                                runners or Antigravity. A missing key or incompatible start falls back to
+                                Cloudflare by default; an explicit choice fails instead.
   start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles

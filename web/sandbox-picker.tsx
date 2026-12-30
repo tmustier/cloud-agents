@@ -37,8 +37,12 @@ function SandboxDetails({ hasRunners = false }: { hasRunners?: boolean }) {
         terminal, memory pause and R2 backups.
       </p>
       <p className="quiet">
-        Choose Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing through
-        paired runners or Antigravity.
+        Both include built-in skill files and instructions. Some document and browser tools need
+        installation or Cloudflare.
+      </p>
+      <p className="quiet">
+        Choose Cloudflare for desktop, Chrome profiles, previews, routing through paired runners or
+        Antigravity.
       </p>
       {hasRunners && (
         <p className="quiet">
