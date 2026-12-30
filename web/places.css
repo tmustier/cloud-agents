@@ -1408,11 +1408,11 @@ main > .place {
   }
 
   html[data-nav="forward"][data-from-list] main[data-over] > .place {
-    animation: 170ms cubic-bezier(0.22, 1, 0.36, 1) leave-back both;
+    animation: 170ms cubic-bezier(0.22, 1, 0.36, 1) leave-back both paused;
   }
 
   html[data-nav="back"] main:not([data-over]) > .place {
-    animation: 150ms cubic-bezier(0.22, 1, 0.36, 1) enter-back both;
+    animation: 150ms cubic-bezier(0.22, 1, 0.36, 1) enter-back both paused;
   }
 
   .list > .bar {

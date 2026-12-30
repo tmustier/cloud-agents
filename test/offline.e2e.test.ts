@@ -8840,6 +8840,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the first frame of a phone slide and follows the animation rather than a timer", async () => {
+    const id = await start("A long chat");
+    await says(id, "assistant", "You said: A long chat");
+    const { page, during, openRow, until } = await openThreads();
+    await during(async () => {
+      await openRow(id);
+      await until(`document.querySelector(".chat .said") !== null`);
+      await page.run("history.back()");
+      await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+      const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
+      await until(withDoneOpen(`${row} !== null`));
+      const slide = await page.run(`(async () => {
+        const style = document.createElement("style");
+        style.textContent = "html[data-nav] main > :is(.agent, .list) { animation-duration: 10s !important; }";
+        document.head.append(style);
+        ${row}.click();
+        await new Promise(requestAnimationFrame);
+        const chat = document.querySelector("main > .agent");
+        const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
+        const startsAtEdge = chat.getBoundingClientRect().left === chat.offsetWidth;
+        await new Promise(requestAnimationFrame);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const state = [startsAtEdge, opening.playState, document.documentElement.dataset.nav];
+        opening.cancel();
+        return state;
+      })()`);
+      expect(slide.value).toEqual([true, "running", "forward"]);
+      await until(`document.documentElement.dataset.nav === undefined &&
+        document.documentElement.dataset.fromList === undefined &&
+        document.querySelector("main > .agent").getBoundingClientRect().left === 0`);
+    });
+  });
+
   it("goes back with a swipe from a chat that a link in it led to again", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");
@@ -8851,9 +8884,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await phone.during(async () => {
       await phone.openRow(id);
       await phone.until(`document.querySelector(${JSON.stringify(link)}) !== null`);
-      const { value: before } = await phone.page.run("history.length");
+      const { value: before } = await phone.page.run(`(() => {
+        const slide = document.querySelector("main > .agent").getAnimations().find(a => a.animationName === "enter-front");
+        if (slide) {
+          slide.pause();
+          slide.currentTime = 0;
+        }
+        return history.length;
+      })()`);
       await phone.press(link);
       expect(await phone.page.run("history.length")).toEqual({ value: before });
+      expect(
+        await phone.page.run(
+          `document.querySelector("main > .agent").getBoundingClientRect().left`,
+        ),
+      ).toEqual({ value: 0 });
       // An entry of its own for the same chat, as an older page left it.
       await phone.page.run(
         `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,
