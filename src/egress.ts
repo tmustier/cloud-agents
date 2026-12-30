@@ -290,6 +290,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
 
     let forwarded = new Request(url, request);
     let credential: string | undefined;
+    let deletedCopy: string | undefined;
     try {
       if (hasCloudflarePlaceholder(request)) {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
@@ -299,6 +300,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
             this.#control()
               .testCopyOwner(worker)
               .catch(() => undefined),
+          deletes: (worker) => {
+            deletedCopy = worker;
+          },
         });
         if ("status" in checked) {
           this.#logEgress({
@@ -352,6 +356,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       const copy = deployedTestCopy(forwarded);
       if (credential === "cloudflare-deploy" && copy !== undefined && response.ok) {
         this.ctx.waitUntil(this.#recordTestCopy(agentId, copy));
+      }
+      if (deletedCopy !== undefined && response.ok) {
+        this.ctx.waitUntil(this.#revokeLentLogin(deletedCopy));
       }
       if (pushes !== undefined && response.ok) {
         this.ctx.waitUntil(this.#recordPushes(agentId, pushes(response), token ?? ""));
@@ -434,6 +441,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(JSON.stringify({ event: "test_copy_unrecorded", error: formatError(error) }));
+    }
+  }
+
+  /** Tells Control that a test copy is gone, whose name another Worker could take. */
+  async #revokeLentLogin(worker: string): Promise<void> {
+    try {
+      await this.#control().revokeLentLogin(worker);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "lent_login_unrevoked", error: formatError(error) }));
     }
   }
 

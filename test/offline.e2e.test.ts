@@ -316,6 +316,67 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
   });
 
+  it("signs a test copy in to Anthropic through this Worker, which keeps the sign-in itself", async () => {
+    const port = Number(new URL(worker.url).port);
+    const origin = "https://cloud-agents.example.test";
+    await worker.stop();
+    worker = {
+      ...(await startOffline({ port, state: worker.state, build, origin })),
+      state: worker.state,
+    };
+    const expires = Date.now() + 86_400_000;
+    const own = { type: "oauth", access: "sk-ant-oat-owner", refresh: "again", expires };
+    await worker.api("PUT", "/credentials/anthropic", own);
+    await worker.api("POST", "/users", { owner: "copy" });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: "copy" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const lend = `/test-copies/cloud-agents-test-copy/model-login`;
+    const { json: lent } = await worker.api("POST", lend, { token });
+    expect(lent).toEqual({ ok: true, expires: expect.any(Number) });
+    const copy = async (method: string, path: string, body?: unknown): Promise<JsonObject> => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+      return { is: parseJsonObject(`{"is":${await response.text()}}`)["is"] ?? null };
+    };
+    expect(await copy("GET", "/credentials")).toMatchObject({
+      is: [
+        { provider: "anthropic", type: "oauth", expires: isJsonObject(lent) && lent["expires"] },
+      ],
+    });
+    const { is: agent } = await copy("POST", "/agents", { task: "Slowly, through the proxy" });
+    const id = isJsonObject(agent) ? String(agent["id"]) : "";
+    await vi.waitFor(async () => {
+      const said = JSON.stringify(await copy("GET", `/agents/${id}/transcript`));
+      expect(said).toContain("You said: Slowly, through the proxy");
+    }, WAIT);
+    const asked = await fetch(`${worker.url}/model-proxy/offline/api.anthropic.com/v1/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}` },
+      body: "{}",
+    });
+    expect(asked.status).toBe(401);
+  });
+
+  it("offers a test copy's sign-in only to agents in the repository of this Worker, without a card", async () => {
+    await worker.api("PUT", "/credentials/github", { type: "api_key", key: "t" });
+    const see = async (repo: string) => {
+      const id = await start("/offered test_copy_login", { repo });
+      await says(id, "assistant", "Offered: ");
+      return JSON.stringify(await rows(`/agents/${id}/transcript`));
+    };
+    expect(await see("offline/shop")).toContain("Offered: []");
+    expect(await see("tmustier/cloud-agents")).toContain("cloud-agents-test-…");
+    const id = await start(
+      '/test_copy_login {"worker":"cloud-agents-test-copy","token":"anything"}',
+      { repo: "tmustier/cloud-agents" },
+    );
+    await says(id, "tool error", "There is no Anthropic sign-in to lend");
+    expect(await rows("/approvals?all=1")).toEqual([]);
+  });
+
   it("checks sandbox provider requests before registering a new agent", async () => {
     const path = "/sandbox-provider";
     const pick = (provider: string) => worker.api("PUT", path, { provider });

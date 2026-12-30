@@ -53,6 +53,19 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
+/** `provider`, which a test copy asks through the service that lent it its sign-in (`model-proxy.ts`). */
+function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+  const { oauth } = provider.auth;
+  if (oauth === undefined) {
+    return provider;
+  }
+  const toAuth: typeof oauth.toAuth = async (credential) => {
+    const { baseUrl } = credential;
+    return { ...(await oauth.toAuth(credential)), ...(typeof baseUrl === "string" && { baseUrl }) };
+  };
+  return { ...provider, auth: { ...provider.auth, oauth: { ...oauth, toAuth } } };
+}
+
 /** Pi's model providers, some asked in a way of our own. Those without chat models are left out. */
 export function modelProviders(): Array<Provider> {
   return builtinProviders()
@@ -60,7 +73,7 @@ export function modelProviders(): Array<Provider> {
     .map((provider) => {
       switch (provider.id) {
         case "anthropic":
-          return cachedForAnHour(provider);
+          return throughLender(cachedForAnHour(provider));
         case "openai-codex":
           return providerWithLimitReasons(overEvents(provider));
         case "azure":

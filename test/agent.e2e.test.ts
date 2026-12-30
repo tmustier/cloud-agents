@@ -552,8 +552,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   async function findShell(agentId: string, check: typeof expect) {
     const second = terminal(agentId, check);
     try {
-      await second.see("30 100");
       await second.see('{"type":"live"}');
+      check(second.output(), `Terminal ${agentId} replay`).toContain("30 100");
       second.type("echo again-$X; exit 3\r");
       await second.see("again-kept42");
       await second.see('{"type":"exit","code":3}');
@@ -578,9 +578,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
       'until next=$(follower) && [ "$next" != "$first" ]; do sleep 1; done',
       "echo lasted:$token follower:$next",
     ].join("; ");
-    const shell = leaveShell(check);
-    // Awaited below, after the other agents have started.
-    shell.catch(() => {});
     const [command, script] = await Promise.all([
       startNamed(
         "deploy-command",
@@ -601,16 +598,15 @@ describe.concurrent("ephemeral deployment e2e", () => {
       { timeout: 120_000, interval: POLL_MS },
     );
     expect((await api("POST", path, { run })).status).toBe(200);
-    const [commandToken, scriptToken, shellAgent] = await Promise.all([
+    const [commandToken, scriptToken] = await Promise.all([
       runningToken(command, check),
       runningToken(script, check),
-      shell,
     ]);
-    return { command, commandToken, script, scriptToken, shellAgent };
+    return { command, commandToken, script, scriptToken };
   }
 
   let interruption: ReturnType<typeof prepareInterruption> | undefined;
-  /** Starts the work early, beside the other tests, so that the deploy alone has to wait for them. */
+  /** Starts the work early, beside the other tests, while the idle shell waits until just before the deploy. */
   const prepared = (check: typeof expect) =>
     (interruption ??= startedBy.exit(() => prepareInterruption(check)));
 
@@ -2626,7 +2622,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it(
-    "starts a lasting command, a scheduled script and a terminal's shell for a deploy to interrupt",
+    "starts a lasting command and a scheduled script for a deploy to interrupt",
     { tags: "redeploy" },
     async ({ expect }) => {
       await prepared(expect);
@@ -2639,8 +2635,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     "finishes the work a deploy interrupts, and keeps a terminal's shell for the next connection",
     { tags: "redeploy", concurrent: false },
     async ({ expect }) => {
-      const { command, commandToken, script, scriptToken, shellAgent } = await prepared(expect);
+      const { command, commandToken, script, scriptToken } = await prepared(expect);
       expect(await resultsOf(command)).not.toContain("lasted:");
+      const shellAgent = await leaveShell(expect);
       phase("redeploying");
       deploy(resolveCloudflareToken(), {
         E2E_TIME_ZONE:

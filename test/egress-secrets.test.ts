@@ -24,6 +24,7 @@ const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
   recordTestCopy: vi.fn<(agentId: string, worker: string) => Promise<void>>(async () => {}),
+  revokeLentLogin: vi.fn<(worker: string) => Promise<void>>(async () => {}),
   testCopyOwner: vi.fn<
     (worker: string) => Promise<{ agentId: string; deployedAt: number | null } | undefined>
   >(async () => undefined),
@@ -88,8 +89,9 @@ async function send(
   url: string | Request,
   headers: HeadersInit = {},
   props: Partial<EgressProps> = {},
+  answer: (request: Request) => Promise<Response> = async () => new Response("answer"),
 ) {
-  const sent = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("answer"));
+  const sent = vi.fn(answer);
   vi.stubGlobal("fetch", sent);
   const context = {
     props: {
@@ -380,6 +382,31 @@ describe("a sandbox's requests", () => {
     });
     await vi.waitFor(() => expect(control.recordTestCopy).toHaveBeenCalledTimes(1));
     expect(control.recordTestCopy.mock.calls[0]?.[1]).toBe("cloud-agents-test-example");
+  });
+
+  it("end what a test copy was lent once it is deleted, by its name or its ID", async () => {
+    const root = "https://api.cloudflare.com/client/v4/accounts/a/workers";
+    const id = "a".repeat(32);
+    const remove = async (path: string, status: number, name: string) => {
+      control.revokeLentLogin.mockClear();
+      const request = new Request(`${root}/${path}`, {
+        method: "DELETE",
+        headers: { authorization: "Bearer set-by-cloud-agents" },
+      });
+      const { response } = await send(request, {}, {}, async (sent) =>
+        sent.method === "DELETE"
+          ? new Response(null, { status })
+          : Response.json({ success: true, result: { name } }),
+      );
+      expect(response.status).toBe(status);
+      return control.revokeLentLogin.mock.calls;
+    };
+    const copy = "cloud-agents-test-example";
+    expect(await remove(`scripts/${copy}`, 200, copy)).toEqual([[copy]]);
+    expect(await remove(`workers/${id}`, 200, copy)).toEqual([[copy]]);
+    expect(await remove(`workers/${id}`, 500, copy)).toEqual([]);
+    expect(await remove(`workers/${id}`, 200, "other")).toEqual([]);
+    expect(await remove(`scripts/${copy}/secrets/A`, 200, copy)).toEqual([]);
   });
 
   it("fail when Control can't say which secrets there are", async () => {

@@ -153,12 +153,6 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   if (tool === "keep_secret") {
     return keeping(args);
   }
-  if (tool === "test_copy_login") {
-    return {
-      title: `Lend your Anthropic sign-in to ${words(args["worker"] ?? "a test copy")}?`,
-      fields: [{ name: "Worker", value: words(args["worker"] ?? "") }],
-    };
-  }
   if (tool === "agent_start" && typeof args["target"] === "string") {
     const fields: Array<{ name: string; value: string }> = [
       { name: "Target", value: args["target"] },

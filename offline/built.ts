@@ -40,6 +40,7 @@ export async function serveBuilt(of: {
   build: string;
   port: number;
   state: string;
+  origin?: string;
 }): Promise<() => Promise<void>> {
   const worker = join(of.build, WORKER);
   const {
@@ -55,6 +56,9 @@ export async function serveBuilt(of: {
   const bindings: JsonObject = { ...env };
   for (const [name, value] of Object.entries(secrets)) {
     bindings[name] = { type: "text", value: value ?? "" };
+  }
+  if (of.origin !== undefined) {
+    bindings["WORKER_ORIGIN"] = { type: "text", value: of.origin };
   }
   const parsed = MiniflareWorkerConfigSchema.parse({
     ...config,

@@ -1,4 +1,5 @@
-import { uploadArchive } from "./workspace-upload";
+import { abortPendingUpload, uploadArchive } from "./workspace-upload";
+import type { PendingUpload } from "./workspace-upload";
 import { runnerReads } from "./runner-reads";
 import { packWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
@@ -122,9 +123,16 @@ export type WorkspaceSnapshotRecord = {
   savedAt: number;
   /** The backup before this one, in case this one turns out to be bad. */
   previous?: Backup;
+  /** Files changed while this one was packed, so some of them may be half written in it. */
+  changedWhilePacked?: true;
 };
 
-type Backup = { r2Key: string; savedAt: number };
+type Backup = { r2Key: string; savedAt: number; changedWhilePacked?: true };
+
+function backupOf(record: WorkspaceSnapshotRecord & { r2Key: string }): Backup {
+  const { r2Key, savedAt, changedWhilePacked } = record;
+  return changedWhilePacked ? { r2Key, savedAt, changedWhilePacked } : { r2Key, savedAt };
+}
 
 /** A mark kept in storage, as the container outlives a reset of its object. */
 export type Mark = { get(): boolean; set(on: boolean): void };
@@ -403,6 +411,7 @@ export class Sandbox {
   readonly #files: R2Bucket;
   readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
   readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
+  readonly #pendingUpload: PendingUpload;
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
@@ -475,6 +484,8 @@ export class Sandbox {
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
+    /** Notes the multipart upload of a backup while it runs. */
+    pendingUpload: PendingUpload;
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
@@ -539,6 +550,7 @@ export class Sandbox {
     this.#egress = options.egress;
     this.#loadWorkspace = options.loadWorkspace;
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
+    this.#pendingUpload = options.pendingUpload;
     this.#saveChanges = options.saveChanges;
     this.#unsaved = options.unsaved;
     this.#restoring = options.restoring;
@@ -1390,6 +1402,7 @@ export class Sandbox {
     existing: WorkspaceSnapshotRecord | undefined,
   ) {
     const owner = await this.#loadOwner();
+    await abortPendingUpload(this.#files, this.#pendingUpload);
     const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
     const pack = packWorkspace(
       SANDBOX_CWD,
@@ -1412,15 +1425,21 @@ export class Sandbox {
         this.#agentId,
         proc.stdout,
         verifyArchive(proc.stderr, proc.exitCode),
+        this.#pendingUpload,
       );
     } catch (error) {
       proc.kill();
       throw error;
     }
-    await this.#read(`rm -f ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`);
+    const whole = await this.#read(
+      `rm -f ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED} && echo whole; fi`,
+    );
     const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
+    if (whole !== "whole\n") {
+      record.changedWhilePacked = true;
+    }
     if (existing?.r2Key !== undefined) {
-      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
+      record.previous = backupOf({ ...existing, r2Key: existing.r2Key });
     }
     return { record, size, uploading };
   }
@@ -1455,6 +1474,7 @@ CHECK`);
     const owner = await this.#loadOwner();
     await this.#saveWorkspaceRecord(undefined);
     this.#unsaved.set(false);
+    await abortPendingUpload(this.#files, this.#pendingUpload);
     await this.#files.delete([
       ...backupKeys(`workspaces/${owner}/${this.#agentId}`),
       memoryKey(owner, this.#agentId),
@@ -1464,6 +1484,24 @@ CHECK`);
         `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,
       );
     }
+    return true;
+  }
+
+  /**
+   * Deletes the backup before the latest, unless files changed while the latest was packed; false while the sandbox
+   * runs, as its next backup would take the latest's place.
+   */
+  async keepLatestBackup(): Promise<boolean> {
+    if (this.#machine.running || this.#transition !== undefined) {
+      return false;
+    }
+    const saved = await this.#loadWorkspace();
+    if (saved?.previous === undefined || saved.changedWhilePacked) {
+      return true;
+    }
+    const { previous, ...latest } = saved;
+    await this.#saveWorkspaceRecord(latest);
+    await this.#files.delete([previous.r2Key]);
     return true;
   }
 
@@ -1481,7 +1519,7 @@ CHECK`);
     }
     const record: WorkspaceSnapshotRecord = { image: saved.image, ...saved.previous };
     if (saved.r2Key !== undefined) {
-      record.previous = { r2Key: saved.r2Key, savedAt: saved.savedAt };
+      record.previous = backupOf({ ...saved, r2Key: saved.r2Key });
     }
     await this.#saveWorkspaceRecord(record);
     return record;
