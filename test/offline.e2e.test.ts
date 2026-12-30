@@ -7397,9 +7397,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".ring")?.ariaDescription.includes("60% of Claude left") === true`,
       );
     });
-    const second = await openPage(`/a/${gpt}`, phone);
+    const second = await openPage(
+      `/a/${gpt}`,
+      phone,
+      `(() => {
+      const read = window.fetch;
+      window.limits = 0;
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/limits")) window.limits++;
+        return read(url, init);
+      };
+    })()`,
+    );
     await second.during(async () => {
       await second.until(`document.querySelector(".ring circle + circle") !== null`);
+      expect((await second.page.run("window.limits")).value).toBe(1);
       await second.press(".ring");
       await second.until(
         `document.querySelector(".chat-sheet")?.innerText.includes("12% left") === true`,

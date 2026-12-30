@@ -412,7 +412,7 @@ function List({
           reducedMotion={reducedMotion}
           layoutVersion={layoutVersion}
         >
-          <MouseContext value={mouse}>
+          <MouseContext value={!swipes.narrow || mouse}>
             <CallsContext value={calls}>
               <OneProjectContext value={project !== undefined}>
                 <WordsContext value={words}>
