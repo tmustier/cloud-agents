@@ -4,6 +4,7 @@ import { countNeeding, missedIn } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "../web/scheduled.ts";
 import {
   archivedIn,
+  isRowUnread,
   keep,
   keepsSection,
   projectsIn,
@@ -301,4 +302,60 @@ it("keeps archived children out of the live family and preserves their own tree"
     ["head", []],
     ["child", ["grandchild"]],
   ]);
+});
+
+const isHeadUnread = (agents: Array<AgentRow>) => {
+  const [node] = treesOf(agents);
+  if (node === undefined) {
+    throw new Error("expected a head node");
+  }
+  return isRowUnread(node, NOW);
+};
+
+describe("row unread bolding", () => {
+  it("unbolds an unread parent while a child is still working or retrying, and bolds again once done or needing the owner", () => {
+    expect(isHeadUnread([agent("alone", { unread: true })])).toBe(true);
+    expect(isHeadUnread([agent("read")])).toBe(false);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true }),
+        agent("child", { parentId: "parent", status: "running" }),
+      ]),
+    ).toBe(false);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true, pinned: true }),
+        agent("child", { parentId: "parent", status: "running" }),
+      ]),
+    ).toBe(false);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true }),
+        agent("child", {
+          parentId: "parent",
+          status: "running",
+          retry: { at: NOW + 1000, why: "rate limit" },
+        }),
+      ]),
+    ).toBe(false);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true }),
+        agent("child", { parentId: "parent", status: "idle" }),
+      ]),
+    ).toBe(true);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true, needsYou: "question" }),
+        agent("child", { parentId: "parent", status: "running" }),
+      ]),
+    ).toBe(true);
+    expect(
+      isHeadUnread([
+        agent("parent", { unread: true }),
+        agent("child", { parentId: "parent", status: "running", needsYou: "approval" }),
+      ]),
+    ).toBe(true);
+    expect(isHeadUnread([agent("back", { later: { at: NOW - 5, until: NOW - 1 } })])).toBe(true);
+  });
 });

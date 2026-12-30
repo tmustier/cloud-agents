@@ -498,3 +498,16 @@ const appClouds = extract(({ document, window }) =>
 
 /** Thomas, 29 December 2026, of a cloud in the bar, one in the menu and one over a list pulled down: "One that stays". */
 export const aPhoneHasOneCloud = always(() => appClouds.current <= 1);
+
+const boldWhileWorking = extract(({ document }) =>
+  [...document.querySelectorAll<HTMLElement>(".row > a, a.sub")].flatMap((link) => {
+    const sign = link.querySelector<HTMLElement>(".sign")?.dataset["mark"];
+    const unread = link.querySelector<HTMLElement>(".name")?.dataset["unread"];
+    return (sign === "working" || sign === "retrying") && unread === "true"
+      ? [link.querySelector(".name")?.textContent?.slice(0, 40) ?? ""]
+      : [];
+  }),
+);
+
+/** Thomas, 30 December 2026: "some of these are bolded even though still working?…" */
+export const workingRowsAreNotBold = always(() => boldWhileWorking.current.length === 0);
