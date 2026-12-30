@@ -28,7 +28,7 @@ export async function sailboxGroups(
   for (;;) {
     const response = await send(
       `https://sailbox-api.sailresearch.com/v1/sailboxes/spend?${params}`,
-      { headers: { Authorization: `Bearer ${key}` }, redirect: "error" },
+      { headers: { Authorization: `Bearer ${key}` }, redirect: "manual" },
     );
     if (!response.ok) {
       await response.body?.cancel();

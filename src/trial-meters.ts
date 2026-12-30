@@ -107,7 +107,7 @@ async function cloudflare(
 }`;
   const response = await send("https://api.cloudflare.com/client/v4/graphql/", {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       query,
@@ -179,7 +179,7 @@ async function e2b(
     params.set("offset", String(offset));
     const response = await send(`https://api.e2b.dev/events/sandboxes?${params}`, {
       headers: { "X-API-Key": key },
-      redirect: "error",
+      redirect: "manual",
     });
     await checkMeter(response);
     const page: unknown = await response.json();
