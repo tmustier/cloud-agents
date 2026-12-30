@@ -26,6 +26,30 @@ import { endOf } from "../web/kept.ts";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
 
+const answerEndedBy = (id: number, stopReason: "aborted" | "stop"): Source => ({
+  id,
+  kind: "pi.assistant",
+  model: [
+    {
+      role: "assistant",
+      api: "anthropic-messages",
+      provider: "anthropic",
+      model: "small",
+      stopReason,
+      timestamp: id,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      content: [{ type: "text", text: "You said: half of" }],
+    },
+  ],
+});
+
 function user(id: number, text: string): Source {
   return {
     id,
@@ -212,6 +236,11 @@ describe("timeline entries", () => {
       author: "ada",
       at: 3,
     });
+  });
+
+  it("marks an answer that a stop or a restart interrupted, and no other", () => {
+    expect(toTimelineEntry(answerEndedBy(1, "aborted"))?.cut).toBe(true);
+    expect(toTimelineEntry(answerEndedBy(2, "stop"))?.cut).toBeUndefined();
   });
 
   it("expands just the clipped sibling and leaves new live output and results current", () => {

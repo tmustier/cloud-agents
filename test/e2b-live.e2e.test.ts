@@ -1,3 +1,4 @@
+import { ensureE2bTemplate } from "../src/e2b-templates";
 import type { MachineNetwork } from "../src/sandbox-machine";
 import { serveGuestNetwork } from "../src/guest-network";
 import { e2bExec } from "../src/e2b-process";
@@ -38,6 +39,9 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
   let lease: E2bLease | undefined;
   const control = {
     e2bKey: async () => key,
+    ensureE2bTemplate: async (memoryMib: number) => {
+      await ensureE2bTemplate(key, memoryMib);
+    },
     e2bAccess: async (_id: string, change?: E2bAccess | null) => {
       if (change !== undefined) {
         login = change ?? undefined;
@@ -247,6 +251,9 @@ it("tunnels curl and gh over an isolated machine stream, including after memory 
   let login: E2bAccess | undefined;
   const control = {
     e2bKey: async () => key,
+    ensureE2bTemplate: async (memoryMib: number) => {
+      await ensureE2bTemplate(key, memoryMib);
+    },
     e2bAccess: async (_id: string, change?: E2bAccess | null) => {
       if (change !== undefined) {
         login = change ?? undefined;

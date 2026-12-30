@@ -416,6 +416,8 @@ export function Chat({
   const reached = useRef<string>(undefined);
   const atEnd = useRef(target === undefined);
   const scrolledTo = useRef(0);
+  /** Where it was scrolled to before something covered it, such as a file on a phone. */
+  const coveredAt = useRef<number>(undefined);
   const end = useRef<HTMLDivElement>(null);
   const displayed = settledEntry(known, live, false);
   const newest = fresh ? displayed : undefined;
@@ -776,6 +778,16 @@ export function Chat({
         : undefined;
   useEffect(() => {
     const resized = new ResizeObserver((changes) => {
+      const view = scroller.current;
+      if (view?.clientHeight === 0) {
+        coveredAt.current ??= atEnd.current ? undefined : scrolledTo.current;
+        return;
+      }
+      if (view !== null && coveredAt.current !== undefined) {
+        view.scrollTop = coveredAt.current;
+        coveredAt.current = undefined;
+        return;
+      }
       // What someone writes in moves its cursor down, not the page up.
       const isWritten =
         document.activeElement?.closest("[contenteditable], textarea") !== null &&
@@ -1459,6 +1471,10 @@ export function Chat({
           onKeyDown={leaveAsk}
           onScroll={(event) => {
             const element = event.currentTarget;
+            // Safari tells of a scroll to the top once the view is covered.
+            if (element.clientHeight === 0 || coveredAt.current !== undefined) {
+              return;
+            }
             // What loads can push the end away before the browser tells of an earlier scroll; only one upwards leaves it.
             const wentUp = element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;

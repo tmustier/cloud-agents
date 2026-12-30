@@ -1,7 +1,10 @@
+import { formatSandboxReport } from "./sandbox-report";
+import type { ReportWindow } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { needsFullImage, trialArm } from "./sandbox-trial";
 import { trialMeters } from "./trial-meters";
 import type { TrialMeterRequest } from "./trial-meters";
+import { ensureE2bTemplate } from "./e2b-templates";
 import type { E2bAccess } from "./e2b-api";
 import {
   E2B_NO_KEY,
@@ -2985,6 +2988,29 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
+  #e2bBuilds = new Map<number, { key: string; ready: Promise<string> }>();
+
+  async ensureE2bTemplate(memoryMib: number): Promise<void> {
+    const key = this.e2bKey();
+    if (!key) {
+      throw new Error(E2B_NO_KEY);
+    }
+    const prior = this.#e2bBuilds.get(memoryMib);
+    if (prior?.key === key) {
+      await prior.ready;
+      return;
+    }
+    const ready = ensureE2bTemplate(key, memoryMib);
+    this.#e2bBuilds.set(memoryMib, { key, ready });
+    try {
+      await ready;
+    } finally {
+      if (this.#e2bBuilds.get(memoryMib)?.ready === ready) {
+        this.#e2bBuilds.delete(memoryMib);
+      }
+    }
+  }
+
   /** For the stateless Worker making requests to api.e2b.dev. Migrates any legacy global request secret to the platform key. */
   e2bKey(): string | undefined {
     const key = this.secret(this.#owner(), "e2b")?.trim();
@@ -3165,29 +3191,56 @@ export class Control extends DurableObject<Env> {
     this.#listChanges.change(id);
   }
 
+  async sandboxReport(window: ReportWindow): Promise<string> {
+    return formatSandboxReport(await this.#sandboxReport(window), window.scope);
+  }
+
   async sandboxTrialReport(from: number, to: number) {
+    return this.#sandboxReport({ from, to, scope: "trial" });
+  }
+
+  async #sandboxReport({ from, to, scope }: ReportWindow) {
     const owner = this.#owner();
-    const cohort = this.ctx.storage.sql
+    const sql = this.ctx.storage.sql;
+    const trialIds =
+      scope === "trial"
+        ? sql
+            .exec<{ id: string }>(
+              `SELECT id FROM agents WHERE owner = ? AND sandbox_trial IS NOT NULL AND created_at >= ? AND created_at < ?`,
+              owner,
+              from,
+              to,
+            )
+            .toArray()
+            .map(({ id }) => id)
+        : undefined;
+    if (trialIds?.length === 0) {
+      return { from, to, agents: [], events: [], tests: [], meters: [], notCopied: [] };
+    }
+    const sessions = exports.Sessions.getByName(owner);
+    const stale = await sessions.copy(owner);
+    const { events, tests, active, e2bIds, carryIn } = await sessions.trialMetrics(
+      from,
+      to,
+      trialIds,
+    );
+    const cohort = sql
       .exec<{
         agentId: string;
         arm: SandboxProvider;
         provider: SandboxProvider;
         switchedAt: number | null;
       }>(
-        `SELECT id AS agentId, sandbox_trial AS arm, sandbox_provider AS provider, sandbox_switched_at AS switchedAt
-         FROM agents WHERE owner = ? AND sandbox_trial IS NOT NULL AND created_at >= ? AND created_at < ?`,
+        `SELECT id AS agentId, COALESCE(sandbox_trial, sandbox_provider, 'cloudflare') AS arm,
+       COALESCE(sandbox_provider, 'cloudflare') AS provider, sandbox_switched_at AS switchedAt
+       FROM agents WHERE owner = ? AND (target IS NULL OR target = 'sandbox')
+       AND id IN (SELECT value FROM json_each(?))`,
         owner,
-        from,
-        to,
+        JSON.stringify(active.map(({ agentId }) => agentId)),
       )
       .toArray();
-    if (cohort.length === 0) {
-      return { from, to, agents: [], events: [], tests: [], meters: [], notCopied: [] };
-    }
-    const sessions = exports.Sessions.getByName(owner);
     const selected = new Set(cohort.map(({ agentId }) => agentId));
-    const notCopied = (await sessions.copy(owner)).filter((id) => selected.has(id));
-    const { events, tests, active, e2bIds } = await sessions.trialMetrics(from, to, [...selected]);
+    const notCopied = stale.filter((id) => selected.has(id));
     const activity = new Map(active.map(({ agentId, activeMs }) => [agentId, activeMs]));
     const agents = cohort.map(({ agentId, arm, provider, switchedAt }) => ({
       agentId,
@@ -3197,8 +3250,13 @@ export class Control extends DurableObject<Env> {
       ...(switchedAt !== null && switchedAt < to && { switchedAt }),
     }));
     const expected = new Map<string, TrialMeterRequest["agents"][number]>();
+    for (const { agentId, provider } of carryIn) {
+      if (selected.has(agentId)) {
+        expected.set(`${agentId}:${provider}`, { agentId, provider });
+      }
+    }
     for (const { agentId, event, provider } of events) {
-      if (event !== "assigned" && event !== "fallback") {
+      if (selected.has(agentId) && event !== "assigned" && event !== "fallback") {
         expected.set(`${agentId}:${provider}`, { agentId, provider });
       }
     }

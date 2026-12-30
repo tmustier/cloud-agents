@@ -1,7 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 
-type Turn = { text?: string; call?: { name: string; input: JsonObject } };
+type Turn = { text?: string; call?: { name: string; input: JsonObject }; stopReason?: string };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
 const REACT = /^\/react (\S+)$/m;
@@ -34,6 +34,7 @@ export async function answerModel(request: Request): Promise<Response> {
   const turn =
     observed(body["messages"]) ??
     named(body["messages"]) ??
+    refreshed(body["messages"]) ??
     judged(body["messages"]) ??
     checked(body["messages"]) ??
     sorted(body["messages"]) ??
@@ -120,6 +121,21 @@ function named(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: JSON.stringify({ title: title ?? "" }) };
 }
 
+/** What a model says when refreshing a prior status line after a quiet webhook wake. */
+function refreshed(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  const previous = /<previous_status>\n([\s\S]*)\n<\/previous_status>/.exec(asked)?.[1];
+  const update = /<update>\n([\s\S]*)\n<\/update>/.exec(asked)?.[1];
+  if (previous === undefined || update === undefined) {
+    return undefined;
+  }
+  const status =
+    update.includes("All checks passed") && /building/i.test(previous)
+      ? previous.replace(/building[^,]*/i, "checks passed")
+      : previous;
+  return { text: JSON.stringify({ status }) };
+}
+
 /**
  * What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open.
  */
@@ -127,7 +143,10 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   const [asked = ""] = messages.flatMap(blocks).map(textOf);
   const answer = /<answer>\n([\s\S]*)\n<\/answer>/.exec(asked)?.[1];
   const needsAnswer = answer?.endsWith("?") === true;
-  if (answer === undefined || (!needsAnswer && !asked.includes("<open_question>"))) {
+  if (
+    answer === undefined ||
+    (!needsAnswer && !asked.includes("<open_question>") && !/building/i.test(answer))
+  ) {
     return undefined;
   }
   const replies = needsAnswer ? ["Yes", "No"] : [];
@@ -253,6 +272,9 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
   if (gap !== undefined) {
     return { text: `The cable was loose. I was asked: ${gap}` };
   }
+  if (/^\/cutoff$/m.test(asked)) {
+    return { text: "Half a reply before the limit", stopReason: "max_tokens" };
+  }
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };
   }
@@ -276,7 +298,11 @@ function textOf(block: JsonObject): string {
   return typeof block["text"] === "string" ? block["text"] : "";
 }
 
-function events(model: string, { text, call }: Turn, wordMs: number): ReadableStream<Uint8Array> {
+function events(
+  model: string,
+  { text, call, stopReason }: Turn,
+  wordMs: number,
+): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
@@ -318,7 +344,7 @@ function events(model: string, { text, call }: Turn, wordMs: number): ReadableSt
         parts.map((partial_json) => ({ type: "input_json_delta", partial_json })),
       );
     }
-    const stop_reason = call === undefined ? "end_turn" : "tool_use";
+    const stop_reason = stopReason ?? (call === undefined ? "end_turn" : "tool_use");
     await send("message_delta", { delta: { stop_reason, stop_sequence: null }, usage });
     await send("message_stop", {});
     await writer.close();

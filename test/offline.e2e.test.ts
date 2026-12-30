@@ -2778,6 +2778,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("refreshes a building status line on a quiet webhook without marking it unread, and flags a length-cut reply", async () => {
+    const id = await start("Release is building now");
+    await vi.waitFor(
+      async () =>
+        expect(await agent(id)).toMatchObject({
+          status: "idle",
+          activity: "You said: Release is building now",
+          unread: true,
+        }),
+      WAIT,
+    );
+    const seenThrough = Number((await agent(id))?.["saidThrough"]);
+    await worker.api("POST", `/agents/${id}/seen`, { through: seenThrough });
+    expect((await agent(id))?.["unread"]).toBeUndefined();
+
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "All checks passed on abc123\n/quiet",
+      source: "webhook",
+      author: "GitHub",
+    });
+    await says(id, "assistant", "NO_REPLY");
+    await vi.waitFor(async () => {
+      const after = await agent(id);
+      expect(Number(after?.["saidThrough"])).toBeGreaterThan(seenThrough);
+      expect(after?.["activity"]).toBe("You said: Release is checks passed");
+      expect(after?.["unread"]).toBeUndefined();
+      expect(after?.["needsYou"]).toBeUndefined();
+    }, WAIT);
+
+    const cut = await start("/cutoff");
+    await vi.waitFor(
+      async () =>
+        expect(await agent(cut)).toMatchObject({
+          status: "idle",
+          activity: "Reply cut off at the length limit",
+          needsYou: "question",
+          replies: ["Continue"],
+        }),
+      WAIT,
+    );
+  });
+
   it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
     const id = await start("Shall I bring a coat?");
     await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
@@ -2994,6 +3036,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
 
+  it("runs a sessions query on the archive of older months on the agent's machine", async () => {
+    await onRunner("archive", async (cwd) => {
+      const query = JSON.stringify({
+        query: "SELECT COUNT(*) > 0 AS agents, (SELECT COUNT(*) FROM messages) AS old FROM agents",
+        archive: "all",
+      });
+      const id = await start(`/sessions_sql ${query}`, { target: "runner:archive", cwd });
+      await says(id, "tool result", "agents\told\n1\t0");
+      await says(id, "tool result", "Archive months none yet");
+    });
+  });
+
   it("writes the whole sessions database as a SQLite file on the agent's machine", async () => {
     const check = JSON.stringify({
       command: `python3 -c "import sqlite3; c = sqlite3.connect('sessions.db'); print('rows', c.execute('SELECT COUNT(*) > 0 FROM messages').fetchone()[0], c.execute('SELECT COUNT(*) FROM sqlite_master WHERE name = ?', ('turns',)).fetchone()[0])"`,
@@ -3006,6 +3060,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool result", "Wrote sessions.db, a SQLite file with every text whole");
       await says(id, "tool result", "rows 1 1");
     });
+  });
+
+  it("reports only aggregated sandbox activity, including agents started before the interval", async () => {
+    const id = await start("Sensitive text not part of a report");
+    await says(id, "assistant", "You said:");
+    const from = Date.now() - 60_000;
+    const probe = await start(`/sandbox_report {"from":${from},"to":${Date.now()}}`);
+    await says(probe, "tool result", "cloudflare: 1 agents");
+    const trial = await start(
+      `/sandbox_report {"from":${from},"to":${Date.now()},"scope":"trial"}`,
+    );
+    await says(trial, "tool result", "cloudflare: 0 randomized");
+    const results = JSON.stringify(await rows(`/agents/${probe}/transcript`));
+    expect(results).not.toContain("Sensitive text");
+    expect(results).not.toContain(id);
+    expect((await worker.api("GET", "/sandbox-provider")).json).not.toHaveProperty("trialUntil");
   });
 
   it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
@@ -11151,18 +11221,91 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("sends a large file from the page in parts, and one of them again when its connection goes", async () => {
+    const id = await start("Wait for a film");
+    await says(id, "assistant", "You said: Wait for a film");
+    const { page, until, press, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`${BOX} !== null`);
+      await page.run(`(() => {
+        const open = XMLHttpRequest.prototype.open;
+        const send = XMLHttpRequest.prototype.send;
+        window.parts = [];
+        XMLHttpRequest.prototype.open = function (method, url) {
+          this.part = /\\/parts\\/(\\d+)/.exec(url)?.[1];
+          return open.call(this, method, url);
+        };
+        XMLHttpRequest.prototype.send = function (body) {
+          window.parts.push(this.part);
+          if (this.part === "2" && window.parts.filter((part) => part === "2").length === 1) {
+            queueMicrotask(() => this.dispatchEvent(new Event("error")));
+          } else {
+            send.call(this, body);
+          }
+        };
+        const bytes = new Uint8Array(40000001).map((_, at) => at % 251);
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([bytes], "film.bin", { type: "application/x-film" }));
+        document.querySelector(".rows").dispatchEvent(
+          new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+        );
+      })()`);
+      await until(
+        `document.querySelector(".field .file-chip") !== null && document.querySelector(".field .file-chip [role=progressbar]") === null`,
+      );
+      expect(await page.run("window.parts.toSorted()")).toEqual({ value: ["1", "2", "2", "3"] });
+      await press(".send");
+      await until(`document.querySelector(".said a[href*='/file/']") !== null`);
+      const { value: href } = await page.run(
+        `document.querySelector(".said a[href*='/file/']").getAttribute("href")`,
+      );
+      const file = await fetch(`${worker.url}/files/${String(href).split("/").at(-1)}`, {
+        headers: { authorization: `Bearer ${worker.token}` },
+      });
+      const sent = Buffer.from(await file.arrayBuffer());
+      expect(sent.equals(new Uint8Array(40_000_001).map((_, at) => at % 251))).toBe(true);
+    });
+  });
+
+  const sendToFiles = async (method: string, path: string, body: BodyInit, type = "video/mp4") => {
+    const answer = await fetch(`${worker.url}/files/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": type },
+      body,
+    });
+    const value: unknown = await answer.json();
+    expect([path, answer.ok]).toEqual([path, true]);
+    return isJsonObject(value) ? value : {};
+  };
+
   it("brings a large file to an agent's machine whole", async () => {
     await onRunner("large", async (cwd) => {
       const large = new Uint8Array(40_000_001).map((_, at) => at % 251);
-      const upload = await fetch(`${worker.url}/files?name=film.mp4`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${worker.token}`, "content-type": "video/mp4" },
-        body: large,
+      const begun = await sendToFiles("POST", `parts?name=film.mp4&size=${large.length}`, "");
+      const size = Number(begun["partSize"]);
+      const rest = `upload=${encodeURIComponent(String(begun["upload"]))}`;
+      const count = Math.ceil(large.length / size);
+      expect(count).toBeGreaterThan(1);
+      const parts = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          sendToFiles(
+            "PUT",
+            `${String(begun["id"])}/parts/${at + 1}?${rest}`,
+            large.slice(at * size, (at + 1) * size),
+          ),
+        ),
+      );
+      const putTogether = () =>
+        sendToFiles("POST", `${String(begun["id"])}/whole?${rest}`, JSON.stringify({ parts }));
+      const file = await putTogether();
+      expect(file).toEqual({
+        id: begun["id"],
+        name: "film.mp4",
+        contentType: "video/mp4",
+        size: large.length,
       });
-      const file: unknown = await upload.json();
-      if (!isJsonObject(file) || typeof file["id"] !== "string") {
-        throw new Error("Upload failed");
-      }
+      // Its answer may get lost on the way, and be asked for again.
+      expect(await putTogether()).toEqual(file);
       const saveTo = join(cwd, "film.mp4");
       const id = await start(`/read_file_ref ${JSON.stringify({ fileId: file["id"], saveTo })}`, {
         target: "runner:large",
@@ -11356,6 +11499,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
           })()`)
         ).value,
       ).toEqual([true, true, true]);
+    });
+  });
+
+  it("scrolls the results above an iPhone's keyboard, and opens one that a shaky finger presses", async () => {
+    const id = await start("Prune the medlar", { name: "Medlar" });
+    await says(id, "assistant", "You said: Prune the medlar");
+    const { page, until, press, during } = await openPage(
+      "/archive",
+      { width: 402, height: 812 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await page.enableTouch();
+      await press(".place .cloud-button");
+      await press('.place-menu a[href="/"]');
+      await until(`document.querySelector(".place") === null`);
+      await press('.list button[aria-label="Search"]');
+      await until(`document.querySelector(".palette input") !== null`);
+      const opensKeyboard = async () => {
+        await page.run(`document.querySelector(".palette input").focus()`);
+        await until(`document.documentElement.style.getPropertyValue("--page-height") === "416px"`);
+      };
+      await opensKeyboard();
+      const top = `document.querySelector(".palette [role=listbox] [role=option]").getBoundingClientRect().top`;
+      const { value: before } = await page.run(top);
+      await page.touch("touchStart", 200, 330);
+      for (const y of [300, 260, 210, 160]) {
+        await page.touch("touchMove", 200, y);
+      }
+      await page.touch("touchEnd");
+      await until(`${top} <= ${Number(before) - 60}`);
+      await until(`!document.activeElement.matches("input")`);
+      expect(await page.run("window.visualViewport.offsetTop")).toEqual({ value: 0 });
+
+      await opensKeyboard();
+      await page.type("medlar");
+      const found = `document.querySelector('.palette a[href^="/a/${id}"]')`;
+      await until(
+        `${found} !== null && document.querySelectorAll(".palette [role=option]").length === 1`,
+      );
+      const { value: at } = await page.run(`${found}.getBoundingClientRect().top + 20`);
+      await page.touch("touchStart", 200, Number(at));
+      await page.touch("touchMove", 202, Number(at) + 3);
+      await page.touch("touchEnd");
+      await until(`location.pathname === "/a/${id}"`);
     });
   });
 

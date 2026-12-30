@@ -50,6 +50,7 @@ it("isolates credentials and prices only participating VMs before allowances", a
   const calls: Array<[string, string | null, string | null]> = [];
   const send: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
+    expect(init?.redirect).toBe("manual");
     const headers = new Headers(init?.headers);
     calls.push([url.host, headers.get("Authorization"), headers.get("X-API-Key")]);
     switch (url.host) {

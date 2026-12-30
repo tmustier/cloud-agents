@@ -250,13 +250,69 @@ it("refuses a delayed attachment before it can create a preview after the owner 
   expect(upload).not.toHaveBeenCalled();
 });
 
-it("refuses a file that is too large before any of it is sent", async () => {
+it("sends a large file in parts, and after a connection that stayed away only those that are missing", async () => {
   const tab = await page();
-  const upload = vi.spyOn(tab.api, "upload");
-  const film = new File(["film"], "film.mp4", { type: "video/mp4" });
-  Object.defineProperty(film, "size", { value: 100_000_001 });
-  await expect(tab.startUpload({ ...chip(), label: film.name }, film, box)).rejects.toThrow(
-    "film.mp4 is larger than 100 MB, the most that can be sent.",
-  );
-  expect(upload).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  const asked: Array<string> = [];
+  let isConnected = true;
+  class Request extends EventTarget {
+    upload = new EventTarget();
+    status = 200;
+    responseText = "";
+    #part = "";
+    open(method: string, url: string) {
+      this.#part = /parts\/(\d+)\?upload=u%2F1&agent=shared$/.exec(url)?.[1] ?? "";
+      asked.push(`${method} ${this.#part}`);
+    }
+    setRequestHeader() {}
+    abort() {}
+    send(body: Blob) {
+      if (!isConnected && this.#part !== "1") {
+        queueMicrotask(() => this.dispatchEvent(new Event("error")));
+        return;
+      }
+      this.responseText = JSON.stringify({ part: Number(this.#part), etag: `e${body.size}` });
+      queueMicrotask(() => this.dispatchEvent(new Event("load")));
+    }
+  }
+  vi.stubGlobal("XMLHttpRequest", Request);
+  const posted: Array<[string, string]> = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/files")) {
+      posted.push([`${init?.method} ${url}`, await new Response(init?.body ?? "").text()]);
+    }
+    return url.startsWith("/api/files/parts")
+      ? Response.json({ id: "one", upload: "u/1", partSize: 8_000_000 })
+      : url.startsWith("/api/files/one/whole")
+        ? Response.json(received)
+        : Response.json({ owner: "ada" });
+  });
+  const film = new File([new Uint8Array(20_000_000)], "film.mp4", { type: "video/mp4" });
+  const way = new AbortController();
+  isConnected = false;
+  const first = tab.api.upload(film, way.signal, () => {}, "shared");
+  const failed = expect(first).rejects.toThrow("cut off");
+  await vi.advanceTimersByTimeAsync(61_000);
+  await failed;
+  expect(new Set(asked)).toEqual(new Set(["PUT 1", "PUT 2", "PUT 3"]));
+
+  isConnected = true;
+  asked.length = 0;
+  const shares: Array<number> = [];
+  await expect(
+    tab.api.upload(film, way.signal, (share) => shares.push(share), "shared"),
+  ).resolves.toEqual(received);
+  expect(asked).toEqual(["PUT 2", "PUT 3"]);
+  expect(shares.at(-1)).toBe(1);
+  expect(posted.map(([call]) => call)).toEqual([
+    "POST /api/files/parts?name=film.mp4&size=20000000&agent=shared",
+    "POST /api/files/one/whole?upload=u%2F1&agent=shared",
+  ]);
+  expect(JSON.parse(posted[1]?.[1] ?? "")).toEqual({
+    parts: [
+      { part: 1, etag: "e8000000" },
+      { part: 2, etag: "e8000000" },
+      { part: 3, etag: "e4000000" },
+    ],
+  });
 });

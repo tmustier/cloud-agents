@@ -15,6 +15,12 @@ const FAR = 0.3;
 // agent-default (not a user rule): 2026-12-28 — how much further a finger's speed carries the screen it lets go of.
 const CARRY_MS = 200;
 
+// agent-default (not a user rule): 2026-12-30 — in a file, a finger that sets off later than this is selecting text: Thomas's
+// swipes set off within a tenth of a second, and his holds after two to four.
+const FILE_WITHIN_MS = 150;
+// agent-default (not a user rule): 2026-12-30 — how near the left side a swipe back may be as slow as it likes, in pixels.
+const SIDE = 40;
+
 const NOT_FROM =
   ".field:focus-within, .desktop .screen, .slippy, .poked, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
@@ -105,6 +111,8 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
           getSelection()?.isCollapsed !== false;
         return isFree && screen !== null ? { screen, target } : undefined;
       },
+      within: (target, x) =>
+        x > SIDE && target.closest(".file-page > .scroll") !== null ? FILE_WITHIN_MS : Infinity,
       goes: ({ screen, target }, by) => by > 0 && !scrollsBack(target, screen),
       move: (grip, by) => {
         const { screen, target } = grip;

@@ -1,3 +1,4 @@
+import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { requestedFeature, TrialHandoff } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
@@ -138,6 +139,7 @@ import {
   outcomeAlert,
   quietOutcome,
   questionOf,
+  refreshLine,
   withOpenQuestion,
   stepOf,
   tellAt,
@@ -232,6 +234,7 @@ import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { isServiceRepo, parseTestCopy } from "./test-copy";
 import { LENT_REQUESTS } from "./model-proxy";
+import { Attachments, attachmentsIn, saveFile } from "./attachments";
 import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
@@ -259,9 +262,17 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import {
+  ARCHIVE_PY,
+  ARCHIVED_TABLES,
+  archivePrefix,
+  monthsIn,
+  partOf,
+  WHOLE_TABLES,
+} from "./session-archive";
 import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
-import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
+import { asTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
 import { describeSchedule, parseNewSchedule } from "./schedule";
@@ -296,7 +307,7 @@ import type {
   RunFailure,
 } from "./protocol";
 import { EntryView } from "./entry-view";
-import { lastSaid } from "./last-said";
+import { lastSaid, previousAnswer } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
 import { earlierContext } from "./earlier-context";
@@ -391,10 +402,10 @@ const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
-// agent-default (not a user rule): 2026-12-30 — how much of a file goes to an agent's machine at a time, in bytes.
-const FILE_PART = 16_000_000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
+/** The most bytes that many characters take in UTF-8. */
+const MAX_INLINE_FILE_BYTES = 3 * MAX_INLINE_FILE_CHARS;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
 const STREAM_PING_MS = 15_000;
 // agent-default (not a user rule): 2026-12-22 — finding nothing to compact takes no model, so a longer one is at work.
@@ -408,6 +419,12 @@ const MAX_TOOL_OUTPUT = 60_000;
 const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
+
+function written(result: { ok: boolean; error?: { message: string } }, path: string): void {
+  if (!result.ok) {
+    throw new Error(`Could not write ${path}: ${result.error?.message ?? "unknown error"}`);
+  }
+}
 
 const notRun = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
@@ -732,6 +749,7 @@ export class Agent extends DurableObject<Env> {
   /** What the run does now, for a report that reaches the list after the step itself did. */
   #step: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
+  readonly #attachments = new Attachments();
   readonly #plans: { [provider: string]: PlanLimits } = {};
   #askedAgyAt = 0;
   readonly #retries: ModelRetries;
@@ -785,6 +803,7 @@ export class Agent extends DurableObject<Env> {
         ? new SailboxMachine({
             ...remote,
             call: async (call) => egress().sailbox(call),
+            runtime: async (name) => env.ASSETS.fetch(`https://assets.internal/machine/${name}`),
             squashfuse: async () =>
               env.ASSETS.fetch("https://assets.internal/machine/sailbox-squashfuse.gz"),
           })
@@ -1012,7 +1031,10 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           withSteps(
             startingAfter(
-              () => this.#sandboxReady(),
+              async (args, context) => {
+                await this.#sandboxReady();
+                await this.#bringAttachments(JSON.stringify(args), context);
+              },
               () => this.#takeSandboxNotice(),
               target.kind === "sandbox"
                 ? withLastingCommands(
@@ -1373,7 +1395,12 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
-        this.#models.setProvider(providerWithOwnContext(this.#antigravityProvider(images), images));
+        this.#models.setProvider(
+          providerWithOwnContext(
+            providerWithoutRambling(this.#antigravityProvider(images)),
+            images,
+          ),
+        );
         this.#wrapProvider = (provider) =>
           providerWithHeaders(
             providerWithImages(
@@ -1646,6 +1673,7 @@ export class Agent extends DurableObject<Env> {
         return plan === undefined ? "signed-out" : undefined;
       },
       notice: () => this.#takeSandboxNotice(),
+      bring: (text) => this.#bringAttachments(text, BACKGROUND_CONTEXT),
       turnEnded: () => this.ctx.waitUntil(this.#askAgyLimits()),
       dataOf: (image) => imageData(image, images),
     });
@@ -1750,6 +1778,27 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  /** Copies the attached files whose paths `text` names to the sandbox, before something there looks for them. */
+  async #bringAttachments(
+    text: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<void> {
+    const ids = this.#runnerTarget === undefined ? attachmentsIn(text) : [];
+    if (ids.length === 0) {
+      return;
+    }
+    const owner = await this.#owner();
+    for (const id of ids) {
+      const file = await this.#controlFor(owner).getFile(owner, id);
+      const problem =
+        file &&
+        (await this.#attachments.bring(this.env.FILES, file, this.#executionEnv(), context));
+      if (problem !== undefined) {
+        throw new Error(problem);
+      }
+    }
+  }
+
   loadKnowledgeBase(): Promise<boolean> {
     return this.sandbox.loadKnowledgeBase();
   }
@@ -1839,6 +1888,139 @@ export class Agent extends DurableObject<Env> {
         kv.put("restoreProblemTold", true);
       }
     }
+  }
+
+  /**
+   * Runs `query` on the archive's months that `spec` names, in a SQLite file on this agent's machine: files of those
+   * months not yet there are downloaded and loaded, and the tables the database keeps whole are copied afresh.
+   */
+  async #queryArchive(
+    query: string,
+    spec: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const wanted = monthsIn(spec);
+    if (wanted === undefined) {
+      throw new Error(
+        `archive takes a month such as 2026-11, a range such as 2026-10..2026-12, or all, not ${spec}`,
+      );
+    }
+    const owner = await this.#owner();
+    const sessions = exports.Sessions.getByName(owner);
+    await sessions.copy(owner);
+    await this.#sandboxReady();
+    const machine = this.#executionEnv();
+    const run = async (command: ReadonlyArray<string>) => {
+      let said = "";
+      const ran = await machine.exec(
+        command,
+        {
+          timeout: EXPORT_BUILD_SECONDS,
+          onOutput: (text) => {
+            said = `${said}${text}`.slice(-8000);
+          },
+        },
+        context,
+      );
+      if (!ran.ok || ran.value.exitCode !== 0) {
+        throw new Error(
+          `${command.slice(0, 3).join(" ")} failed: ${ran.ok ? said : ran.error.message}`,
+        );
+      }
+      return said;
+    };
+    const home = (await run(["sh", "-c", 'printf %s "$HOME"'])).trim();
+    const dir = `${home}/.cache/cloud-agents/sessions-archive/${owner}`;
+    const db = `${dir}/archive.db`;
+    const script = `${dir}/archive.py`;
+    await run(["mkdir", "-p", `${dir}/raw`]);
+    written(await machine.writeFile(script, ARCHIVE_PY, context), script);
+    const loaded: unknown = JSON.parse(await run(["python3", script, "loaded", db]));
+    const have = new Map(
+      isJsonObject(loaded)
+        ? Object.entries(loaded).flatMap(([key, etag]) =>
+            typeof etag === "string" ? [[key, etag]] : [],
+          )
+        : [],
+    );
+    const started = Date.now();
+    const chunks: Array<{ key: string; etag: string; table: string; path: string }> = [];
+    let bytes = 0;
+    const months = new Set<string>();
+    for (const table of ARCHIVED_TABLES) {
+      let cursor: string | undefined;
+      do {
+        const listed = await this.env.FILES.list({
+          prefix: `${archivePrefix(owner)}${table}/`,
+          ...(cursor !== undefined && { cursor }),
+        });
+        for (const object of listed.objects) {
+          const part = partOf(object.key);
+          if (part === undefined || !wanted(part.month)) {
+            continue;
+          }
+          months.add(part.month);
+          if (have.get(object.key) === object.etag) {
+            continue;
+          }
+          const body = await this.env.FILES.get(object.key);
+          if (body === null) {
+            continue;
+          }
+          const path = `${dir}/raw/${object.key.slice(archivePrefix(owner).length)}`;
+          await run(["mkdir", "-p", path.slice(0, path.lastIndexOf("/"))]);
+          const content = new Uint8Array(await body.arrayBuffer());
+          written(await machine.writeFile(path, content, context), path);
+          bytes += content.byteLength;
+          chunks.push({ key: object.key, etag: object.etag, table, path });
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor !== undefined);
+    }
+    const schema = await sessions.exportSchema();
+    const wholeRows = `${dir}/whole.jsonl`;
+    written(await machine.writeFile(wholeRows, "", context), wholeRows);
+    await exportLines(
+      {
+        schema: async () =>
+          schema.filter(({ name, type }) => type === "table" && WHOLE_TABLES.includes(name)),
+        page: (table, after) => sessions.exportPage(table, after),
+      },
+      async (line) => {
+        if (!line.startsWith('{"schema"')) {
+          written(await machine.appendFile(wholeRows, line, context), wholeRows);
+        }
+      },
+    );
+    const specPath = `${dir}/load.json`;
+    written(
+      await machine.writeFile(
+        specPath,
+        JSON.stringify({ schema, whole: WHOLE_TABLES, wholeRows, chunks }),
+        context,
+      ),
+      specPath,
+    );
+    await run(["python3", script, "load", db, specPath]);
+    const loadedIn = Date.now() - started;
+    const sqlPath = `${dir}/query.sql`;
+    const resultPath = `${dir}/result.json`;
+    written(await machine.writeFile(sqlPath, query, context), sqlPath);
+    await run(["python3", script, "query", db, sqlPath, resultPath]);
+    const read = await machine.readTextFile(resultPath, context);
+    if (!read.ok) {
+      throw new Error(`Could not read ${resultPath}: ${read.error.message}`);
+    }
+    const table = asTable(parseQueryResult(JSON.parse(read.value)), MAX_TOOL_CELL);
+    const text =
+      table.length > MAX_TOOL_OUTPUT
+        ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
+        : table;
+    const fetched =
+      chunks.length === 0
+        ? "nothing new to download"
+        : `${chunks.length} new files, ${Math.round(bytes / 1e6)} MB, downloaded and loaded in ${Math.round(loadedIn / 1000)} s`;
+    return `${text}\n(Archive months ${[...months].sort().join(", ") || "none yet"}: ${fetched}. The file is ${db}, which sqlite3, Python or DuckDB also read; the downloaded files are under ${dir}/raw as gzip JSON lines.)`;
   }
 
   /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
@@ -1953,6 +2135,7 @@ export class Agent extends DurableObject<Env> {
     api?: Parameters<ToolRegistration["execute"]>[1],
   ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
     await this.#sandboxReady();
+    await this.#bringAttachments(path, context);
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
@@ -3007,6 +3190,7 @@ export class Agent extends DurableObject<Env> {
           };
         },
       },
+      sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),
       {
         name: "sessions_sql",
         description: `Query a copy of every transcript of your owner's agents, archived ones included, with SQLite SQL: when things happened, how long turns, model calls and tools took, what they cost, what was said. Read-only, up to ${MAX_ROWS} rows; aggregate in SQL rather than reading many rows. The first query after agents worked copies what they said since, which can take a while. ${SESSIONS_SCHEMA}`,
@@ -3014,6 +3198,11 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           properties: {
             query: { type: "string", description: "A SELECT statement, or WITH … SELECT." },
+            archive: {
+              type: "string",
+              description:
+                "With query: run it instead on the archive of older months, on your machine: a month such as 2026-11, a range such as 2026-10..2026-12, or all. Those months' messages and tool calls, with every text whole, are downloaded once into a SQLite file there, beside a fresh copy of agents, turns, feedback_results, sandbox_events and app_batches.",
+            },
             export: {
               type: "string",
               description:
@@ -3040,6 +3229,19 @@ export class Agent extends DurableObject<Env> {
           }
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
+          }
+          const archive =
+            isJsonObject(rawArgs) && typeof rawArgs["archive"] === "string"
+              ? rawArgs["archive"]
+              : undefined;
+          if (archive !== undefined) {
+            try {
+              return {
+                output: [{ type: "text", text: await this.#queryArchive(query, archive, context) }],
+              };
+            } catch (error) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
           }
           try {
             const owner = await this.#owner();
@@ -4350,20 +4552,6 @@ export class Agent extends DurableObject<Env> {
           if (meta === undefined) {
             return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
           }
-          /** The `length` bytes at `offset`: a large file at once is more than this object can hold. */
-          const read = async (offset: number, length: number) => {
-            const object = await this.env.FILES.get(meta.r2Key, { range: { offset, length } });
-            return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
-          };
-          const bytes =
-            meta.size === 0 ? new Uint8Array() : await read(0, Math.min(meta.size, FILE_PART));
-          const missing = {
-            output: [{ type: "text" as const, text: `File ${fileId} is missing from R2 storage.` }],
-            isError: true,
-          };
-          if (bytes === undefined) {
-            return missing;
-          }
           const saveTo =
             typeof args["saveTo"] === "string" && args["saveTo"].trim() !== ""
               ? args["saveTo"].trim()
@@ -4371,35 +4559,35 @@ export class Agent extends DurableObject<Env> {
           if (saveTo !== undefined) {
             await this.#sandboxReady();
             const machine = this.#executionEnv();
-            let written = await machine.writeFile(saveTo, bytes, context);
-            for (let at = bytes.length; written.ok && at < meta.size; at += FILE_PART) {
-              const part = await read(at, Math.min(meta.size - at, FILE_PART));
-              if (part === undefined) {
-                return missing;
-              }
-              written = await machine.appendFile(saveTo, part, context);
-            }
-            if (!written.ok) {
-              return {
-                output: [
-                  { type: "text", text: `Could not save to ${saveTo}: ${written.error.message}` },
-                ],
-                isError: true,
-              };
-            }
+            const problem = await saveFile(this.env.FILES, meta, saveTo, machine, context);
+            return problem === undefined
+              ? {
+                  output: [
+                    {
+                      type: "text",
+                      text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
+                    },
+                  ],
+                }
+              : { output: [{ type: "text", text: problem }], isError: true };
+          }
+          const object = await this.env.FILES.get(
+            meta.r2Key,
+            meta.size > MAX_INLINE_FILE_BYTES
+              ? { range: { offset: 0, length: MAX_INLINE_FILE_BYTES } }
+              : {},
+          );
+          if (object === null) {
             return {
-              output: [
-                {
-                  type: "text",
-                  text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
-                },
-              ],
+              output: [{ type: "text", text: `File ${fileId} is missing from R2 storage.` }],
+              isError: true,
             };
           }
+          const bytes = new Uint8Array(await object.arrayBuffer());
           const decoded = new TextDecoder().decode(bytes);
           const preview =
-            decoded.length > MAX_INLINE_FILE_CHARS
-              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${decoded.length} chars total; pass saveTo to read the full file on this machine)`
+            decoded.length > MAX_INLINE_FILE_CHARS || meta.size > MAX_INLINE_FILE_BYTES
+              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
               : decoded;
           return {
             output: [
@@ -4697,6 +4885,7 @@ export class Agent extends DurableObject<Env> {
         envelope.text,
         isUser || (envelope.source !== "agent" && record?.parentId === undefined),
         byOwner,
+        envelope.source,
       );
       if (isUser) {
         this.sandbox.noteInteraction();
@@ -4765,7 +4954,8 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {
-    let text = formatDeliveredMessage(envelope);
+    const target = parseAgentTarget(this.ctx.storage.kv.get<AgentRecord>("record")?.target);
+    let text = formatDeliveredMessage(envelope, target.kind === "sandbox" ? "sandbox" : "other");
     if (envelope.source !== "user" || envelope.files === undefined) {
       return text;
     }
@@ -6111,16 +6301,33 @@ export class Agent extends DurableObject<Env> {
    * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
    * question stays open.
    */
-  #runAsked(text: string, owed: boolean, byOwner: boolean): void {
+  #runAsked(text: string, owed: boolean, byOwner: boolean, source?: string): void {
     const { kv } = this.ctx.storage;
     const asked = kv.get<Asked>("asked");
-    const before = byOwner ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
+    const current = kv.get<Outcome>("outcome");
+    const before = byOwner ? undefined : (current ?? asked?.before);
+    const unjudged = byOwner
+      ? undefined
+      : current !== undefined
+        ? undefined
+        : asked?.ended !== undefined
+          ? {
+              asked: asked.text,
+              at: asked.at,
+              owed: asked.owed,
+              ...(asked.byOwner !== undefined && { byOwner: asked.byOwner }),
+              ended: asked.ended,
+              ...(asked.alert !== undefined && { alert: asked.alert }),
+            }
+          : asked?.unjudged;
     kv.put<Asked>("asked", {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
       byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
+      ...(source !== undefined && { source }),
       ...(before !== undefined && { before }),
+      ...(unjudged !== undefined && { unjudged }),
     });
     if (byOwner) {
       kv.delete("question");
@@ -6729,70 +6936,165 @@ export class Agent extends DurableObject<Env> {
     const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
-    if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
-      const quiet = quietOutcome(ended, asked.before, answer.text);
+    const completeFor = async (
+      message: Pick<AssistantMessage, "provider" | "model"> | undefined,
+    ) => {
+      const small = message === undefined ? undefined : await this.#judgeOf(message, record);
+      const model =
+        small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
+      return model === undefined
+        ? undefined
+        : async (context: PiContext) => {
+            const reply = await this.#models.completeSimple(model, context, {
+              maxTokens: JUDGE_MAX_TOKENS,
+              maxRetries: JUDGE_RETRIES,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+            });
+            await this.#bookUsage(model, reply.usage);
+            return reply;
+          };
+    };
+    const isStillSame = async () => {
+      const { busy } = await this.#state();
+      const now = kv.get<Asked>("asked");
+      return !busy && now?.at === asked.at && now.ended?.through === ended.through
+        ? now
+        : undefined;
+    };
+    const applyVerdict = async (
+      verdict: Verdict,
+      title: string | undefined,
+      isStillOpen: boolean | undefined,
+      open: OpenQuestion | undefined,
+      targetAsked: Asked,
+      targetText: string,
+      priorAt: number,
+      quietSince?: number,
+    ) => {
+      const asks = kv.get<Array<Ask>>("asks") ?? [];
+      const final: Verdict =
+        asks.length > 0
+          ? {
+              ...verdict,
+              ...questionOf(asks),
+              needsAnswer: asks.some(({ at }) => at >= priorAt) || verdict.needsAnswer,
+            }
+          : initialAsks.length > 0
+            ? { needsAnswer: false, replies: [] }
+            : verdict;
+      const isAsking = final.needsAnswer && final.unsure !== true;
+      if (initialAsks.length > 0 || asks.length > 0) {
+        kv.delete("question");
+      } else if (isAsking) {
+        const { line, replies } = final;
+        kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
+      } else if (isStillOpen === false) {
+        kv.delete("question");
+      }
+      const told = alreadyAlerted(targetAsked.alert, targetText, asks);
+      this.#keepOutcome(
+        { ...final, ...ended, ...(quietSince !== undefined && { quietSince }) },
+        targetAsked,
+        record,
+        told ? "told" : "answered",
+      );
+      const kept = kv.get<Outcome>("outcome");
+      if (kept !== undefined) {
+        // Only now: the owner was told of this question when it was asked.
+        const before =
+          asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
+        kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
+      }
+      await this.#takeTitle(title);
+      await this.#report(record);
+    };
+    if (
+      answer !== undefined &&
+      answer.message.stopReason !== "length" &&
+      isQuiet(answer.text) &&
+      !isNewlyAsked
+    ) {
+      const shouldRecover =
+        asked.unjudged !== undefined ||
+        (asked.before === undefined && answer.text === NO_REPLY && asked.source !== "user");
+      if (shouldRecover) {
+        const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
+        const prior = previousAnswer(items, answer.entry);
+        if (prior !== undefined) {
+          const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+          const complete = await completeFor(prior.message);
+          const { title, isStillOpen, ...judged } = await judge(complete, {
+            first: isUnnamed(record) ? record.task : undefined,
+            asked: asked.unjudged?.asked ?? prior.asked ?? asked.text,
+            answer: prior.text,
+            open,
+            truncated: prior.message.stopReason === "length",
+          });
+          let line = judged.line;
+          if (answer.text === NO_REPLY && asked.source === "webhook" && line !== undefined) {
+            line = await refreshLine(complete, line, asked.text);
+          }
+          const now = await isStillSame();
+          if (now === undefined) {
+            return;
+          }
+          const priorAsked: Asked =
+            asked.unjudged === undefined
+              ? now
+              : {
+                  text: asked.unjudged.asked,
+                  at: asked.unjudged.at,
+                  owed: asked.unjudged.owed,
+                  ...(asked.unjudged.byOwner !== undefined && { byOwner: asked.unjudged.byOwner }),
+                  ...(asked.unjudged.alert !== undefined && { alert: asked.unjudged.alert }),
+                };
+          await applyVerdict(
+            { ...judged, ...(line !== undefined && { line }) },
+            title,
+            isStillOpen,
+            open,
+            priorAsked,
+            prior.text,
+            asked.unjudged?.at ?? 0,
+            asked.unjudged?.ended.through ?? prior.entry,
+          );
+          return;
+        }
+      }
+      let quiet = quietOutcome(ended, asked.before, answer.text);
+      if (
+        answer.text === NO_REPLY &&
+        asked.source === "webhook" &&
+        asked.before?.line !== undefined
+      ) {
+        const line = await refreshLine(
+          await completeFor(answer.message),
+          asked.before.line,
+          asked.text,
+        );
+        if ((await isStillSame()) === undefined) {
+          return;
+        }
+        quiet = { ...quiet, line };
+      }
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
       kv.delete("asked");
       await this.#report(record);
       return;
     }
     const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
-    const small = answer === undefined ? undefined : await this.#judgeOf(answer.message, record);
-    const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
-    const { title, isStillOpen, ...judged } = await judge(
-      model === undefined
-        ? undefined
-        : async (context) => {
-            const message = await this.#models.completeSimple(model, context, {
-              maxTokens: JUDGE_MAX_TOKENS,
-              maxRetries: JUDGE_RETRIES,
-              signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
-            });
-            await this.#bookUsage(model, message.usage);
-            return message;
-          },
-      {
-        first: isUnnamed(record) ? record.task : undefined,
-        asked: asked.text,
-        answer: answer?.text ?? "",
-        open,
-      },
-    );
-    const { busy } = await this.#state();
-    const now = kv.get<Asked>("asked");
-    if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
+    const { title, isStillOpen, ...judged } = await judge(await completeFor(answer?.message), {
+      first: isUnnamed(record) ? record.task : undefined,
+      asked: asked.text,
+      answer: answer?.text ?? "",
+      open,
+      truncated: answer?.message.stopReason === "length",
+    });
+    const now = await isStillSame();
+    if (now === undefined) {
       return;
     }
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
-    const verdict: Verdict =
-      asks.length > 0
-        ? {
-            ...judged,
-            ...questionOf(asks),
-            needsAnswer: asks.some(({ at }) => at >= asked.at) || judged.needsAnswer,
-          }
-        : initialAsks.length > 0
-          ? { needsAnswer: false, replies: [] }
-          : judged;
-    const isAsking = verdict.needsAnswer && verdict.unsure !== true;
-    if (initialAsks.length > 0 || asks.length > 0) {
-      kv.delete("question");
-    } else if (isAsking) {
-      const { line, replies } = verdict;
-      kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
-    } else if (isStillOpen === false) {
-      kv.delete("question");
-    }
-    const told = alreadyAlerted(now.alert, answer?.text ?? "", asks);
-    this.#keepOutcome({ ...verdict, ...ended }, now, record, told ? "told" : "answered");
-    const kept = kv.get<Outcome>("outcome");
-    if (kept !== undefined) {
-      // Only now: the owner was told of this question when it was asked.
-      const before = asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
-      kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
-    }
-    await this.#takeTitle(title);
-    await this.#report(record);
+    await applyVerdict(judged, title, isStillOpen, open, now, answer?.text ?? "", asked.at);
   }
 
   #keepOutcome(
@@ -7186,7 +7488,10 @@ const MODE_PARAMETERS = {
 };
 
 function startingAfter<Tool extends ToolRegistration>(
-  ready: () => Promise<void>,
+  ready: (
+    args: Parameters<Tool["execute"]>[0],
+    context: Parameters<Tool["execute"]>[2],
+  ) => Promise<void>,
   takeNotice: () => string | undefined,
   extension: Extension<Tool>,
   trial?: { handoff: TrialHandoff; env: () => ExecutionEnv },
@@ -7195,7 +7500,7 @@ function startingAfter<Tool extends ToolRegistration>(
     const execute: Tool["execute"] = async (args, api, context) => {
       try {
         const run = async () => {
-          await ready();
+          await ready(args, context);
           return tool.execute(args, trial ? { ...api, env: trial.env() } : api, context);
         };
         return await (trial ? trial.handoff.run(run) : run());

@@ -8,6 +8,7 @@ const API = "/api";
 
 const AGENT = String.raw`agents\/[\w-]{1,100}`;
 const NAMED = String.raw`[\w.-]{1,100}`;
+const UPLOAD = String.raw`[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}`;
 
 /** What the page may ask for with each method, by the path after `/api`. */
 const CALLS: ReadonlyMap<string, RegExp> = new Map([
@@ -20,19 +21,19 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|app-events|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender|sign-in))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project|given))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|app-events|files(?:\/parts|\/${UPLOAD}\/whole)?|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender|sign-in))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project|given))$`,
     ),
   ],
   [
     "PUT",
     new RegExp(
-      String.raw`^\/(?:workspace|app-events|details|sandbox-provider|cost-settings|cost-projects|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|${AGENT}\/profile)$`,
+      String.raw`^\/(?:workspace|app-events|details|sandbox-provider|cost-settings|cost-projects|(?:credentials|secrets|connectors|projects|plan-prices)\/${NAMED}|files\/${UPLOAD}\/parts\/\d{1,5}|${AGENT}\/profile)$`,
     ),
   ],
   [
     "DELETE",
     new RegExp(
-      String.raw`^\/(?:(?:credentials|secrets|connectors|logins|users|projects|profiles|providers)\/${NAMED}|connectors\/${NAMED}\/sender)$`,
+      String.raw`^\/(?:(?:credentials|secrets|connectors|logins|users|projects|profiles|providers)\/${NAMED}|connectors\/${NAMED}\/sender|files\/${UPLOAD}\/parts)$`,
     ),
   ],
 ]);

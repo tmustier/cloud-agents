@@ -102,20 +102,23 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
 
   async guestTunnel({ provider, id }: GuestAddress): Promise<Response> {
     const agent = this.ctx.props.agentId;
-    const execute = provider === "sailbox" ? sailboxExec : e2bExec;
-    const process = await execute(
-      (path, init) =>
-        this[provider]({
-          action: "process",
-          id,
-          request: new Request(`https://guest.internal${path}`, init),
-        }),
-      ["python3", "-I", "-c", guestProxy],
-      { cwd: "/", stdin: "pipe", stderr: "ignore" },
-      provider === "sailbox" && agent
-        ? (exec) => sailboxInputSocket(agent, id, exec, this.#control())
-        : undefined,
-    );
+    const request = (path: string, init: RequestInit) =>
+      this[provider]({
+        action: "process",
+        id,
+        request: new Request(`https://guest.internal${path}`, init),
+      });
+    const argv = ["python3", "-I", "-c", guestProxy];
+    const options = { cwd: "/", stdin: "pipe", stderr: "ignore" } as const;
+    const process =
+      provider === "sailbox"
+        ? await sailboxExec(
+            request,
+            argv,
+            options,
+            agent ? (exec) => sailboxInputSocket(agent, id, exec, this.#control()) : undefined,
+          )
+        : await e2bExec(request, argv, { ...options, proxyInput: true });
     return serveGuestNetwork(process, (request) => this.fetch(request));
   }
 

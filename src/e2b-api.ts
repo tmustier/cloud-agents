@@ -1,5 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { isJsonObject, parseJsonObject } from "./parse";
+import { lookupE2bTemplate } from "./e2b-templates";
+import { parseJsonObject } from "./parse";
 import { E2B_NO_KEY } from "./sandbox-provider";
 
 export type E2bAccess = { id: string; domain: string; token: string };
@@ -10,6 +11,7 @@ export type E2bCall =
   | { action: "process"; id: string; request: Request };
 
 type Authority = {
+  ensureE2bTemplate(memoryMib: number): Promise<void>;
   e2bKey(): Promise<string | undefined>;
   e2bAccess(agentId: string, change?: E2bAccess | null): Promise<E2bAccess | undefined>;
 };
@@ -57,41 +59,21 @@ export async function e2bRequest(
   let body: JsonObject | undefined;
   if (call.action === "create") {
     // Fixed-size E2B teams cannot override memoryMB on a sandbox. A bare alias can resolve a public template.
-    const alias = `cloud-agents-2cpu-${call.memoryMib}-v1`;
-    const setup = "Run node scripts/e2b-templates.mjs with E2B_API_KEY set for this account.";
-    const template = await send(`https://api.e2b.dev/v2/templates/${alias}`, {
-      headers,
-      redirect: "manual",
-    });
-    if (!template.ok) {
-      await template.body?.cancel();
-      if (template.status === 404) {
-        throw new Error(`Missing E2B template ${alias}. ${setup}`);
+    let template = await lookupE2bTemplate(key, call.memoryMib, send);
+    if (template.status !== "ready") {
+      await control.ensureE2bTemplate(call.memoryMib);
+      template = await lookupE2bTemplate(key, call.memoryMib, send);
+      if (template.status !== "ready") {
+        throw new Error("E2B template not ready after build");
       }
-      throw new Error(`E2B template lookup failed (HTTP ${template.status})`);
-    }
-    const info = parseJsonObject(await template.text());
-    const build = info.defaultBuild;
-    if (
-      info.public !== false ||
-      typeof info.templateID !== "string" ||
-      !/^[a-z0-9-]+$/.test(info.templateID) ||
-      !isJsonObject(build) ||
-      build.status !== "ready" ||
-      build.cpuCount !== 2 ||
-      build.memoryMB !== call.memoryMib
-    ) {
-      throw new Error(
-        `Expected a private, ready E2B template ${alias} with 2 vCPUs and ${call.memoryMib} MiB. ${setup}`,
-      );
     }
     headers.set("Idempotency-Key", call.attempt);
     path = "/v2/sandboxes";
     body = {
-      templateID: info.templateID,
+      templateID: template.id,
       timeout: call.timeout,
       allow_internet_access: false,
-      network: { allowPublicTraffic: false },
+      network: { allowPublicTraffic: false, exposeLocalhostPorts: false },
       autoPause: true,
       autoPauseMemory: true,
       // agent-default (not a user rule): 2026-12-30 — expire abandoned pauses after a week. R2 still has the workspace.

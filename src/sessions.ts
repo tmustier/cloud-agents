@@ -19,6 +19,10 @@ const WHOLE_FOR_MS = 7 * DAY_MS;
 const TRIM_FROM_CHARS = 4000;
 const KEPT_HEAD_CHARS = 600;
 const KEPT_TAIL_CHARS = 400;
+// agent-default (not a user rule): 2026-12-30 — how long rows stay in the database before they move to the archive in R2.
+const HOT_FOR_MS = 28 * DAY_MS;
+// agent-rule (not a user rule): 2026-12-30 — Thomas answered "Check Basin, then build" to a plan with "a small hot database of recent weeks only, kept under about 6 GB"; past it, the oldest rows move first, whatever their age.
+const HOT_CAP_BYTES = 6_000_000_000;
 // agent-default (not a user rule): 2026-12-30 — rows looked at, and of an export page, per call.
 const LOOK_ROWS = 2000;
 
@@ -99,6 +103,7 @@ type TrialEvent = {
 
 export type TrialMetrics = {
   e2bIds: Array<{ agentId: string; machineId: string }>;
+  carryIn: Array<{ agentId: string; provider: TrialEvent["provider"] }>;
   active: Array<{ agentId: string; activeMs: number }>;
   events: Array<TrialEvent>;
   tests: Array<{ agentId: string; at: number; command: string; ms: number; failed: boolean }>;
@@ -409,6 +414,23 @@ export function trimBefore(now: number): number {
   return now - WHOLE_FOR_MS;
 }
 
+/** Before when rows move to the archive, for a database of `bytes`. */
+export function archiveBefore(now: number, bytes: number): number {
+  return bytes > HOT_CAP_BYTES ? now : now - HOT_FOR_MS;
+}
+
+/** The month of `at` in UTC, as an archive names it: 2026-12. */
+export const monthOf = (at: number) => new Date(at).toISOString().slice(0, 7);
+
+/** Messages of one month due to move to the archive, with the tool calls of their model calls. */
+export type ArchiveBatch = {
+  month: string;
+  first: { at: number; rowid: number };
+  messages: ExportPage;
+  rowids: Array<number>;
+  toolCalls: ExportPage;
+};
+
 /** Where the whole text of a trimmed tool result is: its agent's transcript. */
 export type TextRef = { agentId: string; entry: number; seq: number };
 
@@ -521,7 +543,17 @@ export class SessionStore {
   }
 
   /** Metrics from the last transcript copy, for the owner's selected trial agents in [from, to). */
-  trialMetrics(from: number, to: number, agentIds: Array<string>): TrialMetrics {
+  trialMetrics(from: number, to: number, agentIds?: Array<string>): TrialMetrics {
+    agentIds ??= this.#sql
+      .exec<{ agent_id: string }>(
+        `SELECT agent_id FROM turns WHERE started_at < ?2 AND ended_at > ?1
+       UNION SELECT agent_id FROM sandbox_events WHERE at >= ?1 AND at < ?2`,
+        from,
+        to,
+      )
+      .toArray()
+      .map(({ agent_id }) => agent_id);
+    const carry = new Map<string, TrialEvent["provider"]>();
     const active = new Map(agentIds.map((id) => [id, 0]));
     const events: TrialMetrics["events"] = [];
     const tests: TrialMetrics["tests"] = [];
@@ -571,14 +603,20 @@ export class SessionStore {
       if (provider === "e2b" && typeof machineId === "string") {
         e2b.set(machineId, agentId);
       }
+      const actual = provider === "e2b" || provider === "sailbox" ? provider : "cloudflare";
       if (at < from) {
+        if (event === "started") {
+          carry.set(agentId, actual);
+        } else if (event === "stopped") {
+          carry.delete(agentId);
+        }
         continue;
       }
       events.push({
         agentId,
         at,
         event,
-        provider: provider === "e2b" || provider === "sailbox" ? provider : "cloudflare",
+        provider: actual,
         ...(event === "started" && { first }),
         ...(typeof startedAt === "number" && { startedAt }),
         ...(typeof totalMs === "number" && { totalMs }),
@@ -612,6 +650,7 @@ export class SessionStore {
       }
     }
     return {
+      carryIn: Array.from(carry, ([agentId, provider]) => ({ agentId, provider })),
       e2bIds: Array.from(e2b, ([machineId, agentId]) => ({ agentId, machineId })),
       active: Array.from(active, ([agentId, activeMs]) => ({ agentId, activeMs })),
       events,
@@ -872,6 +911,88 @@ export class SessionStore {
     );
   }
 
+  /** The oldest messages from before `before`, of one month and to about `maxChars`, with their model calls' tool calls. */
+  dueForArchive(before: number, maxChars: number): ArchiveBatch | undefined {
+    const columns = this.#columnsOf("messages");
+    const rows: Array<Array<SqlValue>> = [];
+    const rowids: Array<number> = [];
+    const calls: Array<{ agentId: string; entry: number }> = [];
+    let month: string | undefined;
+    let first: { at: number; rowid: number } | undefined;
+    let chars = 0;
+    for (const row of this.#sql.exec<Record<string, SqlValue>>(
+      "SELECT rowid AS key_0, * FROM messages WHERE at < ? ORDER BY at, rowid LIMIT ?",
+      before,
+      LOOK_ROWS,
+    )) {
+      const at = Number(row["at"]);
+      const rowid = Number(row["key_0"]);
+      if (month === undefined) {
+        month = monthOf(at);
+        first = { at, rowid };
+      } else if (monthOf(at) !== month) {
+        break;
+      }
+      rows.push(columns.map((column) => row[column] ?? null));
+      rowids.push(rowid);
+      if (row["role"] === "assistant") {
+        calls.push({ agentId: String(row["agent_id"]), entry: Number(row["entry"]) });
+      }
+      for (const value of Object.values(row)) {
+        chars += typeof value === "string" ? value.length : charsOfBytes(value);
+      }
+      if (chars >= maxChars) {
+        break;
+      }
+    }
+    if (month === undefined || first === undefined) {
+      return undefined;
+    }
+    const callColumns = this.#columnsOf("tool_calls");
+    const callRows = calls.flatMap(({ agentId, entry }) =>
+      this.#sql
+        .exec<Record<string, SqlValue>>(
+          "SELECT * FROM tool_calls WHERE agent_id = ? AND entry = ?",
+          agentId,
+          entry,
+        )
+        .toArray()
+        .map((row) => callColumns.map((column) => row[column] ?? null)),
+    );
+    return {
+      month,
+      first,
+      messages: { columns, rows, after: undefined },
+      rowids,
+      toolCalls: { columns: callColumns, rows: callRows, after: undefined },
+    };
+  }
+
+  /** Deletes what `batch` moved to the archive. */
+  forgetArchived(batch: ArchiveBatch): void {
+    const agent = batch.toolCalls.columns.indexOf("agent_id");
+    const entry = batch.toolCalls.columns.indexOf("entry");
+    const call = batch.toolCalls.columns.indexOf("call_id");
+    for (const row of batch.toolCalls.rows) {
+      this.#sql.exec(
+        "DELETE FROM tool_calls WHERE agent_id = ? AND entry = ? AND call_id = ?",
+        row[agent] ?? null,
+        row[entry] ?? null,
+        row[call] ?? null,
+      );
+    }
+    for (const rowid of batch.rowids) {
+      this.#sql.exec("DELETE FROM messages WHERE rowid = ?", rowid);
+    }
+  }
+
+  #columnsOf(table: string): Array<string> {
+    return this.#sql
+      .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+      .toArray()
+      .map(({ name }) => name);
+  }
+
   /** The tables, indexes and views an export makes, tables first: those an owner queries, not Cloudflare's or this store's. */
   exportSchema(): Array<{ type: string; name: string; sql: string }> {
     return this.#sql
@@ -1033,7 +1154,25 @@ export class SessionStore {
         entry,
       )
       .toArray();
-    const start = held?.start ?? entry;
+    const [kept] = this.#sql
+      .exec<{ first: number | null; turn: number | null }>(
+        `SELECT MIN(entry) AS first, (SELECT MIN(first_entry) FROM turns
+           WHERE agent_id = ?1 AND first_entry >= (SELECT MIN(entry) FROM messages WHERE agent_id = ?1)) AS turn
+         FROM messages WHERE agent_id = ?1`,
+        agentId,
+      )
+      .toArray();
+    if (kept === undefined || kept.first === null) {
+      return;
+    }
+    let start = held?.start ?? entry;
+    // The archive holds the messages of earlier turns, which stay as they were counted.
+    if (start < kept.first) {
+      if (kept.turn === null) {
+        return;
+      }
+      start = kept.turn;
+    }
     this.#sql.exec("DELETE FROM turns WHERE agent_id = ? AND first_entry >= ?", agentId, start);
     this.#sql.exec(turnsOf("AND agent_id = ?1 AND entry >= ?2"), agentId, start);
   }

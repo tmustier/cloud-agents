@@ -1,0 +1,88 @@
+import type { ToolRegistration } from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse";
+
+export type ReportScope = "all" | "trial";
+export type ReportWindow = { from: number; to: number; scope: ReportScope };
+
+function timestamp(value: unknown): number {
+  if (typeof value === "number") {
+    return value;
+  }
+  return typeof value === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/i.test(value)
+    ? Date.parse(value)
+    : Number.NaN;
+}
+
+export function reportWindow(raw: unknown, now: number): ReportWindow | undefined {
+  if (!isJsonObject(raw)) {
+    return undefined;
+  }
+  const from = timestamp(raw["from"]);
+  // agent-default (not a user rule): 2026-12-30 — Sailbox bills whole minutes; skip the current partial minute.
+  const to = raw["to"] === undefined ? Math.floor(now / 60_000) * 60_000 : timestamp(raw["to"]);
+  const scope = raw["scope"] ?? "all";
+  if (
+    !Number.isSafeInteger(from) ||
+    !Number.isSafeInteger(to) ||
+    from <= 0 ||
+    from >= to ||
+    to > now ||
+    (scope !== "all" && scope !== "trial")
+  ) {
+    return undefined;
+  }
+  return { from, to, scope };
+}
+
+export function sandboxReportTool(
+  read: (window: ReportWindow) => Promise<string>,
+): ToolRegistration {
+  const time = { anyOf: [{ type: "string" }, { type: "integer" }] };
+  return {
+    name: "sandbox_report",
+    description:
+      "Compare your owner's Cloudflare, E2B and Sailbox agents: active turn hours, metered USD and cost per active agent-hour, start and wake times, failures, unfinished attempts and foreground test durations. Read-only. Times are ISO timestamps with a time zone or Unix milliseconds; use whole minutes for Sailbox. Costs can lag, and E2B reports when a machine pauses or stops. Trial agents are grouped by original assignment, including the cost of a switch to Cloudflare.",
+    parameters: {
+      type: "object",
+      required: ["from"],
+      properties: {
+        from: { ...time, description: "Inclusive start, e.g. 2026-12-30T12:00:00Z." },
+        to: { ...time, description: "Exclusive end. Defaults to the last completed minute." },
+        scope: {
+          type: "string",
+          enum: ["all", "trial"],
+          description:
+            "all: agents with turns or machine events in the window (default). trial: only randomized agents created in it.",
+        },
+      },
+    },
+    replay: "safe",
+    execute: async (raw) => {
+      const window = reportWindow(raw, Date.now());
+      if (!window) {
+        return {
+          isError: true,
+          output: [
+            {
+              type: "text",
+              text: "Use from before to, through the present, as ISO timestamps with time zone or Unix milliseconds. Scope is all or trial.",
+            },
+          ],
+        };
+      }
+      try {
+        return { output: [{ type: "text", text: await read(window) }] };
+      } catch {
+        return {
+          isError: true,
+          output: [
+            {
+              type: "text",
+              text: "The sandbox report couldn't be read. The Worker may still be updating, or the requested window may be too large.",
+            },
+          ],
+        };
+      }
+    },
+  };
+}

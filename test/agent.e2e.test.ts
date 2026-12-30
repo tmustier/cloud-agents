@@ -26,6 +26,7 @@ import {
   FIELD_REQUEST,
 } from "../clients/pi-roam/desktop-fields.ts";
 import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
+import { parityProbe, providers } from "../scripts/sandbox-parity.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { pictureSize } from "../src/picture-size.ts";
@@ -36,6 +37,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
 import { pendingSecret } from "./e2e-approval.ts";
 import type { SecretApproval } from "./e2e-approval.ts";
+import { retryPlatformError } from "./e2e-retry.ts";
 import { takeCopy } from "./e2e-copy.ts";
 import { startLocalRunner } from "./local-runner.ts";
 
@@ -211,19 +213,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await signedIn;
     }
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
-    const isStop = method === "POST" && (path.endsWith("/stop-sandbox") || path.endsWith("/stop"));
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
     let answer = await apiOnce(method, path, asked);
     for (const wait of PLATFORM_RETRY_MS) {
       const error = isJsonObject(answer.json) ? answer.json["error"] : undefined;
-      if (
-        answer.status < 500 ||
-        !(isStart || isStop || method === "GET") ||
-        !(
-          String(error).startsWith("internal error; reference =") ||
-          error === "Durable Object reset because its code was updated."
-        )
-      ) {
+      if (!retryPlatformError(method, path, isStart, answer.status, error)) {
         break;
       }
       process.stderr.write(`\n${method} ${path}: ${String(error)}; asking again\n`);
@@ -247,7 +241,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
   ): Promise<{ status: number; json: unknown }> {
     const headers = new Headers({ authorization: `Bearer ${apiToken}` });
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(START_MS) };
-    if (body !== undefined) {
+    if (Buffer.isBuffer(body)) {
+      headers.set("content-type", "application/octet-stream");
+      init.body = new Uint8Array(body);
+    } else if (body !== undefined) {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
@@ -352,7 +349,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   async function runAgent(
     task: string,
-    options: { model: string; thinking?: string; repo?: string } = QUICK,
+    options: { model: string; thinking?: string; repo?: string; files?: Array<string> } = QUICK,
     approve?: SecretApproval,
   ): Promise<{ agentId: string; status: string | undefined }> {
     const started = await api("POST", "/agents", { task, ...options });
@@ -803,6 +800,43 @@ describe.concurrent("ephemeral deployment e2e", () => {
     },
   );
 
+  const askFiles = async (method: string, path: string, body: BodyInit) => {
+    const answer = await fetch(`${workerUrl}/files/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${apiToken}`, "content-type": "video/mp4" },
+      body,
+    });
+    const value: unknown = await answer.json();
+    expect([path, answer.ok]).toEqual([path, true]);
+    return isJsonObject(value) ? value : {};
+  };
+
+  it("has a large attached file on the agent's machine once a command names it", async () => {
+    const large = Buffer.alloc(40_000_001, "a film, more or less. ");
+    const begun = await askFiles("POST", `parts?name=film%20one.mp4&size=${large.length}`, "");
+    const id = String(begun["id"]);
+    const size = Number(begun["partSize"]);
+    const rest = `upload=${encodeURIComponent(String(begun["upload"]))}`;
+    const parts = await Promise.all(
+      Array.from({ length: Math.ceil(large.length / size) }, (_, at) =>
+        askFiles(
+          "PUT",
+          `${id}/parts/${at + 1}?${rest}`,
+          large.subarray(at * size, (at + 1) * size),
+        ),
+      ),
+    );
+    await askFiles("POST", `${id}/whole?${rest}`, JSON.stringify({ parts }));
+    const { agentId, status } = await runAgent(
+      "Run `sha256sum` in bash on the attached file, at the path given for it, as your only command. Then reply with DONE.",
+      { ...QUICK, files: [id] },
+    );
+    expect(status).toBe("done");
+    const said = JSON.stringify(await transcript(agentId));
+    expect(said).toContain(`/cloud/attachments/${id}/film one.mp4`);
+    expect(said).toContain(createHash("sha256").update(large).digest("hex"));
+  });
+
   it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
     expect(unauthed.status).toBe(401);
@@ -932,6 +966,25 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect(second).toContain("200");
     },
   );
+
+  for (const provider of providers) {
+    it(`checks sandbox parity on ${provider}`, async ({ expect, skip }) => {
+      if (provider !== "cloudflare") {
+        const { status, json } = await api("GET", "/sandbox-provider");
+        expect(status).toBe(200);
+        const key = provider === "e2b" ? "hasKey" : "hasSailboxKey";
+        if (!isJsonObject(json) || json[key] !== true) {
+          const reason = `No ${provider} key on ${workerName}`;
+          if (process.env["E2E_REQUIRE_ALL_PROVIDERS"] === "1") {
+            throw new Error(reason);
+          }
+          phase(`Skipping parity: ${reason}`);
+          skip(reason);
+        }
+      }
+      phase(`${provider}: ${(await parityProbe(api, provider, QUICK.model)).trim()}`);
+    });
+  }
 
   it("runs a real agent that uses bash in its sandbox", smoke, async () => {
     const { agentId, status } = await runAgent(

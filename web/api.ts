@@ -2,6 +2,8 @@ import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-pr
 import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
 import type { RunnerRecord } from "../src/runner-protocol.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
+import { PART_SIZE } from "../src/upload-parts.ts";
+import type { BegunUpload, UploadedPart } from "../src/upload-parts.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
@@ -137,12 +139,13 @@ async function accepted(response: Response): Promise<Response> {
   return response;
 }
 
-/** Posts `file` with an `XMLHttpRequest`, as `fetch` doesn't say how much of a body has left. */
-async function sendFile(
+/** Sends `body` with an `XMLHttpRequest`, as `fetch` doesn't say how much of one has left. `onSent` hears it in bytes. */
+async function sendBody(
+  method: "POST" | "PUT",
   path: string,
-  file: File,
+  body: Blob,
   signal: AbortSignal,
-  onSent: (share: number) => void,
+  onSent: (bytes: number) => void,
 ): Promise<Response> {
   signal.throwIfAborted();
   const request = new XMLHttpRequest();
@@ -161,7 +164,7 @@ async function sendFile(
       "progress",
       ({ lengthComputable, loaded, total }) => {
         if (lengthComputable && total > 0) {
-          onSent(loaded / total);
+          onSent((loaded / total) * body.size);
         }
       },
       options,
@@ -172,13 +175,13 @@ async function sendFile(
       options,
     );
     request.addEventListener("error", () => resolve(undefined), options);
-    request.open("POST", `/api${path}`);
+    request.open(method, `/api${path}`);
     for (const [header, value] of ownerHeaders({
-      "content-type": file.type || "application/octet-stream",
+      "content-type": body.type || "application/octet-stream",
     })) {
       request.setRequestHeader(header, value);
     }
-    request.send(file);
+    request.send(body);
   }).finally(() => listeners.abort());
   if (answer !== undefined) {
     return answer;
@@ -186,6 +189,118 @@ async function sendFile(
   // It fails the same way when Cloudflare Access redirects to a sign-in, which `call` can tell.
   await call("/whoami", { signal });
   throw new TypeError("The upload was cut off");
+}
+
+// agent-default (not a user rule): 2026-12-30 — how many parts of a large file are on their way at once.
+const LANES = 3;
+// agent-default (not a user rule): 2026-12-30 — how long until a part whose connection went is sent again, and how often.
+const AGAIN_MS = 2000;
+const TRIES = 30;
+
+/** Large files that had not arrived in full: trying one again sends only the parts that are missing. */
+const begunUploads = new WeakMap<File, BegunUpload & { sent: Map<number, UploadedPart> }>();
+
+/** Sends one part, again when the connection goes, as it does when a phone is locked. */
+async function sendPart(
+  path: string,
+  part: Blob,
+  signal: AbortSignal,
+  onSent: (bytes: number) => void,
+): Promise<UploadedPart> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      const response = await sendBody("PUT", path, part, signal, onSent);
+      await checkAccess(response, signal);
+      if (response.status < 500 || tries === TRIES) {
+        return await answerOf<UploadedPart>(await accepted(response));
+      }
+    } catch (error) {
+      if (signal.aborted || !(error instanceof TypeError) || tries === TRIES) {
+        throw error;
+      }
+    }
+    onSent(0);
+    await new Promise((resolve) => {
+      setTimeout(resolve, AGAIN_MS);
+    });
+    signal.throwIfAborted();
+  }
+}
+
+/** Sends a file in parts, for one that is too large for a single request. */
+async function sendInParts(
+  file: File,
+  signal: AbortSignal,
+  onSent: (bytes: number) => void,
+  agent: string,
+): Promise<TimelineFile> {
+  const post = async <T>(path: string, body: Blob): Promise<T> => {
+    const response = await reach(path, { method: "POST", body, signal });
+    await checkAccess(response, signal);
+    return answerOf<T>(await accepted(response));
+  };
+  const known = begunUploads.get(file);
+  const about = `name=${encodeURIComponent(file.name)}&size=${file.size}${agent}`;
+  const upload = known ?? {
+    ...(await post<BegunUpload>(
+      `/files/parts?${about}`,
+      new Blob([], { type: file.type || "application/octet-stream" }),
+    )),
+    sent: new Map<number, UploadedPart>(),
+  };
+  begunUploads.set(file, upload);
+  const { id, partSize, sent } = upload;
+  const rest = `upload=${encodeURIComponent(upload.upload)}${agent}`;
+  const count = Math.ceil(file.size / partSize);
+  const left = Array.from({ length: count }, (_, index) => index + 1).filter(
+    (part) => !sent.has(part),
+  );
+  const sizeOf = (part: number) => Math.min(partSize, file.size - (part - 1) * partSize);
+  const going = new Map<number, number>();
+  const tell = () =>
+    onSent(
+      [...sent.keys()].reduce((sum, part) => sum + sizeOf(part), 0) +
+        [...going.values()].reduce((sum, bytes) => sum + bytes, 0),
+    );
+  // One that fails for good ends the others.
+  const failed = new AbortController();
+  const either = AbortSignal.any([signal, failed.signal]);
+  const lane = async () => {
+    for (let part = left.shift(); part !== undefined; part = left.shift()) {
+      const number = part;
+      const from = (number - 1) * partSize;
+      const answer = await sendPart(
+        `/files/${id}/parts/${number}?${rest}`,
+        file.slice(from, from + sizeOf(number)),
+        either,
+        (bytes) => {
+          going.set(number, bytes);
+          tell();
+        },
+      );
+      going.delete(number);
+      sent.set(number, answer);
+      tell();
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: LANES }, lane));
+    const parts = [...sent.values()].toSorted((one, other) => one.part - other.part);
+    const whole = await post<TimelineFile>(
+      `/files/${id}/whole?${rest}`,
+      new Blob([JSON.stringify({ parts })], { type: "application/json" }),
+    );
+    begunUploads.delete(file);
+    return whole;
+  } catch (error) {
+    failed.abort(error);
+    // A connection that went leaves what arrived for the next try; anything else begins anew.
+    if (signal.aborted || !(error instanceof TypeError)) {
+      begunUploads.delete(file);
+      reach(`/files/${id}/parts?${rest}`, { method: "DELETE" }).catch(() => {});
+    }
+    throw error;
+  }
 }
 
 /** One Worker serves this page and these answers, so their types are the Worker's own. */
@@ -559,7 +674,6 @@ export const api = {
     to?: string,
   ): Promise<TimelineFile> => {
     const agent = to === undefined ? "" : `&agent=${to}`;
-    const path = `/files?name=${encodeURIComponent(file.name)}${agent}`;
     changes += 1;
     try {
       const wait = beforeRequest(true);
@@ -567,7 +681,12 @@ export const api = {
         await wait;
       }
       const sending = forOwner(signal);
-      const response = await sendFile(path, file, sending, onSent);
+      const sent = (bytes: number) => onSent(file.size === 0 ? 1 : bytes / file.size);
+      if (file.size > PART_SIZE) {
+        return await sendInParts(file, sending, sent, agent);
+      }
+      const path = `/files?name=${encodeURIComponent(file.name)}${agent}`;
+      const response = await sendBody("POST", path, file, sending, sent);
       await checkAccess(response, sending);
       return await answerOf<TimelineFile>(await accepted(response));
     } finally {

@@ -110,6 +110,9 @@ describe("a model that was woken and has nothing to say", () => {
     "NO_REPLY\n  mammoth?",
     "NO_REPLY localctx<|endoftext|>",
     "NO_REPLY\u2063",
+    "  NO_REPLYrestore\nNO_REPLY",
+    "  NO_REPLY生命 thought Oops, stray character",
+    "  NO_REPLY   NO_REPLY ",
     LOOPS["a mark after NO_REPLY"],
   ])("keeps no stray word after it", async (text) => {
     const { said } = await reply(

@@ -9,6 +9,7 @@ import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
 import { testWorkers } from "./scripts/test-workers.ts";
+import { runtimeAssets } from "./scripts/guest-packages.ts";
 import { sailboxPackages } from "./scripts/sailbox-packages.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
@@ -115,7 +116,11 @@ const fileReaders: Plugin = {
         });
       }
     };
-    emit(READERS.pdf, "pdfjs-dist/legacy/build", ["pdf.min.mjs", "pdf.worker.min.mjs"]);
+    emit(READERS.pdf, "pdfjs-dist/legacy/build", [
+      "pdf.min.mjs",
+      "pdf.worker.min.mjs",
+      "pdf.renderer.min.mjs",
+    ]);
     for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
       const files = readdirSync(join(readers, "pdfjs-dist", folder));
       emit(
@@ -203,6 +208,9 @@ export default defineConfig((run) => ({
             fileName: "machine/sailbox-squashfuse.gz",
             source: await sailboxPackages(),
           });
+          for (const asset of await runtimeAssets()) {
+            this.emitFile({ type: "asset", ...asset });
+          }
         }
       },
     },

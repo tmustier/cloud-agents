@@ -15,6 +15,8 @@ export type Swipes<T> = {
   edge?: number;
   /** How much more sideways than up or down a swipe has to start. */
   sideways?: number;
+  /** Within how many milliseconds a finger on `target`, `x` from the left, has to set off; later it is not a swipe. */
+  within?: (target: Element, x: number) => number;
   /** What a touch on `target` would move, or undefined for nothing. */
   start: (target: Element) => T | undefined;
   /** Whether `what` goes that way: `by` is below zero towards the left. */
@@ -58,7 +60,7 @@ export function elementOf(target: EventTarget | null): Element | null {
 /** Follows one finger's sideways swipes on `element`, leaving scrolling alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
   const { edge = 0, sideways = 1 } = swipes;
-  let from: { x: number; y: number; what: T } | undefined;
+  let from: { x: number; y: number; at: number; within: number; what: T } | undefined;
   let trail: Array<{ x: number; at: number }> = [];
   let isSwiping = false;
   const ended = new AbortController();
@@ -86,7 +88,13 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       }
       const what = swipes.start(target);
       if (what !== undefined) {
-        from = { x: touch.clientX, y: touch.clientY, what };
+        from = {
+          x: touch.clientX,
+          y: touch.clientY,
+          at: event.timeStamp,
+          within: swipes.within?.(target, touch.clientX) ?? Infinity,
+          what,
+        };
         trail = [{ x: touch.clientX, at: event.timeStamp }];
       }
     },
@@ -103,6 +111,15 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         ...trail.filter(({ at }) => event.timeStamp - at < SPEED_MS),
         { x: touch.clientX, at: event.timeStamp },
       ];
+      // A finger that held a word is selecting text, and goes on to the words beside it.
+      if (getSelection()?.isCollapsed === false) {
+        if (isSwiping) {
+          swipes.end(from.what, 0, 0, undefined);
+        }
+        from = undefined;
+        isSwiping = false;
+        return;
+      }
       const by = touch.clientX - from.x;
       const down = touch.clientY - from.y;
       if (!isSwiping) {
@@ -111,8 +128,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         }
         if (
           Math.abs(by) < Math.abs(down) * sideways ||
-          // A finger that held a word is selecting text, and goes on to the words beside it.
-          getSelection()?.isCollapsed === false ||
+          event.timeStamp - from.at > from.within ||
           !swipes.goes(from.what, by)
         ) {
           from = undefined;

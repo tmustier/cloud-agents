@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { guestPackage } from "./guest-packages.ts";
 
 // Sail's Debian 12 devbox has FUSE, but not the SquashFS kernel driver.
 const packages = [
@@ -20,30 +18,9 @@ const packages = [
 ] as const;
 
 export async function sailboxPackages() {
-  const cache = join(import.meta.dirname, "..", "node_modules", ".cache", "sailbox");
-  await mkdir(cache, { recursive: true });
   const archives = await Promise.all(
     packages.map(async ([path, sha256]) => {
-      const file = join(cache, sha256);
-      const cached = await readFile(file).catch((error: unknown) => {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-          return undefined;
-        }
-        throw error;
-      });
-      const valid = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") === sha256;
-      if (cached && valid(cached)) {
-        return cached.toString("base64");
-      }
-      const response = await fetch(`https://deb.debian.org/debian/pool/main/${path}`);
-      if (!response.ok) {
-        throw new Error(`Downloading ${path}: HTTP ${response.status}`);
-      }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (!valid(bytes)) {
-        throw new Error(`SHA256 mismatch for ${path}`);
-      }
-      await writeFile(file, bytes);
+      const bytes = await guestPackage(`https://deb.debian.org/debian/pool/main/${path}`, sha256);
       return bytes.toString("base64");
     }),
   );

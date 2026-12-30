@@ -149,6 +149,9 @@ function movesOwn(target: Element, isSideways: boolean): boolean {
   return false;
 }
 
+// agent-default (not a user rule): 2026-12-30 — how far a finger goes before it is no press but a swipe. iOS takes 10.
+export const SWIPED = 6;
+
 /** A finger moves the part that shows of a page that was pinched larger. */
 const isZoomed = () => (window.visualViewport?.scale ?? 1) > 1;
 
@@ -174,6 +177,10 @@ function holdStill(event: TouchEvent): void {
   }
   const across = Math.abs(touch.clientX - finger.x);
   const down = Math.abs(touch.clientY - finger.y);
+  // iOS hears no press once a move was kept from it, and no finger rests quite still.
+  if (finger.isHeld === undefined && Math.max(across, down) <= SWIPED) {
+    return;
+  }
   finger.isHeld ??= !movesOwn(target, across > down);
   if (finger.isHeld && event.cancelable) {
     event.preventDefault();

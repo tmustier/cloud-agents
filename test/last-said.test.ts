@@ -2,7 +2,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vite-plus/test";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move";
 import { rowsOf, withTurns } from "../clients/pi-roam/chat-model";
-import { lastSaid } from "../src/last-said";
+import { lastSaid, previousAnswer } from "../src/last-said";
 import { judge, outcomeAlert } from "../src/outcome";
 import { IDLE } from "../src/timeline";
 import { toTimelineEntries } from "../src/timeline-view";
@@ -98,4 +98,22 @@ it("does not promote the last tool request after a failure without a final model
   ]);
   expect(lastSaid([asked, progress]).answer).toBeUndefined();
   expect(lastSaid([entry(4, said("NO_REPLY")), step, asked]).answer?.text).toBe("NO_REPLY");
+});
+
+it("finds the prior non-quiet answer and what it answered when a later wake ends quietly", () => {
+  const webhook = {
+    id: 4,
+    kind: "cloud.message",
+    data: { source: "webhook" },
+    model: [{ role: "user" as const, content: "All checks passed", timestamp: 4 }],
+  };
+  const quiet = entry(5, said("NO_REPLY"));
+  const done = entry(3, said("Release is building now."));
+  const items = [quiet, webhook, done, progress, asked];
+  expect(previousAnswer(items, 5)).toMatchObject({
+    entry: 3,
+    text: "Release is building now.",
+    asked: "Upgrade the library",
+  });
+  expect(previousAnswer([quiet, webhook], 5)).toBeUndefined();
 });

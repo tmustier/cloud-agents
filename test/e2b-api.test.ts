@@ -8,6 +8,7 @@ function authority() {
   let login: E2bAccess | undefined;
   return {
     e2bKey: async () => "account-key",
+    ensureE2bTemplate: vi.fn(async () => {}),
     e2bAccess: async (_agent: string, change?: E2bAccess | null) => {
       if (change !== undefined) {
         login = change ?? undefined;
@@ -37,7 +38,7 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.method === "GET") {
-      expect(request.url).toBe("https://api.e2b.dev/v2/templates/cloud-agents-2cpu-2048-v1");
+      expect(request.url).toBe("https://api.e2b.dev/v2/templates/cloud-agents-2cpu-2048-v2");
       expect(request.headers.get("x-api-key")).toBe("account-key");
       return Response.json(template);
     }
@@ -51,7 +52,7 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   expect(await sent[0]?.json()).toMatchObject({
     templateID: "private2048",
     allow_internet_access: false,
-    network: { allowPublicTraffic: false },
+    network: { allowPublicTraffic: false, exposeLocalhostPorts: false },
     autoPause: true,
     autoPauseMemory: true,
   });
@@ -76,7 +77,7 @@ it("rejects foreign envd origins and reports only status on management errors", 
   ).rejects.toThrow(/^E2B template lookup failed \(HTTP 401\)$/);
   await expect(
     e2bRequest("test", create, control, async () => new Response(null, { status: 404 })),
-  ).rejects.toThrow("node scripts/e2b-templates.mjs");
+  ).rejects.toThrow("E2B template not ready after build");
   await expect(
     e2bRequest("test", create, control, async (_, init) =>
       init?.method === "POST"
@@ -160,4 +161,19 @@ it("attributes a failed install to its replacement VM after cleanup, not the exp
   await expect(machine.start()).rejects.toThrow("missing daemon");
   expect(machine.running).toBe(false);
   expect(machine.lastStart).toEqual({ from: "image", machineId: "new" });
+});
+
+it("points npm at the same proxy and CA as git even on E2B images where npm ignores HTTPS_PROXY", () => {
+  const machine = new E2bMachine({
+    proxy: true,
+    load: () => undefined,
+    save: () => {},
+    call: async () => new Response(),
+    daemon: async () => new Response(),
+  });
+  expect(machine.shellEnv).toMatchObject({
+    NPM_CONFIG_PROXY: "http://127.0.0.1:18443",
+    NPM_CONFIG_HTTPS_PROXY: "http://127.0.0.1:18443",
+    NPM_CONFIG_CAFILE: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
+  });
 });
