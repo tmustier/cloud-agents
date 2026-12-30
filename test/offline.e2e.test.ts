@@ -6030,7 +6030,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const { until, press, during } = await openPage(`/a/${id}`);
+      // A still that turns out to be missing after the press must not start the recording again.
+      const holdStills = `{
+        const held = new Map();
+        const { set } = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+        const setAttribute = HTMLImageElement.prototype.setAttribute;
+        const hold = (image, src) =>
+          String(src).includes("as=still") ? held.set(image, src) : set.call(image, src);
+        // React sets it in both ways.
+        Object.defineProperty(HTMLImageElement.prototype, "src", {
+          configurable: true,
+          get() { return this.getAttribute("src") ?? ""; },
+          set(src) { hold(this, src); },
+        });
+        HTMLImageElement.prototype.setAttribute = function (name, value) {
+          if (name === "src") hold(this, value);
+          else setAttribute.call(this, name, value);
+        };
+        window.answerStills = () => held.forEach((src, image) => set.call(image, src));
+      }`;
+      const { page, until, press, during } = await openPage(`/a/${id}`, undefined, holdStills);
       await during(async () => {
         await until(
           `(() => {
@@ -6051,6 +6070,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change .recording")].every(({ dataset }) => dataset.state === "playing")`,
         );
+        await page.run(
+          `window.reloads = 0;
+           document.querySelectorAll(".change video").forEach((video) => video.addEventListener("emptied", () => window.reloads++))`,
+        );
+        const stills = `document.querySelectorAll(".change .recording img").length`;
+        expect((await page.run(stills)).value).toBe(2);
+        await page.run("window.answerStills()");
+        await until(`${stills} === 0`);
+        await until(
+          `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => !paused && currentTime > 0.5)`,
+        );
+        expect((await page.run("window.reloads")).value).toBe(0);
         await press(".change .side:first-child .plays");
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
