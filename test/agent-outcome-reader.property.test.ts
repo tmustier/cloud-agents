@@ -7,9 +7,9 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
+import { automaticName } from "../src/agent-name.ts";
 import { answerCheck, checkerOf, isChecked, noteOf, readingOf } from "../src/answer-check.ts";
 import {
-  automaticName,
   judgeContext,
   outcomeAlert,
   parseVerdict,
@@ -147,6 +147,12 @@ it("quoted history cannot change the reader's current answer or split Unicode in
         ]) {
           expect(preview?.isWellFormed()).toBe(true);
         }
+        // A browser reads a page's title back without line breaks and runs of spaces.
+        expect(automaticName(text)).toBe(
+          automaticName(text)
+            .replaceAll(/[\t\n\f\r ]+/g, " ")
+            .trim(),
+        );
       },
     ),
   );

@@ -1,6 +1,7 @@
 import { formatSandboxReport } from "./sandbox-report";
 import type { ReportWindow } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
+import { onOneLine } from "./clip";
 import { needsFullImage, trialArm } from "./sandbox-trial";
 import { trialMeters } from "./trial-meters";
 import type { TrialMeterRequest } from "./trial-meters";
@@ -3399,7 +3400,7 @@ export class Control extends DurableObject<Env> {
       id: input.id ?? crypto.randomUUID(),
       owner: input.owner,
       requester: input.requester,
-      name: input.name,
+      name: onOneLine(input.name),
       task: input.task,
       model: input.model,
       createdAt: now,

@@ -1,5 +1,6 @@
+import { automaticName, NAME_LENGTH } from "./agent-name.ts";
 import { head, tail } from "./clip.ts";
-import { withoutLeadingMarks, withoutMarks } from "./image-marks";
+import { withoutLeadingMarks } from "./image-marks";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { STEP_TOOL } from "./antigravity/conversation.ts";
@@ -133,9 +134,6 @@ export const JUDGE_RETRIES = 2;
 export const MAX_JUDGED = 6000;
 // agent-default (not a user rule): 2026-12-26
 const MAX_LINE = 120;
-/** The name an agent has until something better is known. */
-const AUTOMATIC_NAME = 60;
-
 const TITLE =
   'What the agent is for, 2 to 6 words, sentence case, no full stop. Name the subject, not "Agent" or "Task".';
 
@@ -156,10 +154,6 @@ status: one line of at most 12 words and ${MAX_LINE} characters, no full stop, t
 needsAnswer: true if the agent asks its owner something, offers a next step that waits for a yes, or cannot go on without them. False if it only reports. If unsure, true.
 yesNo: true if the answer ends on one question to its owner that a bare "Yes" or "No" settles. False for a choice between things, for several questions and for a report.
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
-
-export function automaticName(task: string): string {
-  return head(withoutMarks(task.replace(/\n\n<user_voice_transcript>[^]*/, "")), AUTOMATIC_NAME);
-}
 
 /** Whether an agent still has the name it was started with, which nobody chose. */
 export const isUnnamed = ({ name, task }: Pick<AgentRecord, "name" | "task">): boolean =>
@@ -234,7 +228,7 @@ export function objectIn(text: string): JsonObject | undefined {
 
 /** The name a model gave, or undefined when it gave none. */
 export const parseTitle = (text: string): string | undefined =>
-  oneLine(objectIn(text)?.["title"], AUTOMATIC_NAME);
+  oneLine(objectIn(text)?.["title"], NAME_LENGTH);
 
 /** Undefined when `text` is not what was asked for. */
 export function parseVerdict(text: string): Verdict | undefined {
@@ -250,7 +244,7 @@ export function parseVerdict(text: string): Verdict | undefined {
   if (line !== undefined) {
     verdict.line = line;
   }
-  const title = oneLine(value["title"], AUTOMATIC_NAME);
+  const title = oneLine(value["title"], NAME_LENGTH);
   if (title !== undefined) {
     verdict.title = title;
   }

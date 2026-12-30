@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { parentPort, workerData } from "node:worker_threads";
+import { automaticName } from "../src/agent-name.ts";
 import { APPS, directory, SERVICES } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
@@ -3399,7 +3400,7 @@ async function answer(method, path, body, query) {
     return agents.map(withEnd);
   }
   if (id === undefined) {
-    const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });
+    const made = agent(randomUUID(), automaticName(body.task), 0, { task: body.task });
     const into = projects.find((project) => project.id === body.project);
     const repo = body.repo ?? into?.repo;
     if (repo !== undefined && into === undefined && projectOfRepo(repo) === undefined) {
@@ -3467,7 +3468,7 @@ function goes(words, to) {
   }
   const isNew = to === "new";
   const made = isNew
-    ? agent(randomUUID(), words.replace(/[.?!]$/, "").slice(0, 60), 0, { task: words })
+    ? agent(randomUUID(), automaticName(words.replace(/[.?!]$/, "")), 0, { task: words })
     : agents.find(({ id }) => id === to);
   if (isNew) {
     agents.unshift(made);

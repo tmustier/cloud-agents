@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { automaticName } from "../src/agent-name.ts";
 import {
   afterTelling,
   alertReceipt,
   alreadyAlerted,
   attentionOf,
-  automaticName,
   failureLine,
   isInputOf,
   judge,
@@ -433,6 +433,13 @@ it("has a model name an agent that begins, from words alone", () => {
 
 it("knows a name nobody chose", () => {
   expect(automaticName("x".repeat(99))).toBe("x".repeat(60));
+});
+
+it("names an agent on one line, as its page's title reads back", () => {
+  expect(automaticName("Fix it.\n\n> The  preview\thas\r\nno voice")).toBe(
+    "Fix it. > The preview has no voice",
+  );
+  expect(automaticName(`${"x".repeat(59)} and more`)).toBe("x".repeat(59));
 });
 
 describe("a question that waits", () => {

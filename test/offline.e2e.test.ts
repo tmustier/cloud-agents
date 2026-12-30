@@ -613,6 +613,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(startOffline({ port, state: worker.state })).rejects.toThrow("in use");
   });
 
+  it("keeps an agent's name on one line, whoever gave it", async () => {
+    const id = await start("Fix this.\n\n> It has  no answer", { name: "Two\n lines " });
+    const name = async () =>
+      (await rows("/agents?all=1")).find((agent) => agent["id"] === id)?.["name"];
+    expect(await name()).toBe("Two lines");
+    await worker.api("POST", `/agents/${id}/name`, { name: " Three\n\nmore  lines" });
+    expect(await name()).toBe("Three more lines");
+  });
+
   it("streams an answer as it is written, and serves the same entries afterwards", async () => {
     const id = await start("Slowly, a task with many words. ".repeat(20));
     const response = await fetch(`${worker.url}/agents/${id}/stream`, {

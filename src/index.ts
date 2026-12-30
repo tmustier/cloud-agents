@@ -76,7 +76,8 @@ import { routeToOwner } from "./webhook-routing";
 import { proxiedModel, proxyModel } from "./model-proxy";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
-import { automaticName } from "./outcome";
+import { automaticName } from "./agent-name";
+import { onOneLine } from "./clip";
 import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
 import { formatError, parseCredential, parseJsonObject, tryParseJsonObject } from "./parse";
@@ -1800,7 +1801,7 @@ async function answerApi(
               ? body["requester"]
               : owner,
           name:
-            typeof body["name"] === "string" && body["name"] !== ""
+            typeof body["name"] === "string" && body["name"].trim() !== ""
               ? body["name"]
               : task === undefined
                 ? PI_SESSION_NAME
@@ -2362,7 +2363,7 @@ async function answerApi(
         if (typeof name !== "string" || name.trim() === "") {
           return json({ error: "name is required" }, 400);
         }
-        await agent.rename(name.trim());
+        await agent.rename(onOneLine(name));
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "seen") {

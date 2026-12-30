@@ -24,3 +24,6 @@ export function tail(text: string, max: number): string {
 /** `head` with room for an ellipsis when `text` doesn't fit in `max` positive UTF-16 units. */
 export const shortened = (text: string, max: number): string =>
   text.length <= max ? text : `${head(text, max - 1)}…`;
+
+/** Without line breaks or runs of spaces, as a browser reads a page's title back. */
+export const onOneLine = (text: string): string => text.replaceAll(/\s+/g, " ").trim();

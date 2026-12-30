@@ -1,6 +1,7 @@
 import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
+import { automaticName } from "./agent-name.ts";
 import { prepareStop, recordStop } from "./agent-stop.ts";
 import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
 import { RunControl } from "./run-control.ts";
@@ -126,7 +127,6 @@ import {
 import { changedAt, excerptOf, noteIn, readFileRequest, shownPath } from "./work-views";
 import type { DesktopView, FileView } from "./work-views";
 import {
-  automaticName,
   isUnnamed,
   nameContext,
   parseTitle,
