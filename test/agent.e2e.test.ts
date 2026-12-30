@@ -38,6 +38,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
 import { pendingSecret } from "./e2e-approval.ts";
 import type { SecretApproval } from "./e2e-approval.ts";
+import { retryPlatformError } from "./e2e-retry.ts";
 import { takeCopy } from "./e2e-copy.ts";
 import { startLocalRunner } from "./local-runner.ts";
 
@@ -234,19 +235,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await signedIn;
     }
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
-    const isStop = method === "POST" && (path.endsWith("/stop-sandbox") || path.endsWith("/stop"));
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
     let answer = await apiOnce(method, path, asked);
     for (const wait of PLATFORM_RETRY_MS) {
       const error = isJsonObject(answer.json) ? answer.json["error"] : undefined;
-      if (
-        answer.status < 500 ||
-        !(isStart || isStop || method === "GET") ||
-        !(
-          String(error).startsWith("internal error; reference =") ||
-          error === "Durable Object reset because its code was updated."
-        )
-      ) {
+      if (!retryPlatformError(method, path, isStart, answer.status, error)) {
         break;
       }
       process.stderr.write(`\n${method} ${path}: ${String(error)}; asking again\n`);
