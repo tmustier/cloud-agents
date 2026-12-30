@@ -47,7 +47,7 @@ import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { wav } from "../web/record.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
-import { chromeAddress, closeChrome, openInChrome } from "./chrome.ts";
+import { chromeAddress, closeChrome, closeChromePages, openInChrome } from "./chrome.ts";
 import type { PageSetup } from "./chrome.ts";
 import { SLACK_SECRET, slackMention } from "./slack-event.ts";
 import { parseQueryResult } from "../src/session-query.ts";
@@ -315,7 +315,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   afterEach(async () => {
-    await worker?.stop();
+    try {
+      await closeChromePages();
+    } finally {
+      await worker?.stop();
+    }
   });
 
   beforeAll(async () => {

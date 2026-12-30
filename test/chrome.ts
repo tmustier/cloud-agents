@@ -56,11 +56,18 @@ type Browser = {
 };
 
 let shared: Promise<Browser> | undefined;
+const contexts = new Set<() => Promise<void>>();
+
+/** Disposes every window the test opened, including those still in setup. */
+export async function closeChromePages(): Promise<void> {
+  await Promise.all(Array.from(contexts, (close) => close()));
+}
 
 /** Ends the Chrome that every page shared. */
 export async function closeChrome(): Promise<void> {
   const browser = await shared;
   shared = undefined;
+  contexts.clear();
   await browser?.close();
 }
 
@@ -117,6 +124,9 @@ async function startChrome(): Promise<Browser> {
       waiting.get(message["id"])?.(message);
       waiting.delete(message["id"]);
     } else if (isJsonObject(message["params"])) {
+      if (message["method"] === "Target.detachedFromTarget") {
+        hearing.delete(String(message["params"]["sessionId"]));
+      }
       hearing.get(String(message["sessionId"]))?.(String(message["method"]), message["params"]);
     }
   });
@@ -193,6 +203,21 @@ export async function openInChrome(
   shared ??= startChrome();
   const browser = await shared;
   const { browserContextId } = await browser.send("Target.createBrowserContext");
+  const dispose = async () => {
+    try {
+      await browser.send("Target.disposeBrowserContext", {
+        browserContextId: String(browserContextId),
+      });
+    } finally {
+      contexts.delete(close);
+    }
+  };
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    closing ??= dispose();
+    return closing;
+  };
+  contexts.add(close);
   const { targetId } = await browser.send("Target.createTarget", {
     url: "about:blank",
     browserContextId: String(browserContextId),
@@ -257,7 +282,6 @@ export async function openInChrome(
     }
     return { value: isJsonObject(result) ? result["value"] : undefined };
   };
-  let isClosed = false;
   return {
     run,
     reload: async () => {
@@ -331,14 +355,6 @@ export async function openInChrome(
       return Buffer.from(String(data), "base64");
     },
     said: () => [...said, ...[...requests.values()].map((one) => `still open: ${one}`)],
-    close: async () => {
-      if (isClosed) {
-        return;
-      }
-      isClosed = true;
-      await browser.send("Target.disposeBrowserContext", {
-        browserContextId: String(browserContextId),
-      });
-    },
+    close,
   };
 }
