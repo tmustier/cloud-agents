@@ -571,7 +571,7 @@ const plusOverRow = extract(({ document }) => {
   if (plus === null || list === null || document.querySelector("main[data-inside]") !== null) {
     return false;
   }
-  if (list.querySelector(".row[data-open]") !== null) {
+  if (list.querySelector(".row[data-open]:not([data-flip-ghost] *)") !== null) {
     return true;
   }
   if (list.scrollTop + list.clientHeight < list.scrollHeight - 1) {
