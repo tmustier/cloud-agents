@@ -291,7 +291,7 @@ const agents = [
     asks: [
       {
         id: "limrun",
-        question: "Add a Limrun key, so I can test on a real iPhone?",
+        question: "Add a Limrun key, so I can test the page on a real iPhone?",
         why: "Create a key under API keys and copy it. The free plan is enough.",
         options: [],
         secret: {
@@ -494,8 +494,14 @@ const agents = [
     activity: "Pushed to main, releases once the checks pass",
     landings: [{ repo: APP, branch: "main", stage: "merged", over: false }],
   }),
-  agent("later", "Is the certificate renewed", 12 * MINUTE, {
+  agent("later", "Renewing the TLS certificate for weather-app", 12 * MINUTE, {
     repo: SITE,
+    activity: "Asked for a new certificate, looks again in an hour",
+  }),
+  agent("later-check", "Check TLS certificate renewal status", 11 * MINUTE, {
+    repo: SITE,
+    parentId: "later",
+    requestId: "start:later:c0",
     schedules: [
       {
         id: "s2",
@@ -504,7 +510,7 @@ const agents = [
         nextAt: now + 48 * MINUTE,
       },
     ],
-    activity: "Asked for a new certificate, looks again in an hour",
+    activity: "Looks again in 48 min",
   }),
   agent("month", "Has the refund arrived", 20 * MINUTE, {
     schedules: [
