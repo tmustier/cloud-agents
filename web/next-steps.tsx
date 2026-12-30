@@ -81,7 +81,7 @@ export function NextSteps({
       className="next-wrap"
       data-open={shown ? "" : undefined}
       data-reserved={reserved ? "" : undefined}
-      inert={!hasContent || reserved}
+      inert={!hasContent || reserved || catchingUp}
     >
       <div className="next-inner">
         <div className="next">
