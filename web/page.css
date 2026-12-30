@@ -63,7 +63,7 @@
   --under-menu: light-dark(#e3ebf6, #0e0f22);
   --news: light-dark(#6fb2d6, #6db3da);
   --asks: light-dark(#d9980f, #dba33a);
-  --cloud-paws: light-dark(#e0a083, #dba48c);
+  --cloud-paws: light-dark(#98b8e2, #dba48c);
   --cloud-toys: light-dark(#2b2f55, #9aa0d6);
   --cloud-asks: light-dark(#e9a632, #e2ad48);
   --cloud-failed: light-dark(#e0705c, #e67e6c);
@@ -1343,6 +1343,8 @@ p.under {
 }
 
 .small-cloud {
+  --cloud-edge: light-dark(#98b8e2, #f6d9c9);
+
   flex: none;
   inline-size: 18px;
   position: relative;
@@ -1380,8 +1382,16 @@ p.under {
   border-radius: var(--round-full);
 }
 
+/* The line around it goes under its puffs, so that it runs around them all and not between them. */
+.fluff {
+  fill: var(--cloud);
+  stroke: var(--cloud-edge);
+  paint-order: stroke;
+}
+
 .small-cloud[data-pose="asks"] {
   --cloud: var(--cloud-asks);
+  --cloud-edge: var(--cloud-asks);
 }
 
 .small-cloud[data-pose="asks"] .blink g > g {
@@ -1390,14 +1400,17 @@ p.under {
 
 .small-cloud[data-pose="failed"] {
   --cloud: var(--cloud-failed);
+  --cloud-edge: var(--cloud-failed);
 }
 
 .small-cloud[data-pose="news"] {
   --cloud: var(--news);
+  --cloud-edge: var(--news);
 }
 
 .small-cloud[data-pose="waiting"] {
   --cloud: var(--cloud-asleep);
+  --cloud-edge: var(--cloud-asleep);
 }
 
 .small-cloud :is(.arm path, .face, .outline) {
@@ -2017,7 +2030,7 @@ p.under {
 .puff-ring {
   position: absolute;
   inset: 10% 8%;
-  border: 3px solid var(--cloud);
+  border: 3px solid var(--cloud-edge);
   border-radius: var(--round-full);
   pointer-events: none;
 }

@@ -4,6 +4,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { webRequest } from "../src/web.ts";
 import { scriptIn } from "../web/page-script.ts";
 
+const long = (colour: string) =>
+  colour.length === 4 ? colour.replaceAll(/[^#]/g, "$&$&") : colour;
+
 async function page(change?: "hooks.ts" | "page.css") {
   const sizes = new Map<string, number>();
   let html = "";
@@ -55,9 +58,12 @@ async function page(change?: "hooks.ts" | "page.css") {
     expect(index).toBeLessThan(script);
   }
   const picture = /src="(data:image\/svg\+xml,[^"]+)"/.exec(html.slice(cloud, script))?.[1];
-  const colours = /--cloud:([^;}]+)/.exec(html)?.[1]?.match(/#[\da-f]{6}/gi);
-  expect(colours).toHaveLength(2);
-  expect(decodeURIComponent(picture ?? "").match(/#[\da-f]{6}/gi)).toEqual(colours);
+  const colours = ["cloud", "cloud-edge"].flatMap(
+    (name) => new RegExp(`--${name}:([^;}]+)`).exec(html)?.[1]?.match(/#[\da-f]{3,6}/gi) ?? [],
+  );
+  expect(colours).toHaveLength(4);
+  const drawn = decodeURIComponent(picture ?? "").match(/#[\da-f]{3,6}/gi) ?? [];
+  expect(drawn.map(long)).toEqual(colours.map(long));
   const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1]?.split(" ") ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(
