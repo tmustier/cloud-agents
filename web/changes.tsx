@@ -1,4 +1,6 @@
 import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Loading } from "./cloud.tsx";
 import { PanelHead } from "./panel.tsx";
@@ -7,8 +9,8 @@ import { ago } from "./agent-list.tsx";
 import { api, fileUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
-import { problemOf, useNow, useShown } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useNow, useShown } from "./hooks.ts";
+
 import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";

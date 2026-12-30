@@ -815,7 +815,7 @@ p.under {
   }
 }
 
-.sign-ins-cover {
+.part-cover {
   display: flex;
   flex-direction: column;
   gap: inherit;
@@ -825,6 +825,12 @@ p.under {
     inline-size: 28px;
     block-size: 28px;
     border-radius: var(--round-small);
+  }
+
+  .title {
+    inline-size: 38%;
+    block-size: 20px;
+    margin-block: 4px;
   }
 }
 
@@ -853,7 +859,7 @@ p.under {
   }
 
   /* agent-default (not a user rule): 2026-12-29 — what is there within this delay shows no cover. */
-  :is(.report-cover, .sign-ins-cover) {
+  :is(.report-cover, .part-cover) {
     animation: fade-in 220ms 140ms ease-out backwards;
   }
 
@@ -9405,6 +9411,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   max-inline-size: 50%;
   font-size: var(--text-dense);
   text-align: end;
+}
+
+.item-head > .value > small {
+  display: block;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 400;
 }
 
 .item-head > .value:not(.quiet) {

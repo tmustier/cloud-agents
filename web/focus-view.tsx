@@ -1,4 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -26,8 +28,8 @@ import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, problemOf, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { go, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
+
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";

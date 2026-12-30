@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
-import { api } from "./api.ts";
-import { back, useAction, useNarrow, useRead } from "./hooks.ts";
-import { readSignIns, storedSignIns } from "./kept.ts";
+import { answers } from "./answers.ts";
+import { back, useAction, useAnswer, useNarrow } from "./hooks.ts";
 import {
   AppearanceIcon,
   BackIcon,
@@ -17,12 +16,14 @@ import {
   ProjectsIcon,
   VoiceIcon,
 } from "./icons.tsx";
+import { InOrder, RowsCover } from "./in-order.tsx";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
 import { RecordingSettings } from "./settings-recording.tsx";
 import { Notifications } from "./notifications.tsx";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { Read } from "./settings-part.tsx";
+import { isSettled } from "./question.ts";
+import type { Answered } from "./question.ts";
 import { AppearanceSettings } from "./settings-appearance.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
@@ -59,6 +60,20 @@ const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["appearance", "notifications", "voice", "platform"],
 ];
 const PARTS = INDEX.flat();
+// agent-default (not a user rule): 2026-12-30 — how many rows stand in for each part until it is read.
+const COVER_ROWS: Record<SettingsPart, number> = {
+  connections: 6,
+  secrets: 4,
+  details: 4,
+  projects: 4,
+  sandbox: 2,
+  profiles: 2,
+  members: 2,
+  appearance: 1,
+  notifications: 1,
+  voice: 3,
+  platform: 3,
+};
 /** What is kept on the device, and so can be changed without a connection. */
 const ON_DEVICE: ReadonlySet<SettingsPart> = new Set(["appearance", "voice"]);
 
@@ -150,17 +165,17 @@ export function Settings({
   agents: ReadonlyArray<AgentRow> | undefined;
 }) {
   const narrow = useNarrow();
-  const person = useRead(api.whoami);
-  const signIns = useRead(readSignIns, storedSignIns);
-  const credentials = useRead(api.credentials);
-  const connectors = useRead(api.connectors);
-  const directory = useRead(api.directory);
-  const secrets = useRead(api.allSecrets);
-  const details = useRead(api.details);
-  const projects = useRead(api.projects);
-  const sandbox = useRead(api.sandboxProvider);
-  const profiles = useRead(api.profiles);
-  const workspace = useRead(api.workspace);
+  const person = useAnswer(answers.person);
+  const signIns = useAnswer(answers.signIns);
+  const credentials = useAnswer(answers.credentials);
+  const connectors = useAnswer(answers.connectors);
+  const directory = useAnswer(answers.directory);
+  const secrets = useAnswer(answers.secrets);
+  const details = useAnswer(answers.details);
+  const projects = useAnswer(answers.projects);
+  const sandbox = useAnswer(answers.sandbox);
+  const profiles = useAnswer(answers.profiles);
+  const workspace = useAnswer(answers.workspace);
   useEffect(() => {
     if (workspace.value !== undefined) {
       keepWorkspace(workspace.value);
@@ -194,7 +209,7 @@ export function Settings({
     void retry.run(async () => {
       await Promise.all([...reads, person].map(({ refresh }) => refresh()));
     });
-  const inPart = <T,>(read: Read<T>): Read<T> =>
+  const inPart = <T,>(read: Answered<T>): Answered<T> =>
     common === undefined || read.value === undefined ? read : { ...read, problem: undefined };
 
   const github = credentials.value?.find(({ provider }) => provider === GITHUB);
@@ -254,6 +269,20 @@ export function Settings({
     }
   };
 
+  const needs: Record<SettingsPart, ReadonlyArray<Answered<unknown>>> = {
+    connections: [connectors, directory, credentials],
+    secrets: [secrets],
+    details: [details],
+    projects: [projects],
+    sandbox: [sandbox],
+    profiles: [profiles],
+    members: [workspace],
+    appearance: [],
+    notifications: [],
+    voice: [],
+    platform: [credentials, signIns],
+  };
+
   const linkTo = (one: SettingsPart) => ({
     href: `/settings/${one}`,
     "aria-current": part === one ? ("page" as const) : undefined,
@@ -302,22 +331,34 @@ export function Settings({
             </nav>
           )}
           <div className="settings-parts">
-            {PARTS.map((one) => {
-              if (deviceOnly && !ON_DEVICE.has(one)) {
-                return null;
-              }
-              const Icon = ICONS[one];
-              return (
+            <InOrder
+              says="Loading your settings…"
+              parts={PARTS.filter((one) => !deviceOnly || ON_DEVICE.has(one)).map((one) => {
+                const Icon = ICONS[one];
+                return {
+                  key: one,
+                  needs: needs[one],
+                  cover: <RowsCover hasTitle rows={COVER_ROWS[one]} />,
+                  content: (
+                    <>
+                      <h2>
+                        <Icon />
+                        {SETTINGS_PARTS[one]}
+                      </h2>
+                      {shown(one)}
+                    </>
+                  ),
+                };
+              })}
+              wrap={(one, drawn) => (
                 <div key={one} className="settings-part" data-part={one}>
-                  <h2>
-                    <Icon />
-                    {SETTINGS_PARTS[one]}
-                  </h2>
-                  {shown(one)}
+                  {drawn}
                 </div>
-              );
-            })}
-            {workspace.value !== undefined && <RecordingSettings workspace={workspace.value} />}
+              )}
+            />
+            {workspace.value !== undefined && reads.every(isSettled) && (
+              <RecordingSettings workspace={workspace.value} />
+            )}
             {person.value !== undefined && (
               <p className="quiet">Signed in as {person.value.displayName}</p>
             )}

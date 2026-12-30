@@ -3,14 +3,15 @@ import { useState } from "react";
 import { PROFILES_DISABLED } from "../src/profile-archive.ts";
 import { api } from "./api.ts";
 import type { ProfileRow } from "./api.ts";
-import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Notice } from "./notice.tsx";
+import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 
 const PROFILE_NAME = /^[a-zA-Z0-9-]{3,32}$/;
 const NAME_HINT = "3 to 32 letters, digits or hyphens, e.g. claude";
 
 /** Saved sandbox Chrome profiles (cookies and site data encrypted in R2). */
-export function ChromeProfiles({ profiles: read }: { profiles: Read<Array<ProfileRow>> }) {
+export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<ProfileRow>> }) {
   const { value: profiles, problem, refresh } = read;
   if (problem?.text === PROFILES_DISABLED) {
     return (
@@ -22,7 +23,7 @@ export function ChromeProfiles({ profiles: read }: { profiles: Read<Array<Profil
   }
   return (
     <>
-      <Unread of={read} />
+      <Notice problem={read.problem} />
       {profiles !== undefined && (
         <Group
           label="Chrome profiles"

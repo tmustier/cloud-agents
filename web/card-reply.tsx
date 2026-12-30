@@ -1,11 +1,12 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
 import { useEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "./api.ts";
 import { draftRevision, storedDraft, toSend, uploadedIn } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { problemOf } from "./hooks.ts";
+
 import type { ReplyHandle } from "./hooks.ts";
 import type { LiveAnswers } from "./live-answers.ts";
 import { MessageBox } from "./message-box.tsx";

@@ -64,7 +64,8 @@ import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
-import { wasBootedFresh } from "./kept.ts";
+import { dropDeviceAnswers, wasBootedFresh } from "./kept.ts";
+import { askAhead } from "./answers.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
@@ -88,32 +89,41 @@ const [Chat, loadChat] = screen(async () => (await import("./chat.tsx")).Chat);
 const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
 const [ModelsPage, loadModels] = screen(async () => (await import("./models-page.tsx")).ModelsPage);
 const [Cost, loadCost] = screen(async () => (await import("./cost.tsx")).Cost);
-const loadNewAgent = () => import("./new-agent.tsx");
-const loadFocus = () => import("./focus-view.tsx");
-const loadArchive = () => import("./archive-view.tsx");
-const loadScheduled = () => import("./scheduled-view.tsx");
-const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
-const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
-const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
-const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
+const [NewAgent, loadNewAgent] = screen(async () => (await import("./new-agent.tsx")).NewAgent);
+const [FocusView, loadFocus] = screen(async () => (await import("./focus-view.tsx")).FocusView);
+const [ArchiveView, loadArchive] = screen(
+  async () => (await import("./archive-view.tsx")).ArchiveView,
+);
+const [ScheduledView, loadScheduled] = screen(
+  async () => (await import("./scheduled-view.tsx")).ScheduledView,
+);
 
-if (location.pathname.startsWith("/a/")) {
-  void loadChat();
-} else if (location.pathname === "/new") {
-  void loadNewAgent();
-} else if (location.pathname === "/" || location.pathname === "/focus") {
-  void loadFocus();
-} else if (location.pathname === "/scheduled") {
-  void loadScheduled();
-} else if (location.pathname === "/archive") {
-  void loadArchive();
-} else if (location.pathname === MODELS_PATH) {
-  void loadModels();
-} else if (location.pathname.startsWith("/settings")) {
-  void loadSettings();
-} else if (location.pathname === "/cost" || location.pathname === "/usage") {
-  void loadCost();
+/** The code of the screen the page is opened on, which is drawn once that is there. */
+function loadFirst(path: string): Promise<object> {
+  if (path.startsWith("/a/")) {
+    return loadChat();
+  }
+  if (path === MODELS_PATH) {
+    return loadModels();
+  }
+  if (path.startsWith("/settings")) {
+    return loadSettings();
+  }
+  switch (path) {
+    case "/new":
+      return loadNewAgent();
+    case "/scheduled":
+      return loadScheduled();
+    case "/archive":
+      return loadArchive();
+    case "/cost":
+    case "/usage":
+      return loadCost();
+    default:
+      return loadFocus();
+  }
 }
+const first = loadFirst(location.pathname);
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -323,14 +333,17 @@ function Page() {
   }, [title]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      void loadChat();
-      void loadNewAgent();
-      void loadFocus();
-      void loadScheduled();
-      void loadArchive();
-      void loadModels();
-      void loadCost();
-      void loadSettings();
+      const screens = [
+        loadChat,
+        loadNewAgent,
+        loadFocus,
+        loadScheduled,
+        loadArchive,
+        loadModels,
+        loadCost,
+        loadSettings,
+      ];
+      void Promise.allSettled(screens.map((load) => load())).then(askAhead);
     });
     return () => cancelAnimationFrame(frame);
   }, []);
@@ -566,13 +579,20 @@ if (window.visualViewport !== null) {
 
 const root = document.querySelector("#root");
 if (root !== null) {
-  createRoot(root, {
+  const drawn = createRoot(root, {
     onUncaughtError: (error, { componentStack }) => {
       note("page broke", { error: String(error), under: componentStack?.slice(0, 1500) ?? null });
       reportError(error);
-      void loadNewest();
+      if (dropDeviceAnswers()) {
+        location.reload();
+      } else {
+        void loadNewest();
+      }
     },
-  }).render(
+  });
+  // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
+  await Promise.allSettled([first]);
+  drawn.render(
     <StrictMode>
       <HeldPresses>
         <Page />

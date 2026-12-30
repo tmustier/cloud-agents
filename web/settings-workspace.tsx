@@ -5,8 +5,8 @@ import { api } from "./api.ts";
 import type { Member, Workspace } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 import { SharingChoice } from "./sharing.tsx";
 import type { Sharing } from "../src/sharing.ts";
 import { keepWorkspace, SHARING_CHOICES } from "./workspace.ts";
@@ -16,12 +16,12 @@ const ONLY_OWNER = "Only the member who started it.";
 const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
 
 /** The people of this deployment and how their new agents are shared. Admins change both. */
-export function Members({ workspace: read }: { workspace: Read<Workspace> }) {
+export function Members({ workspace: read }: { workspace: Answered<Workspace> }) {
   const { value: workspace, refresh } = read;
   const isAdmin = workspace?.me.role === "admin";
   return (
     <>
-      <Unread of={read} />
+      <Notice problem={read.problem} />
       {workspace !== undefined && (
         <>
           <Group label="Members">

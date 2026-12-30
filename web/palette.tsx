@@ -1,4 +1,5 @@
 import { SearchDialog } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
@@ -6,7 +7,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { go, MODELS_PATH, newIn, problemOf, useNarrow } from "./hooks.ts";
+import { go, MODELS_PATH, newIn, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
 import { SETTINGS_PARTS } from "./settings-parts.ts";

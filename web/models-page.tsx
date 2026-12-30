@@ -1,15 +1,19 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { answers } from "./answers.ts";
 import { Loading } from "./cloud.tsx";
-import { back, useRead } from "./hooks.ts";
+import { back, useAnswer } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
-import { readSignIns, storedSignIns } from "./kept.ts";
+import { InOrder } from "./in-order.tsx";
 import { placePath } from "./places.ts";
-import { ModelSignIns } from "./settings-models.tsx";
+import { usePlansLeft } from "./plan-limits.tsx";
+import { ModelSignIns, SignInsCover } from "./settings-models.tsx";
+import { UsageCover } from "./usage-cover.tsx";
 import { ModelUse, useModelUse } from "./usage-models.tsx";
 
 /** The model providers, with what is left of each subscription, and what the agents used of their models. */
 export function ModelsPage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
-  const signIns = useRead(readSignIns, storedSignIns);
+  const signIns = useAnswer(answers.signIns);
+  const { planOf, read: limits } = usePlansLeft();
   const use = useModelUse();
   return (
     <section className="chat" aria-label="Models">
@@ -31,10 +35,32 @@ export function ModelsPage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
       </header>
       <div className="scroll">
         <div className="rows usage models-page">
-          <div className="settings-part">
-            <ModelSignIns signIns={signIns} />
-          </div>
-          <ModelUse agents={agents} read={use} />
+          <InOrder
+            says="Loading your models…"
+            parts={[
+              {
+                key: "providers",
+                needs: [signIns, limits],
+                cover: <SignInsCover />,
+                content: <ModelSignIns signIns={signIns} planOf={planOf} />,
+              },
+              {
+                key: "use",
+                needs: [],
+                cover: <UsageCover count={use.days} isWhole />,
+                content: <ModelUse agents={agents} read={use} />,
+              },
+            ]}
+            wrap={(key, drawn) =>
+              key === "providers" ? (
+                <div key={key} className="settings-part">
+                  {drawn}
+                </div>
+              ) : (
+                drawn
+              )
+            }
+          />
         </div>
       </div>
     </section>

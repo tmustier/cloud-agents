@@ -42,7 +42,7 @@ const serviceName = (service: string): string => SERVICES.get(service) ?? servic
 /** What the owner is charged for a month, by service, agent and project. */
 export function UsageBills({
   agents,
-  read: { month, setMonth, months: all, known, problem, refresh },
+  read: { month, setMonth, months: all, read },
 }: {
   agents: ReadonlyArray<AgentRow>;
   read: BillsRead;
@@ -59,7 +59,7 @@ export function UsageBills({
         />
       )}
       <ReadAgain
-        of={{ value: known, problem, refresh }}
+        of={read}
         cover={
           <BillsCover
             month={month}
@@ -68,13 +68,13 @@ export function UsageBills({
           />
         }
       />
-      {known !== undefined && (
+      {read.value !== undefined && (
         <Report
           key={month}
-          bills={known.bills}
+          bills={read.value}
           agents={agents}
-          refresh={refresh}
-          byAgent={known.isWhole ? "read" : problem === undefined ? "loading" : "missing"}
+          refresh={read.refresh}
+          byAgent={read.isWhole ? "read" : read.problem === undefined ? "loading" : "missing"}
         />
       )}
     </>

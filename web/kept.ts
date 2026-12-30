@@ -1,22 +1,16 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
-import type { Bills } from "../src/bills.ts";
-import type { SignInRow } from "../src/models.ts";
-import type { Limits } from "../src/plan-limits.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
-import type { UsageReport } from "../src/usage.ts";
 import { api } from "./api.ts";
-import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
+import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
 import { namesIn } from "./unsent.ts";
-import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
 type DeviceChat = Known & { live: TimelineLive; updatedAt?: number };
-export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
 const MOST_CHATS = 40;
@@ -46,11 +40,7 @@ const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
 const WORKSPACE = `${PREFIX}workspace/2`;
-const PLACES = `${PREFIX}places/1`;
-const BILLS = `${PREFIX}bills/1`;
-const SIGN_INS = `${PREFIX}sign-ins/1`;
-const LIMITS = `${PREFIX}limits/1`;
-const USAGE = `${PREFIX}usage/1`;
+const ANSWER_PREFIX = `${PREFIX}answer/`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
@@ -500,94 +490,39 @@ export function storeWorkspace(workspace: Workspace): void {
   writeJson(WORKSPACE, workspace);
 }
 
-export function storedPlaces(): Places | undefined {
-  const found = readJson<Places>(PLACES);
-  return found !== undefined && Array.isArray(found.projects) && Array.isArray(found.repositories)
-    ? found
-    : undefined;
-}
+// agent-default (not a user rule): 2026-12-30 — an answer longer than this is not kept on the device, whose room chats need more.
+const DEVICE_ANSWER_CHARS = 300_000;
 
-export function storePlaces(places: Places): void {
-  writeJson(PLACES, places);
-}
+/** Whether something on screen was drawn from an answer that only the device had. */
+let isFromDevice = false;
 
-/** A month's bills as last read; without the agents behind them unless they are `isWhole`. */
-export type KnownBills = { bills: Bills; isWhole: boolean };
-
-let knownBills: ReadonlyMap<string, KnownBills> | undefined;
-
-/** The bills this page has read, by month, and the last the device keeps of the latest month. */
-export function storedBills(): ReadonlyMap<string, KnownBills> {
-  if (knownBills === undefined) {
-    ensureBoot();
-    const found = readJson<Bills>(BILLS);
-    knownBills = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.keys)
-        ? [[found.month, { bills: found, isWhole: false }]]
-        : [],
-    );
-  }
-  return knownBills;
-}
-
-export function storeBills(bills: Bills): void {
-  knownBills = new Map(storedBills()).set(bills.month, { bills, isWhole: true });
-  if (bills.month === bills.months.at(-1)) {
-    writeJson(BILLS, withoutAgents(bills));
-  }
-}
-
-export function storedSignIns(): Array<SignInRow> | undefined {
+/** What the device kept of the answer to the question of this name. */
+export function onDevice<T>(name: string): T | undefined {
   ensureBoot();
-  const found = readJson<Array<SignInRow>>(SIGN_INS);
-  return Array.isArray(found) ? found : undefined;
+  const found = readJson<T>(ANSWER_PREFIX + name);
+  isFromDevice ||= found !== undefined;
+  return found;
 }
 
-export async function readSignIns(): Promise<Array<SignInRow>> {
-  const signIns = await api.signIns();
-  writeJson(SIGN_INS, signIns);
-  return signIns;
-}
-
-export function storedLimits(): Limits | undefined {
-  ensureBoot();
-  const found = readJson<Limits>(LIMITS);
-  return typeof found?.plans === "object" ? found : undefined;
-}
-
-export async function readLimits(): Promise<Limits> {
-  const limits = await api.limits();
-  writeJson(LIMITS, limits);
-  return limits;
-}
-
-/** What the agents used, as last read; without which agent used it unless it is `isWhole`. */
-export type KnownUsage = { report: UsageReport; isWhole: boolean };
-
-// agent-default (not a user rule): 2026-12-30 — the days the Models page opens on, which the device keeps.
-export const FIRST_DAYS = 7;
-
-let knownUsage: ReadonlyMap<number, KnownUsage> | undefined;
-
-/** What this page has read of the agents' use, by how many days it covers, and the last the device keeps. */
-export function storedUsage(): ReadonlyMap<number, KnownUsage> {
-  if (knownUsage === undefined) {
-    ensureBoot();
-    const found = readJson<UsageReport>(USAGE);
-    knownUsage = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.rows)
-        ? [[FIRST_DAYS, { report: found, isWhole: false }]]
-        : [],
-    );
+export function storeOnDevice(name: string, value: unknown): void {
+  if (JSON.stringify(value).length > DEVICE_ANSWER_CHARS) {
+    localStorage.removeItem(ANSWER_PREFIX + name);
+  } else {
+    writeJson(ANSWER_PREFIX + name, value);
   }
-  return knownUsage;
 }
 
-export function storeUsage(days: number, report: UsageReport): void {
-  knownUsage = new Map(storedUsage()).set(days, { report, isWhole: true });
-  if (days === FIRST_DAYS) {
-    writeJson(USAGE, usageWithoutAgents(report));
+/**
+ * Drops the answers on the device, and says whether any was in use: an earlier release may have kept one in a shape
+ * that this one can't draw.
+ */
+export function dropDeviceAnswers(): boolean {
+  const wasUsed = isFromDevice;
+  isFromDevice = false;
+  for (const name of namesIn(localStorage).filter((one) => one.startsWith(ANSWER_PREFIX))) {
+    localStorage.removeItem(name);
   }
+  return wasUsed;
 }
 
 const forgets = new Set<() => void>();
@@ -608,8 +543,6 @@ export function forgetAll(): void {
   wanted = [];
   storedAgentsJson = undefined;
   storedApprovalsJson = undefined;
-  knownBills = undefined;
-  knownUsage = undefined;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();

@@ -3,9 +3,10 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import { PROFILES_DISABLED } from "../src/profile-archive.ts";
 import { Loading } from "./cloud.tsx";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProfileRow } from "./api.ts";
-import { useAction, useRead, useReadFor } from "./hooks.ts";
+import { useAction, useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Choices } from "./sharing.tsx";
 
@@ -23,10 +24,8 @@ export function ProfileDialog({
   onChanged?: (warning?: string) => void;
   onClose: () => void;
 }) {
-  const { value: profiles, problem: profilesProblem } = useRead(api.profiles);
-  const { value: current, problem: currentProblem } = useReadFor(agent, () =>
-    api.agentProfile(agent),
-  );
+  const { value: profiles, problem: profilesProblem } = useAnswer(answers.profiles);
+  const { value: current, problem: currentProblem } = useAnswer(answers.profileOf(agent));
   const [chosen, setChosen] = useState<string>();
   const [name, setName] = useState("");
   const [needsStop, setNeedsStop] = useState(false);

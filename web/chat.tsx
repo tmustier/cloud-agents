@@ -1,4 +1,5 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { problemOf, stillShowing } from "./problem.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Input } from "@earendil-works/elanor-react";
@@ -63,9 +64,7 @@ import {
   backTo,
   go,
   newIn,
-  problemOf,
   showInstead,
-  stillShowing,
   toPlace,
   useAction,
   useEndSeen,

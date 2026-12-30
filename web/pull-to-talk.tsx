@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api.ts";
@@ -7,8 +9,8 @@ import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { returnToDraft } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { problemOf, useReducedMotion } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useReducedMotion } from "./hooks.ts";
+
 import { NewIcon } from "./icons.tsx";
 import { lastChoice } from "./last-choice.ts";
 import { sendSaying } from "./just-sent.ts";

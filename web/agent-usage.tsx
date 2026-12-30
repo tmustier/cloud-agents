@@ -6,10 +6,10 @@ import { sumOf } from "../src/usage.ts";
 import type { AgentUsage } from "../src/usage.ts";
 import type { Billed } from "../src/bills.ts";
 import { Loading } from "./cloud.tsx";
-import { api } from "./api.ts";
 import { contextWords, costText, countText, percentText } from "./figure-text.ts";
 import type { Measures } from "./figure-text.ts";
-import { useReadFor } from "./hooks.ts";
+import { answers } from "./answers.ts";
+import { useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { cachedShare, costBelow, sharesOf, tokensOf } from "./usage-model.ts";
 import { UsageTable } from "./usage-table.tsx";
@@ -29,7 +29,7 @@ export function AgentUsageDialog({
   measures: Omit<Measures, "spent">;
   onClose: () => void;
 }) {
-  const { value, problem } = useReadFor(id, () => api.usageOf(id));
+  const { value, problem } = useAnswer(answers.usageOf(id));
   const family = useMemo(() => costBelow(agents, id), [agents, id]);
   return (
     <Modal.Root

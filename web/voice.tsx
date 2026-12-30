@@ -1,12 +1,13 @@
 import { CallIcon } from "@earendil-works/elanor-icons-react/call";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { ticks } from "./haptics.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { record, voiceSamples, wav } from "./record.ts";
 import { forgetRecording, leftRecording, wordsIn } from "./spoken.ts";
 import { liveDictation } from "./dictation.ts";

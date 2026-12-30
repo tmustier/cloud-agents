@@ -1,17 +1,21 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
 import { api } from "./api.ts";
-import { problemOf, signInsChanged, useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { signInsChanged, useAction } from "./hooks.ts";
+
+import { RowsCover } from "./in-order.tsx";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, PlanBarCover, usePlansLeft } from "./plan-limits.tsx";
+import { leftText, PlanBar, PlanBarCover, saidText } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import type { usePlansLeft } from "./plan-limits.tsx";
+import type { Answered } from "./question.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
 const POLL_MS = 2000;
@@ -102,31 +106,30 @@ function CoverRow({ width, hasPlan }: { width: number; hasPlan: boolean }) {
 }
 
 /** Stands in for the providers until they are read, laid out as they will be. */
-function SignInsCover() {
+export function SignInsCover() {
   return (
-    <div className="sign-ins-cover" role="status" aria-label="Loading your model providers…">
-      <div className="settings-card" aria-hidden="true">
+    <>
+      <div className="settings-card">
         <CoverRow width={26} hasPlan />
       </div>
-      <div className="settings-card" aria-hidden="true">
+      <div className="settings-card">
         {COVER_ROWS.map((row) => (
           <CoverRow key={row.width} {...row} />
         ))}
       </div>
-      <div className="settings-card" aria-hidden="true">
-        <div className="item-head">
-          <span className="ghost" />
-        </div>
-        <div className="item-head">
-          <span className="ghost" />
-        </div>
-      </div>
-    </div>
+      <RowsCover rows={2} />
+    </>
   );
 }
 
 /** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
-export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
+export function ModelSignIns({
+  signIns,
+  planOf,
+}: {
+  signIns: Answered<Array<SignInRow>>;
+  planOf: ReturnType<typeof usePlansLeft>["planOf"];
+}) {
   const { value: rows, refresh: read } = signIns;
   const [adding, setAdding] = useState<"known" | "custom">();
   const refresh = useCallback(async () => {
@@ -136,10 +139,8 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
-  const { planOf, isUnread } = usePlansLeft();
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
-    const hasPlan = row.signedIn?.type === "oauth";
-    const plan = hasPlan ? planOf(row.provider) : undefined;
+    const plan = row.signedIn?.type === "oauth" ? planOf(row.provider) : undefined;
     return (
       <Item
         key={row.provider}
@@ -150,7 +151,8 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
-        below={plan === undefined ? hasPlan && isUnread && <PlanBarCover /> : <PlanBar {...plan} />}
+        since={plan && saidText(plan.limits, plan.now)}
+        below={plan !== undefined && <PlanBar {...plan} />}
         isToDo={row.signedIn === undefined}
       >
         {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
@@ -160,7 +162,6 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   return (
     <>
       <Notice problem={signIns.problem} />
-      {rows === undefined && signIns.problem === undefined && <SignInsCover />}
       {rows !== undefined && (
         <>
           {radius !== undefined && (

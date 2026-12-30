@@ -1,9 +1,11 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { api } from "./api.ts";
 import { fileChipsOf, keepWhileSent, returnToDraft } from "./draft.ts";
 import type { Message } from "./draft.ts";
-import { problemOf, untilVisible } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { untilVisible } from "./hooks.ts";
+
 import { sendSaying } from "./just-sent.ts";
 import { storedWorkspace } from "./kept.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";

@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { SignInRow } from "../src/models.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import { Act, dayOf, Group, Item, SaveForm, Unread, ValueForm } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Notice } from "./notice.tsx";
+import { Act, dayOf, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 
 export const GITHUB = "github";
 /** What `gh auth token` has, and `admin:repo_hook` for the webhook a watch of a repository adds. */
@@ -89,7 +90,7 @@ function RemoveKey({ provider, refresh }: { provider: string; refresh: () => Pro
 }
 
 /** The token agents reach GitHub with, among the connections. */
-export function GitHub({ credentials }: { credentials: Read<Array<CredentialSummary>> }) {
+export function GitHub({ credentials }: { credentials: Answered<Array<CredentialSummary>> }) {
   const { value: stored, refresh } = credentials;
   if (stored === undefined) {
     return null;
@@ -141,8 +142,8 @@ export function PlatformKeys({
   credentials,
   signIns,
 }: {
-  credentials: Read<Array<CredentialSummary>>;
-  signIns: Read<Array<SignInRow>>;
+  credentials: Answered<Array<CredentialSummary>>;
+  signIns: Answered<Array<SignInRow>>;
 }) {
   const { refresh } = credentials;
   const keys =
@@ -151,7 +152,7 @@ export function PlatformKeys({
       : platformKeys(credentials.value, signIns.value);
   return (
     <>
-      <Unread of={credentials.problem === undefined ? { ...signIns, value: keys } : credentials} />
+      <Notice problem={credentials.problem ?? signIns.problem} />
       {keys !== undefined && (
         <Group label="Platform keys" note="Used by cloud-agents itself. Agents can’t read them.">
           {keys.map(({ provider, updatedAt }) => (

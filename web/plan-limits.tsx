@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import { limitsLeft } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
+import { answers } from "./answers.ts";
 import { costText, percentText } from "./figure-text.ts";
-import { useRead } from "./hooks.ts";
-import { readLimits, storedLimits } from "./kept.ts";
+import { useAnswer } from "./hooks.ts";
 import { FAMILIES } from "./model-families.ts";
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -88,7 +88,7 @@ const PlansContext = createContext<Limits["plans"]>({});
 
 /** Reads what is left once, for the `PlanLeft`s inside. */
 export function PlansRead({ children }: { children: ReactNode }) {
-  const { value } = useRead(readLimits, storedLimits);
+  const { value } = useAnswer(answers.limits);
   return <PlansContext value={value?.plans ?? NO_PLANS}>{children}</PlansContext>;
 }
 
@@ -105,7 +105,7 @@ const NEARLY_OUT = 0.05;
 
 /** What is left of each subscription by its provider, without those whose windows have ended. */
 export function usePlansLeft() {
-  const { value, problem, refresh } = useRead(readLimits, storedLimits);
+  const { value, problem, refresh } = useAnswer(answers.limits);
   const now = useMinute();
   useEffect(() => void refresh(), [now, refresh]);
   return {
@@ -113,7 +113,7 @@ export function usePlansLeft() {
       const limits = limitsLeft(value?.plans[provider], now);
       return limits === undefined ? undefined : { limits, now };
     },
-    isUnread: value === undefined && problem === undefined,
+    read: { value, problem },
   };
 }
 
@@ -123,21 +123,25 @@ export const leastLeft = (limits: PlanLimits): string =>
 
 export const leftText = (limits: PlanLimits): string => `${leastLeft(limits)} left`;
 
+/** How long ago a provider said what is left, unless it just did. */
+export function saidText({ at }: PlanLimits, now: number): string | undefined {
+  const asOf = ago(at, now);
+  return asOf === "now" ? undefined : `${asOf} ago`;
+}
+
 /** The scarcest window of a subscription as a bar, and the others in words. */
-export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
+export function PlanBar({ limits }: { limits: PlanLimits }) {
   const [first, ...others] = byLeft(limits);
   if (first === undefined) {
     return null;
   }
   const left = shareLeft(first);
-  const asOf = ago(limits.at, now);
   const more = [
     first.used > 0 ? `${windowName(first.hours)}, ${resetText(first)}` : windowName(first.hours),
     ...(first.dollars === undefined
       ? []
       : [`${percentText(left)} of ${roundDollars(first.dollars.of)} left`]),
     ...others.map((one) => `${windowName(one.hours)}: ${amountLeft(one)} left`),
-    ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
   ];
   return (
     <div className="plan-bar" data-low={left < LOW ? "" : undefined}>
@@ -163,7 +167,7 @@ export function PlanBarCover() {
 
 /** What is left of a model provider's subscription by its scarcest window, once it is known; read again whenever `readAgain` changes. */
 export function usePlan(provider: string, readAgain: unknown) {
-  const { value, refresh } = useRead(readLimits, storedLimits);
+  const { value, refresh } = useAnswer(answers.limits);
   const now = useMinute();
   useEffect(() => void refresh(), [readAgain, now, refresh]);
   const limits = limitsLeft(value?.plans[provider], now);

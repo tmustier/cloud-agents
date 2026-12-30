@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
+
 import { startCall } from "./voice-call.ts";
 import type { Captions } from "./voice-call.ts";
 import { VoiceReplies } from "./voice-replies.ts";

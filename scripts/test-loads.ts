@@ -46,36 +46,28 @@ async function visits(
   order: number,
 ): Promise<Array<[Visit, Seen]>> {
   const page = await openInChrome(
-    `${origin}${from}`,
+    `${origin}${path}`,
     size,
     `window.loadOrder = ${order}; ${WATCH}`,
   );
-  const shows = async () => {
+  const shows = async (): Promise<Seen> => {
     if (open !== undefined) {
-      await page.run(open);
+      await seen(page);
+      await page.run(`window.watching.begin(); ${open}`);
     }
     return seen(page);
   };
   try {
-    await seen(page);
-    await goTo(page, path);
     const first = await shows();
     await goTo(page, from);
     await seen(page);
     await goTo(page, path);
     const again = await shows();
-    if (open !== undefined) {
-      return [
-        ["first", first],
-        ["again", again],
-      ];
-    }
-    await page.run(`location.assign(${JSON.stringify(path)})`);
-    await page.run("new Promise((done) => setTimeout(done, 100))");
+    await page.reload();
     return [
       ["first", first],
       ["again", again],
-      ["reopened", await seen(page)],
+      ["reopened", await shows()],
     ];
   } finally {
     await page.close();
@@ -89,7 +81,11 @@ const DEVICES = { phone: PHONE, wide: WIDE };
 async function check(screen: Screen, device: keyof typeof DEVICES): Promise<number> {
   const found = new Set<string>();
   for (const order of [1, 2]) {
-    for (const [visit, { moved, loaders, texts }] of await visits(screen, DEVICES[device], order)) {
+    const seen = await visits(screen, DEVICES[device], order).catch((error: unknown) => {
+      found.add(`could not be opened: ${String(error).slice(0, 400)}`);
+      return [];
+    });
+    for (const [visit, { moved, loaders, texts }] of seen) {
       for (const { what, by } of moved) {
         found.add(`${visit}: ${what} moved ${by} px`);
       }

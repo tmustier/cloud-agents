@@ -1,4 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import {
   createContext,
   useCallback,
@@ -10,8 +12,8 @@ import {
   useState,
 } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import { problemOf, useNow } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useNow } from "./hooks.ts";
+
 import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";

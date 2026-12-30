@@ -2,11 +2,10 @@ import { useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { sumOf } from "../src/usage.ts";
-import { api } from "./api.ts";
+import type { UsageReport } from "../src/usage.ts";
+import { answers, FIRST_DAYS } from "./answers.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
-import { useLasting, useReadFor } from "./hooks.ts";
-import { FIRST_DAYS, storedUsage, storeUsage } from "./kept.ts";
-import type { KnownUsage } from "./kept.ts";
+import { useAnswer, useLasting } from "./hooks.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
 import { Choices } from "./usage-choices.tsx";
 import { TableCover, UsageCover } from "./usage-cover.tsx";
@@ -22,37 +21,18 @@ const RANGES = [FIRST_DAYS, 14, 30, 90].map(String);
 
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 
-/** What the agents used in as many days as are picked: as last seen here, then as the Worker has it. */
+/** What the agents used in as many days as are picked. */
 export function useModelUse() {
   const [days, setDays] = useState(FIRST_DAYS);
-  const [known, setKnown] = useState(storedUsage);
-  const {
-    value: readDays,
-    problem,
-    refresh,
-  } = useReadFor(days, async () => {
-    storeUsage(days, await api.usage(days));
-    setKnown(storedUsage());
-    return days;
-  });
-  const shown = known.get(days);
-  return {
-    days,
-    setDays,
-    known: shown,
-    isUpdating: useLasting(
-      shown !== undefined && readDays !== days && problem === undefined,
-      SOON_MS,
-    ),
-    problem,
-    refresh,
-  };
+  const read = useAnswer(answers.usage(days));
+  const isUpdating = useLasting(read.isAsked && read.value !== undefined, SOON_MS);
+  return { days, setDays, read, isUpdating };
 }
 
 /** What the agents used of models, weighed at the prices of the providers' APIs. */
 export function ModelUse({
   agents,
-  read: { days, setDays, known, problem, refresh },
+  read: { days, setDays, read },
 }: {
   agents: ReadonlyArray<AgentRow>;
   read: ReturnType<typeof useModelUse>;
@@ -66,12 +46,15 @@ export function ModelUse({
         value={String(days)}
         onChange={(range) => setDays(Number(range))}
       />
-      <ReadAgain
-        of={{ value: known, problem, refresh }}
-        cover={<UsageCover key={days} count={days} />}
-      />
-      {known !== undefined && (
-        <Report key={days} {...known} agents={agents} isFailed={problem !== undefined} />
+      <ReadAgain of={read} cover={<UsageCover key={days} count={days} />} />
+      {read.value !== undefined && (
+        <Report
+          key={days}
+          report={read.value}
+          isWhole={read.isWhole}
+          agents={agents}
+          isFailed={read.problem !== undefined}
+        />
       )}
     </>
   );
@@ -91,7 +74,10 @@ function Report({
   isWhole,
   agents,
   isFailed,
-}: KnownUsage & {
+}: {
+  report: UsageReport;
+  /** Whether it says which agent used what. */
+  isWhole: boolean;
   agents: ReadonlyArray<AgentRow>;
   /** Whether what is missing could not be read. */
   isFailed: boolean;

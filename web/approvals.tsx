@@ -1,4 +1,6 @@
 import { KeyboardArrowDownIcon } from "@earendil-works/elanor-icons-react/keyboard-arrow-down";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full";
 import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
@@ -16,8 +18,8 @@ import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
-import { problemOf, useNarrow } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useNarrow } from "./hooks.ts";
+
 import { KeyHint } from "./keys.tsx";
 import { editOf, LetterEditor, letterOf, LetterPreview } from "./letter-editor.tsx";
 import type { Letter } from "./letter-editor.tsx";

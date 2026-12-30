@@ -1,8 +1,9 @@
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { useRef, useState } from "react";
 import { api } from "./api.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { Notice } from "./notice.tsx";
 import { Group } from "./settings-part.tsx";
 import { LANGUAGES, loadVoicePrefs, saveVoicePrefs, VOICES } from "./voice/prefs.ts";

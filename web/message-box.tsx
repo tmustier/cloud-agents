@@ -1,4 +1,6 @@
 import { Chip, Composer, Menu } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
@@ -28,8 +30,8 @@ import type { Message, MessageChip } from "./draft.ts";
 import { FileChipView } from "./file-chip.tsx";
 import { useFileDrop } from "./file-drop.ts";
 import { ticks } from "./haptics.ts";
-import { problemOf, useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useAction } from "./hooks.ts";
+
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";

@@ -1,4 +1,6 @@
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { KeepOffIcon } from "@earendil-works/elanor-icons-react/keep-off";
@@ -57,8 +59,8 @@ import type { Saying } from "./just-sent.ts";
 import { Answers, ChangeSent } from "./just-sent-view.tsx";
 import { dayOf } from "./days.ts";
 import { useDragNew } from "./drag-new.ts";
-import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { go, newIn, useNarrow, useReducedMotion } from "./hooks.ts";
+
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";

@@ -1,10 +1,10 @@
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import type { Workspace } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Group } from "./settings-part.tsx";
 import { Choices } from "./usage-choices.tsx";
-import { keepWorkspace } from "./workspace.ts";
 
 const SWITCH = [
   { value: "on", label: "On" },
@@ -17,7 +17,7 @@ export function RecordingSettings({ workspace }: { workspace: Workspace }) {
   const set = (isOn: boolean) =>
     void run(async () => {
       await api.setRecordsUse(isOn);
-      keepWorkspace({ ...workspace, me: { ...workspace.me, recordsUse: isOn } });
+      answers.workspace.change((now) => ({ ...now, me: { ...now.me, recordsUse: isOn } }));
     });
   return (
     <Group

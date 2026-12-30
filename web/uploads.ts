@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import { fileChipsOf, placeFile } from "./draft.ts";
 import type { Message } from "./draft.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
 
 // Models refuse larger pictures (`src/message-images.ts`), and a phone's camera takes them.
 const MAX_SIDE = 2000;

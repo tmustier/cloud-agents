@@ -5,7 +5,7 @@ import { ticks, ticksWhileHeld } from "./haptics.ts";
 import type { HeldTicks } from "./haptics.ts";
 import { go, newIn } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
-import { storedPlaces } from "./kept.ts";
+import { answers } from "./answers.ts";
 import type { Models } from "./api.ts";
 import { usePullToTalk } from "./pull-to-talk.tsx";
 import type { Pull } from "./pull-to-talk.tsx";
@@ -33,7 +33,7 @@ const ANY_PROJECT = { id: undefined, name: "Choose for me", isAny: true };
 /** Where a new agent can start, from the thumb up: `recent`, the other projects this device knows, then none. */
 function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   const listed = recent.filter(({ id }) => id !== undefined);
-  const others = (storedPlaces()?.projects ?? []).filter(
+  const others = (answers.projects.known().value ?? []).filter(
     (project) => !listed.some(({ id }) => id === project.id),
   );
   const projects = [...listed, ...others];
