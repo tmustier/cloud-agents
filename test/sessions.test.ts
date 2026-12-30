@@ -319,3 +319,43 @@ it("keeps what happened to an agent's sandbox, to query beside what the agent di
     { agent_id: "a1", at: 20, event: "stopped", instance: "small", peak: null, why: "idle" },
   ]);
 });
+
+it("counts only new E2B allocation per run across daily and monthly boundaries", () => {
+  const store = new SessionStore(nodeSql());
+  const first = Date.parse("2027-01-01");
+  const startedAt = first - 100;
+  const usage = {
+    event: "sandbox_usage",
+    instance: "e2b",
+    startedAt,
+    peakAnon: 0,
+    anon: 0,
+    file: 0,
+    oomKills: 0,
+    diskUsed: 0,
+  } as const;
+  store.addSandboxEvent("a", first, { ...usage, allocationUsd: 3 });
+  store.addSandboxEvent("a", first - 10, { ...usage, allocationUsd: 2 });
+  store.addSandboxEvent("b", first, { ...usage, allocationUsd: 5 });
+  store.addSandboxEvent("a", first + 10, { ...usage, allocationUsd: 4 });
+  store.addSandboxEvent("a", first + 20, {
+    event: "sandbox_stopped",
+    instance: "e2b",
+    startedAt,
+    why: "idle",
+    allocationUsd: 4,
+  });
+  store.addSandboxEvent("a", first + 30, { ...usage, startedAt: first + 25, allocationUsd: 1 });
+  store.addSandboxEvent("a", first + 31, { ...usage, instance: "small", allocationUsd: 50 });
+  store.addSandboxEvent("b", first + 86_400_000, { ...usage, allocationUsd: 4 });
+  store.addSandboxEvent("b", first + 2 * 86_400_000, { ...usage, allocationUsd: 7 });
+  expect(store.e2bCosts("2026-12").rows).toEqual([{ day: "2026-12-31", agentId: "a", cost: 2 }]);
+  const january = store.e2bCosts("2027-01");
+  expect(january.months.sort()).toEqual(["2026-12", "2027-01"]);
+  expect(january.rows).toEqual([
+    { day: "2027-01-01", agentId: "a", cost: 3 },
+    { day: "2027-01-01", agentId: "b", cost: 5 },
+    { day: "2027-01-03", agentId: "b", cost: 2 },
+  ]);
+  expect(store.e2bCosts("2027-02").rows).toEqual([]);
+});

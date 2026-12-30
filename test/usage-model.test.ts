@@ -166,19 +166,21 @@ it("lists what is billed by service, without the fixed plans", () => {
         { day: "2026-12-26", product: "Actions", agentId: "a", cost: 0, minutes: 12, worth: 0.07 },
       ],
     },
+    e2b: [{ day: "2026-12-26", agentId: "a", cost: 1 }],
     keys: [{ day: "2026-12-26", model: "openrouter/x/big-1", agentId: "b", cost: 2 }],
   });
   expect(chargedBy(charges, ({ service }) => service)).toEqual([
     { key: "openrouter", cost: 2, minutes: 0 },
+    { key: "e2b", cost: 1, minutes: 0 },
     { key: "cloudflare", cost: 0.6, minutes: 0 },
     { key: "github", cost: 0, minutes: 12 },
   ]);
   expect(chargedBy(charges, ({ agentId = "" }) => agentId)).toEqual([
     { key: "b", cost: 2, minutes: 0 },
-    { key: "a", cost: 0.5, minutes: 12 },
+    { key: "a", cost: 1.5, minutes: 12 },
     { key: "", cost: 0.1, minutes: 0 },
   ]);
-  expect(totalOf(charges).cost).toBeCloseTo(2.6);
+  expect(totalOf(charges).cost).toBeCloseTo(3.6);
 });
 
 it("keeps every total of the bills without the agents behind them", () => {
@@ -204,6 +206,10 @@ it("keeps every total of the bills without the agents behind them", () => {
         { day: "2026-12-01", product: "Actions", cost: 0, minutes: 5, worth: 0.5 },
       ],
     },
+    e2b: [
+      { day: "2026-12-01", agentId: "a", cost: 2 },
+      { day: "2026-12-01", agentId: "b", cost: 3 },
+    ],
     keys: [
       { day: "2026-12-01", model: "openrouter/x", agentId: "a", cost: 1 },
       { day: "2026-12-01", model: "openrouter/x", agentId: "b", cost: 1 },
@@ -215,6 +221,7 @@ it("keeps every total of the bills without the agents behind them", () => {
   expect(kept.github?.rows).toEqual([
     { day: "2026-12-01", product: "Actions", cost: 0, minutes: 8, worth: 0.75 },
   ]);
+  expect(kept.e2b).toEqual([{ day: "2026-12-01", agentId: "", cost: 5 }]);
   expect(kept.keys).toHaveLength(1);
   expect(JSON.stringify(kept)).not.toMatch(/"a"|"b"|nightly/);
   const totals = (of: typeof kept) =>

@@ -223,6 +223,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sandbox_events (
     agent_id TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL, instance TEXT NOT NULL, details TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS sandbox_events_at ON sandbox_events (at)",
+  "CREATE INDEX IF NOT EXISTS e2b_at ON sandbox_events (at) WHERE instance = 'e2b' AND event IN ('usage', 'stopped')",
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL)`,
 ];
@@ -264,6 +265,45 @@ export class SessionStore {
       instance,
       JSON.stringify(details),
     );
+  }
+
+  e2bCosts(month: string) {
+    const months = this.#sql
+      .exec<{ month: string }>(
+        `WITH RECURSIVE starts(at) AS (
+           SELECT MIN(at) FROM sandbox_events WHERE instance = 'e2b' AND event IN ('usage', 'stopped')
+           UNION ALL
+           SELECT (SELECT MIN(at) FROM sandbox_events WHERE instance = 'e2b' AND event IN ('usage', 'stopped')
+             AND at >= unixepoch(starts.at / 1000, 'unixepoch', 'start of month', '+1 month') * 1000)
+           FROM starts WHERE at IS NOT NULL
+         ) SELECT strftime('%Y-%m', at / 1000, 'unixepoch') AS month FROM starts WHERE at IS NOT NULL`,
+      )
+      .toArray()
+      .map(({ month: found }) => found);
+    const rows = this.#sql
+      .exec<{ day: string; agentId: string; cost: number }>(
+        `WITH daily AS (
+         SELECT agent_id AS agentId, json_extract(details, '$.startedAt') AS start,
+           date(at / 1000, 'unixepoch') AS day, MAX(json_extract(details, '$.allocationUsd')) AS amount
+         FROM sandbox_events
+         WHERE instance = 'e2b' AND event IN ('usage', 'stopped') AND start IS NOT NULL
+           AND at < unixepoch(?1, '+1 month') * 1000 AND at >= (
+             SELECT MIN(json_extract(details, '$.startedAt')) FROM sandbox_events
+             WHERE instance = 'e2b' AND event IN ('usage', 'stopped')
+               AND at >= unixepoch(?1) * 1000 AND at < unixepoch(?1, '+1 month') * 1000
+           )
+         GROUP BY agentId, start, day
+       ), increases AS (
+         SELECT agentId, day, amount - COALESCE(MAX(amount) OVER (
+           PARTITION BY agentId, start ORDER BY day ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+         ), 0) AS increase FROM daily
+       )
+       SELECT day, agentId, SUM(increase) AS cost FROM increases
+       WHERE day >= ?1 AND increase > 0 GROUP BY day, agentId ORDER BY day, agentId`,
+        `${month}-01`,
+      )
+      .toArray();
+    return { months, rows };
   }
 
   /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */

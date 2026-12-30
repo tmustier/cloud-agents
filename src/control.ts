@@ -2506,6 +2506,13 @@ export class Control extends DurableObject<Env> {
     const now = today.slice(0, 7);
     const shown = month ?? now;
     const days = daysOf(shown, today);
+    const e2b = await exports.Sessions.getByName(owner)
+      .e2bCosts(shown)
+      .catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.error(JSON.stringify({ event: "e2b_costs_failed", error: formatError(error) }));
+        return undefined;
+      });
     const { months, since } = this.#cloudflare.months();
     const keyed = this.#providersByKey(owner);
     const pushesSince = this.#github.pushesSince();
@@ -2519,7 +2526,8 @@ export class Control extends DurableObject<Env> {
     );
     return {
       month: shown,
-      months: [...new Set([...months, now])],
+      months: [...new Set([...months, ...(e2b?.months ?? []), now])].sort(),
+      ...(e2b === undefined ? { e2bUnavailable: true as const } : { e2b: e2b.rows }),
       days,
       ...(since !== undefined && { since }),
       ...(pushesSince !== undefined && { pushesSince }),
