@@ -31,7 +31,9 @@ it("keeps the first copy of each visit's batch, in capture order even for tied o
             const release = `r${step}`;
             const events = times.map((at, i) => [at, "room", "/", { step, i }]);
             const parsed = parseAppBatch(JSON.stringify({ ...envelope, visit, n, events }));
-            if (!parsed) throw new Error("Dropped a well-formed batch");
+            if (!parsed) {
+              throw new Error("Dropped a well-formed batch");
+            }
             store.addAppBatch(parsed, release, step);
             if (!expected.has(key)) {
               expected.set(
