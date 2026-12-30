@@ -183,7 +183,7 @@ function AgentName({ id, name }: { id: string; name: string | undefined }) {
         }
       }}
     >
-      {name ?? id}
+      {name ?? "Unknown agent"}
     </a>
   );
 }

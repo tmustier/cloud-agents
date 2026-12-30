@@ -178,6 +178,9 @@ function fill(path: string, value: unknown, one: Example) {
     for (const [at, entry] of rows(costs).entries()) {
       if (at === 0) {
         entry["cost"] = 12_345_678.91;
+        if (answers === "varied" && (path === "usage-report" || path === "bills")) {
+          entry["agentId"] = "0aceba11-1ba4-4e71-9944-edb3732bee51";
+        }
       }
       if (at === 1) {
         entry["cost"] = 1e-6;

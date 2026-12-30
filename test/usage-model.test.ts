@@ -102,7 +102,7 @@ it("puts each agent with the one its owner started, and in its project or its st
     "Site",
     "Agents in no project",
     "Account-wide",
-    "p-gone",
+    "Unknown project",
   ]);
   expect(places.projectOf({})).toBe(ACCOUNT);
 });

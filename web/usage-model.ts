@@ -316,7 +316,8 @@ export function placesOf(
     projectName: (key: string): string =>
       key === NO_PROJECT
         ? "Agents in no project"
-        : (names.get(key) ?? (key === ACCOUNT || isCostSource(key) ? sourceName(key) : key)),
+        : (names.get(key) ??
+          (key === ACCOUNT || isCostSource(key) ? sourceName(key) : "Unknown project")),
   };
 }
 

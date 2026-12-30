@@ -100,13 +100,18 @@ const listedAs = (
     (one) => one.id === row.id || (requestId !== undefined && one.requestId === requestId),
   );
 
-/** `listed` after the agents in `starting` that it does not have yet. */
+const unnamed = (row: AgentRow) => row.name.trim() === "";
+
+/** The rows to show, including agents still starting, with a label for any blank names. */
 export function withStarting(
   listed: ReadonlyArray<AgentRow>,
   starting: ReadonlyArray<Start>,
 ): ReadonlyArray<AgentRow> {
   const missing = starting.filter((one) => listedAs(one, listed) === undefined);
-  return missing.length === 0 ? listed : [...missing.map(({ row }) => row), ...listed];
+  const rows = missing.length === 0 ? listed : [...missing.map(({ row }) => row), ...listed];
+  return rows.some(unnamed)
+    ? rows.map((row) => (unnamed(row) ? { ...row, name: "Unnamed agent" } : row))
+    : rows;
 }
 
 export function useWithStarting(
