@@ -1480,7 +1480,7 @@ export class Agent extends DurableObject<Env> {
         });
         const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
         rememberFailure(live?.runFailure);
-        this.#afterFailedRun.initialize(live);
+        await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
         await removeTurnLimits(pi, context);
         return pi;
       },

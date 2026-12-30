@@ -1,6 +1,6 @@
 import type { Api, AssistantMessage, Provider } from "@earendil-works/pi-ai";
 import { CompactionTask } from "@earendil-works/pi-durable";
-import type { CommitChange, LiveState, TaskId } from "@earendil-works/pi-durable";
+import type { CommitChange, LiveState, TaskId, TaskRecord } from "@earendil-works/pi-durable";
 import { isSummaryRequest } from "./brief-summaries.ts";
 import { failureLine } from "./outcome.ts";
 import { isJsonObject } from "./parse.ts";
@@ -147,6 +147,30 @@ export function whyRetrying(error: string): string {
   return OVERLOADED.test(error) ? "Model overloaded" : failureLine(error);
 }
 
+type StoredTask = TaskRecord<unknown, unknown, unknown>;
+
+function isTaskId(value: unknown): value is TaskId {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+function blockedOwner(task: StoredTask): TaskId | undefined {
+  if (task.kind !== CompactionTask.definition.name || task.state.status !== "terminal") {
+    return undefined;
+  }
+  const { outcome } = task.state;
+  if (outcome.status !== "completed") {
+    return task.owner;
+  }
+  if (
+    isJsonObject(task.input) &&
+    task.input["reason"] === "overflow" &&
+    !(isJsonObject(outcome.result) && outcome.result["entryId"] !== undefined)
+  ) {
+    return task.owner;
+  }
+  return undefined;
+}
+
 /**
  * Whether a failed run continues to the next queued message or keeps the inbox intact.
  * A run whose blocking compaction failed leaves the context above its threshold, so continuing
@@ -155,38 +179,47 @@ export function whyRetrying(error: string): string {
 export class AfterFailedRun {
   #blockedRun: TaskId | undefined;
 
-  initialize(live: Readonly<LiveState> | undefined): void {
-    if (live?.run !== undefined && live.compactionFailure !== undefined) {
+  async initialize(
+    live: Readonly<LiveState> | undefined,
+    read: (id: TaskId) => Promise<StoredTask | undefined>,
+  ): Promise<void> {
+    this.#blockedRun = undefined;
+    if (live?.run === undefined) {
+      return;
+    }
+    // Pi's live.compactionFailure includes background and earlier failures, but not an empty overflow summary.
+    const generation = await read(live.run.taskId);
+    const checkpoint = generation?.state.checkpoint;
+    if (
+      !isJsonObject(checkpoint) ||
+      checkpoint["phase"] !== "prepare" ||
+      !isTaskId(checkpoint["compacted"])
+    ) {
+      return;
+    }
+    const summary = await read(checkpoint["compacted"]);
+    if (summary !== undefined && blockedOwner(summary) === live.run.taskId) {
       this.#blockedRun = live.run.taskId;
     }
   }
 
   observe(changes: ReadonlyArray<CommitChange>): void {
     for (const change of changes) {
-      if (change.type !== "task") {
-        continue;
+      if (change.type === "task") {
+        this.#blockedRun = blockedOwner(change.value) ?? this.#blockedRun;
       }
-      const task = change.value;
-      if (
-        task.kind === CompactionTask.definition.name &&
-        task.owner !== undefined &&
-        task.state.status === "terminal" &&
-        (task.state.outcome.status !== "completed" ||
-          (isJsonObject(task.input) &&
-            task.input["reason"] === "overflow" &&
-            !(
-              isJsonObject(task.state.outcome.result) &&
-              task.state.outcome.result["entryId"] !== undefined
-            )))
-      ) {
-        this.#blockedRun = task.owner;
-      } else if (
-        this.#blockedRun !== undefined &&
-        task.id === this.#blockedRun &&
-        task.state.status === "terminal"
-      ) {
-        this.#blockedRun = undefined;
-      }
+    }
+    // Pi doesn't specify the order of changes within a commit.
+    if (
+      this.#blockedRun !== undefined &&
+      changes.some(
+        (change) =>
+          change.type === "task" &&
+          change.value.id === this.#blockedRun &&
+          change.value.state.status === "terminal",
+      )
+    ) {
+      this.#blockedRun = undefined;
     }
   }
 
