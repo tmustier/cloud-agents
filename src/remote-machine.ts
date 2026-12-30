@@ -116,6 +116,9 @@ export abstract class RemoteMachine implements SandboxMachine {
       });
     }
   }
+  get networkFailure() {
+    return this.#proxy?.failure;
+  }
   async ensureNetwork() {
     if (this.lease && this.running && this.network === "proxy") {
       if (!this.#proxy) {
@@ -125,7 +128,7 @@ export abstract class RemoteMachine implements SandboxMachine {
       try {
         await this.#proxy.ensure(lease.id);
       } catch (error) {
-        if (lease.until === null && this.lease === lease) {
+        if (lease.until === null && this.lease === lease && this.#proxy.failure?.aborted) {
           const result = await this.options.call({ action: "connect", id: lease.id });
           await result.body?.cancel();
           if (result.status === 404 && this.lease === lease) {

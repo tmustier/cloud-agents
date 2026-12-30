@@ -147,6 +147,7 @@ export default defineConfig({
     exports: {
       Agent: exports.durableObject({ storage: "sqlite", container: sandbox }),
       Control: exports.durableObject({ storage: "sqlite" }),
+      GuestRelay: exports.durableObject({ storage: "sqlite" }),
       Job: exports.durableObject({ storage: "sqlite", container: jobs }),
       Directory: exports.durableObject({ storage: "sqlite" }),
       Runner: exports.durableObject({ storage: "sqlite" }),

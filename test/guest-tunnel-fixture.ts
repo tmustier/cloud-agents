@@ -31,7 +31,11 @@ function start(
     ),
   );
 }
-function fixture(send: (request: Request) => Promise<Response>, drain?: () => Promise<void>) {
+function fixture(
+  send: (request: Request) => Promise<Response>,
+  drain?: () => Promise<void>,
+  budget?: Parameters<typeof guestTunnel>[3],
+) {
   const input = new TransformStream<Uint8Array, Uint8Array>();
   const messages: Array<{ id: number; type: string; data: Buffer }> = [];
   const writes: Array<number> = [];
@@ -57,7 +61,7 @@ function fixture(send: (request: Request) => Promise<Response>, drain?: () => Pr
       await drain?.();
     },
   });
-  const tunnel = guestTunnel(input.readable, output, send);
+  const tunnel = guestTunnel(input.readable, output, send, budget);
   const guest = input.writable.getWriter();
   return {
     ...tunnel,

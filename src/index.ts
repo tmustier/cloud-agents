@@ -127,6 +127,7 @@ export { Agent } from "./agent";
 export { Control } from "./control";
 export { Directory } from "./directory";
 export { Egress } from "./egress";
+export { GuestRelay } from "./guest-relay";
 export { Job } from "./job";
 export { JobEgress } from "./job-egress";
 export { Runner } from "./runner";

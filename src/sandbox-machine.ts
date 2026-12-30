@@ -51,6 +51,7 @@ export interface SandboxMachine {
   readonly antigravity: boolean;
   readonly desktop: boolean;
   readonly networkProbe?: string;
+  readonly networkFailure?: AbortSignal;
   ensureNetwork?(): Promise<void>;
   readonly shellEnv: Record<string, string>;
   configure(network: MachineNetwork): Promise<void>;

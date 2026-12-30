@@ -935,6 +935,40 @@ describe("workspace backups", () => {
     expect(JSON.stringify(state.events)).not.toContain("private details");
   });
 
+  it.each(["cloned", "result"])(
+    "interrupts a stalled project %s wait and probes rather than blocking the next tool",
+    async (marker) => {
+      const { sandbox, state, machine } = setUp();
+      state.project = PROJECT;
+      const failure = new AbortController();
+      Object.defineProperty(machine, "networkFailure", { value: failure.signal });
+      const exec = machine.exec.bind(machine);
+      const waiting = Promise.withResolvers<void>();
+      let finished = false;
+      vi.spyOn(machine, "exec").mockImplementation(async (args, options) => {
+        const proc = await exec(args, options);
+        const command = args.at(-1) ?? "";
+        if (command.startsWith("while ") && command.endsWith(`cat /run/project/${marker}`)) {
+          expect(options?.signal).toBe(failure.signal);
+          waiting.resolve();
+          return { ...proc, output: () => new Promise<never>(() => {}) };
+        }
+        if (command === `cat /run/project/${marker}` && !finished) {
+          return { ...proc, output: async () => ({ ...(await proc.output()), exitCode: 1 }) };
+        }
+        return proc;
+      });
+      const interrupted = expect(sandbox.ready()).rejects.toThrow("guest network disconnect");
+      await waiting.promise;
+      failure.abort();
+      await interrupted;
+      await expect(sandbox.ready()).rejects.toThrow("still pending");
+      finished = true;
+      await sandbox.ready();
+      expect(state.commands.filter((command) => command.includes("PROJECT_START"))).toHaveLength(1);
+    },
+  );
+
   it("records project failure instead of readiness without copying the project log", async () => {
     const { sandbox, state } = setUp();
     const startedAt = Date.now();

@@ -5,7 +5,9 @@ const DATA = 256 * 1024;
 const BATCH = 1024 * 1024;
 const HEADER = 9;
 
-async function* frames(input: ReadableStreamDefaultReader<Uint8Array>) {
+type Budget = (bytes: number) => Promise<void> | undefined;
+
+async function* frames(input: ReadableStreamDefaultReader<Uint8Array>, budget?: Budget) {
   const header = Buffer.alloc(HEADER);
   let target = header;
   let filled = 0;
@@ -16,6 +18,10 @@ async function* frames(input: ReadableStreamDefaultReader<Uint8Array>) {
         throw new Error("Truncated guest frame");
       }
       return;
+    }
+    const wait = budget?.(value.length);
+    if (wait) {
+      await wait;
     }
     for (let offset = 0; offset < value.length;) {
       const n = Math.min(value.length - offset, target.length - filled);
@@ -50,7 +56,11 @@ async function* frames(input: ReadableStreamDefaultReader<Uint8Array>) {
   }
 }
 
-function batches(writer: WritableStreamDefaultWriter<Uint8Array>, fail: (error: unknown) => void) {
+function batches(
+  writer: WritableStreamDefaultWriter<Uint8Array>,
+  fail: (error: unknown) => void,
+  budget?: Budget,
+) {
   const pending = Buffer.alloc(BATCH);
   let size = 0;
   let flushing: Promise<void> | undefined;
@@ -75,6 +85,10 @@ function batches(writer: WritableStreamDefaultWriter<Uint8Array>, fail: (error: 
     const length = HEADER + (payload?.length ?? 0);
     if (length > BATCH) {
       throw new Error("Oversized guest response header");
+    }
+    const wait = budget?.(length);
+    if (wait) {
+      await wait.catch(fail);
     }
     while (size + length > BATCH) {
       if (signal.aborted) {
@@ -240,6 +254,7 @@ export function guestTunnel(
   input: ReadableStream<Uint8Array>,
   output: WritableStream<Uint8Array>,
   send: (request: Request) => Promise<Response>,
+  budget?: Budget,
 ) {
   const ready = Promise.withResolvers<void>();
   const reader = input.getReader();
@@ -264,7 +279,7 @@ export function guestTunnel(
     void reader.cancel(error).catch(fail);
     void writer.abort(error).catch(fail);
   }
-  const reply = batches(writer, fail);
+  const reply = batches(writer, fail, budget);
   async function serve(id: number, payload: Uint8Array, exchange: Exchange) {
     const { signal } = exchange.abort;
     try {
@@ -322,7 +337,7 @@ export function guestTunnel(
   async function run() {
     let listening = false;
     try {
-      for await (const { id, type, payload } of frames(reader)) {
+      for await (const { id, type, payload } of frames(reader, budget)) {
         if (!listening) {
           if (type !== "Y") {
             throw new Error("Missing guest handshake");
@@ -336,6 +351,11 @@ export function guestTunnel(
           throw new Error("Duplicate guest frame");
         }
         if (type === "Q") {
+          const wait = budget?.(0);
+          if (wait) {
+            await wait;
+          }
+          disconnected.signal.throwIfAborted();
           const next = { abort: new AbortController() };
           active.set(id, next);
           void serve(id, payload, next).catch(fail);

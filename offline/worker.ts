@@ -10,6 +10,7 @@ export {
   Control,
   Directory,
   Egress,
+  GuestRelay,
   Job,
   JobEgress,
   Runner,

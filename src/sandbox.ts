@@ -505,6 +505,7 @@ export class Sandbox {
   #loading: Promise<void> | undefined;
   /** Names the machine for as long as nobody could have left something of their own on it. */
   #untouched: symbol | undefined;
+  #projectInterrupted = false;
   #projectLaunch: "started" | "reused" | undefined;
   #launching: Promise<void> | undefined;
   #checkout: Promise<void> | undefined;
@@ -1155,8 +1156,8 @@ export class Sandbox {
     await this.#destroy("its scripts have finished", "scripts");
   }
 
-  async #read(command: string): Promise<string> {
-    const proc = await this.#machine.exec(["sh", "-c", command]);
+  async #read(command: string, signal?: AbortSignal): Promise<string> {
+    const proc = await this.#machine.exec(["sh", "-c", command], signal ? { signal } : undefined);
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
@@ -1986,6 +1987,7 @@ CHECK`);
       });
       const run = (async () => {
         this.#isPrepared = false;
+        this.#projectInterrupted = false;
         this.#projectLaunch = undefined;
         this.#checkout = undefined;
         this.#setup = undefined;
@@ -2515,7 +2517,7 @@ CHECK`);
     await this.#start(this.#epoch, reason);
     if (this.#project.get() !== undefined) {
       if (!this.#checkout) {
-        const checkout = this.#read(READ_CHECKOUT).then((result) =>
+        const checkout = this.#readProject(READ_CHECKOUT).then((result) =>
           this.#project.checkedOut(result === ""),
         );
         this.#checkout = checkout;
@@ -2530,9 +2532,46 @@ CHECK`);
     await this.#refreshSecrets();
   }
 
+  async #readProject(command: typeof READ_CHECKOUT | typeof AWAIT_PROJECT): Promise<string> {
+    if (this.#projectInterrupted) {
+      await this.#machine.ensureNetwork?.();
+      const marker = command === READ_CHECKOUT ? "cloned" : "result";
+      const proc = await this.#machine.exec(["sh", "-c", `cat /run/project/${marker}`]);
+      const { exitCode, stdout } = await proc.output();
+      if (exitCode !== 0) {
+        throw new Error(
+          "Project preparation is still pending after a guest network disconnect. See /run/project/log.",
+        );
+      }
+      return new TextDecoder().decode(stdout);
+    }
+    const signal = this.#machine.networkFailure;
+    if (!signal) {
+      return this.#read(command);
+    }
+    const interrupted = Promise.withResolvers<never>();
+    const stop = () => interrupted.reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      signal.throwIfAborted();
+      return await Promise.race([this.#read(command, signal), interrupted.promise]);
+    } catch (error) {
+      if (signal.aborted) {
+        this.#projectInterrupted = true;
+        throw new Error(
+          "Project preparation interrupted by a guest network disconnect. See /run/project/log.",
+          { cause: error },
+        );
+      }
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+
   #awaitProject(): Promise<string> {
     if (!this.#setup) {
-      const setup = this.#read(AWAIT_PROJECT);
+      const setup = this.#readProject(AWAIT_PROJECT);
       this.#setup = setup;
       void setup.catch(() => {
         if (this.#setup === setup) {

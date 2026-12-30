@@ -1,10 +1,6 @@
-import { sailboxExec } from "./sailbox-process";
 import { sailboxInputSocket, sailboxRequest } from "./sailbox-api";
 import type { SailboxCall } from "./sailbox-api";
 import type { GuestAddress } from "./sandbox-machine";
-import { serveGuestNetwork } from "./guest-network";
-import { e2bExec } from "./e2b-process";
-import guestProxy from "./guest-proxy.py?raw";
 import { e2bRequest } from "./e2b-api";
 import type { E2bCall } from "./e2b-api";
 import { connect } from "cloudflare:sockets";
@@ -76,6 +72,7 @@ export type ArtifactRpcResult =
 export type EgressProps = {
   readonly owner: string;
   readonly agentId?: string;
+  readonly sailboxInput?: { id: string; exec: string };
   readonly routingOff?: boolean;
   readonly target?: string;
   readonly allowedDomains?: ReadonlyArray<string>;
@@ -112,29 +109,28 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return sailboxRequest(agent, call, this.#control());
   }
 
-  async guestTunnel({ provider, id }: GuestAddress): Promise<Response> {
-    const agent = this.ctx.props.agentId;
-    const request = (path: string, init: RequestInit) =>
-      this[provider]({
-        action: "process",
-        id,
-        request: new Request(`https://guest.internal${path}`, init),
-      });
-    const argv = ["python3", "-I", "-c", guestProxy];
-    const options = { cwd: "/", stdin: "pipe", stderr: "ignore" } as const;
-    const process =
-      provider === "sailbox"
-        ? await sailboxExec(
-            request,
-            argv,
-            options,
-            agent ? (exec) => sailboxInputSocket(agent, id, exec, this.#control()) : undefined,
-          )
-        : await e2bExec(request, argv, { ...options, proxyInput: true });
-    return serveGuestNetwork(process, (request) => this.fetch(request));
+  async guestTunnel(address: GuestAddress): Promise<Response> {
+    const { agentId, owner, allowedDomains } = this.ctx.props;
+    if (!agentId || this.ctx.props.target !== "sandbox" || !this.ctx.props.routingOff) {
+      throw new Error("Invalid guest network context");
+    }
+    return exports.GuestRelay.getByName(agentId).open({ owner, agentId, allowedDomains }, address);
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const { sailboxInput, agentId } = this.ctx.props;
+    if (sailboxInput) {
+      const socket =
+        agentId &&
+        (await sailboxInputSocket(agentId, sailboxInput.id, sailboxInput.exec, this.#control()));
+      return socket
+        ? new Response(null, {
+            status: 101,
+            webSocket: socket,
+            headers: { "Sec-WebSocket-Protocol": "sail.stdin.v2" },
+          })
+        : new Response(null, { status: 503 });
+    }
     const url = new URL(request.url);
     const target = this.ctx.props.target ?? "sandbox";
     if (
