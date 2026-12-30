@@ -11,7 +11,7 @@ import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
 import { fileUrl } from "./api.ts";
 import { fetchForOwner } from "./owner.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
-import { open as openPicture } from "./pictures.tsx";
+import { open as openPicture, VisibleImage } from "./pictures.tsx";
 import { pinColor, SlippyMap } from "./slippy-map.tsx";
 import type { CenterTarget, UserLocation } from "./slippy-map.tsx";
 
@@ -644,7 +644,7 @@ function MapScreen({
                 aria-label={`View photo of ${place.name}`}
                 onClick={openPicture}
               >
-                <img
+                <VisibleImage
                   src={fileUrl(firstPhoto.fileId, shared)}
                   alt={firstPhoto.caption ?? place.name}
                   loading="lazy"
@@ -744,7 +744,7 @@ function MapScreen({
               aria-label={`View photo of ${place.name}`}
               onClick={openPicture}
             >
-              <img
+              <VisibleImage
                 src={fileUrl(firstPhoto.fileId, shared)}
                 alt={firstPhoto.caption ?? place.name}
                 loading="lazy"
@@ -965,7 +965,7 @@ function MapScreen({
                     aria-haspopup="dialog"
                     onClick={openPicture}
                   >
-                    <img
+                    <VisibleImage
                       src={fileUrl(photo.fileId, shared)}
                       alt={photo.caption ?? `${place.name} photo ${index + 1}`}
                     />

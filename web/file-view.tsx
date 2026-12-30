@@ -1,3 +1,4 @@
+import { VisibleImage } from "./pictures.tsx";
 import { DownloadIcon } from "@earendil-works/elanor-icons-react/download";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import type { MarkdownComponents, MarkdownLinkProps } from "@earendil-works/elanor-markdown/react";
@@ -46,7 +47,7 @@ export function FileView({
   /** Undefined for a reader who can't write to the agent. */
   comments: FileComments | undefined;
 }) {
-  const { value: file, problem } = useReadFor(id, () => openFile(id, shared), {
+  const { value: file, problem } = useReadFor(id, (signal) => openFile(id, shared, signal), {
     stored: () => openedLast(id),
     immutable: true,
   });
@@ -135,11 +136,11 @@ function Drawn({
   const src = fileUrl(id, shared);
   switch (file.kind) {
     case "picture":
-      return <img className="file-picture" src={src} alt={file.name} />;
+      return <VisibleImage className="file-picture" src={src} alt={file.name} />;
     case "recording":
       return (
         <div className="pad">
-          <Recording src={src} label={file.name} weight={file.size} size={undefined} />
+          <Recording src={src} label={file.name} size={undefined} />
         </div>
       );
     case "sound":
