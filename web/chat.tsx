@@ -1921,9 +1921,12 @@ export function Chat({
             (hasDesktop ? (
               <Suspense
                 fallback={
-                  <div className="pad">
-                    <Loading what="desktop" />
-                  </div>
+                  <section className="desktop" aria-label="Desktop">
+                    <PanelHead title="Desktop" />
+                    <div className="pad">
+                      <Loading what="desktop" />
+                    </div>
+                  </section>
                 }
               >
                 <Desktop key={id} id={id} onProfile={() => setChoosingProfile(true)} />
