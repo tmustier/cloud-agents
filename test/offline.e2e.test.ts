@@ -1301,6 +1301,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      // Back again while it still grows.
+      await chat.page.run(`(async () => {
+        document.querySelector(".letter-preview").click();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
+      })()`);
+      await chat.until(
+        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
+      );
       await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
