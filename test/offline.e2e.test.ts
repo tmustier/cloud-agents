@@ -11116,7 +11116,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }
         await until(`location.pathname === "/a/${parent}"`);
         await press('.tools [aria-label="Archive"]');
-        await press("dialog.later button");
+        // Keep the five-second Undo window open across the driver's round trips to Chrome.
+        await until(`(() => {
+          const confirm = document.querySelector('dialog.later button${LIVE}');
+          if (!confirm || confirm.disabled) return false;
+          const later = window.setTimeout;
+          try {
+            window.setTimeout = (run, ms, ...args) => ms === 5000 ? 0 : later(run, ms, ...args);
+            confirm.click();
+          } finally {
+            window.setTimeout = later;
+          }
+          return true;
+        })()`);
         await until(`location.pathname === "/a/${after}"`);
         await press('.chat .bar [aria-label^="All agents"]');
         await until(`location.pathname === "/"`);
