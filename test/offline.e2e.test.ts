@@ -7847,6 +7847,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plus = `document.querySelector(".focus .hold-new .new")`;
     await during(async () => {
       await until(`location.pathname === "/focus" && ${card} !== null`);
+      expect((await page.run(`document.querySelector("main > .list") === null`)).value).toBe(true);
       await until(`${card}.getBoundingClientRect().bottom <= ${plus}.getBoundingClientRect().top`);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());

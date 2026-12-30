@@ -29,29 +29,62 @@
     <link rel="apple-touch-icon" href="/icon.png?v=3c6b9de3" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <title>Agents</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --cloud: light-dark(#f6cdb9, #f6d9c9);
+        --cloud-eyes: #2b2f55;
+      }
+      :root:root:root {
+        --semantic-color-background-canvas: light-dark(#f8fafe, #171930);
+      }
+      :root[data-color-scheme="light"] {
+        color-scheme: light;
+      }
+      :root[data-color-scheme="dark"] {
+        color-scheme: dark;
+      }
+      #opening {
+        display: none;
+      }
+      @media (display-mode: standalone) {
+        #opening {
+          position: fixed;
+          z-index: 10;
+          inset: 0;
+          display: grid;
+          place-items: center;
+          background: var(--semantic-color-background-canvas);
+          pointer-events: none;
+        }
+        #opening > div {
+          display: grid;
+          inline-size: 132px;
+        }
+        #opening :is(img, svg) {
+          grid-area: 1 / 1;
+          inline-size: 100%;
+          block-size: auto;
+        }
+      }
+    </style>
   </head>
   <body data-text-context="ui">
     <div id="root"></div>
     <div id="opening" aria-hidden="true">
-      <svg viewBox="15 19 71 60">
-        <g fill="var(--cloud)">
-          <circle cx="50" cy="51" r="21" />
-          <circle cx="28" cy="53" r="13" />
-          <circle cx="37" cy="36" r="13.5" />
-          <circle cx="57" cy="33" r="14" />
-          <circle cx="73" cy="46" r="13" />
-          <circle cx="66" cy="63" r="13" />
-          <circle cx="43" cy="66" r="13" />
-        </g>
-        <g class="blink" fill="var(--cloud-eyes)">
-          <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
-          <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
-          <g fill="var(--cloud)">
-            <circle cx="47.8" cy="43.5" r="2" />
-            <circle cx="67.8" cy="43.5" r="2" />
+      <div>
+        <img src="/web/opening.svg?inline" width="132" height="112" decoding="sync" alt="" />
+        <svg viewBox="15 19 71 60">
+          <g class="blink" fill="var(--cloud-eyes)">
+            <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
+            <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
+            <g fill="var(--cloud)">
+              <circle cx="47.8" cy="43.5" r="2" />
+              <circle cx="67.8" cy="43.5" r="2" />
+            </g>
           </g>
-        </g>
-      </svg>
+        </svg>
+      </div>
     </div>
     <script type="module" src="/web/main.tsx"></script>
   </body>

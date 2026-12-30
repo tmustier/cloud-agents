@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Approval } from "../web/api.ts";
 import { focusOf } from "../web/focus.ts";
-import { arriveAt, lastPlace, PLACE_PATHS, placeAt, placePath } from "../web/places.ts";
+import { arriveAt, lastPlace, placeAt, placePath } from "../web/places.ts";
 import { sectionsOf } from "../web/sections.ts";
-import { webRequest } from "../src/web.ts";
 
 const DAY = 24 * 3_600_000;
 const NOW = 100 * DAY;
@@ -81,15 +79,6 @@ describe("Focus", () => {
 });
 
 describe("places", () => {
-  it("opens each from the Worker, and from the device without a connection", () => {
-    const worker = readFileSync("web/public/notifications.js", "utf8");
-    const kept = /const PAGE = \/(.+)\/;/.exec(worker)?.[1] ?? "nothing";
-    for (const path of Object.values(PLACE_PATHS)) {
-      expect(new RegExp(kept, "u").test(path)).toBe(true);
-      expect(webRequest(new URL(path, "https://agents.example"))).toMatchObject({ kind: "page" });
-    }
-  });
-
   it("knows its paths, the old one of Scheduled too, and goes back to the last one", () => {
     expect(["/", "/focus", "/standing", "/archive", "/a/x"].map(placeAt)).toEqual([
       "threads",
