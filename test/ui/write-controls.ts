@@ -205,6 +205,8 @@ const purelyLocal = [
   ".views button",
   ".letter-preview",
   ".copy",
+  ".toast button[aria-label='Dismiss']",
+  ".chat [aria-label='Scroll to the end']",
   "button[data-menu-button]",
   ".usage tr button.link:not(.choose)",
   ".cover button",
