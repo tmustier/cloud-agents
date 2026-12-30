@@ -67,6 +67,27 @@ describe("a draft on the page", () => {
     expect(inTab("a")).toContain('"isSaved":true');
   });
 
+  it("uses the open box's copy for successive edits, keeping both recovery copies current", async () => {
+    const close = drafts.takeReturned("a", () => {});
+    drafts.storeDraft("a", ["H"]);
+    const get = vi.spyOn(sessionStorage, "getItem");
+    try {
+      drafts.storeDraft("a", ["He"]);
+      drafts.storeDraft("a", ["Hello"]);
+      expect(get).not.toHaveBeenCalled();
+      expect(lasting.get("unsent/draft/a")).toBe(inTab("a"));
+      expect(inTab("a")).toContain("Hello");
+      close();
+      expect(drafts.storedDraft("a")).toEqual(["Hello"]);
+      expect(get).toHaveBeenCalledWith("draft/a");
+      await vi.runAllTimersAsync();
+      expect(saved).toEqual([{ key: "a", text: "Hello" }]);
+    } finally {
+      close();
+      get.mockRestore();
+    }
+  });
+
   it("stays for another try when the Worker can't be reached, and only then outlives a sign-out", async () => {
     worker.fails = true;
     drafts.storeDraft("a", ["Unsaved"]);
@@ -101,6 +122,8 @@ describe("a draft on the page", () => {
     const settle = drafts.keepWhileSent("a", ["Yes"], "first");
     drafts.storeDraft("a", []);
     drafts.storeDraft("a", ["more"]);
+    expect(inTab("a")).toContain('"key":"first"');
+    expect(lasting.get("unsent/draft/a")).not.toContain('"pending"');
     const taken: Array<unknown> = [];
     const stop = drafts.takeReturned("a", (message) => taken.push(message));
     settle();
