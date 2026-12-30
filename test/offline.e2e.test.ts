@@ -6956,6 +6956,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("reconnects from the last complete frame after a cut in the middle of an answer", async () => {
+    const id = await start("Keep the green door");
+    const answer = "You said: Keep the green door";
+    await says(id, "assistant", answer);
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const read = window.fetch;
+        window.links = [];
+        window.fetch = async (input, init) => {
+          const url = new URL(input, location.href);
+          if (url.pathname === "/api/agents/${id}/stream") {
+            window.links.push(Object.fromEntries(url.searchParams));
+            if (window.links.length === 1) {
+              const full = await (await read("/api/agents/${id}/snapshot", init)).json();
+              const last = full.entries.pop();
+              window.expected = { after: String(full.entries.at(-1).id), revision: full.revision };
+              const cut = JSON.stringify({ type: "update", entries: [last] }).slice(0, -4);
+              return new Response("data: " + JSON.stringify(full) + "\\n\\ndata: " + cut);
+            }
+          }
+          return read(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await until("window.links.length >= 2");
+      expect((await page.run("window.links[1]")).value).toEqual(
+        (await page.run("({deltas:'1',...window.expected})")).value,
+      );
+      await until(
+        `document.querySelector(".chat")?.innerText.split(${JSON.stringify(answer)}).length === 2`,
+      );
+    });
+  });
+
   it("opens without a connection as it last was, and sends what was written there once there is one again", async () => {
     const id = await start("Remember the milk");
     await says(id, "assistant", "You said: Remember the milk");
