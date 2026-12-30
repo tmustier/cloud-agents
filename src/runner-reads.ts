@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
-import { FileError } from "@earendil-works/pi-durable/env";
+import { FileError, getOrThrow } from "@earendil-works/pi-durable/env";
 import {
   createReadTool,
   DEFAULT_IMAGE_LIMITS,
@@ -10,6 +10,7 @@ import type { ImageLimits, ReadToolInput } from "@earendil-works/pi-durable/tool
 import type { Connection } from "@earendil-works/pi-env";
 import { arr, compile, int, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
 import { parseJsonObject } from "./parse";
+import prepare from "./read-image.py?raw";
 import reader from "./runner-read.mjs?bundle";
 
 const input = compile(createReadTool().parameters);
@@ -37,6 +38,7 @@ const COLLECT_MS = 10;
 
 type Request = {
   args: ReadToolInput;
+  preparation?: { region: unknown; limits: ImageLimits };
   model?: { id: string; input: Array<string>; inputLimits: { images: { resize: ImageLimits } } };
 };
 
@@ -111,7 +113,11 @@ function responses(waiting: Array<Waiting>) {
   };
 }
 
-async function readBatch(connection: Connection, waiting: Array<Waiting>): Promise<void> {
+async function readBatch(
+  connection: Connection,
+  cwd: string | undefined,
+  waiting: Array<Waiting>,
+): Promise<void> {
   const cancel = new AbortController();
   // Pi aborts each invocation's signal as soon as it settles, while the same process is still reading its siblings.
   const stop = () => {
@@ -134,8 +140,10 @@ async function readBatch(connection: Connection, waiting: Array<Waiting>): Promi
     await connection.request(
       "process",
       {
-        cwd: info.cwd,
-        argv: ["node", "--input-type=module", "-e", reader, "--", batch],
+        cwd: cwd ?? info.cwd,
+        argv: waiting[0]?.request.preparation
+          ? ["python3", "-I", "-c", prepare, batch]
+          : ["node", "--input-type=module", "-e", reader, "--", batch],
         inheritEnv: true,
       },
       {
@@ -168,32 +176,56 @@ async function readBatch(connection: Connection, waiting: Array<Waiting>): Promi
 }
 
 /** One process per group of parallel calls. A result of undefined asks Pi to read over the remote filesystem instead. */
-export function runnerReads(current: () => Connection | undefined) {
+export function runnerReads(
+  current: () => Connection | undefined,
+  target: "runner" | "sandbox" = "runner",
+) {
   let active: Promise<void> = Promise.resolve();
-  let queued: { connection: Connection; waiting: Array<Waiting> } | undefined;
+  let queued:
+    | {
+        connection: Connection;
+        cwd: string | undefined;
+        ordinary: Array<Waiting>;
+        prepared: Array<Waiting>;
+      }
+    | undefined;
   return async (
     args: unknown,
     api: ToolExecutionApi,
     context: Context,
+    preparation?: { region: unknown },
   ): Promise<ToolExecutionResult | undefined> => {
     context.abortSignal?.throwIfAborted();
+    const sandbox = target === "sandbox" ? api.env : undefined;
+    if (preparation && !sandbox) {
+      return undefined;
+    }
     const connection = current();
+    const cwd = sandbox?.cwd;
     if (!connection || !input.check(args)) {
       return undefined;
     }
     const ref = (await api.agent(context)).model;
     const model = ref && api.models.getModel(ref.provider, ref.modelId);
     const { path, offset, limit } = args;
+    const absolute =
+      preparation && sandbox ? getOrThrow(await sandbox.absolutePath(path, context)) : path;
     const request = {
-      args: { path, offset, limit },
+      args: { path: absolute, offset, limit },
+      preparation: preparation && { ...preparation, limits: imageLimits(model) },
       model: model && {
         id: model.id,
         input: model.input,
         inputLimits: { images: { resize: imageLimits(model) } },
       },
     };
-    if (queued?.connection !== connection) {
-      const batch = { connection, waiting: new Array<Waiting>() };
+    if (queued?.connection !== connection || queued.cwd !== cwd) {
+      const batch = {
+        connection,
+        cwd,
+        ordinary: new Array<Waiting>(),
+        prepared: new Array<Waiting>(),
+      };
       queued = batch;
       active = active.then(async () => {
         await new Promise<void>((resolve) => {
@@ -202,21 +234,23 @@ export function runnerReads(current: () => Connection | undefined) {
         if (queued === batch) {
           queued = undefined;
         }
-        const live = batch.waiting.filter((item) => {
-          if (item.signal?.aborted) {
-            item.reject(new FileError("aborted", "aborted", item.request.args.path));
-            return false;
+        for (const group of [batch.ordinary, batch.prepared]) {
+          const live = group.filter((item) => {
+            if (item.signal?.aborted) {
+              item.reject(new FileError("aborted", "aborted", item.request.args.path));
+              return false;
+            }
+            return true;
+          });
+          group.length = 0;
+          if (live.length > 0) {
+            await readBatch(connection, cwd, live);
           }
-          return true;
-        });
-        batch.waiting.length = 0;
-        if (live.length > 0) {
-          await readBatch(connection, live);
         }
       });
     }
     const reply = Promise.withResolvers<ToolExecutionResult | undefined>();
-    queued.waiting.push({
+    (preparation ? queued.prepared : queued.ordinary).push({
       request,
       signal: context.abortSignal,
       resolve: reply.resolve,

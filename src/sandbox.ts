@@ -1,4 +1,5 @@
 import { uploadArchive } from "./workspace-upload";
+import { runnerReads } from "./runner-reads";
 import { packWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
@@ -1064,6 +1065,8 @@ export class Sandbox {
     const proc = await this.#machine.exec(["sh", "-c", command]);
     return new TextDecoder().decode((await proc.output()).stdout);
   }
+
+  readonly read = runnerReads(() => this.#current?.connection, "sandbox");
 
   env(): ExecutionEnv {
     return this.#connect().env;

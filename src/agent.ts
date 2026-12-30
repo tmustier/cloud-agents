@@ -921,7 +921,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = codingExtension(this.#runnerTarget?.read);
+        const codingTools = codingExtension(
+          this.#runnerTarget?.read ?? ((...args) => this.sandbox.read(...args)),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),

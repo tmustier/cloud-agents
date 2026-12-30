@@ -714,13 +714,14 @@ const REGION = obj(
   },
 );
 
-/** Keeps image preparation serial while letting a paired runner batch ordinary file reads. */
+/** Batches reads beside the files, with serial fallback for daemons without process support. */
 export function readImagesSafely<Tool extends ToolRegistration>(
   extension: Extension<Tool>,
-  onRunner?: (
+  batchRead?: (
     args: unknown,
     api: ToolExecutionApi,
     context: Context,
+    preparation?: { region: unknown },
   ) => Promise<ToolExecutionResult | undefined>,
 ): Extension<Tool> {
   let last: Promise<unknown> = Promise.resolve();
@@ -735,9 +736,20 @@ export function readImagesSafely<Tool extends ToolRegistration>(
         await waitForWriters(args.path, api, context);
       }
       const region = isJsonObject(args) ? args.region : undefined;
-      const local = region === undefined ? await onRunner?.(args, api, context) : undefined;
+      const local = region === undefined ? await batchRead?.(args, api, context) : undefined;
       if (local !== undefined && !tooLarge(local)) {
         return local;
+      }
+      if (region !== undefined || local !== undefined) {
+        const prepared = await batchRead?.(args, api, context, { region });
+        if (prepared !== undefined) {
+          return prepared.isError && local !== undefined
+            ? failedPreparation(
+                prepared.diagnostics?.[0]?.message ?? "Invalid image preparation result.",
+                local,
+              )
+            : prepared;
+        }
       }
       const result = last.then(async () => {
         const path = isJsonObject(args) && typeof args.path === "string" ? args.path : undefined;
@@ -867,21 +879,24 @@ async function preparedRead(
     };
   } catch (error) {
     context.abortSignal?.throwIfAborted();
-    const reason = formatError(error);
-    if (original !== undefined) {
-      const advice = {
-        severity: "info",
-        code: "crop_image",
-        message: `Preview unavailable: ${reason} Crop it into overlapping parts that fit and read each one.`,
-      } as const;
-      return { ...original, diagnostics: [...(original.diagnostics ?? []), advice] };
-    }
-    return {
-      output: [],
-      isError: true,
-      diagnostics: [{ severity: "error", code: "image_region", message: reason }],
-    };
+    return failedPreparation(formatError(error), original);
   }
+}
+
+function failedPreparation(reason: string, original?: ToolExecutionResult): ToolExecutionResult {
+  if (original !== undefined) {
+    const advice = {
+      severity: "info",
+      code: "crop_image",
+      message: `Preview unavailable: ${reason} Crop it into overlapping parts that fit and read each one.`,
+    } as const;
+    return { ...original, diagnostics: [...(original.diagnostics ?? []), advice] };
+  }
+  return {
+    output: [],
+    isError: true,
+    diagnostics: [{ severity: "error", code: "image_region", message: reason }],
+  };
 }
 
 /** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */
