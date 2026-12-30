@@ -3039,6 +3039,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
 
+  it("runs a sessions query on the archive of older months on the agent's machine", async () => {
+    await onRunner("archive", async (cwd) => {
+      const query = JSON.stringify({
+        query: "SELECT COUNT(*) > 0 AS agents, (SELECT COUNT(*) FROM messages) AS old FROM agents",
+        archive: "all",
+      });
+      const id = await start(`/sessions_sql ${query}`, { target: "runner:archive", cwd });
+      await says(id, "tool result", "agents\told\n1\t0");
+      await says(id, "tool result", "Archive months none yet");
+    });
+  });
+
   it("writes the whole sessions database as a SQLite file on the agent's machine", async () => {
     const check = JSON.stringify({
       command: `python3 -c "import sqlite3; c = sqlite3.connect('sessions.db'); print('rows', c.execute('SELECT COUNT(*) > 0 FROM messages').fetchone()[0], c.execute('SELECT COUNT(*) FROM sqlite_master WHERE name = ?', ('turns',)).fetchone()[0])"`,

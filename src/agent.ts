@@ -262,9 +262,17 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import {
+  ARCHIVE_PY,
+  ARCHIVED_TABLES,
+  archivePrefix,
+  monthsIn,
+  partOf,
+  WHOLE_TABLES,
+} from "./session-archive";
 import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
-import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
+import { asTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
 import { describeSchedule, parseNewSchedule } from "./schedule";
@@ -411,6 +419,12 @@ const MAX_TOOL_OUTPUT = 60_000;
 const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
+
+function written(result: { ok: boolean; error?: { message: string } }, path: string): void {
+  if (!result.ok) {
+    throw new Error(`Could not write ${path}: ${result.error?.message ?? "unknown error"}`);
+  }
+}
 
 const notRun = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
@@ -1867,6 +1881,139 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  /**
+   * Runs `query` on the archive's months that `spec` names, in a SQLite file on this agent's machine: files of those
+   * months not yet there are downloaded and loaded, and the tables the database keeps whole are copied afresh.
+   */
+  async #queryArchive(
+    query: string,
+    spec: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const wanted = monthsIn(spec);
+    if (wanted === undefined) {
+      throw new Error(
+        `archive takes a month such as 2026-11, a range such as 2026-10..2026-12, or all, not ${spec}`,
+      );
+    }
+    const owner = await this.#owner();
+    const sessions = exports.Sessions.getByName(owner);
+    await sessions.copy(owner);
+    await this.#sandboxReady();
+    const machine = this.#executionEnv();
+    const run = async (command: ReadonlyArray<string>) => {
+      let said = "";
+      const ran = await machine.exec(
+        command,
+        {
+          timeout: EXPORT_BUILD_SECONDS,
+          onOutput: (text) => {
+            said = `${said}${text}`.slice(-8000);
+          },
+        },
+        context,
+      );
+      if (!ran.ok || ran.value.exitCode !== 0) {
+        throw new Error(
+          `${command.slice(0, 3).join(" ")} failed: ${ran.ok ? said : ran.error.message}`,
+        );
+      }
+      return said;
+    };
+    const home = (await run(["sh", "-c", 'printf %s "$HOME"'])).trim();
+    const dir = `${home}/.cache/cloud-agents/sessions-archive/${owner}`;
+    const db = `${dir}/archive.db`;
+    const script = `${dir}/archive.py`;
+    await run(["mkdir", "-p", `${dir}/raw`]);
+    written(await machine.writeFile(script, ARCHIVE_PY, context), script);
+    const loaded: unknown = JSON.parse(await run(["python3", script, "loaded", db]));
+    const have = new Map(
+      isJsonObject(loaded)
+        ? Object.entries(loaded).flatMap(([key, etag]) =>
+            typeof etag === "string" ? [[key, etag]] : [],
+          )
+        : [],
+    );
+    const started = Date.now();
+    const chunks: Array<{ key: string; etag: string; table: string; path: string }> = [];
+    let bytes = 0;
+    const months = new Set<string>();
+    for (const table of ARCHIVED_TABLES) {
+      let cursor: string | undefined;
+      do {
+        const listed = await this.env.FILES.list({
+          prefix: `${archivePrefix(owner)}${table}/`,
+          ...(cursor !== undefined && { cursor }),
+        });
+        for (const object of listed.objects) {
+          const part = partOf(object.key);
+          if (part === undefined || !wanted(part.month)) {
+            continue;
+          }
+          months.add(part.month);
+          if (have.get(object.key) === object.etag) {
+            continue;
+          }
+          const body = await this.env.FILES.get(object.key);
+          if (body === null) {
+            continue;
+          }
+          const path = `${dir}/raw/${object.key.slice(archivePrefix(owner).length)}`;
+          await run(["mkdir", "-p", path.slice(0, path.lastIndexOf("/"))]);
+          const content = new Uint8Array(await body.arrayBuffer());
+          written(await machine.writeFile(path, content, context), path);
+          bytes += content.byteLength;
+          chunks.push({ key: object.key, etag: object.etag, table, path });
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor !== undefined);
+    }
+    const schema = await sessions.exportSchema();
+    const wholeRows = `${dir}/whole.jsonl`;
+    written(await machine.writeFile(wholeRows, "", context), wholeRows);
+    await exportLines(
+      {
+        schema: async () =>
+          schema.filter(({ name, type }) => type === "table" && WHOLE_TABLES.includes(name)),
+        page: (table, after) => sessions.exportPage(table, after),
+      },
+      async (line) => {
+        if (!line.startsWith('{"schema"')) {
+          written(await machine.appendFile(wholeRows, line, context), wholeRows);
+        }
+      },
+    );
+    const specPath = `${dir}/load.json`;
+    written(
+      await machine.writeFile(
+        specPath,
+        JSON.stringify({ schema, whole: WHOLE_TABLES, wholeRows, chunks }),
+        context,
+      ),
+      specPath,
+    );
+    await run(["python3", script, "load", db, specPath]);
+    const loadedIn = Date.now() - started;
+    const sqlPath = `${dir}/query.sql`;
+    const resultPath = `${dir}/result.json`;
+    written(await machine.writeFile(sqlPath, query, context), sqlPath);
+    await run(["python3", script, "query", db, sqlPath, resultPath]);
+    const read = await machine.readTextFile(resultPath, context);
+    if (!read.ok) {
+      throw new Error(`Could not read ${resultPath}: ${read.error.message}`);
+    }
+    const table = asTable(parseQueryResult(JSON.parse(read.value)), MAX_TOOL_CELL);
+    const text =
+      table.length > MAX_TOOL_OUTPUT
+        ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
+        : table;
+    const fetched =
+      chunks.length === 0
+        ? "nothing new to download"
+        : `${chunks.length} new files, ${Math.round(bytes / 1e6)} MB, downloaded and loaded in ${Math.round(loadedIn / 1000)} s`;
+    return `${text}\n(Archive months ${[...months].sort().join(", ") || "none yet"}: ${fetched}. The file is ${db}, which sqlite3, Python or DuckDB also read; the downloaded files are under ${dir}/raw as gzip JSON lines.)`;
+  }
+
   /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
   async #exportSessions(
     path: string,
@@ -3042,6 +3189,11 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           properties: {
             query: { type: "string", description: "A SELECT statement, or WITH … SELECT." },
+            archive: {
+              type: "string",
+              description:
+                "With query: run it instead on the archive of older months, on your machine: a month such as 2026-11, a range such as 2026-10..2026-12, or all. Those months' messages and tool calls, with every text whole, are downloaded once into a SQLite file there, beside a fresh copy of agents, turns, feedback_results, sandbox_events and app_batches.",
+            },
             export: {
               type: "string",
               description:
@@ -3068,6 +3220,19 @@ export class Agent extends DurableObject<Env> {
           }
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
+          }
+          const archive =
+            isJsonObject(rawArgs) && typeof rawArgs["archive"] === "string"
+              ? rawArgs["archive"]
+              : undefined;
+          if (archive !== undefined) {
+            try {
+              return {
+                output: [{ type: "text", text: await this.#queryArchive(query, archive, context) }],
+              };
+            } catch (error) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
           }
           try {
             const owner = await this.#owner();

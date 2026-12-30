@@ -6,7 +6,8 @@ import { MAX_ROWS } from "./session-query";
 import { missingMethod } from "./session-queries";
 import { shownCells, wholeTexts } from "./session-export";
 import type { FetchTexts } from "./session-export";
-import { SessionStore, trimBefore } from "./sessions";
+import { archiveKey, gzipLines } from "./session-archive";
+import { archiveBefore, SessionStore, trimBefore } from "./sessions";
 import type { SqlValue } from "./sessions";
 import type { QueryResult } from "./session-query";
 import type { SandboxEvent } from "./sandbox-usage";
@@ -18,6 +19,8 @@ const PARALLEL = 8;
 const TRIM_ROWS = 1000;
 const EXPORT_PAGE_CHARS = 4_000_000;
 const FETCHED_TEXTS = 200;
+// agent-default (not a user rule): 2026-12-30 — characters of messages moved to the archive after each copy.
+const ARCHIVE_CHARS = 8_000_000;
 
 const ROLLBACK = new Error("Every query is rolled back");
 
@@ -125,6 +128,51 @@ export class Sessions extends DurableObject<Env> {
       this.#copying = undefined;
     }
     this.#trim();
+    await this.#archive(copying.owner).catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "sessions_archive_failed", error: formatError(error) }));
+    });
+  }
+
+  /**
+   * Moves the oldest messages past the hot window, with their tool calls, to the archive in R2: each text whole, as
+   * fetched from its agent's transcript where the database kept only its start and end. The object is written before
+   * the rows are deleted, and a batch moved again after a failure has the same name and replaces it.
+   */
+  async #archive(owner: string): Promise<void> {
+    const batch = this.#store.dueForArchive(
+      archiveBefore(Date.now(), this.ctx.storage.sql.databaseSize),
+      ARCHIVE_CHARS,
+    );
+    if (batch === undefined) {
+      return;
+    }
+    const { rows, notFetched } = await wholeTexts(
+      batch.messages.rows,
+      fetchTexts,
+      Number.POSITIVE_INFINITY,
+    );
+    const put = async (table: string, page: typeof batch.messages) =>
+      this.env.FILES.put(
+        archiveKey(owner, table, batch.month, batch.first),
+        await gzipLines(page),
+        { httpMetadata: { contentType: "application/gzip" } },
+      );
+    if (batch.toolCalls.rows.length > 0) {
+      await put("tool_calls", batch.toolCalls);
+    }
+    await put("messages", { ...batch.messages, rows });
+    this.#store.forgetArchived(batch);
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "sessions_archived",
+        month: batch.month,
+        messages: rows.length,
+        toolCalls: batch.toolCalls.rows.length,
+        notFetched,
+      }),
+    );
   }
 
   /** Trims the next long tool results old enough, after the copy so that no query waits for it. */
