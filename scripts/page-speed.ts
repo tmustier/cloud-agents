@@ -50,7 +50,12 @@ const PAUSES = `(() => {
   };
 })()`;
 
-type Scene = { path: string; act: (page: ChromePage) => Promise<void>; ready?: string };
+type Scene = {
+  path: string;
+  act: (page: ChromePage) => Promise<void>;
+  ready?: string;
+  prepare?: (page: ChromePage) => Promise<void>;
+};
 
 const write = async (page: ChromePage) => {
   for (const letter of "the quick brown fox jumps over the lazy dog and then goes back to sleep") {
@@ -76,10 +81,72 @@ const scroll = (selector: string) => async (page: ChromePage) => {
   })()`);
 };
 
+// Opening / itself takes us straight to Focus when an agent needs us.
+const threads = {
+  path: "/focus",
+  ready: `document.querySelector(".focus-card") !== null`,
+  prepare: async (page: ChromePage) => {
+    await page.run(`document.querySelector('.place-menu a[href="/"]').click()`);
+    await until(
+      page,
+      `document.querySelector('main:not([data-inside]) .list a[data-agent]') !== null`,
+    );
+  },
+};
+const idle = () => sleep(WATCH_MS);
 const SCENES = {
-  "list, idle": { path: "/", act: () => sleep(WATCH_MS) },
-  "focus, idle": { path: "/focus", act: () => sleep(WATCH_MS) },
-  "list, scrolling": { path: "/threads", act: scroll(".scroll, main, .list") },
+  "list, idle": { ...threads, act: idle },
+  "focus, idle": { path: "/focus", act: idle },
+  "scheduled, idle": { path: "/scheduled", act: idle },
+  "archive, idle": {
+    path: "/archive",
+    ready: `document.querySelector(".more-archived") !== null`,
+    prepare: async (page) => {
+      await page.run(`document.querySelector(".more-archived").click()`);
+    },
+    act: idle,
+  },
+  "started, idle": {
+    path: "/a/century/agents",
+    ready: `document.querySelectorAll(".started-row").length === 337`,
+    act: idle,
+  },
+  "cost, idle": { path: "/cost", act: idle },
+  "models, idle": { path: "/settings/models", act: idle },
+  "settings, idle": { path: "/settings", act: idle },
+  "list, scrolling": { ...threads, act: scroll(".list .scroll") },
+  "settings, scrolling": { path: "/settings", act: scroll(".settings-page .scroll") },
+  "started, scrolling": { path: "/a/century/agents", act: scroll(".started-page .scroll") },
+  "list, open chat and swipe back": {
+    ...threads,
+    act: async (page) => {
+      await page.enableTouch();
+      await page.run(`document.querySelector('.list a[data-agent="century"]').click()`);
+      await until(page, `${BOX} !== null`);
+      await sleep(500);
+      await page.touch("touchStart", 24, 350);
+      for (let x = 42; x <= 350; x += 18) {
+        await page.touch("touchMove", x, 350);
+      }
+      await page.touch("touchEnd");
+      await until(page, `location.pathname === "/"`);
+      await sleep(500);
+    },
+  },
+  "search, typing": {
+    ...threads,
+    act: async (page) => {
+      await page.run(`document.querySelector('.list button[aria-label="Search"]').click()`);
+      await until(page, `document.querySelector(".palette input") !== null`);
+      await page.run(`document.querySelector(".palette input").focus()`);
+      for (const letter of "rain gauges") {
+        await page.type(letter);
+        await sleep(LETTER_MS);
+      }
+      await until(page, `document.querySelector('.palette a[href^="/a/century-"]') !== null`);
+      await sleep(500);
+    },
+  },
   "chat, idle": { path: "/a/long", ready: `${BOX} !== null`, act: () => sleep(WATCH_MS) },
   "chat, scrolling": {
     path: "/a/long",
@@ -128,10 +195,11 @@ type Result = {
   asked: string;
 };
 
-async function measure(scene: string, { path, ready, act }: Scene): Promise<Result> {
+async function measure(scene: string, { path, ready, act, prepare }: Scene): Promise<Result> {
   const page = await openInChrome(`http://localhost:${PORT}${path}`, PHONE, PAUSES, false);
   try {
     await until(page, ready ?? `document.querySelectorAll("button").length > 3`);
+    await prepare?.(page);
     await sleep(3000);
     await page.slowDown(Number(values.slower));
     await sleep(1000);
