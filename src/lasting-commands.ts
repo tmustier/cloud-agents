@@ -9,10 +9,13 @@ import type {
 } from "@earendil-works/pi-durable/env";
 import { RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
+import cleanCommands from "./clean-commands.py?raw";
 
 const COMMANDS = "/run/commands";
 // agent-default (not a user rule): 2026-12-24 — how long a finished command's output is kept, in minutes.
 const KEPT_MINUTES = 10;
+// agent-default (not a user rule): 2026-12-30 — sweep expired outputs at most once a minute per sandbox object.
+const SWEEP_MS = 60_000;
 // agent-default (not a user rule): 2026-12-28 — wait one output polling interval for the shell to finish before following it.
 const FOLLOW_SECONDS = 0.05;
 
@@ -35,10 +38,28 @@ fi
 echo "$code" > "$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"
 `;
 
+const CLEAN = String.raw`
+if [ -d "$6" ]; then python3 -IS -c "$7" "$6" ${KEPT_MINUTES * 60}; fi
+`;
+
+export class CommandHistory {
+  readonly root: string;
+  #nextSweep = 0;
+
+  constructor(root = COMMANDS) {
+    this.root = root;
+  }
+
+  takeSweep(now = Date.now()): boolean {
+    if (now < this.#nextSweep) {
+      return false;
+    }
+    this.#nextSweep = now + SWEEP_MS;
+    return true;
+  }
+}
+
 const START = String.raw`
-find "$6" -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -printf '%h\n' 2>/dev/null | while read -r old; do
-  [ -n "$(find "$old/exit" -mmin -${KEPT_MINUTES} 2>/dev/null)" ] || flock -n "$old/lock" rm -rf "$old" 2>/dev/null
-done
 mkdir -p "$1" || exit 137
 exec 9> "$1/lock"; flock 9 || exit 137
 setsid sh -c "$5" sh "$1" "$2" "$3" "$4" < /dev/null > "$1/out" 2> /dev/null &
@@ -68,18 +89,18 @@ export const killCommand = (id: string) =>
  */
 export class LastingEnv extends RemoteExecutionEnv {
   readonly #run: CommandRun;
-  readonly #commands: string;
+  readonly #history: CommandHistory;
   readonly #kill: (id: string) => Promise<void>;
 
   constructor(
     options: RemoteExecutionEnvOptions,
     run: CommandRun,
     kill: (id: string) => Promise<void>,
-    commands = COMMANDS,
+    history: CommandHistory,
   ) {
     super(options);
     this.#run = run;
-    this.#commands = commands;
+    this.#history = history;
     this.#kill = kill;
   }
 
@@ -92,7 +113,7 @@ export class LastingEnv extends RemoteExecutionEnv {
       return super.exec(command, options, context);
     }
     const { id, isRestarted } = this.#run;
-    const folder = folderOf(id, this.#commands);
+    const folder = folderOf(id, this.#history.root);
     if (isRestarted) {
       const kept = await this.exists(folder, context);
       if (!kept.ok || !kept.value) {
@@ -107,9 +128,21 @@ export class LastingEnv extends RemoteExecutionEnv {
     const { timeout, ...rest } = options ?? {};
     const seconds = timeout === undefined ? "" : String(timeout);
     const milliseconds = timeout === undefined ? "" : String(Math.floor(timeout * 1000));
-    const script = isRestarted ? FOLLOW : START + FOLLOW;
+    const sweep = !isRestarted && this.#history.takeSweep();
+    const script = isRestarted ? FOLLOW : (sweep ? CLEAN : "") + START + FOLLOW;
     const result = await super.exec(
-      ["sh", "-c", script, "sh", folder, command, seconds, milliseconds, RUN, this.#commands],
+      [
+        "sh",
+        "-c",
+        script,
+        "sh",
+        folder,
+        command,
+        seconds,
+        milliseconds,
+        RUN,
+        ...(sweep ? [this.#history.root, cleanCommands] : []),
+      ],
       rest,
       context,
     );

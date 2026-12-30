@@ -25,7 +25,7 @@ import { desktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
-import { LastingEnv, killCommand } from "./lasting-commands";
+import { CommandHistory, LastingEnv, killCommand } from "./lasting-commands";
 import type { CommandRun } from "./lasting-commands";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
@@ -391,6 +391,7 @@ export function cpuOf(left: string): number | undefined {
 export class Sandbox {
   readonly #machine: SandboxMachine;
   readonly #profile: SandboxProfile;
+  readonly #commandHistory = new CommandHistory();
   readonly #id: string;
   readonly #agentId: string;
   readonly #usesSettings: () => boolean;
@@ -1070,11 +1071,16 @@ export class Sandbox {
 
   /** The environment for one command that outlives a restart of the agent's object. */
   envForCommand(run: CommandRun): ExecutionEnv {
-    return new LastingEnv(this.#envOptions(this.#connect().connection), run, async (id) => {
-      if (this.#machine.running) {
-        await this.#read(killCommand(id));
-      }
-    });
+    return new LastingEnv(
+      this.#envOptions(this.#connect().connection),
+      run,
+      async (id) => {
+        if (this.#machine.running) {
+          await this.#read(killCommand(id));
+        }
+      },
+      this.#commandHistory,
+    );
   }
 
   #envOptions(connection: Connection): RemoteExecutionEnvOptions {
