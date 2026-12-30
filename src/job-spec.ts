@@ -233,15 +233,20 @@ export function nextRun(schedule: JobSchedule, after: number): number {
     return (Math.floor((after - offset) / every) + 1) * every + offset;
   }
   const { at, timeZone, weekday } = schedule;
-  const today = Temporal.Instant.fromEpochMilliseconds(after)
+  // A gap can push yesterday's run past midnight (America/Nuuk), and a fold can take the date back.
+  const yesterday = Temporal.Instant.fromEpochMilliseconds(after)
     .toZonedDateTimeISO(timeZone)
-    .toPlainDate();
-  const days = weekday === undefined ? 0 : (weekday + 7 - today.dayOfWeek) % 7;
-  const date = today.add({ days });
-  const due = instantOf(date, at, timeZone);
-  return due > after
-    ? due
-    : instantOf(date.add({ days: weekday === undefined ? 1 : 7 }), at, timeZone);
+    .toPlainDate()
+    .subtract({ days: 1 });
+  const days = weekday === undefined ? 0 : (weekday + 7 - yesterday.dayOfWeek) % 7;
+  let date = yesterday.add({ days });
+  for (;;) {
+    const due = instantOf(date, at, timeZone);
+    if (due > after) {
+      return due;
+    }
+    date = date.add({ days: weekday === undefined ? 1 : 7 });
+  }
 }
 
 // agent-default (not a user rule): 2026-12-28 — Temporal’s compatible handling of changes to the clock.
