@@ -4374,12 +4374,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const opening = document.getElementById("opening");
         if (opening) {
           opening.style.cssText = "position:fixed;inset:0;z-index:10;display:grid;place-items:center";
-          const svg = opening.querySelector("svg");
-          if (svg) svg.style.cssText = "inline-size:132px;pointer-events:auto";
+          const cloud = opening.querySelector("div");
+          if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
+          for (const layer of cloud?.children ?? []) {
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto";
+          }
         }
       })()`);
       const { value: spot } = await page.run(`(() => {
-        const { left, top, width, height } = document.querySelector("#opening svg").getBoundingClientRect();
+        const { left, top, width, height } = document.querySelector("#opening > div").getBoundingClientRect();
         return { x: left + width / 2, y: top + height / 2 };
       })()`);
       if (!isJsonObject(spot)) {
@@ -4393,7 +4396,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`document.querySelector("#opening .lids-glad")?.style.display !== "none"`);
       await until(
-        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening svg")?.style.transform === ""`,
+        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening > div")?.style.transform === ""`,
       );
       await page.run(`window.releaseList()`);
       await until(`document.getElementById("opening") === null`);
@@ -5497,6 +5500,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const request = window.fetch;
           window.reads = [];
           window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/agents/${id}/stream")) {
+              const source = new ReadableStream({start(controller){
+                window.showLatest = async busy => {
+                  const snap = await (await request("/api/agents/${id}/snapshot")).json();
+                  snap.live.busy = busy;
+                  controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(snap) + "\\n\\n"));
+                };
+                return window.showLatest(false);
+              }});
+              return Promise.resolve(new Response(source));
+            }
             if (String(url).startsWith("/api/files/")) {
               window.reads.push(url);
               if (window.reads.length === 1) return new Promise(resolve => {
@@ -5514,20 +5528,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.run("failRead()");
         await shows("This couldn’t be loaded.");
         await page.run(`window.dispatchEvent(new Event("online"))`);
-        await until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await until(`document.querySelector(".view-text .diff")?.innerText.includes("line 5")`);
         await until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await until(`document.querySelector(".view-earlier") !== null`);
-        await until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await vi.waitFor(async () => {
+          const transcript = await rows(`/agents/${id}/transcript`);
+          expect(
+            transcript.filter(
+              (line) =>
+                line["role"] === "assistant" &&
+                String(line["text"]).includes("can read it in the conversation"),
+            ),
+          ).toHaveLength(2);
+        }, WAIT);
+        await page.run(`window.showLatest(true)`);
+        await until(
+          `document.querySelector(".view-earlier") !== null && document.querySelector(".box .stop") !== null`,
+        );
+        await until(`document.querySelector("figure figcaption")?.innerText === "All of it."`);
         await press(".view-more");
-        await until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        await until(`document.querySelector(".view-text .diff").innerText.includes("line 40")`);
+        await page.run(
+          `window.expanded = document.querySelector(".view-more"); window.showLatest(false)`,
+        );
+        await until(`document.querySelector(".box .stop") === null`);
+        expect(
+          (await page.run(`expanded.isConnected && expanded.innerText === "Show less"`)).value,
+        ).toBe(true);
         const before = await page.run("reads");
         expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
         await page.run(`window.dispatchEvent(new Event("online"))`);
         expect((await page.run("reads")).value).toEqual(before.value);
         expect((await page.run("reads.length")).value).toBe(3);
+        const figure = `document.querySelector(".view-head").closest("figure")`;
+        expect((await page.run(`getComputedStyle(${figure}).opacity`)).value).toBe("1");
       });
       const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
       await says(refused, "assistant", "Could not read none.txt");
@@ -8076,6 +8112,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plus = `document.querySelector(".focus .hold-new .new")`;
     await during(async () => {
       await until(`location.pathname === "/focus" && ${card} !== null`);
+      expect((await page.run(`document.querySelector("main > .list") === null`)).value).toBe(true);
       await until(`${card}.getBoundingClientRect().bottom <= ${plus}.getBoundingClientRect().top`);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());

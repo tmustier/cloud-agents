@@ -45,22 +45,22 @@
         const rings = new Set();
         const parts = () => {
           const opening = document.getElementById("opening");
-          const svg = opening?.querySelector("svg");
-          return opening && svg ? { opening, svg } : null;
+          const cloud = opening?.querySelector("div");
+          return opening && cloud ? { opening, cloud } : null;
         };
-        const setMood = (svg, next) => {
+        const setMood = (cloud, next) => {
           if (mood === next) return;
           mood = next;
           const show = (sel, on) => {
-            const el = svg.querySelector(sel);
+            const el = cloud.querySelector(sel);
             if (el) el.style.display = on ? "" : "none";
           };
           show(".blink", next === "open");
           show(".lids-squish", next === "squish");
           show(".lids-glad", next === "glad");
         };
-        const draw = (svg) => {
-          svg.style.transform =
+        const draw = (cloud) => {
+          cloud.style.transform =
             `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) ` +
             `rotate(${rot.toFixed(2)}deg) skewX(${skew.toFixed(2)}deg) ` +
             `scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
@@ -75,8 +75,8 @@
           const p = parts();
           if (p) {
             delete p.opening.dataset.squish;
-            p.svg.style.removeProperty("transform");
-            if (!keepMood) setMood(p.svg, "open");
+            p.cloud.style.removeProperty("transform");
+            if (!keepMood) setMood(p.cloud, "open");
           }
         };
         const step = (now) => {
@@ -101,8 +101,8 @@
             sy += (1 - 0.34 * charge - sy) * damp;
             skew += (clamp(dx * 0.08, -9, 9) - skew) * damp;
             rot += (clamp(dx * 0.06, -8, 8) - rot) * damp;
-            if (charge >= 0.18) setMood(p.svg, "squish");
-            draw(p.svg);
+            if (charge >= 0.18) setMood(p.cloud, "squish");
+            draw(p.cloud);
             frame = requestAnimationFrame(step);
             return;
           }
@@ -125,7 +125,7 @@
             Math.abs(skew) +
             Math.abs(rot);
           if (energy > 0.35) {
-            draw(p.svg);
+            draw(p.cloud);
             frame = requestAnimationFrame(step);
           } else {
             rest(mood === "glad");
@@ -137,13 +137,13 @@
             frame = requestAnimationFrame(step);
           }
         };
-        const smile = (svg) => {
-          setMood(svg, "glad");
+        const smile = (cloud) => {
+          setMood(cloud, "glad");
           clearTimeout(gladTimer);
           gladTimer = setTimeout(() => {
             const p = parts();
             if (p && !press && mood === "glad" && !("off" in p.opening.dataset)) {
-              setMood(p.svg, "open");
+              setMood(p.cloud, "open");
             }
           }, 900);
         };
@@ -168,7 +168,7 @@
           const power = charge;
           charge = 0;
           if (e.type === "pointercancel") {
-            setMood(p.svg, "open");
+            setMood(p.cloud, "open");
             run();
             return;
           }
@@ -177,7 +177,7 @@
             vy = -260;
             vsx = 2.0;
             vsy = -1.8;
-            smile(p.svg);
+            smile(p.cloud);
             run();
             return;
           }
@@ -204,14 +204,14 @@
             anim.addEventListener("finish", done);
             anim.addEventListener("cancel", done);
           }
-          smile(p.svg);
+          smile(p.cloud);
           run();
         };
         const onDown = (e) => {
           if (e.button !== 0 || !e.isPrimary || press) return;
           if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
           const p = parts();
-          if (!p || "off" in p.opening.dataset || !p.svg.contains(e.target)) return;
+          if (!p || "off" in p.opening.dataset || !p.cloud.contains(e.target)) return;
           active = true;
           const over = new AbortController();
           press = {
@@ -239,7 +239,7 @@
           rings.clear();
           const p = parts();
           rest(keepGlad && active);
-          if (keepGlad && active && p) setMood(p.svg, "glad");
+          if (keepGlad && active && p) setMood(p.cloud, "glad");
           document.removeEventListener("pointerdown", onDown);
           document.removeEventListener("opening-off", onOff);
         };
@@ -254,44 +254,92 @@
     <link rel="apple-touch-icon" href="/icon.png?v=3c6b9de3" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <title>Agents</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --cloud: light-dark(#ffffff, #f6d9c9);
+        --cloud-edge: light-dark(#b3cbea, #f6d9c9);
+        --cloud-eyes: #2b2f55;
+      }
+      :root:root:root {
+        --semantic-color-background-canvas: light-dark(#f8fafe, #171930);
+      }
+      :root[data-color-scheme="light"] {
+        color-scheme: light;
+      }
+      :root[data-color-scheme="dark"] {
+        color-scheme: dark;
+      }
+      #opening {
+        display: none;
+      }
+      @media (display-mode: standalone) {
+        #opening {
+          position: fixed;
+          z-index: 10;
+          inset: 0;
+          display: grid;
+          place-items: center;
+          background: var(--semantic-color-background-canvas);
+          pointer-events: none;
+        }
+        #opening > div {
+          grid-area: 1 / 1;
+          display: grid;
+          inline-size: 132px;
+          pointer-events: auto;
+          transform-origin: 50% 82%;
+          touch-action: none;
+          user-select: none;
+          -webkit-user-select: none;
+          -webkit-touch-callout: none;
+          cursor: pointer;
+          -webkit-tap-highlight-color: transparent;
+        }
+        #opening :is(img, svg) {
+          grid-area: 1 / 1;
+          inline-size: 100%;
+          block-size: auto;
+          pointer-events: none;
+        }
+      }
+    </style>
   </head>
   <body data-text-context="ui">
     <div id="root"></div>
     <div id="opening" aria-hidden="true">
-      <svg viewBox="15 19 71 60">
-        <path
-          class="fluff"
-          stroke-width="5"
-          d="M50 51m-18.50 0a18.50 18.50 0 1 0 37 0a18.50 18.50 0 1 0 -37 0ZM57 33m-11.50 0a11.50 11.50 0 1 0 23 0a11.50 11.50 0 1 0 -23 0ZM73 46m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM66 63m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM43 66m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM28 53m-10.50 0a10.50 10.50 0 1 0 21 0a10.50 10.50 0 1 0 -21 0ZM37 36m-11.00 0a11.00 11.00 0 1 0 22 0a11.00 11.00 0 1 0 -22 0Z"
-        />
-        <g class="blink" fill="var(--cloud-eyes)">
-          <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
-          <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
-          <g fill="var(--cloud)">
-            <circle cx="47.8" cy="43.5" r="2" />
-            <circle cx="67.8" cy="43.5" r="2" />
+      <div>
+        <img src="/web/opening.svg?inline" width="132" height="112" decoding="sync" alt="" />
+        <svg viewBox="15 19 71 60">
+          <g class="blink" fill="var(--cloud-eyes)">
+            <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
+            <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
+            <g fill="var(--cloud)">
+              <circle cx="47.8" cy="43.5" r="2" />
+              <circle cx="67.8" cy="43.5" r="2" />
+            </g>
           </g>
-        </g>
-        <path
-          class="lids-squish"
-          d="M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5"
-          fill="none"
-          stroke="var(--cloud-eyes)"
-          stroke-width="4.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          style="display: none"
-        />
-        <path
-          class="lids-glad"
-          d="M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0"
-          fill="none"
-          stroke="var(--cloud-eyes)"
-          stroke-width="4.8"
-          stroke-linecap="round"
-          style="display: none"
-        />
-      </svg>
+          <path
+            class="lids-squish"
+            d="M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5"
+            fill="none"
+            stroke="var(--cloud-eyes)"
+            stroke-width="4.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="display: none"
+          />
+          <path
+            class="lids-glad"
+            d="M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0"
+            fill="none"
+            stroke="var(--cloud-eyes)"
+            stroke-width="4.8"
+            stroke-linecap="round"
+            style="display: none"
+          />
+        </svg>
+      </div>
     </div>
     <script type="module" src="/web/main.tsx"></script>
   </body>

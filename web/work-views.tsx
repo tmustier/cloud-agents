@@ -76,7 +76,7 @@ function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
   }
   const picture = <img src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure id={`view-${shown.id}`} className="work-view">
       {shown.shared === undefined ? (
         <button
           type="button"
@@ -170,7 +170,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
     </>
   );
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure id={`view-${shown.id}`} className="work-view">
       {view.kind === "changes" ? (
         <button
           type="button"
