@@ -154,7 +154,10 @@ function drift(flyer: HTMLElement, duration: number): Animation {
   );
 }
 
-/** All clouds in sight do what they do, and rest once the last of it is over. */
+/**
+ * All clouds in sight do what they do, and rest once the last of it is over. It reads the page first and changes it
+ * afterwards, as each read after a change has the browser lay the page out again.
+ */
 function act(): void {
   clearTimeout(timer);
   turn += 1;
@@ -163,36 +166,33 @@ function act(): void {
     return;
   }
   const clouds = [...document.querySelectorAll<HTMLElement>(SEEN)].filter(shows);
-  const moving: Array<Animation> = [];
+  const blinking = [...document.querySelectorAll(".blink")].filter(isInSight);
+  const waving = anyOf([...document.querySelectorAll(".arm")].filter(isInSight));
+
   const others = clouds.filter((cloud) => cloud.matches("[data-pose], .napping"));
   for (const cloud of others) {
     cloud.setAttribute(ACTING, "");
   }
-  for (const cloud of others) {
-    moving.push(...cloud.getAnimations({ subtree: true }));
-  }
-  for (const cloud of clouds) {
-    if (cloud.matches('.busy[data-face="busy"]')) {
-      // One that was just tapped juggles already.
-      moving.push(...(juggling.get(cloud) ?? juggle(cloud, Math.random() * APART_MS)));
-    }
-  }
+  const moving = clouds.flatMap((cloud) =>
+    cloud.matches('.busy[data-face="busy"]')
+      ? // One that was just tapped juggles already.
+        (juggling.get(cloud) ?? juggle(cloud, Math.random() * APART_MS))
+      : [],
+  );
+  moving.push(...others.flatMap((cloud) => cloud.getAnimations({ subtree: true })));
   const length = Math.max(ALONE_MS, ...moving.map(endOf));
   for (const flyer of clouds) {
     if (flyer.matches(".flyer:not([data-flying], [data-held])")) {
       moving.push(drift(flyer, length));
     }
   }
-  for (const eyes of document.querySelectorAll(".blink")) {
-    if (isInSight(eyes)) {
-      moving.push(
-        eyes.animate(BLINK, { duration: BLINK_MS, delay: Math.random() * (length - BLINK_MS) }),
-      );
-    }
+  for (const eyes of blinking) {
+    moving.push(
+      eyes.animate(BLINK, { duration: BLINK_MS, delay: Math.random() * (length - BLINK_MS) }),
+    );
   }
-  const arm = anyOf([...document.querySelectorAll(".arm")].filter(isInSight));
-  if (arm !== undefined) {
-    moving.push(arm.animate(WAVE, WAVE_MS));
+  if (waving !== undefined) {
+    moving.push(waving.animate(WAVE, WAVE_MS));
   }
   rests = false;
   const mine = turn;

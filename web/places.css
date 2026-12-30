@@ -532,6 +532,8 @@ main > .place {
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
   transform: translateX(var(--drift, 0));
+  /* As for the clouds' own parts in page.css: it keeps its layer between two drifts. */
+  will-change: transform;
 }
 
 .flyer > :is(.busy, .flyer-name) {
