@@ -29,6 +29,40 @@ function envd() {
       calls.push({ path, body: parseJsonObject(data.toString("utf8", 5)) });
       return new Response(readable);
     }
+    if (path === "/process.Process/StreamInput") {
+      expect(headers.get("content-type")).toBe("application/connect+proto");
+      expect(data.subarray(0, 11)).toEqual(Buffer.of(0, 0, 0, 0, 6, 10, 4, 10, 2, 8, 42));
+      let offset = 11;
+      function readVarint() {
+        let n = 0;
+        let scale = 1;
+        for (;;) {
+          const byte = data.readUInt8(offset++);
+          n += (byte & 127) * scale;
+          if (byte < 128) {
+            return n;
+          }
+          scale *= 128;
+        }
+      }
+      let count = 0;
+      while (offset < data.length) {
+        expect(data.readUInt8(offset++)).toBe(0);
+        const end = offset + 4 + data.readUInt32BE(offset);
+        offset += 4;
+        for (const field of [18, 18, 10]) {
+          expect(data.readUInt8(offset++)).toBe(field);
+          const length = readVarint();
+          expect(offset + length).toBe(end);
+        }
+        const stdout = data.subarray(offset, end).toString("base64");
+        await stream.write(frame(JSON.stringify({ event: { data: { stdout } } })));
+        count++;
+        offset = end;
+      }
+      calls.push({ path, body: { count } });
+      return new Response(Buffer.concat([frame(""), trailer]));
+    }
     expect(headers.get("content-type")).toBe("application/json");
     const body = parseJsonObject(data.toString());
     expect(body.process).toEqual({ pid: 42 });
@@ -112,7 +146,7 @@ describe("E2B envd processes", () => {
     const { request, stream, calls } = envd();
     const pending = e2bExec(
       async (path, init) =>
-        path.endsWith("/SendInput")
+        path.endsWith("/StreamInput")
           ? new Response("broken pipe", { status: 500 })
           : request(path, init),
       ["cat"],
@@ -120,7 +154,7 @@ describe("E2B envd processes", () => {
     );
     await stream.write(start);
     const proc = await pending;
-    await expect(proc.output()).rejects.toThrow("E2B SendInput (500): broken pipe");
+    await expect(proc.output()).rejects.toThrow("E2B StreamInput (500): broken pipe");
     await expect(proc.exitCode).rejects.toThrow("broken pipe");
     expect(calls.at(-1)?.path).toBe("/process.Process/SendSignal");
   });
@@ -143,11 +177,29 @@ describe("E2B envd processes", () => {
     expect(proc.stdin).toBeNull();
     const result = await proc.output();
     expect(Buffer.from(result.stdout).equals(bytes)).toBe(true);
+    expect(calls[1]?.body).toEqual({ count: 2 });
     expect(calls.map(({ path }) => path)).toEqual([
       "/process.Process/Start",
-      "/process.Process/SendInput",
-      "/process.Process/SendInput",
+      "/process.Process/StreamInput",
       "/process.Process/CloseStdin",
+    ]);
+  });
+  it("propagates a Connect error instead of closing a partial upload", async () => {
+    const { request, stream, calls } = envd();
+    const pending = e2bExec(
+      async (path, init) =>
+        path.endsWith("/StreamInput")
+          ? new Response(frame('{"error":{"code":"unavailable","message":"lost stdin"}}', 2))
+          : request(path, init),
+      ["cat"],
+      { stdin: new Blob(["input"]).stream() },
+    );
+    await stream.write(start);
+    const proc = await pending;
+    await expect(proc.output()).rejects.toThrow("E2B StreamInput: unavailable: lost stdin");
+    expect(calls.map((call) => call.path)).toEqual([
+      "/process.Process/Start",
+      "/process.Process/SendSignal",
     ]);
   });
   it("kills once even if aborted before the pid arrives", async () => {

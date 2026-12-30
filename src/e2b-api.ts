@@ -27,19 +27,21 @@ export async function e2bRequest(
     if (
       !access ||
       access.id !== call.id ||
-      !/^\/process\.Process\/(Start|SendInput|CloseStdin|SendSignal)$/.test(path)
+      !/^\/process\.Process\/(Start|SendInput|StreamInput|CloseStdin|SendSignal)$/.test(path)
     ) {
       return new Response("No E2B process session", { status: 403 });
     }
     const headers = new Headers(call.request.headers);
     headers.set("X-Access-Token", access.token);
-    const response = await send(`https://49983-${access.id}.${access.domain}${path}`, {
+    const init = {
       method: "POST",
       headers,
-      body: await call.request.arrayBuffer(),
-      redirect: "manual",
+      body: path.endsWith("/StreamInput") ? call.request.body : await call.request.arrayBuffer(),
+      duplex: "half",
+      redirect: "manual" as const,
       signal: call.request.signal,
-    });
+    };
+    const response = await send(`https://49983-${access.id}.${access.domain}${path}`, init);
     if (!response.ok) {
       await response.body?.cancel();
       return new Response("E2B process request failed", { status: response.status });
