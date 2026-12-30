@@ -677,6 +677,13 @@ function workspaceAnswer(method, kind, id, body, query) {
             .map(({ owner, displayName }) => ({ owner, displayName }));
     return { ...workspace, members };
   }
+  if (kind === "app-events") {
+    if (method === "PUT") {
+      workspace.me.recordsUse = body.on;
+      return { on: body.on };
+    }
+    return { ok: true };
+  }
   if (kind !== "users") {
     return undefined;
   }

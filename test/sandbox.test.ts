@@ -39,12 +39,6 @@ function fake<T>(parts: unknown): T {
   return parts as T;
 }
 
-class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
-  constructor(_length: number) {
-    super();
-  }
-}
-
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
 function setUp({
   withProfile = false,
@@ -136,14 +130,14 @@ function setUp({
       });
     }
     if (command.includes("codes=")) {
-      return state.packFails ? "" : String(state.files.length);
+      return state.files || "\0";
     }
     if (command.includes("zstd -dc | tar -x -C /workspace")) {
-      const packed = await new Response(stdin).text();
+      const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
     }
     if (command.includes("-cnewer")) {
-      return state.hasChanged ? "/workspace/a\n" : "";
+      return state.hasChanged ? "./a\nchecked\n" : "checked\n";
     }
     if (command.includes("readlink -f /workspace")) {
       state.whileRestoring();
@@ -260,7 +254,10 @@ function setUp({
       const exitCode = isFailing ? 1 : 0;
       return {
         stdout: new Blob([text]).stream(),
-        stderr: new Blob([isFailing ? "it broke" : ""]).stream(),
+        kill: () => {},
+        stderr: new Blob([
+          isFailing ? "it broke" : `\narchive-bytes:${new Blob([text]).size}\n`,
+        ]).stream(),
         exitCode: Promise.resolve(exitCode),
         output: async () => ({
           stdout: new TextEncoder().encode(text).buffer,
@@ -280,7 +277,7 @@ function setUp({
       const text = r2.get(key);
       return text === undefined ? null : { body: new Blob([text]).stream() };
     },
-    put: async (key: string, body: ReadableStream) => {
+    put: async (key: string, body: BodyInit) => {
       await state.whileUploading();
       r2.set(key, await new Response(body).text());
     },
@@ -396,7 +393,6 @@ describe("workspace backups", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -945,7 +941,10 @@ describe("workspace backups", () => {
     let preferred: Size = "compact";
     const { sandbox, state, restart } = setUp({
       instance: sandboxInstance(undefined),
-      size: { preferred: async () => preferred, remember: async (size) => void (preferred = size) },
+      size: {
+        preferred: async () => ({ own: preferred }),
+        remember: async ({ size }) => void (preferred = size),
+      },
     });
     const startedAt = Date.now();
     await sandbox.ready();
@@ -956,7 +955,7 @@ describe("workspace backups", () => {
     expect(preferred).toBe("compact");
     state.usage = `peak ${1.75 * 2 ** 30}`;
     await sandbox.saveWorkspace();
-    expect(preferred).toBe("small");
+    expect(preferred).toBe("small-9");
     await sandbox.ready();
     expect(state.instances).toHaveLength(1);
     const next = await restart();
@@ -968,7 +967,7 @@ describe("workspace backups", () => {
         event: "sandbox_usage",
         startedAt,
         instance: "compact",
-        moveTo: "small",
+        moveTo: "small-9",
         causes: ["oom"],
         oomKills: 1,
       }),
@@ -979,11 +978,11 @@ describe("workspace backups", () => {
       allocationUsd: expect.closeTo(0.000563, 8),
     });
     await next.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 9000 });
     await next.stop();
-    expect(preferred).toBe("big");
+    expect(preferred).toBe("medium-9");
     await next.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 9000 });
   });
 
   it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
@@ -1007,13 +1006,42 @@ describe("workspace backups", () => {
   it("starts big directly for a project that already needed it", async () => {
     const { sandbox, state } = setUp({
       instance: "compact",
-      size: { preferred: async () => "big", remember: async () => {} },
+      size: {
+        preferred: async () => ({ own: "compact", project: "big" }),
+        remember: async () => {},
+      },
     });
     await sandbox.ready();
     expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 6144, diskMb: 12_000 }]);
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
     expect(state.events.find((e) => e.event === "sandbox_usage")).not.toHaveProperty("moveTo");
+  });
+
+  it("prices a disk-heavy project by the actual shape after a restart", async () => {
+    const { sandbox, state, restart } = setUp({
+      instance: "compact",
+      size: {
+        preferred: async () => ({ own: "medium-9", project: "compact-14" }),
+        remember: async () => {},
+      },
+    });
+    const start = Date.now();
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 14_000 });
+    expect(state.events.find((e) => e.event === "sandbox_started")).toMatchObject({
+      instance: "medium-14",
+      preferred: { own: "medium-9", project: "compact-14" },
+      memoryMib: 4096,
+      diskMb: 14_000,
+    });
+    const next = await restart();
+    vi.setSystemTime(start + 100_000);
+    await next.stop();
+    expect(state.events.at(-1)).toMatchObject({
+      instance: "medium-14",
+      allocationUsd: expect.closeTo(0.001098, 8),
+    });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
@@ -1646,7 +1674,6 @@ describe("starting from an earlier setup", () => {
     const { sandbox, state, r2 } = setUpProject();
     r2.set(FIRST, "work");
     Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
     await sandbox.ready();
     expect(state.starts).toEqual(["image"]);
     expect(state.files).toBe("work");

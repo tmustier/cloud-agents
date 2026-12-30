@@ -1,5 +1,5 @@
 import { allocationUsd } from "./cloudflare-costs";
-import { SIZES } from "./sandbox-size";
+import { adaptive, allocation } from "./sandbox-size";
 import type { Size } from "./sandbox-size";
 import { SAMPLE_MEMORY } from "./sandbox-usage";
 import type {
@@ -14,15 +14,12 @@ type InstanceSize = NonNullable<Parameters<Container["start"]>[0]>["instance"];
 const INSTANCES = [
   "lite",
   "basic",
-  "compact",
-  "small",
-  "big",
   "standard-1",
   "standard-2",
   "standard-3",
   "standard-4",
 ] as const;
-export type SandboxInstance = (typeof INSTANCES)[number];
+export type SandboxInstance = (typeof INSTANCES)[number] | Size;
 const INSTANCE = "compact";
 
 /**
@@ -31,21 +28,20 @@ const INSTANCE = "compact";
  */
 const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
 
-function adaptive(instance: string): instance is Size {
-  return Object.hasOwn(SIZES, instance);
-}
-
 function sizeOf(instance: string): InstanceSize {
+  if (adaptive(instance)) {
+    return allocation(instance);
+  }
   const known = INSTANCES.find((one) => one === instance);
   if (!known) {
     throw new Error(`Unknown container instance ${instance}`);
   }
-  return adaptive(known) ? SIZES[known] : known;
+  return known;
 }
 
 /** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
 export function sandboxInstance(value: string | undefined): SandboxInstance {
-  return INSTANCES.find((one) => one === value) ?? INSTANCE;
+  return value && adaptive(value) ? value : (INSTANCES.find((one) => one === value) ?? INSTANCE);
 }
 /** How long the machine waited for its requests to reach Egress, in ms. */
 const NETWORK_WAIT = "/run/sandbox-network-ms";
@@ -153,6 +149,6 @@ export class CloudflareMachine implements SandboxMachine {
     return this.#container.destroy(reason);
   }
   allocation(instance: string, ms: number) {
-    return adaptive(instance) ? allocationUsd(SIZES[instance], ms) : undefined;
+    return adaptive(instance) ? allocationUsd(allocation(instance), ms) : undefined;
   }
 }

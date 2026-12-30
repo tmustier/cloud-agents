@@ -41,6 +41,7 @@ import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 import type { Message } from "./draft.ts";
+import { note } from "./note.ts";
 /** Cloudflare Access wants the person to sign in again. */
 export class SignedOut extends Error {
   override name = "SignedOut";
@@ -67,8 +68,29 @@ let changes = 0;
 /** Whether the server still has to answer something that was sent to it. */
 export const isChanging = (): boolean => changes > 0;
 
+async function reach(path: string, init: RequestInit): Promise<Response> {
+  const from = performance.now();
+  const about = () => ({
+    path: path.replace(/\?.*|(?<=^\/secrets\/).*/, ""),
+    method: init.method ?? "GET",
+    ms: Math.round(performance.now() - from),
+  });
+  try {
+    const answer = await fetch(`/api${path}`, { redirect: "manual", ...init });
+    if (!answer.ok) {
+      note("refused", { ...about(), status: answer.status, type: answer.type });
+    }
+    return answer;
+  } catch (error) {
+    if (init.signal?.aborted !== true) {
+      note("unreachable", { ...about(), online: navigator.onLine, error: String(error) });
+    }
+    throw error;
+  }
+}
+
 async function ask(path: string, init: RequestInit): Promise<Response> {
-  const asked = fetch(`/api${path}`, { redirect: "manual", ...init });
+  const asked = reach(path, init);
   if (init.method === undefined || init.method === "GET") {
     return asked;
   }
@@ -225,7 +247,8 @@ export type { Member };
 
 /** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
 export type Workspace = {
-  me: { owner: string; role: "admin" | "member" };
+  /** `recordsUse`: whether the page records what happens in it (`recorder.ts`). */
+  me: { owner: string; role: "admin" | "member"; recordsUse?: boolean };
   sharing: Sharing;
   members: Array<Member>;
 };
@@ -519,6 +542,7 @@ export const api = {
   restore: (id: string) => change(`/agents/${id}/restore`),
   whoami: () => read<Person>("/whoami"),
   workspace: () => read<Workspace>("/workspace"),
+  setRecordsUse: (on: boolean) => change("/app-events", { on }, "PUT"),
   setDefaultSharing: (sharing: Sharing) =>
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
   projects: async (): Promise<Array<ProjectRow>> =>

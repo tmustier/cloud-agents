@@ -1,5 +1,6 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { checkerOf } from "./answer-check";
+import type { AppBatch } from "./app-events";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
@@ -10,6 +11,12 @@ import type { Sql } from "./sql";
 // A Durable Object's row holds 2 MB, and a character takes up to 4 bytes.
 // agent-default (not a user rule): 2026-12-26 — the longest text or tool input a row of the sessions database keeps.
 const MAX_CELL_CHARS = 100_000;
+
+// agent-default (not a user rule): 2026-12-30 — how long what happened in the page is kept.
+const APP_BATCHES_MS = 30 * 24 * 60 * 60 * 1000;
+const APP_BATCHES_FORGOTTEN = 10;
+// agent-default (not a user rule): 2026-12-30 — among how many of the last batches one that is sent again is looked for.
+const APP_BATCHES_AGAIN = 100;
 
 /** One message of an agent's transcript: what a person or agent sent, a model's answer, or a tool's result. */
 export type MessageRow = {
@@ -228,6 +235,15 @@ const SCHEMA = [
     agent_id TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL, instance TEXT NOT NULL, details TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS sandbox_events_at ON sandbox_events (at)",
   "CREATE INDEX IF NOT EXISTS e2b_at ON sandbox_events (at) WHERE instance = 'e2b' AND event IN ('usage', 'stopped')",
+  // Cloudflare bills each row written, so a batch is one, and the view has a row for each event.
+  `CREATE TABLE IF NOT EXISTS app_batches (
+    id INTEGER PRIMARY KEY, received_at INTEGER NOT NULL, visit TEXT NOT NULL, n INTEGER NOT NULL,
+    device TEXT NOT NULL, build TEXT NOT NULL, release TEXT NOT NULL, events TEXT NOT NULL)`,
+  `CREATE VIEW IF NOT EXISTS app_events AS
+    SELECT json_extract(e.value, '$[0]') AS at, json_extract(e.value, '$[1]') AS kind,
+      json_extract(e.value, '$[2]') AS path, json_extract(e.value, '$[3]') AS details,
+      b.visit, b.device, b.build, b.release, b.received_at
+    FROM app_batches b JOIN json_each(b.events) e`,
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL)`,
 ];
@@ -309,6 +325,30 @@ export class SessionStore {
       )
       .toArray();
     return { months, rows };
+  }
+
+  addAppBatch({ visit, n, device, build, events }: AppBatch, release: string, now: number): void {
+    this.#sql.exec(
+      `INSERT INTO app_batches (received_at, visit, n, device, build, release, events)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+         SELECT 1 FROM (SELECT visit, n FROM app_batches ORDER BY id DESC LIMIT ?) WHERE visit = ? AND n = ?)`,
+      now,
+      visit,
+      n,
+      device,
+      build,
+      release,
+      JSON.stringify(events),
+      APP_BATCHES_AGAIN,
+      visit,
+      n,
+    );
+    // A few of the oldest at a time: to look through all of them would read them all.
+    this.#sql.exec(
+      `DELETE FROM app_batches WHERE received_at < ? AND id IN (SELECT id FROM app_batches ORDER BY id LIMIT ?)`,
+      now - APP_BATCHES_MS,
+      APP_BATCHES_FORGOTTEN,
+    );
   }
 
   /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */

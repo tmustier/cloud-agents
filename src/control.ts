@@ -161,8 +161,8 @@ import {
 import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
-import { rememberedSize, rememberSize } from "./sandbox-size";
-import type { Size, Upgrade } from "./sandbox-size";
+import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
+import type { Size, SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
@@ -4239,17 +4239,25 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
-  sandboxSize(repo: string): Size {
-    return rememberedSize(this.ctx.storage.kv, repo);
+  sandboxSize(repo: string, child?: boolean): Size {
+    const size = rememberedSize(this.ctx.storage.kv, { repo, child: child ?? false });
+    return child === undefined ? legacySize(size) : size;
   }
 
-  // Cloudflare may keep agents on the two-size Worker for an hour after Control updates.
   outgrewSandbox(repo: string): boolean {
     return this.sandboxSize(repo) === "big";
   }
 
-  noteOutgrownSandbox(repo: string, size: Upgrade = "big"): void {
-    rememberSize(this.ctx.storage.kv, size, repo);
+  noteOutgrownSandbox(
+    repo: string,
+    size: ReturnType<typeof legacySize> = "big",
+    sample?: SizeSample & { child: boolean },
+  ): void {
+    if (sample) {
+      rememberSize(this.ctx.storage.kv, sample, { repo, child: sample.child });
+    } else {
+      this.ctx.storage.kv.put(`${size}Sandbox:${repo}`, Date.now());
+    }
   }
 
   forgetProjectSnapshots(repo: string): number {

@@ -114,12 +114,23 @@ export class Directory extends DurableObject<Env> {
     return this.#members.sharers(except);
   }
 
-  /** Sharers, default sharing, and workspace members in one call for the web page. */
+  /** Whether the page of `owner` records what happens in it, for their agents to read. */
+  recordsUse(owner: string): boolean {
+    // user-rule: 2026-12-30 — "put as much telemetry on my app usage as you’d like behind a flag (and turn it on for me)"
+    return this.ctx.storage.kv.get<boolean>(`recordsUse/${owner}`) ?? owner === this.env.OWNER;
+  }
+
+  setRecordsUse(owner: string, isOn: boolean): void {
+    this.ctx.storage.kv.put(`recordsUse/${owner}`, isOn);
+  }
+
+  /** Sharers, default sharing, workspace members and whether `except`'s page records in one call for the web page. */
   pageInfo(except: string) {
     return {
       sharers: this.#members.sharers(except),
       sharing: this.defaultSharing(),
       members: this.#members.list(),
+      recordsUse: this.recordsUse(except),
     };
   }
 

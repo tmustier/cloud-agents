@@ -19,6 +19,7 @@ import {
 } from "./icons.tsx";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
+import { RecordingSettings } from "./settings-recording.tsx";
 import { Notifications } from "./notifications.tsx";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Read } from "./settings-part.tsx";
@@ -292,6 +293,7 @@ export function Settings({
             </div>
           );
         })}
+        {workspace.value !== undefined && <RecordingSettings workspace={workspace.value} />}
         {person.value !== undefined && (
           <p className="quiet">Signed in as {person.value.displayName}</p>
         )}
