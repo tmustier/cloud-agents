@@ -29,14 +29,7 @@ import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import {
-  go,
-  problemOf,
-  showInstead,
-  useAction,
-  useNarrow,
-  useReducedMotion,
-} from "./hooks.ts";
+import { go, problemOf, showInstead, useAction, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
