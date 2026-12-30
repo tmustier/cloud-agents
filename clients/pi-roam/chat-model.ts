@@ -8,6 +8,7 @@ import {
 	type Timeline,
 	type TimelineEntry,
 	type TimelineFile,
+	type TimelineGap,
 	type TimelinePage,
 	type TimelinePart,
 } from "./timeline.ts";
@@ -168,7 +169,80 @@ export function withPage(known: Known, page: TimelinePage): Known {
 	const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
 	return {
 		entries: [...page.entries.filter((entry) => entry.id < first), ...known.entries],
-		earlier: page.earlier,
+		...(page.earlier !== undefined && { earlier: page.earlier }),
+		...(page.opening !== undefined && { opening: page.opening }),
+		...(page.prompt !== undefined && { prompt: page.prompt }),
+		...(page.beforePrompt !== undefined && { beforePrompt: page.beforePrompt }),
+		...(known.gaps !== undefined && known.gaps.length > 0 && { gaps: known.gaps }),
+	};
+}
+
+/** Loads turns before `known.prompt`, promoting `known.prompt` into `entries` and recording any skipped steps as a gap. */
+export function withBeforePrompt(known: Known, page: TimelinePage): Known {
+	const { prompt, earlier } = known;
+	if (prompt === undefined) return withPage(known, page);
+	const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
+	const older = page.entries.filter((entry) => entry.id < prompt.id);
+	const entries = prompt.id < first ? [...older, prompt, ...known.entries] : [...older, ...known.entries];
+	const gap = earlier !== undefined && earlier > prompt.id ? [{ after: prompt.id, through: earlier }] : [];
+	const gaps = [...gap, ...(known.gaps ?? [])];
+	return {
+		entries,
+		...(page.earlier !== undefined && { earlier: page.earlier }),
+		...(page.opening !== undefined && { opening: page.opening }),
+		...(page.prompt !== undefined && { prompt: page.prompt }),
+		...(page.beforePrompt !== undefined && { beforePrompt: page.beforePrompt }),
+		...(gaps.length > 0 && { gaps }),
+	};
+}
+
+/** Loads skipped steps inside a cut-off turn: either the top turn (no `gap`) or a promoted turn's `gap`. */
+export function withStepPage(known: Known, page: TimelinePage, gap?: TimelineGap): Known {
+	if (gap === undefined) {
+		const { prompt, earlier, beforePrompt, opening } = known;
+		if (prompt === undefined || earlier === undefined) return withPage(known, page);
+		const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
+		const added = page.entries.filter((entry) => entry.id > prompt.id && entry.id < first);
+		const reached = page.earlier === undefined || page.earlier <= prompt.id;
+		if (reached) {
+			const nextOpening =
+				beforePrompt !== undefined && opening !== undefined && opening.id <= beforePrompt ? opening : undefined;
+			return {
+				entries: [prompt, ...added, ...known.entries],
+				...(beforePrompt !== undefined && { earlier: beforePrompt }),
+				...(nextOpening !== undefined && { opening: nextOpening }),
+				...(known.gaps !== undefined && known.gaps.length > 0 && { gaps: known.gaps }),
+			};
+		}
+		return {
+			entries: [...added, ...known.entries],
+			earlier: page.earlier,
+			...(opening !== undefined && { opening }),
+			prompt,
+			...(beforePrompt !== undefined && { beforePrompt }),
+			...(known.gaps !== undefined && known.gaps.length > 0 && { gaps: known.gaps }),
+		};
+	}
+	const existing = new Set(known.entries.map((entry) => entry.id));
+	const added = page.entries.filter(
+		(entry) => entry.id > gap.after && entry.id <= gap.through && !existing.has(entry.id),
+	);
+	const at = known.entries.findIndex((entry) => entry.id > gap.through);
+	const entries =
+		at === -1 ? [...known.entries, ...added] : [...known.entries.slice(0, at), ...added, ...known.entries.slice(at)];
+	const nextThrough = page.earlier;
+	const gaps = (known.gaps ?? []).flatMap((one) =>
+		one.after === gap.after && one.through === gap.through
+			? nextThrough === undefined || nextThrough <= gap.after
+				? []
+				: [{ after: one.after, through: nextThrough }]
+			: [one],
+	);
+	const { gaps: _oldGaps, ...rest } = known;
+	return {
+		...rest,
+		entries,
+		...(gaps.length > 0 && { gaps }),
 	};
 }
 

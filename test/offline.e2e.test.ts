@@ -6239,7 +6239,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "assistant", "It is round now.");
       await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
       const { json: newest } = await worker.api("GET", `/agents/${id}/snapshot`);
-      expect(JSON.stringify(newest)).not.toContain("Make the dot rounder");
+      expect(JSON.stringify(isJsonObject(newest) ? newest["entries"] : newest)).not.toContain(
+        "Make the dot rounder",
+      );
 
       const { until, press, during } = await openPage("/focus", { width: 390, height: 844 });
       await during(async () => {
@@ -8765,5 +8767,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
     }
+  });
+
+  it("shows the opening message and cut-off prompt at the top of a lengthy chat, and loads earlier turns and skipped steps", async () => {
+    const opening =
+      "Build an interactive radar map view for our weather stations with rainfall intensity and regional filters.";
+    const id = await start(opening);
+    await says(id, "assistant", opening);
+
+    const followUp =
+      "Also add a storm-arrival filter and cluster nearby pins on narrow phone screens.";
+    const manyCalls = Array.from({ length: 28 }, () => "/agents_list {}").join("\n");
+    await worker.api("POST", `/agents/${id}/messages`, { text: `${followUp}\n${manyCalls}` });
+    const snapshot = await vi.waitUntil(async () => {
+      const { json } = await worker.api("GET", `/agents/${id}/snapshot`);
+      return isJsonObject(json) &&
+        typeof json["earlier"] === "number" &&
+        isJsonObject(json["live"]) &&
+        json["live"]["busy"] === false
+        ? json
+        : undefined;
+    }, WAIT);
+
+    expect(snapshot).toMatchObject({
+      earlier: expect.any(Number),
+      beforePrompt: expect.any(Number),
+      opening: expect.objectContaining({
+        role: "user",
+        parts: [{ type: "text", text: opening }],
+      }),
+      prompt: expect.objectContaining({
+        role: "user",
+        parts: [{ type: "text", text: expect.stringContaining(followUp) }],
+      }),
+    });
+
+    const chat = await openPage(`/a/${id}`, { width: 390, height: 780 });
+    await chat.during(async () => {
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') !== null`);
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') !== null`);
+      await chat.shows("Started this chat");
+      await chat.shows("Show earlier messages");
+      await chat.shows(opening);
+      await chat.shows(followUp);
+
+      await chat.press(".earlier-divider button");
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') === null`);
+      await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') === null`);
+
+      await chat.press(".fold > summary");
+      await chat.until(`document.querySelector('.earlier-steps') !== null`);
+      await chat.press(".earlier-steps");
+      await chat.until(`document.querySelector('.earlier-steps') === null`);
+    });
   });
 });

@@ -2,9 +2,12 @@ import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import {
   expandedCall,
+  joinKnown,
   prepareTurns,
   rowsOf,
+  withBeforePrompt,
   withPage,
+  withStepPage,
   withTurns,
 } from "../clients/pi-roam/chat-model.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
@@ -12,12 +15,14 @@ import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
 import { formatDeliveredMessage, withoutFileList } from "../src/protocol";
+import { earlierContext, earlierContextOf } from "../src/earlier-context";
 import {
   TimelineFeed,
   toTimelineEntries,
   toTimelineEntry,
   toTimelinePage,
 } from "../src/timeline-view";
+import { endOf } from "../web/kept.ts";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
 
@@ -615,4 +620,197 @@ it("keeps a queued schedule wake distinct from something its owner wrote", () =>
   expect(live.queued).toMatchObject([
     { source: "schedule", author: "Schedule", text: "Check tomorrow" },
   ]);
+});
+
+const personEntry = (id: number, text: string): TimelineEntry => ({
+  id,
+  role: "user",
+  source: "user",
+  author: "ada",
+  parts: [{ type: "text", text }],
+});
+
+const replyEntry = (id: number, text: string): TimelineEntry => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "text", text }],
+});
+
+const toolEntry = (id: number): TimelineEntry => ({
+  id,
+  role: "tool",
+  parts: [{ type: "tool_result", callId: `c${id}`, name: "read", text: "ok", isError: false }],
+});
+
+async function* entriesStream(items: ReadonlyArray<TimelineEntry>) {
+  yield* items;
+}
+
+describe("earlier context for lengthy chats", () => {
+  it("finds opening and cut-off prompt across 1-turn, multi-turn, clean boundary, scheduled and helper chats", async () => {
+    const oneTurnOlder = [personEntry(1, "Start"), toolEntry(2), toolEntry(3)];
+    let touchedStart = false;
+    const oneTurn = await earlierContext(
+      toolEntry(4),
+      3,
+      false,
+      (async function* () {
+        touchedStart = true;
+        yield* oneTurnOlder;
+      })(),
+      entriesStream(oneTurnOlder.toReversed()),
+    );
+    expect(oneTurn).toEqual({
+      prompt: personEntry(1, "Start"),
+    });
+    expect(touchedStart).toBe(false);
+    expect(earlierContextOf(oneTurnOlder, toolEntry(4), false)).toEqual(oneTurn);
+
+    const multiOlder = [
+      personEntry(1, "First"),
+      replyEntry(9, "Done 1"),
+      personEntry(10, "Second"),
+      toolEntry(11),
+    ];
+    const multi = await earlierContext(
+      toolEntry(12),
+      11,
+      false,
+      entriesStream(multiOlder),
+      entriesStream(multiOlder.toReversed()),
+    );
+    expect(multi).toEqual({
+      opening: personEntry(1, "First"),
+      prompt: personEntry(10, "Second"),
+      beforePrompt: 9,
+    });
+    expect(earlierContextOf(multiOlder, toolEntry(12), false)).toEqual(multi);
+
+    const clean = await earlierContext(
+      personEntry(12, "Ship it"),
+      11,
+      false,
+      entriesStream(multiOlder),
+      entriesStream(multiOlder.toReversed()),
+    );
+    expect(clean).toEqual({ opening: personEntry(1, "First") });
+    expect(earlierContextOf(multiOlder, personEntry(12, "Ship it"), false)).toEqual(clean);
+
+    const scheduledOlder: Array<TimelineEntry> = [
+      personEntry(1, "Watch nightly"),
+      replyEntry(2, "Watching"),
+      { id: 3, role: "user", source: "schedule", parts: [{ type: "text", text: "Nightly check" }] },
+      toolEntry(4),
+    ];
+    expect(earlierContextOf(scheduledOlder, toolEntry(5), false)).toEqual({
+      opening: personEntry(1, "Watch nightly"),
+    });
+
+    const parentMsg: TimelineEntry = {
+      id: 1,
+      role: "user",
+      source: "agent",
+      author: "parent-1",
+      parts: [{ type: "text", text: "Check tests" }],
+    };
+    expect(earlierContextOf([parentMsg, toolEntry(2)], toolEntry(3), true)).toEqual({
+      prompt: parentMsg,
+    });
+  });
+
+  it("loads earlier turns before a cut-off prompt and fills skipped steps without losing order", () => {
+    const first = personEntry(1, "Start");
+    const second = personEntry(20, "Follow-up");
+    const initial: Known = {
+      entries: [toolEntry(41), replyEntry(42, "Answer 2")],
+      earlier: 40,
+      opening: first,
+      prompt: second,
+      beforePrompt: 19,
+    };
+
+    const afterMessages = withBeforePrompt(initial, {
+      entries: [replyEntry(19, "Answer 1")],
+      earlier: 18,
+      opening: first,
+      prompt: first,
+    });
+    expect(afterMessages).toEqual({
+      entries: [replyEntry(19, "Answer 1"), second, toolEntry(41), replyEntry(42, "Answer 2")],
+      earlier: 18,
+      opening: first,
+      prompt: first,
+      gaps: [{ after: 20, through: 40 }],
+    });
+
+    const reconnected = joinKnown(afterMessages, {
+      entries: [replyEntry(42, "Answer 2"), personEntry(43, "Thanks")],
+      earlier: 41,
+      opening: first,
+    });
+    expect(reconnected.gaps).toEqual([{ after: 20, through: 40 }]);
+    expect(reconnected.prompt).toEqual(first);
+    expect(reconnected.entries.map((one) => one.id)).toEqual([19, 20, 41, 42, 43]);
+
+    const halfGap = withStepPage(
+      afterMessages,
+      { entries: [toolEntry(31), toolEntry(40)], earlier: 30 },
+      { after: 20, through: 40 },
+    );
+    expect(halfGap.entries.map((one) => one.id)).toEqual([19, 20, 31, 40, 41, 42]);
+    expect(halfGap.gaps).toEqual([{ after: 20, through: 30 }]);
+
+    const closedGap = withStepPage(
+      halfGap,
+      { entries: [second, toolEntry(21), toolEntry(30)], earlier: 19 },
+      { after: 20, through: 30 },
+    );
+    expect(closedGap.entries.map((one) => one.id)).toEqual([19, 20, 21, 30, 31, 40, 41, 42]);
+    expect(closedGap.gaps).toBeUndefined();
+
+    const done = withStepPage(closedGap, { entries: [first, toolEntry(2)], earlier: undefined });
+    expect(done).toEqual({
+      entries: [
+        first,
+        toolEntry(2),
+        replyEntry(19, "Answer 1"),
+        second,
+        toolEntry(21),
+        toolEntry(30),
+        toolEntry(31),
+        toolEntry(40),
+        toolEntry(41),
+        replyEntry(42, "Answer 2"),
+      ],
+    });
+
+    const topStepsClosed = withStepPage(initial, {
+      entries: [replyEntry(19, "Answer 1"), second, toolEntry(30), toolEntry(40)],
+      earlier: 18,
+    });
+    expect(topStepsClosed).toEqual({
+      entries: [second, toolEntry(30), toolEntry(40), toolEntry(41), replyEntry(42, "Answer 2")],
+      earlier: 19,
+      opening: first,
+    });
+  });
+
+  it("preserves opening and cut-off prompt when endOf trims a chat for device storage", () => {
+    const big = "x".repeat(105_000);
+    const trimmed = endOf({
+      entries: [
+        personEntry(1, "Opening brief"),
+        replyEntry(2, "Answer 1"),
+        personEntry(3, "Follow-up prompt"),
+        replyEntry(4, big),
+        toolEntry(5),
+        replyEntry(6, "Final answer"),
+      ],
+    });
+    expect(trimmed.entries.map((one) => one.id)).toEqual([5, 6]);
+    expect(trimmed.earlier).toBe(4);
+    expect(trimmed.opening).toEqual(personEntry(1, "Opening brief"));
+    expect(trimmed.prompt).toEqual(personEntry(3, "Follow-up prompt"));
+    expect(trimmed.beforePrompt).toBe(2);
+  });
 });
