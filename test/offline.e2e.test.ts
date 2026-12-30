@@ -3749,9 +3749,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
-  it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
+  it("names an agent by what it is for while it works on its first message", async () => {
+    await onRunner("names-early", async (cwd) => {
+      const task = 'This is about Biscuits. Go\n/bash {"command":"sleep 600"}';
+      const id = await start(task, { target: "runner:names-early", cwd });
+      await vi.waitFor(
+        async () =>
+          expect(await listing(id)).toMatchObject({ name: "Biscuits", status: "running" }),
+        WAIT,
+      );
+      await worker.api("POST", `/agents/${id}/stop`);
+    });
+    const chosen = await start("This is about Jam. Go", { name: "Mine" });
+    await says(chosen, "assistant", "You said: ");
+    expect(await listing(chosen)).toMatchObject({ name: "Mine" });
+  });
+
+  it("names an agent once its first run ends if its first message did not tell, and leaves the name otherwise", async () => {
     const [named, unnamed] = await Promise.all([
-      start("This is about Tea time. Shall I put the kettle on?"),
+      start("This is about Tea time. Unnamed at first. Shall I put the kettle on?"),
       start("Shall I put the kettle on?"),
     ]);
     const asks = expect.objectContaining({ needsYou: "question" });
