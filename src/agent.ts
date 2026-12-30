@@ -802,36 +802,45 @@ export class Agent extends DurableObject<Env> {
         sleep: () => this.#sandboxSleep(),
         size: {
           preferred: async () => {
-            const own = rememberedSize(ctx.storage.kv);
+            const { size: own, measured } = rememberedSize(ctx.storage.kv);
             const project = ctx.storage.kv.get<Project>("project");
             if (!project) {
-              return { own };
+              return { own, measured };
             }
             try {
-              return {
-                own,
-                project: await (
-                  await this.#control()
-                ).sandboxSize(project.repo, of?.parentId !== undefined),
-              };
+              const hint = await (
+                await this.#control()
+              ).sandboxSize(project.repo, of?.parentId !== undefined, true);
+              // A busy Control on the previous Worker returns just the size during rollout.
+              return { own, measured, ...(typeof hint === "string" ? { project: hint } : hint) };
             } catch (error) {
               // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
               console.log(
                 JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
               );
               // agent-default (not a user rule): 2026-12-30 — keep room for a build if the project history is unavailable.
-              return { own, project: "big" };
+              return { own, measured, project: "big" };
             }
           },
           remember: async (sample) => {
             rememberSize(ctx.storage.kv, sample);
             const project = ctx.storage.kv.get<Project>("project");
             if (project !== undefined) {
-              const control = await this.#control();
-              await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
-                ...sample,
-                child: of?.parentId !== undefined,
-              });
+              try {
+                const control = await this.#control();
+                await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
+                  ...sample,
+                  child: of?.parentId !== undefined,
+                });
+              } catch (error) {
+                // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+                console.log(
+                  JSON.stringify({
+                    event: "project_size_update_failed",
+                    error: formatError(error),
+                  }),
+                );
+              }
             }
           },
         },
@@ -1003,7 +1012,11 @@ export class Agent extends DurableObject<Env> {
               () => this.#sandboxReady(),
               () => this.#takeSandboxNotice(),
               target.kind === "sandbox"
-                ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
+                ? withLastingCommands(
+                    codingTools,
+                    (run) => this.sandbox.envForCommand(run),
+                    () => this.sandbox.checkMemory(),
+                  )
                 : codingTools,
               trial ? { handoff: this.#handoff, env: () => this.#executionEnv() } : undefined,
             ),
@@ -2821,6 +2834,20 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  #sandboxStopTool(): ToolRegistration {
+    return {
+      name: "sandbox_stop",
+      description:
+        "Back up /workspace and stop this machine, for example after it runs out of memory. The next command starts a fresh one with those files. /tmp, running programs, servers and terminal sessions are lost. A command or scheduled script still running prevents the stop.",
+      parameters: { type: "object", properties: {} },
+      replay: "unsafe",
+      execute: async () => {
+        const warning = await this.sandbox.stopForAgent();
+        return toolSays(warning ?? "Sandbox stopped. Your next command starts it again.");
+      },
+    };
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -4340,6 +4367,7 @@ export class Agent extends DurableObject<Env> {
       ...(inSandbox && desktop
         ? [this.#typeSecretTool(self), this.#keepSecretTool(self), this.#connectAccountTool(self)]
         : []),
+      ...(inSandbox ? [this.#sandboxStopTool()] : []),
       ...(inSandbox && network === "managed" ? [this.#networkTool(self)] : []),
     ];
   }
@@ -4858,8 +4886,10 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.pause(id, isPaused);
   }
 
-  deleteBackups(): Promise<boolean> {
-    return this.sandbox.deleteBackups();
+  /** True once it has none, as when its start was cut off before it could have a machine. */
+  async deleteBackups(): Promise<boolean> {
+    const isSetUp = (await this.ctx.storage.get<AgentRecord>("record")) !== undefined;
+    return !isSetUp || (await this.sandbox.deleteBackups());
   }
 
   keepLatestBackup(): Promise<boolean> {

@@ -177,6 +177,7 @@ export class LastingEnv extends RemoteExecutionEnv {
 export function withLastingCommands(
   extension: Extension<ToolRegistration>,
   envFor: (run: CommandRun) => ExecutionEnv,
+  checkMemory: () => Promise<void>,
 ): Extension<ToolRegistration> {
   const tools = extension.tools?.map((tool): ToolRegistration => {
     if (tool.name !== "bash") {
@@ -189,7 +190,17 @@ export function withLastingCommands(
         const earlier = await api.memo<string>("command", context);
         const id = earlier ?? (await api.memo("command", crypto.randomUUID(), context));
         const env = envFor({ id, isRestarted: earlier !== undefined });
-        return tool.execute(args, { ...api, env }, context);
+        let failed = true;
+        try {
+          const result = await tool.execute(args, { ...api, env }, context);
+          failed = result.isError === true;
+          return result;
+        } finally {
+          // agent-default (not a user rule): 2026-12-30 — pipelines can mask a kill; spare ordinary successes another round trip.
+          if (failed || /\b(Killed|SIGKILL)\b/i.test(api.retainedOutput().text)) {
+            await checkMemory();
+          }
+        }
       },
     };
   });

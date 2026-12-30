@@ -1,6 +1,6 @@
 import type { SandboxProvider } from "./sandbox-provider";
 import type { TrialFeature } from "./sandbox-trial";
-import type { Cause, Size } from "./sandbox-size";
+import type { Cause, PreferredSize, Size } from "./sandbox-size";
 
 /** What started a sandbox. */
 export type WakeReason =
@@ -117,7 +117,7 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
 
 export type SandboxStart = Attempt & {
   machineId?: string;
-  preferred?: { own: Size; project?: Size };
+  preferred?: PreferredSize;
   memoryMib?: number;
   diskMb?: number;
   vcpu?: number;
