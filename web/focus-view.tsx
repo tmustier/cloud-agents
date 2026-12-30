@@ -34,7 +34,8 @@ import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
 import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
-import type { Item } from "./focus.ts";
+import { cardOf } from "./focus.ts";
+import type { Item, Looked } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
@@ -83,6 +84,8 @@ const STOPPED = 0.25;
 /** How far apart two cards are as one follows the other, as in places.css. */
 const APART_PX = 12;
 const FLIP = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+
+const lookedAt = ({ key, agent }: Item): Looked => ({ key, agentId: agent.id });
 
 type Refresh = () => Promise<void>;
 type Way = 1 | -1;
@@ -162,19 +165,15 @@ function FocusViewScreen({
   refresh: Refresh;
   onMenu: () => void;
 }) {
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState<Looked>();
   const [left, setLeft] = useState<string>();
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
   const [flipped, setFlipped] = useState<{ way: Way; to: string; by: number }>();
   // A card taken back is the one to see, not the one that came after it.
-  const item =
-    items.find(({ key }) => key === left) ??
-    items.find(({ key }) => key === chosen) ??
-    items.find(({ key }) => !passed.has(key)) ??
-    items[0];
-  if (item?.key !== chosen) {
-    setLeft(item?.key === left ? undefined : chosen);
-    setChosen(item?.key);
+  const item = cardOf(items, chosen, left, passed);
+  if (item?.key !== chosen?.key) {
+    setLeft(item?.key === left ? undefined : chosen?.key);
+    setChosen(item && lookedAt(item));
   }
   const at = items.findIndex(({ key }) => key === item?.key);
   const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
@@ -185,10 +184,11 @@ function FocusViewScreen({
     hasBefore,
     hasAfter: at < items.length - 1,
     flip: (way, by = 0) => {
-      const to = items[at + way]?.key;
-      if (item === undefined || to === undefined) {
+      const next = items[at + way];
+      if (item === undefined || next === undefined) {
         return;
       }
+      const to = next.key;
       going.current = way;
       setPassed((before) =>
         way === 1
@@ -197,7 +197,7 @@ function FocusViewScreen({
       );
       setFlipped({ way, to, by });
       setLeft(undefined);
-      setChosen(to);
+      setChosen(lookedAt(next));
     },
   };
   const [last, setLast] = useState({ count: items.length, settled: 0 });

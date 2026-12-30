@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Approval } from "../web/api.ts";
-import { focusOf } from "../web/focus.ts";
+import { cardOf, focusOf } from "../web/focus.ts";
+import type { Item } from "../web/focus.ts";
 import { arriveAt, lastPlace, placeAt, placePath } from "../web/places.ts";
 import { sectionsOf } from "../web/sections.ts";
 
@@ -23,6 +24,11 @@ const cards = (agents: ReadonlyArray<AgentRow>, approvals: ReadonlyArray<Approva
   focusOf(sectionsOf(agents, NOW), approvals, NOW).map(
     ({ kind, agent: one }) => `${one.id} ${kind}`,
   );
+const look = ({ key, agent: { id } }: Item) => ({ key, agentId: id });
+const ask = (...ids: ReadonlyArray<string>) => ({
+  needsYou: "question" as const,
+  asks: ids.map((id) => ({ id, question: `${id}?`, options: [] })),
+});
 const keyOf = (one: AgentRow) => focusOf(sectionsOf([one], NOW), [], NOW)[0]?.key;
 
 describe("Focus", () => {
@@ -75,6 +81,57 @@ describe("Focus", () => {
     expect(keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 1 }))).not.toBe(
       keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 2 })),
     );
+  });
+});
+
+describe("the card on screen", () => {
+  const NONE: ReadonlySet<string> = new Set();
+  const itemsOf = (agents: ReadonlyArray<AgentRow>, looked?: string) =>
+    focusOf(sectionsOf(agents, NOW), [], NOW, looked);
+  const urgent = agent("urgent", { ...ask("now"), askedAt: NOW });
+  /** Which card shows for `after` when that of agent "a" showed for `before`, as something urgent arrives. */
+  const shows = (before: AgentRow, after: AgentRow) => {
+    const card = itemsOf([before]).find((one) => one.agent.id === "a");
+    if (card === undefined) {
+      throw new Error("No card to look at");
+    }
+    const found = cardOf(itemsOf([after, urgent], card.key), look(card), undefined, NONE);
+    return found && `${found.agent.id} ${found.kind}`;
+  };
+
+  it("stays with its agent when that says more, asks something else or has one of its questions answered", () => {
+    const read = { unread: true, saidThrough: 3 };
+    expect(shows(agent("a", read), agent("a", read))).toBe("a result");
+    expect(shows(agent("a", read), agent("a", { ...read, saidThrough: 5 }))).toBe("a result");
+    expect(shows(agent("a", read), agent("a", { ...read, seenAt: 9 }))).toBe("a result");
+    expect(shows(agent("a", read), agent("a", { ...read, ...ask("q") }))).toBe("a questions");
+    expect(shows(agent("a", ask("q", "r")), agent("a", ask("r")))).toBe("a questions");
+  });
+
+  it("keeps a result while its agent goes on, but not once it was read, answered, put off or put away", () => {
+    const read = { unread: true, saidThrough: 3 };
+    expect(shows(agent("a", read), agent("a", { ...read, status: "running" }))).toBe("a result");
+    for (const gone of [
+      { saidThrough: 3, seenAt: NOW },
+      { status: "running" as const, saidThrough: 3, askedAt: NOW },
+      { ...read, archivedAt: NOW },
+      { ...read, later: { at: NOW, until: NOW + DAY } },
+    ]) {
+      expect(shows(agent("a", read), agent("a", gone))).toBe("urgent questions");
+    }
+  });
+
+  it("goes back to a card that was taken back, and past those already looked at", () => {
+    const items = itemsOf([urgent, agent("a", ask("q")), agent("b", ask("r"))]);
+    const [first, second, third] = items;
+    if (first === undefined || second === undefined || third === undefined) {
+      throw new Error("Expected three cards");
+    }
+    expect(cardOf(items, look(third), second.key, NONE)).toBe(second);
+    const gone = { key: "gone", agentId: "gone" };
+    expect(cardOf(items, gone, undefined, NONE)).toBe(first);
+    expect(cardOf(items, gone, undefined, new Set([first.key]))).toBe(second);
+    expect(cardOf([], gone, undefined, NONE)).toBeUndefined();
   });
 });
 

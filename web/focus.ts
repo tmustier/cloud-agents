@@ -85,19 +85,55 @@ function resultsIn(node: AgentNode): ReadonlyArray<Item> {
   }));
 }
 
-/** All that its owner has to look at, one thing at a time: first what waits for them, then what came of the rest. */
+/** The card on screen, which stays with its agent when that has something else to show. */
+export type Looked = Pick<Item, "key"> & { readonly agentId: string };
+
+/**
+ * The card to show: `left` when it was taken back, or else the one looked at, or what its agent has instead of it, and
+ * only without either the first that was not `passed`.
+ */
+export function cardOf(
+  items: ReadonlyArray<Item>,
+  looked: Looked | undefined,
+  left: string | undefined,
+  passed: ReadonlySet<string>,
+): Item | undefined {
+  const isNew = ({ key }: Item) => !passed.has(key);
+  return (
+    items.find(({ key }) => key === left) ??
+    items.find(({ key }) => key === looked?.key) ??
+    items.find((one) => one.agent.id === looked?.agentId && isNew(one)) ??
+    items.find(isNew) ??
+    items[0]
+  );
+}
+
+/**
+ * All that its owner has to look at, one thing at a time: first what waits for them, then what came of the rest. The
+ * result with the key `looked` is on screen, and stays while its family goes on with something else.
+ */
 export function focusOf(
   sections: ReadonlyArray<Section>,
   approvals: ReadonlyArray<Approval>,
   now: number,
+  looked?: string,
 ): Array<Item> {
   const nodesIn = (name: Section["name"]) =>
     sections.filter((section) => section.name === name).flatMap(({ nodes }) => nodes);
   const pinned = nodesIn("pinned");
   const needs = [...pinned.filter((node) => needsOwner(node, now)), ...nodesIn("needsYou")];
   const ready = [...pinned.filter((node) => isReady(node, now)), ...nodesIn("ready")];
-  return [
+  const items = [
     ...needs.flatMap((node) => needsIn(node, approvals, now)),
     ...ready.filter((node) => !needs.includes(node)).flatMap(resultsIn),
   ];
+  if (looked === undefined || items.some(({ key }) => key === looked)) {
+    return items;
+  }
+  const onScreen = [...pinned, ...nodesIn("needsYou"), ...nodesIn("working")]
+    .flatMap(resultsIn)
+    .filter(
+      ({ key, agent }) => key === looked && agent.unread === true && agent.needsYou === undefined,
+    );
+  return [...items, ...onScreen];
 }
