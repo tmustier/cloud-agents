@@ -814,3 +814,48 @@ describe("earlier context for lengthy chats", () => {
     expect(trimmed.beforePrompt).toBe(2);
   });
 });
+
+it("resumes over hidden records, reset and compaction with fresh live state before deltas", () => {
+  const original = {
+    entries: [entry(40), entry(43)],
+    earlier: 39,
+    opening: entry(2),
+    prompt: entry(7),
+    beforePrompt: 6,
+    live: { ...IDLE, busy: true, queued: [{ id: 4, text: "old", steer: false }] },
+    revision: "r",
+  };
+  const entries = [
+    { id: 49, kind: "pi.system" },
+    { id: 55, kind: "pi.compaction" },
+    { id: 62, kind: "pi.reset" },
+    { id: 63, kind: "cloud.withdrawn", data: { source: "user", text: "Withdrawn" } },
+    user(89, "Next"),
+    { id: 91, kind: "pi.system" },
+  ];
+  const feed = new TimelineFeed(true);
+  const snapshot = {
+    ...feed.snapshot(view(entries, writing("Again", "first"), 43), 43),
+    revision: "r",
+  };
+  const resumed = applyTimelineEvent(original, snapshot);
+  expect(resumed).toEqual({
+    ...original,
+    entries: [...original.entries, ...toTimelineEntries(entries)],
+    live: new TimelineFeed().snapshot(view(entries, writing("Again", "first"))).live,
+  });
+  const next = view([...entries, user(95, "Hi")], writing("Again!", "first output"), 43);
+  const delta = feed.next(next);
+  expect(delta?.type).toBe("update");
+  expect(delta && applyTimelineEvent(resumed, delta)).toEqual({
+    ...original,
+    entries: [...original.entries, ...toTimelineEntries(next.entries)],
+    live: new TimelineFeed().snapshot(next).live,
+  });
+  expect(applyTimelineEvent(undefined, snapshot)).toBeUndefined();
+  expect(applyTimelineEvent(resumed, snapshot)).toBeUndefined();
+  expect(applyTimelineEvent({ ...original, revision: "other" }, snapshot)).toBeUndefined();
+  const full = new TimelineFeed().snapshot(view([user(55, "Now")], {}, 43));
+  expect(applyTimelineEvent(original, full)?.entries).toEqual(full.entries);
+  expect(applyTimelineEvent(original, { ...full, revision: "new" })?.entries).toEqual(full.entries);
+});

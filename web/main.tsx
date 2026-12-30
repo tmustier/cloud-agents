@@ -1,12 +1,11 @@
 import "./page.css";
 import "./places.css";
-import "@earendil-works/elanor-fonts/niphra-sans.css";
+import "./list-motion.css";
 import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";
 import "@earendil-works/elanor-markdown/markdown.css";
 import {
-  lazy,
   StrictMode,
   Suspense,
   useCallback,
@@ -17,7 +16,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
+import { Chat, loadChat, screen } from "./chat-screen.tsx";
 import { createRoot } from "react-dom/client";
 import { AgentList, useSections } from "./agent-list.tsx";
 import { callOf } from "./call-key.ts";
@@ -26,7 +26,6 @@ import { useWithoutAway } from "./away.ts";
 import { followAppearance } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
 import { awaitingWriter } from "./draft.ts";
-import { api } from "./api.ts";
 import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
 import type { SignedOut } from "./owner.ts";
 import { Notice } from "./notice.tsx";
@@ -34,16 +33,15 @@ import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
-import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
+import { applyDecisions, applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import {
   back,
   go,
-  MODELS_PATH,
   showInstead,
   useAgents,
-  useRead,
+  useAnswer,
   useModels,
   useNarrow,
   useRoute,
@@ -51,7 +49,8 @@ import {
 } from "./hooks.ts";
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
-import { useMediaAhead } from "./media.ts";
+import { useCardsAhead } from "./cards-ahead.ts";
+import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
@@ -70,29 +69,15 @@ import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
+import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
-import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
+import { dropDeviceAnswers, noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
+import { answers, askAhead } from "./answers.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { elementOf } from "./swipe.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
-/** A screen whose code comes by itself, drawn at once when that is there: a lazy component shows its fallback first even then. */
-function screen<Props extends object>(read: () => Promise<ComponentType<Props>>) {
-  let loaded: ComponentType<Props> | undefined;
-  const load = async () => {
-    loaded = await read();
-    return { default: loaded };
-  };
-  const Lazy: ComponentType<Props> = lazy(load);
-  function Screen(props: Props) {
-    const [View] = useState(() => loaded ?? Lazy);
-    return <View {...props} />;
-  }
-  return [Screen, load] as const;
-}
-
-const [Chat, loadChat] = screen(async () => (await import("./chat.tsx")).Chat);
 const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
 const [ModelsPage, loadModels] = screen(async () => (await import("./models-page.tsx")).ModelsPage);
 const [Cost, loadCost] = screen(async () => (await import("./cost.tsx")).Cost);
@@ -105,23 +90,18 @@ const [ScheduledView, loadScheduled] = screen(
   async () => (await import("./scheduled-view.tsx")).ScheduledView,
 );
 
-if (location.pathname.startsWith("/a/")) {
-  void loadChat();
-} else if (location.pathname === "/new") {
-  void loadNewAgent();
-} else if (location.pathname === "/" || location.pathname === "/focus") {
-  void loadFocus();
-} else if (location.pathname === "/scheduled") {
-  void loadScheduled();
-} else if (location.pathname === "/archive") {
-  void loadArchive();
-} else if (location.pathname === MODELS_PATH) {
-  void loadModels();
-} else if (location.pathname.startsWith("/settings")) {
-  void loadSettings();
-} else if (location.pathname === "/cost" || location.pathname === "/usage") {
-  void loadCost();
-}
+/** The code of the screen the page is opened on, which is drawn once that is there. */
+const first = {
+  chat: loadChat,
+  new: loadNewAgent,
+  threads: loadFocus,
+  focus: loadFocus,
+  scheduled: loadScheduled,
+  archive: loadArchive,
+  models: loadModels,
+  settings: loadSettings,
+  cost: loadCost,
+}[pageAt(location.pathname)?.screen ?? "threads"]();
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -152,30 +132,35 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
 const AWAY_MS = 10 * 60_000;
 
 /** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
-function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersion: number): void {
-  const isOpening = useRef(location.pathname === "/");
-  const [readAt, setReadAt] = useState(() => (wasBootedFresh() ? -1 : 0));
+function useOpensOnFocus(
+  isHome: boolean,
+  items: ReadonlyArray<Item>,
+  isReady: boolean,
+  listVersion: number,
+): boolean {
+  const [readAt, setReadAt] = useState(() => (!isHome ? undefined : wasBootedFresh() ? -1 : 0));
   useEffect(() => {
     let hiddenAt = Infinity;
     const look = () => {
       if (document.visibilityState === "hidden") {
         hiddenAt = Date.now();
       } else if (Date.now() - hiddenAt > AWAY_MS) {
-        isOpening.current = true;
-        setReadAt(listVersion);
+        setReadAt(location.pathname === "/" ? listVersion : undefined);
       }
     };
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   }, [listVersion]);
   useEffect(() => {
+    if (readAt === undefined) {
+      return undefined;
+    }
     // Once its owner does something, the page stays where they are, however late the list comes.
     const stay = (event: Event) => {
-      const target = elementOf(event.target);
-      if (target !== null && target.closest("#opening") !== null) {
-        return;
+      const onOpening = elementOf(event.target)?.closest("#opening") ?? null;
+      if (onOpening === null) {
+        setReadAt(undefined);
       }
-      isOpening.current = false;
     };
     const kinds = ["pointerdown", "keydown", "wheel"];
     for (const kind of kinds) {
@@ -186,18 +171,18 @@ function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersi
         window.removeEventListener(kind, stay, { capture: true });
       }
     };
-  }, []);
-  const needs = items.some(({ kind }) => kind !== "result");
+  }, [readAt]);
+  const opens =
+    isHome && readAt !== undefined && isReady && items.some(({ kind }) => kind !== "result");
+  if (readAt !== undefined && (!isHome || (isReady && !opens && listVersion > readAt))) {
+    setReadAt(undefined);
+  }
   useLayoutEffect(() => {
-    if (!isOpening.current || !isReady) {
-      return;
-    }
-    // What was kept from before may not know yet of what came since.
-    isOpening.current = !needs && listVersion <= readAt;
-    if (needs && location.pathname === "/") {
+    if (opens && location.pathname === "/") {
       showInstead("/focus");
     }
-  }, [needs, isReady, listVersion, readAt]);
+  }, [opens]);
+  return opens;
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
@@ -264,6 +249,10 @@ function Page() {
       withoutAway === undefined ? undefined : applyPendingAnswers(withoutAway, pendingAnswers),
     [withoutAway, pendingAnswers],
   );
+  const withDecided = useMemo(
+    () => withAnswered && applyDecisions(withAnswered, rawApprovals.waiting, presses, sent),
+    [withAnswered, rawApprovals.waiting, presses, sent],
+  );
   const [liveBusy, setLiveBusy] = useState<LiveBusy & { leftAt?: number }>();
   if (liveBusy !== undefined && liveBusy.id !== route.id && liveBusy.leftAt === undefined) {
     setLiveBusy({ ...liveBusy, leftAt: listVersion });
@@ -274,24 +263,26 @@ function Page() {
       ? liveBusy
       : undefined;
   const agents = useMemo(
-    () => (withAnswered === undefined ? undefined : applyLiveBusy(withAnswered, currentLive)),
-    [withAnswered, currentLive],
+    () => (withDecided === undefined ? undefined : applyLiveBusy(withDecided, currentLive)),
+    [withDecided, currentLive],
   );
   useEffect(() => {
     if (
       liveBusy !== undefined &&
       liveBusy.id !== route.id &&
       liveBusy.leftAt === listVersion &&
-      agents !== withAnswered
+      agents !== withDecided
     ) {
       void refresh();
     }
-  }, [liveBusy, route.id, listVersion, agents, withAnswered, refresh]);
+  }, [liveBusy, route.id, listVersion, agents, withDecided, refresh]);
   const approvals = useMemo<Approvals>(() => {
     if (rawApprovals.waiting.length === 0 && rawApprovals.problem === undefined) {
       return rawApprovals;
     }
-    const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
+    const asking = new Set(
+      withAnswered?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])),
+    );
     return {
       waiting:
         rawApprovals.waiting.length === 0
@@ -303,7 +294,7 @@ function Page() {
             ),
       problem: asking.size > 0 ? rawApprovals.problem : undefined,
     };
-  }, [agents, rawApprovals, sent]);
+  }, [withAnswered, rawApprovals, sent]);
   const onLiveBusy = useCallback(
     (busy: boolean | undefined) => {
       if (busy === undefined || route.id === undefined) {
@@ -339,16 +330,7 @@ function Page() {
     document.title = title;
   }, [title]);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      void loadChat();
-      void loadNewAgent();
-      void loadFocus();
-      void loadScheduled();
-      void loadArchive();
-      void loadModels();
-      void loadCost();
-      void loadSettings();
-    });
+    const frame = requestAnimationFrame(askAhead);
     return () => cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => liveCall.arrived(), [route.id]);
@@ -362,7 +344,7 @@ function Page() {
     () => (agents === undefined ? undefined : countNeeding(agents, now)),
     [agents, now],
   );
-  useBadge(problem?.signedOut === true ? 0 : needing);
+  useBadge(problem?.signedOut === true ? 0 : needing, listVersion);
   const [focusAt, setFocusAt] = useState<string>();
   const [dismissed, setDismissed] = useState(NOTHING);
   const dismiss = useCallback(
@@ -392,19 +374,28 @@ function Page() {
     }),
     [items.length, sections, agents, now],
   );
-  useOpensOnFocus(items, agents !== undefined, listVersion);
-  useMediaAhead(items, focusAt);
-  const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const opensOnFocus = useOpensOnFocus(
+    route.path === "/",
+    items,
+    agents !== undefined,
+    listVersion,
+  );
+  const shown = opensOnFocus ? "focus" : route.place;
+  useCardsAhead(items, shown, focusAt);
+  const under = shown ?? (narrow ? lastPlace() : "threads");
+  if (under !== "focus" && focusAt !== undefined) {
+    setFocusAt(undefined);
+  }
   const isReady = agents !== undefined || problem !== undefined;
   const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
-  const isOver = route.place === undefined;
-  const isInside = route.path !== "/";
+  const isOver = shown === undefined;
+  const isInside = shown !== "threads";
   useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {
-    if (hasAgents) {
-      // Without a connection, opening a chat asks for it again.
-      loadChat().catch(() => {});
+    if (hasAgents && navigator.serviceWorker?.controller !== null) {
+      // Safari can fetch the same module twice if it is being installed by a new service worker.
+      Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
     }
   }, [hasAgents]);
   const main = useRef<HTMLElement>(null);
@@ -422,6 +413,23 @@ function Page() {
         : undefined,
   );
   const menu = useMenu(main, narrow && !isOver, under);
+  const hasLinks = !narrow || menu.isOpen;
+  useEffect(() => {
+    if (!hasLinks) {
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      Promise.all([
+        loadFocus(),
+        loadScheduled(),
+        loadArchive(),
+        loadModels(),
+        loadCost(),
+        loadSettings(),
+      ]).catch(() => {});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasLinks]);
   const working = useMemo(
     () =>
       sections
@@ -522,7 +530,9 @@ function Page() {
           )}
           {under !== "threads" && (
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-              <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              <MediaShown value={!isOver}>
+                <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              </MediaShown>
             </div>
           )}
           {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
@@ -542,6 +552,7 @@ function Page() {
                 key={route.id}
                 id={route.id}
                 agents={agents ?? []}
+                listPending={agents === undefined && problem === undefined}
                 rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
                 approvals={approvals}
                 models={models}
@@ -558,11 +569,11 @@ function Page() {
             </Suspense>
           ) : route.models ? (
             <Suspense fallback={<LoadingView title="Models" />}>
-              <ModelsPage agents={agents ?? []} />
+              <ModelsPage list={{ value: agents, problem }} />
             </Suspense>
           ) : route.cost ? (
             <Suspense fallback={<LoadingView title="Cost" />}>
-              <Cost agents={agents ?? []} />
+              <Cost list={{ value: agents, problem }} />
             </Suspense>
           ) : route.settings ? (
             <Suspense fallback={<LoadingView title="Settings" />}>
@@ -601,13 +612,13 @@ function SignedOutPage({ reason }: { reason: SignedOut }) {
 }
 
 function Resume({ ready }: { ready: () => void }) {
-  const { value, problem, refresh } = useRead(api.whoami);
+  const { value, isWhole, problem, refresh } = useAnswer(answers.person);
   useEffect(() => {
-    if (value !== undefined) {
+    if (value !== undefined && isWhole) {
       noteSignedIn(value.owner);
       ready();
     }
-  }, [value, ready]);
+  }, [value, isWhole, ready]);
   return (
     <section className="sign-in">
       {problem === undefined ? (
@@ -667,13 +678,20 @@ if (window.visualViewport !== null) {
 
 const root = document.querySelector("#root");
 if (root !== null) {
-  createRoot(root, {
+  const drawn = createRoot(root, {
     onUncaughtError: (error, { componentStack }) => {
       note("page broke", { error: String(error), under: componentStack?.slice(0, 1500) ?? null });
       reportError(error);
-      void loadNewest();
+      if (dropDeviceAnswers()) {
+        location.reload();
+      } else {
+        void loadNewest();
+      }
     },
-  }).render(
+  });
+  // Until then the cloud of index.html is there; without the code the page draws what it can, and why.
+  await Promise.allSettled([first]);
+  drawn.render(
     <StrictMode>
       <Account />
     </StrictMode>,

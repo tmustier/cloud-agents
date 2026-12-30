@@ -1,7 +1,9 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { sinceAsked } from "../src/since-asked.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
-import { briefOf } from "../web/since-asked.ts";
+import type { SinceAsked } from "../src/since-asked.ts";
+import { api } from "../web/api.ts";
+import { briefOf, briefNow, readSinceAsked } from "../web/since-asked.ts";
 
 type Part = TimelineEntry["parts"][number];
 
@@ -161,4 +163,22 @@ it("shows what was chosen in an answered question", async () => {
     says(6, "The line is live."),
   ]);
   expect(before).toEqual(["line.png"]);
+});
+
+it("a late read-ahead cannot overwrite a card that has since changed", async () => {
+  const earlier = Promise.withResolvers<SinceAsked>();
+  const asksFor = vi
+    .spyOn(api, "sinceAsked")
+    .mockReturnValueOnce(earlier.promise)
+    .mockResolvedValueOnce({ asked: asks(2, "Now"), before: [], sent: [] });
+  try {
+    const old = readSinceAsked({ id: "a", updatedAt: 1 });
+    await readSinceAsked({ id: "a", updatedAt: 2 });
+    expect(briefNow("a")?.asked?.text).toBe("Now");
+    earlier.resolve({ asked: asks(1, "Then"), before: [], sent: [] });
+    await old;
+    expect(briefNow("a")?.asked?.text).toBe("Now");
+  } finally {
+    asksFor.mockRestore();
+  }
 });

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -14,9 +15,10 @@ import {
   beforeEach,
   describe,
   expect,
-  it,
+  it as vitestIt,
   vi,
 } from "vite-plus/test";
+import type { TestContext, TestOptions } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import {
   DESKTOP_ASLEEP,
@@ -33,6 +35,8 @@ import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
+import { pendingSecret } from "./e2e-approval.ts";
+import type { SecretApproval } from "./e2e-approval.ts";
 import { takeCopy } from "./e2e-copy.ts";
 import { startLocalRunner } from "./local-runner.ts";
 
@@ -188,16 +192,37 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const { worker: workerName, apiToken, secretsFile } = copy;
   let workerUrl = "";
   let deployed = false;
-  /** Agents from earlier runs on a kept copy, whose sandboxes those runs stopped. */
+  let revision = "";
+  /** Agents from earlier runs on a kept copy. */
   let earlier = new Set<string>();
   /** A model sign-in, which only tests that start agents wait for. */
   let signedIn: Promise<void> | undefined;
   // agent-default (not a user rule): 2026-12-26
   const smoke = { tags: "smoke" };
+  /** The agents a test started, stopped when it ends rather than after the whole run. */
+  const startedBy = new AsyncLocalStorage<Set<string>>();
+
+  type Body = (context: TestContext) => Promise<void> | void;
+  function it(name: string, body: Body): void;
+  function it(name: string, options: TestOptions, body: Body): void;
+  function it(name: string, options: TestOptions | Body, body?: Body): void {
+    const run = typeof options === "function" ? options : body;
+    if (run === undefined) {
+      throw new Error(`${name} has no body`);
+    }
+    vitestIt(name, typeof options === "function" ? {} : options, async (context) => {
+      const started = new Set<string>();
+      try {
+        await startedBy.run(started, () => run(context));
+      } finally {
+        await Promise.allSettled([...started].map((id) => apiOnce("POST", `/agents/${id}/stop`)));
+      }
+    });
+  }
 
   /**
    * Cloudflare can reset an object mid-request as a deploy rolls out. Reads, idempotent starts (`requestId`),
-   * and stopping a test sandbox that no other test uses are safe to ask again.
+   * and stopping a test agent or sandbox that no other test uses are safe to ask again.
    */
   async function api(
     method: string,
@@ -208,7 +233,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       await signedIn;
     }
     const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
-    const isStop = method === "POST" && path.endsWith("/stop-sandbox");
+    const isStop = method === "POST" && (path.endsWith("/stop-sandbox") || path.endsWith("/stop"));
     const asked = isStart ? { requestId: randomUUID(), ...body } : body;
     let answer = await apiOnce(method, path, asked);
     for (const wait of PLATFORM_RETRY_MS) {
@@ -229,6 +254,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
       if (isStart && body["requestId"] === undefined && answer.status === 200) {
         answer.status = 201;
       }
+    }
+    const id = isStart && isJsonObject(answer.json) ? answer.json["id"] : undefined;
+    if (typeof id === "string") {
+      startedBy.getStore()?.add(id);
     }
     return answer;
   }
@@ -346,6 +375,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   async function runAgent(
     task: string,
     options: { model: string; thinking?: string; repo?: string } = QUICK,
+    approve?: SecretApproval,
   ): Promise<{ agentId: string; status: string | undefined }> {
     const started = await api("POST", "/agents", { task, ...options });
     expect(started.status).toBe(201);
@@ -359,6 +389,19 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const agentId = started.json["id"];
     const operationId = started.json["operationId"];
     const deadline = Date.now() + 300_000;
+    if (approve !== undefined) {
+      const asked = await vi.waitUntil(
+        async () => pendingSecret((await api("GET", "/approvals")).json, agentId, approve),
+        { timeout: 240_000, interval: POLL_MS },
+      );
+      expect(asked["arguments"]).toMatchObject({ site: "localhost" });
+      const decided = await api("POST", `/approvals/${String(asked["key"])}`, {
+        allow: true,
+        agentId,
+        taskId: asked["taskId"],
+      });
+      expect(decided.status).toBe(200);
+    }
     while (Date.now() < deadline) {
       const wait = await api(
         "GET",
@@ -481,7 +524,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
   async function runningToken(id: string, check: typeof expect) {
-    const shell = terminal(id, check);
+    const shell = await terminal(id, check);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -508,7 +551,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
     const agentId = started.json["id"];
     check((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
-    const first = terminal(agentId, check);
+    const first = await terminal(agentId, check);
     try {
       await first.see('{"type":"live"}');
       first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
@@ -522,10 +565,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
   }
 
   async function findShell(agentId: string, check: typeof expect) {
-    const second = terminal(agentId, check);
+    const second = await terminal(agentId, check);
     try {
-      await second.see("30 100");
       await second.see('{"type":"live"}');
+      check(second.output(), `Terminal ${agentId} replay`).toContain("30 100");
       second.type("echo again-$X; exit 3\r");
       await second.see("again-kept42");
       await second.see('{"type":"exit","code":3}');
@@ -550,9 +593,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
       'until next=$(follower) && [ "$next" != "$first" ]; do sleep 1; done',
       "echo lasted:$token follower:$next",
     ].join("; ");
-    const shell = leaveShell(check);
-    // Awaited below, after the other agents have started.
-    shell.catch(() => {});
     const [command, script] = await Promise.all([
       startNamed(
         "deploy-command",
@@ -573,24 +613,24 @@ describe.concurrent("ephemeral deployment e2e", () => {
       { timeout: 120_000, interval: POLL_MS },
     );
     expect((await api("POST", path, { run })).status).toBe(200);
-    const [commandToken, scriptToken, shellAgent] = await Promise.all([
+    const [commandToken, scriptToken] = await Promise.all([
       runningToken(command, check),
       runningToken(script, check),
-      shell,
     ]);
-    return { command, commandToken, script, scriptToken, shellAgent };
+    return { command, commandToken, script, scriptToken };
   }
 
   let interruption: ReturnType<typeof prepareInterruption> | undefined;
-  /** Starts the work early, beside the other tests, so that the deploy alone has to wait for them. */
-  const prepared = (check: typeof expect) => (interruption ??= prepareInterruption(check));
+  /** Starts the work early, beside the other tests, while the idle shell waits until just before the deploy. */
+  const prepared = (check: typeof expect) =>
+    (interruption ??= startedBy.exit(() => prepareInterruption(check)));
 
   beforeAll(async () => {
     const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     deployed = true;
     phase(`deploying ${copy.kept ? "to the copy this checkout keeps," : ""} ${workerName}`);
-    const revision = deploy(cfToken);
+    revision = deploy(cfToken);
     phase("deployed");
     await waitUntilReady(revision, 1);
     phase("answering");
@@ -603,40 +643,64 @@ describe.concurrent("ephemeral deployment e2e", () => {
     // agent-default (not a user rule): 2026-12-29
     await waitUntilReady(revision, 5);
     expect((await api("DELETE", READY_JOB)).status).toBe(200);
+    // A sandbox nobody stops, as when a run is cut off, ends 5 minutes after the test last used it, not 20.
+    // agent-default (not a user rule): 2026-12-30
+    const sleep = { quiet: 1, programs: 5, used: 5 };
+    expect((await api("PUT", "/cost-settings", { sleep })).status).toBe(200);
     phase("ready");
-    earlier = new Set(await listedIds("/agents?all=1"));
+    earlier = new Set(await stopTestAgents());
     if (GITHUB_TOKEN !== undefined) {
       const github = { type: "api_key", key: GITHUB_TOKEN };
       expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
     }
   });
 
-  async function listedIds(path: string) {
+  async function listed(path: string) {
     const { status, json } = await api("GET", path);
     if (!Array.isArray(json)) {
       throw new Error(`Could not list ${path} (${status})`);
     }
     return json.map((row: unknown) => {
-      const id = isJsonObject(row) ? row["id"] : undefined;
-      if (typeof id !== "string" || !/^[a-f0-9-]+$/.test(id)) {
+      if (!isJsonObject(row) || typeof row["id"] !== "string" || !/^[a-f0-9-]+$/.test(row["id"])) {
         throw new Error(`Invalid test id in ${path}`);
       }
-      return id;
+      return { id: row["id"], row };
     });
+  }
+
+  const listedIds = async (path: string) => (await listed(path)).map(({ id }) => id);
+
+  /** Also catches child agents and work left on a kept copy by an interrupted run. */
+  async function stopTestAgents() {
+    const agents = await listed("/agents?all=1");
+    const active = agents.filter(
+      ({ row }) => row["status"] !== "stopped" || row["sandbox"] === true,
+    );
+    const stopped = await Promise.allSettled(
+      active.map(async ({ id }) => {
+        const { status } = await api("POST", `/agents/${id}/stop`);
+        if (status !== 200) {
+          throw new Error(`Could not stop test agent ${id} (${status})`);
+        }
+      }),
+    );
+    const failed = stopped.find((result) => result.status === "rejected");
+    if (failed !== undefined) {
+      throw failed.reason;
+    }
+    return agents.map(({ id }) => id);
   }
 
   /** Stops what this run started, then deletes the copy, or keeps it for the next run. */
   async function cleanUp() {
     const keys: Array<string> = [];
     try {
-      const ids = (await listedIds("/agents?all=1")).filter((id) => !earlier.has(id));
+      const ids = (await stopTestAgents()).filter((id) => !earlier.has(id));
       for (const id of ids) {
         const folder = `workspaces/${OWNER}/${id}`;
         keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
       }
-      // A sandbox bills until Cloudflare's inactivity timeout, about 20 minutes, also once its Worker is deleted.
-      await Promise.allSettled(ids.map((id) => api("POST", `/agents/${id}/stop-sandbox`)));
-      phase(`stopped the sandboxes of ${ids.length} agents`);
+      phase(`stopped ${ids.length} test agents`);
       const deleted = await Promise.all(
         (await listedIds("/files")).map(async (id) => (await api("DELETE", `/files/${id}`)).status),
       );
@@ -1063,7 +1127,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     ].join("; ");
     const look =
       "agent-browser snapshot -i; echo digits=$(agent-browser eval 'document.querySelector(\"[name=cardnumber]\").value.length'); echo dots=$(agent-browser eval '[...document.querySelectorAll(\"input\")].filter((field) => getComputedStyle(field).webkitTextSecurity === \"disc\").length'); echo kept=$(grep -rlaF $(printf '4242%.0s' 1 2 3 4) /root/.config/desktop-chrome | wc -l)";
-    const run = runAgent(
+    const { agentId, status } = await runAgent(
       [
         `Run this in bash, exactly: ${open}`,
         `Then call type_secret with secret ${secret}, site localhost and reason "an e2e test, nothing is paid".`,
@@ -1071,33 +1135,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         "Then reply with DONE.",
       ].join("\n"),
       { model: SONNET },
+      { tool: "type_secret", secret },
     );
-    const waiting = async () => {
-      const rows = (await api("GET", "/approvals")).json;
-      return Array.isArray(rows)
-        ? rows
-            .filter(isJsonObject)
-            .find(
-              (one) =>
-                one["tool"] === "type_secret" &&
-                isJsonObject(one["arguments"]) &&
-                one["arguments"]["secret"] === secret,
-            )
-        : undefined;
-    };
-    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
-      timeout: 240_000,
-      interval: POLL_MS,
-    });
-    const asked = await waiting();
-    expect(asked?.["arguments"]).toMatchObject({ secret, site: "localhost" });
-    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
-      allow: true,
-      agentId: asked?.["agentId"],
-      taskId: asked?.["taskId"],
-    });
-    expect(decided.status).toBe(200);
-    const { agentId, status } = await run;
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain("Card typed into the payment form on localhost");
@@ -1108,6 +1147,53 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(results).toContain("kept=0");
     expect(results).not.toContain(number);
     expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
+  });
+
+  it("types what an owner gave for one use into a page, once", async ({ expect }) => {
+    const value = `kiwi-${crypto.randomUUID()}`;
+    const form = `<form><input id=letters><input id=password></form><p id=seen></p><script>password.oninput = () => { seen.textContent = password.value; };</script>`;
+    const open = [
+      "mkdir -p /tmp/library && cd /tmp/library",
+      `echo '${form}' > index.html`,
+      "(python3 -m http.server 8379 --bind 127.0.0.1 > /dev/null 2>&1 &)",
+      "sleep 1",
+      "agent-browser open http://localhost:8379/ > /dev/null",
+      "agent-browser click '#password' > /dev/null",
+      "echo opened",
+    ].join("; ");
+    const { agentId, status } = await runAgent(
+      `Run this in bash, exactly: ${open}\nThen reply with DONE.`,
+      { model: SONNET },
+    );
+    expect(status).toBe("done");
+    const given = await api("POST", `/agents/${agentId}/given`, {
+      site: "localhost",
+      values: [{ name: "once:password", value }],
+    });
+    expect(given.status).toBe(200);
+    const { status: sent } = await api("POST", `/agents/${agentId}/messages`, {
+      text: [
+        'Call type_secret with secret once:password, site localhost and reason "an e2e test". If it says that no page is open, first run the bash command from before again.',
+        `Then run this in bash, exactly: agent-browser snapshot; echo length=$(agent-browser eval 'password.value.length')`,
+        "Then call type_secret once more in the same way, and reply with DONE whatever it says.",
+      ].join("\n"),
+    });
+    expect(sent).toBe(200);
+    await vi.waitFor(
+      async () =>
+        expect(await transcript(agentId)).toContainEqual(
+          expect.objectContaining({
+            role: "tool error",
+            text: expect.stringContaining("once:password was typed already"),
+          }),
+        ),
+      { timeout: 240_000, interval: POLL_MS },
+    );
+    const results = await resultsOf(agentId);
+    expect(results).toContain("Typed into the field with the cursor on localhost");
+    expect(results).toContain(`length=${value.length}`);
+    expect(results).toContain("[once:password]");
+    expect(results).not.toContain(value);
   });
 
   it("takes a secret off a page for an agent, which uses it without having read it", async ({
@@ -1132,7 +1218,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       "agent-browser open http://localhost:8378/ > /dev/null",
       "echo opened",
     ].join("; ");
-    const run = runAgent(
+    const { agentId, status } = await runAgent(
       [
         `Run this in bash, exactly: ${open}`,
         `Then call keep_secret with site localhost, press Create, label Client secret, name ${secret} and kind env.`,
@@ -1140,32 +1226,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         "Then reply with DONE.",
       ].join("\n"),
       { model: SONNET },
+      { tool: "keep_secret", secret },
     );
-    const waiting = async () => {
-      const rows = (await api("GET", "/approvals")).json;
-      return Array.isArray(rows)
-        ? rows
-            .filter(isJsonObject)
-            .find(
-              (one) =>
-                one["tool"] === "keep_secret" &&
-                isJsonObject(one["arguments"]) &&
-                one["arguments"]["name"] === secret,
-            )
-        : undefined;
-    };
-    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
-      timeout: 240_000,
-      interval: POLL_MS,
-    });
-    const asked = await waiting();
-    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
-      allow: true,
-      agentId: asked?.["agentId"],
-      taskId: asked?.["taskId"],
-    });
-    expect(decided.status).toBe(200);
-    const { agentId, status } = await run;
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain(`It has ${value.length} characters`);
@@ -1585,7 +1647,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      let shell = terminal(id, expect);
+      let shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         shell.type(
@@ -1613,7 +1675,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         expect(await api("POST", `/agents/${id}/stop-sandbox`)).toMatchObject({ status: 200 });
         shell.close();
         expect((await api("GET", `/agents/${id}`)).json).toMatchObject({ sandbox: false });
-        shell = terminal(id, expect);
+        shell = await terminal(id, expect);
         await shell.see('{"type":"live"}');
         shell.type(
           "test ! -e /tmp/ballast && grep -qx after revision && sha256sum -c checksum && echo restore-''ok\r",
@@ -1649,7 +1711,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       { timeout: 50_000, interval: POLL_MS },
     );
     // What it writes after the backup is lost with the machine, which crashes while the agent waits.
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     await shell.see('{"type":"live"}');
     shell.type(
       "echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r",
@@ -1667,7 +1729,28 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).toMatch(/^heron$/m);
   });
 
-  function terminal(agentId: string, check: typeof expect) {
+  // Cloudflare can still start this agent on the previous deployment after /revision reports the new one.
+  // Its sockets close with 1006 when the agent switches, even before the shell has sent its first frame.
+  async function waitForAgentCode(agentId: string, check: typeof expect) {
+    let waiting = false;
+    await check
+      .poll(
+        async () => {
+          const { json } = await api("GET", `/agents/${agentId}/snapshot`);
+          const running = isJsonObject(json) ? json["revision"] : undefined;
+          if (!waiting && running !== revision) {
+            phase(`agent ${agentId} is on ${String(running)}, waiting for ${revision}`);
+            waiting = true;
+          }
+          return running;
+        },
+        { timeout: START_MS, interval: POLL_MS },
+      )
+      .toBe(revision);
+  }
+
+  async function terminal(agentId: string, check: typeof expect) {
+    await waitForAgentCode(agentId, check);
     const socket = openAuthenticatedWebSocket(
       `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
       apiToken,
@@ -1761,7 +1844,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      const shell = terminal(id, expect);
+      const shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         const [file, run] =
@@ -1791,7 +1874,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Could not start sandbox: ${started.status}`);
     }
     const id = started.json["id"];
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -1821,7 +1904,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Could not start sandbox: ${started.status}`);
     }
     const id = started.json["id"];
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -1854,7 +1937,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      const shell = terminal(id, expect);
+      const shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         shell.type(
@@ -1987,6 +2070,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
+    await waitForAgentCode(agentId, expect);
     expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
@@ -2017,7 +2101,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       expect(Number(picture?.["size"])).toBeGreaterThan(1000);
     }, poll);
 
-    const shell = terminal(agentId, expect);
+    const shell = await terminal(agentId, expect);
     const control = openAuthenticatedWebSocket(
       `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/control`,
       apiToken,
@@ -2544,7 +2628,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it(
-    "starts a lasting command, a scheduled script and a terminal's shell for a deploy to interrupt",
+    "starts a lasting command and a scheduled script for a deploy to interrupt",
     { tags: "redeploy" },
     async ({ expect }) => {
       await prepared(expect);
@@ -2557,10 +2641,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     "finishes the work a deploy interrupts, and keeps a terminal's shell for the next connection",
     { tags: "redeploy", concurrent: false },
     async ({ expect }) => {
-      const { command, commandToken, script, scriptToken, shellAgent } = await prepared(expect);
+      const { command, commandToken, script, scriptToken } = await prepared(expect);
       expect(await resultsOf(command)).not.toContain("lasted:");
+      const shellAgent = await leaveShell(expect);
       phase("redeploying");
-      deploy(resolveCloudflareToken(), {
+      revision = deploy(resolveCloudflareToken(), {
         E2E_TIME_ZONE:
           process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
       });
@@ -2570,7 +2655,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         return result.includes(`lasted:${commandToken}`) ? result : undefined;
       }, resumeWait);
       phase("the command lasted");
-      // The new code has reached objects by now.
       const kept = findShell(shellAgent, expect);
       kept.catch(() => {});
       const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
@@ -2581,7 +2665,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         [command, commandToken],
         [script, scriptToken],
       ] as const) {
-        const shell = terminal(agent, expect);
+        const shell = await terminal(agent, expect);
         try {
           await shell.see('{"type":"live"}');
           shell.type("touch /tmp/resumed && echo shell-''resumed:$token; exit\r");

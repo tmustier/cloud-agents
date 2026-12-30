@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,12 +12,7 @@ import {
 } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import {
-  joinKnown,
-  withBeforePrompt,
-  withPage,
-  withStepPage,
-} from "../clients/pi-roam/chat-model.ts";
+import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { TimelineGap } from "../src/timeline.ts";
 import { api } from "./api.ts";
@@ -24,14 +20,20 @@ import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { onSecond } from "./seconds.ts";
 import { ownerSignal } from "./owner.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { problemOf, stillShowing } from "./problem.ts";
+import type { Problem } from "./problem.ts";
+import type { Answered, Question } from "./question.ts";
+import { pageAt } from "../src/page-route.ts";
 import { arriveAt, placeAt, placePath } from "./places.ts";
 import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
+  chatFrom,
   claimWarmStream,
   fetchAhead,
   isBootedChat,
@@ -111,14 +113,33 @@ export function useLasting(isOn: boolean, ms: number): boolean {
   if (hasLasted && !isOn) {
     setLasted(false);
   }
-  useEffect(() => {
+  // React may let timers run between a commit and the cleanup of its passive effects, but none before that of these.
+  useLayoutEffect(() => {
     if (!isOn) {
       return undefined;
     }
-    const timer = setTimeout(() => setLasted(true), ms);
-    return () => clearTimeout(timer);
+    return whileReading(
+      () => {
+        const timer = setTimeout(() => setLasted(true), ms);
+        return () => clearTimeout(timer);
+      },
+      { paused: () => setLasted(false) },
+    );
   }, [isOn, ms]);
   return isOn && hasLasted;
+}
+
+/** Whether `count` went up in the last `ms`. */
+export function useJustCounted(count: number, ms: number): boolean {
+  const [over, setOver] = useState(count);
+  useEffect(() => {
+    if (over === count) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setOver(count), ms);
+    return () => clearTimeout(timer);
+  }, [over, count, ms]);
+  return over !== count;
 }
 
 /** Whether the reader asks for reduced motion. */
@@ -278,39 +299,29 @@ function onMove(listener: () => void) {
   };
 }
 
-/** `/models` is a call of the token API. */
-export const MODELS_PATH = "/settings/models";
+export { MODELS_PATH } from "../src/page-route.ts";
 
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found =
-    /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)|file\/([\w-]+)))?$/.exec(path);
-  const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
-  const fresh = path === "/new";
+  const page = pageAt(path);
+  const fresh = page?.screen === "new";
   const project = fresh ? searchParams.get("project") : null;
-  const place = placeAt(path);
-  const route: Route = {
-    path,
-    changes: found?.[2] === "changes",
-    desktop: found?.[2] === "desktop",
-    started: found?.[2] === "agents",
-    fresh,
-    models: path === MODELS_PATH,
-    cost: path === "/cost" || path === "/usage",
-    settings: settings !== null && path !== MODELS_PATH,
-    ...(place !== undefined && { place }),
-    ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),
-    ...(project !== null && project !== "" && { project }),
-  };
-  if (found?.[1] === undefined) {
-    return route;
-  }
-  const inside = { ...route, id: found[1] };
   return {
-    ...inside,
-    ...(found[3] !== undefined && { portal: Number(found[3]) }),
-    ...(found[4] !== undefined && { file: found[4] }),
+    path,
+    id: page?.id,
+    changes: page?.view === "changes",
+    desktop: page?.view === "desktop",
+    started: page?.view === "agents",
+    portal: page?.portal,
+    file: page?.file,
+    fresh,
+    place: page?.place,
+    models: page?.screen === "models",
+    cost: page?.screen === "cost",
+    settings: page?.screen === "settings",
+    settingsPart: page?.settingsPart,
+    ...(project !== null && project !== "" && { project }),
   };
 }
 
@@ -349,7 +360,7 @@ export function useShown(onShown: (() => void) | undefined): void {
     }
     let lastFired = 0;
     const fire = () => {
-      if (document.visibilityState !== "visible") {
+      if (!isReading()) {
         return;
       }
       const now = Date.now();
@@ -375,40 +386,19 @@ export function useShown(onShown: (() => void) | undefined): void {
   }, [listening]);
 }
 
-export type Problem = {
-  text: string;
-  signedOut: boolean;
-  /** The way to the server failed or is slow, rather than what was asked of it. */
-  isConnection?: true;
-  /** What the page still shows in spite of it. */
-  showing?: string;
-};
-
-/** A problem with reading again what the page already shows. */
-export function stillShowing(problem: Problem, showing: string): Problem {
-  return { ...problem, text: problem.text.replace(/\.$/, ""), showing };
-}
-
-export function problemOf(error: unknown): Problem {
-  if (error instanceof Error && error.name === "SignedOut") {
-    return { text: error.message, signedOut: true };
-  }
-  if (error instanceof Error && error.name === "TimeoutError") {
-    return { text: "The server didn’t answer in time.", signedOut: false, isConnection: true };
-  }
-  if (error instanceof TypeError) {
-    return {
-      text: navigator.onLine === false ? "You’re offline." : "Can’t reach the server.",
-      signedOut: false,
-      isConnection: true,
-    };
-  }
-  return { text: error instanceof Error ? error.message : String(error), signedOut: false };
-}
-
-/** Reads once and when the page shows again, keeping the last answer or what was stored until then. */
-export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
-  return useReadFor(undefined, read, stored === undefined ? undefined : { stored });
+/** What the Worker answers to `question`: what is known already at once, and what is so now as soon as it says. */
+export function useAnswer<T>(question: Question<T>): Answered<T> {
+  const known = useSyncExternalStore(question.listen, question.known);
+  useShown(question.isFinal && known.problem === undefined ? undefined : question.again);
+  useEffect(() => {
+    const first = setTimeout(() => {
+      if (question.isFinal || isReading()) {
+        void question.look();
+      }
+    });
+    return () => clearTimeout(first);
+  }, [question]);
+  return { ...known, refresh: question.refresh };
 }
 
 /** Reads again when the resource `key` changes. An immutable resource only needs a retry after a failed read. */
@@ -459,12 +449,16 @@ export function useReadFor<T>(
         },
   );
   useEffect(() => {
-    const first = setTimeout(() => void refresh());
+    const first = setTimeout(() => {
+      if (immutable || isReading()) {
+        void refresh();
+      }
+    });
     return () => {
       clearTimeout(first);
       request.current?.abort();
     };
-  }, [refresh]);
+  }, [immutable, refresh]);
   return { value: immutable && found?.key !== key ? undefined : found?.value, problem, refresh };
 }
 
@@ -494,6 +488,7 @@ export function useAgents() {
   const lastRead = useRef<number>(0);
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
+  const reading = useRef<AbortSignal>(undefined);
   const isSlow = useRef(false);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
@@ -505,96 +500,107 @@ export function useAgents() {
     );
   }, []);
   const version = useRef(0);
-  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
-  const read = useCallback(async (isAwaited: boolean) => {
-    const request = ++latest.current;
-    const withAge = (problem: Problem): Problem => {
-      if (problem.signedOut || confirmed.current === undefined) {
-        return problem;
-      }
-      return stillShowing(
-        problem,
-        lastRead.current === 0
-          ? "Showing the saved list"
-          : `Last updated ${timeOf(lastRead.current)}`,
-      );
-    };
-    isAsking.current = true;
-    const slow = setTimeout(() => {
-      if (request === latest.current) {
-        isSlow.current = true;
-        setProblem(
-          (previous) =>
-            previous ?? withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
-        );
-      }
-    }, SLOW_MS);
-    try {
-      const before = confirmed.current;
-      const answer = await api.list(before?.cursor);
-      if (request !== latest.current || ownerSignal.aborted) {
-        return;
-      }
-      lastRead.current = Date.now();
-      noteSignedIn(answer.owner);
-      if (ownerSignal.aborted) {
-        return;
-      }
-      const recovered = hasFailed.current;
-      if (recovered) {
-        hasFailed.current = false;
-        saveDrafts();
-      }
-      const found = updateRows(before?.agents, answer);
-      const waiting = answer.approvals ?? before?.approvals ?? [];
-      const hasNewAgents = found !== before?.agents || optimistic.current;
-      const hasNewApprovals = waiting !== before?.approvals;
-      optimistic.current = false;
-      if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
-        confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
-        storeList(confirmed.current);
-      }
-      const checked = ++version.current;
-      if (
-        !isAwaited &&
-        !isSlow.current &&
-        !recovered &&
-        !hasNewAgents &&
-        !hasNewApprovals &&
-        checked > 1
-      ) {
-        return;
-      }
-      isSlow.current = false;
-      const show = () => {
-        if (hasNewAgents) {
-          setAgents(found);
-        }
-        if (hasNewApprovals) {
-          setApprovals({ waiting, problem: undefined });
-        }
-        setListVersion(checked);
-        setProblem(undefined);
-      };
-      if (isAwaited) {
-        show();
-      } else {
-        startTransition(show);
-      }
-    } catch (error) {
-      if (request !== latest.current || ownerSignal.aborted) {
-        return;
-      }
-      const problem = problemOf(error);
-      hasFailed.current = true;
-      setProblem(withAge(problem));
-    } finally {
-      clearTimeout(slow);
-      if (request === latest.current) {
-        isAsking.current = false;
-      }
+  const withAge = useCallback((problem: Problem): Problem => {
+    if (problem.signedOut || confirmed.current === undefined) {
+      return problem;
     }
+    return stillShowing(
+      problem,
+      lastRead.current === 0
+        ? "Showing the saved list"
+        : `Last updated ${timeOf(lastRead.current)}`,
+    );
   }, []);
+  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
+  const read = useCallback(
+    async (isAwaited: boolean) => {
+      const signal = reading.current;
+      if (signal === undefined || signal.aborted) {
+        return;
+      }
+      const request = ++latest.current;
+      isAsking.current = true;
+      const slow = setTimeout(() => {
+        if (request === latest.current) {
+          isSlow.current = true;
+          setProblem(
+            (previous) =>
+              previous ??
+              withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
+          );
+        }
+      }, SLOW_MS);
+      const cancel = () => clearTimeout(slow);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const before = confirmed.current;
+        const answer = await api.list(before?.cursor, signal);
+        if (request !== latest.current || ownerSignal.aborted) {
+          return;
+        }
+        lastRead.current = Date.now();
+        noteSignedIn(answer.owner);
+        if (ownerSignal.aborted) {
+          return;
+        }
+        const recovered = hasFailed.current;
+        if (recovered) {
+          hasFailed.current = false;
+          saveDrafts();
+        }
+        const found = updateRows(before?.agents, answer);
+        const waiting = answer.approvals ?? before?.approvals ?? [];
+        const hasNewAgents = found !== before?.agents || optimistic.current;
+        const hasNewApprovals = waiting !== before?.approvals;
+        optimistic.current = false;
+        if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
+          confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
+          storeList(confirmed.current);
+        }
+        const checked = ++version.current;
+        if (
+          !isAwaited &&
+          !isSlow.current &&
+          !recovered &&
+          !hasNewAgents &&
+          !hasNewApprovals &&
+          checked > 1
+        ) {
+          return;
+        }
+        isSlow.current = false;
+        const show = () => {
+          if (hasNewAgents) {
+            setAgents(found);
+          }
+          if (hasNewApprovals) {
+            setApprovals({ waiting, problem: undefined });
+          }
+          setListVersion(checked);
+          setProblem(undefined);
+        };
+        if (isAwaited) {
+          show();
+        } else {
+          startTransition(show);
+        }
+      } catch (error) {
+        if (request !== latest.current || ownerSignal.aborted) {
+          return;
+        }
+        const problem = problemOf(error);
+        hasFailed.current = true;
+        setProblem(withAge(problem));
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+        if (request === latest.current) {
+          isAsking.current = false;
+        }
+      }
+    },
+    [withAge],
+  );
   const refresh = useCallback(() => read(true), [read]);
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
@@ -643,20 +649,42 @@ export function useAgents() {
       return pending === undefined ? one : asWorking(one, pending.at);
     });
   }, [agents, replying]);
-  useShown(() => void refresh());
   useEffect(() => {
-    const first = wasBootedFresh() ? undefined : setTimeout(() => void refresh());
-    const timer = setInterval(() => {
-      // On a slow connection the next answer would otherwise always be asked for before the last one came.
-      if (document.visibilityState === "visible" && !isAsking.current) {
-        void read(false);
-      }
-    }, LIST_MS);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [read, refresh]);
+    let opening = true;
+    const ask = () => void refresh();
+    const stop = whileReading(
+      (signal) => {
+        reading.current = signal;
+        const first = opening && !wasBootedFresh() ? setTimeout(ask) : undefined;
+        if (!opening) {
+          ask();
+        }
+        window.addEventListener("online", ask, { signal });
+        const timer = setInterval(() => {
+          if (!isAsking.current) {
+            void read(false);
+          }
+        }, LIST_MS);
+        return () => {
+          reading.current = undefined;
+          latest.current += 1;
+          isAsking.current = false;
+          clearTimeout(first);
+          clearInterval(timer);
+        };
+      },
+      {
+        paused(offline) {
+          if (offline) {
+            hasFailed.current = true;
+            setProblem(withAge({ text: "You’re offline.", signedOut: false, isConnection: true }));
+          }
+        },
+      },
+    );
+    opening = false;
+    return stop;
+  }, [read, refresh, withAge]);
   return {
     agents: visibleAgents,
     approvals,
@@ -676,150 +704,153 @@ export function useTimeline(id: string) {
   const [chat, setChat] = useState(() => kept(id));
   const currentTimeline = useEffectEvent(() => chat?.timeline);
   const [problem, setProblem] = useState<Problem>();
-  const [fresh, setFresh] = useState(() => isBootedChat(id));
+  const [fresh, setFresh] = useState(() => isReading(true) && isBootedChat(id));
   const [isFromBefore, setFromBefore] = useState(() => chat !== undefined && !fresh);
   const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
-    if (chat !== undefined) {
+    if (chat !== undefined && isReading(true)) {
       keep(id, chat);
     }
   }, [id, chat]);
 
   useEffect(() => {
-    const ended = new AbortController();
-    let attempt = new AbortController();
     let current = currentTimeline();
-    let due: ReturnType<typeof setTimeout> | undefined;
-    let wake = () => {};
-    let warm = claimWarmStream(id);
-    const draw = () => {
-      clearTimeout(due);
-      due = undefined;
-      if (current !== undefined && !ended.signal.aborted) {
-        const timeline = current;
-        const { entries, earlier, opening, prompt, beforePrompt } = timeline;
-        setChat((before) => ({
-          timeline,
-          known:
-            before?.timeline.entries === entries &&
-            before.timeline.opening === opening &&
-            before.timeline.prompt === prompt &&
-            before.timeline.beforePrompt === beforePrompt
-              ? before.known
-              : joinKnown(before?.known, {
-                  entries,
-                  ...(earlier !== undefined && { earlier }),
-                  ...(opening !== undefined && { opening }),
-                  ...(prompt !== undefined && { prompt }),
-                  ...(beforePrompt !== undefined && { beforePrompt }),
-                }),
-        }));
-      }
-    };
-    const state = {
-      heard: 0,
-      started: 0,
-      reopen: () => {
-        if (Date.now() - state.started < REOPEN_GUARD_MS) {
-          return;
+    const followWhileReading = (ended: AbortSignal) => {
+      let attempt = new AbortController();
+      let due: ReturnType<typeof setTimeout> | undefined;
+      let silent: ReturnType<typeof setInterval> | undefined;
+      let wake: (() => void) | undefined;
+      let warm = claimWarmStream(id, current);
+      const draw = () => {
+        clearTimeout(due);
+        due = undefined;
+        if (current !== undefined && !ended.aborted) {
+          const timeline = current;
+          setChat((before) => chatFrom(timeline, before));
         }
-        setFresh(false);
-        attempt.abort(new Error("The link was stale"));
-        wake();
-      },
-    };
-    link.current = state;
-
-    const follow = async () => {
-      const claimed = warm;
-      warm = undefined;
-      attempt = claimed === undefined ? new AbortController() : claimed.controller;
-      const stopWarm = () => attempt.abort(ended.signal.reason);
-      if (claimed !== undefined) {
-        ended.signal.addEventListener("abort", stopWarm, { once: true });
-      }
-      const signal =
-        claimed === undefined ? AbortSignal.any([ended.signal, attempt.signal]) : attempt.signal;
-      const now = Date.now();
-      state.heard = claimed?.startedAt ?? now;
-      state.started = now;
-      const silent = setInterval(() => {
-        if (Date.now() - state.heard > SILENT_MS) {
-          attempt.abort(new Error("The server went silent"));
-        }
-      }, LIST_MS);
-      try {
-        const body = claimed === undefined ? await api.stream(id, signal) : await claimed.body;
-        const heard = body.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, controller) {
-              state.heard = Date.now();
-              controller.enqueue(chunk);
-            },
-          }),
-        );
-        for await (const event of readTimelineEvents(heard)) {
-          current = applyTimelineEvent(current, event);
-          if (event.type === "snapshot") {
-            setProblem(undefined);
-            draw();
-            setFresh(!ended.signal.aborted);
-            setFromBefore(false);
-          } else {
-            due ??= setTimeout(draw, DRAW_MS);
-          }
-        }
-      } finally {
-        clearInterval(silent);
-        ended.signal.removeEventListener("abort", stopWarm);
-        if (!ended.signal.aborted) {
-          setFresh(false);
-        }
-      }
-    };
-
-    if (current === undefined) {
-      void fetchAhead(id).then(() => {
-        const found = kept(id);
-        if (current === undefined && found !== undefined && !ended.signal.aborted) {
-          current = found.timeline;
-          setFromBefore(true);
-          draw();
-        }
-      });
-    }
-    void (async () => {
-      let wait = 500;
-      while (!ended.signal.aborted) {
-        const from = Date.now();
-        try {
-          await follow();
-        } catch (error) {
-          if (ended.signal.aborted) {
+      };
+      const state = {
+        heard: 0,
+        started: 0,
+        reopen: () => {
+          if (Date.now() - state.started < REOPEN_GUARD_MS) {
             return;
           }
-          if (!attempt.signal.aborted) {
-            setProblem(problemOf(error));
+          setFresh(false);
+          attempt.abort(new Error("The link was stale"));
+          wake?.();
+        },
+      };
+      link.current = state;
+
+      const follow = async () => {
+        const claimed = warm;
+        warm = undefined;
+        attempt = claimed === undefined ? new AbortController() : claimed.controller;
+        const { signal } = attempt;
+        const now = Date.now();
+        state.heard = claimed?.startedAt ?? now;
+        state.started = now;
+        silent = setInterval(() => {
+          if (Date.now() - state.heard > SILENT_MS) {
+            attempt.abort(new Error("The server went silent"));
+          }
+        }, LIST_MS);
+        try {
+          const body =
+            claimed === undefined ? await api.stream(id, signal, current) : await claimed.body;
+          const heard = body.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, controller) {
+                state.heard = Date.now();
+                controller.enqueue(chunk);
+              },
+            }),
+            { signal },
+          );
+          let first = true;
+          for await (const event of readTimelineEvents(heard)) {
+            if (signal.aborted || ended.aborted) {
+              return;
+            }
+            if (first && event.type !== "snapshot") {
+              throw new Error("Missing the opening chat snapshot");
+            }
+            first = false;
+            current = applyTimelineEvent(current, event);
+            if (!current) {
+              throw new Error("The chat resumed from a different entry");
+            }
+            if (event.type === "snapshot") {
+              setProblem(undefined);
+              draw();
+              setFresh(true);
+              setFromBefore(false);
+            } else {
+              due ??= setTimeout(draw, DRAW_MS);
+            }
+          }
+        } finally {
+          clearInterval(silent);
+          if (!ended.aborted) {
+            setFresh(false);
           }
         }
-        wait = Date.now() - from > RETRY_MOST_MS ? 500 : Math.min(wait * 2, RETRY_MOST_MS);
-        if (!attempt.signal.aborted) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, wait);
-            wake = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        }
+      };
+
+      if (current === undefined) {
+        void fetchAhead(id).then(() => {
+          const found = kept(id);
+          if (current === undefined && found !== undefined && !ended.aborted) {
+            current = found.timeline;
+            setFromBefore(true);
+            draw();
+          }
+        });
       }
-    })();
-    return () => {
-      ended.abort();
-      warm?.controller.abort();
-      clearTimeout(due);
-      wake();
+      void (async () => {
+        let wait = 500;
+        while (!ended.aborted) {
+          const from = Date.now();
+          try {
+            await follow();
+          } catch (error) {
+            if (!ended.aborted && !attempt.signal.aborted) {
+              setProblem(problemOf(error));
+            }
+          }
+          if (ended.aborted) {
+            return;
+          }
+          wait = Date.now() - from > RETRY_MOST_MS ? 500 : Math.min(wait * 2, RETRY_MOST_MS);
+          if (!attempt.signal.aborted) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, wait);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            });
+          }
+        }
+      })();
+      return () => {
+        link.current = undefined;
+        attempt.abort();
+        clearInterval(silent);
+        clearTimeout(due);
+        wake?.();
+      };
     };
+    return whileReading(followWhileReading, {
+      throughCalls: true,
+      paused(offline) {
+        setFresh(false);
+        if (offline) {
+          setProblem({ text: "You’re offline.", signedOut: false, isConnection: true });
+        }
+      },
+    });
   }, [id]);
 
   useShown(() => {
@@ -905,7 +936,6 @@ export function useEndSeen(end: RefObject<Element | null>, newest: number | unde
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", look);
-      setSeen(undefined);
     };
   }, [end, newest]);
   return newest !== undefined && seen === newest;
@@ -929,26 +959,26 @@ export function useSeen(
     if (through === undefined) {
       return undefined;
     }
-    if (!unread && sent.current?.id === id && sent.current.through === through) {
-      return undefined;
-    }
-    sent.current = { id, through };
-    if (unread) {
-      optimistic.current?.();
-    }
-    let again: ReturnType<typeof setTimeout> | undefined;
-    let left = false;
-    api.seen(id, through).then(onSeen, () => {
-      // The list, read all the time, shows what is wrong.
-      if (!left) {
-        sent.current = undefined;
-        again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
+    return whileReading((signal) => {
+      if (!unread && sent.current?.id === id && sent.current.through === through) {
+        return undefined;
       }
+      const message = { id, through };
+      sent.current = message;
+      if (unread) {
+        optimistic.current?.();
+      }
+      let again: ReturnType<typeof setTimeout> | undefined;
+      api.seen(id, through).then(onSeen, () => {
+        if (sent.current === message) {
+          sent.current = undefined;
+          if (!signal.aborted) {
+            again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
+          }
+        }
+      });
+      return () => clearTimeout(again);
     });
-    return () => {
-      left = true;
-      clearTimeout(again);
-    };
   }, [id, through, unread, onSeen, tries]);
 }
 
@@ -963,30 +993,41 @@ export const signInsChanged = (): void => {
 export function useModels(): Models | undefined {
   const [models, setModels] = useState<Models | undefined>(storedModels);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let left = false;
-    const ask = async () => {
-      try {
-        const found = await api.models();
-        if (!left) {
-          setModels(found);
-          storeModels(found);
+    let needed = !wasBootedFresh() || storedModels() === undefined;
+    let refresh: (() => void) | undefined;
+    const stop = whileReading((signal) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ask = async () => {
+        clearTimeout(timer);
+        try {
+          const found = await api.models(signal);
+          if (!signal.aborted) {
+            needed = false;
+            setModels(found);
+            storeModels(found);
+          }
+        } catch {
+          if (!signal.aborted) {
+            timer = setTimeout(() => void ask(), LIST_MS);
+          }
         }
-      } catch {
-        // The list of agents, read at the same time, shows what is wrong.
-        if (!left) {
-          timer = setTimeout(() => void ask(), LIST_MS);
-        }
+      };
+      refresh = () => void ask();
+      if (needed) {
+        refresh();
       }
+      return () => {
+        refresh = undefined;
+        clearTimeout(timer);
+      };
+    });
+    const again = () => {
+      needed = true;
+      refresh?.();
     };
-    const again = () => void ask();
-    if (!wasBootedFresh() || storedModels() === undefined) {
-      again();
-    }
     signIns.addEventListener("change", again);
     return () => {
-      left = true;
-      clearTimeout(timer);
+      stop();
       signIns.removeEventListener("change", again);
     };
   }, []);

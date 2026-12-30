@@ -1,4 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import {
   createContext,
   useCallback,
@@ -10,8 +12,8 @@ import {
   useState,
 } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import { problemOf, useNow } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useNow } from "./hooks.ts";
+
 import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
@@ -86,11 +88,12 @@ export function usePresence(open: boolean, ms: number) {
       setShown(true);
     }
   }
-  // The timer of a close can still fire after this opened again.
+  // The timer of a close can fire before an opening is drawn.
   if (open && !mounted) {
     setMounted(true);
   }
-  useEffect(() => {
+  // React may let a frame come between a commit and the cleanup of its passive effects, but none before that of these.
+  useLayoutEffect(() => {
     if (open) {
       if (shown) {
         return undefined;

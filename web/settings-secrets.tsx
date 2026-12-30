@@ -11,8 +11,8 @@ import { Notice } from "./notice.tsx";
 import { EVERY_REPOSITORY, RepositoriesPicker } from "./repository-picker.tsx";
 import { AskSwitch, CardFields, isEntered, KINDS, NO_CARD } from "./secret-fields.tsx";
 import { BEARER, SecretForm } from "./secret-form.tsx";
-import { Act, Group, Item, SaveForm, Unread, ValueForm } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Act, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 
 type TypedUse = Extract<SecretUse, { kind: "typed" }>;
 type CardUse = Extract<SecretUse, { form: "card" }>;
@@ -48,7 +48,7 @@ export function Secrets({
   secrets: read,
   addresses,
 }: {
-  secrets: Read<Array<SecretRow>>;
+  secrets: Answered<Array<SecretRow>>;
   addresses: ReadonlyArray<SavedAddress> | undefined;
 }) {
   const { value: secrets, refresh } = read;
@@ -57,7 +57,7 @@ export function Secrets({
   );
   return (
     <>
-      <Unread of={read} />
+      <Notice problem={read.problem} />
       {places.map((place) => (
         <Group key={place} title={place}>
           {secrets

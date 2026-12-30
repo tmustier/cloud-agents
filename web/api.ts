@@ -30,6 +30,7 @@ import type {
 } from "../src/protocol.ts";
 import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
+import type { Given } from "../src/fill-ask.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
@@ -39,7 +40,13 @@ import type { CostSettings } from "../src/cost-settings.ts";
 import type { CostSource } from "../src/cost-sources.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
-import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
+import type {
+  Timeline,
+  TimelineEntry,
+  TimelineEvent,
+  TimelineFile,
+  TimelinePage,
+} from "../src/timeline.ts";
 
 import type { Message } from "./draft.ts";
 import { note } from "./note.ts";
@@ -290,6 +297,13 @@ export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${po
 export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
+function resumeQuery(timeline: Timeline | undefined, separator: "?" | "&") {
+  const after = timeline?.entries.at(-1)?.id;
+  return timeline?.revision && after !== undefined
+    ? `${separator}after=${after}&revision=${encodeURIComponent(timeline.revision)}`
+    : "";
+}
+
 export const api = {
   sandboxProvider: () => read<SandboxProviderSettings>("/sandbox-provider"),
   setSandboxProvider: (provider: SandboxProvider) =>
@@ -339,19 +353,23 @@ export const api = {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   },
-  startDesktop: async (id: string): Promise<void> => {
-    await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
+  startDesktop: async (id: string, signal: AbortSignal): Promise<void> => {
+    await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS, "POST", false, signal);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
-  list: (cursor?: string) =>
+  list: (cursor?: string, signal?: AbortSignal) =>
     read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
-      cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
+      cursor === undefined
+        ? "/list?tasks=preview"
+        : `/list?tasks=preview&since=${encodeURIComponent(cursor)}`,
+      signal,
     ),
   snapshot: async (
     id: string,
     signal?: AbortSignal,
+    timeline?: Timeline,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> => {
-    const response = await call(`/agents/${id}/snapshot`, {
+    const response = await call(`/agents/${id}/snapshot${resumeQuery(timeline, "?")}`, {
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
         : AbortSignal.timeout(TIMEOUT_MS),
@@ -359,8 +377,14 @@ export const api = {
     return answerOf<Extract<TimelineEvent, { type: "snapshot" }>>(response);
   },
   sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
-  stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
-    const { body } = await call(`/agents/${id}/stream?deltas=1`, { signal });
+  stream: async (
+    id: string,
+    signal: AbortSignal,
+    timeline?: Timeline,
+  ): Promise<ReadableStream<Uint8Array>> => {
+    const { body } = await call(`/agents/${id}/stream?deltas=1${resumeQuery(timeline, "&")}`, {
+      signal,
+    });
     if (body === null) {
       throw new Error("The server sent an empty stream");
     }
@@ -384,9 +408,10 @@ export const api = {
   pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
     change("/push", device),
   pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
-  draft: (key: string, revision: string, next: boolean) =>
+  draft: (key: string, revision: string, next: boolean, signal?: AbortSignal) =>
     read<{ message: Message; revision: string; count: number }>(
       `/drafts/${key}?revision=${encodeURIComponent(revision)}${next ? "&next" : ""}`,
+      signal,
     ),
   keepDraft: (
     key: string,
@@ -408,7 +433,7 @@ export const api = {
     const isSmall = JSON.stringify(body).length < KEEPALIVE_CHARS;
     await write<object>(`/approvals/${key}`, body, TIMEOUT_MS, "POST", isSmall);
   },
-  changes: (id: string) => read<AgentFiles>(`/agents/${id}/changes`),
+  changes: (id: string, signal?: AbortSignal) => read<AgentFiles>(`/agents/${id}/changes`, signal),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
   billsKept: (month?: string) =>
@@ -422,8 +447,11 @@ export const api = {
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
-  search: (text: string, signal: AbortSignal) =>
-    read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`, signal),
+  search: (text: string, signal: AbortSignal, tasks: "only" | "include" | undefined) =>
+    read<Array<Found> | { found: Array<Found>; ids: Array<string> }>(
+      `/search?q=${encodeURIComponent(text)}${tasks === undefined ? "" : `&tasks=${tasks}`}`,
+      signal,
+    ),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (
     of: {
@@ -487,10 +515,12 @@ export const api = {
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),
+  /** Hands over what a page wants, for one use by the agent, which gets only the names. */
+  give: (agent: string, given: Given) => change(`/agents/${agent}/given`, given),
   /** Closes questions without an answer; also when the page is closed right after. */
   skip: (agent: string, ids: ReadonlyArray<string>) =>
     changeForSure(`/agents/${agent}/skip`, { ids }),
-  models: () => read<Models>("/models"),
+  models: (signal?: AbortSignal) => read<Models>("/models", signal),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */
   secrets: (repo: string | null) =>
@@ -672,10 +702,12 @@ export async function desktopSocket(
   id: string,
   channel: DesktopChannel,
   wake: boolean,
+  signal: AbortSignal,
 ): Promise<WebSocket> {
   if (wake) {
-    await api.startDesktop(id);
+    await api.startDesktop(id, signal);
   }
+  signal.throwIfAborted();
   const url = new URL(`/api/agents/${id}/desktop/${channel}?resume=1`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   checkOwner();

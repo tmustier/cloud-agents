@@ -4,11 +4,12 @@ import { FILE_VIEW_TYPE, parseFileView } from "../src/work-views.ts";
 import { fileUrl } from "./api.ts";
 import { extensionOf, lookOf, textIn, typeOf } from "./file-text.ts";
 import type { FileLook } from "./file-text.ts";
+import { keepUpload, keptPicture } from "./media.ts";
 import { onForget } from "./kept.ts";
+import { partsOf, STARTED } from "./file-parts.ts";
+import type { FileParts } from "./file-parts.ts";
 import type { PackedFormat } from "./office.ts";
 
-// agent-default (not a user rule): 2026-12-30 — how much of a file is read to show it, in bytes; it is saved whole.
-const MOST = 1_000_000;
 // agent-default (not a user rule): 2026-12-30 — a larger packed file could fill a phone's memory.
 const MOST_PACKED = 30_000_000;
 
@@ -36,7 +37,7 @@ export type OpenedFile = { name: string; contentType: string; size: number } & (
       isExcerpt: boolean;
     }
   | { kind: "picture" | "recording" | "sound" | "page" }
-  | { kind: "pdf" }
+  | { kind: "pdf"; parts: FileParts }
   /** `why` it doesn't show, where that isn't plain from its kind. */
   | { kind: "other"; why?: string }
 );
@@ -73,11 +74,19 @@ function drawnAs(
   return kind === "audio" ? "sound" : undefined;
 }
 
-async function read(id: string, shared: string | undefined): Promise<OpenedFile> {
+async function read(
+  id: string,
+  shared: string | undefined,
+  signal: AbortSignal,
+): Promise<OpenedFile> {
   const url = fileUrl(id, shared);
-  const part = await fetchForOwner(url, { headers: { range: `bytes=0-${MOST - 1}` } });
+  const kept = keptPicture(url);
+  if (kept !== undefined) {
+    return { ...kept, kind: "picture" };
+  }
+  const part = await fetchForOwner(url, { signal, headers: { range: `bytes=0-${STARTED - 1}` } });
   // An empty file has no first byte to ask for.
-  const response = part.status === 416 ? await fetchForOwner(url) : part;
+  const response = part.status === 416 ? await fetchForOwner(url, { signal }) : part;
   if (!response.ok) {
     throw new Error(
       response.status === 404 ? "This file isn’t here anymore." : "This file couldn’t be loaded.",
@@ -85,6 +94,33 @@ async function read(id: string, shared: string | undefined): Promise<OpenedFile>
   }
   const head = headOf(response);
   const kind = drawnAs(head.name, head.contentType);
+  if (kind === "picture") {
+    let picture = await response.blob();
+    if (picture.size < head.size) {
+      const rest = await fetchForOwner(url, {
+        signal,
+        headers: { range: `bytes=${picture.size}-` },
+      });
+      if (!rest.ok) {
+        throw new Error("This file couldn’t be loaded.");
+      }
+      const tail = await rest.blob();
+      picture = rest.status === 206 ? new Blob([picture, tail], { type: head.contentType }) : tail;
+    }
+    signal.throwIfAborted();
+    checkOwner();
+    keepUpload(url, URL.createObjectURL(picture), picture.size, { ...head, id }, picture);
+    return { ...head, kind };
+  }
+  if (kind === "pdf") {
+    void import("./pdf-code.ts").then(({ startReader }) => startReader(), reportError);
+    const start = response.arrayBuffer().then((bytes) => new Uint8Array(bytes));
+    const parts = partsOf(url, head.size, start);
+    // Its end says where everything in it is, so that is what the reader asks for first.
+    parts.read(Math.max(head.size - 1, 0), head.size, signal).catch(() => {});
+    parts.readAhead(signal).catch(() => {});
+    return { ...head, kind, parts };
+  }
   if (kind !== undefined) {
     await response.body?.cancel();
     return { ...head, kind };
@@ -160,8 +196,12 @@ onForget(() => {
 export const openedLast = (id: string): OpenedFile | undefined =>
   last?.id === id ? last.file : undefined;
 
-export async function openFile(id: string, shared: string | undefined): Promise<OpenedFile> {
-  const file = openedLast(id) ?? (await read(id, shared));
+export async function openFile(
+  id: string,
+  shared: string | undefined,
+  signal: AbortSignal,
+): Promise<OpenedFile> {
+  const file = openedLast(id) ?? (await read(id, shared, signal));
   checkOwner();
   last = { id, file };
   return file;

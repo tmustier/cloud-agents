@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { canArchive } from "../clients/pi-roam/agent-tree.ts";
 import {
+  applyDecisions,
   applyLiveBusy,
   applyPendingAnswers,
   asWorking,
@@ -9,7 +11,8 @@ import {
   computeScrollCompensation,
   InteractionGate,
 } from "../web/list-motion.ts";
-import type { MeasuredItem } from "../web/list-motion.ts";
+import type { HeldFor, MeasuredItem } from "../web/list-motion.ts";
+import { sectionsOf } from "../web/sections.ts";
 
 const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
   id,
@@ -146,6 +149,57 @@ describe("asWorking and applyPendingAnswers", () => {
 
     const settled = [agent("one", { status: "idle", activity: "All done" })];
     expect(applyPendingAnswers(settled, [{ agentId: "one", ids: ["q1"], at: 2000 }])).toBe(settled);
+  });
+});
+
+const call = (agentId: string, key: string) => ({
+  agentId,
+  key,
+  taskId: "1",
+  tool: "gmail__send_message",
+  arguments: {},
+  until: 9000,
+});
+const asking = (id: string, more: Partial<AgentRow> = {}) =>
+  agent(id, { status: "waiting_approval", pendingApprovals: 1, needsYou: "approval", ...more });
+const none = new Map<string, HeldFor>();
+const sectionOf = (agents: ReadonlyArray<AgentRow>, id: string) =>
+  sectionsOf(agents, 5000).find(({ nodes }) => nodes.some((node) => node.agent.id === id))?.name;
+
+describe("applyDecisions", () => {
+  it("rests an agent in Done while its decision can be taken back, and has it work once that is sent", () => {
+    const list = [asking("a", { watches: ["https://github.com/ada/app/pull/1"] }), asking("other")];
+    const waiting = [call("a", "x"), call("other", "y")];
+    const held = new Map([["a/1/x", { ms: 1000, until: 4000 }]]);
+    const during = applyDecisions(list, waiting, held, new Set());
+    expect(during[0]).toMatchObject({ pendingApprovals: 0, updatedAt: 3000 });
+    expect(during[0]).not.toHaveProperty("needsYou");
+    expect(canArchive(during, "a")).toBe(false);
+    expect(sectionOf(during, "a")).toBe("done");
+    expect(sectionOf(during, "other")).toBe("needsYou");
+
+    expect(applyDecisions(list, waiting, none, new Set())).toBe(list);
+    expect(sectionOf(list, "a")).toBe("needsYou");
+
+    const after = applyDecisions(list, waiting, none, new Set(["a/1/x"]));
+    expect(sectionOf(after, "a")).toBe("working");
+    const caughtUp = [agent("a", { status: "idle" })];
+    expect(applyDecisions(caughtUp, [], none, new Set(["a/1/x"]))).toBe(caughtUp);
+  });
+
+  it("keeps an agent that has another call or a question open among those that need their owner", () => {
+    const question = { id: "q1", question: "Ship now?", options: [] };
+    const list = [asking("two", { pendingApprovals: 2 }), asking("asks", { asks: [question] })];
+    const waiting = [call("two", "x"), call("two", "y"), call("asks", "z")];
+    const held = new Map([
+      ["two/1/x", { ms: 1000, until: 4000 }],
+      ["asks/1/z", { ms: 1000, until: 4000 }],
+    ]);
+    const during = applyDecisions(list, waiting, held, new Set());
+    expect(during[0]).toMatchObject({ pendingApprovals: 1, needsYou: "approval" });
+    expect(during[1]).toMatchObject({ pendingApprovals: 0, needsYou: "question" });
+    expect(sectionOf(during, "two")).toBe("needsYou");
+    expect(sectionOf(during, "asks")).toBe("needsYou");
   });
 });
 

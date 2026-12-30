@@ -127,10 +127,20 @@ it.each([
   ).rejects.toBe(error);
 });
 
+it("says how to sort less when a query runs out of memory", async () => {
+  const sorted = new SessionQueries().run("ada", "sorted", () => ({
+    copy: async () => [],
+    read: async () => {
+      throw new Error("out of memory: SQLITE_NOMEM");
+    },
+  }));
+  await expect(sorted).rejects.toThrow(/MATERIALIZED CTE/);
+});
+
 it("accepts the RPC sent by an agent still running the pre-queue Worker", async () => {
   const sessions = new Sessions(nodeState("ada"), fake<Env>({}));
   const copy = vi.spyOn(sessions, "copy").mockResolvedValue(["busy"]);
-  const read = vi.spyOn(sessions, "read").mockReturnValue(result);
+  const read = vi.spyOn(sessions, "read").mockResolvedValue(result);
   expect(await sessions.query("ada", "select 1")).toEqual({ ...result, notCopied: ["busy"] });
   expect(copy).toHaveBeenCalledWith("ada");
   expect(read).toHaveBeenCalledWith("select 1");

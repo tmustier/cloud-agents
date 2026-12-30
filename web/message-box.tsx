@@ -1,4 +1,6 @@
 import { Chip, Composer, Menu } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
@@ -29,12 +31,13 @@ import type { FileChip, Message, MessageChip } from "./draft.ts";
 import { FileChipView } from "./file-chip.tsx";
 import { useFileDrop } from "./file-drop.ts";
 import { ticks } from "./haptics.ts";
-import { problemOf, useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useAction } from "./hooks.ts";
+
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
 import { wasTakenBack } from "./outbox.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
@@ -103,6 +106,7 @@ export function MessageBox({
   footer,
   actionsRef,
   focused = false,
+  isCovered = false,
   sendsAtOnce = false,
   files: listFiles,
   commands = NO_COMMANDS,
@@ -110,7 +114,8 @@ export function MessageBox({
   answers,
 }: {
   draft: string;
-  received?: ReadonlySet<string> | undefined;
+  /** The Worker’s receipts, null while a chat waits for an up-to-date timeline. */
+  received?: ReadonlySet<string> | null | undefined;
   model: string | undefined;
   onTask: SpokenTask;
   speech?: SpeechChat;
@@ -122,6 +127,8 @@ export function MessageBox({
   footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
+  /** Something lies over it, which may have a box of its own for the same draft: what this one holds isn't kept meanwhile. */
+  isCovered?: boolean;
   /** Empties the box when a message is sent, and writes it back if `send` fails. */
   sendsAtOnce?: boolean;
   /** The agent's files, for `@`. */
@@ -138,7 +145,11 @@ export function MessageBox({
   const message = useMemo(() => withArrived(written, uploads), [written, uploads]);
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
-  useEffect(() => storeDraft(draft, message), [draft, message]);
+  useEffect(() => {
+    if (!isCovered) {
+      storeDraft(draft, message);
+    }
+  }, [draft, message, isCovered]);
   const isTouched = useRef(false);
   const copies = useSyncExternalStore(
     (notify) => watchCopies(draft, notify),
@@ -159,7 +170,7 @@ export function MessageBox({
     }
     let current = true;
     queueMicrotask(() => {
-      if (!current) {
+      if (!current || !isReading(true)) {
         return;
       }
       const recovered = recoverDraft(draft, received);
@@ -172,10 +183,7 @@ export function MessageBox({
       current = false;
     };
   }, [draft, received]);
-  const newestReceipt = useMemo(
-    () => (received === undefined ? undefined : Array.from(received).at(-1)),
-    [received],
-  );
+  const newestReceipt = useMemo(() => received && Array.from(received).at(-1), [received]);
   const isOpen = useRef(false);
   useEffect(() => {
     isOpen.current = true;
@@ -198,25 +206,35 @@ export function MessageBox({
   );
   useEffect(() => answers?.update(message), [answers, message]);
   useEffect(() => {
-    let isCurrent = true;
-    const refresh = () =>
-      void newerDraft(draft, () => isCurrent && !isTouched.current).then(
-        (newer) => {
-          if (isCurrent && newer !== undefined && !isTouched.current) {
-            setMessage(newer);
-          }
-        },
-        () => {},
-      );
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      isCurrent = false;
-      window.removeEventListener("focus", refresh);
-    };
+    if (newestReceipt === null) {
+      return undefined;
+    }
+    return whileReading((signal) => {
+      let asking = false;
+      const untouched = () => !signal.aborted && !isTouched.current;
+      const refresh = () => {
+        if (asking) {
+          return;
+        }
+        asking = true;
+        void newerDraft(draft, untouched, false, signal)
+          .catch(() => undefined)
+          .then((newer) => {
+            asking = false;
+            if (newer !== undefined && untouched()) {
+              setMessage(newer);
+            }
+          });
+      };
+      refresh();
+      window.addEventListener("focus", refresh, { signal });
+    });
   }, [draft, newestReceipt]);
+  const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focused) {
+    const prompt = field.current?.querySelector('[role="textbox"]');
+    // One that a press focused has its caret where that was, and `focus` would put it at the end.
+    if (focused && prompt !== document.activeElement) {
       actionsRef.current?.focus();
     }
   }, [focused, actionsRef]);
@@ -240,7 +258,6 @@ export function MessageBox({
       ? upload.problem
       : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
   });
-  const field = useRef<HTMLDivElement>(null);
   const own = useMicrophoneOwner(field);
   const voice = useVoice({
     own,

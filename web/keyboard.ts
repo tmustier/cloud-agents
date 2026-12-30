@@ -1,4 +1,6 @@
 import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { DRAG_SURFACE } from "./haptics.ts";
+import { roomAbove } from "./keyboard-room.ts";
 import { elementOf } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how long the stand-in keeps the keyboard for the next screen's box.
@@ -11,10 +13,6 @@ const MOVING_MS = 1500;
 const RESTING_EVERY_MS = 1000;
 // agent-default (not a user rule): 2026-12-30 — how long an app that is back waits for the keyboard it was left with. An iPhone took 0.3 s.
 const RETURN_MS = 1000;
-// agent-default (not a user rule): 2026-12-30 — the part of the page that a keyboard takes at least. The bar that iOS shows alone, with a keyboard on a table, takes less.
-const LEAST = 0.25;
-// agent-default (not a user rule): 2026-12-30 — the part it is given while iOS has never said how high it is here.
-const USUAL = 0.5;
 
 const TOUCH = window.matchMedia("(pointer: coarse)");
 
@@ -70,11 +68,19 @@ const KEPT = "keyboard/";
 const { documentElement: root } = document;
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
 
-/** How high the keyboard last was. */
+/** How high the keyboard was when iOS last said so for a second, in a visit in which the device had not been turned. */
 export function keptHeight(): number | undefined {
   const kept = Number(localStorage.getItem(keptAs()));
   return kept > 0 && kept < root.clientHeight ? kept : undefined;
 }
+
+/** Kept for as long as iOS keeps what it counts: over a reload, not over the end of the app. */
+const TURNED = "keyboard/turned";
+/** Whether the device was turned on its side or back since the app began. */
+export const wasTurned = (): boolean => sessionStorage.getItem(TURNED) !== null;
+
+/** Keys that no keyboard on the glass has. */
+const REAL_KEY = /^(?:Escape|Meta|Control|Alt|F\d)/;
 
 function press(event: MouseEvent): void {
   const box = boxOf(event.target);
@@ -122,38 +128,110 @@ export function focusInPlace(): void {
   }
 }
 
+/** Whether a finger on `target` has something else than the page to move that way. */
+function movesOwn(target: Element, isSideways: boolean): boolean {
+  // Its ticks end with a move that the page takes from it.
+  if (target.closest(DRAG_SURFACE) !== null && isSideways) {
+    return true;
+  }
+  for (let up: Element | null = target; up !== null && up !== root; up = up.parentElement) {
+    const { overflowX, overflowY, touchAction } = getComputedStyle(up);
+    if (touchAction === "none") {
+      return true;
+    }
+    const [overflow, room] = isSideways
+      ? [overflowX, up.scrollWidth - up.clientWidth]
+      : [overflowY, up.scrollHeight - up.clientHeight];
+    if (room >= 1 && (overflow === "auto" || overflow === "scroll")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A finger moves the part that shows of a page that was pinched larger. */
+const isZoomed = () => (window.visualViewport?.scale ?? 1) > 1;
+
+/** Where a finger landed, and whether the page keeps still under it once it is clear which way it goes. */
+let finger: { x: number; y: number; isHeld?: boolean } | undefined;
+
+function land({ touches }: TouchEvent): void {
+  const [touch] = touches;
+  finger =
+    touch === undefined || touches.length > 1 ? undefined : { x: touch.clientX, y: touch.clientY };
+}
+
 /**
- * Keeps the page above a phone's keyboard. iOS lays it out underneath, and only the visual viewport says what is left:
- * late, now and then not at all, and at times what can't be. It can take a keyboard for one as high as the screen,
- * which leaves less than nothing, or go on counting one that another app has opened.
- * https://bugs.webkit.org/show_bug.cgi?id=323322
+ * Has a finger scroll what it is on, and never the page as a whole. With a keyboard over the page iOS lets a finger push
+ * all of it, and it goes on for a second after the finger has let go. Scrolling back meanwhile doesn't end that: the
+ * page shakes between the two.
  */
+function holdStill(event: TouchEvent): void {
+  const [touch] = event.touches;
+  const target = elementOf(event.target);
+  if (finger === undefined || touch === undefined || target === null || isZoomed()) {
+    return;
+  }
+  const across = Math.abs(touch.clientX - finger.x);
+  const down = Math.abs(touch.clientY - finger.y);
+  finger.isHeld ??= !movesOwn(target, across > down);
+  if (finger.isHeld && event.cancelable) {
+    event.preventDefault();
+  }
+}
+
+/** Keeps the page above a phone's keyboard, as far as `roomAbove` believes what iOS says of it. */
 export function followKeyboard(viewport: VisualViewport): void {
   /** What was left above a keyboard that was open as the app was put away: iOS opens it again once the app is back. */
   let awaited: { height: number; until: number } | undefined;
+  let hasRealKeys = false;
+  let resting: { as: string; taken: number; since: number } | undefined;
+  /** iOS says other heights on the way, as the keyboard comes, goes or turns. */
+  const keepOnceItRests = (taken: number) => {
+    const as = keptAs();
+    const now = performance.now();
+    if (resting?.as !== as || resting.taken !== taken) {
+      resting = { as, taken, since: now };
+    } else if (now - resting.since >= RESTING_EVERY_MS && taken !== keptHeight()) {
+      localStorage.setItem(as, String(taken));
+    }
+  };
   /** The height left above the keyboard, or undefined for all of it. */
   const room = (): number | undefined => {
     const focused = document.activeElement;
     const isWriting = focused?.matches(WRITTEN) === true;
     const whole = root.clientHeight;
     const left = viewport.height * viewport.scale;
-    const mayBeOpen = isWriting || focused?.matches("iframe") === true;
     if (left >= whole && isWriting && awaited !== undefined && performance.now() < awaited.until) {
       return awaited.height;
     }
-    if (left >= whole || !mayBeOpen) {
-      return undefined;
+    if (!isWriting) {
+      return focused?.matches("iframe") === true && left > 0 && left < whole ? left : undefined;
     }
-    if (left > 0) {
-      if (isWriting && whole - left > whole * LEAST && whole - left !== keptHeight()) {
-        localStorage.setItem(keptAs(), String(whole - left));
+    const isTurned = wasTurned();
+    const { height, isOnGlass } = roomAbove({
+      whole,
+      left,
+      kept: keptHeight(),
+      hasRealKeys,
+      wasTurned: isTurned,
+    });
+    if (isOnGlass) {
+      hasRealKeys = false;
+      if (!isTurned) {
+        keepOnceItRests(whole - left);
       }
-      return left;
     }
-    return isWriting ? whole - (keptHeight() ?? whole * USUAL) : undefined;
+    return height;
   };
   const fit = () => {
     const height = room();
+    // From the caret on, as a finger can be on its way when the keyboard comes.
+    if (height !== undefined || document.activeElement?.matches(WRITTEN) === true) {
+      document.addEventListener("touchmove", holdStill, { passive: false });
+    } else {
+      document.removeEventListener("touchmove", holdStill);
+    }
     const wanted = height === undefined ? "" : `${height}px`;
     if (root.style.getPropertyValue("--page-height") !== wanted) {
       root.style.setProperty("--page-height", wanted);
@@ -207,6 +285,22 @@ export function followKeyboard(viewport: VisualViewport): void {
     }
     follow();
   };
+  document.addEventListener("touchstart", land, { passive: true });
+  const turn = () => {
+    sessionStorage.setItem(TURNED, "1");
+    follow();
+  };
+  window.addEventListener("orientationchange", turn);
+  document.addEventListener(
+    "keydown",
+    ({ key }) => {
+      if (!hasRealKeys && REAL_KEY.test(key)) {
+        hasRealKeys = true;
+        follow();
+      }
+    },
+    { capture: true },
+  );
   viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", refocus);

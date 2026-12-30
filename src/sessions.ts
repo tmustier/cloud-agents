@@ -12,6 +12,19 @@ import type { Sql } from "./sql";
 // agent-default (not a user rule): 2026-12-26 — the longest text or tool input a row of the sessions database keeps.
 const MAX_CELL_CHARS = 100_000;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-30 — how old a tool result is before its text is compressed.
+const COMPRESS_AFTER_MS = 14 * DAY_MS;
+// agent-default (not a user rule): 2026-12-30 — sooner once the database is this large: Cloudflare stops it at 10 GB.
+const COMPRESS_SOONER_BYTES = 6_000_000_000;
+const COMPRESS_SOONER_MS = 3 * DAY_MS;
+// agent-default (not a user rule): 2026-12-30 — shorter tool results stay as they are; of longer ones, what text keeps.
+const COMPRESS_FROM_CHARS = 4000;
+const KEPT_HEAD_CHARS = 600;
+const KEPT_TAIL_CHARS = 400;
+// agent-default (not a user rule): 2026-12-30 — rows looked at, and of an export page, per call.
+const LOOK_ROWS = 2000;
+
 // agent-default (not a user rule): 2026-12-30 — how long what happened in the page is kept.
 const APP_BATCHES_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_BATCHES_FORGOTTEN = 10;
@@ -180,6 +193,88 @@ function renamePapercuts(sql: Sql): void {
 }
 
 /**
+ * The turns that start at user messages matching `where`: one for each entry with one, until the next such entry.
+ * It was the view `turns` until 30 December 2026, which read every message for each query of it.
+ */
+const turnsOf = (where: string) => `WITH starts AS (
+    SELECT agent_id, entry, at, source, author,
+      LEAD(entry) OVER (PARTITION BY agent_id ORDER BY entry, seq) AS next_entry
+    FROM messages WHERE role = 'user' ${where})
+  INSERT INTO turns (agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls,
+    tool_results, cost)
+  SELECT s.agent_id, s.entry, s.next_entry, s.source, s.author, s.at, MAX(m.at), (MAX(m.at) - s.at) / 1000.0,
+    SUM(m.role = 'assistant'), SUM(m.role = 'tool_result'), COALESCE(SUM(m.cost), 0)
+  FROM starts s JOIN messages m ON m.agent_id = s.agent_id AND m.entry >= s.entry
+    AND m.entry < COALESCE(s.next_entry, ${Number.MAX_SAFE_INTEGER})
+  GROUP BY s.agent_id, s.entry`;
+
+type Turn = {
+  firstEntry: number;
+  nextEntry: number | null;
+  source: string | null;
+  author: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  modelCalls: number;
+  toolResults: number;
+  cost: number;
+  isNew: boolean;
+};
+
+function byEntry(rows: ReadonlyArray<MessageRow>): Array<Array<MessageRow>> {
+  const groups: Array<Array<MessageRow>> = [];
+  for (const row of rows) {
+    const group = groups.at(-1);
+    if (group?.[0]?.entry === row.entry) {
+      group.push(row);
+    } else {
+      groups.push([row]);
+    }
+  }
+  return groups;
+}
+
+const latest = (a: number | null, b: number | null) =>
+  a === null ? b : b === null ? a : Math.max(a, b);
+
+/** Without a rowid, as Cloudflare bills a row written for each index a row is in, and the rowid would be one more. */
+const TOOL_CALLS = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
+    agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
+    arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id)) WITHOUT ROWID`;
+
+/** Until 30 December 2026 tool_calls had a rowid. */
+function dropToolCallRowids(sql: Sql): void {
+  const [table] = sql
+    .exec<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tool_calls'",
+    )
+    .toArray();
+  if (table === undefined || table.sql.includes("WITHOUT ROWID")) {
+    return;
+  }
+  sql.exec("DROP VIEW IF EXISTS feedback");
+  sql.exec(TOOL_CALLS("tool_calls_by_call"));
+  sql.exec(
+    `INSERT INTO tool_calls_by_call (agent_id, entry, call_id, name, arguments, at)
+     SELECT agent_id, entry, call_id, name, arguments, at FROM tool_calls ORDER BY agent_id, entry, call_id`,
+  );
+  sql.exec("DROP TABLE tool_calls");
+  sql.exec("ALTER TABLE tool_calls_by_call RENAME TO tool_calls");
+  sql.exec("CREATE INDEX tool_calls_call ON tool_calls (agent_id, call_id)");
+  sql.exec("ANALYZE tool_calls");
+}
+
+function viewToTable(sql: Sql): boolean {
+  const [turns] = sql
+    .exec<{ type: string }>("SELECT type FROM sqlite_master WHERE name = 'turns'")
+    .toArray();
+  if (turns?.type === "view") {
+    sql.exec("DROP VIEW turns");
+  }
+  return turns?.type !== "table";
+}
+
+/**
  * The tables an owner queries, as `SESSIONS_SCHEMA` in `session-query.ts` describes them.
  * `sync` is this store's own: how far each agent's transcript has been copied.
  */
@@ -193,14 +288,13 @@ const SCHEMA = [
     role TEXT NOT NULL, source TEXT, author TEXT, model TEXT, text TEXT NOT NULL,
     input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL,
     stop_reason TEXT, error TEXT, tool_call_id TEXT, tool_name TEXT, is_error INTEGER, duration_ms INTEGER,
-    PRIMARY KEY (agent_id, entry, seq))`,
+    text_gz BLOB, PRIMARY KEY (agent_id, entry, seq))`,
   "CREATE INDEX IF NOT EXISTS messages_at ON messages (at)",
+  "CREATE INDEX IF NOT EXISTS messages_agent_at ON messages (agent_id, at)",
   "CREATE INDEX IF NOT EXISTS messages_user ON messages (at) WHERE role = 'user'",
   `CREATE INDEX IF NOT EXISTS messages_call ON messages (agent_id, tool_call_id)
     WHERE tool_call_id IS NOT NULL`,
-  `CREATE TABLE IF NOT EXISTS tool_calls (
-    agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
-    arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`,
+  TOOL_CALLS("tool_calls"),
   "CREATE INDEX IF NOT EXISTS tool_calls_call ON tool_calls (agent_id, call_id)",
   `CREATE TABLE IF NOT EXISTS feedback_results (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, details TEXT NOT NULL,
@@ -219,18 +313,10 @@ const SCHEMA = [
     LEFT JOIN messages m ON m.agent_id = r.agent_id AND m.role = 'assistant' AND m.entry = (
       SELECT MAX(c.entry) FROM tool_calls c WHERE c.agent_id = r.agent_id AND c.entry < r.entry
         AND c.call_id = r.tool_call_id AND c.name IN ('${FEEDBACK_TOOLS.join("', '")}'))`,
-  `CREATE VIEW IF NOT EXISTS turns AS
-    WITH starts AS (
-      SELECT agent_id, entry, at, source, author,
-        LEAD(entry) OVER (PARTITION BY agent_id ORDER BY entry, seq) AS next_entry
-      FROM messages WHERE role = 'user')
-    SELECT s.agent_id, s.entry AS first_entry, s.next_entry, s.source, s.author, s.at AS started_at,
-      MAX(m.at) AS ended_at, (MAX(m.at) - s.at) / 1000.0 AS seconds,
-      SUM(m.role = 'assistant') AS model_calls, SUM(m.role = 'tool_result') AS tool_results,
-      COALESCE(SUM(m.cost), 0) AS cost
-    FROM starts s JOIN messages m ON m.agent_id = s.agent_id AND m.entry >= s.entry
-      AND (s.next_entry IS NULL OR m.entry < s.next_entry)
-    GROUP BY s.agent_id, s.entry`,
+  `CREATE TABLE IF NOT EXISTS turns (
+    agent_id TEXT NOT NULL, first_entry INTEGER NOT NULL, next_entry INTEGER, source TEXT, author TEXT,
+    started_at INTEGER, ended_at INTEGER, seconds REAL, model_calls INTEGER NOT NULL, tool_results INTEGER NOT NULL,
+    cost REAL NOT NULL, PRIMARY KEY (agent_id, first_entry)) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS sandbox_events (
     agent_id TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL, instance TEXT NOT NULL, details TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS sandbox_events_at ON sandbox_events (at)",
@@ -245,8 +331,49 @@ const SCHEMA = [
       b.visit, b.device, b.build, b.release, b.received_at
     FROM app_batches b JOIN json_each(b.events) e`,
   `CREATE TABLE IF NOT EXISTS sync (
-    agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL)`,
+    agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL, turns_through INTEGER)`,
+  "CREATE TABLE IF NOT EXISTS compression (through_at INTEGER NOT NULL, through_rowid INTEGER NOT NULL)",
 ];
+
+/** The columns each table an export copies is read in order of, so that a page starts where the last ended. */
+const EXPORT_KEYS = new Map<string, ReadonlyArray<string>>([
+  ["agents", ["rowid"]],
+  ["messages", ["rowid"]],
+  ["tool_calls", ["agent_id", "entry", "call_id"]],
+  ["feedback_results", ["agent_id", "entry", "seq"]],
+  ["turns", ["agent_id", "first_entry"]],
+  ["sandbox_events", ["rowid"]],
+  ["app_batches", ["id"]],
+]);
+
+/** Before when a tool result's text is compressed, for a database of `bytes`. */
+export function compressBefore(now: number, bytes: number): number {
+  return now - (bytes > COMPRESS_SOONER_BYTES ? COMPRESS_SOONER_MS : COMPRESS_AFTER_MS);
+}
+
+/** What `text` keeps of a compressed tool result: its start and end, and where the rest is. */
+export function keptOf(whole: string): string {
+  return `${whole.slice(0, KEPT_HEAD_CHARS)}\n… ${whole.length} characters in all; text_gz has them compressed …\n${whole.slice(-KEPT_TAIL_CHARS)}`;
+}
+
+export type SqlValue = SqlStorageValue;
+
+/** About how many characters `value` holds, as compressed text is about a fifth of its characters. */
+const charsOfBytes = (value: SqlValue) =>
+  typeof value === "object" && value !== null ? value.byteLength * 5 : 8;
+
+/** Rows due to be compressed, and the last row looked at. */
+export type DueBatch = { due: Array<DueText>; through: { at: number; rowid: number } | undefined };
+
+/** A page of an export: a table's columns, rows, and the key to go on after. */
+export type ExportPage = {
+  columns: Array<string>;
+  rows: Array<Array<SqlValue>>;
+  after: Array<SqlValue> | undefined;
+};
+
+/** A tool result whose text is due to be compressed. */
+export type DueText = { rowid: number; text: string };
 
 /** A copy of every transcript of one owner, in tables to query. */
 export class SessionStore {
@@ -256,8 +383,37 @@ export class SessionStore {
   constructor(sql: Sql) {
     this.#sql = sql;
     renamePapercuts(sql);
+    dropToolCallRowids(sql);
+    const fillTurns = viewToTable(sql);
     for (const statement of SCHEMA) {
       sql.exec(statement);
+    }
+    if (
+      !sql
+        .exec<{ name: string }>("PRAGMA table_info(messages)")
+        .toArray()
+        .some(({ name }) => name === "text_gz")
+    ) {
+      sql.exec("ALTER TABLE messages ADD COLUMN text_gz BLOB");
+    }
+    sql.exec(
+      `INSERT INTO compression (through_at, through_rowid)
+       SELECT ?, 0 WHERE NOT EXISTS (SELECT 1 FROM compression)`,
+      Number.MIN_SAFE_INTEGER,
+    );
+    const synced = sql.exec<{ name: string }>("PRAGMA table_info(sync)").toArray();
+    if (!synced.some(({ name }) => name === "turns_through")) {
+      sql.exec("ALTER TABLE sync ADD COLUMN turns_through INTEGER");
+    }
+    if (fillTurns) {
+      sql.exec(turnsOf(""));
+      sql.exec("UPDATE sync SET turns_through = through");
+    }
+    for (const { agent_id: agentId } of sql
+      .exec<{ agent_id: string }>("SELECT agent_id FROM sync WHERE turns_through IS NOT through")
+      .toArray()) {
+      this.#recountTurns(agentId, Number.MIN_SAFE_INTEGER);
+      sql.exec("UPDATE sync SET turns_through = through WHERE agent_id = ?", agentId);
     }
     const columns = sql.exec<{ name: string }>("PRAGMA table_info(agents)").toArray();
     if (!columns.some(({ name }) => name === "target")) {
@@ -415,8 +571,15 @@ export class SessionStore {
   }
 
   add(agentId: string, page: SessionPage, now: number): void {
+    const [last] = this.#sql
+      .exec<{ entry: number | null }>(
+        "SELECT MAX(entry) AS entry FROM messages WHERE agent_id = ?",
+        agentId,
+      )
+      .toArray();
+    const added: Array<MessageRow> = [];
     for (const row of page.messages) {
-      this.#sql.exec(
+      const { rowsWritten } = this.#sql.exec(
         `INSERT OR IGNORE INTO messages (agent_id, entry, seq, kind, at, role, source, author, model, text, input_tokens,
            output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name,
            is_error, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -442,6 +605,9 @@ export class SessionStore {
         row.isError,
         row.durationMs,
       );
+      if (rowsWritten > 0) {
+        added.push(row);
+      }
       if (row.feedback !== undefined) {
         this.#sql.exec(
           "INSERT OR IGNORE INTO feedback_results (agent_id, entry, seq, details) VALUES (?, ?, ?, ?)",
@@ -463,14 +629,16 @@ export class SessionStore {
         call.at,
       );
     }
+    this.#addTurns(agentId, added, last?.entry ?? null);
     const pending = this.#pending.get(agentId);
     const complete = page.complete !== false && pending?.busy !== true;
     if (!complete && pending?.through === page.through) {
       return;
     }
     this.#sql.exec(
-      `INSERT INTO sync (agent_id, through, synced_at) VALUES (?, ?, ?)
-       ON CONFLICT (agent_id) DO UPDATE SET through = MAX(through, excluded.through), synced_at = excluded.synced_at`,
+      `INSERT INTO sync (agent_id, through, synced_at, turns_through) VALUES (?1, ?2, ?3, ?2)
+       ON CONFLICT (agent_id) DO UPDATE SET through = MAX(through, excluded.through), synced_at = excluded.synced_at,
+         turns_through = MAX(through, excluded.through)`,
       agentId,
       page.through,
       complete ? now : 0,
@@ -482,5 +650,222 @@ export class SessionStore {
         pending.through = page.through;
       }
     }
+  }
+
+  /** Long tool results from before `before` whose text is not yet compressed, oldest first, to about `maxChars`. */
+  dueForCompression(before: number, maxChars: number): DueBatch {
+    const [from] = this.#sql
+      .exec<{ at: number; rowid: number }>(
+        "SELECT through_at AS at, through_rowid AS rowid FROM compression",
+      )
+      .toArray();
+    const due: Array<DueText> = [];
+    let through: { at: number; rowid: number } | undefined;
+    let chars = 0;
+    for (const row of this.#sql.exec<{ rowid: number; at: number; text: string | null }>(
+      `SELECT rowid, at, CASE WHEN role = 'tool_result' AND text_gz IS NULL AND length(text) > ? THEN text END AS text
+       FROM messages WHERE at < ? AND (at, rowid) > (?, ?) ORDER BY at, rowid LIMIT ?`,
+      COMPRESS_FROM_CHARS,
+      before,
+      from?.at ?? Number.MIN_SAFE_INTEGER,
+      from?.rowid ?? 0,
+      LOOK_ROWS,
+    )) {
+      through = { at: row.at, rowid: row.rowid };
+      if (row.text !== null) {
+        due.push({ rowid: row.rowid, text: row.text });
+        chars += row.text.length;
+        if (chars >= maxChars) {
+          break;
+        }
+      }
+    }
+    return { due, through };
+  }
+
+  /** Keeps the start and end of each text, all of it compressed beside it, and looks on after `through` next time. */
+  compress(
+    compressed: ReadonlyArray<DueText & { gz: ArrayBuffer }>,
+    through: { at: number; rowid: number },
+  ): void {
+    for (const { rowid, text, gz } of compressed) {
+      this.#sql.exec(
+        "UPDATE messages SET text = ?, text_gz = ? WHERE rowid = ? AND text_gz IS NULL",
+        keptOf(text),
+        gz,
+        rowid,
+      );
+    }
+    this.#sql.exec(
+      "UPDATE compression SET through_at = ?, through_rowid = ?",
+      through.at,
+      through.rowid,
+    );
+  }
+
+  /** The tables, indexes and views an export makes, tables first: those an owner queries, not Cloudflare's or this store's. */
+  exportSchema(): Array<{ type: string; name: string; sql: string }> {
+    return this.#sql
+      .exec<{ type: string; name: string; table: string; sql: string }>(
+        `SELECT type, name, tbl_name AS "table", sql FROM sqlite_master WHERE sql IS NOT NULL
+         ORDER BY type != 'table', type = 'view', rowid`,
+      )
+      .toArray()
+      .filter(({ type, table }) =>
+        type === "view" ? !table.startsWith("_cf_") : EXPORT_KEYS.has(table),
+      )
+      .map(({ type, name, sql }) => ({ type, name, sql }));
+  }
+
+  /** Rows of `table` after the key `after`, to about `maxChars`, and the key of the last. */
+  exportPage(
+    table: string,
+    after: ReadonlyArray<SqlValue> | undefined,
+    maxChars: number,
+  ): ExportPage {
+    const keys = EXPORT_KEYS.get(table);
+    if (keys === undefined) {
+      throw new Error(`An export does not copy ${table}`);
+    }
+    const named = keys.map((key, at) => `${key} AS key_${at}`).join(", ");
+    const order = keys.join(", ");
+    const where =
+      after === undefined ? "" : `WHERE (${order}) > (${keys.map(() => "?").join(", ")})`;
+    const columns = this.#sql
+      .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+      .toArray()
+      .map(({ name }) => name);
+    const rows: Array<Array<SqlValue>> = [];
+    let last: Array<SqlValue> | undefined;
+    let chars = 0;
+    for (const row of this.#sql.exec<Record<string, SqlValue>>(
+      `SELECT ${named}, * FROM ${table} ${where} ORDER BY ${order} LIMIT ?`,
+      ...(after ?? []),
+      LOOK_ROWS,
+    )) {
+      rows.push(columns.map((column) => row[column] ?? null));
+      last = keys.map((_, at) => row[`key_${at}`] ?? null);
+      for (const value of Object.values(row)) {
+        chars += typeof value === "string" ? value.length : charsOfBytes(value);
+      }
+      if (chars >= maxChars) {
+        break;
+      }
+    }
+    return { columns, rows, after: rows.length === 0 ? undefined : last };
+  }
+
+  /** Adds what `added` brings to the agent's turns, reading only its last turn when they follow its other messages. */
+  #addTurns(agentId: string, added: ReadonlyArray<MessageRow>, last: number | null): void {
+    const rows = added.toSorted((a, b) => a.entry - b.entry || a.seq - b.seq);
+    const [first] = rows;
+    if (first === undefined) {
+      return;
+    }
+    if (last !== null && first.entry <= last) {
+      this.#recountTurns(agentId, first.entry);
+      return;
+    }
+    const [open] = this.#sql
+      .exec<{
+        firstEntry: number;
+        startedAt: number | null;
+        endedAt: number | null;
+        modelCalls: number;
+        toolResults: number;
+        cost: number;
+      }>(
+        `SELECT first_entry AS firstEntry, started_at AS startedAt, ended_at AS endedAt, model_calls AS modelCalls,
+           tool_results AS toolResults, cost FROM turns WHERE agent_id = ? ORDER BY first_entry DESC LIMIT 1`,
+        agentId,
+      )
+      .toArray();
+    let turn: Turn | undefined =
+      open === undefined
+        ? undefined
+        : { ...open, nextEntry: null, source: null, author: null, isNew: false };
+    const turns: Array<Turn> = [];
+    for (const group of byEntry(rows)) {
+      const { entry } = group[0] ?? first;
+      const said = group.findLast(({ role }) => role === "user");
+      if (said !== undefined) {
+        if (turn !== undefined) {
+          turns.push({ ...turn, nextEntry: entry });
+        }
+        turn = {
+          firstEntry: entry,
+          nextEntry: null,
+          source: said.source,
+          author: said.author,
+          startedAt: said.at,
+          endedAt: null,
+          modelCalls: 0,
+          toolResults: 0,
+          cost: 0,
+          isNew: true,
+        };
+      }
+      if (turn !== undefined) {
+        for (const row of group) {
+          turn.endedAt = latest(turn.endedAt, row.at);
+          turn.modelCalls += Number(row.role === "assistant");
+          turn.toolResults += Number(row.role === "tool_result");
+          turn.cost += row.cost ?? 0;
+        }
+      }
+    }
+    if (turn !== undefined) {
+      turns.push(turn);
+    }
+    for (const done of turns) {
+      const seconds =
+        done.endedAt === null || done.startedAt === null
+          ? null
+          : (done.endedAt - done.startedAt) / 1000;
+      if (done.isNew) {
+        this.#sql.exec(
+          `INSERT INTO turns (agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds,
+             model_calls, tool_results, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          agentId,
+          done.firstEntry,
+          done.nextEntry,
+          done.source,
+          done.author,
+          done.startedAt,
+          done.endedAt,
+          seconds,
+          done.modelCalls,
+          done.toolResults,
+          done.cost,
+        );
+      } else {
+        this.#sql.exec(
+          `UPDATE turns SET next_entry = ?, ended_at = ?, seconds = ?, model_calls = ?, tool_results = ?, cost = ?
+           WHERE agent_id = ? AND first_entry = ?`,
+          done.nextEntry,
+          done.endedAt,
+          seconds,
+          done.modelCalls,
+          done.toolResults,
+          done.cost,
+          agentId,
+          done.firstEntry,
+        );
+      }
+    }
+  }
+
+  /** Counts the agent's turns again from the one that holds `entry`, for messages that came in out of order. */
+  #recountTurns(agentId: string, entry: number): void {
+    const [held] = this.#sql
+      .exec<{ start: number | null }>(
+        "SELECT MAX(first_entry) AS start FROM turns WHERE agent_id = ? AND first_entry <= ?",
+        agentId,
+        entry,
+      )
+      .toArray();
+    const start = held?.start ?? entry;
+    this.#sql.exec("DELETE FROM turns WHERE agent_id = ? AND first_entry >= ?", agentId, start);
+    this.#sql.exec(turnsOf("AND agent_id = ?1 AND entry >= ?2"), agentId, start);
   }
 }

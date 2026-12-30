@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { once } from "node:events";
+import { randomBytes } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +13,6 @@ import { isJsonObject, parseJsonObject } from "../../src/parse.ts";
 
 const BRIDGE = join(import.meta.dirname, "../../src/antigravity/bridge.mjs");
 const STAND_IN = join(import.meta.dirname, "agy-stand-in.mjs");
-export const TOKEN = "a-token-for-the-test";
 
 type Received = { method: string; params: JsonObject };
 
@@ -28,7 +28,7 @@ afterEach(() => {
   }
 });
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.on("error", reject);
@@ -52,13 +52,12 @@ export function folder(): string {
   return made;
 }
 
-/** The real bridge with the stand-in for `agy`, until the test ends. */
-export async function bridge(dir: string, env: Record<string, string> = {}) {
-  const port = await freePort();
+/** The bridge's process, once it and the stand-in for `agy` answer; undefined when something else has taken `port`. */
+async function start(dir: string, env: Record<string, string>, port: number, token: string) {
   const child = spawn("node", [BRIDGE], {
     env: {
       ...process.env,
-      BRIDGE_TOKEN: TOKEN,
+      BRIDGE_TOKEN: token,
       BRIDGE_PORT: String(port),
       BRIDGE_HOST: "127.0.0.1",
       BRIDGE_DIR: join(dir, ".antigravity-bridge"),
@@ -69,15 +68,52 @@ export async function bridge(dir: string, env: Record<string, string> = {}) {
       HTTPS_PROXY: "http://127.0.0.1:7421",
       ...env,
     },
-    stdio: "inherit",
+    stdio: ["inherit", "inherit", "pipe"],
   });
   started.push(child);
+  let complaint = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    complaint += text;
+  });
+  let isOver = false;
+  child.on("close", () => {
+    isOver = true;
+  });
+  for (;;) {
+    if (isOver) {
+      if (complaint.includes("EADDRINUSE")) {
+        return undefined;
+      }
+      throw new Error(`The bridge ended as it started: ${complaint}`);
+    }
+    const health = await fetch(`http://127.0.0.1:${port}/health`, {
+      headers: { authorization: `Bearer ${token}` },
+    }).catch(() => undefined);
+    const said = await health?.text().catch(() => undefined);
+    if (health?.ok === true && said !== undefined && parseJsonObject(said)["agy"] !== null) {
+      return child;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 25);
+    });
+  }
+}
+
+/** The real bridge with the stand-in for `agy`, until the test ends. */
+export async function bridge(dir: string, env: Record<string, string> = {}, pickPort = freePort) {
+  const token = randomBytes(8).toString("hex");
+  let port = await pickPort();
+  let child = await start(dir, env, port, token);
+  while (child === undefined) {
+    port = await pickPort();
+    child = await start(dir, env, port, token);
+  }
   const url = `http://127.0.0.1:${port}`;
 
-  async function call(method: string, path: string, body?: unknown, token = TOKEN) {
+  async function call(method: string, path: string, body?: unknown, as = token) {
     const response = await fetch(`${url}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${as}`, "content-type": "application/json" },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     const text = await response.text();
@@ -118,24 +154,9 @@ export async function bridge(dir: string, env: Record<string, string> = {}) {
     return json;
   }
 
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const { json } = await call("GET", "/health");
-      if (json["agy"] !== null) {
-        break;
-      }
-    } catch (error) {
-      if (attempt > 200) {
-        throw error;
-      }
-    }
-    await new Promise((resolve) => {
-      setTimeout(resolve, 25);
-    });
-  }
-
   return {
     url,
+    token,
     child,
     call,
     events,

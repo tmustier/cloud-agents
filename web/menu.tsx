@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { MouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
@@ -30,7 +30,7 @@ import {
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import { cancelScreenSlide, letCloudOut, slideScreenIn, takeCloudBack } from "./menu-cloud.ts";
-import { elementOf, followSwipes, rowClosed, scrollsBack, SLOP } from "./swipe.ts";
+import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
 /** Slide-to-select control for the phone menu, shared with the menu buttons and the menu itself. */
@@ -271,36 +271,10 @@ export function Menu({
   );
 }
 
-/** Ignores a touch button's late synthetic click when it lands on a newly exposed menu surface instead of the button. */
-function useMenuSurfaceClick(onPress: () => void) {
-  const pressedAt = useRef(-Infinity);
-  return {
-    onPointerDown: () => {
-      pressedAt.current = performance.now();
-    },
-    onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      if (
-        performance.now() - menuButtonSettledAt < CLICK_MS &&
-        pressedAt.current < menuButtonSettledAt
-      ) {
-        event.preventDefault();
-        return;
-      }
-      onPress();
-    },
-  };
-}
-
 /** The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. */
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
   return (
-    <button
-      type="button"
-      className="menu-cloud"
-      aria-hidden="true"
-      tabIndex={-1}
-      {...useMenuSurfaceClick(onPress)}
-    >
+    <button type="button" className="menu-cloud" aria-hidden="true" tabIndex={-1} onClick={onPress}>
       <Cloud mood={use(MenuMoodContext)} />
       {needs > 0 && <i />}
     </button>
@@ -309,14 +283,7 @@ export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => vo
 
 /** The dimmed edge of the screen while the menu is open, which closes the menu when pressed. */
 export function PlaceShade({ onClose }: { onClose: () => void }) {
-  return (
-    <button
-      type="button"
-      className="place-shade"
-      aria-label="Close menu"
-      {...useMenuSurfaceClick(onClose)}
-    />
-  );
+  return <button type="button" className="place-shade" aria-label="Close menu" onClick={onClose} />;
 }
 
 // agent-default (not a user rule): 2026-12-30 — how long the menu button or an open swipe is held before picking starts.
@@ -326,10 +293,6 @@ const BUTTON_SLIDE_PX = 8;
 const BUTTON_SLIDE_TOUCH_PX = 20;
 // agent-default (not a user rule): 2026-12-30 — how far beside the menu button a finger may lift and still have pressed it.
 const NEAR_PX = 16;
-// agent-default (not a user rule): 2026-12-30 — how soon after a press the browser's click of it may come.
-const CLICK_MS = 500;
-
-let menuButtonSettledAt = -Infinity;
 
 const isNear = (box: DOMRect, x: number, y: number): boolean =>
   x > box.left - NEAR_PX &&
@@ -343,38 +306,20 @@ function useMenuButton(onPress: () => void) {
   const button = useRef<HTMLButtonElement>(null);
   const pressing = useRef<AbortController>(undefined);
   const haptics = useRef<HeldTicks>(undefined);
-  const settledAt = useRef(-Infinity);
-  const handledTouch = useRef(false);
 
   useEffect(() => () => pressing.current?.abort(), []);
   useEffect(() => {
-    const element = button.current;
-    if (element === null) {
+    if (button.current === null) {
       return undefined;
     }
-    haptics.current = ticksWhileHeld(element);
-    const onTouchEnd = (event: TouchEvent) => {
-      if (!handledTouch.current) {
-        return;
-      }
-      handledTouch.current = false;
-      // Leave iOS's switch tap haptic intact; MenuCloud's click guard handles a late synthetic click there.
-      if (elementOf(event.target)?.matches(".tick-held") !== true && event.cancelable) {
-        event.preventDefault();
-      }
-    };
-    element.addEventListener("touchend", onTouchEnd, { passive: false });
-    return () => {
-      element.removeEventListener("touchend", onTouchEnd);
-      haptics.current?.stop();
-    };
+    haptics.current = ticksWhileHeld(button.current);
+    return haptics.current.stop;
   }, []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary || picker === undefined) {
       return;
     }
-    handledTouch.current = false;
     const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
     const wasOpen = isOpen;
@@ -434,12 +379,7 @@ function useMenuButton(onPress: () => void) {
       const picked = isPicking;
       isPicking = false;
       ended.abort();
-      const now = performance.now();
-      settledAt.current = now;
-      if (pointerType === "touch") {
-        menuButtonSettledAt = now;
-        handledTouch.current = true;
-      }
+      spendClick();
       if (picked) {
         if (picker.finishAt(clientY)) {
           haptics.current?.tick();
@@ -452,20 +392,11 @@ function useMenuButton(onPress: () => void) {
       }
     });
     hear("pointercancel", () => {
-      handledTouch.current = false;
       ended.abort();
     });
   };
 
-  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (performance.now() - settledAt.current < CLICK_MS) {
-      event.preventDefault();
-    } else {
-      onPress();
-    }
-  };
-
-  return { button, onPointerDown, onClick };
+  return { button, onPointerDown, onClick: onPress };
 }
 
 const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
@@ -557,8 +488,6 @@ export function PlainMenuButton({ needs = 0, onPress }: { needs?: number; onPres
 const FAR = 0.35;
 // agent-default (not a user rule): 2026-12-29 — how much further a finger's speed carries the screen it lets go of.
 const CARRY_MS = 200;
-// agent-default (not a user rule): 2026-12-29 — how soon after a press put a row back a swipe is still about that row.
-const CLOSED_MS = 400;
 // agent-default (not a user rule): 2026-12-30 — how far vertically a finger moves once the menu is revealed before picking starts.
 const PICK_SLIDE_PX = 18;
 // agent-default (not a user rule): 2026-12-30 — how still a finger stays while holding on a revealed menu to start picking.
@@ -716,8 +645,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         );
         const isIn =
           wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
-        const isAboutRow = Date.now() - rowClosed.at < CLOSED_MS;
-        return screen !== null && isIn && !isAboutRow
+        return screen !== null && isIn && !rowClosed.byPress
           ? { screen, target, wasOpen, isPicking: false }
           : undefined;
       },

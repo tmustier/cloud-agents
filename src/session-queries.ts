@@ -64,6 +64,12 @@ export class SessionQueries {
             { cause: error },
           );
         }
+        if (formatError(error).includes("SQLITE_NOMEM")) {
+          throw new Error(
+            "The sessions query ran out of memory. A GROUP BY, ORDER BY, DISTINCT or window function holds every column it uses for each row it sorts, text included, and all the text is larger than the memory. Compute LENGTH(text) or substr(text, …) in a MATERIALIZED CTE and group or sort that, or narrow the rows first.",
+            { cause: error },
+          );
+        }
         throw error;
       }
     });

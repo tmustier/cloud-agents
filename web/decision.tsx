@@ -9,8 +9,9 @@ import { ticks } from "./haptics.ts";
 import { prefersReducedMotion } from "./held.tsx";
 import { BackIcon, ChevronIcon, GrowIcon, ShrinkIcon } from "./icons.tsx";
 import { LiveAnswersContext, LivePage } from "./live-page.tsx";
+import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { mediaNow } from "./media.ts";
-import { Picture } from "./pictures.tsx";
+import { Picture, VisibleImage } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a phone's screen, which a page is drawn at before it is made small.
@@ -30,7 +31,15 @@ const GROW = { duration: 300, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 const ratioOf = ({ width, height }: PictureSize): number => width / Math.max(height, 1);
 
 /** The shape of a picture before it is drawn, so that nothing moves when it is. */
-function knownRatio(file: ShownFile | undefined, agent: string | undefined): number | undefined {
+function knownRatio(
+  file: ShownFile | undefined,
+  agent: string | undefined,
+  label: string,
+): number | undefined {
+  if (file !== undefined && isLivePage(file.contentType)) {
+    const height = heightFor(`${file.id}/${label}`, PAGE.width);
+    return PAGE.width / (height ?? PAGE.least);
+  }
   const size =
     file?.width !== undefined && file.height !== undefined
       ? { width: file.width, height: file.height }
@@ -57,8 +66,14 @@ function Small({
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const [scale, setScale] = useState(0);
-  const [height, setHeight] = useState(PAGE.most);
   const isPage = isLivePage(file.contentType);
+  const [sized, setSized] = useState(
+    () => isPage || onRatio === undefined || knownRatio(file, agent, label) !== undefined,
+  );
+  useUnmeasured(!sized && isLooked === true);
+  const [height, setHeight] = useState(() =>
+    isPage ? (heightFor(`${file.id}/${label}`, PAGE.width) ?? PAGE.least) : PAGE.least,
+  );
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null || !isPage) {
@@ -76,7 +91,11 @@ function Small({
         alt=""
         draggable={false}
         fetchPriority={isLooked ? "high" : "auto"}
-        onSize={(size) => onRatio?.(ratioOf(size))}
+        onMissing={() => setSized(true)}
+        onSize={(size) => {
+          setSized(true);
+          onRatio?.(ratioOf(size));
+        }}
       />
     );
   }
@@ -92,7 +111,7 @@ function Small({
             onHeight={(tall) => {
               const shown = Math.min(Math.max(tall, PAGE.least), PAGE.most);
               setHeight(shown);
-              onRatio?.(PAGE.width / shown);
+              rememberHeight(`${file.id}/${label}`, PAGE.width, shown);
             }}
           />
         </LiveAnswersContext>
@@ -303,7 +322,9 @@ export function Views({
       <div ref={row} className="views" data-one={options.length === 1 ? "" : undefined}>
         {options.map(({ label, shows }, index) => {
           const ratio = Math.max(
-            ratios.get(index) ?? knownRatio(shows, agent) ?? (options.length === 1 ? 1.5 : 0.5),
+            ratios.get(index) ??
+              knownRatio(shows, agent, label) ??
+              (options.length === 1 ? 1.5 : 0.5),
             NARROWEST,
           );
           const style: CSSProperties & { "--ratio": number } = { "--ratio": ratio };
@@ -459,7 +480,7 @@ export function Whole({
   const shownNow = () => row.current?.children[at]?.querySelector("img, .live-page");
   useSnapped(row, at, (index) => {
     const [first] = leaves[index]?.at ?? [];
-    if (first !== undefined) {
+    if (first !== undefined && !isLeaving.current) {
       onLook(first);
     }
   });
@@ -488,6 +509,7 @@ export function Whole({
       then();
       return;
     }
+    element.inert = true;
     element.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], {
       ...GROW,
       fill: "forwards",
@@ -497,7 +519,7 @@ export function Whole({
   };
   const option = options[look];
   const step = (by: number) => {
-    if (options[look + by] !== undefined) {
+    if (!isLeaving.current && options[look + by] !== undefined) {
       onLook(look + by);
     }
   };
@@ -654,20 +676,21 @@ type Fit = "whole" | "down" | "across";
 
 /** A picture shown whole, or filling the screen and moved about when it is long; a press changes between the two. */
 function Large({ src, alt }: { src: string; alt: string }) {
-  const [{ fit, other }, setFit] = useState<{ fit: Fit; other: Fit }>({
+  const [{ fit, other }, setFit] = useState<{ fit: Fit; other?: Fit; isPressed?: boolean }>({
     fit: "whole",
-    other: "whole",
   });
   return (
     <button
       type="button"
       className="large"
       data-fit={fit}
-      aria-disabled={fit === other}
-      onClick={() => setFit({ fit: other, other: fit })}
+      aria-disabled={other === undefined}
+      onClick={() =>
+        setFit(other === undefined ? { fit, isPressed: true } : { fit: other, other: fit })
+      }
     >
-      <img
-        src={mediaNow(src)?.url ?? src}
+      <VisibleImage
+        src={src}
         alt={alt}
         draggable={false}
         onLoad={({ currentTarget: image }) => {
@@ -675,7 +698,12 @@ function Large({ src, alt }: { src: string; alt: string }) {
           const ratio = image.naturalWidth / Math.max(image.naturalHeight, 1);
           const fills = ratio * clientHeight > clientWidth ? "across" : "down";
           const isLong = ratio * clientHeight < clientWidth * LEAST_WIDTH;
-          setFit(isLong ? { fit: fills, other: "whole" } : { fit: "whole", other: fills });
+          // It is on screen a moment before this, and may have been pressed by then.
+          setFit(({ isPressed }) =>
+            isPressed === true || isLong
+              ? { fit: fills, other: "whole" }
+              : { fit: "whole", other: fills },
+          );
         }}
       />
     </button>

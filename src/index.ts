@@ -46,7 +46,8 @@ import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
 import { stillKey, stillOf } from "./stills";
-import { routeWebhook } from "./webhook-routing";
+import { routeToOwner } from "./webhook-routing";
+import { proxiedModel, proxyModel } from "./model-proxy";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -58,6 +59,7 @@ import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
 import { isPurpose } from "./keep-secret";
 import { answerSecrets } from "./secrets-api";
+import { parseGiven } from "./fill-ask";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
   answerPortal,
@@ -84,6 +86,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
+import { overdueAnswer, settingsPage } from "./sign-in-page";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -91,13 +94,17 @@ import { isCostSource } from "./cost-sources";
 import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
+import { MOST_UPLOADED, tooLargeToSend } from "./upload-limit";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
+import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -144,7 +151,11 @@ function toTheEnd<T>(work: Promise<T>): Promise<T> {
 }
 
 /** What `say.ts` needs to reach `owner`'s threads. */
-function threadsOf(owner: string, defaultOwner: string): Threads {
+function threadsOf(
+  owner: string,
+  defaultOwner: string,
+  startedIn: SpawnAgentInput["startedIn"],
+): Threads {
   const control = controlForOwner(owner, defaultOwner);
   return {
     mine: async () => control.listAgents(owner, false),
@@ -162,6 +173,7 @@ function threadsOf(owner: string, defaultOwner: string): Threads {
         owner,
         requester: owner,
         requestId,
+        ...(startedIn !== undefined && { startedIn }),
         name: name ?? automaticName(task),
         task,
         model: said.model,
@@ -283,7 +295,7 @@ export default {
       const owner =
         state !== null && state !== "" ? await getDirectory().consumeOAuthState(state) : undefined;
       if (owner === undefined) {
-        return new Response("Invalid or expired sign-in state.", { status: 400 });
+        return overdueAnswer(request, settingsPage(env.DOMAIN));
       }
       return controlForOwner(owner, env.OWNER).fetch(
         new Request(request.url, { method: "GET", redirect: "manual" }),
@@ -294,7 +306,7 @@ export default {
     }
     const webhook = /^\/(github|cloudflare)\/events\/([^/]+)$/.exec(url.pathname);
     if (webhook?.[2] !== undefined && request.method === "POST") {
-      return routeWebhook(
+      return routeToOwner(
         webhook[2],
         env.OWNER,
         (owner) => getDirectory().user(owner),
@@ -304,6 +316,18 @@ export default {
             ? answerGitHub(request, control, ctx)
             : answerCloudflare(request, control);
         },
+      );
+    }
+    const proxied = proxiedModel(url);
+    if (proxied !== undefined) {
+      return routeToOwner(
+        proxied.owner,
+        env.OWNER,
+        (owner) => getDirectory().user(owner),
+        (owner) =>
+          proxyModel(request, proxied.path, async (token) =>
+            controlForOwner(owner, env.OWNER).useLentLogin(owner, token),
+          ),
       );
     }
     if (url.pathname === "/slack/interactions" && request.method === "POST") {
@@ -327,7 +351,7 @@ export default {
     if (principal === undefined) {
       return json({ error: "unauthorised" }, 401);
     }
-    return answerApi(request, url, principal, env);
+    return answerApi(request, url, principal, env, undefined);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -344,7 +368,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     }
     const refusal = webRefusal(request, web.url);
     return refusal === undefined
-      ? answerApi(request, web.url, principal, env)
+      ? answerApi(request, web.url, principal, env, "page")
       : json({ error: refusal }, 403);
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -371,7 +395,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const boot = isOpened ? bootFor(request, principal, env) : undefined;
+  const boot = isOpened ? bootFor(web.chatId, principal, env) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
@@ -407,6 +431,21 @@ function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
     arguments: parseJsonObject(argumentsJson),
     ...(draftJson !== undefined && { draft: parseJsonObject(draftJson) }),
   }));
+}
+
+async function matchingOwn(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+) {
+  try {
+    return await control.matchingAgents(owner, query);
+  } catch (error) {
+    if (!missingMethod(error, "matchingAgents")) {
+      throw error;
+    }
+    return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
 }
 
 async function sharedWith(
@@ -458,19 +497,18 @@ async function sharedWith(
 
 /** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
 async function bootFor(
-  request: Request,
+  chatId: string | undefined,
   principal: AuthPrincipal,
   env: Env,
 ): Promise<string | undefined> {
   const { owner, role } = principal;
-  const chatId = /^\/a\/([\w-]{1,100})(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
-      controlForOwner(owner, env.OWNER).pageBoot(owner),
+      controlForOwner(owner, env.OWNER).pageBoot(owner, true),
       getDirectory().pageInfo(owner),
     ]);
     const shared = await sharedWith(owner, info.sharers, env.OWNER);
-    const agents = [...boot.agents, ...shared.agents];
+    const agents = [...boot.agents, ...shared.agents.map(compactTask)];
     const snapshot =
       chatId !== undefined && agents.some((agent) => agent.id === chatId)
         ? await exports.Agent.getByName(chatId)
@@ -516,6 +554,7 @@ async function answerApi(
   url: URL,
   principal: AuthPrincipal,
   env: Env,
+  askedIn: SpawnAgentInput["startedIn"],
 ): Promise<Response> {
   const parts = url.pathname.split("/").filter(Boolean);
   const owner = principal.owner;
@@ -883,7 +922,7 @@ async function answerApi(
       if (copy === undefined) {
         return json({ error: "a cloud-agents-test-… Worker and its token are required" }, 400);
       }
-      const lent = await control.lendModelLogin(owner, copy);
+      const lent = await control.lendTestLogin(owner, copy);
       return json(lent, lent.ok ? 200 : 502);
     }
     if (parts[0] === "details" && parts.length === 1) {
@@ -1114,9 +1153,10 @@ async function answerApi(
       }
     }
     if (parts[0] === "list" && request.method === "GET" && parts.length === 1) {
+      const compact = url.searchParams.get("tasks") === "preview";
       const [from, ...others] = url.searchParams.get("since")?.split(",") ?? [];
       const [own, sharers] = await Promise.all([
-        control.pageList(owner, true, from),
+        control.pageList(owner, true, from, compact),
         directory.sharers(owner),
       ]);
       const shared = await sharedWith(owner, sharers, env.OWNER, own.delta ? others : undefined);
@@ -1125,7 +1165,7 @@ async function answerApi(
         ...(own.cursor !== undefined && { cursor: [own.cursor, ...shared.cursors].join(",") }),
         ...(own.delta && { delta: true, ...(shared.replace && { replaceShared: true }) }),
         ...(shared.removed.length > 0 && { removed: shared.removed }),
-        agents: [...own.agents, ...shared.agents],
+        agents: [...own.agents, ...(compact ? shared.agents.map(compactTask) : shared.agents)],
         ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
       });
     }
@@ -1218,11 +1258,19 @@ async function answerApi(
       return json({ ok: true });
     }
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
-      return json(
-        await exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(
-          url.searchParams.get("q") ?? "",
-        ),
-      );
+      const query = url.searchParams.get("q") ?? "";
+      const tasks = url.searchParams.get("tasks");
+      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
+      if (tasks !== "only" && tasks !== "include") {
+        return json(await said());
+      }
+      const [ids, sharers, found] = await Promise.all([
+        matchingOwn(control, owner, query),
+        directory.sharers(owner),
+        tasks === "only" ? [] : said(),
+      ]);
+      const shared = await sharedWith(owner, sharers, env.OWNER);
+      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
     }
     if (
       parts[0] === "sessions" &&
@@ -1424,7 +1472,7 @@ async function answerApi(
       );
     }
     if (parts[0] === "said" && request.method === "POST") {
-      const threads = threadsOf(owner, env.OWNER);
+      const threads = threadsOf(owner, env.OWNER, askedIn);
       const [, key, at] = parts;
       const body = await readJsonObject(request);
       if (key !== undefined && at !== undefined && parts.length === 3) {
@@ -1520,6 +1568,7 @@ async function answerApi(
                 : automaticName(task),
           task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
+          ...(askedIn !== undefined && { startedIn: askedIn }),
         };
         if (body["sandboxProvider"] !== undefined) {
           if (!isSandboxProvider(body["sandboxProvider"])) {
@@ -1671,6 +1720,26 @@ async function answerApi(
         );
       }
       const agent = exports.Agent.getByName(id);
+      if (request.method === "POST" && action === "given") {
+        let given;
+        try {
+          given = parseGiven(await readOptionalJsonObject(request));
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        try {
+          await control.giveOnce(id, given);
+        } catch (error) {
+          const why = formatError(error);
+          return json(
+            {
+              error: `Nothing was handed over: ${why}. After an update, try again in a few minutes.`,
+            },
+            503,
+          );
+        }
+        return json({ ok: true });
+      }
       if (request.method === "POST" && action === "sharing") {
         const sharing = parseSharing((await readOptionalJsonObject(request))["sharing"]);
         if (sharing === undefined) {
@@ -1761,12 +1830,16 @@ async function answerApi(
         return json(await agent.transcript());
       }
       if (request.method === "GET" && action === "stream") {
-        return new Response(await agent.timelineStream(url.searchParams.get("deltas") === "1"), {
-          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-        });
+        const cursor = readTimelineCursor(url.searchParams);
+        return new Response(
+          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor),
+          {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          },
+        );
       }
       if (request.method === "GET" && action === "snapshot") {
-        return json(await agent.timelineSnapshot());
+        return json(await agent.timelineSnapshot(readTimelineCursor(url.searchParams)));
       }
       if (request.method === "GET" && action === "since-asked") {
         return json(await agent.sinceAsked());
@@ -2269,8 +2342,6 @@ async function answerApi(
 
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
-// agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
-const MAX_UPLOAD_BYTES = 25_000_000;
 
 /** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 async function uploadFile(
@@ -2284,22 +2355,24 @@ async function uploadFile(
   if (name === "") {
     return json({ error: "name is required" }, 400);
   }
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  const length = request.headers.get("content-length");
+  const size = Number(length);
+  if (length === null || !Number.isSafeInteger(size)) {
+    return json({ error: "content-length is required" }, 411);
   }
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  if (size > MOST_UPLOADED) {
+    return json({ error: tooLargeToSend(name) }, 413);
   }
   const id = crypto.randomUUID();
   const file = {
     id,
     name,
     contentType: request.headers.get("content-type") ?? "application/octet-stream",
-    size: bytes.byteLength,
+    size,
   };
   const r2Key = `files/${owner}/${id}`;
-  await env.FILES.put(r2Key, bytes, {
+  const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
+  await env.FILES.put(r2Key, body, {
     httpMetadata: { contentType: file.contentType },
     customMetadata: { owner, name },
   });

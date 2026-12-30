@@ -24,9 +24,9 @@ export const WHO_ALLOWS =
 export const MAP_PHOTOS_DEFAULT =
   "Display maps with images by default: include a real photo (`photoUrl` or `photo`) for every place when you build a map.";
 
-// agent-rule (not a user rule): 2026-12-29 — the owner agreed that a passing retry or a failure on base still needs an investigator.
+// agent-rule (not a user rule): 2026-12-30 — eight agents met one flaky test within an hour and only one looked into it; asked how to handle such failures, he agreed to "One thread each": an issue and a thread for each failure, and others see who is on it.
 export const INVESTIGATE_FAILED_CHECK =
-  "A green retry or a failure on base still needs an explanation. Verify a fix, investigate, or get a named agent to accept the reproduction. For an unexplained failure, put the revision, case, rerun, investigator and progress in feedback.";
+  "A green retry or a failure on base is still unexplained, and has often been a real fault. When your change is not the cause of a case without an issue, run the command shown with it: it opens the issue, where others see it, and gives you a task for agent_start. Start that thread, also when you found the cause and don't fix it here, then go on with your own work. A feedback report instead is read once a day. A case that somebody is on, or that main has fixed, needs no more from you.";
 
 // user-rule: 2026-12-29 — "wherever theg can show pics/video they should", of a question, a result and a fix that came without: "its relaly ahed for me to reorient myself but would be super simple with a visual"
 export const SHOW_IT =

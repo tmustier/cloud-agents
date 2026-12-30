@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import type { TimelineFile } from "../src/timeline.ts";
+import { MOST_UPLOADED, tooLargeToSend } from "../src/upload-limit.ts";
 import { api, fileUrl } from "./api.ts";
 import { fileChipsOf, isFileSending, placeFile } from "./draft.ts";
 import type { FileChip, Message } from "./draft.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
 import { checkOwner } from "./owner.ts";
 import { onForget } from "./kept.ts";
 import { keepUpload } from "./media.ts";
@@ -132,6 +133,9 @@ export async function startUpload(
       way.signal.throwIfAborted();
       const fitted = await fitting(source, way.signal);
       way.signal.throwIfAborted();
+      if (fitted.size > MOST_UPLOADED) {
+        throw new Error(`${tooLargeToSend(source.name)}, the most that can be sent.`);
+      }
       const file = await api.upload(
         fitted,
         way.signal,

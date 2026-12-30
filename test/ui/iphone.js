@@ -1,0 +1,130 @@
+/**
+ * What an iPhone does that Chrome doesn't, put in the preview before the page's own script: its keyboard covers the page
+ * instead of making it smaller, and a finger that has nothing to scroll pushes all of the page, which then goes on by
+ * itself for a second. How far and how long was measured on an iPhone simulator with iOS 27.
+ */
+{
+  const KEYBOARD_PX = 396;
+  const OPENS_MS = 100;
+  const SLOP_PX = 10;
+  const SPEED_MS = 50;
+  const FADES_MS = 330;
+  const REST_PX = 0.5;
+  const WRITTEN =
+    "textarea, [contenteditable='true'], input:not([type]), input:is([type='text'], [type='search'], [type='email'], [type='url'], [type='password'])";
+
+  function scrollerOf(target, isSideways) {
+    for (let up = target; up !== null && up !== document.body; up = up.parentElement) {
+      const style = getComputedStyle(up);
+      const overflow = isSideways ? style.overflowX : style.overflowY;
+      const room = isSideways ? up.scrollWidth - up.clientWidth : up.scrollHeight - up.clientHeight;
+      if (style.touchAction === "none") {
+        return undefined;
+      }
+      if (room >= 1 && (overflow === "auto" || overflow === "scroll")) {
+        return up;
+      }
+    }
+    return isSideways ? undefined : "page";
+  }
+  Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  // Its share sheet, which leaves nothing in the page.
+  navigator.canShare = () => true;
+  navigator.share = () => Promise.resolve();
+  const viewport = window.visualViewport;
+  let covered = 0;
+  let pushed = 0;
+  Object.defineProperties(viewport, {
+    height: { get: () => window.innerHeight - covered },
+    offsetTop: { get: () => pushed },
+    pageTop: { get: () => pushed },
+  });
+  const push = (to) => {
+    const next = Math.min(Math.max(to, 0), covered);
+    if (next !== pushed) {
+      pushed = next;
+      // The page hears of it a frame later, when it shows already.
+      requestAnimationFrame(() => viewport.dispatchEvent(new Event("scroll")));
+    }
+  };
+  window.scrollTo = () => push(0);
+
+  const follow = () =>
+    setTimeout(() => {
+      const next = document.activeElement?.matches(WRITTEN) === true ? KEYBOARD_PX : 0;
+      if (next !== covered) {
+        covered = next;
+        push(pushed);
+        viewport.dispatchEvent(new Event("resize"));
+      }
+    }, OPENS_MS);
+  document.addEventListener("focusin", follow);
+  document.addEventListener("focusout", follow);
+
+  let finger;
+  let glide = 0;
+  const moveBy = (what, isSideways, by) => {
+    if (what === "page") {
+      push(pushed + by);
+    } else {
+      what.scrollBy({ [isSideways ? "left" : "top"]: by, behavior: "instant" });
+    }
+  };
+  addEventListener("touchstart", ({ target, touches: [touch] }) => {
+    cancelAnimationFrame(glide);
+    finger = { target, x: touch.clientX, y: touch.clientY, trail: [] };
+  });
+  addEventListener("touchmove", (event) => {
+    const [touch] = event.touches;
+    if (finger === undefined || (finger.what === undefined && event.defaultPrevented)) {
+      finger = undefined;
+      return;
+    }
+    const across = finger.x - touch.clientX;
+    const down = finger.y - touch.clientY;
+    if (finger.what === undefined) {
+      if (Math.max(Math.abs(across), Math.abs(down)) < SLOP_PX) {
+        return;
+      }
+      finger.isSideways = Math.abs(across) > Math.abs(down);
+      finger.what = scrollerOf(finger.target, finger.isSideways);
+      if (finger.what === undefined) {
+        finger = undefined;
+        return;
+      }
+    }
+    const by = finger.isSideways ? across : down;
+    moveBy(finger.what, finger.isSideways, by);
+    finger.x = touch.clientX;
+    finger.y = touch.clientY;
+    finger.trail = [...finger.trail, { by, at: performance.now() }];
+  });
+  addEventListener("touchend", () => {
+    const { what, isSideways, trail = [] } = finger ?? {};
+    finger = undefined;
+    if (what === undefined) {
+      return;
+    }
+    const from = performance.now();
+    const late = trail.filter(({ at }) => from - at < SPEED_MS);
+    let speed = late.reduce((sum, { by }) => sum + by, 0) / SPEED_MS;
+    let last = from;
+    let at = pushed;
+    const step = (now) => {
+      const ms = Math.max(now - last, 0);
+      last = now;
+      speed *= Math.exp(-ms / FADES_MS);
+      at += speed * ms;
+      if (what === "page") {
+        // It knows nothing of the page having been put back.
+        push(at);
+      } else {
+        moveBy(what, isSideways, speed * ms);
+      }
+      if (Math.abs(speed) * FADES_MS > REST_PX) {
+        glide = requestAnimationFrame(step);
+      }
+    };
+    glide = requestAnimationFrame(step);
+  });
+}

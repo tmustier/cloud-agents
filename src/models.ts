@@ -53,6 +53,22 @@ function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<T
   };
 }
 
+/** `provider`, which a test copy asks through the service that lent it its key (`model-proxy.ts`). */
+function throughLender<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+  const { apiKey } = provider.auth;
+  if (apiKey === undefined) {
+    return provider;
+  }
+  const resolve: typeof apiKey.resolve = async (input) => {
+    const resolved = await apiKey.resolve(input);
+    const baseUrl = input.credential?.env?.["ANTHROPIC_BASE_URL"];
+    return resolved !== undefined && typeof baseUrl === "string"
+      ? { ...resolved, auth: { ...resolved.auth, baseUrl } }
+      : resolved;
+  };
+  return { ...provider, auth: { ...provider.auth, apiKey: { ...apiKey, resolve } } };
+}
+
 /** Pi's model providers, some asked in a way of our own. Those without chat models are left out. */
 export function modelProviders(): Array<Provider> {
   return builtinProviders()
@@ -60,7 +76,7 @@ export function modelProviders(): Array<Provider> {
     .map((provider) => {
       switch (provider.id) {
         case "anthropic": {
-          const cached = cachedForAnHour(provider);
+          const cached = throughLender(cachedForAnHour(provider));
           return {
             ...cached,
             auth: { ...(cached.auth.apiKey !== undefined && { apiKey: cached.auth.apiKey }) },

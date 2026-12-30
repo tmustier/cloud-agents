@@ -2,6 +2,7 @@ import type { Tree } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { useThePage } from "./page.rules.ts";
+import { isFingerPress } from "./press.ts";
 
 function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefined {
   if ("branches" in tree) {
@@ -27,18 +28,21 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
 
 /** Exact actions from a log, or the first available tap with a given label, in order. */
 export function replay(steps: ReadonlyArray<string>) {
-  const pressed = extract(
-    ({ lastAction, window }) =>
-      lastAction === "Back" ||
-      (lastAction !== null &&
-        typeof lastAction === "object" &&
-        "Custom" in lastAction &&
-        window.lastPress !== undefined),
-  );
+  const pressed = extract(({ lastAction, window }) => ({
+    back: lastAction === "Back",
+    finger: isFingerPress(lastAction),
+    landed: window.lastPress !== undefined,
+    documentStarted: window.performance.timeOrigin,
+  }));
   const complete = registerCustomAction("ReplayComplete", () => Promise.resolve());
   let next = 0;
+  let previousDocument: number | undefined;
   return actions(() => {
-    if (pressed.current) {
+    const { back, finger, landed, documentStarted } = pressed.current;
+    // A full navigation, even to the same URL after sign-in, replaces the window that recorded the press.
+    const navigated = previousDocument !== undefined && previousDocument !== documentStarted;
+    previousDocument = documentStarted;
+    if (back || (finger && (landed || navigated))) {
       next++;
     }
     if (next === steps.length) {

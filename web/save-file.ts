@@ -1,8 +1,9 @@
+import { blobNow } from "./media.ts";
 import { checkOwner, fetchForOwner } from "./owner.ts";
 import { useRef, useState } from "react";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 
 // agent-default (not a user rule): 2026-12-30 — how long the address of a saved file holds; Firefox reads it late.
 const REVOKE_MS = 40_000;
@@ -43,6 +44,10 @@ async function handOver(file: File): Promise<"done" | "needs another press"> {
 }
 
 export async function fetchFile(url: string, name: string): Promise<File> {
+  const kept = blobNow(url);
+  if (kept !== undefined) {
+    return new File([kept], name, { type: kept.type });
+  }
   const response = await fetchForOwner(url);
   if (!response.ok) {
     throw new Error("This file couldn’t be loaded.");

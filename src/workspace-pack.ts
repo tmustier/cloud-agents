@@ -28,11 +28,11 @@ export function workspaceChanges(
   folder: string,
   marker: string,
   project: boolean,
-  slot: number,
+  id: string,
   wholeMachine: boolean,
 ): string {
   return `
-cd ${folder} && [[ -f ${marker} ]] && mapfile -t saved < ${marker} && [[ "\${saved[0]}" = ${slot} ]] || exit 1
+cd ${folder} && [[ -f ${marker} ]] && mapfile -t saved < ${marker} && [[ "\${saved[0]}" = ${id} ]] || exit 1
 prune=()
 ${
   wholeMachine
@@ -57,20 +57,56 @@ export function packWorkspace(
   folder: string,
   marker: string,
   project: boolean,
-  slot: number,
+  id: string,
 ): string {
-  // GNU tar exits with 1 when a file changed while it read it. Save that archive but don't reuse it.
+  return `
+${beginBackup(folder, marker, project, id)}
+${packArchive(marker, `printf '%s\\n' "$excluded"`)}`;
+}
+
+function beginBackup(folder: string, marker: string, project: boolean, id: string): string {
   return `
 mkdir -p ${folder} && cd ${folder} && touch ${marker}.start || exit
 ${workspaceExclusions(project)}
 excluded=$(exclusions) || exit
-{ echo ${slot} && if [[ -n "$excluded" ]]; then printf '%s\\n' "$excluded"; fi; } > ${marker}.new && touch -r ${marker}.start ${marker}.new || exit
+{ echo ${id} && if [[ -n "$excluded" ]]; then printf '%s\\n' "$excluded"; fi; } > ${marker}.new && touch -r ${marker}.start ${marker}.new || exit`;
+}
+
+function packArchive(marker: string, exclude: string): string {
+  // GNU tar exits with 1 when a file changed while it read it. Save that archive but don't reuse it.
+  return `
 exec 3> >(bytes=$(wc -c) && printf '\\narchive-bytes:%s\\n' "$bytes" >&2) || exit
 counter=$!
-nice -n 10 tar --anchored --no-wildcards --exclude-from=<(printf '%s\\n' "$excluded") -cf - . | nice -n 10 zstd -1 -q | tee /dev/fd/3
+nice -n 10 tar --anchored --no-wildcards --exclude-from=<(${exclude}) -cf - . | nice -n 10 zstd -1 -q | tee /dev/fd/3
 codes=("\${PIPESTATUS[@]}")
 exec 3>&-
 wait "$counter" || exit
 if [ "\${codes[0]}" = 1 ]; then rm -f ${marker}.new; fi
 [ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && [ "\${codes[2]}" = 0 ]`;
+}
+
+/**
+ * Begins a backup that keeps larger files apart: prints them, as `workspace-files.py scan` does, given as $1. Fails
+ * without a Python to run it.
+ */
+export function scanWorkspace(
+  folder: string,
+  marker: string,
+  project: boolean,
+  id: string,
+  cache: string,
+  smallest: number,
+  most: number,
+): string {
+  return `
+${beginBackup(folder, marker, project, id)}
+printf '%s\\n' "$excluded" > ${marker}.excluded || exit
+printf '%s\\n' "$excluded" | nice -n 10 python3 -I -c "$1" scan ${cache} ${smallest} ${most}`;
+}
+
+/** Packs the rest of a backup that scanWorkspace began, leaving out the files named on stdin. */
+export function packRest(folder: string, marker: string): string {
+  return `
+cd ${folder} && pieces=$(cat) && excluded=$(cat ${marker}.excluded) || exit
+${packArchive(marker, `printf '%s\\n' "$excluded" "$pieces" | grep -v '^$'`)}`;
 }

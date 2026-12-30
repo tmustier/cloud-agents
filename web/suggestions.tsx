@@ -1,9 +1,9 @@
 import { Composer } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import type { MessageChip } from "./draft.ts";
-import { problemOf } from "./hooks.ts";
 
 export type Command = { name: string; label: string; run: () => void };
 

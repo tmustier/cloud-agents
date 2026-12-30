@@ -20,6 +20,9 @@ type StepsSnapshot = {
 export function NextSteps({
   replies,
   about,
+  reserved,
+  ready,
+  catchingUp,
   busy,
   onArchive,
   onEdit,
@@ -28,6 +31,11 @@ export function NextSteps({
   replies: ReadonlyArray<string>;
   /** The entry they answer, which tells one question from the next. */
   about: number | undefined;
+  /** Space while the first view is placed, before the end may count as seen. */
+  reserved: boolean;
+  /** The live feed confirms that this is still the visible end. */
+  ready: boolean;
+  catchingUp: boolean;
   busy: boolean;
   /** Offered once all the agent committed is as far as it can get; it also moves on. */
   onArchive: (() => Promise<void>) | undefined;
@@ -58,7 +66,8 @@ export function NextSteps({
   const archive = busy || isAnswered ? undefined : onArchive;
   const hasArchive = archive !== undefined;
   const hasContent = offered.length > 0 || hasArchive || problem !== undefined;
-  const { mounted, shown } = usePresence(hasContent, EXIT_MS);
+  const keepOpen = useRetained(hasContent || undefined, catchingUp && !busy);
+  const { mounted, shown } = usePresence(keepOpen === true, EXIT_MS);
   const currentView = useMemo<StepsSnapshot | undefined>(
     () => (hasContent ? { offered, hasArchive } : undefined),
     [hasContent, offered, hasArchive],
@@ -68,7 +77,12 @@ export function NextSteps({
     return null;
   }
   return (
-    <div className="next-wrap" data-open={shown ? "" : undefined} inert={!hasContent}>
+    <div
+      className="next-wrap"
+      data-open={shown ? "" : undefined}
+      data-reserved={reserved ? "" : undefined}
+      inert={!hasContent || reserved || catchingUp}
+    >
       <div className="next-inner">
         <div className="next">
           <Notice problem={problem} />
@@ -78,7 +92,7 @@ export function NextSteps({
                 key={reply}
                 type="button"
                 className="step"
-                disabled={pending || !hasContent}
+                disabled={pending || !hasContent || !ready}
                 onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
               >
                 {AT_ONCE.has(reply) && <SendIcon />}
@@ -89,7 +103,7 @@ export function NextSteps({
               <button
                 type="button"
                 className="step"
-                disabled={pending || !hasContent}
+                disabled={pending || !hasContent || !ready}
                 onClick={() => archive !== undefined && void run(archive)}
               >
                 Archive

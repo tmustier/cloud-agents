@@ -2,8 +2,8 @@ import { Fragment } from "react";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import type { ApprovalPrompt } from "../src/approvals.ts";
 import { AgentLink } from "./agent-link.tsx";
-import { api } from "./api.ts";
-import { useReadFor } from "./hooks.ts";
+import { answers } from "./answers.ts";
+import { useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { useWorkspace } from "./workspace.ts";
 
@@ -38,7 +38,7 @@ export function ApprovalDetails({
   tool: string;
 }) {
   const workspace = useWorkspace();
-  const { value, problem } = useReadFor(`${agent}/${entry}`, () => api.decisions(agent, entry));
+  const { value, problem } = useAnswer(answers.decisions(`${agent}/${entry}`));
   if (problem !== undefined) {
     return <Notice problem={problem} />;
   }

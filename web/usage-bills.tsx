@@ -42,15 +42,18 @@ const serviceName = (service: string): string => SERVICES.get(service) ?? servic
 /** What the owner is charged for a month, by service, agent and project. */
 export function UsageBills({
   agents,
-  read: { month, setMonth, months: all, known, problem, refresh },
+  read: { month, setMonth, months: all, read },
+  isWaiting,
 }: {
   agents: ReadonlyArray<AgentRow>;
   read: BillsRead;
+  /** Whether `agents` are still to come, without which the figures have no names. */
+  isWaiting: boolean;
 }) {
   const months = all.slice(-MONTHS);
   return (
     <>
-      {months.length > 1 && (
+      {months.length > 1 && !isWaiting && (
         <Choices
           label="Month"
           options={months.map((one) => ({ value: one, label: shortMonth.format(firstOf(one)) }))}
@@ -59,22 +62,22 @@ export function UsageBills({
         />
       )}
       <ReadAgain
-        of={{ value: known, problem, refresh }}
+        of={isWaiting ? { ...read, value: undefined } : read}
         cover={
           <BillsCover
             month={month}
             name={monthName.format(firstOf(month))}
-            hasMonths={months.length > 0}
+            hasMonths={months.length > 0 && !isWaiting}
           />
         }
       />
-      {known !== undefined && (
+      {read.value !== undefined && !isWaiting && (
         <Report
           key={month}
-          bills={known.bills}
+          bills={read.value}
           agents={agents}
-          refresh={refresh}
-          byAgent={known.isWhole ? "read" : problem === undefined ? "loading" : "missing"}
+          refresh={read.refresh}
+          byAgent={read.isWhole ? "read" : read.problem === undefined ? "loading" : "missing"}
         />
       )}
     </>

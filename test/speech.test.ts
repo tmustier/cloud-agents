@@ -15,7 +15,7 @@ import { webRefusal } from "../src/web.ts";
 import { Pcm16kResampler } from "../web/voice/barge-in.ts";
 import { Interruption, isEcho, meaningful } from "../web/voice/interruption.ts";
 import { bargeInPhase, echoCancellationFor } from "../web/voice/policy.ts";
-import { AGENT_AUDIO, parseRoomFrame } from "../web/voice/protocol.ts";
+import { AGENT_AUDIO, parseRoomFrame, sendMicrophone, speechParts } from "../web/voice/protocol.ts";
 import { isStopCommand, speakable, SpeechChunker } from "../web/voice/speech-text.ts";
 
 const origin = "https://agents.example";
@@ -142,6 +142,26 @@ describe("voice client pipeline", () => {
     expect(interruption.final("actually check the other file").text).toBe(
       "actually check the other file",
     );
+  });
+
+  it("sends the full second before an interruption in frames the room accepts", () => {
+    const send = vi.fn<(frame: Int16Array) => void>();
+    const audio = Int16Array.from({ length: 16_000 }, (_, index) => index - 8000);
+    sendMicrophone({ send }, audio);
+    const frames = send.mock.calls.map(([frame]) => frame);
+    expect(frames.map((frame) => frame.byteLength)).toEqual([16_000, 16_000]);
+    expect(frames.flatMap((frame) => [...frame])).toEqual([...audio]);
+  });
+
+  it("keeps all the words in long sentences without splitting a surrogate pair", () => {
+    const long = "y".repeat(1999) + "🎧";
+    const text = `Hello ${long} world`;
+    const parts = [...speechParts(text)];
+    expect(parts).toEqual(["Hello", "y".repeat(1999), "🎧 world"]);
+    for (const part of parts) {
+      const command = JSON.stringify({ type: "speak", id: "abc-1", text: part });
+      expect(filterRoomCommand(command)).toBe(command);
+    }
   });
 
   it("picks echo cancellation based on audio outputs and parses binary frames", () => {

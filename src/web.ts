@@ -1,7 +1,6 @@
+import { pageAt } from "./page-route";
 import type { PortalPlace } from "./portals";
 
-const PAGE =
-  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|file\/[\w-]{1,100}|portal\/\d{1,5}))?$)/;
 const FILE =
   /^\/(?:assets\/(?:[\w.-]+\/)?[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js|THIRD-PARTY-NOTICES\.txt)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
@@ -21,7 +20,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|app-events|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender|sign-in))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|app-events|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/(?:accounts|sender|sign-in))?|projects|profiles|providers|said(?:\/[\w-]{1,100}\/\d{1,3})?|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project|given))$`,
     ),
   ],
   [
@@ -52,7 +51,7 @@ const cacheOf = (path: string): string =>
       : "no-store";
 
 /** Of the script in `index.html` that sets the page's colours and lets the opening cloud squish before the bundle loads. */
-export const FIRST_SCRIPT = "sha256-qHJoZrY6riygN/bCIGtlmPYVyyph7ti+bcvg0XPhcGk=";
+export const FIRST_SCRIPT = "sha256-ir6CmGNPgz4UIyY4ZdOPK7eWGunekKWydJnOQGrRtBk=";
 
 const PAGE_HEADERS = {
   "content-security-policy": [
@@ -74,15 +73,16 @@ const PAGE_HEADERS = {
 };
 
 export type WebRequest =
-  | { kind: "page" }
+  | { kind: "page"; chatId?: string }
   | { kind: "file" }
   | { kind: "portal"; place: PortalPlace; path?: string }
   | { kind: "api"; url: URL };
 
 /** What of the browser's page `url` asks for; undefined for the token API. */
 export function webRequest(url: URL, hasPortals = false): WebRequest | undefined {
-  if (PAGE.test(url.pathname)) {
-    return { kind: "page" };
+  const page = pageAt(url.pathname);
+  if (page !== undefined) {
+    return { kind: "page", chatId: page.id };
   }
   if (FILE.test(url.pathname)) {
     return { kind: "file" };

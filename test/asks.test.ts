@@ -33,6 +33,10 @@ const secretQuestion = (secret: JsonObject) => ({
   questions: [{ question: "Add your Limrun key", secret }],
 });
 
+const fillQuestion = (fill: JsonObject, more: JsonObject = {}) => ({
+  questions: [{ question: "Sign in?", fill, ...more }],
+});
+
 describe("questions to an agent's owner", () => {
   it("reads several, each with its options and the agent's pick", () => {
     const read = asks({
@@ -120,6 +124,36 @@ describe("questions to an agent's owner", () => {
     ];
     for (const [of, says] of wrong) {
       expect(() => asks({ questions: [{ question: "Add it", ...of }] })).toThrow(says);
+    }
+  });
+
+  it("asks to fill in a page, with what the agent would put there but never a password", () => {
+    const letters = { label: "Letters in the picture", kind: "text" };
+    const fill: JsonObject = {
+      site: "https://Accounts.Example.com/signin?x=1",
+      fields: [
+        { ...letters, value: "rodimet" },
+        { label: "Password", kind: "password" },
+      ],
+    };
+    const before = asks(fillQuestion(fill));
+    expect(before[0]?.fill).toEqual({ ...fill, site: "accounts.example.com" });
+    expect(asksText(before)).toContain("Open the conversation to fill it in there.");
+    expect(asks(fillQuestion(fill), before)[0]?.id).toBe(before[0]?.id);
+    const read = { ...fill, fields: [{ ...letters, value: "rodinet" }] };
+    expect(asks(fillQuestion(read), before)[0]?.id).not.toBe(before[0]?.id);
+    const field = { label: "Password", kind: "password" };
+    const wrong: Array<[JsonObject, string, JsonObject?]> = [
+      [{ fields: [field] }, "needs the site"],
+      [{ site: "example.com", fields: [] }, "1 to 6 fields"],
+      [{ site: "example.com", fields: [{ kind: "text" }] }, "needs a label"],
+      [{ site: "example.com", fields: [{ label: "PIN", kind: "pin" }] }, "kind is password"],
+      [{ site: "example.com", fields: [{ ...field, value: "x" }] }, "hidden from you"],
+      [{ site: "example.com", fields: [field, { ...field, label: "password " }] }, "differ"],
+      [fill, "no options", { options: [{ label: "Yes" }, { label: "No" }] }],
+    ];
+    for (const [one, says, more] of wrong) {
+      expect(() => asks(fillQuestion(one, more))).toThrow(says);
     }
   });
 

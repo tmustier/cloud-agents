@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { go } from "./hooks.ts";
+import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how far the + moves before it is dragged rather than pressed.
 const DRAG_PX = 8;
@@ -8,8 +9,6 @@ const DRAG_PX = 8;
 const DRAG_TOUCH_PX = 28;
 // agent-default (not a user rule): 2026-12-28 — how far beside the + a finger may lift and still have pressed it.
 const NEAR_PX = 16;
-// agent-default (not a user rule): 2026-12-28 — how soon after a press the click that a browser makes of it may come.
-const CLICK_MS = 500;
 // agent-default (not a user rule): 2026-12-27 — how near the list's top or bottom a dragged + scrolls it, and how far each frame.
 const EDGE_PX = 56;
 const EDGE_STEP_PX = 10;
@@ -37,13 +36,14 @@ function dropAt(x: number, y: number): HTMLElement | undefined {
  * new agent there starts. A press runs `onPress`, also when the finger slid a little.
  */
 export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () => void) {
-  const settledAt = useRef(-Infinity);
+  const spent = useRef(false);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0 || !event.isPrimary) {
         return;
       }
+      spent.current = false;
       const button = event.currentTarget;
       const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
       const from = button.getBoundingClientRect();
@@ -98,15 +98,15 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         if (!drops) {
           return;
         }
+        spent.current = isDragging || pointerType !== "mouse";
+        if (spent.current) {
+          spendClick();
+        }
         if (isDragging && address !== undefined) {
-          settledAt.current = performance.now();
           go(address);
-        } else if ((isDragging || pointerType !== "mouse") && isAt(from, at.x, at.y)) {
+        } else if (spent.current && isAt(from, at.x, at.y)) {
           // A browser makes no click of a touch that slid, so a finger's press is told by where it lifts.
-          settledAt.current = performance.now();
           onPress();
-        } else if (isDragging) {
-          settledAt.current = performance.now();
         }
       };
       const move = (moved: PointerEvent) => {
@@ -158,7 +158,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
 
   const onClick = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
-      if (performance.now() - settledAt.current < CLICK_MS) {
+      if (spent.current && event.detail !== 0) {
         event.preventDefault();
         return;
       }

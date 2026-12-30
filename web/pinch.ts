@@ -34,6 +34,7 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
     const { across, down, at } = anchor.current;
     anchor.current = undefined;
     element.style.removeProperty("transform");
+    element.style.removeProperty("will-change");
     const { left, top, width, height } = element.getBoundingClientRect();
     view.scrollBy(left + across * width - at.x, top + down * height - at.y);
   }, [zoom, view, element]);
@@ -52,6 +53,7 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
     const settle = (next: number, to: Anchor) => {
       if (next === now.current) {
         element.style.removeProperty("transform");
+        element.style.removeProperty("will-change");
       } else {
         anchor.current = to;
         setZoom(next);
@@ -65,6 +67,10 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
       event.preventDefault();
       from = { spread: spreadOf(event.touches), ...anchorAt(at) };
       last = undefined;
+      // Without this, Safari draws all of `element` anew for each step.
+      element.style.willChange = "transform";
+      // The first finger may have begun to scroll, which a second one can't call off.
+      view.style.overflow = "hidden";
       element.style.transformOrigin = `${from.across * 100}% ${from.down * 100}%`;
     };
     const move = (event: TouchEvent) => {
@@ -78,8 +84,9 @@ export function usePinch(view: HTMLElement | null, element: HTMLElement | null):
       element.style.transform = `translate(${at.x - from.at.x}px, ${at.y - from.at.y}px) scale(${by})`;
     };
     const end = () => {
-      if (from !== undefined && last !== undefined) {
-        settle(now.current * last.by, { ...from, at: last.at });
+      if (from !== undefined) {
+        view.style.removeProperty("overflow");
+        settle(now.current * (last?.by ?? 1), { ...from, at: last?.at ?? from.at });
       }
       from = undefined;
       last = undefined;

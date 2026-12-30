@@ -1,5 +1,13 @@
+import { isSameRepo } from "./secrets";
+
 /** A throwaway copy of this Worker, deployed to try a change with real agents. */
 export type TestCopy = { worker: string; token: string };
+
+/** The repository of this Worker. Agents in others have no test copies of it. */
+export const SERVICE_REPO = "tmustier/cloud-agents";
+
+export const isServiceRepo = (repo: string | undefined): boolean =>
+  repo !== undefined && isSameRepo(repo, SERVICE_REPO);
 
 export type LendResult = { ok: true; expires: number } | { ok: false; error: string };
 

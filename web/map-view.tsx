@@ -1,17 +1,14 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  distanceMeters,
-  formatDistance,
-  googleMapsHref,
-  mapAnswerText,
-  parseMapView,
-} from "../src/map-view.ts";
-import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
+import { distanceMeters, formatDistance, googleMapsHref, mapAnswerText } from "../src/map-view.ts";
+import type { MapCategory, MapPlace } from "../src/map-view.ts";
+import { answers as known } from "./answers.ts";
+import { useAnswer } from "./hooks.ts";
+import { measureView, ViewCover } from "./view-cover.tsx";
 import { fileUrl } from "./api.ts";
-import { fetchForOwner } from "./owner.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
-import { open as openPicture } from "./pictures.tsx";
+import { open as openPicture, VisibleImage } from "./pictures.tsx";
+import { glideRow } from "./row-glide.ts";
 import { pinColor, SlippyMap } from "./slippy-map.tsx";
 import type { CenterTarget, UserLocation } from "./slippy-map.tsx";
 
@@ -153,8 +150,7 @@ function MapScreen({
   updatedBy?: string | undefined;
 }) {
   const answers = useContext(LiveAnswersContext);
-  const [spec, setSpec] = useState<MapViewSpec>();
-  const [problem, setProblem] = useState<string>();
+  const { value: spec, problem } = useAnswer(known.mapView(fileUrl(id, shared)));
   const [activeDay, setActiveDay] = useState<string>("all");
   const [activeTag, setActiveTag] = useState<string>("all");
   const [view, setView] = useState<"map" | "list">("map");
@@ -193,33 +189,6 @@ function MapScreen({
       }
     };
   }, []);
-
-  useEffect(() => {
-    const request = new AbortController();
-    fetchForOwner(fileUrl(id, shared), { signal: request.signal })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Could not load map (${response.status})`);
-        }
-        const json: unknown = await response.json();
-        const parsed = parseMapView(json);
-        if ("error" in parsed) {
-          throw new Error(parsed.error);
-        }
-        if (!request.signal.aborted) {
-          setSpec(parsed.spec);
-          setSelectedId(parsed.spec.places[0]?.id);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!request.signal.aborted) {
-          setProblem(error instanceof Error ? error.message : "Could not load map");
-        }
-      });
-    return () => {
-      request.abort();
-    };
-  }, [id, shared]);
 
   useEffect(() => {
     if (answers === undefined) {
@@ -460,16 +429,12 @@ function MapScreen({
   if (problem !== undefined) {
     return (
       <section id={`view-${id}`} className="map-view map-view-empty" aria-label={name}>
-        <p className="quiet">{problem}</p>
+        <p className="quiet">{problem.text}</p>
       </section>
     );
   }
   if (spec === undefined) {
-    return (
-      <section id={`view-${id}`} className="map-view map-view-loading" aria-label={name}>
-        <div className="map-skeleton" />
-      </section>
-    );
+    return <ViewCover id={id} kind="map" />;
   }
 
   const jumpToLatest = () => {
@@ -515,7 +480,7 @@ function MapScreen({
   const renderFilters = () => (
     <>
       {spec.days !== undefined && spec.days.length > 0 && (
-        <div className="map-pills" role="tablist" aria-label="Days">
+        <div ref={glideRow} className="map-pills" role="tablist" aria-label="Days">
           <button
             type="button"
             role="tab"
@@ -562,7 +527,7 @@ function MapScreen({
         <p className="map-day-summary quiet">{activeDayObj.summary}</p>
       )}
       {tags.length > 0 && (
-        <div className="map-pills" role="group" aria-label="Filter places">
+        <div ref={glideRow} className="map-pills" role="group" aria-label="Filter places">
           <button
             type="button"
             className="map-pill"
@@ -644,7 +609,7 @@ function MapScreen({
                 aria-label={`View photo of ${place.name}`}
                 onClick={openPicture}
               >
-                <img
+                <VisibleImage
                   src={fileUrl(firstPhoto.fileId, shared)}
                   alt={firstPhoto.caption ?? place.name}
                   loading="lazy"
@@ -744,7 +709,7 @@ function MapScreen({
               aria-label={`View photo of ${place.name}`}
               onClick={openPicture}
             >
-              <img
+              <VisibleImage
                 src={fileUrl(firstPhoto.fileId, shared)}
                 alt={firstPhoto.caption ?? place.name}
                 loading="lazy"
@@ -965,7 +930,7 @@ function MapScreen({
                     aria-haspopup="dialog"
                     onClick={openPicture}
                   >
-                    <img
+                    <VisibleImage
                       src={fileUrl(photo.fileId, shared)}
                       alt={photo.caption ?? `${place.name} photo ${index + 1}`}
                     />
@@ -1157,7 +1122,7 @@ function MapScreen({
 
   return (
     <>
-      <section id={`view-${id}`} className="map-view" aria-label={spec.title}>
+      <section ref={measureView} id={`view-${id}`} className="map-view" aria-label={spec.title}>
         {updatedBy !== undefined && (
           <div className="map-older-banner">
             <span className="quiet">Older version · Updated below</span>

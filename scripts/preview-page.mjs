@@ -3,20 +3,25 @@
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
+// PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
+// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
-import { signInPage } from "../src/sign-in-page.ts";
+import { overduePage, signInPage } from "../src/sign-in-page.ts";
 import { sinceAsked } from "../src/since-asked.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
@@ -24,7 +29,6 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
-const SIGN_IN_PORT = port + 1;
 const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
 process.on("SIGTERM", () => process.exit());
@@ -51,6 +55,15 @@ execFileSync(
     stdio: "inherit",
   },
 );
+
+if (process.env.PREVIEW_IPHONE !== undefined) {
+  const index = join(folder, "index.html");
+  const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -118,6 +131,10 @@ const PREVIEW_MODELS = [
   "openai-codex/gpt-6.3-astra",
   "anthropic/claude-haiku-5-5",
 ];
+const MODELS_OF_SCRIPTED_CHECKS = new Set([
+  "anthropic/claude-sonnet-5-6",
+  "anthropic/claude-haiku-5-5",
+]);
 let previewModelIndex = 0;
 
 function agent(id, name, ago, more = {}) {
@@ -132,6 +149,8 @@ function agent(id, name, ago, more = {}) {
     name,
     task: `${name}, please.`,
     model,
+    ...(more.parentId === undefined &&
+      !MODELS_OF_SCRIPTED_CHECKS.has(model) && { startedIn: "page" }),
     createdAt: now - ago - HOUR,
     updatedAt: now - ago,
     status: "idle",
@@ -281,6 +300,28 @@ const agents = [
             header: "Authorization: Bearer {secret}",
           },
           link: "https://console.limrun.com/keys",
+        },
+      },
+    ],
+  }),
+  agent("fill", "Library loans", 3 * MINUTE, {
+    unread: true,
+    needsYou: "question",
+    activity: "Asks you to sign in to the library",
+    replies: [],
+    asks: [
+      {
+        id: "library",
+        question: "Sign in to the library as ada@example.com?",
+        why: "It wants your password, which I don't have.",
+        options: [],
+        shows: drawn("library-sign-in", "sign-in.svg"),
+        fill: {
+          site: "library.example.com",
+          fields: [
+            { label: "Letters in the picture", kind: "text", value: "rodimet" },
+            { label: "Password", kind: "password" },
+          ],
         },
       },
     ],
@@ -678,8 +719,13 @@ const agents = [
   }),
 ].filter(({ id }) => only === undefined || only.includes(id));
 
+const recordsTo = process.env.PREVIEW_RECORDS;
 const workspace = {
-  me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
+  me: {
+    owner: "ada",
+    role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin",
+    ...(recordsTo !== undefined && { recordsUse: true }),
+  },
   sharing: "private",
   members: [
     { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
@@ -934,6 +980,14 @@ const PREVIEW_FILES = new Map([
         )
         .join(""),
     ),
+  ],
+  [
+    "library-sign-in",
+    {
+      name: "Sign-in.svg",
+      type: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 330" font-family="sans-serif" font-size="22" fill="#223"><path fill="#fff" d="M0 0h700v330H0z"/><path fill="#e8eaf0" d="M0 0h700v44H0z"/><text x="20" y="30">library.example.com</text><text x="40" y="98" font-size="30" font-weight="700">Welcome back</text><g font-family="serif" font-style="italic" font-size="44" fill="#356"><text x="44" y="160" rotate="8 -6 9 -9 5 -5 8" letter-spacing="9">rodimet</text></g><g fill="none" stroke="#99a" stroke-width="2"><rect x="300" y="120" width="360" height="52" rx="8"/><rect x="40" y="226" width="620" height="60" rx="8"/></g><path stroke="#356" stroke-width="2" d="M40 150l210-14"/><text x="40" y="212">Password</text></svg>`,
+    },
   ],
   [
     "forecast-line",
@@ -2505,6 +2559,7 @@ const READS = {
   },
 };
 const WRITES = {
+  given: () => {},
   skip: (one, { ids }) => {
     if (!one.asks?.length) {
       return;
@@ -3123,7 +3178,12 @@ async function answer(method, path, body, query) {
     return usageReport(Number(query.get("days")));
   }
   if (kind === "search") {
-    return search(query.get("q") ?? "");
+    const text = query.get("q") ?? "";
+    const tasks = query.get("tasks");
+    const found = tasks === "only" ? [] : search(text);
+    return tasks === null
+      ? found
+      : { found, ids: matching(agents.map(withEnd), text).map(({ id }) => id) };
   }
   if (kind === "repositories") {
     return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));
@@ -3151,11 +3211,18 @@ async function answer(method, path, body, query) {
       ({ connect }) => connect?.connector === id && connect.purpose === body.for,
     );
     if (ask !== undefined) {
+      const address = signInServer.address();
+      const goesThere = body.returns !== true || process.env.PREVIEW_SIGN_IN !== undefined;
+      if (goesThere && address === null) {
+        return { error: "The preview's sign-in page is unavailable." };
+      }
       WRITES.skip(one, { ids: [ask.id] });
       one.activity = "Signed in on the preview";
       add(one, (key) => answered(key, one.activity, Date.now()));
+      const chat = `/a/${one.id}`;
+      const returns = body.returns === true ? chat : "";
       return {
-        authUrl: body.returns === true ? `/a/${one.id}` : `http://localhost:${SIGN_IN_PORT}/`,
+        authUrl: goesThere ? `http://127.0.0.1:${address.port}/?returns=${returns}` : chat,
       };
     }
   }
@@ -3175,7 +3242,10 @@ async function answer(method, path, body, query) {
   }
   if (kind === "list") {
     goOn();
-    return listSince(query.get("since"));
+    const list = listSince(query.get("since"));
+    return query.get("tasks") === "preview"
+      ? { ...list, agents: list.agents.map(compactTask) }
+      : list;
   }
   if (kind === "approvals") {
     if (method === "POST" && body.reason?.includes("fail")) {
@@ -3350,6 +3420,12 @@ const serve = async (request, response) => {
       setTimeout(resolve, slowMs);
     });
     const path = pathname.slice("/api".length);
+    if (recordsTo !== undefined && path === "/app-events" && request.method === "POST") {
+      const lines = (body.events ?? []).map((event) => `${JSON.stringify(event)}\n`);
+      appendFileSync(recordsTo, lines.join(""));
+      response.writeHead(204).end();
+      return;
+    }
     const tile = parseTileRequest(path.split("/").filter(Boolean));
     if (tile !== undefined && request.method === "GET") {
       const tileResponse = await tileAnswer(tile);
@@ -3392,6 +3468,11 @@ const serve = async (request, response) => {
     if (readOne !== undefined) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(snapshotOf(readOne)));
+      return;
+    }
+    if (/^\/agents\/[\w-]+\/profile$/.test(path)) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ profile: null }));
       return;
     }
     const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];
@@ -3438,31 +3519,49 @@ const serve = async (request, response) => {
 };
 
 /** A service that asks to be allowed at the end of a long page, as Google does, and what comes after that. */
+const usedSignIns = new Set();
 const serveSignIn = (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
-  response.setHeader("content-type", "text/html; charset=utf-8");
+  const returns = searchParams.get("returns") ?? "";
+  const show = (status, page) => {
+    response.writeHead(status, { "content-type": "text/html; charset=utf-8" });
+    response.end(page);
+  };
   if (pathname !== "/connectors/callback") {
-    response.end(
-      `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in</title><body style="font: 17px system-ui; padding: 24px"><h1>Allow agents?</h1><p style="height: 1200px">Scroll down.</p><p><a href="/connectors/callback">Allow</a></p><p><a href="/connectors/callback?error=Its+owner+said+no.">Refuse</a></p>`,
+    const back = `/connectors/callback?${new URLSearchParams({ returns, state: randomUUID() })}`;
+    show(
+      200,
+      `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in</title><body style="font: 17px system-ui; padding: 24px"><h1>Allow agents?</h1><p style="height: 1200px">Scroll down.</p><p><a href="${back.replaceAll("&", "&amp;")}">Allow</a></p><p><a href="${back.replaceAll("&", "&amp;")}&amp;error=Its+owner+said+no.">Refuse</a></p>`,
     );
     return;
   }
-  const worked = !searchParams.has("error");
-  response.statusCode = worked ? 200 : 400;
-  response.end(
+  const app = `http://localhost:${server.address().port}`;
+  const where = { settings: `${app}/settings`, isOver: returns === "" };
+  const state = searchParams.get("state");
+  if (state === null || usedSignIns.has(state)) {
+    show(400, overduePage(where));
+    return;
+  }
+  usedSignIns.add(state);
+  const error = searchParams.get("error");
+  if (error === null && returns !== "") {
+    response.writeHead(303, { location: `${app}${returns}` }).end();
+    return;
+  }
+  show(
+    error === null ? 200 : 400,
     signInPage({
-      worked,
-      title: worked ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
-      detail: worked ? "The agent that asked has been told." : searchParams.get("error"),
-      settings: `http://localhost:${port}/settings`,
-      isOver: !searchParams.has("returns"),
+      ...where,
+      worked: error === null,
+      title: error === null ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
+      detail: error ?? "The agent that asked has been told.",
     }),
   );
 };
-// At an address of its own, so that an iPhone lays it over the app, as it does with a real one.
-createServer(serveSignIn)
+// At a host of its own, so that a phone puts its bar over it, as it does with a real one.
+const signInServer = createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
-  .listen(SIGN_IN_PORT);
+  .listen(port === 0 ? 0 : port + 1);
 
 const server = createServer((request, response) => void serve(request, response));
 server.listen(port, () => console.log(`http://localhost:${server.address().port}`));

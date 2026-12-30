@@ -28,6 +28,40 @@ export function withOldBackups(sql: StoredSql, owner: string, now: number): Arra
     .map(({ id }) => id);
 }
 
+// agent-default (not a user rule): 2026-12-30 — time for an archived agent's sandbox to stop and take its last backup.
+export const ARCHIVE_SETTLED_MS = 3_600_000;
+
+/** The archived agents that may still keep the backup before their latest, those longest archived first. */
+export function withEarlierBackups(sql: StoredSql, owner: string, now: number): Array<string> {
+  return sql
+    .exec<{ id: string }>(
+      `SELECT id FROM agents WHERE owner = ? AND archived_at < ?
+         AND (backups_deleted_at IS NULL OR backups_deleted_at < archived_at)
+         AND (backups_thinned_at IS NULL OR backups_thinned_at < archived_at)
+       ORDER BY archived_at LIMIT ?`,
+      owner,
+      now - ARCHIVE_SETTLED_MS,
+      DELETED_AT_ONCE,
+    )
+    .toArray()
+    .map(({ id }) => id);
+}
+
+export const PAGE_STARTS_MARKED = "pageStartsMarked";
+
+/**
+ * Marks the agents the page started before the Worker kept where a start came from. Since 22 December 2026 the page
+ * has named each of its starts with a request ID. So did only Slack threads and the Cloudflare costs alert, each with a
+ * prefix of its own, and `agent_start`, whose agents have a parent.
+ */
+export function markPageStartsByRequestId(sql: Sql): void {
+  sql.exec(
+    `UPDATE agents SET started_in = 'page'
+     WHERE started_in IS NULL AND parent_id IS NULL AND request_id IS NOT NULL
+       AND request_id NOT LIKE 'slack:%' AND request_id NOT LIKE 'cloudflare-jump:%'`,
+  );
+}
+
 /** What a running agent does now. */
 export function writeStep(
   sql: Sql,

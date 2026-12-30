@@ -3,6 +3,7 @@ import { DesktopKeyboard } from "./desktop-keyboard.ts";
 import { HOLD_MS, type MouseButton, type PadAct, Trackpad } from "./desktop-trackpad.ts";
 import type { Point } from "./desktop-two-fingers.ts";
 import { followed, pinched, type Room, resting, UNZOOMED, type Zoom } from "./desktop-zoom.ts";
+import { type ReadPage, readingPage } from "./reading-page.ts";
 import { WaymoteSession, type WaymoteSessionState } from "./vendor/waymote/waymote.js";
 
 export type DesktopChannel = "stream" | "control";
@@ -21,7 +22,16 @@ export type DesktopState =
 	| { readonly kind: "starting" | "live" | "reconnecting" | "asleep" | "unsupported" }
 	| { readonly kind: "failed"; readonly reason: string };
 
+type Reading = { readonly signal: AbortSignal; waking?: Promise<WebSocket> };
+
+function whileVisible(start: ReadPage): () => void {
+	const tab = new AbortController();
+	readingPage(tab.signal).whileReading(start);
+	return () => tab.abort();
+}
+
 export type DesktopCallbacks = {
+	readonly whileReading?: (start: ReadPage) => () => void;
 	readonly pasteHint?: string;
 	readonly onPointer?: (pointer: TrackpadPointer) => void;
 	readonly onModifiers?: (keys: readonly number[]) => void;
@@ -57,49 +67,61 @@ export class DesktopSession {
 	#stopped = false;
 	#asleep = false;
 	#needsWake = true;
+	#reading: Reading | undefined;
 
 	/** `connect` wakes the desktop with the first socket of an explicit visit; the other channel waits for it. */
 	constructor(
 		canvas: HTMLCanvasElement,
-		connect: (channel: DesktopChannel, wake: boolean) => Promise<WebSocket>,
+		connect: (channel: DesktopChannel, wake: boolean, signal: AbortSignal) => Promise<WebSocket>,
 		onState: (state: DesktopState) => void,
 		callbacks: DesktopCallbacks = {},
 	) {
 		let problem: string | undefined;
-		let waking: Promise<WebSocket> | undefined;
-		const open = async (channel: DesktopChannel) => {
+		const open = async (channel: DesktopChannel, reading: Reading) => {
+			const { signal } = reading;
 			if (canvas.tabIndex >= 0 && this.#needsWake) {
 				this.#needsWake = false;
-				waking = connect(channel, true);
+				reading.waking = connect(channel, true, signal);
 				try {
-					return await waking;
+					return await reading.waking;
 				} finally {
-					waking = undefined;
+					delete reading.waking;
 				}
 			}
-			if (waking) {
-				await waking;
-				if (this.#stopped || this.#asleep || document.hidden)
-					throw new DOMException("Desktop closed", "AbortError");
+			if (reading.waking) {
+				await reading.waking;
+				signal.throwIfAborted();
+				if (this.#asleep) throw new DOMException("Desktop asleep", "AbortError");
 			}
-			return connect(channel, false);
+			return connect(channel, false, signal);
 		};
 		this.#session = new WaymoteSession({
 			audio: false,
 			createWebSocket: async (path) => {
+				const reading = this.#reading;
+				if (!reading) throw new DOMException("Desktop closed", "AbortError");
+				const { signal } = reading;
 				try {
-					const socket = await open(path === "/control" ? "control" : "stream");
-					socket.addEventListener("message", ({ data }) => {
-						if (data !== DESKTOP_ASLEEP || this.#stopped || this.#asleep) return;
-						this.#asleep = true;
-						this.#session.disconnect();
-						onState({ kind: "asleep" });
-					});
+					const socket = await open(path === "/control" ? "control" : "stream", reading);
+					if (signal.aborted) {
+						socket.close();
+						signal.throwIfAborted();
+					}
+					socket.addEventListener(
+						"message",
+						({ data }) => {
+							if (data !== DESKTOP_ASLEEP || this.#stopped || this.#asleep) return;
+							this.#asleep = true;
+							this.#session.disconnect();
+							onState({ kind: "asleep" });
+						},
+						{ signal },
+					);
 					problem = undefined;
 					if (path === "/control") this.#keyboard?.watch(socket);
 					return socket;
 				} catch (error) {
-					problem = error instanceof Error ? error.message : String(error);
+					if (!signal.aborted) problem = error instanceof Error ? error.message : String(error);
 					throw error;
 				}
 			},
@@ -141,20 +163,30 @@ export class DesktopSession {
 			return;
 		}
 		onState({ kind: "starting" });
-		const follow = () => {
-			if (document.hidden) this.#session.disconnect();
-			else if (!this.#asleep) this.#session.connect();
-		};
-		document.addEventListener("visibilitychange", follow);
-		this.#stops.push(() => document.removeEventListener("visibilitychange", follow));
-		if (!document.hidden) this.#session.connect();
+		const follow = callbacks.whileReading ?? whileVisible;
+		this.#stops.push(
+			follow((signal) => {
+				this.#reading = { signal };
+				signal.addEventListener(
+					"abort",
+					() => {
+						this.#reading = undefined;
+						problem = undefined;
+						this.#keyboard?.cancel();
+						this.#session.disconnect();
+					},
+					{ once: true },
+				);
+				if (!this.#asleep) this.#session.connect();
+			}),
+		);
 	}
 
 	wake(): void {
 		if (!this.#asleep || this.#stopped) return;
 		this.#asleep = false;
 		this.#needsWake = true;
-		this.#session.connect();
+		if (this.#reading) this.#session.connect();
 	}
 
 	/** Opens a phone's keyboard, typing into the desktop. Only works while handling a press. */

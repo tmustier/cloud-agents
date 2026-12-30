@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
-import { api } from "../web/api.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
-import { claimWarmStream, endOf, fetchAhead, keep, kept, warmStream } from "../web/kept.ts";
+import { endOf, fetchAhead, keep, kept, setPlace } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { byKind, childOrder, startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
@@ -147,49 +146,19 @@ describe("chats kept for another visit", () => {
     expect(kept("a2")).toBeUndefined();
   });
 
-  it("keep the last known queue but not half-written answers", () => {
+  it("keep the same partial answer, running tool output and queue that were on screen", () => {
     const live = {
       ...IDLE,
       busy: true,
       model: "anthropic/claude-opus-5-5",
       partial: [{ type: "text" as const, text: "Half an ans" }],
+      tools: [
+        { callId: "step", name: "bash", status: "running" as const, output: "first test passed" },
+      ],
       queued: [{ id: 1, text: "next", steer: false }],
     };
     keep("b", { timeline: { entries: [], live }, known: { entries: [] } });
-    expect(kept("b")?.timeline.live).toEqual({
-      ...IDLE,
-      busy: true,
-      model: "anthropic/claude-opus-5-5",
-      queued: live.queued,
-    });
-  });
-
-  it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = () => new Promise(() => {});
-    try {
-      warmStream("w1");
-      const first = claimWarmStream("w1");
-      expect(first?.id).toBe("w1");
-      expect(claimWarmStream("w1")).toBeUndefined();
-      first?.controller.abort();
-
-      warmStream("w2");
-      warmStream("w3");
-      expect(claimWarmStream("w2")).toBeUndefined();
-      const third = claimWarmStream("w3");
-      expect(third?.id).toBe("w3");
-      third?.controller.abort();
-
-      // Signing out ends a page for good, so it has one of its own here.
-      vi.resetModules();
-      const page = await import("../web/kept.ts");
-      page.warmStream("w4");
-      page.forgetAll();
-      expect(page.claimWarmStream("w4")).toBeUndefined();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    expect(kept("b")?.timeline.live).toEqual(live);
   });
 });
 
@@ -258,6 +227,40 @@ describe("chats that are ready before they are opened", () => {
     });
   });
 
+  it("leaves room on the device for the whole unfinished answer and tool output", () => {
+    const entries = [entry(1, 60_000), entry(2, 20_000)];
+    expect(endOf({ entries }, 40_000)).toEqual({ entries: entries.slice(1), earlier: 1 });
+  });
+
+  it("returns to the same row until a new entry arrives", () => {
+    const entries = [entry(1, 5), entry(2, 5)];
+    const chat = { timeline: { entries, live: IDLE }, known: { entries } };
+    keep("reading", chat);
+    setPlace("reading", { row: "m1", top: -10 });
+    keep("reading", { timeline: chat.timeline, known: { entries } });
+    expect(kept("reading")?.place).toEqual({ row: "m1", top: -10, through: 2 });
+    const more = [...entries, entry(3, 5)];
+    keep("reading", { timeline: { entries: more, live: IDLE }, known: { entries: more } });
+    expect(kept("reading")?.place).toBeUndefined();
+  });
+
+  it("does not put a late snapshot in place of newer work from the stream", async () => {
+    const original = globalThis.fetch;
+    const reply = Promise.withResolvers<Response>();
+    globalThis.fetch = () => reply.promise;
+    try {
+      const loading = fetchAhead("arriving");
+      const entries = [entry(1, 5), entry(2, 5)];
+      const current = { timeline: { entries, live: IDLE }, known: { entries } };
+      keep("arriving", current);
+      reply.resolve(Response.json({ type: "snapshot", entries: entries.slice(0, 1), live: IDLE }));
+      await loading;
+      expect(kept("arriving")).toEqual(current);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("fetches the likeliest next ones first, then those on screen, and one at work only once", () => {
     const likely = [1, 2, 3, 4, 5, 6].map((at) =>
       agent(`asks-${at}`, { needsYou: "question", updatedAt: 10 - at }),
@@ -274,34 +277,5 @@ describe("chats that are ready before they are opened", () => {
       { id: "working", updatedAt: undefined, isPersisted: false },
       { id: "quiet", updatedAt: 3, isPersisted: false },
     ]);
-  });
-
-  it("does not re-fetch a working agent among the likeliest six at each tool step", async () => {
-    const id = "working-likely-unique";
-    const snapshot = vi.spyOn(api, "snapshot").mockResolvedValue({
-      type: "snapshot",
-      entries: [],
-      live: IDLE,
-    });
-    try {
-      const fetchAll = async (agents: ReadonlyArray<AgentRow>) => {
-        for (const wanted of chatsAhead(agents, undefined, [id])) {
-          await fetchAhead(wanted.id, wanted.updatedAt, wanted.isPersisted);
-        }
-      };
-
-      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 101 })]);
-      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 102 })]);
-      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 103 })]);
-      expect(snapshot).toHaveBeenCalledTimes(1);
-
-      await fetchAll([agent(id, { status: "running", askedAt: 200, updatedAt: 201 })]);
-      expect(snapshot).toHaveBeenCalledTimes(2);
-
-      await fetchAll([agent(id, { status: "idle", askedAt: 200, updatedAt: 205 })]);
-      expect(snapshot).toHaveBeenCalledTimes(3);
-    } finally {
-      snapshot.mockRestore();
-    }
   });
 });

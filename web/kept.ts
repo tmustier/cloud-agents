@@ -1,14 +1,11 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
-import type { Bills } from "../src/bills.ts";
-import type { SignInRow } from "../src/models.ts";
-import type { Limits } from "../src/plan-limits.ts";
-import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
-import type { UsageReport } from "../src/usage.ts";
 import { api } from "./api.ts";
-import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
+import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
 import {
   canPersist,
@@ -22,14 +19,21 @@ import {
   readDeviceSession,
 } from "./owner.ts";
 export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { note } from "./note.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";
-import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
-export type KeptChat = { timeline: Timeline; known: Known };
+type Place = { row: string | undefined; top: number; through?: number | undefined };
+export type KeptChat = { timeline: Timeline; known: Known; place?: Place | undefined };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
-type DeviceChat = Known & { live: TimelineLive; updatedAt?: number };
-export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
+type DeviceChat = Known & {
+  live: TimelineLive;
+  updatedAt?: number;
+  place?: Place;
+  revision?: string;
+};
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
 const MOST_CHATS = 40;
@@ -55,17 +59,14 @@ const NOTED_MS = 60_000;
 
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
-const LIST = `${PREFIX}list/1`;
+const LIST = `${PREFIX}list/2`;
+const FULL_TASK_LIST = `${PREFIX}list/1`;
 const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
 const WORKSPACE = `${PREFIX}workspace/2`;
-const PLACES = `${PREFIX}places/1`;
-const BILLS = `${PREFIX}bills/1`;
-const SIGN_INS = `${PREFIX}sign-ins/1`;
-const LIMITS = `${PREFIX}limits/1`;
-const USAGE = `${PREFIX}usage/1`;
+const ANSWER_PREFIX = `${PREFIX}answer/`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
@@ -74,9 +75,13 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
-const ahead = new Map<string, Promise<void>>();
-let wanted: Array<Wanted> = [];
-let fetching = 0;
+type Prefetch = {
+  signal: AbortSignal;
+  ahead: Map<string, Promise<void>>;
+  wanted: Array<Wanted>;
+  fetching: number;
+};
+let prefetch: Prefetch | undefined;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
@@ -174,13 +179,27 @@ function knownOf(source: Known): Known {
   };
 }
 
+/** Keeps older pages alongside the live window, unless a new build has replaced it. */
+export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
+  const previous = before?.timeline.revision === timeline.revision ? before : undefined;
+  const known =
+    previous?.timeline.entries === timeline.entries &&
+    previous.timeline.earlier === timeline.earlier &&
+    previous.timeline.opening === timeline.opening &&
+    previous.timeline.prompt === timeline.prompt &&
+    previous.timeline.beforePrompt === timeline.beforePrompt
+      ? previous.known
+      : joinKnown(previous?.known, knownOf(timeline));
+  return { timeline, known };
+}
+
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
-export function endOf(known: Known): Known {
+export function endOf(known: Known, reserved = 0): Known {
   const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
-  let room = DEVICE_CHAT_CHARS;
+  let room = DEVICE_CHAT_CHARS - reserved;
   let from = entries.length;
   while (from > 0) {
-    room -= JSON.stringify(entries[from - 1]).length;
+    room -= JSON.stringify(entries[from - 1]).length + (from === entries.length ? 0 : 1);
     if (room < 0) {
       const keptEntries = entries.slice(from);
       const nextEarlier = entries[from - 1]?.id;
@@ -224,12 +243,32 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const end = endOf(chat.known);
-    if (end.entries.length === 0 && chat.known.entries.length > 0) {
+    const { live, revision } = chat.timeline;
+    const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
+    const envelope = JSON.stringify({
+      ...knownOf(chat.known),
+      ...metadata,
+      revision,
+      entries: [],
+      earlier: chat.known.entries.at(-1)?.id,
+    }).length;
+    const shortened = (reserved: number) => {
+      const end = endOf(chat.known, reserved);
+      const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
+      const text = JSON.stringify({
+        ...end,
+        ...metadata,
+        revision: isWhole ? revision : undefined,
+      });
+      return { text, over: text.length - DEVICE_CHAT_CHARS, isEmpty: end.entries.length === 0 };
+    };
+    // The message a shorter end follows is kept with it, and takes room of its own.
+    const first = shortened(envelope);
+    const { text, over, isEmpty } = first.over > 0 ? shortened(envelope + first.over) : first;
+    if (over > 0 || (isEmpty && chat.known.entries.length > 0)) {
       return;
     }
-    const kept = { ...end, live: chat.timeline.live, updatedAt: chatVersions.get(id) };
-    localStorage.setItem(CHAT_PREFIX + id, JSON.stringify(kept));
+    localStorage.setItem(CHAT_PREFIX + id, text);
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
     while (index.length > DEVICE_CHATS) {
@@ -245,7 +284,7 @@ function persistChatNow(id: string): void {
 }
 
 function schedulePersistChat(id: string): void {
-  if (!hasDevice()) {
+  if (!hasDevice() || !isReading(true)) {
     return;
   }
   clearTimeout(pendingPersist.get(id));
@@ -257,21 +296,19 @@ function schedulePersistChat(id: string): void {
 
 if (typeof document !== "undefined") {
   const flushChats = () => {
-    flushList();
     for (const id of pendingPersist.keys()) {
       persistChatNow(id);
     }
   };
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (document.visibilityState === "hidden") {
-        flushChats();
-      }
-    },
-    { signal: ownerSignal },
-  );
-  window.addEventListener("pagehide", flushChats, { signal: ownerSignal });
+  whileReading((signal) => {
+    prefetch = { signal, ahead: new Map(), wanted: [], fetching: 0 };
+    return () => {
+      prefetch = undefined;
+      dropWarm();
+      flushList();
+    };
+  });
+  whileReading(() => flushChats, { throughCalls: true });
 }
 
 function ensureBoot(): void {
@@ -302,17 +339,16 @@ function ensureBoot(): void {
       return;
     }
     const boot = parsed as BootPayload;
-    if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
+    if (Array.isArray(boot.agents)) {
       startSession(
         boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
       );
-      storeList({
-        agents: boot.agents,
-        approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
-        cursor: Array.isArray(boot.approvals) ? boot.cursor : undefined,
-      });
+      const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
+      storeList(snapshot);
       noteSignedIn();
-      bootedAt = Date.now();
+      if (listMiss === undefined) {
+        bootedAt = Date.now();
+      }
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -321,9 +357,9 @@ function ensureBoot(): void {
       storeWorkspace(boot.workspace);
     }
     if (boot.chat !== undefined) {
-      const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
+      const timeline = applyTimelineEvent(kept(boot.chat.id)?.timeline, boot.chat.snapshot);
       if (timeline !== undefined) {
-        const row = boot.agents?.find((one) => one.id === boot.chat?.id);
+        const row = savedList?.agents.find((one) => one.id === boot.chat?.id);
         keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
@@ -345,15 +381,6 @@ export function isBootedChat(id: string): boolean {
   return bootedChatId === id && wasBootedFresh();
 }
 
-function stripLive(chat: KeptChat): KeptChat {
-  const live = {
-    ...chat.timeline.live,
-    partial: [],
-    tools: chat.timeline.live.tools.map((tool) => ({ ...tool, output: "" })),
-  };
-  return { timeline: { ...chat.timeline, live }, known: chat.known };
-}
-
 /** A chat as it last showed on this device, or as `fetchAhead` found it. */
 export function kept(id: string): KeptChat | undefined {
   ensureBoot();
@@ -365,18 +392,31 @@ export function kept(id: string): KeptChat | undefined {
   if (Array.isArray(found?.entries) && found.live !== undefined) {
     const known = knownOf(found);
     const { gaps: _gaps, ...timelineKnown } = known;
-    const timeline: Timeline = { ...timelineKnown, live: found.live };
-    const clean = stripLive({ timeline, known });
-    chats.set(id, clean);
+    const timeline: Timeline = {
+      ...timelineKnown,
+      live: found.live,
+      ...(found.revision !== undefined && { revision: found.revision }),
+    };
+    const chat = { timeline, known, place: found.place };
+    chats.set(id, chat);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
     }
-    return clean;
+    return chat;
   }
   return undefined;
 }
 
-/** Last known state, without partial text or tool output. */
+/** Where the person left the chat, against its last entry: newer work opens at its own place. */
+export function setPlace(id: string, place: Omit<Place, "through"> | undefined): void {
+  const chat = chats.get(id);
+  if (chat !== undefined && (place !== undefined || chat.place !== undefined)) {
+    chat.place = place && { ...place, through: chat.known.entries.at(-1)?.id };
+    persistChatNow(id);
+  }
+}
+
+/** Keeps what was on screen, including work in progress, until the live feed takes over. */
 export function keep(
   id: string,
   chat: KeptChat,
@@ -386,9 +426,14 @@ export function keep(
   if (ownerSignal.aborted) {
     return;
   }
-  const clean = stripLive(chat);
+  const place = chats.get(id)?.place;
   chats.delete(id);
-  chats.set(id, clean);
+  chats.set(
+    id,
+    place?.through !== undefined && place.through === chat.known.entries.at(-1)?.id
+      ? { ...chat, place }
+      : chat,
+  );
   if (updatedAt !== undefined) {
     chatVersions.set(id, updatedAt);
   }
@@ -406,12 +451,20 @@ export function keep(
   }
 }
 
+/** Whether what `kept` has of a chat is as new as its agent's `updatedAt`. */
+export const isKeptCurrent = (id: string, updatedAt: number): boolean =>
+  kept(id) !== undefined && (chatVersions.get(id) ?? 0) >= updatedAt;
+
 /** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
 export async function fetchAhead(
   id: string,
   updatedAt?: number,
   isPersisted = true,
 ): Promise<void> {
+  if (prefetch === undefined) {
+    return;
+  }
+  const { signal, ahead } = prefetch;
   const underway = ahead.get(id);
   if (underway !== undefined) {
     return underway;
@@ -423,10 +476,17 @@ export async function fetchAhead(
   }
   const read = (async () => {
     try {
-      const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
+      const snapshot = await api.snapshot(
+        id,
+        AbortSignal.any([signal, AbortSignal.timeout(AHEAD_MS)]),
+        existing?.timeline,
+      );
+      if (signal.aborted || chats.get(id) !== existing || !stillSignedInHere()) {
+        return;
+      }
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
-        keep(id, { timeline, known: knownOf(timeline) }, updatedAt, isPersisted ? "now" : "never");
+        keep(id, chatFrom(timeline, existing), updatedAt, isPersisted ? "now" : "never");
       }
     } catch {
       // Opening the chat reads it again and shows what is wrong.
@@ -440,18 +500,25 @@ export async function fetchAhead(
 
 /** Fetches these chats ahead a few at a time, in this order, instead of any that were still to come. */
 export function fetchEachAhead(next: ReadonlyArray<Wanted>): void {
-  wanted = [...next];
-  while (fetching < AHEAD_AT_ONCE && wanted.length > 0) {
-    void fetchNext();
+  if (prefetch === undefined) {
+    return;
+  }
+  prefetch.wanted = [...next];
+  while (prefetch.fetching < AHEAD_AT_ONCE && prefetch.wanted.length > 0) {
+    void fetchNext(prefetch);
   }
 }
 
-async function fetchNext(): Promise<void> {
-  fetching += 1;
-  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
+async function fetchNext(batch: Prefetch): Promise<void> {
+  batch.fetching += 1;
+  while (!batch.signal.aborted) {
+    const next = batch.wanted.shift();
+    if (next === undefined) {
+      break;
+    }
     await fetchAhead(next.id, next.updatedAt, next.isPersisted);
   }
-  fetching -= 1;
+  batch.fetching -= 1;
 }
 
 /** A live timeline stream started early on touch-down/hover so opening the chat claims it without a second round trip. */
@@ -462,7 +529,9 @@ export type WarmStream = {
   readonly startedAt: number;
 };
 
-let warm: (WarmStream & { timer: ReturnType<typeof setTimeout> }) | undefined;
+let warm:
+  | (WarmStream & { timer: ReturnType<typeof setTimeout>; base: Timeline | undefined })
+  | undefined;
 
 function dropWarm(): void {
   if (warm !== undefined) {
@@ -474,18 +543,20 @@ function dropWarm(): void {
 
 /** Starts opening `/api/agents/:id/stream` on pointer-down/hover so tapping the row has a ~80-150ms head start. */
 export function warmStream(id: string): void {
-  if (warm?.id === id) {
+  if (prefetch === undefined || warm?.id === id) {
     return;
   }
   dropWarm();
   // Cloudflare compresses a snapshot but no event stream, so the first look at a chat comes several times faster from it: https://developers.cloudflare.com/speed/optimization/content/compression/
   void fetchAhead(id);
   const controller = new AbortController();
-  const body = api.stream(id, controller.signal);
+  const base = kept(id)?.timeline;
+  const body = api.stream(id, controller.signal, base);
   // Suppress unhandled rejection if aborted before being claimed.
   void body.catch(() => {});
   const entry = {
     id,
+    base,
     controller,
     body,
     startedAt: Date.now(),
@@ -499,8 +570,12 @@ export function warmStream(id: string): void {
 }
 
 /** Claims an in-flight warm stream for `id`, transferring ownership of its AbortController to the caller. */
-export function claimWarmStream(id: string): WarmStream | undefined {
+export function claimWarmStream(id: string, current?: Timeline): WarmStream | undefined {
   if (warm?.id !== id) {
+    return undefined;
+  }
+  if (warm.base?.revision !== undefined && warm.base.entries !== current?.entries) {
+    dropWarm();
     return undefined;
   }
   const claimed = warm;
@@ -509,17 +584,40 @@ export function claimWarmStream(id: string): WarmStream | undefined {
   return claimed;
 }
 
+function record(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 const TEXTS = ["id", "name", "task", "model", "status"] as const;
 const NUMBERS = ["pendingApprovals", "usageCost", "createdAt", "updatedAt"] as const;
-
-/** Whether `row` has what every agent in the list has. What a later release adds is read again from the Worker. */
 function isRow(row: unknown): row is AgentRow {
-  if (typeof row !== "object" || row === null) {
+  return (
+    record(row) &&
+    TEXTS.every((name) => typeof row[name] === "string") &&
+    NUMBERS.every((name) => typeof row[name] === "number")
+  );
+}
+
+function isApproval(value: unknown): value is Approval {
+  if (!record(value)) {
     return false;
   }
-  const has = (name: string, type: string) =>
-    name in row && typeof Object.getOwnPropertyDescriptor(row, name)?.value === type;
-  return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
+  const { key, agentId, taskId, tool, until, prompts, draft } = value;
+  return (
+    typeof key === "string" &&
+    typeof agentId === "string" &&
+    typeof taskId === "string" &&
+    typeof tool === "string" &&
+    typeof until === "number" &&
+    record(value["arguments"]) &&
+    (draft === undefined || record(draft)) &&
+    (prompts === undefined ||
+      (Array.isArray(prompts) &&
+        prompts.every(
+          (p: unknown) =>
+            record(p) && typeof p["author"] === "string" && typeof p["entry"] === "number",
+        )))
+  );
 }
 
 export type SavedList = {
@@ -531,31 +629,76 @@ let savedList: SavedList | undefined;
 let changedListAt: number | undefined;
 let readDeviceList = false;
 
+let listMiss: { why: string; skipped?: number } | undefined;
+
+/** Opening the list precedes loading the recorder. Only counts and the reason cross that gap. */
+export function takeListMiss() {
+  const miss = listMiss;
+  listMiss = undefined;
+  return miss;
+}
+
+function restoreRows(rows: ReadonlyArray<unknown>, waiting: unknown, cursor: unknown): SavedList {
+  const agents = rows.filter(isRow);
+  const approvals = Array.isArray(waiting) ? waiting.filter(isApproval) : [];
+  const skipped =
+    rows.length - agents.length + (Array.isArray(waiting) ? waiting.length - approvals.length : 0);
+  if (skipped > 0 || !Array.isArray(waiting)) {
+    listMiss = { why: skipped > 0 ? "invalid rows" : "incomplete", skipped };
+    return { agents, approvals, cursor: undefined };
+  }
+  return { agents, approvals, cursor: typeof cursor === "string" ? cursor : undefined };
+}
+
+function readList(): void {
+  try {
+    const current = localStorage.getItem(LIST);
+    const raw = current ?? localStorage.getItem(FULL_TASK_LIST);
+    if (raw === null) {
+      listMiss = { why: "absent" };
+      if (session !== undefined) {
+        return;
+      }
+      const rows = readJson<unknown>(AGENTS);
+      if (!Array.isArray(rows)) {
+        return;
+      }
+      savedList = restoreRows(rows, readJson(APPROVALS), undefined);
+    } else {
+      const saved: unknown = JSON.parse(raw);
+      if (!record(saved) || session === undefined || saved["session"] !== session.id) {
+        listMiss = { why: "session" };
+        return;
+      }
+      const list = saved["list"];
+      if (!record(list) || !Array.isArray(list["agents"])) {
+        listMiss = { why: "format" };
+        return;
+      }
+      savedList = restoreRows(list["agents"], list["approvals"], list["cursor"]);
+      if (savedList.cursor === undefined) {
+        listMiss ??= { why: "no cursor" };
+      }
+    }
+    if (current === null) {
+      savedList.agents = savedList.agents.map(compactTask);
+      changedListAt = Date.now();
+    }
+  } catch (error) {
+    listMiss = { why: error instanceof SyntaxError ? "invalid JSON" : "unavailable" };
+  }
+}
+
 /** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
 export function storedList(): SavedList | undefined {
   ensureBoot();
-  if (!readDeviceList && savedList === undefined) {
+  if (!readDeviceList && savedList === undefined && hasDevice()) {
     readDeviceList = true;
-    const saved = readJson<{ session: string; list: SavedList }>(LIST);
-    if (
-      saved?.session !== undefined &&
-      saved.session === session?.id &&
-      Array.isArray(saved.list?.agents) &&
-      saved.list.agents.every(isRow) &&
-      Array.isArray(saved.list.approvals)
-    ) {
-      savedList = saved.list;
-    } else if (session === undefined) {
-      beginListRead();
-      const agents = readJson<Array<AgentRow>>(AGENTS);
-      if (Array.isArray(agents) && agents.every(isRow)) {
-        const approvals = readJson<Array<Approval>>(APPROVALS);
-        storeList({
-          agents,
-          approvals: Array.isArray(approvals) ? approvals : [],
-          cursor: undefined,
-        });
-      }
+    readList();
+    const unbound = session === undefined && savedList !== undefined;
+    beginListRead();
+    if (unbound) {
+      flushList();
     }
   }
   return savedList;
@@ -572,23 +715,89 @@ export function storeList(list: SavedList): void {
   }
 }
 
+function removeEarlierLists(): void {
+  for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+    localStorage.removeItem(name);
+  }
+}
+
+function isQuota(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "QuotaExceededError";
+}
+
+function writeList(raw: string): void {
+  try {
+    localStorage.setItem(LIST, raw);
+    return;
+  } catch (error) {
+    if (!isQuota(error) || !canPersist()) {
+      throw error;
+    }
+  }
+  const index = readJson<Array<string>>(CHAT_INDEX);
+  const byAge = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
+  const removed = new Map<string, string>();
+  const free = (name: string) => {
+    const value = localStorage.getItem(name);
+    if (value !== null) {
+      removed.set(name, value);
+      localStorage.removeItem(name);
+    }
+  };
+  try {
+    for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+      free(name);
+    }
+    for (;;) {
+      try {
+        localStorage.setItem(LIST, raw);
+        if (byAge.length !== index?.length && index !== undefined) {
+          writeJson(CHAT_INDEX, byAge);
+        }
+        return;
+      } catch (error) {
+        const oldest = byAge.shift();
+        if (!isQuota(error) || oldest === undefined || !canPersist()) {
+          throw error;
+        }
+        free(CHAT_PREFIX + oldest);
+      }
+    }
+  } catch (error) {
+    for (const [name, value] of removed) {
+      if (canPersist() && localStorage.getItem(name) === null) {
+        localStorage.setItem(name, value);
+      }
+    }
+    throw error;
+  }
+}
+
 function flushList(): void {
   if (changedListAt === undefined || savedList === undefined || session === undefined) {
     return;
   }
   const current = readJson<number>(SAVED_AT);
   const savedAt = changedListAt;
-  changedListAt = undefined;
   if (!canPersist() || (current !== undefined && current > savedAt)) {
     return;
   }
+  const rows = savedList.agents.length;
+  let chars = 0;
   try {
-    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
-    localStorage.removeItem(AGENTS);
-    localStorage.removeItem(APPROVALS);
+    const list = { ...savedList, agents: savedList.agents.map(compactTask) };
+    const raw = JSON.stringify({ session: session.id, list });
+    chars = raw.length;
+    writeList(raw);
+    changedListAt = undefined;
+    removeEarlierLists();
     writeJson(SAVED_AT, savedAt);
-  } catch {
-    // A full store only costs the head start.
+  } catch (error) {
+    note("list save failed", {
+      why: isQuota(error) ? "quota" : "storage",
+      chars,
+      rows,
+    });
   }
 }
 
@@ -613,94 +822,66 @@ export function storeWorkspace(workspace: Workspace): void {
   writeJson(WORKSPACE, workspace);
 }
 
-export function storedPlaces(): Places | undefined {
-  const found = readJson<Places>(PLACES);
-  return found !== undefined && Array.isArray(found.projects) && Array.isArray(found.repositories)
-    ? found
-    : undefined;
-}
+// agent-default (not a user rule): 2026-12-30 — an answer longer than this is not kept on the device, whose room chats need more.
+const DEVICE_ANSWER_CHARS = 300_000;
 
-export function storePlaces(places: Places): void {
-  writeJson(PLACES, places);
-}
+/** Whether something on screen was drawn from an answer that only the device had. */
+let isFromDevice = false;
 
-/** A month's bills as last read; without the agents behind them unless they are `isWhole`. */
-export type KnownBills = { bills: Bills; isWhole: boolean };
-
-let knownBills: ReadonlyMap<string, KnownBills> | undefined;
-
-/** The bills this page has read, by month, and the last the device keeps of the latest month. */
-export function storedBills(): ReadonlyMap<string, KnownBills> {
-  if (knownBills === undefined) {
-    ensureBoot();
-    const found = readJson<Bills>(BILLS);
-    knownBills = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.keys)
-        ? [[found.month, { bills: found, isWhole: false }]]
-        : [],
-    );
-  }
-  return knownBills;
-}
-
-export function storeBills(bills: Bills): void {
-  knownBills = new Map(storedBills()).set(bills.month, { bills, isWhole: true });
-  if (bills.month === bills.months.at(-1)) {
-    writeJson(BILLS, withoutAgents(bills));
-  }
-}
-
-export function storedSignIns(): Array<SignInRow> | undefined {
+/** What the device kept of the answer to the question of this name. */
+export function answerOnDevice<T>(name: string): T | undefined {
   ensureBoot();
-  const found = readJson<Array<SignInRow>>(SIGN_INS);
-  return Array.isArray(found) ? found : undefined;
+  const found = readJson<T>(ANSWER_PREFIX + name);
+  isFromDevice ||= found !== undefined;
+  return found;
 }
 
-export async function readSignIns(): Promise<Array<SignInRow>> {
-  const signIns = await api.signIns();
-  writeJson(SIGN_INS, signIns);
-  return signIns;
-}
-
-export function storedLimits(): Limits | undefined {
-  ensureBoot();
-  const found = readJson<Limits>(LIMITS);
-  return typeof found?.plans === "object" ? found : undefined;
-}
-
-export async function readLimits(): Promise<Limits> {
-  const limits = await api.limits();
-  writeJson(LIMITS, limits);
-  return limits;
-}
-
-/** What the agents used, as last read; without which agent used it unless it is `isWhole`. */
-export type KnownUsage = { report: UsageReport; isWhole: boolean };
-
-// agent-default (not a user rule): 2026-12-30 — the days the Models page opens on, which the device keeps.
-export const FIRST_DAYS = 7;
-
-let knownUsage: ReadonlyMap<number, KnownUsage> | undefined;
-
-/** What this page has read of the agents' use, by how many days it covers, and the last the device keeps. */
-export function storedUsage(): ReadonlyMap<number, KnownUsage> {
-  if (knownUsage === undefined) {
-    ensureBoot();
-    const found = readJson<UsageReport>(USAGE);
-    knownUsage = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.rows)
-        ? [[FIRST_DAYS, { report: found, isWhole: false }]]
-        : [],
-    );
+export function storeOnDevice(name: string, value: unknown): void {
+  if (!hasDevice()) {
+    return;
   }
-  return knownUsage;
+  const { length } = JSON.stringify(value);
+  const isTooLong = length > DEVICE_ANSWER_CHARS;
+  if (isTooLong) {
+    localStorage.removeItem(ANSWER_PREFIX + name);
+  } else {
+    writeJson(ANSWER_PREFIX + name, value);
+  }
+  if (name.includes("/")) {
+    makeRoom(name, isTooLong ? undefined : length);
+  }
 }
 
-export function storeUsage(days: number, report: UsageReport): void {
-  knownUsage = new Map(storedUsage()).set(days, { report, isWhole: true });
-  if (days === FIRST_DAYS) {
-    writeJson(USAGE, usageWithoutAgents(report));
+// agent-default (not a user rule): 2026-12-30 — what the device keeps in all of answers about one agent, file or page each; there is no end to those.
+const DEVICE_EACH_CHARS = 600_000;
+const DEVICE_EACH = `${PREFIX}each/1`;
+
+/** Drops the answers about single things that were stored longest ago, once `name` leaves them too little room. */
+function makeRoom(name: string, length: number | undefined): void {
+  const others = (readJson<Array<[string, number]>>(DEVICE_EACH) ?? []).filter(
+    ([one]) => one !== name,
+  );
+  const held: Array<[string, number]> = length === undefined ? others : [...others, [name, length]];
+  let taken = held.reduce((sum, [, one]) => sum + one, 0);
+  while (taken > DEVICE_EACH_CHARS) {
+    const [oldest, size] = held.shift() ?? ["", taken];
+    localStorage.removeItem(ANSWER_PREFIX + oldest);
+    taken -= size;
   }
+  writeJson(DEVICE_EACH, held);
+}
+
+/**
+ * Drops the answers on the device, and says whether any was in use: an earlier release may have kept one in a shape
+ * that this one can't draw.
+ */
+export function dropDeviceAnswers(): boolean {
+  const wasUsed = isFromDevice;
+  isFromDevice = false;
+  for (const name of namesIn(localStorage).filter((one) => one.startsWith(ANSWER_PREFIX))) {
+    localStorage.removeItem(name);
+  }
+  return wasUsed;
 }
 
 ownerSignal.addEventListener("abort", () => {
@@ -709,18 +890,14 @@ ownerSignal.addEventListener("abort", () => {
   if (hasDevice() && !elsewhere) {
     clearDevice();
   }
-  dropWarm();
-  ahead.clear();
   for (const timer of pendingPersist.values()) {
     clearTimeout(timer);
   }
   pendingPersist.clear();
-  wanted = [];
   savedList = undefined;
+  listMiss = undefined;
   changedListAt = undefined;
   readDeviceList = true;
-  knownBills = undefined;
-  knownUsage = undefined;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();

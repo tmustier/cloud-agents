@@ -1,6 +1,6 @@
 import { useMinute } from "./minute.ts";
 import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { matching } from "../clients/pi-roam/agent-groups.ts";
+import { useMatching } from "./matching.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -10,6 +10,7 @@ import { dayOf } from "./days.ts";
 
 import { SearchIcon } from "./icons.tsx";
 import { PanelHead } from "./panel.tsx";
+import { glideRow } from "./row-glide.ts";
 import { byKind, KINDS } from "./started.ts";
 import type { StartedKind } from "./started.ts";
 
@@ -62,9 +63,10 @@ export const StartedView = memo(function StartedView({
   }, [hasAgents, before]);
   const query = useDeferredValue(text.trim());
   const all = useMemo(() => byKind(agents, now), [agents, now]);
+  const { matches, pending, problem } = useMatching(agents, query);
   const kinds = useMemo(
-    () => (query === "" ? all : byKind(matching(agents, query), now)),
-    [agents, query, now, all],
+    () => (query === "" ? all : byKind(matches, now)),
+    [matches, query, now, all],
   );
   const kind = picked !== undefined && all.has(picked) ? picked : undefined;
   const pick = (next: StartedKind | undefined) => {
@@ -100,7 +102,7 @@ export const StartedView = memo(function StartedView({
           />
         </label>
         {all.size > 1 && (
-          <div className="filters" role="group" aria-label="Show">
+          <div ref={glideRow} className="filters" role="group" aria-label="Show">
             {chip("All", undefined, count)}
             {KINDS.filter((one) => all.has(one.kind)).map((one) =>
               chip(one.heading, one.kind, kinds.get(one.kind)?.length ?? 0),
@@ -113,7 +115,12 @@ export const StartedView = memo(function StartedView({
         className="scroll"
         onClickCapture={() => keepLeft({ text, kind, top: scroller.current?.scrollTop ?? 0 })}
       >
-        <Groups of={of} agents={agents} kinds={kinds} kind={kind} query={query} now={now} />
+        {problem !== undefined && <p className="quiet">{problem}</p>}
+        {count === 0 && (pending || problem !== undefined) ? (
+          pending && <p className="quiet">Searching…</p>
+        ) : (
+          <Groups of={of} agents={agents} kinds={kinds} kind={kind} query={query} now={now} />
+        )}
       </div>
     </section>
   );

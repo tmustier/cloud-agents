@@ -1,17 +1,17 @@
 import { useMinute } from "./minute.ts";
 import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
-import { useEffect, useMemo, useState } from "react";
-import { Loading } from "./cloud.tsx";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { answers } from "./answers.ts";
+import { RowsCover } from "./in-order.tsx";
 import { PanelHead } from "./panel.tsx";
-import type { AgentChanges, AgentFiles, ChangedFile, SentFile } from "../src/changes.ts";
+import type { AgentChanges, ChangedFile, SentFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
-import { api, fileUrl } from "./api.ts";
+import { fileUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
 import { EXTENSION, kindText, sizeText } from "./file-text.ts";
-import { problemOf, useShown } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { whileReading } from "./reading.ts";
 import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
@@ -28,62 +28,19 @@ const EMPTY = {
   runner: "This agent works on one of your own machines, so the files it changes are there.",
 };
 
-// agent-default (not a user rule): 2026-12-27 — recent diffs kept in memory while a new reading arrives.
-const MAX_CACHED_CHANGES = 20;
-const changesCache = new Map<string, AgentFiles>();
-
 /** Read once `isWanted`, and then again whenever `when` changes. */
 export function useChanges(id: string, when: string, isWanted: boolean) {
-  const [loaded, setLoaded] = useState(() => changesCache.get(id));
-  const [settled, setSettled] = useState<{ request: object; problem?: Problem }>();
+  const question = answers.changesOf(id);
+  const {
+    value: changes,
+    isAsked,
+    problem,
+  } = useSyncExternalStore(question.listen, question.known);
   const [drafts] = useState(() => new Map<string, CommentDraft>());
-  const [attempt, retry] = useState(0);
-  const request = useMemo(() => ({ id, when, isWanted, attempt }), [id, when, isWanted, attempt]);
-  const refresh = () => retry((n) => n + 1);
-  useShown(() => {
-    if (isWanted) {
-      refresh();
-    }
-  });
   useEffect(() => {
-    if (!isWanted) {
-      return undefined;
-    }
-    let active = true;
-    void api.changes(id).then(
-      (next) => {
-        if (!active) {
-          return;
-        }
-        changesCache.delete(id);
-        changesCache.set(id, next);
-        if (changesCache.size > MAX_CACHED_CHANGES) {
-          const oldest = changesCache.keys().next().value;
-          if (oldest !== undefined) {
-            changesCache.delete(oldest);
-          }
-        }
-        setLoaded(next);
-        setSettled({ request });
-      },
-      (error: unknown) => {
-        if (active) {
-          setSettled({ request, problem: problemOf(error) });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [id, isWanted, request]);
-  const pending = settled?.request !== request;
-  return {
-    changes: loaded,
-    problem: pending ? undefined : settled?.problem,
-    pending,
-    refresh,
-    drafts,
-  };
+    return isWanted ? whileReading(() => void question.refresh()) : undefined;
+  }, [question, when, isWanted]);
+  return { changes, problem, pending: isAsked, refresh: question.refresh, drafts };
 }
 
 function filesOf(changes: AgentChanges | undefined): Array<ChangedFile> {
@@ -138,14 +95,18 @@ export function Changes({
           aria-label="Read again"
           title={`Read again${readAt}`}
           disabled={pending}
-          onClick={refresh}
+          onClick={() => void refresh()}
         >
           <RefreshIcon />
         </button>
       </PanelHead>
       <div className="scroll files">
         <Notice problem={problem} />
-        {changes === undefined && problem === undefined && <Loading />}
+        {changes === undefined && problem === undefined && (
+          <div className="part-cover" aria-hidden="true">
+            <RowsCover rows={3} hasTitle />
+          </div>
+        )}
         {changes !== undefined && changes.sent.length > 0 && (
           <SentFiles agent={agent} files={changes.sent} shared={shared} />
         )}
@@ -205,7 +166,7 @@ function SentFiles({
         shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
       />
       {others.map(({ id, name, size, createdAt }) => (
-        <FileLink key={id} agent={agent} file={id}>
+        <FileLink key={id} agent={agent} file={id} name={name}>
           <FilesIcon />
           <span className="name">{name.replace(EXTENSION, "")}</span>
           <span className="quiet">

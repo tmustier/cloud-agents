@@ -1,4 +1,4 @@
-import { Loading, BusyCloud } from "./cloud.tsx";
+import { BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
@@ -57,11 +57,12 @@ import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
+import { ViewCover } from "./view-cover.tsx";
 import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
 import { NONE_ASKED, shownFor } from "./shown.ts";
 import type { AskedNow } from "./shown.ts";
-import { ChipPicture, open, Pictures, PictureStrip } from "./pictures.tsx";
+import { VisibleImage, open, Pictures, PictureStrip } from "./pictures.tsx";
 import { Recording } from "./recording.tsx";
 
 const DesktopShown = lazy(() =>
@@ -507,7 +508,7 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
       {views.map(({ file: { id, name }, kind }) => {
         const shown = { id, shared, updatedBy: superseded.get(id) };
         return (
-          <Suspense key={id} fallback={<Loading what={kind} />}>
+          <Suspense key={id} fallback={<ViewCover kind={kind} id={id} />}>
             {kind === "map" ? (
               <MapView {...shown} name={name} />
             ) : kind === "desktop" ? (
@@ -841,7 +842,7 @@ function MarkedWords({
         aria-label={`View ${piece.name}`}
       >
         <span className="chip-picture">
-          <ChipPicture key={piece.id} src={urlOf(piece)} alt={piece.name} />
+          <VisibleImage draggable={false} key={piece.id} src={urlOf(piece)} alt={piece.name} />
         </span>
         <Chip.Label>Photo</Chip.Label>
       </Chip.Root>
@@ -850,7 +851,9 @@ function MarkedWords({
         key={index}
         className="file-chip"
         variant="soft"
-        {...(agent !== undefined && { render: <FileLink agent={agent} file={piece.id} /> })}
+        {...(agent !== undefined && {
+          render: <FileLink agent={agent} file={piece.id} name={piece.name} />,
+        })}
       >
         <Chip.Icon>
           <DraftIcon />
@@ -913,7 +916,7 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
       ))}
       {recordings.map((file) => (
         <Fragment key={file.id}>
-          <Recording src={urlOf(file)} label={file.name} weight={file.size} size={sizeIn(file)} />
+          <Recording src={urlOf(file)} label={file.name} size={sizeIn(file)} />
           <FileNote file={file} />
         </Fragment>
       ))}
@@ -923,7 +926,7 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
             <FileCard.Icon>
               <DraftIcon />
             </FileCard.Icon>
-            <FileCard.Title render={<FileLink agent={agent} file={file.id} />}>
+            <FileCard.Title render={<FileLink agent={agent} file={file.id} name={file.name} />}>
               {file.name}
             </FileCard.Title>
             <FileCard.Description>{sizeText(file.size)}</FileCard.Description>

@@ -114,6 +114,9 @@ import {
   alertReceipt,
   alreadyAlerted,
   automaticName,
+  isUnnamed,
+  nameContext,
+  parseTitle,
   failureLine,
   isInputOf,
   judge,
@@ -191,6 +194,7 @@ import {
   imagesOf,
   KEPT_IMAGES,
   providerWithImages,
+  providerWithOwnContext,
   r2ColdImages,
   readImagesSafely,
   SqlImageStore,
@@ -204,6 +208,7 @@ import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
 import { isPurpose, KEEP_SECRET, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
 import type { Purpose } from "./keep-secret";
+import { FILL_ASK_PARAMETERS, isOnceName } from "./fill-ask";
 import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import type { SignInNews } from "./sign-in-view";
 import { secretsText } from "./secrets";
@@ -220,8 +225,9 @@ import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
-import { parseTestCopy } from "./test-copy";
-import { audioBlock, readAudio } from "./audio";
+import { isServiceRepo, parseTestCopy } from "./test-copy";
+import { LENT_REQUESTS } from "./model-proxy";
+import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
@@ -248,6 +254,7 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
@@ -291,12 +298,14 @@ import { earlierContext } from "./earlier-context";
 import type { EarlierContext } from "./earlier-context";
 import {
   TimelineFeed,
+  watchTimeline,
   toTimelineEntries,
   toTimelineEntry,
   toTimelinePage,
   toUnread,
 } from "./timeline-view";
-import type { UnreadMessage } from "./timeline-view";
+import type { TimelineCursor, UnreadMessage } from "./timeline-view";
+import { REVISION } from "./revision";
 import type {
   LiveTool,
   TimelineEntry,
@@ -336,7 +345,7 @@ import { antigravityProvider, providerWithoutSteps } from "./antigravity/provide
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
-import type { DesktopChannel, KnowledgeBase, WorkspaceSnapshotRecord } from "./sandbox";
+import type { DesktopChannel, KnowledgeBase, Loose, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
 registerLazyBedrockProvider();
@@ -375,6 +384,8 @@ const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
+// agent-default (not a user rule): 2026-12-30 — how much of a file goes to an agent's machine at a time, in bytes.
+const FILE_PART = 16_000_000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
@@ -386,6 +397,8 @@ const TIMELINE_PAGE = 50;
 // agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
 const MAX_TOOL_CELL = 2000;
 const MAX_TOOL_OUTPUT = 60_000;
+// agent-default (not a user rule): 2026-12-30 — how long building the SQLite file of a sessions export may take.
+const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
 
@@ -476,7 +489,7 @@ function buildPreamble(
           ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
-Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.${kbParagraph}`;
+Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. At a sign-in you have no login for, \`fill\` in ask_owner gives them a card in the conversation for the password or code, which you type with type_secret and never see. For what a card can't do, such as a puzzle with pictures or a code to scan, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.${kbParagraph}`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
 
 ${machineParagraph}${parent}
@@ -560,6 +573,8 @@ export type TranscriptLine = { role: string; text: string; at?: number };
  */
 class AgentSyncCapability extends LifecycleCapability {
   readonly #reconcile: () => Promise<number | undefined>;
+  /** Whether this object pushed a sync that hasn't begun yet, which will read whatever changed meanwhile. */
+  #isPushed = false;
 
   /** `reconcile` answers in how many milliseconds it has to run again, if at all. */
   constructor(reconcile: () => Promise<number | undefined>) {
@@ -572,6 +587,11 @@ class AgentSyncCapability extends LifecycleCapability {
     if (jobs === undefined) {
       return;
     }
+    const pushed = this.#isPushed ? jobs.get("sync") : undefined;
+    if (pushed !== undefined && pushed.time <= Date.now()) {
+      return;
+    }
+    this.#isPushed = true;
     void jobs
       .push({
         id: "sync",
@@ -579,7 +599,9 @@ class AgentSyncCapability extends LifecycleCapability {
         time: Date.now(),
         singleflight: true,
       })
-      .catch(() => {});
+      .catch(() => {
+        this.#isPushed = false;
+      });
   }
 
   override onStart(): void {
@@ -587,6 +609,7 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
+    this.#isPushed = false;
     const again = await this.#reconcile();
     return again === undefined ? undefined : { rescheduleAt: Date.now() + again };
   }
@@ -826,6 +849,22 @@ export class Agent extends DurableObject<Env> {
             await this.ctx.storage.put("workspace", record);
           }
           ctx.storage.kv.delete("backupWarning");
+        },
+        loose: {
+          get: () => {
+            const loose = ctx.storage.kv.get<Array<Loose>>("workspaceLoose") ?? [];
+            // Where releases of 30 December 2026 noted an unfinished upload.
+            const upload = ctx.storage.kv.get<Required<Loose>>("workspaceUpload");
+            return upload === undefined ? loose : [...loose, upload];
+          },
+          set: (loose) => {
+            ctx.storage.kv.delete("workspaceUpload");
+            if (loose.length > 0) {
+              ctx.storage.kv.put("workspaceLoose", loose);
+            } else {
+              ctx.storage.kv.delete("workspaceLoose");
+            }
+          },
         },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
@@ -1081,15 +1120,7 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before lending the live Anthropic sign-in to a test copy.
-              if (tool === "test_copy_login") {
-                const copy = parseTestCopy(
-                  typeof args["worker"] === "string" ? args["worker"] : "",
-                  args,
-                );
-                return copy !== undefined;
-              }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
               if (
                 tool === "agent_start" &&
                 typeof args["target"] === "string" &&
@@ -1272,6 +1303,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
+              ...(isServiceRepo(record?.repo) ? [this.#testCopyTool(agentId)] : []),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
               this.sandbox.capabilities.previews
@@ -1288,7 +1320,7 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
-        this.#models.setProvider(this.#antigravityProvider(images));
+        this.#models.setProvider(providerWithOwnContext(this.#antigravityProvider(images), images));
         this.#wrapProvider = (provider) =>
           providerWithHeaders(
             providerWithImages(
@@ -1746,6 +1778,66 @@ export class Agent extends DurableObject<Env> {
         kv.put("restoreProblemTold", true);
       }
     }
+  }
+
+  /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
+  async #exportSessions(
+    path: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const owner = await this.#owner();
+    const sessions = exports.Sessions.getByName(owner);
+    const notCopied = await sessions.copy(owner);
+    await this.#sandboxReady();
+    const machine = this.#executionEnv();
+    const lines = `${path}.jsonl`;
+    const written = (result: { ok: boolean; error?: { message: string } }) => {
+      if (!result.ok) {
+        throw new Error(`Could not write ${lines}: ${result.error?.message ?? "unknown error"}`);
+      }
+    };
+    written(await machine.writeFile(lines, "", context));
+    let size = 0;
+    const counts = await exportLines(
+      {
+        schema: () => sessions.exportSchema(),
+        page: (table, after) => sessions.exportPage(table, after),
+      },
+      async (line) => {
+        written(await machine.appendFile(lines, line, context));
+        size += line.length;
+      },
+    );
+    written(await machine.writeFile(`${path}.load.py`, LOADER, context));
+    let said = "";
+    const built = await machine.exec(
+      [
+        "sh",
+        "-c",
+        'rm -f "$0" && python3 "$0.load.py" "$0.jsonl" "$0" && rm -f "$0.jsonl" "$0.load.py"',
+        path,
+      ],
+      {
+        timeout: EXPORT_BUILD_SECONDS,
+        onOutput: (text) => {
+          said = `${said}${text}`.slice(-4000);
+        },
+      },
+      context,
+    );
+    if (!built.ok || built.value.exitCode !== 0) {
+      throw new Error(
+        `Wrote ${lines} but could not build ${path} from it with python3 (${path}.load.py): ${built.ok ? said : built.error.message}`,
+      );
+    }
+    const rows = Object.entries(counts)
+      .map(([table, count]) => `${table} ${count}`)
+      .join(", ");
+    const missing =
+      notCopied.length === 0
+        ? ""
+        : ` The newest entries of ${notCopied.length} agents could not be copied first: ${notCopied.join(", ")}.`;
+    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${missing}`;
   }
 
   #executionEnv(): ExecutionEnv {
@@ -2430,6 +2522,16 @@ export class Agent extends DurableObject<Env> {
     if (typing instanceof Error) {
       return { problem: typing.message };
     }
+    if (isOnceName(typing.secret)) {
+      const { secret, site } = typing;
+      const problem =
+        typing.part === undefined
+          ? await (await this.#control()).givenOnceProblem(this.#selfId(), secret, site)
+          : `${secret} is one line of text and has no parts. Leave part out.`;
+      return problem === undefined
+        ? { secret, site, wholeCard: false, approve: false }
+        : { problem };
+    }
     const secrets = await (await this.#control()).agentSecrets(this.#selfId());
     const typed = secrets.filter(({ use }) => use.kind === "typed");
     const use = typed.find(({ name }) => name === typing.secret)?.use;
@@ -2455,11 +2557,14 @@ export class Agent extends DurableObject<Env> {
     return {
       name: TYPE_SECRET,
       description:
-        "Have the platform type one of your typed secrets into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
+        "Have the platform type one of your typed secrets, or what your owner gave you for one use from ask_owner's `fill`, into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
       parameters: {
         type: "object",
         properties: {
-          secret: { type: "string", description: "The secret's name." },
+          secret: {
+            type: "string",
+            description: "The secret's name, or one such as once:password.",
+          },
           site: {
             type: "string",
             description:
@@ -2485,7 +2590,7 @@ export class Agent extends DurableObject<Env> {
         }
         const made = await (
           await this.#control()
-        ).typedSecretTicket(self, typing.secret, typing.part);
+        ).typedSecretTicket(self, typing.secret, typing.part, typing.site);
         if ("error" in made) {
           return { isError: true, output: [{ type: "text", text: made.error }] };
         }
@@ -2624,6 +2729,46 @@ export class Agent extends DurableObject<Env> {
           : `Signed in${as}. ${service} is connected.`,
       files: [card],
     });
+  }
+
+  #testCopyTool(self: string): ToolRegistration {
+    return {
+      name: "test_copy_login",
+      description: `Sign a test copy of the cloud-agents Worker in to your owner's Anthropic API key, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The copy never gets the key itself: it asks Anthropic through the live service with a token of its own, which lasts a few hours or ${LENT_REQUESTS} requests and ends when you delete the copy. Call again when the copy's agents stop answering.`,
+      parameters: {
+        type: "object",
+        required: ["worker", "token"],
+        properties: {
+          worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
+          token: { type: "string", description: "The copy's API token." },
+        },
+      },
+      replay: "safe",
+      execute: async (rawArgs) => {
+        const args = isJsonObject(rawArgs) ? rawArgs : {};
+        const copy = parseTestCopy(typeof args["worker"] === "string" ? args["worker"] : "", args);
+        if (copy === undefined) {
+          return toolSays("Give worker, named cloud-agents-test-…, and its token.", true);
+        }
+        const owner = await this.#owner();
+        try {
+          const lent = await this.#controlFor(owner).lendTestLogin(owner, copy, self);
+          return lent.ok
+            ? toolSays(
+                `Done. It lasts until ${new Date(lent.expires).toISOString()} or ${LENT_REQUESTS} requests.`,
+              )
+            : toolSays(lent.error, true);
+        } catch (error) {
+          if (!missingMethod(error, "lendTestLogin")) {
+            throw error;
+          }
+          return toolSays(
+            "The live service is still changing to its new release, within an hour. Nothing was lent. Try again then.",
+            true,
+          );
+        }
+      },
+    };
   }
 
   #networkTool(self: string): ToolRegistration {
@@ -2783,13 +2928,30 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           properties: {
             query: { type: "string", description: "A SELECT statement, or WITH … SELECT." },
+            export: {
+              type: "string",
+              description:
+                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
+            },
           },
-          required: ["query"],
         },
         replay: "safe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, _api, context) => {
           const query =
             isJsonObject(rawArgs) && typeof rawArgs["query"] === "string" ? rawArgs["query"] : "";
+          const exportTo =
+            isJsonObject(rawArgs) && typeof rawArgs["export"] === "string"
+              ? rawArgs["export"].trim()
+              : "";
+          if (exportTo !== "") {
+            try {
+              return {
+                output: [{ type: "text", text: await this.#exportSessions(exportTo, context) }],
+              };
+            } catch (error) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+          }
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }
@@ -2801,6 +2963,10 @@ export class Agent extends DurableObject<Env> {
               this.#controlFor(owner),
               () => exports.Sessions.getByName(owner),
             );
+            const read =
+              result.rowsRead === undefined
+                ? ""
+                : `\n(${result.rowsRead.toLocaleString("en-US")} rows read)`;
             const note =
               notCopied.length === 0
                 ? ""
@@ -2810,7 +2976,7 @@ export class Agent extends DurableObject<Env> {
               table.length > MAX_TOOL_OUTPUT
                 ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
                 : table;
-            return { output: [{ type: "text", text: `${text}${note}` }] };
+            return { output: [{ type: "text", text: `${text}${read}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
@@ -3388,6 +3554,7 @@ export class Agent extends DurableObject<Env> {
                     network !== "offline" && {
                       secret: desktop ? SECRET_ASK_PARAMETERS : HEADLESS_SECRET_PARAMETERS,
                     }),
+                  ...(inSandbox && desktop && { fill: FILL_ASK_PARAMETERS }),
                   connect: CONNECT_ASK_PARAMETERS,
                 },
               },
@@ -3550,40 +3717,6 @@ export class Agent extends DurableObject<Env> {
               ? "Sent."
               : `${failed}, so this did not reach your owner. Say so in your answer.`;
           return { output: [{ type: "text", text }], isError: failed !== undefined };
-        },
-      },
-      {
-        name: "test_copy_login",
-        description:
-          "Give a test copy of the cloud-agents Worker your owner's model sign-in, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The sign-in lasts a few hours; call again when the copy's agents stop answering.",
-        parameters: {
-          type: "object",
-          required: ["worker", "token"],
-          properties: {
-            worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
-            token: { type: "string", description: "The copy's API token." },
-          },
-        },
-        replay: "safe",
-        execute: async (rawArgs) => {
-          const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const copy = parseTestCopy(
-            typeof args["worker"] === "string" ? args["worker"] : "",
-            args,
-          );
-          if (copy === undefined) {
-            const text = "Give worker, named cloud-agents-test-…, and its token.";
-            return { output: [{ type: "text", text }], isError: true };
-          }
-          const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
-            await this.#owner(),
-            copy,
-            self,
-          );
-          const text = lent.ok
-            ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
-            : lent.error;
-          return { output: [{ type: "text", text }], isError: !lent.ok };
         },
       },
       {
@@ -4098,21 +4231,35 @@ export class Agent extends DurableObject<Env> {
           if (meta === undefined) {
             return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
           }
-          const object = await this.env.FILES.get(meta.r2Key);
-          if (object === null) {
-            return {
-              output: [{ type: "text", text: `File ${fileId} is missing from R2 storage.` }],
-              isError: true,
-            };
+          /** The `length` bytes at `offset`: a large file at once is more than this object can hold. */
+          const read = async (offset: number, length: number) => {
+            const object = await this.env.FILES.get(meta.r2Key, { range: { offset, length } });
+            return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
+          };
+          const bytes =
+            meta.size === 0 ? new Uint8Array() : await read(0, Math.min(meta.size, FILE_PART));
+          const missing = {
+            output: [{ type: "text" as const, text: `File ${fileId} is missing from R2 storage.` }],
+            isError: true,
+          };
+          if (bytes === undefined) {
+            return missing;
           }
-          const bytes = new Uint8Array(await object.arrayBuffer());
           const saveTo =
             typeof args["saveTo"] === "string" && args["saveTo"].trim() !== ""
               ? args["saveTo"].trim()
               : undefined;
           if (saveTo !== undefined) {
             await this.#sandboxReady();
-            const written = await this.#executionEnv().writeFile(saveTo, bytes, context);
+            const machine = this.#executionEnv();
+            let written = await machine.writeFile(saveTo, bytes, context);
+            for (let at = bytes.length; written.ok && at < meta.size; at += FILE_PART) {
+              const part = await read(at, Math.min(meta.size - at, FILE_PART));
+              if (part === undefined) {
+                return missing;
+              }
+              written = await machine.appendFile(saveTo, part, context);
+            }
             if (!written.ok) {
               return {
                 output: [
@@ -4125,7 +4272,7 @@ export class Agent extends DurableObject<Env> {
               output: [
                 {
                   type: "text",
-                  text: `Saved file ${fileId} ("${meta.name}", ${bytes.byteLength} bytes) to ${saveTo}.`,
+                  text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
                 },
               ],
             };
@@ -4139,7 +4286,7 @@ export class Agent extends DurableObject<Env> {
             output: [
               {
                 type: "text",
-                text: `File ${fileId} ("${meta.name}", ${meta.contentType}, ${bytes.byteLength} bytes):\n\n${preview}`,
+                text: `File ${fileId} ("${meta.name}", ${meta.contentType}, ${meta.size} bytes):\n\n${preview}`,
               },
             ],
           };
@@ -4214,6 +4361,9 @@ export class Agent extends DurableObject<Env> {
       envelope.files = first.files;
     }
     const receipt = await this.deliver(envelope);
+    if (existing === undefined) {
+      this.ctx.waitUntil(this.#nameByModel(record));
+    }
     return { operationId: receipt.operationId };
   }
 
@@ -4512,9 +4662,11 @@ export class Agent extends DurableObject<Env> {
         file !== undefined &&
         (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
       ) {
-        const bytes = await this.env.FILES.get(file.r2Key);
-        const block =
-          bytes === null
+        const isHeard = file.size <= MOST_HEARD;
+        const bytes = isHeard ? await this.env.FILES.get(file.r2Key) : null;
+        const block = !isHeard
+          ? TOO_LONG_TO_HEAR
+          : bytes === null
             ? "Missing WAV file."
             : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
         if (typeof block === "string") {
@@ -4668,6 +4820,10 @@ export class Agent extends DurableObject<Env> {
 
   deleteBackups(): Promise<boolean> {
     return this.sandbox.deleteBackups();
+  }
+
+  keepLatestBackup(): Promise<boolean> {
+    return this.sandbox.keepLatestBackup();
   }
 
   async closePortals(port?: number): Promise<number> {
@@ -5070,6 +5226,43 @@ export class Agent extends DurableObject<Env> {
     const named = { ...record, name: automaticName(text), task: text };
     await this.ctx.storage.put("record", named);
     await this.#controlFor(record.owner).nameAgent(record.owner, record.id, named.name, named.task);
+    await this.#nameByModel(named);
+  }
+
+  /** Has a small model name the agent as its work begins. Without a name from it, the one that judges the run gives one. */
+  async #nameByModel(record: AgentRecord): Promise<void> {
+    const context = isUnnamed(record) ? nameContext(record.task) : undefined;
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const { provider, modelId } = parseModel(record.model);
+      const small = await this.#judgeOf({ provider, model: modelId }, record);
+      const model = small && this.#models.getModel(small.provider, small.id);
+      if (model === undefined) {
+        return;
+      }
+      const message = await this.#models.completeSimple(model, context, {
+        maxTokens: JUDGE_MAX_TOKENS,
+        maxRetries: JUDGE_RETRIES,
+        signal: AbortSignal.timeout(JUDGE_MS),
+      });
+      await this.#bookUsage(model, message.usage);
+      await this.#takeTitle(parseTitle(answerText(message)));
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "not_named", agentId: record.id, error: formatError(error) }),
+      );
+    }
+  }
+
+  /** Names the agent `title`, unless it has a name by now. */
+  async #takeTitle(title: string | undefined): Promise<void> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (title !== undefined && record !== undefined && isUnnamed(record)) {
+      await this.rename(title);
+    }
   }
 
   /** Opens a terminal in this agent's sandbox, waking it. */
@@ -5428,7 +5621,7 @@ export class Agent extends DurableObject<Env> {
     if (!all && images.holdsAny()) {
       const next = await this.#carriedNext();
       if (next !== undefined) {
-        images.carried(next);
+        images.carried(next, false);
       }
     }
     return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);
@@ -5506,16 +5699,26 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
+  async #snapshot(event: Extract<TimelineEvent, { type: "snapshot" }>) {
+    const [live, context] = await Promise.all([
+      this.#withTimes(event.live),
+      this.#earlierContext(event.entries, event.earlier),
+    ]);
+    return { ...event, ...context, revision: REVISION, live };
+  }
+
   /** The newest entries and live state as a single snapshot, without holding a stream open. */
-  async timelineSnapshot(): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
-    const watch = await this.harness.session().watch();
+  async timelineSnapshot(
+    cursor?: TimelineCursor,
+  ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
+    const { watch, after } = await watchTimeline(
+      this.harness.session(),
+      REVISION,
+      TIMELINE_PAGE,
+      cursor,
+    );
     try {
-      const event = new TimelineFeed().snapshot(watch.value);
-      const [live, context] = await Promise.all([
-        this.#withTimes(event.live),
-        this.#earlierContext(event.entries, event.earlier),
-      ]);
-      return { ...event, ...context, live };
+      return await this.#snapshot(new TimelineFeed().snapshot(watch.value, after));
     } finally {
       await watch.stop();
     }
@@ -5538,8 +5741,16 @@ export class Agent extends DurableObject<Env> {
   });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
-  async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
-    const watch = await this.harness.session().watch();
+  async timelineStream(
+    argumentDeltas = false,
+    cursor?: TimelineCursor,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const { watch, after } = await watchTimeline(
+      this.harness.session(),
+      REVISION,
+      TIMELINE_PAGE,
+      cursor,
+    );
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
@@ -5549,18 +5760,15 @@ export class Agent extends DurableObject<Env> {
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
-          const context =
+          const told =
             event.type === "snapshot"
-              ? await this.#earlierContext(event.entries, event.earlier)
-              : undefined;
-          const told = {
-            ...event,
-            ...context,
-            ...(event.live !== undefined && { live: await this.#withTimes(event.live) }),
-          };
+              ? await this.#snapshot(event)
+              : event.live === undefined
+                ? event
+                : { ...event, live: await this.#withTimes(event.live) };
           await writer.write(encoder.encode(`data: ${JSON.stringify(told)}\n\n`));
         })
-        .catch(() => {});
+        .catch((error: unknown) => writer.abort(error).catch(() => {}));
       return sent;
     };
     const ping = setInterval(() => {
@@ -5571,7 +5779,7 @@ export class Agent extends DurableObject<Env> {
       clearInterval(ping);
       return writer.close().catch(() => {});
     });
-    void send(feed.snapshot(watch.value));
+    void send(feed.snapshot(watch.value, after));
     watch.start(async (call) => {
       if (call.kind !== "value") {
         return;
@@ -6286,7 +6494,10 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */
-  async #judgeOf(answer: AssistantMessage, record: AgentRecord): Promise<typeof LUNA | undefined> {
+  async #judgeOf(
+    answer: Pick<AssistantMessage, "provider" | "model">,
+    record: AgentRecord,
+  ): Promise<typeof LUNA | undefined> {
     const small = judgeModelFor(answer);
     if (small !== undefined) {
       return small;
@@ -6328,7 +6539,7 @@ export class Agent extends DurableObject<Env> {
             return message;
           },
       {
-        first: record.name === automaticName(record.task) ? record.task : undefined,
+        first: isUnnamed(record) ? record.task : undefined,
         asked: asked.text,
         answer: answer?.text ?? "",
         open,
@@ -6367,10 +6578,7 @@ export class Agent extends DurableObject<Env> {
       const before = asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
       kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
     }
-    const named = await this.ctx.storage.get<AgentRecord>("record");
-    if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
-      await this.rename(title);
-    }
+    await this.#takeTitle(title);
     await this.#report(record);
   }
 

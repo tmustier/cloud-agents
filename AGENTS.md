@@ -7,7 +7,7 @@ Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0
 - Stay in plain TypeScript. Do not introduce Effect or Alchemy unless the underlying runtime or multi-cloud infra explicitly requires it.
 - Validate untrusted input once at the HTTP or RPC boundary and pass typed values inside.
 - Avoid `any`, `as unknown as`, and non-null assertions where narrowing works. Handle errors explicitly instead of swallowing them.
-- Keep platform credentials (provider keys, OAuth grants, GitHub and Cloudflare logins) and proxy secrets out of `Agent` Durable Objects and sandboxes. They live in `Control`; outbound requests from sandboxes and MCP clients get them injected in the stateless `Egress` entrypoint. The exceptions are values the owner stores to be put in the sandbox on purpose, straight from `Egress`, never passing through an `Agent`: an environment secret (`secrets set --env`), and a secret typed into a page of its Chrome once the owner approves (`secrets set --card` or `--typed`).
+- Keep platform credentials (provider keys, OAuth grants, GitHub and Cloudflare logins) and proxy secrets out of `Agent` Durable Objects and sandboxes. They live in `Control`; outbound requests from sandboxes and MCP clients get them injected in the stateless `Egress` entrypoint, and test copies' requests to Anthropic in the stateless Worker (`src/model-proxy.ts`). The exceptions are values the owner stores to be put in the sandbox on purpose, straight from `Egress`, never passing through an `Agent`: an environment secret (`secrets set --env`), and a secret typed into a page of its Chrome once the owner approves (`secrets set --card` or `--typed`).
 - Deploy only to the Cloudflare account named by `CLOUDFLARE_ACCOUNT_ID` in the untracked `.env`; never override it or deploy elsewhere.
 
 ## Comments
@@ -38,6 +38,7 @@ npm run test:state  # both models plus fast race, replay and recovery checks aga
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
+npm run test:loads  # opens every screen while answers come late, and says what moved or loaded twice; no sign-in
 npm run page:cost   # what each screen costs while nobody touches it: how often it wakes, why, and what it asks for
 npm run speed:page  # how long the page keeps a slowed-down phone busy, with 900 agents and a long chat
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
@@ -50,7 +51,11 @@ npm run fmt         # formats code with oxfmt via Vite+
 
 In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. From the checkout: `mkdir -p .wrangler; npm run test:e2e > .wrangler/e2e.log 2>&1 &` then `node scripts/e2e-wait.mjs` (pass the log path if different). If it asks for `test_copy_login`, call it and wait with `node scripts/e2e-wait.mjs --after-login`. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account.
 
-Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+A test that fails without your change being the cause gets one issue and one thread, not a feedback report, which is read once a day: `npm run failing -- "<case, or a part of it>"` says who is on it, or what to start. Such failures have often been real faults of the product.
+
+Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` and `npm run test:loads` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+
+On a phone's width `npm run test:ui` puts `test/ui/iphone.js` in the page, a stand-in for an iPhone's keyboard and for how its page follows a finger. One of its rules, `nothingShakes`, follows where things stand in every frame. What iOS turns out to do besides belongs in that stand-in, so that the explorer finds it from then on.
 
 Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colours its bars; `npm run phone -- start 4173` does, with the page of `node scripts/preview-page.mjs 4173` opened from the Home Screen as Thomas uses it. After a change to how the page looks or moves on a phone, show him a before and after from it (agent rule; he agreed to it on 30 December 2026). It is a simulator: it has no haptics, and pulling a short list on `c406292` didn't show the jitter that his iPhone did. Agents share 2,000 free minutes; `npm run phone -- end` gives the iPhone back and says what is left.
 

@@ -10,6 +10,7 @@ import { MakerLogo } from "./maker-logo.tsx";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
 import { byUsageThenName, groupByMaker, mainPicks, orderOlder, usageFrom } from "./model-order.ts";
 import type { Choice, UsedAgent } from "./model-order.ts";
+import { glideRow } from "./row-glide.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { Picker, PickList, useClosePicker } from "./picker.tsx";
 import type { PickGroup, PickRow } from "./picker.tsx";
@@ -326,7 +327,7 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
         hasDirectory &&
         shown !== undefined &&
         query === "" && (
-          <div className="picker-tabs" role="group" aria-label="Whose models">
+          <div ref={glideRow} className="picker-tabs" role="group" aria-label="Whose models">
             <button type="button" className="picker-back" onClick={() => openProvider(undefined)}>
               <BackIcon />
               <span>All</span>

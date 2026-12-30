@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { glideRow } from "./row-glide.ts";
 import { PanelHead } from "./panel.tsx";
 import { DESKTOP_KEYS, DesktopSession } from "../clients/pi-roam/desktop-session.ts";
 import type {
@@ -7,6 +8,7 @@ import type {
   TrackpadPointer,
 } from "../clients/pi-roam/desktop-session.ts";
 import { desktopSocket } from "./api.ts";
+import { whileReading } from "./reading.ts";
 import { KeyboardIcon, ProfilesIcon, TrackpadIcon } from "./icons.tsx";
 
 const TOUCH_MODE_KEY = "cloud-agents.desktop-touch-mode";
@@ -51,9 +53,10 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
     }
     const started = new DesktopSession(
       canvas.current,
-      (channel, wake) => desktopSocket(id, channel, wake),
+      (channel, wake, signal) => desktopSocket(id, channel, wake, signal),
       setState,
       {
+        whileReading,
         onPointer: (next) => {
           setPointer(next);
           if (!next.dragging) {
@@ -144,6 +147,7 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
         </p>
       )}
       <div
+        ref={glideRow}
         className="desktop-keys only-touch"
         role="toolbar"
         aria-label="Desktop keys"

@@ -1,4 +1,6 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
@@ -6,13 +8,15 @@ import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
 import { mayHavePlan } from "../src/plan-limits.ts";
 import { api } from "./api.ts";
-import { problemOf, signInsChanged, useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { signInsChanged, useAction } from "./hooks.ts";
+
+import { RowsCover } from "./in-order.tsx";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, PlanBarCover, PlanUnread, usePlansLeft } from "./plan-limits.tsx";
+import { leftText, PlanBar, PlanBarCover, PlanUnread, saidText } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import type { usePlansLeft } from "./plan-limits.tsx";
+import type { Answered } from "./question.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
 const POLL_MS = 2000;
@@ -103,31 +107,30 @@ function CoverRow({ width, hasPlan }: { width: number; hasPlan: boolean }) {
 }
 
 /** Stands in for the providers until they are read, laid out as they will be. */
-function SignInsCover() {
+export function SignInsCover() {
   return (
-    <div className="sign-ins-cover" role="status" aria-label="Loading your model providers…">
-      <div className="settings-card" aria-hidden="true">
+    <>
+      <div className="settings-card">
         <CoverRow width={26} hasPlan />
       </div>
-      <div className="settings-card" aria-hidden="true">
+      <div className="settings-card">
         {COVER_ROWS.map((row) => (
           <CoverRow key={row.width} {...row} />
         ))}
       </div>
-      <div className="settings-card" aria-hidden="true">
-        <div className="item-head">
-          <span className="ghost" />
-        </div>
-        <div className="item-head">
-          <span className="ghost" />
-        </div>
-      </div>
-    </div>
+      <RowsCover rows={2} />
+    </>
   );
 }
 
 /** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
-export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
+export function ModelSignIns({
+  signIns,
+  plans,
+}: {
+  signIns: Answered<Array<SignInRow>>;
+  plans: Pick<ReturnType<typeof usePlansLeft>, "planOf" | "isUnread">;
+}) {
   const { value: rows, refresh: read } = signIns;
   const [adding, setAdding] = useState<"known" | "custom">();
   const refresh = useCallback(async () => {
@@ -137,7 +140,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
-  const { planOf, isLoading, isUnread } = usePlansLeft();
+  const { planOf, isUnread } = plans;
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
     const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
     const plan = hasPlan ? planOf(row.provider) : undefined;
@@ -151,12 +154,11 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
+        since={plan && saidText(plan.limits, plan.now)}
         below={
           hasPlan &&
           (plan !== undefined ? (
-            <PlanBar {...plan} isUnread={isUnread(row.provider)} />
-          ) : isLoading ? (
-            <PlanBarCover />
+            <PlanBar limits={plan.limits} isUnread={isUnread(row.provider)} />
           ) : (
             isUnread(row.provider) && (
               <div className="plan-bar">
@@ -174,7 +176,6 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   return (
     <>
       <Notice problem={signIns.problem} />
-      {rows === undefined && signIns.problem === undefined && <SignInsCover />}
       {rows !== undefined && (
         <>
           {radius !== undefined && (
@@ -453,8 +454,7 @@ function SignIn({
 }) {
   const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
-  const [step, setStep] = useState<LoginStep>();
-  const [problem, setProblem] = useState<Problem>();
+  const [{ step, problem }, setShown] = useState<{ step?: LoginStep; problem?: Problem }>({});
   useEffect(() => {
     let isShown = true;
     let started: string | undefined;
@@ -469,41 +469,47 @@ function SignIn({
         (first) => {
           started = first.id;
           if (isShown) {
-            setStep(first);
+            setShown({ step: first });
           } else {
             forget(first.id);
           }
         },
         (error: unknown) => {
           if (isShown) {
-            setProblem(problemOf(error));
+            setShown({ problem: problemOf(error) });
           }
         },
       );
     });
     return () => {
       isShown = false;
-      setStep(undefined);
-      setProblem(undefined);
+      setShown({});
       if (started !== undefined) {
         forget(started);
       }
     };
   }, [provider, method, attempt]);
 
-  const id = step?.id;
-  const isPolled = step?.state === "waiting" && step.ask === undefined;
+  /** Goes on from `asked`, unless another step or sign-in took its place while the Worker answered. */
+  const goOn = useCallback(
+    (asked: LoginStep, next: { step: LoginStep; problem?: Problem }) =>
+      setShown((now) => (now.step === asked ? next : now)),
+    [],
+  );
   useEffect(() => {
-    if (id === undefined || !isPolled) {
-      return;
+    if (step?.state !== "waiting" || step.ask !== undefined) {
+      return undefined;
     }
     const timer = setInterval(() => {
       if (!document.hidden) {
-        api.loginStep(id).then(setStep, (error: unknown) => setProblem(problemOf(error)));
+        api.loginStep(step.id).then(
+          (next) => goOn(step, { step: next }),
+          (error: unknown) => goOn(step, { step, problem: problemOf(error) }),
+        );
       }
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [id, isPolled]);
+  }, [step, goOn]);
 
   const isDone = step?.state === "done";
   const told = useRef(onDone);
@@ -558,7 +564,12 @@ function SignIn({
         </>
       )}
       {step.ask !== undefined && (
-        <Answer key={step.ask.message} id={step.id} ask={step.ask} onStep={setStep} />
+        <Answer
+          key={step.ask.message}
+          id={step.id}
+          ask={step.ask}
+          onStep={(next) => goOn(step, { step: next })}
+        />
       )}
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
       <div className="does">

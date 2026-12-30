@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect } from "react";
 import type { RefObject } from "react";
 import { ownerSignal } from "./owner.ts";
+import { readDuringCall } from "./reading.ts";
 
 type Place = RefObject<HTMLElement | null>;
 type Owner = { place: Place; stop: () => void };
@@ -63,6 +64,9 @@ function own(place: Place, kind: When, onLost: () => void) {
     },
   };
   current = owner;
+  if (kind !== "recording") {
+    readDuringCall(signal);
+  }
   observer.observe(document, {
     subtree: true,
     attributeFilter: [

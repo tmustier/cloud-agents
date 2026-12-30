@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
 import { limitsLeft } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
+import { answers } from "./answers.ts";
 import { costText, percentText } from "./figure-text.ts";
-import { useRead } from "./hooks.ts";
-import { readLimits, storedLimits } from "./kept.ts";
+import { useAnswer } from "./hooks.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { FAMILIES } from "./model-families.ts";
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -53,33 +54,24 @@ const byLeft = ({ windows }: PlanLimits): Array<LimitWindow> =>
 const TICK_MS = 60_000;
 
 function useLimits(readAgain?: unknown) {
-  const { value, problem, refresh } = useRead(readLimits, storedLimits);
+  const { value, problem, refresh } = useAnswer(answers.limits);
   const [now, setNow] = useState(Date.now);
   const previous = useRef(readAgain);
   useEffect(() => {
-    if (previous.current !== readAgain && !document.hidden) {
+    if (previous.current !== readAgain && isReading()) {
       void refresh();
     }
     previous.current = readAgain;
   }, [readAgain, refresh]);
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const follow = () => {
-      clearInterval(timer);
-      if (!document.hidden) {
+    return whileReading(() => {
+      setNow(Date.now());
+      const timer = setInterval(() => {
         setNow(Date.now());
-        timer = setInterval(() => {
-          setNow(Date.now());
-          void refresh();
-        }, TICK_MS);
-      }
-    };
-    follow();
-    document.addEventListener("visibilitychange", follow);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", follow);
-    };
+        void refresh();
+      }, TICK_MS);
+      return () => clearInterval(timer);
+    });
   }, [refresh]);
   return { value, problem, now };
 }
@@ -111,7 +103,7 @@ const PlansContext = createContext<Limits["plans"]>({});
 
 /** Reads what is left once, for the `PlanLeft`s inside. */
 export function PlansRead({ children }: { children: ReactNode }) {
-  const { value } = useRead(readLimits, storedLimits);
+  const { value } = useAnswer(answers.limits);
   return <PlansContext value={value?.plans ?? NO_PLANS}>{children}</PlansContext>;
 }
 
@@ -134,7 +126,7 @@ export function usePlansLeft() {
       const limits = limitsLeft(value?.plans[provider], now);
       return limits === undefined ? undefined : { limits, now };
     },
-    isLoading: value === undefined && problem === undefined,
+    read: { value, problem },
     isUnread: (provider: string) => value?.unread?.includes(provider) === true,
   };
 }
@@ -145,14 +137,18 @@ export const leastLeft = (limits: PlanLimits): string =>
 
 export const leftText = (limits: PlanLimits): string => `${leastLeft(limits)} left`;
 
+/** How long ago a provider said what is left, unless it just did. */
+export function saidText({ at }: PlanLimits, now: number): string | undefined {
+  const asOf = ago(at, now);
+  return asOf === "now" ? undefined : `${asOf} ago`;
+}
+
 /** The scarcest window of a subscription as a bar, and the others in words. */
 export function PlanBar({
   limits,
-  now,
   isUnread,
 }: {
   limits: PlanLimits;
-  now: number;
   /** Its provider didn't say when last asked. */
   isUnread: boolean;
 }) {
@@ -161,14 +157,12 @@ export function PlanBar({
     return null;
   }
   const left = shareLeft(first);
-  const asOf = ago(limits.at, now);
   const more = [
     first.used > 0 ? `${windowName(first.hours)}, ${resetText(first)}` : windowName(first.hours),
     ...(first.dollars === undefined
       ? []
       : [`${percentText(left)} of ${roundDollars(first.dollars.of)} left`]),
     ...others.map((one) => `${windowName(one.hours)}: ${amountLeft(one)} left`),
-    ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
   ];
   return (
     <div className="plan-bar" data-low={left < LOW ? "" : undefined}>
@@ -255,7 +249,7 @@ export function PlanRing({
   onUsage: () => void;
 }) {
   if (plan === undefined) {
-    return null;
+    return <span className="icon" aria-hidden="true" />;
   }
   const { limits, now, left, name } = plan;
   const percent = Math.round(left * 100);

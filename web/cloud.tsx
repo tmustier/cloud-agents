@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { HEART, PUFFS } from "./cloud-shape.ts";
+import { EDGE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
-import { useReducedMotion } from "./hooks.ts";
+import { useJustCounted, useReducedMotion } from "./hooks.ts";
 
 export type Mood = "open" | "glad" | "asleep" | "squish";
 
@@ -13,15 +13,11 @@ const LIDS: Record<Exclude<Mood, "open">, string> = {
   squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
 };
 
-function Fluff() {
-  return (
-    <g fill="var(--cloud)">
-      <circle {...HEART} />
-      {PUFFS.map((puff) => (
-        <circle key={puff.cx} {...puff} />
-      ))}
-    </g>
-  );
+const FLUFF = fluffOf(EDGE);
+const SMALL_FLUFF = fluffOf(SMALL_EDGE);
+
+function SmallFluff() {
+  return <path className="fluff" d={SMALL_FLUFF} strokeWidth={SMALL_EDGE} />;
 }
 
 /** Eyes for a cloud as small as a letter: larger, to be seen at that size. */
@@ -51,39 +47,14 @@ function Layer({ of, children }: { of?: string; children: ReactNode }) {
 export type BusyFace = "busy" | "glad" | "startled";
 
 /**
- * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls
- * over its head.
+ * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and in the sky
+ * its eyes follow the balls over its head.
  */
-export function BusyCloud({
-  face = "busy",
-  simple = false,
-}: {
-  face?: BusyFace;
-  simple?: boolean;
-}) {
-  if (simple) {
-    return (
-      <span className="small-cloud busy" data-simple="" aria-hidden="true">
-        <svg viewBox="15 19 71 60">
-          <Fluff />
-          <SmallEyes />
-          <g fill="var(--cloud-paws)">
-            <circle cx="20" cy="38" r="8" />
-            <circle cx="80" cy="38" r="8" />
-          </g>
-          <g fill="var(--cloud-toys)">
-            <circle cx="35" cy="1" r="6.5" />
-            <circle cx="65" cy="1" r="6.5" />
-            <circle cx="50" cy="14" r="6.5" />
-          </g>
-        </svg>
-      </span>
-    );
-  }
+export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
     <span className="small-cloud busy" data-face={face} aria-hidden="true">
       <Layer>
-        <Fluff />
+        <SmallFluff />
       </Layer>
       <Layer of={face === "glad" ? "eyes" : "eyes blink"}>
         {face === "glad" ? <path className="face" d={FACES.news} /> : <SmallEyes />}
@@ -118,7 +89,7 @@ const FACES: Record<Exclude<Pose, "asks">, string> = {
   retrying: "M33 49h12M55 49h12",
   waiting: "M32 47q7 9 14 0M54 47q7 9 14 0",
 };
-/** The edge of HEART and PUFFS together. */
+/** The edge of its puffs together. */
 const OUTLINE =
   "M45.3 25.3A14 14 0 0 1 71.0 33.2A13 13 0 0 1 78.0 58.0A13 13 0 0 1 55.3 70.3A13 13 0 0 1 30.0 65.8A13 13 0 0 1 24.3 40.5A13.5 13.5 0 0 1 45.3 25.3Z";
 
@@ -127,7 +98,7 @@ export function PosingCloud({ pose }: { pose: Pose }) {
     return (
       <span className="small-cloud" data-pose={pose} aria-hidden="true">
         <Layer of="squeezed">
-          <Fluff />
+          <SmallFluff />
           <path className="face" d={FACES[pose]} />
         </Layer>
         <Paws />
@@ -142,7 +113,7 @@ export function PosingCloud({ pose }: { pose: Pose }) {
         </Layer>
       )}
       <Layer>
-        {pose === "retrying" ? <path className="outline" d={OUTLINE} /> : <Fluff />}
+        {pose === "retrying" ? <path className="outline" d={OUTLINE} /> : <SmallFluff />}
         {pose !== "asks" && <path className="face" d={FACES[pose]} />}
       </Layer>
       {pose === "asks" && (
@@ -165,7 +136,7 @@ export function Loading({
     <p className="quiet loading">
       <span className="small-cloud" aria-hidden="true">
         <Layer>
-          <Fluff />
+          <SmallFluff />
         </Layer>
         <Layer of="eyes blink">
           <SmallEyes />
@@ -180,7 +151,7 @@ export function Loading({
 export function Cloud({
   mood,
   watches,
-  children = <Fluff />,
+  children = <path className="fluff" d={FLUFF} strokeWidth={EDGE} />,
 }: {
   mood: Mood;
   watches?: boolean;
@@ -312,6 +283,8 @@ function useThrow(cloud: RefObject<HTMLElement | null>): void {
     const resized = new ResizeObserver(follow);
     resized.observe(room);
     resized.observe(box);
+    // The card gets more lines once what it offers has loaded.
+    resized.observe(place);
     return () => resized.disconnect();
   }, [cloud, isStill]);
 }
@@ -400,15 +373,8 @@ function PokedCloud() {
   const isStill = useReducedMotion();
   const [pokes, setPokes] = useState(0);
   const [pops, setPops] = useState(0);
-  const [isGlad, setGlad] = useState(false);
   const [isSquished, setSquished] = useState(false);
-  useEffect(() => {
-    if (pokes === 0 && pops === 0) {
-      return undefined;
-    }
-    const timer = setTimeout(() => setGlad(false), GLAD_MS);
-    return () => clearTimeout(timer);
-  }, [pokes, pops]);
+  const isGlad = useJustCounted(pokes + pops, GLAD_MS);
   useEffect(() => {
     const cloud = ref.current;
     if (cloud === null || isStill) {
@@ -418,10 +384,7 @@ function PokedCloud() {
       cloud,
       () => false,
       (phase) => setSquished(phase === "squish"),
-      () => {
-        setPops((before) => before + 1);
-        setGlad(true);
-      },
+      () => setPops((before) => before + 1),
       () => cloud.querySelector<HTMLElement>(":scope > span"),
     );
     return () => puff.stop();
@@ -456,10 +419,7 @@ function PokedCloud() {
       data-mood={mood}
       aria-hidden="true"
       tabIndex={-1}
-      onClick={() => {
-        setPokes((before) => before + 1);
-        setGlad(true);
-      }}
+      onClick={() => setPokes((before) => before + 1)}
     >
       <span key={pokes} data-hop={pokes > 0 ? "" : undefined}>
         <Cloud mood={mood} />

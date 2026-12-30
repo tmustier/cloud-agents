@@ -12,6 +12,7 @@ import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { parseNetworkWait, Sandbox } from "../src/sandbox";
+import { isJsonObject } from "../src/parse";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
@@ -19,11 +20,17 @@ import type { SandboxInstance } from "../src/cloudflare-machine";
 import type { SandboxActivity } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
-import type { WorkspaceSnapshotRecord } from "../src/sandbox";
+import type { Loose, WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
+/** Where backups were kept before each had a name of its own, as agents that have not backed up since have them. */
 const FIRST = `${FOLDER}/workspace.tar.zst`;
-const SECOND = `${FOLDER}/workspace-2.tar.zst`;
+const NAMED = new RegExp(`^${FOLDER}/backups/[a-z0-9]+-[0-9a-f]{8}\\.tar\\.zst$`);
+
+/** What the archives kept hold, in alphabetical order. */
+function archives(r2: Map<string, string>): Array<string> {
+  return [...r2].flatMap(([key, text]) => (key.endsWith(".tar.zst") ? [text] : [])).toSorted();
+}
 const LOADS = "-o /run/agent-secrets.new";
 const PROJECT: Project = {
   repo: "me/shop",
@@ -37,6 +44,92 @@ const ROUTINE_MS = 10 * 60_000;
 function fake<T>(parts: unknown): T {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
   return parts as T;
+}
+
+/** Bytes kept as a string of one character each, as R2's stand-in holds strings. */
+function latin1(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 8192) {
+    text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+  }
+  return text;
+}
+
+function binary(text: string): Uint8Array {
+  return Uint8Array.from(text, (char) => char.charCodeAt(0));
+}
+
+/** What a backup or restore runs on the machine, which a real folder can stand in for. */
+function isBackupCommand(args: Array<string>): boolean {
+  const command = args.join(" ");
+  return (
+    args.includes("python3") ||
+    command.includes(" scan /run/") ||
+    command.includes("codes=") ||
+    command.includes("zstd -dc | tar -x") ||
+    command.includes("-cnewer") ||
+    command.includes("echo whole")
+  );
+}
+
+function webStream(from: NodeJS.ReadableStream): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      from.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
+      from.on("end", () => controller.close());
+    },
+  });
+}
+
+/** Runs a command with /workspace and /run in `root`. */
+function realExec(
+  root: string,
+  args: Array<string>,
+  options?: { stdin?: ReadableStream; cwd?: string },
+) {
+  const local = (text: string) => text.replaceAll(/(?<![\w.-])\/(?=workspace|run\/)/g, `${root}/`);
+  const [program = "sh", ...rest] = args;
+  const child = spawn(program, rest.map(local), {
+    cwd: options?.cwd === undefined ? root : local(options.cwd),
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stdin.on("error", () => {});
+  const exitCode = new Promise<number>((resolve) => {
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+  if (options?.stdin === undefined) {
+    child.stdin.end();
+  } else {
+    const input = options.stdin;
+    void (async () => {
+      try {
+        for await (const chunk of input) {
+          if (!child.stdin.write(chunk)) {
+            await once(child.stdin, "drain");
+          }
+        }
+      } catch {
+        // The command ended first.
+      }
+      child.stdin.end();
+    })();
+  }
+  const stdout = webStream(child.stdout);
+  const stderr = webStream(child.stderr);
+  return {
+    stdout,
+    stderr,
+    exitCode,
+    kill: () => child.kill(),
+    output: async () => {
+      const [out, err, code] = await Promise.all([
+        new Response(stdout).arrayBuffer(),
+        new Response(stderr).arrayBuffer(),
+        exitCode,
+      ]);
+      return { stdout: out, stderr: err, exitCode: code };
+    },
+  };
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
@@ -70,6 +163,7 @@ function setUp({
     snapshotFolder: "/workspace",
     running: false,
     profileSaves: 0,
+    activityWrites: 0,
     profileDeleted: false,
     unavailableSettings: false,
     routingOff: new Array<boolean | undefined>(),
@@ -122,9 +216,14 @@ function setUp({
     left: "",
     probeFails: false,
     daemonFailure: "",
+    /** A folder whose workspace and /run the backup's commands really use, and each fresh machine starts empty. */
+    realRoot: "",
+    whileUploadingPart: (): void | Promise<void> => {},
+    loose: new Array<Loose>(),
     usage: "",
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
+    changedWhilePacked: false,
   };
   const run = async (command: string, stdin: ReadableStream | undefined, script?: string) => {
     if (state.scriptRoot && command.includes("/run/schedules/")) {
@@ -141,6 +240,9 @@ function setUp({
     if (command.includes("zstd -dc | tar -x -C /workspace")) {
       const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
+    }
+    if (command.includes("&& echo whole")) {
+      return state.changedWhilePacked ? "" : "whole\n";
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "./a\nchecked\n" : "checked\n";
@@ -201,6 +303,12 @@ function setUp({
       }
       state.running = true;
       state.files = snapshot ? state.snapshotFiles : "";
+      if (state.realRoot && !snapshot) {
+        for (const folder of ["workspace", "run"]) {
+          rmSync(join(state.realRoot, folder), { recursive: true, force: true });
+          mkdirSync(join(state.realRoot, folder));
+        }
+      }
     },
     monitor: () => {
       const { promise, reject } = Promise.withResolvers<void>();
@@ -232,6 +340,9 @@ function setUp({
       args: Array<string>,
       options?: { stdin?: ReadableStream; cwd?: string; env?: Record<string, string> },
     ) => {
+      if (state.realRoot && isBackupCommand(args)) {
+        return realExec(state.realRoot, args, options);
+      }
       const command = args.at(-1) ?? "";
       if (
         state.starts.at(-1) === "snapshot" &&
@@ -273,6 +384,8 @@ function setUp({
         (state.kbShort && args.includes("kb") && args.length === 6) ||
         (!state.kbReused && args.includes("kb") && args.length === 5) ||
         (!state.settles && command.includes("readlink -f /workspace")) ||
+        // No Python here: backups keep every file in the archive.
+        args.some((arg) => arg.includes(" scan /run/")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
@@ -297,24 +410,66 @@ function setUp({
       };
     },
   };
+  const uploads = new Map<string, Map<number, string>>();
   const files = {
     delete: async (keys: Array<string>) => {
       for (const key of keys) {
         r2.delete(key);
       }
     },
-    get: async (key: string) => {
+    get: async (key: string, options?: { range?: { offset: number; length: number } }) => {
       const text = r2.get(key);
-      return text === undefined ? null : { body: new Blob([text]).stream() };
+      if (text === undefined) {
+        return null;
+      }
+      const { offset = 0, length = text.length } = options?.range ?? {};
+      return { body: new Blob([binary(text.slice(offset, offset + length))]).stream() };
     },
     put: async (key: string, body: BodyInit) => {
       await state.whileUploading();
-      r2.set(key, await new Response(body).text());
+      r2.set(key, latin1(new Uint8Array(await new Response(body).arrayBuffer())));
     },
+    list: async ({ prefix, cursor }: { prefix: string; cursor?: string }) => {
+      const keys = [...r2.keys()].filter((key) => key.startsWith(prefix)).toSorted();
+      const from = cursor === undefined ? 0 : Number(cursor);
+      const page = keys.slice(from, from + 2);
+      return {
+        objects: page.map((key) => ({ key })),
+        truncated: from + 2 < keys.length,
+        cursor: String(from + 2),
+      };
+    },
+    createMultipartUpload: async (key: string) => {
+      const uploadId = `upload-${uploads.size}`;
+      const parts = new Map<number, string>();
+      uploads.set(uploadId, parts);
+      return {
+        uploadId,
+        uploadPart: async (partNumber: number, data: Uint8Array) => {
+          await state.whileUploadingPart();
+          parts.set(partNumber, latin1(data));
+          return { partNumber, etag: String(partNumber) };
+        },
+        complete: async (done: Array<{ partNumber: number }>) => {
+          r2.set(key, done.map(({ partNumber }) => parts.get(partNumber) ?? "").join(""));
+          uploads.delete(uploadId);
+        },
+        abort: async () => void uploads.delete(uploadId),
+      };
+    },
+    resumeMultipartUpload: (_key: string, uploadId: string) => ({
+      abort: async () => void uploads.delete(uploadId),
+    }),
   };
   let activity: SandboxActivity | undefined;
   const options: ConstructorParameters<typeof Sandbox>[0] = {
-    activity: { get: () => activity, put: (next) => void (activity = next) },
+    activity: {
+      get: () => activity,
+      put: (next) => {
+        state.activityWrites++;
+        activity = next;
+      },
+    },
     awake: async () => awake(),
     machine: new CloudflareMachine(fake<Container>(container), instance),
     profile: {
@@ -364,6 +519,7 @@ function setUp({
     saveWorkspaceRecord: async (record) => {
       state.record = record;
     },
+    loose: { get: () => state.loose, set: (loose) => void (state.loose = loose) },
     saveChanges: async () => {},
     keepAlive: async () => {},
     unsaved: { get: () => state.unsaved, set: (on) => void (state.unsaved = on) },
@@ -407,6 +563,7 @@ function setUp({
     sandbox,
     state,
     r2,
+    uploads,
     restart: async () => {
       const next = new Sandbox(options);
       await next.keepAfterRestart();
@@ -599,8 +756,8 @@ describe("workspace backups", () => {
     const { workspace, warning } = await sandbox.checkpoint();
     expect(warning).toContain("Upload rejected");
     expect(state.notices).toContain(warning);
-    expect(workspace?.r2Key).toBe(FIRST);
-    expect(r2.get(FIRST)).toBe("keep this");
+    expect(workspace?.r2Key).toMatch(NAMED);
+    expect(r2.get(workspace?.r2Key ?? "")).toBe("keep this");
     expect(state.running).toBe(true);
     expect(state.snapshots).toBe(0);
     state.uploadFails = false;
@@ -618,7 +775,7 @@ describe("workspace backups", () => {
     expect(state.notices).toContain(warning);
     expect(state.running).toBe(false);
     expect(state.snapshots).toBe(0);
-    expect(r2.get(FIRST)).toBe("keep this");
+    expect(archives(r2)).toEqual(["keep this"]);
   });
 
   it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
@@ -648,15 +805,21 @@ describe("workspace backups", () => {
     await sandbox.saveWorkspace();
     state.files = "two";
     await sandbox.saveWorkspace();
-    expect([r2.get(FIRST), r2.get(SECOND)]).toEqual(["one", "two"]);
-    expect(state.record).toMatchObject({ r2Key: SECOND, previous: { r2Key: FIRST } });
+    expect(archives(r2)).toEqual(["one", "two"]);
+    const [first, second] = [state.record?.previous?.r2Key, state.record?.r2Key];
+    expect(r2.get(second ?? "")).toBe("two");
+    state.files = "three";
+    await sandbox.saveWorkspace();
+    expect(archives(r2)).toEqual(["three", "two"]);
+    expect(state.record?.previous?.r2Key).toBe(second);
+    expect(r2.has(first ?? "")).toBe(false);
 
     await expect(sandbox.usePreviousBackup()).rejects.toThrow("Stop it first");
     state.running = false;
     await sandbox.usePreviousBackup();
     await sandbox.ready();
-    expect(state.files).toBe("one");
-    expect(state.record).toMatchObject({ r2Key: FIRST, previous: { r2Key: SECOND } });
+    expect(state.files).toBe("two");
+    expect(state.record?.r2Key).toBe(second);
   });
 
   it("deletes both backups while no machine runs, and starts over afterwards", async () => {
@@ -677,6 +840,35 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("");
     expect(state.problems.at(-1)).toBeUndefined();
+  });
+
+  it("keeps only the latest backup once stopped, unless files changed while it was packed", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    state.files = "two";
+    state.changedWhilePacked = true;
+    await sandbox.saveWorkspace();
+    expect(await sandbox.keepLatestBackup()).toBe(false);
+    await sandbox.stop();
+    expect(archives(r2)).toEqual(["two", "two"]);
+    expect(state.record).toMatchObject({ changedWhilePacked: true });
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect(r2.size).toBe(2);
+
+    state.changedWhilePacked = false;
+    await sandbox.ready();
+    state.files = "three";
+    await sandbox.stop();
+    expect(state.record).toMatchObject({ previous: { changedWhilePacked: true } });
+    expect(state.record?.changedWhilePacked).toBeUndefined();
+    expect(archives(r2)).toEqual(["three", "two"]);
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect([...r2.keys()]).toEqual([state.record?.r2Key]);
+    expect(state.record?.previous).toBeUndefined();
+    await sandbox.ready();
+    expect(state.files).toBe("three");
   });
 
   it("stops, and leaves the backup alone, when the files can't be restored", async () => {
@@ -719,11 +911,39 @@ describe("workspace backups", () => {
     state.files = "two";
     vi.setSystemTime(Date.now() + 37 * 60_000);
     state.packFails = true;
+    const kept = state.record?.r2Key;
     await expect(sandbox.saveWorkspace()).rejects.toThrow("it broke");
-    expect([...r2]).toEqual([[FIRST, "one"]]);
-    expect(state.record?.r2Key).toBe(FIRST);
+    expect(archives(r2)).toEqual(["one"]);
+    expect(state.record?.r2Key).toBe(kept);
     expect(state.warnings).toEqual([expect.stringContaining("37 min ago")]);
     expect(state.warnings[0]).toContain("Pushing");
+  });
+
+  it("stores the agent's work once in a while, but its owner's first use at once", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    const writes = state.activityWrites;
+    for (let second = 0; second < 10; second++) {
+      sandbox.noteWork();
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(1);
+    sandbox.noteInteraction();
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(2);
+    vi.setSystemTime(Date.now() + 20_000);
+    sandbox.noteWork();
+    const worked = Date.now();
+    const next = await restart();
+    expect(next.restsAt).toBe(Math.max(worked + 60_000, worked - 20_000 + 20 * 60_000));
+  });
+
+  it("leaves no backup timer behind once its machine stops", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    sandbox.noteWork();
+    await sandbox.stop();
+    expect(state.running).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("leaves a failed first idle backup running for the agent to rescue its work", async () => {
@@ -781,7 +1001,7 @@ describe("workspace backups", () => {
     state.files = "one";
     await vi.advanceTimersByTimeAsync(ROUTINE_MS);
     vi.useRealTimers();
-    await vi.waitFor(() => expect(r2.get(FIRST)).toBe("one"));
+    await vi.waitFor(() => expect(archives(r2)).toEqual(["one"]));
 
     await sandbox.clientLeft();
     state.hasChanged = false;
@@ -1364,7 +1584,7 @@ describe("workspace backups", () => {
     state.whileUploading = () => {};
     await sandbox.stop();
     expect(sandbox.running).toBe(false);
-    expect(r2.get(FIRST)).toBe("not saved anywhere yet");
+    expect(archives(r2)).toContain("not saved anywhere yet");
   });
 
   it("takes a fresh backup on stop even if the older upload failed", async () => {
@@ -1484,6 +1704,204 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("one");
     expect(state.notices).toEqual([expect.stringContaining("was replaced")]);
+  });
+});
+
+/** Each entry of a folder: its kind, mode, owner, mtime in seconds as an archive keeps it, links and contents. */
+const TREE = String.raw`
+import hashlib, json, os, stat, sys
+root = sys.argv[1]
+seen = {}
+out = {}
+for top, dirs, files in os.walk(root):
+    for name in sorted(dirs + files):
+        path = os.path.join(top, name)
+        info = os.lstat(path)
+        entry = [stat.filemode(info.st_mode), info.st_uid, info.st_gid]
+        if not stat.S_ISLNK(info.st_mode):
+            entry.append(int(info.st_mtime))
+        if stat.S_ISLNK(info.st_mode):
+            entry.append(os.readlink(path))
+        elif stat.S_ISREG(info.st_mode):
+            with open(path, "rb") as f:
+                entry.append(hashlib.sha256(f.read()).hexdigest())
+            if info.st_nlink > 1:
+                entry.append(seen.setdefault(info.st_ino, os.path.relpath(path, root)))
+        out[os.path.relpath(path, root)] = entry
+out["."] = [stat.filemode(os.lstat(root).st_mode), int(os.lstat(root).st_mtime)]
+print(json.dumps(out, sort_keys=True))
+`;
+
+/** Each path and what TREE says of it. */
+function tree(folder: string): Map<string, Array<string | number>> {
+  const parsed: unknown = JSON.parse(
+    execFileSync("python3", ["-c", TREE, folder], { encoding: "utf8" }),
+  );
+  if (!isJsonObject(parsed)) {
+    throw new Error("TREE printed no object");
+  }
+  return new Map(
+    Object.entries(parsed).map(([path, entry]) => [
+      path,
+      Array.isArray(entry)
+        ? entry.flatMap((part) =>
+            typeof part === "string" || typeof part === "number" ? [part] : [],
+          )
+        : [],
+    ]),
+  );
+}
+
+const hasTools = (() => {
+  try {
+    execFileSync("sh", ["-c", "command -v python3 && command -v zstd && command -v tar"]);
+    return process.platform === "linux";
+  } catch {
+    return false;
+  }
+})();
+
+describe.runIf(hasTools)("exact restores", () => {
+  let root = "";
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "restore-"));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+  const sh = (script: string) =>
+    execFileSync("bash", ["-ec", script], { cwd: join(root, "workspace"), encoding: "utf8" });
+
+  async function machine() {
+    const made = setUp();
+    made.state.realRoot = root;
+    await made.sandbox.ready();
+    return made;
+  }
+
+  const WORK = String.raw`
+git init -q -b main repo && cd repo && git config user.email a@b && git config user.name a
+head -c 300000 /dev/urandom > evidence.jpg && echo small > notes.md
+git add . && git commit -qm one && git gc -q && cd ..
+head -c 200000 /dev/urandom > big && cp big copy-of-big && head -c 70000 /dev/zero > zeros
+head -c $((20 * 1024 * 1024 + 5)) /dev/urandom > huge
+head -c 100000 /dev/urandom > 'with space é' && head -c 100000 /dev/urandom > $'new\nline'
+head -c 100000 /dev/urandom > 'back\slash' && head -c 100000 /dev/urandom > linked && ln linked linked-too
+mkdir -p empty deep/er && echo tiny > deep/er/tiny && ln -s ../big deep/link && ln -s gone dangling
+chmod 755 big && chmod 600 zeros && chmod 2775 deep && chmod 4755 deep/er/tiny
+touch -d '2020-02-02 02:02:02.123456789' huge deep/er && touch -h -d '2019-01-01' deep/link
+touch -d '2021-03-04' deep
+`;
+
+  it("gives back every file, link, mode and time of the latest backup and of the one before", async () => {
+    const { sandbox, state, r2 } = await machine();
+    sh(WORK);
+    const first = tree(join(root, "workspace"));
+    await sandbox.saveWorkspace();
+    const earlier = state.record;
+    expect(earlier?.files).toBeDefined();
+    const packs = () => [...r2.keys()].filter((key) => key.includes("/pieces/"));
+    const firstPacks = packs();
+    expect(firstPacks.length).toBeGreaterThan(0);
+
+    const sizeOf = (keys: Array<string>) =>
+      keys.reduce((sum, key) => sum + (r2.get(key)?.length ?? 0), 0);
+    sh(String.raw`
+head -c 150000 /dev/urandom > big && rm copy-of-big deep/er/tiny && mv zeros renamed-zeros
+chmod 700 huge && head -c 90000 /dev/urandom > repo/new.bin && cd repo && git add . && git commit -qm two
+touch -d '2020-02-02 02:02:02' ../huge
+`);
+    const second = tree(join(root, "workspace"));
+    await sandbox.saveWorkspace();
+    expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
+    const sent = packs().filter((key) => !firstPacks.includes(key));
+    // Only what changed went again: the new big file, the new one in the repository and its objects.
+    expect(sizeOf(sent)).toBeGreaterThan(240_000);
+    expect(sizeOf(sent)).toBeLessThan(1_000_000);
+
+    await sandbox.stop();
+    expect(state.record?.previous?.r2Key).toBe(earlier?.r2Key);
+    await sandbox.ready();
+    expect(tree(join(root, "workspace"))).toEqual(second);
+    expect(sh("git -C repo log --format=%s")).toBe("two\none\n");
+    expect(sh("cd repo && git fsck --strict 2>&1 && git status --porcelain")).toBe("");
+
+    // As the machine is gone, its next start restores, without the backup a stop takes.
+    state.running = false;
+    await sandbox.usePreviousBackup();
+    await sandbox.ready();
+    expect(tree(join(root, "workspace"))).toEqual(first);
+  });
+
+  it("reads only the files that changed after a restore, and deletes what no backup needs", async () => {
+    const { sandbox, state, r2 } = await machine();
+    sh(WORK);
+    await sandbox.saveWorkspace();
+    await sandbox.stop();
+    await sandbox.ready();
+    const before = new Set(r2.keys());
+    sh("echo changed > notes");
+    await sandbox.saveWorkspace();
+    const added = [...r2.keys()].filter((key) => !before.has(key));
+    expect(added.filter((key) => key.includes("/pieces/"))).toEqual([]);
+    expect(added).toHaveLength(2);
+
+    sh("rm huge big copy-of-big");
+    await sandbox.saveWorkspace();
+    sh("echo again > notes");
+    await sandbox.saveWorkspace();
+    const packsOf = async (key: string | undefined) => {
+      const list: unknown = await new Response(
+        new Blob([binary(r2.get(key ?? "") ?? "")])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip")),
+      ).json();
+      const packs = isJsonObject(list) ? list["packs"] : undefined;
+      return Object.keys(isJsonObject(packs) ? packs : {}).map(
+        (pack) => `${FOLDER}/pieces/${pack}`,
+      );
+    };
+    const needed = new Set([
+      state.record?.r2Key,
+      state.record?.files,
+      state.record?.previous?.r2Key,
+      state.record?.previous?.files,
+      ...(await packsOf(state.record?.files)),
+      ...(await packsOf(state.record?.previous?.files)),
+    ]);
+    expect([...r2.keys()].filter((key) => !needed.has(key))).toEqual([]);
+  });
+
+  it("finishes a backup a reset object cut off, keeping the last one whole", async () => {
+    const { sandbox, state, r2, uploads, restart } = await machine();
+    sh(WORK);
+    await sandbox.saveWorkspace();
+    const kept = state.record;
+    sh("head -c $((40 * 1024 * 1024)) /dev/urandom > more && echo later > repo/notes.md");
+    const cutOff = Promise.withResolvers<void>();
+    // A part that never finishes, as when the object is reset meanwhile.
+    state.whileUploadingPart = () => {
+      cutOff.resolve();
+      return new Promise<void>(() => {});
+    };
+    void sandbox.saveWorkspace();
+    await cutOff.promise;
+    state.whileUploadingPart = () => {};
+    expect(state.record).toEqual(kept);
+    expect(state.loose).toEqual([expect.objectContaining({ uploadId: expect.any(String) })]);
+    expect(uploads.size).toBe(1);
+
+    const next = await restart();
+    await next.stop();
+    expect(uploads.size).toBe(0);
+    expect(state.loose).toEqual([]);
+    expect(state.record?.previous?.r2Key).toBe(kept?.r2Key);
+    await next.ready();
+    expect(sh("cat repo/notes.md; test -s more && echo there")).toBe("later\nthere\n");
+    const packs = [...r2.keys()].filter((key) => key.includes("/pieces/"));
+    expect(packs.every((key) => r2.get(key) !== undefined)).toBe(true);
   });
 });
 

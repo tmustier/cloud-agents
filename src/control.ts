@@ -18,11 +18,16 @@ import type {
 } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { GivenOnce } from "./given-once";
+import { isOnceName } from "./fill-ask";
+import type { Given } from "./fill-ask";
 import { ImageCooling } from "./image-cooling";
 import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
@@ -73,7 +78,7 @@ import type { ConnectAsk } from "./connect-ask";
 import type { Kept, KeepIn, Purpose } from "./keep-secret";
 import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
-import { signInAnswer } from "./sign-in-page";
+import { settingsPage, signInAnswer } from "./sign-in-page";
 import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
 import {
   describeUse,
@@ -101,6 +106,9 @@ import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import { addedSince, archiveEnds } from "./archive";
 import {
+  markPageStartsByRequestId,
+  PAGE_STARTS_MARKED,
+  withEarlierBackups,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -192,7 +200,9 @@ import type {
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
-import { putTestLogin } from "./test-copy";
+import { LentLogins, proxyAddress } from "./model-proxy";
+import type { LentUse } from "./model-proxy";
+import { isServiceRepo, putTestLogin, SERVICE_REPO } from "./test-copy";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -233,6 +243,7 @@ export type SpawnAgentInput = {
   requester: string;
   parentId?: string;
   requestId?: string;
+  startedIn?: "page";
   name: string;
   task: string;
   model: string;
@@ -390,8 +401,10 @@ export class Control extends DurableObject<Env> {
   readonly #slackCards: SlackCards;
   readonly #imagePacking: ImagePacking;
   readonly #imageCooling: ImageCooling;
+  readonly #givenOnce: GivenOnce;
   readonly #secrets: SecretStore;
   readonly #keepTickets: KeepTickets;
+  readonly #lentLogins: LentLogins;
   readonly #details: DetailsStore;
   readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
@@ -415,6 +428,7 @@ export class Control extends DurableObject<Env> {
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
     this.#keepTickets = new KeepTickets(ctx.storage.sql);
+    this.#lentLogins = new LentLogins(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
     this.#sayings = new SayingStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
@@ -541,14 +555,21 @@ export class Control extends DurableObject<Env> {
       () => this.#resolveSlackBotToken(this.#owner()),
       (work) => ctx.waitUntil(work),
     );
-    this.#imagePacking = new ImagePacking(ctx.storage.sql, ctx.storage.kv, {
-      pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
-    });
     this.#imageCooling = new ImageCooling(ctx.storage.sql, ctx.storage.kv, {
       cool: (agentId, all) => exports.Agent.getByName(agentId).coolImages(all),
     });
+    this.#imagePacking = new ImagePacking(
+      ctx.storage.sql,
+      ctx.storage.kv,
+      {
+        pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
+      },
+      () => this.#imageCooling.isDone(),
+    );
+    this.#givenOnce = new GivenOnce(ctx.storage.sql);
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
+      .use(this.#givenOnce)
       .use(this.#senders)
       .use(this.connectors.mcp)
       .use(this.#watches)
@@ -611,6 +632,14 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "asked_at", "INTEGER");
       ensureColumn("agents", "project", "TEXT");
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "backups_thinned_at", "INTEGER");
+      ensureColumn("agents", "started_in", "TEXT");
+      if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
+        this.ctx.storage.transactionSync(() => {
+          markPageStartsByRequestId(this.ctx.storage.sql);
+          this.ctx.storage.kv.put(PAGE_STARTS_MARKED, true);
+        });
+      }
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -1052,36 +1081,76 @@ export class Control extends DurableObject<Env> {
     return this.secret(owner, provider);
   }
 
+  /** For an `Agent` or a Worker from before `lendTestLogin`. */
+  lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+    return this.lendTestLogin(owner, copy, agentId);
+  }
+
   /**
-   * Gives a test copy of this Worker the owner's model sign-in, without the means to renew it, so agents there can
-   * run until it expires. The copy is reached directly, so the sign-in never passes through a sandbox.
+   * Signs a test copy of this Worker in to Anthropic through this one (`model-proxy.ts`), so agents there can run without
+   * the owner's own sign-in. The copy is reached directly, so the token never passes through a sandbox.
    */
-  async lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+  async lendTestLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
+    const { worker } = copy;
     if (agentId !== undefined) {
-      const deployer = this.#cloudflare.resources.deployerOf(copy.worker);
+      // agent-rule (not a user rule): 2026-12-30 — agents on other repositories have no test copies, so none of them can spend the subscription through one.
+      if (!isServiceRepo(this.agentRepo(agentId))) {
+        return { ok: false, error: `Only agents started in ${SERVICE_REPO} sign in test copies` };
+      }
+      const deployer = this.testCopyOwner(worker);
       if (deployer !== undefined && deployer.agentId !== agentId) {
-        return { ok: false, error: `Test copy ${copy.worker} belongs to another agent` };
+        return { ok: false, error: `Test copy ${worker} belongs to another agent` };
       }
     }
     const credential = await this.credential(owner, "anthropic");
-    if (credential?.type !== "oauth") {
-      return { ok: false, error: "There is no Anthropic sign-in to lend" };
+    if (credential?.type !== "api_key" || typeof credential.key !== "string") {
+      return { ok: false, error: "There is no Anthropic API key to lend" };
     }
     const origin = new URL(this.env.WORKER_ORIGIN);
-    origin.hostname = [copy.worker, ...origin.hostname.split(".").slice(1)].join(".");
-    const response = await putTestLogin(
-      new URL("/credentials/anthropic", origin),
-      copy.token,
-      JSON.stringify({
-        type: "oauth",
-        access: credential.access,
-        refresh: "kept-by-the-live-service",
-        expires: credential.expires,
-      }),
-    );
-    return response.ok
-      ? { ok: true, expires: credential.expires }
-      : { ok: false, error: `${copy.worker} answered ${response.status}` };
+    origin.hostname = [worker, ...origin.hostname.split(".").slice(1)].join(".");
+    return this.#locked(`lend/${worker}`, async () => {
+      const { token, expires } = await this.#lentLogins.issue(worker, Date.now());
+      let problem: string | undefined;
+      try {
+        const response = await putTestLogin(
+          new URL("/credentials/anthropic", origin),
+          copy.token,
+          JSON.stringify({
+            type: "api_key",
+            key: token,
+            env: { ANTHROPIC_BASE_URL: proxyAddress(this.env.WORKER_ORIGIN, owner) },
+          }),
+        );
+        problem = response.ok ? undefined : `${worker} answered ${response.status}`;
+      } catch (error) {
+        problem = `${worker} could not be reached: ${formatError(error)}`;
+      }
+      if (problem !== undefined) {
+        await this.#lentLogins.end(token);
+        return { ok: false, error: problem };
+      }
+      await this.#lentLogins.replace(worker, token);
+      return { ok: true, expires };
+    });
+  }
+
+  /** For the stateless Worker: the owner's API key for one request that a test copy makes with the token it was lent. */
+  async useLentLogin(owner: string, token: string): Promise<LentUse> {
+    const refusal = await this.#lentLogins.use(token, Date.now());
+    if (refusal !== undefined) {
+      return { refusal };
+    }
+    const credential = await this.credential(owner, "anthropic");
+    if (credential?.type !== "api_key" || typeof credential.key !== "string") {
+      return { refusal: "signed-out" };
+    }
+    const baseUrl = credential.env?.["ANTHROPIC_BASE_URL"];
+    return { key: credential.key, ...(typeof baseUrl === "string" && { baseUrl }) };
+  }
+
+  /** For stateless Egress: ends what a test copy was lent, as when an agent deletes it. */
+  revokeLentLogin(worker: string): void {
+    this.#lentLogins.revoke(worker);
   }
 
   secrets(): Array<SecretSummary> {
@@ -1233,7 +1302,11 @@ export class Control extends DurableObject<Env> {
     agentId: string,
     name: string,
     part: CardPart | undefined,
+    site?: string,
   ): { ticket: string } | { error: string } {
+    if (isOnceName(name)) {
+      return this.#givenOnce.ticket(agentId, name, site ?? "");
+    }
     try {
       return { ticket: this.#secrets.typedTicket(agentId, name, part, Date.now()) };
     } catch (error) {
@@ -1243,12 +1316,29 @@ export class Control extends DurableObject<Env> {
 
   /** For stateless Egress: what a ticket stands for, once. */
   redeemTypedSecret(agentId: string, ticket: string): ToType | undefined {
-    return this.#secrets.redeemTyped(agentId, ticket, Date.now());
+    return (
+      this.#givenOnce.redeem(agentId, ticket) ??
+      this.#secrets.redeemTyped(agentId, ticket, Date.now())
+    );
+  }
+
+  /** Keeps what an owner entered for one use by their agent. */
+  async giveOnce(agentId: string, given: Given): Promise<void> {
+    await this.#givenOnce.give(agentId, given);
+  }
+
+  /** For an `Agent`: why what its owner gave for one use can't be typed on `site`, if it can't. */
+  givenOnceProblem(agentId: string, name: string, site: string): string | undefined {
+    return this.#givenOnce.problem(agentId, name, site);
   }
 
   /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page or taken off one. */
   withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
-    const typed = [...this.#secrets.typedForAgent(agentId), ...this.#keptBy(agentId)];
+    const typed = [
+      ...this.#secrets.typedForAgent(agentId),
+      ...this.#keptBy(agentId),
+      ...this.#givenOnce.typedFor(agentId),
+    ];
     return outputs.map((output) => withoutTyped(output, typed));
   }
 
@@ -1273,9 +1363,26 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.repoOf(agentId);
   }
 
-  /** Who deployed a test copy Worker, and when. */
-  testCopyOwner(worker: string): { agentId: string; deployedAt: number | null } | undefined {
-    return this.#cloudflare.resources.deployerOf(worker);
+  /** Who deployed a test copy Worker, when, and whether that agent is still running or awaiting approval. */
+  testCopyOwner(
+    worker: string,
+  ): { agentId: string; deployedAt: number | null; active: boolean } | undefined {
+    const owner = this.#cloudflare.resources.deployerOf(worker);
+    if (owner === undefined) {
+      return undefined;
+    }
+    const row = this.ctx.storage.sql
+      .exec<{ status: string | null; archived_at: number | null }>(
+        "SELECT status, archived_at FROM agents WHERE id = ? LIMIT 1",
+        owner.agentId,
+      )
+      .toArray()[0];
+    const status = row === undefined ? undefined : parseRunState(row.status);
+    const active =
+      row !== undefined &&
+      row.archived_at === null &&
+      (status === "running" || status === "waiting_approval");
+    return { ...owner, active };
   }
 
   /** Prefers a repo-scoped api.github.com secret when present, falling back to the general GitHub login. */
@@ -1314,7 +1421,7 @@ export class Control extends DurableObject<Env> {
       : { error: problem };
   }
 
-  // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require approval when keep_secret overwrites an existing secret/app or creates a global secret.
+  // agent-rule (not a user rule): 2026-12-30 — require approval when keep_secret overwrites an existing secret/app or creates a global secret (prevents cross-repo env pivots and silent secret swaps).
   /** Whether a `keep_secret` call requires owner approval before running. */
   keepNeedsApproval(agentId: string, to: KeepIn): boolean {
     if (this.#cannotKeep(agentId, to) !== undefined) {
@@ -2956,6 +3063,9 @@ export class Control extends DurableObject<Env> {
     if (input.requestId !== undefined) {
       record.requestId = input.requestId;
     }
+    if (input.startedIn !== undefined && input.parentId === undefined) {
+      record.startedIn = input.startedIn;
+    }
     if (input.allowedDomains !== undefined) {
       record.allowedDomains = [...input.allowedDomains];
     }
@@ -2993,8 +3103,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project, sandbox_provider, sandbox_egress
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider, sandbox_egress, started_in
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -3020,6 +3130,7 @@ export class Control extends DurableObject<Env> {
         record.project?.id ?? null,
         record.sandboxProvider ?? null,
         record.sandboxEgress ?? null,
+        record.startedIn ?? null,
       );
     });
     this.#listChanges.change(record.id);
@@ -3715,6 +3826,16 @@ export class Control extends DurableObject<Env> {
           );
         }
       }
+      for (const id of withEarlierBackups(this.ctx.storage.sql, owner, Date.now())) {
+        if (await exports.Agent.getByName(id).keepLatestBackup()) {
+          this.ctx.storage.sql.exec(
+            "UPDATE agents SET backups_thinned_at = ? WHERE owner = ? AND id = ?",
+            Date.now(),
+            owner,
+            id,
+          );
+        }
+      }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(JSON.stringify({ event: "backups_not_deleted", error: formatError(error) }));
@@ -3723,8 +3844,12 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  matchingAgents(owner: string, query: string) {
+    return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
-  async pageList(owner: string, includeArchived = true, since?: string) {
+  async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
@@ -3749,7 +3874,7 @@ export class Control extends DurableObject<Env> {
     }
     const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
-      agents,
+      agents: compact ? agents.map(compactTask) : agents,
       approvals: sameApprovals ? [] : this.#pending,
       cursor: `${cursor}/${this.#pendingRevision}`,
       delta: ids !== undefined,
@@ -3758,13 +3883,16 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Everything the web page needs from Control on first paint, in one call. */
-  async pageBoot(owner: string): Promise<{
+  async pageBoot(
+    owner: string,
+    compact = false,
+  ): Promise<{
     cursor: string;
     agents: Array<AgentRecord>;
     approvals: Array<ApprovalRecord>;
     models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
   }> {
-    const { agents, approvals, cursor } = await this.pageList(owner, true);
+    const { agents, approvals, cursor } = await this.pageList(owner, true, undefined, compact);
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const models = {
       default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
@@ -4805,6 +4933,7 @@ type AgentSqlRow = {
   requester: string | null;
   parent_id: string | null;
   request_id: string | null;
+  started_in: "page" | null;
   name: string;
   task: string;
   model: string;
@@ -5043,6 +5172,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.request_id !== null) {
     record.requestId = row.request_id;
   }
+  if (row.started_in !== null) {
+    record.startedIn = row.started_in;
+  }
   if (row.activity !== null) {
     record.activity = row.activity;
   }
@@ -5160,9 +5292,6 @@ const gmailProfile = async (token: string | undefined): Promise<Response | undef
 
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));
-
-const settingsPage = (domain: string): string | undefined =>
-  domain === "" ? undefined : `https://${domain}/settings`;
 
 function ensureColumns(sql: SqlStorage) {
   const tables = new Map<string, Set<string>>();

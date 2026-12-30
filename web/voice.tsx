@@ -1,12 +1,13 @@
 import { CallIcon } from "@earendil-works/elanor-icons-react/call";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { ticks } from "./haptics.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { record, voiceSamples, wav } from "./record.ts";
 import { forgetRecording, keepInterrupted, useLeftRecording, wordsIn } from "./spoken.ts";
 import { useHeld } from "./held.tsx";
@@ -234,10 +235,6 @@ export function useVoice(options: Voice) {
     }
   }, [words, call?.captions, speechState?.captions]);
 
-  useLayoutEffect(() => {
-    orbRef.current?.style.setProperty("--level", (speechState?.level ?? 0).toFixed(3));
-  }, [speechState?.level]);
-
   const stopSpeech = () => {
     releaseSpeech.current?.();
     releaseSpeech.current = undefined;
@@ -290,6 +287,15 @@ export function useVoice(options: Voice) {
         stopAgent: () => {
           const currentTarget = latest.current.speech;
           return currentTarget ? currentTarget.stop() : Promise.resolve();
+        },
+        onLevel: (level) => {
+          const orb = orbRef.current;
+          if (orb && speechSession.current === session) {
+            const value = level.toFixed(3);
+            if (orb.style.getPropertyValue("--level") !== value) {
+              orb.style.setProperty("--level", value);
+            }
+          }
         },
         onState: (next) => {
           if (speechSession.current === session) {

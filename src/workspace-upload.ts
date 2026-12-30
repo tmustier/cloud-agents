@@ -1,8 +1,12 @@
 // R2 requires uniform parts of at least 5 MiB except the last, and allows 10,000 parts.
-const PART_BYTES = 5 * 1024 * 1024;
+// agent-default (not a user rule): 2026-12-30 — each part in flight held about its own size of the isolate's memory, as
+// measured on Cloudflare; 16 MiB takes a third of the operations of 5 MiB and leaves room for other agents' backups.
+export const PART_BYTES = 16 * 1024 * 1024;
 
 /** Lets the runtime fill whole parts, as a container's output otherwise arrives here in some 100,000 pieces per GB. */
-function wholeParts(stream: ReadableStream<Uint8Array>): ReadableStreamBYOBReader | undefined {
+export function wholeParts(
+  stream: ReadableStream<Uint8Array>,
+): ReadableStreamBYOBReader | undefined {
   let reader: ReadableStreamBYOBReader;
   try {
     reader = stream.getReader({ mode: "byob" });
@@ -26,6 +30,8 @@ export async function uploadArchive(
   agentId: string,
   stream: ReadableStream<Uint8Array>,
   verified: Promise<number>,
+  /** Hears of the multipart upload once it begins, to abort it if this object is reset meanwhile. */
+  noteUpload: (uploadId: string) => void,
 ): Promise<number> {
   const metadata = {
     httpMetadata: { contentType: "application/zstd" },
@@ -40,7 +46,10 @@ export async function uploadArchive(
     if (parts.length + 1 === 10_000) {
       throw new Error("Workspace archive exceeds R2's 10,000 part limit");
     }
-    upload ??= await files.createMultipartUpload(key, metadata);
+    if (upload === undefined) {
+      upload = await files.createMultipartUpload(key, metadata);
+      noteUpload(upload.uploadId);
+    }
     if (!cancelled) {
       parts.push(await upload.uploadPart(parts.length + 1, buffer));
       used = 0;

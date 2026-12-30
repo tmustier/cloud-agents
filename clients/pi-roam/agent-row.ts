@@ -63,6 +63,15 @@ export type AskedSignIn = {
 	readonly client?: string | undefined;
 };
 
+export type AskedField = {
+	readonly label: string;
+	readonly kind: "password" | "code" | "text";
+	/** What the agent would put there. */
+	readonly value?: string | undefined;
+};
+
+export type AskedFill = { readonly site: string; readonly fields: readonly AskedField[] };
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
@@ -77,6 +86,8 @@ export type AgentAsk = {
 	readonly secret?: AskedSecret | undefined;
 	/** The sign-in it asks for (`ConnectAsk` in the Worker), which its owner does from a card. */
 	readonly connect?: AskedSignIn | undefined;
+	/** What a page wants (`FillAsk` in the Worker), which its owner enters on a card. */
+	readonly fill?: AskedFill | undefined;
 };
 
 /** An agent in the Worker's list (`GET /agents`). */
@@ -85,6 +96,8 @@ export type AgentRow = {
 	readonly owner?: string | undefined;
 	readonly name: string;
 	readonly task: string;
+	/** Present when only the beginning of the task travelled with this row. */
+	readonly taskVersion?: number | undefined;
 	readonly model: string;
 	readonly status: string;
 	/** What it does now, or how its last run ended. */
@@ -92,6 +105,8 @@ export type AgentRow = {
 	readonly parentId?: string | undefined;
 	/** `start:<parent>:<callId>` when an `agent_start` call made it. */
 	readonly requestId?: string | undefined;
+	/** `page` when a person started it in the page; left out when a token, another agent or the Worker did. */
+	readonly startedIn?: "page" | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
 	readonly target?: string | undefined;
 	/** The addresses on GitHub whose news wakes it. */

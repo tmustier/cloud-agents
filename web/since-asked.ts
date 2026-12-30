@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import type { Made, Row } from "../clients/pi-roam/chat-model.ts";
@@ -7,14 +7,32 @@ import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import { api } from "./api.ts";
-import { fetchAhead, kept } from "./kept.ts";
+import { fetchAhead, isKeptCurrent, kept, onForget } from "./kept.ts";
 import { shownFor } from "./shown.ts";
 
-type Read = { since: SinceAsked; updatedAt: number };
+/** `isRead` once it is known what there is, or that it can't be read now. */
+type Read = {
+  since: SinceAsked | undefined;
+  isRead: boolean;
+  updatedAt: number | undefined;
+  work?: Promise<void>;
+};
 type About = Pick<AgentRow, "id" | "updatedAt" | "parentId">;
 
 const known = new Map<string, Read>();
-const reading = new Map<string, Promise<void>>();
+onForget(() => known.clear());
+const listeners = new Set<() => void>();
+
+function tell(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function listen(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 
 /** What of it is on the device, for a page without a connection. */
 async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined> {
@@ -28,33 +46,40 @@ async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined
   return await sinceAsked(newestFirst(), parentId !== undefined);
 }
 
-/** Reads what an agent was last asked and what came of it, and its chat too, as that is where its reader may go next. */
-export function readSinceAsked(agent: About): Promise<void> {
+/** Reads what the card shows, and its chat too when this is the card being looked at. */
+export function readSinceAsked(agent: About, withChat = false): Promise<void> {
   const { id, updatedAt } = agent;
-  const underway = reading.get(id);
-  if (underway !== undefined) {
-    return underway;
+  const isCurrent = isKeptCurrent(id, updatedAt);
+  const chat = withChat ? fetchAhead(id, updatedAt) : undefined;
+  const old = known.get(id);
+  if (old?.updatedAt === updatedAt) {
+    return old.work ?? Promise.resolve();
   }
-  const chat = fetchAhead(id, updatedAt);
-  if (known.get(id)?.updatedAt === updatedAt) {
-    return Promise.resolve();
-  }
-  const read = (async () => {
+  const current: Read = { since: old?.since, isRead: old?.isRead === true, updatedAt };
+  known.set(id, current);
+  current.work = (async () => {
+    const asked = api.sinceAsked(id);
     try {
-      known.set(id, { since: await api.sinceAsked(id), updatedAt });
-    } catch {
-      // The page says by itself that it has no connection, and the next look asks again.
-      await chat;
-      const since = await fromKept(agent);
-      if (since !== undefined && !known.has(id)) {
-        known.set(id, { since, updatedAt: 0 });
+      if (isCurrent && current.since === undefined) {
+        const since = await fromKept(agent);
+        if (since?.asked !== undefined) {
+          current.since = since;
+          current.isRead = true;
+          tell();
+        }
       }
+      current.since = await asked;
+    } catch {
+      await chat;
+      current.since ??= await fromKept(agent);
+      current.updatedAt = undefined;
     } finally {
-      reading.delete(id);
+      current.isRead = true;
+      delete current.work;
+      tell();
     }
   })();
-  reading.set(id, read);
-  return read;
+  return current.work;
 }
 
 type Asked = Extract<Row, { kind: "message" }>;
@@ -106,23 +131,41 @@ export function briefNow(id: string): Brief | undefined {
   return since === undefined ? undefined : briefOf(since);
 }
 
+const isBriefRead = (id: string) => known.get(id)?.isRead === true;
+
 /** The brief is undefined until it is read, or when it can't be: `isRead` tells which. */
 export function useBrief(agent: AgentRow) {
   const { id, updatedAt, parentId } = agent;
-  const [since, setSince] = useState(() => known.get(id)?.since);
-  const [isRead, setRead] = useState(since !== undefined);
-  useEffect(() => {
-    let isLeft = false;
-    void readSinceAsked({ id, updatedAt, parentId }).then(() => {
-      if (!isLeft) {
-        setSince(known.get(id)?.since);
-        setRead(true);
-      }
-    });
-    return () => {
-      isLeft = true;
-    };
+  const since = useSyncExternalStore(listen, () => known.get(id)?.since);
+  const isRead = useSyncExternalStore(listen, () => isBriefRead(id));
+  // Before it is drawn, as what the device has of it is there at once.
+  useLayoutEffect(() => {
+    void readSinceAsked({ id, updatedAt, parentId });
   }, [id, updatedAt, parentId]);
   const brief = useMemo(() => (since === undefined ? undefined : briefOf(since)), [since]);
   return { brief, isRead };
 }
+
+/** Whether the first card can be drawn whole, or was waited for long enough. Later cards are read ahead. */
+export function useFirstBrief(agent: AgentRow | undefined, isReady: boolean): boolean {
+  const [isBegun, setBegun] = useState(false);
+  const { id, updatedAt, parentId } = agent ?? {};
+  const isRead = useSyncExternalStore(listen, () => id === undefined || isBriefRead(id));
+  const isDone = isReady && (isBegun || isRead);
+  if (isDone && !isBegun) {
+    setBegun(true);
+  }
+  // Before it is drawn, as what the device has of it is there at once.
+  useLayoutEffect(() => {
+    if (isDone || !isReady || id === undefined || updatedAt === undefined) {
+      return undefined;
+    }
+    void readSinceAsked({ id, updatedAt, parentId });
+    const timer = setTimeout(() => setBegun(true), BRIEF_MS);
+    return () => clearTimeout(timer);
+  }, [isDone, isReady, id, updatedAt, parentId]);
+  return isDone;
+}
+
+// agent-default (not a user rule): 2026-12-30 — how long a card waits for what it is about, so that this doesn't move it.
+export const BRIEF_MS = 1000;

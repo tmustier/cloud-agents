@@ -333,10 +333,15 @@ function LetterBody({
     if (current !== null) {
       current.replaceChildren(...source.show());
       tellLinks(current);
+      if (isCut) {
+        for (const link of current.querySelectorAll("a")) {
+          link.removeAttribute("href");
+        }
+      }
       current.toggleAttribute("data-long", current.scrollHeight > current.clientHeight + 1);
       untouched.current = JSON.stringify(source.read(current));
     }
-  }, [source]);
+  }, [source, isCut]);
   useEffect(() => {
     const { current } = root;
     current?.addEventListener("beforeinput", breakLine);

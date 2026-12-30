@@ -4,9 +4,11 @@ import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
+import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
+import { installedPage } from "./scripts/page-worker.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -61,6 +63,25 @@ const reader = {
   },
 };
 
+const pageChunks: Array<CodeSplittingGroup> = [
+  { name: "page", test: /\/web\/.*\.css$/, tags: ["$initial"] },
+  { name: "controls", test: "/node_modules/", tags: ["$initial"] },
+  { name: "copy", test: "/elanor-react/dist/copy-button/" },
+  { name: "editor", test: /\/elanor-react\/dist\/(?:composer|image-viewer|image-grid)\// },
+  { name: "markdown", test: "/elanor-markdown/dist/core/" },
+  { name: "waymote", test: "/vendor/waymote/" },
+  { name: "sheets", test: /\/node_modules\/(?:fflate|ssf)\// },
+  {
+    name: "shared",
+    // Vite's helper for dynamic imports would otherwise make lazy screens import the entry, which names every screen.
+    test: /vite\/preload-helper|\/web\/(?!main\.tsx)/,
+    tags: ["$initial"],
+  },
+];
+
+const loadOrder = (tag: string) =>
+  tag.startsWith("<script") ? 2 : tag.includes("/assets/controls-") ? 1 : 0;
+
 const readers = join(import.meta.dirname, "node_modules");
 const versionOf = (name: string): string =>
   /"version": "([^"]+)"/.exec(readFileSync(join(readers, name, "package.json"), "utf8"))?.[1] ??
@@ -103,25 +124,39 @@ const fileReaders: Plugin = {
   },
 };
 
-/** Names every built file in the page, for the service worker that keeps them all on the device, without the readers. */
+/** Files the service worker needs for a complete page, without the readers. The browser picks fallback fonts by glyph and device. */
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
   transformIndexHtml: {
     order: "post",
-    handler: (_html, { bundle = {} }) => {
+    handler: (html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") ? [`/${file}`] : [],
+        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") && !file.endsWith(".woff2")
+          ? [`/${file}`]
+          : [],
       );
-      return [
-        { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
-      ];
+      // Vite hoists these above the opening cloud and emits dependency styles first. Keep the import
+      // order from main.tsx, and the script last: WebKit can run it before a later stylesheet arrives.
+      const assets = /<link rel="stylesheet"[^>]*>|<script type="module"[^>]*><\/script>/g;
+      const app = (html.match(assets) ?? []).sort((a, b) => loadOrder(a) - loadOrder(b)).join("\n");
+      return {
+        html: html.replaceAll(assets, "").replace("</body>", () => `${app}</body>`),
+        tags: [
+          { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
+        ],
+      };
     },
   },
 };
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
+  environments: {
+    client: {
+      build: { rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } } },
+    },
+  },
   define: {
     WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local"),
     PDF_READER: JSON.stringify(`/${READERS.pdf}/`),
@@ -163,6 +198,7 @@ export default defineConfig((run) => ({
     },
     fileReaders,
     namedFiles,
+    installedPage,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {

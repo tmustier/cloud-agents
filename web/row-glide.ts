@@ -5,14 +5,27 @@ import { SLOP } from "./swipe.ts";
 const GIVES = 0.55;
 const SPRING = 0.015;
 
-/** The button at `x`, or just beside it: a finger on a row that moves may land between two. */
-function buttonAt(row: HTMLElement, x: number): HTMLElement | undefined {
-  const away = (button: HTMLElement) => {
-    const { left, right } = button.getBoundingClientRect();
-    return Math.max(left - x, x - right, 0);
-  };
-  const [nearest] = [...row.querySelectorAll("button")].toSorted((a, b) => away(a) - away(b));
-  return nearest !== undefined && away(nearest) < SLOP ? nearest : undefined;
+type Hit = "direct" | "nearest";
+
+/** A project can be pressed just beside it, where a row of keys needs an exact hit. */
+function controlAt(row: HTMLElement, x: number, y: number, hit: Hit): HTMLElement | undefined {
+  let nearest: HTMLElement | undefined;
+  let gap = SLOP;
+  for (const control of row.querySelectorAll<HTMLElement>(":scope > :is(button, a[href])")) {
+    const { left, right, top, bottom } = control.getBoundingClientRect();
+    if (y < top || y > bottom) {
+      continue;
+    }
+    const away = Math.max(left - x, x - right, 0);
+    if (away === 0) {
+      return control;
+    }
+    if (hit === "nearest" && away < gap) {
+      nearest = control;
+      gap = away;
+    }
+  }
+  return nearest;
 }
 
 export type RowGlide = {
@@ -21,8 +34,12 @@ export type RowGlide = {
   stop: () => void;
 };
 
+/** A ref for a strip of buttons or links that can be pressed while it moves. */
+export const glideRow = (row: HTMLElement | null) =>
+  row === null ? undefined : glidesUnderFinger(row, "direct").stop;
+
 /**
- * Lets a finger push a row of buttons sideways, and press them while the row still moves.
+ * Lets a finger push a row of buttons or links sideways, and press them while the row still moves.
  *
  * WebKit tells a page nothing of a finger that lands on what it scrolls, only stops it, and Chrome drops a quick tap
  * on one (`_shouldIgnoreTouchEvent` in
@@ -31,7 +48,8 @@ export type RowGlide = {
  * none of the first after a flick that `touch-action` kept from it. The row's CSS leaves
  * `--room-start` before the first button and `--room-end` after the last.
  */
-export function glidesUnderFinger(row: HTMLElement): RowGlide {
+export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
+  row.dataset["glides"] = "";
   const ended = new AbortController();
   const { signal } = ended;
   let finger:
@@ -106,11 +124,12 @@ export function glidesUnderFinger(row: HTMLElement): RowGlide {
         return;
       }
       isClickSpent = true;
+      const button = controlAt(row, x, y, hit);
       halt();
       if (past === 0) {
         at = row.scrollLeft;
       }
-      finger = { id: pointerId, x, y, at: timeStamp, button: buttonAt(row, x), drags: false };
+      finger = { id: pointerId, x, y, at: timeStamp, button, drags: false };
       trail = [{ x, at: timeStamp }];
     },
     { signal },
@@ -180,7 +199,7 @@ export function glidesUnderFinger(row: HTMLElement): RowGlide {
         at = row.scrollLeft;
       }
       const most = endOfButtons();
-      const first = row.querySelector("button");
+      const first = row.firstElementChild;
       const start =
         button === undefined || first === null || most === 0
           ? undefined
@@ -200,6 +219,7 @@ export function glidesUnderFinger(row: HTMLElement): RowGlide {
     stop: () => {
       halt();
       ended.abort();
+      delete row.dataset["glides"];
     },
   };
 }

@@ -83,6 +83,7 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
       createMultipartUpload: async (k: string) => {
         const parts = new Map<number, Blob>();
         return {
+          uploadId: k,
           uploadPart: async (partNumber: number, data: BodyInit) => {
             parts.set(partNumber, await new Response(data).blob());
             return { partNumber, etag: String(partNumber) };
@@ -100,12 +101,25 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
           abort: async () => parts.clear(),
         };
       },
-      get: async (k: string) => (files.has(k) ? new Response(files.get(k)) : null),
+      get: async (k: string, options?: { range?: { offset: number; length: number } }) => {
+        const blob = files.get(k);
+        if (blob === undefined) {
+          return null;
+        }
+        const { offset = 0, length = blob.size } = options?.range ?? {};
+        return new Response(blob.slice(offset, offset + length));
+      },
+      delete: async (keys: Array<string>) => {
+        for (const key of keys) {
+          files.delete(key);
+        }
+      },
     }),
     loadWorkspace: async () => saved,
     saveWorkspaceRecord: async (r) => {
       saved = r;
     },
+    loose: { get: () => [], set: () => {} },
     saveChanges: async () => {},
     keepAlive: async () => {},
     unsaved: mark(),
@@ -204,15 +218,17 @@ sha256sum payload`);
         await exec(`read -r free block < <(stat -f -c '%f %S' /tmp)
 echo $((free * block))`),
       );
+    const stored = () => [...files.values()].reduce((sum, blob) => sum + blob.size, 0);
     const before = await freeBytes();
     const first = await sandbox.saveWorkspace(true);
-    expect(files.get(first?.r2Key ?? "")?.size).toBeGreaterThan(before);
+    expect(stored()).toBeGreaterThan(before);
     await exec("echo edited > hello");
-    const after = await freeBytes();
+    const kept = stored();
     await sandbox.stop();
     expect(saved?.previous?.r2Key).toBe(first?.r2Key);
     expect(saved?.r2Key).not.toBe(first?.r2Key);
-    expect(files.get(saved?.r2Key ?? "")?.size).toBeGreaterThan(after);
+    // The payload is kept from the first backup, as it did not change.
+    expect(stored() - kept).toBeLessThan(1024 * 1024);
     await sandbox.ready();
     expect(await exec("test ! -e /tmp/ram && cat hello && sha256sum payload")).toBe(
       `edited\n${digest}`,

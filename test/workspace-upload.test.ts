@@ -1,8 +1,6 @@
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { uploadArchive } from "../src/workspace-upload";
-
-const PART = 5 * 1024 * 1024;
+import { PART_BYTES as PART, uploadArchive } from "../src/workspace-upload";
 const metadata = {
   httpMetadata: { contentType: "application/zstd" },
   customMetadata: { owner: "ada", agentId: "agent" },
@@ -21,12 +19,20 @@ function bucket() {
     partNumber,
     etag: `part-${partNumber}`,
   }));
-  const createMultipartUpload = vi.fn(async () => ({ uploadPart, abort, complete }));
+  const createMultipartUpload = vi.fn(async () => ({
+    uploadId: "upload-1",
+    uploadPart,
+    abort,
+    complete,
+  }));
   const files = fakeBucket({ put, createMultipartUpload });
+  const noted: Array<string> = [];
   function save(stream: ReadableStream<Uint8Array>, verified: Promise<number>) {
-    return uploadArchive(files, "archive", "ada", "agent", stream, verified);
+    return uploadArchive(files, "archive", "ada", "agent", stream, verified, (uploadId) => {
+      noted.push(uploadId);
+    });
   }
-  return { save, put, abort, complete, uploadPart, createMultipartUpload };
+  return { save, put, abort, complete, uploadPart, createMultipartUpload, noted };
 }
 
 function chunks(...data: Array<Uint8Array>) {
@@ -82,6 +88,7 @@ describe("workspace archive upload", () => {
     );
     expect(r2.put).not.toHaveBeenCalled();
     expect(r2.abort).not.toHaveBeenCalled();
+    expect(r2.noted).toEqual(["upload-1"]);
   });
 
   it("backpressures the producer and reuses one buffer for an archive larger than Worker memory", async () => {
@@ -239,5 +246,13 @@ describe("workspace archive upload", () => {
       r2.save(chunks(new Uint8Array(PART + 1)), Promise.resolve(PART + 1)),
     ).rejects.toThrow("commit failed");
     expect(r2.abort).toHaveBeenCalledOnce();
+  });
+
+  it("tells of an upload as soon as it begins, so that one cut off can be aborted later", async () => {
+    const r2 = bucket();
+    r2.uploadPart.mockImplementation(() => new Promise(() => {}));
+    void r2.save(chunks(new Uint8Array(2 * PART)), new Promise(() => {}));
+    await vi.waitFor(() => expect(r2.uploadPart).toHaveBeenCalled());
+    expect(r2.noted).toEqual(["upload-1"]);
   });
 });
