@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { go } from "./hooks.ts";
 import { spendClick } from "./swipe.ts";
+import { Stillness } from "./still.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how far the + moves before it is dragged rather than pressed.
 const DRAG_PX = 8;
@@ -61,6 +62,13 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           over = next;
         }
       };
+      const still = new Stillness();
+      const putBack = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        mark(undefined);
+        button.style.translate = "";
+      };
       const edgeScroll = () => {
         const list = scroller.current;
         if (list !== null) {
@@ -77,7 +85,12 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
                 ? EDGE_STEP_PX
                 : 0;
           if (by !== 0) {
+            const before = list.scrollTop;
             list.scrollBy(0, by);
+            if (list.scrollTop !== before && pointerType !== "mouse") {
+              // A finger that rests at an edge has the list go by.
+              still.moved(putBack);
+            }
             mark(dropAt(at.x, at.y));
           }
         }
@@ -85,6 +98,8 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
       };
       const finish = (drops: boolean) => {
         layout.removeEventListener("change", resized);
+        still.over();
+        window.removeEventListener("pointerdown", another);
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", cancel);
@@ -121,7 +136,12 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           isDragging = true;
           button.dataset["dragging"] = "";
           document.documentElement.dataset["draggingNew"] = "";
+        }
+        if (frame === 0) {
           frame = requestAnimationFrame(edgeScroll);
+        }
+        if (pointerType !== "mouse") {
+          still.moved(putBack);
         }
         moved.preventDefault();
         button.style.translate = `${at.x - fromX}px ${at.y - fromY}px`;
@@ -131,6 +151,12 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         if (released.pointerId === pointerId) {
           at = { x: released.clientX, y: released.clientY };
           finish(true);
+        }
+      };
+      /** The first finger of a new touch says that this one has left, though iOS may not have. */
+      const another = (pressed: PointerEvent) => {
+        if (pressed !== event.nativeEvent && pressed.isPrimary) {
+          finish(false);
         }
       };
       const cancel = (cancelled: PointerEvent) => {
@@ -148,6 +174,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
       const layout = window.matchMedia("(width < 860px)");
       const resized = () => finish(false);
       layout.addEventListener("change", resized);
+      window.addEventListener("pointerdown", another);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);

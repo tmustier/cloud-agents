@@ -45,11 +45,14 @@ vi.mock("../../web/pull-to-talk.tsx", () => ({
   }),
 }));
 
+import { followPull } from "../../web/decision.tsx";
 import { storeDraft } from "../../web/draft.ts";
-import { HeldPresses } from "../../web/held.tsx";
+import { useDragNew } from "../../web/drag-new.ts";
+import { HeldPresses, useHeld } from "../../web/held.tsx";
 import { HoldNew } from "../../web/hold-new.tsx";
 import { MenuContext, PlainMenuButton, useMenu } from "../../web/menu.tsx";
 import { MessageBox } from "../../web/message-box.tsx";
+import { SlippyMap } from "../../web/slippy-map.tsx";
 import { useSwipeBack } from "../../web/swipe-back.ts";
 import { CallButton } from "../../web/voice.tsx";
 import { fc } from "../property.ts";
@@ -464,4 +467,196 @@ it("a finger that rested midway for longer than a lift takes swipes on from wher
       },
     ),
   );
+});
+
+/** One finger that moves by `moves`, rests for `rests` after the first of them, and may lift without a word. */
+const dragged = fc.record({
+  first: fc.integer({ min: 50, max: 150 }),
+  // A notification goes by itself after five seconds.
+  rests: fc.integer({ min: 1, max: 2900 }),
+  goesOn: fc.boolean(),
+  then: fc.integer({ min: 50, max: 250 }),
+  lift: fc.constantFrom("heard", "lost"),
+});
+type Dragged = {
+  /** How far what is dragged stands from its place. */
+  off: () => number;
+  /** Whether letting go there did something. */
+  isDone: () => boolean;
+  down: () => void;
+  move: (by: number) => void;
+  up: (by: number) => void;
+  stop: () => void;
+};
+
+const pointerDrag = (target: () => HTMLElement, moves: () => EventTarget) => {
+  fingers += 1;
+  const finger = { ...FINGER, pointerId: fingers };
+  const at = (by: number) => ({ ...finger, clientX: 22, clientY: 22 + by });
+  return {
+    down: () => hear(target(), new PointerEvent("pointerdown", at(0))),
+    move: (by: number) => hear(moves(), new PointerEvent("pointermove", at(by))),
+    up: (by: number) => hear(moves(), new PointerEvent("pointerup", at(by))),
+  };
+};
+const offOf = (element: HTMLElement | null) =>
+  Number.parseFloat(element?.style.translate.split(" ").at(-1) || "0");
+
+const toast = () => document.querySelector<HTMLElement>(".toast");
+const toastOrPage = () => toast() ?? document.body;
+
+const drags = {
+  "a notification": (): Dragged => {
+    let report: ReturnType<typeof useHeld>["report"] | undefined;
+    function Reports() {
+      ({ report } = useHeld());
+      return null;
+    }
+    const stop = mount(() => createElement(HeldPresses, null, createElement(Reports)));
+    flushSync(() => report?.("Saved"));
+    return {
+      ...pointerDrag(toastOrPage, toastOrPage),
+      off: () => offOf(toast()),
+      isDone: () => toast() === null,
+      stop,
+    };
+  },
+  "a view pulled down": (): Dragged => {
+    const bar = document.createElement("footer");
+    const view = document.createElement("dialog");
+    view.append(bar);
+    document.body.append(view);
+    let isClosed = false;
+    const unfollow = followPull(bar, view, () => {
+      isClosed = true;
+    });
+    const say = (type: string, y: number) => {
+      const finger = { clientX: 20, clientY: y };
+      const touches = type === "touchend" ? [] : [finger];
+      hear(bar, Object.assign(new Event(type), { touches, changedTouches: [finger] }));
+    };
+    return {
+      down: () => say("touchstart", 0),
+      move: (by) => say("touchmove", by),
+      up: (by) => say("touchend", by),
+      off: () => offOf(view),
+      isDone: () => isClosed,
+      stop: () => {
+        unfollow();
+        view.remove();
+      },
+    };
+  },
+  "a dragged +": (): Dragged => {
+    const project = document.createElement("div");
+    project.dataset["new"] = "/new?project=garden";
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: () => [project],
+    });
+    const scroller = { current: null };
+    function Plus() {
+      return createElement("button", { ...useDragNew(scroller, () => {}), id: "plus" });
+    }
+    const stop = mount(Plus);
+    const plus = find("#plus");
+    return {
+      ...pointerDrag(
+        () => plus,
+        () => window,
+      ),
+      off: () => offOf(plus),
+      isDone: () => went.length > 0,
+      stop,
+    };
+  },
+};
+
+it.each(Object.entries(drags))(
+  "%s goes back when nothing is heard of its finger, and follows one that only rested",
+  async (name, begin) => {
+    await fc.assert(
+      fc.asyncProperty(dragged, async ({ first, rests, goesOn, then, lift }) => {
+        const one = begin();
+        try {
+          one.down();
+          one.move(first);
+          // React draws what a move did a moment later.
+          await nextTurn();
+          expect(one.off()).toBe(first);
+          wait(rests);
+          expect(one.off()).toBe(rests < 2000 ? first : 0);
+          expect(one.isDone()).toBe(false);
+          if (goesOn) {
+            one.move(then);
+            await nextTurn();
+            expect(one.off()).toBe(then);
+          }
+          if (lift === "heard" && (goesOn || rests < 2000)) {
+            one.up(goesOn ? then : first);
+            expect(one.isDone()).toBe(
+              (goesOn ? then : first) > 70 || name !== "a view pulled down",
+            );
+          } else {
+            wait(2000);
+            expect(one.isDone()).toBe(false);
+          }
+          expect(one.off()).toBe(0);
+        } finally {
+          one.stop();
+        }
+      }),
+    );
+  },
+);
+
+it("a finger that left a map without a word doesn't make the next one zoom", async () => {
+  Element.prototype.setPointerCapture = () => {};
+  const point = { lat: 10, lng: -50 };
+  const other = { lat: 50, lng: 60 };
+  const unmount = mount(() =>
+    createElement(SlippyMap, {
+      pins: [],
+      selectedId: undefined,
+      pickedIds: new Set<string>(),
+      routes: [{ key: "way", color: "red", points: [point, other] }],
+      fitKey: "all",
+      interactivePan: true,
+      expanded: true,
+      focusTrigger: 0,
+      centerTarget: undefined,
+      onSelect() {},
+    }),
+  );
+  try {
+    const map = find(".slippy");
+    const way = () => {
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = (
+        map.querySelector(".route-line")?.getAttribute("d") ?? ""
+      )
+        .split(/[ML,\s]+/)
+        .filter(Boolean)
+        .map(Number);
+      return { at: x0, wide: Math.round(x1 - x0), high: Math.round(y1 - y0) };
+    };
+    const say = async (type: string, pointerId: number, clientX: number) => {
+      hear(map, new PointerEvent(type, { ...FINGER, pointerId, clientX, clientY: 100 }));
+      for (let turn = 0; turn < 4; turn += 1) {
+        await nextTurn();
+        wait(20);
+      }
+    };
+    await say("pointerdown", 9101, 100);
+    await say("pointermove", 9101, 120);
+    // Nothing says that it left.
+    const before = way();
+    await say("pointerdown", 9102, 250);
+    await say("pointermove", 9102, 330);
+    const after = way();
+    expect(before.wide).not.toBe(0);
+    expect([after.wide, after.high]).toEqual([before.wide, before.high]);
+    expect(after.at - before.at).toBeCloseTo(80, 0);
+  } finally {
+    unmount();
+  }
 });

@@ -19,6 +19,7 @@ import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
 import type { PendingAnswer } from "./list-motion.ts";
+import { Stillness } from "./still.ts";
 
 /** A press that has not been sent yet. */
 type Press = {
@@ -466,10 +467,16 @@ function Toast({
   const from = useRef<{ x: number; y: number }>(undefined);
   const [by, setBy] = useState({ x: 0, y: 0 });
   const [isDragging, setDragging] = useState(false);
-  const settle = () => {
-    from.current = undefined;
+  const [still] = useState(() => new Stillness());
+  useEffect(() => () => still.over(), [still]);
+  const putBack = () => {
     setDragging(false);
     setBy({ x: 0, y: 0 });
+  };
+  const settle = () => {
+    from.current = undefined;
+    still.over();
+    putBack();
   };
   return (
     <div
@@ -482,8 +489,12 @@ function Toast({
         from.current = { x, y };
         setDragging(true);
       }}
-      onPointerMove={({ clientX, clientY }) => {
+      onPointerMove={({ clientX, clientY, pointerType }) => {
         if (from.current !== undefined) {
+          if (pointerType !== "mouse") {
+            still.moved(putBack);
+          }
+          setDragging(true);
           setBy({ x: clientX - from.current.x, y: clientY - from.current.y });
         }
       }}

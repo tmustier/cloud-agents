@@ -365,6 +365,10 @@ export function SlippyMap({
     if (!expanded && onExpand !== undefined) {
       tapStart.current = { x: event.clientX, y: event.clientY, time: Date.now() };
     }
+    if (event.isPrimary) {
+      // Whatever was down before has left, though iOS may not have said so.
+      pointers.current.clear();
+    }
     const isTouch = event.pointerType === "touch";
     if (isTouch && !interactivePan && pointers.current.size === 0) {
       return;

@@ -13,6 +13,7 @@ import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { mediaNow } from "./media.ts";
 import { Picture, VisibleImage } from "./pictures.tsx";
 import { leavesOf } from "./shown.ts";
+import { Stillness } from "./still.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a phone's screen, which a page is drawn at before it is made small.
 const PAGE = { width: 390, least: 480, most: 844 };
@@ -392,33 +393,46 @@ export function Views({
 const PULLED = 70;
 
 /** Has `view` follow a finger that pulls its `bar` down, and closes it when that went far enough. */
-function followPull(bar: HTMLElement, view: HTMLElement | null, close: () => void): () => void {
+export function followPull(
+  bar: HTMLElement,
+  view: HTMLElement | null,
+  close: () => void,
+): () => void {
   let from: number | undefined;
   let by = 0;
-  const begin = (event: TouchEvent) => {
-    from = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+  const still = new Stillness();
+  const putBack = () => {
+    view?.style.removeProperty("translate");
     by = 0;
+  };
+  const begin = (event: TouchEvent) => {
+    putBack();
+    still.over();
+    from = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
   };
   const move = (event: TouchEvent) => {
     const y = event.touches[0]?.clientY;
     if (from !== undefined && y !== undefined && view !== null) {
       by = Math.max(0, y - from);
       view.style.translate = `0 ${by}px`;
+      still.moved(putBack);
     }
   };
   const end = () => {
     from = undefined;
-    view?.style.removeProperty("translate");
-    if (by > PULLED) {
+    still.over();
+    const isPulled = by > PULLED;
+    putBack();
+    if (isPulled) {
       close();
     }
-    by = 0;
   };
   bar.addEventListener("touchstart", begin, { passive: true });
   bar.addEventListener("touchmove", move, { passive: true });
   bar.addEventListener("touchend", end, { passive: true });
   bar.addEventListener("touchcancel", end, { passive: true });
   return () => {
+    still.over();
     bar.removeEventListener("touchstart", begin);
     bar.removeEventListener("touchmove", move);
     bar.removeEventListener("touchend", end);

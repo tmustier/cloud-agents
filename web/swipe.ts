@@ -1,5 +1,6 @@
 import { DRAG_SURFACE } from "./haptics.ts";
 import { note } from "./note.ts";
+import { Stillness } from "./still.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how far a finger moves before it is clear which way it goes.
 export const SLOP = 10;
@@ -7,8 +8,6 @@ export const SLOP = 10;
 const SPEED_MS = 50;
 // agent-default (not a user rule): 2026-12-30 — how long after a finger's `pointerup` its `touchend` counts as lost.
 const LOST_MS = 100;
-// agent-default (not a user rule): 2026-12-30 — how long nothing is heard of a finger before what it left midway goes back.
-const STILL_MS = 2000;
 // agent-default (not a user rule): 2026-12-30 — how long after a press acted a click still comes of it.
 const CLICK_MS = 1000;
 
@@ -82,11 +81,11 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   const ended = new AbortController();
   let touchEnded: AbortController | undefined;
   let lost: ReturnType<typeof setTimeout> | undefined;
-  let still: ReturnType<typeof setTimeout> | undefined;
+  const still = new Stillness();
   let hasRested = false;
   const release = () => {
     clearTimeout(lost);
-    clearTimeout(still);
+    still.over();
     hasRested = false;
     touchEnded?.abort();
     touchEnded = undefined;
@@ -98,7 +97,6 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     if (from === undefined || swipes.canRest?.(from.what) === true) {
       return;
     }
-    note("lost lift", { by: "stillness" });
     swipes.end(from.what, 0, 0, undefined);
     isSwiping = false;
     hasRested = true;
@@ -109,7 +107,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       return;
     }
     clearTimeout(lost);
-    clearTimeout(still);
+    still.over();
     const touch = event.touches[0];
     if (from === undefined || touch === undefined) {
       return;
@@ -155,7 +153,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     }
     const { clientX: x, clientY: y } = touch;
     swipes.move(from.what, by, { x, y, at: event.timeStamp });
-    still = setTimeout(() => rest(x, y), STILL_MS);
+    still.moved(() => rest(x, y));
   };
   /** Ends the swipe where the finger let go, or takes it back where it didn't. */
   const settle = (letGo?: SwipePoint) => {
