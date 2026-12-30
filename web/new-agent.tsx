@@ -12,7 +12,7 @@ import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { answers } from "./answers.ts";
+import { answers, keepProfile, keepProject } from "./answers.ts";
 import { isSettled } from "./question.ts";
 import { back, go, MODELS_PATH, toList, useAnswer, useLasting, useNarrow } from "./hooks.ts";
 
@@ -406,7 +406,7 @@ export function NewAgent({
               onNamed={() => actions.current?.focus()}
               onChange={pickPlace}
               onAdded={(project) => {
-                answers.projects.change((all) => [...all, project]);
+                keepProject(project);
                 pickPlace({ kind: "project", id: project.id, name: project.name });
               }}
             />
@@ -454,7 +454,7 @@ export function NewAgent({
                   value={profile}
                   onChange={setProfile}
                   onAdded={(created) => {
-                    answers.profiles.change((all) => [...all, created]);
+                    keepProfile(created);
                     setProfile(created.name);
                   }}
                   onNamed={() => actions.current?.focus()}

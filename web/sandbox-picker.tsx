@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { RunnerRecord } from "../src/runner-protocol.ts";
 import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { DesktopIcon, DoneIcon, SandboxIcon } from "./icons.tsx";
@@ -178,8 +179,8 @@ export function SandboxSettings({
               onPick={(provider) => {
                 if (isSandboxProvider(provider)) {
                   void action.run(async () => {
-                    await api.setSandboxProvider(provider);
-                    await settings.refresh();
+                    const saved = await api.setSandboxProvider(provider);
+                    answers.sandbox.change(() => saved);
                   });
                 }
               }}

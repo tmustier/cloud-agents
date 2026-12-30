@@ -729,7 +729,8 @@ export const api = {
   affectedAgents: (id: string) => read<Array<AffectedAgent>>(`/projects/${id}/agents`),
   addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
   /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
-  changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
+  changeProject: (id: string, of: ProjectChange) =>
+    write<AgentProject>(`/projects/${id}`, of, TIMEOUT_MS, "PUT"),
   /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
   profiles: () => read<Array<ProfileRow>>("/profiles"),
@@ -799,7 +800,7 @@ export const api = {
   ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
   details: () => read<ShownDetails>("/details"),
   /** Left out, a detail stays as it is; an empty phone or email is taken away. */
-  setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
+  setDetails: (of: Partial<Details>) => write<ShownDetails>("/details", of, TIMEOUT_MS, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Sets it for `repos`, or for every agent with `null`. Left out, `value`, `use` and who gets it (`moveTo`) stay. */
   setSecret: (
