@@ -4,9 +4,10 @@ import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { testWorkers } from "./test-workers.ts";
 import { buildOffline } from "../offline/built.ts";
 
 const some = process.argv.slice(2);
@@ -16,11 +17,11 @@ if (some.includes("--")) {
   );
   process.exit(1);
 }
-const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? availableParallelism());
+const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? testWorkers("offline"));
 // A new order each time, so that a test which only passes after another one shows. The same for all runs, which take
 // the next test from it.
 const seed = process.env["OFFLINE_SEED"] ?? String(randomInt(1_000_000));
-console.log(`Order ${seed}: OFFLINE_SEED=${seed} runs the tests in it again`);
+console.log(`Order ${seed}: OFFLINE_SEED=${seed} runs the tests in it again (${runs} workers)`);
 const from = performance.now();
 const seconds = () => Math.round((performance.now() - from) / 1000);
 const taken = mkdtempSync(join(tmpdir(), "offline-taken-"));

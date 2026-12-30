@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules.ts";
+import { serializeChecks } from "./test-workers.ts";
 import { casesIn, lookUp } from "./failing.ts";
 
 const git = (...args: Array<string>) => spawnSync("git", args, { encoding: "utf8" });
@@ -28,9 +29,22 @@ if (!command || !check || !/^[\w:-]+$/.test(check)) {
   throw new Error("Run through npm");
 }
 const started = `${new Date().toISOString()} ${revision()} ${check}${args.length ? " (with arguments)" : ""}`;
-const child = spawn("sh", ["-c", `${command} "$@"`, "sh", ...args], {
-  stdio: ["inherit", "pipe", "pipe"],
-});
+const lock =
+  process.platform === "linux" &&
+  !process.env["CHECK_LOCKED"] &&
+  serializeChecks() &&
+  existsSync("/usr/bin/flock");
+const shell = ["-c", `${command} "$@"`, "sh", ...args];
+const child = spawn(
+  lock ? "/usr/bin/flock" : "sh",
+  lock
+    ? ["--close", join(tmpdir(), `cloud-agents-check-${process.getuid?.()}.lock`), "sh", ...shell]
+    : shell,
+  {
+    env: lock ? { ...process.env, CHECK_LOCKED: "1" } : process.env,
+    stdio: ["inherit", "pipe", "pipe"],
+  },
+);
 let test: string | undefined;
 let location: string | undefined;
 let category: string | undefined;
