@@ -945,7 +945,7 @@ export function Chat({
   const pickers = models !== undefined && !narrow && (
     <>
       {isMine ? (
-        <ModelPicker models={models.models} value={choice} onChange={configure} />
+        <ModelPicker models={models.models} agents={agents} value={choice} onChange={configure} />
       ) : (
         <span className="quiet">{modelName(choice.model)}</span>
       )}
@@ -1345,7 +1345,12 @@ export function Chat({
                   {waitsToRetry ? "Try now" : "Try again"}
                 </button>
                 {isMine && models !== undefined && (
-                  <ModelPicker models={models.models} value={choice} onChange={configure} />
+                  <ModelPicker
+                    models={models.models}
+                    agents={agents}
+                    value={choice}
+                    onChange={configure}
+                  />
                 )}
               </div>
             )}
@@ -1518,7 +1523,7 @@ export function Chat({
             }
             picks={
               isMine && models !== undefined && live !== undefined
-                ? { models: models.models, value: choice, onChange: configure }
+                ? { models: models.models, agents, value: choice, onChange: configure }
                 : undefined
             }
             onRename={isMine && agent !== undefined ? () => setRenaming(true) : undefined}

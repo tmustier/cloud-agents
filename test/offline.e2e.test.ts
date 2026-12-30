@@ -7067,7 +7067,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await has("Claude Fable 5.2", "Low");
       await open();
-      await until(`document.querySelector(".picker")?.innerText.includes("Recent") === true`);
+      await until(`document.querySelector(".picker")?.innerText.includes("Your picks") === true`);
       expect((await page.run(`document.querySelector('.pick-row .from')?.textContent`)).value).toBe(
         "Anthropic",
       );

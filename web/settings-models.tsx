@@ -1,5 +1,4 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
-import { RadiusSymbol } from "pi-roam-plugins/radius/radius-symbol.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
@@ -166,7 +165,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
         <>
           {radius !== undefined && (
             <div className="radius">
-              <Group label="Radius">{rowOf(radius, <RadiusSymbol />)}</Group>
+              <Group label="Radius">{rowOf(radius)}</Group>
             </div>
           )}
           <Group label="Models">
