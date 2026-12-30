@@ -3392,15 +3392,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await press(`${tripRow} .does .does .plain`);
       await until(`document.querySelector('${tripRow} details') === null`);
-      await press(`${tripRow} input[value="private"]`);
-      await shows("This changes access to all 2 agents in the project.");
-      await press(`${tripRow} input[value="view"]`);
       await projectPage.run(`{
         const original = window.fetch;
         window.fetch = (url, init) => String(url).endsWith('${affected}')
           ? Promise.resolve(Response.json(Array.from({length: 24}, (_, i) => ({name: 'Name ' + (i + 1)}))))
           : original(url, init);
       }`);
+      await press(`${tripRow} input[value="private"]`);
+      await shows("This changes access to all 24 agents in the project.");
+      await press(`${tripRow} input[value="view"]`);
       await press(`${tripRow} [data-risky]`);
       await shows("All 24 agents will move to No project.");
       await press(`${tripRow} summary`);
