@@ -4985,12 +4985,12 @@ export class Control extends DurableObject<Env> {
   }
 
   sandboxSize(repo: string, child?: boolean, withPressure = false) {
-    const { size, repeatedOom } = rememberedSize(this.ctx.storage.kv, {
+    const { size, repeatedOom, oomFloor } = rememberedSize(this.ctx.storage.kv, {
       repo,
       child: child ?? false,
     });
     if (withPressure) {
-      return { project: size, repeatedOom };
+      return { project: size, repeatedOom, oomFloor };
     }
     return child === undefined ? legacySize(size) : size;
   }

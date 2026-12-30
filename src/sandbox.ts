@@ -1448,23 +1448,23 @@ export class Sandbox {
         sample.causes = need.causes;
       }
       this.#record(sample);
+      const current = tier?.size ?? instance;
+      const more =
+        need?.moveTo &&
+        adaptive(current) &&
+        allocation(need.moveTo).memoryMib > allocation(current).memoryMib &&
+        startedAt !== undefined;
       if (need && this.#startedAt !== undefined) {
         await this.#size.remember({
           run: `${this.#agentId}:${this.#startedAt}`,
           size: need.size,
           measured: usage.peakAnon > 0 || usage.oomKills > 0,
-          ...(usage.oomKills > 0 && need.moveTo && { oom: true }),
+          ...(usage.oomKills > this.#oomKills && more && { oom: true }),
         });
       }
       if (usage.oomKills > this.#oomKills && startedAt === this.#startedAt && this.running) {
         this.#oomKills = usage.oomKills;
         this.#rememberActivity();
-        const current = tier?.size ?? instance;
-        const more =
-          need?.moveTo &&
-          adaptive(current) &&
-          allocation(need.moveTo).memoryMib > allocation(current).memoryMib &&
-          startedAt !== undefined;
         const next = more
           ? "The next start will have more memory. If still on that machine, you can call sandbox_stop to save /workspace and stop it, then rerun the command."
           : "There is no automatic memory increase available. Running fewer jobs at once may help.";

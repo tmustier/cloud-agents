@@ -137,21 +137,53 @@ it("uses the project for a cold or expired agent but not for a measured compact 
   expect(next()).toBe("big-14");
 });
 
-it("restores project warnings after distinct OOM runs, not repeated samples of one kill", () => {
-  vi.useFakeTimers();
+it.each([
+  ["compact", "small-12"],
+  ["small", "medium"],
+  ["medium", "big"],
+] as const)(
+  "raises the measured project floor one tier after two misses on %s",
+  (running, raised) => {
+    vi.useFakeTimers();
+    const kv = storage();
+    const size = needs(running, { ...sample, oomKills: 1 }).size;
+    const miss = (run: string) => rememberSize(kv, { ...reading(run, size), oom: true }, child);
+    const next = (own: Size = "compact", measured = true) => {
+      const { size: project, repeatedOom, oomFloor } = rememberedSize(kv, root);
+      return preferredSize({ own, measured, project, repeatedOom, oomFloor });
+    };
+    rememberSize(kv, reading("project peak", "big"), child);
+    miss("first");
+    miss("first");
+    expect(next()).toBe("compact-12");
+    const day = 24 * 60 * 60 * 1000;
+    vi.setSystemTime(Date.now() + day);
+    miss("second");
+    expect(next()).toBe(raised);
+    expect(next("big-14")).toBe("big-14");
+    expect(next("compact", false)).toBe("big");
+    expect(rememberedSize(kv, { ...child, repo: "other" }).repeatedOom).toBe(false);
+    vi.setSystemTime(Date.now() + day - 1);
+    miss("second");
+    expect(next()).toBe(raised);
+    vi.setSystemTime(Date.now() + 1);
+    expect(next()).toBe("compact-12");
+  },
+);
+
+it("uses the first promotion for existing untyped project misses, including during rollout", () => {
   const kv = storage();
-  const miss = (run: string) => rememberSize(kv, { ...reading(run, "small-9"), oom: true }, child);
-  const next = () => {
-    const { size: project, repeatedOom } = rememberedSize(kv, root);
-    return preferredSize({ own: "compact", measured: true, project, repeatedOom });
-  };
-  rememberSize(kv, reading("project peak", "big"), child);
-  miss("first");
-  miss("first");
-  expect(next()).toBe("compact-12");
-  miss("second");
-  expect(next()).toBe("big");
-  expect(rememberedSize(kv, { ...child, repo: "other" }).repeatedOom).toBe(false);
-  vi.setSystemTime(Date.now() + 3 * 24 * 60 * 60 * 1000);
-  expect(next()).toBe("compact-12");
+  const at = Date.now();
+  kv.put("sandboxNeeds:me/project", {
+    memory: { 6: at },
+    disk: {},
+    recent: {},
+    misses: [
+      { run: "one", at },
+      { run: "two", at },
+    ],
+  });
+  const { size: project, repeatedOom, oomFloor } = rememberedSize(kv, root);
+  expect(oomFloor).toBe(3);
+  expect(preferredSize({ own: "compact", measured: true, project, repeatedOom })).toBe("small-12");
 });

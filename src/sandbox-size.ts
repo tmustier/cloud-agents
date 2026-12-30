@@ -94,22 +94,32 @@ export type PreferredSize = {
   measured?: boolean;
   project?: Size;
   repeatedOom?: boolean;
+  oomFloor?: Memory;
 };
 
-export function preferredSize({ own, measured, project, repeatedOom }: PreferredSize): Size {
+export function preferredSize({
+  own,
+  measured,
+  project,
+  repeatedOom,
+  oomFloor,
+}: PreferredSize): Size {
   if (!project) {
     return own;
   }
-  const diskOnly = shapes[dimensions(project).disk][2];
-  return larger(own, measured && !repeatedOom ? diskOnly : project);
+  // Older Control versions report repeated misses without a size.
+  const minimum = oomFloor ?? (repeatedOom ? 3 : 2);
+  const floor = shapes[dimensions(project).disk][minimum];
+  return larger(own, measured ? floor : larger(project, floor));
 }
 
-// agent-default (not a user rule): 2026-12-30 — after two different runs run out of memory in three days, trust project warnings again.
+// agent-default (not a user rule): 2026-12-30 — two distinct misses in three days set a floor until a day after the last miss.
 const MISSES = 2;
-const MISS_WINDOW = 3 * 24 * 60 * 60 * 1000;
+const FLOOR_LIFETIME = 24 * 60 * 60 * 1000;
+const MISS_WINDOW = 3 * FLOOR_LIFETIME;
 type Reading = { run: string; at: number; memory: Memory };
 type History = {
-  misses?: Array<{ run: string; at: number }>;
+  misses?: Array<{ run: string; at: number; next?: Memory }>;
   memory: Partial<Record<Memory, number>>;
   disk: Partial<Record<Disk, number>>;
   recent: Partial<Record<keyof typeof RECENT, Array<Reading>>>;
@@ -151,10 +161,18 @@ export function rememberedSize(kv: Pick<Store, "get">, cohort?: Cohort) {
         ? 10
         : 9;
   const misses = history?.misses ?? [];
+  const repeatedOom =
+    misses.length >= MISSES &&
+    misses.every(({ at }) => at > Date.now() - MISS_WINDOW) &&
+    misses.some(({ at }) => at > Date.now() - FLOOR_LIFETIME);
+  const oomFloor = repeatedOom
+    ? misses.reduce<Memory>((floor, { next = 3 }) => (next > floor ? next : floor), 2)
+    : undefined;
   return {
     size: shapes[disk][ease ? DOWN[memory] : memory],
     measured: recent.some((sample) => live(sample.at)),
-    repeatedOom: misses.length >= MISSES && misses.every(({ at }) => at > Date.now() - MISS_WINDOW),
+    repeatedOom,
+    oomFloor,
   };
 }
 
@@ -167,11 +185,8 @@ export function rememberSize(
   const { memory, disk } = dimensions(size);
   const history = kv.get<History>(key) ?? { memory: {}, disk: {}, recent: {} };
   const at = Date.now();
-  if (cohort && oom) {
-    history.misses = [{ run, at }, ...(history.misses ?? []).filter((m) => m.run !== run)].slice(
-      0,
-      MISSES,
-    );
+  if (cohort && oom && !history.misses?.some((m) => m.run === run)) {
+    history.misses = [{ run, at, next: memory }, ...(history.misses ?? [])].slice(0, MISSES);
   }
   if (memory > 2) {
     history.memory[memory] = at;
