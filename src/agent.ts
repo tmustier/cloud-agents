@@ -256,10 +256,8 @@ import {
   explainReason,
   explainRunFailure,
   hostKeptStopping,
-  collectDescendants,
   formatFleetTree,
   withoutFinished,
-  isAgentBusy,
   taskMessageId,
 } from "./protocol";
 import type {
@@ -5229,11 +5227,11 @@ export class Agent extends DurableObject<Env> {
   /** The agents below this one that are still at work, and those with it that wait, which keep it from being archived. */
   async #archiveOnceDone(owner: string): Promise<{ busy: Array<string>; waiting: Array<string> }> {
     const ctrl = this.#controlFor(owner);
-    const rows = await ctrl.listAgents(owner, true);
-    const below = new Set(collectDescendants(rows, this.#selfId()));
-    below.delete(this.#selfId());
-    const busy = rows.filter(({ id, status }) => below.has(id) && isAgentBusy(status));
-    const waiting = await ctrl.waitingIn(owner, this.#selfId());
+    const self = this.#selfId();
+    const plan = await ctrl.archivePlan(owner, self);
+    const busy = plan.members.filter((member) => member.id !== self && member.busy);
+    // Control from before the rollout returns only members and ends.
+    const waiting = "waiting" in plan ? plan.waiting : await ctrl.waitingIn(owner, self);
     if (busy.length + waiting.length === 0) {
       this.ctx.storage.kv.put("archiveOnceDone", true);
     }

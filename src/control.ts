@@ -557,6 +557,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
+      this.ctx.storage.sql.exec(
+        `CREATE INDEX IF NOT EXISTS agents_children ON agents (parent_id,owner,id) WHERE parent_id IS NOT NULL`,
+      );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS approvals (
 				key TEXT NOT NULL, agent_id TEXT NOT NULL, task_id TEXT NOT NULL, tool TEXT NOT NULL, arguments TEXT NOT NULL,
 				until INTEGER NOT NULL, created_at INTEGER NOT NULL, decision TEXT, delivered_at INTEGER,
@@ -2710,14 +2713,7 @@ export class Control extends DurableObject<Env> {
 
   /** What `id` and the agents below it have added to the owner's bills, as far as Control may read them. */
   billedOf(owner: string, id: string): Billed {
-    const agents = this.ctx.storage.sql
-      .exec<{ id: string; parent_id: string | null }>(
-        "SELECT id, parent_id FROM agents WHERE owner = ?",
-        owner,
-      )
-      .toArray()
-      .map((row) => ({ id: row.id, parentId: row.parent_id ?? undefined }));
-    const below = collectDescendants(agents, id).filter((one) => one !== id);
+    const below = this.agentTree(owner, id).filter((one) => one !== id);
     const sumBelow = (costOf: (one: string) => number | undefined) =>
       below.reduce((sum, one) => sum + (costOf(one) ?? 0), 0);
     const billed: Billed = {};
@@ -3247,29 +3243,42 @@ export class Control extends DurableObject<Env> {
     workspaceSharing: Sharing,
   ): { agents: Array<string>; sharing: Sharing } | undefined {
     const project = projectId === undefined ? undefined : this.#projects.get(projectId);
-    const all = this.listAgents(owner, true);
-    const byId = new Map(all.map((agent) => [agent.id, agent]));
-    let top = byId.get(agentId);
-    if (top === undefined || (projectId !== undefined && project === undefined)) {
+    const passed = new Set<string>();
+    let next: string | null = agentId;
+    let root: string | undefined;
+    while (next !== null && !passed.has(next)) {
+      const row: { parent_id: string | null } | undefined = this.ctx.storage.sql
+        .exec<{ parent_id: string | null }>(
+          "SELECT parent_id FROM agents WHERE owner = ? AND id = ?",
+          owner,
+          next,
+        )
+        .toArray()[0];
+      if (row === undefined) {
+        break;
+      }
+      passed.add(next);
+      root = next;
+      next = row.parent_id;
+    }
+    if (root === undefined || (projectId !== undefined && project === undefined)) {
       return undefined;
     }
-    const passed = new Set([top.id]);
-    for (
-      let above = byId.get(top.parentId ?? "");
-      above !== undefined && !passed.has(above.id);
-      above = byId.get(top.parentId ?? "")
-    ) {
-      passed.add(above.id);
-      top = above;
-    }
     const sharing = project?.sharing ?? workspaceSharing;
-    this.#projects.put(collectDescendants(all, top.id), project?.id);
-    return { agents: this.shareAgentTree(owner, top.id, sharing), sharing };
+    const agents = this.agentTree(owner, root);
+    this.#projects.put(agents, project?.id);
+    this.#share(owner, agents, sharing);
+    return { agents, sharing };
   }
 
   /** Shares `rootId` and every agent below it as `sharing` says. */
   shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
     const tree = this.agentTree(owner, rootId);
+    this.#share(owner, tree, sharing);
+    return tree;
+  }
+
+  #share(owner: string, tree: ReadonlyArray<string>, sharing: Sharing): void {
     for (const id of tree) {
       this.ctx.storage.sql.exec(
         "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
@@ -3279,25 +3288,46 @@ export class Control extends DurableObject<Env> {
       );
       this.#listChanges.change(id);
     }
-    return tree;
   }
 
   /** What an archive of this family would stop, from the last reports. */
   archivePlan(owner: string, rootId: string) {
-    const all = this.listAgents(owner, true);
-    const byId = new Map(all.map((agent) => [agent.id, agent]));
-    const family = collectDescendants(all, rootId).flatMap((id) => byId.get(id) ?? []);
+    const tree = this.agentTree(owner, rootId);
+    const rows = new Map(this.#listRows(owner, tree).map((row) => [row.id, row]));
+    const family = tree.flatMap((id) => {
+      const row = rows.get(id);
+      if (row === undefined) {
+        return [];
+      }
+      const watches = [
+        ...this.#watches.list(id),
+        ...this.#workerWatches.all(id),
+        ...this.#runnerWatches.all(id),
+      ].map((watch) => watch.url);
+      return [{ ...this.#agentRecord(row), watches }];
+    });
     const members = family.map(({ id, name, status, pendingApprovals }) => ({
       id,
       name,
       busy: isAgentBusy(status) || pendingApprovals > 0,
     }));
-    return { members, ends: archiveEnds(family) };
+    const waiting = family
+      .filter(({ watches, schedules = [] }) => watches.length + schedules.length > 0)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(({ name }) => name);
+    return { members, ends: archiveEnds(family), waiting };
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
-    const { members, ends } = this.archivePlan(owner, rootId);
+    return this.#applyArchive(owner, this.archivePlan(owner, rootId), expected);
+  }
+
+  #applyArchive(
+    owner: string,
+    { members, ends }: ReturnType<Control["archivePlan"]>,
+    expected?: ReadonlyArray<string>,
+  ): ArchiveResult {
     if (expected !== undefined && addedSince(expected, ends)) {
       return { archived: [], busy: [], changed: true };
     }
@@ -3325,7 +3355,10 @@ export class Control extends DurableObject<Env> {
     rootId: string,
     expected?: ReadonlyArray<string>,
   ): Promise<ArchiveResult> {
-    const result = this.archiveAgentTree(owner, rootId, expected);
+    return this.#endWakes(owner, this.archiveAgentTree(owner, rootId, expected));
+  }
+
+  async #endWakes(owner: string, result: ArchiveResult): Promise<ArchiveResult> {
     for (const id of result.archived) {
       await this.unwatch(id);
       if (this.agent(owner, id)?.schedules !== undefined) {
@@ -3344,21 +3377,16 @@ export class Control extends DurableObject<Env> {
    * schedule, which archiving would end.
    */
   async archiveAtRest(owner: string, rootId: string): Promise<ArchiveResult & Waiting> {
-    const waiting = this.waitingIn(owner, rootId);
+    const plan = this.archivePlan(owner, rootId);
+    const { waiting } = plan;
     return waiting.length > 0
       ? { archived: [], busy: [], waiting }
-      : { ...(await this.archive(owner, rootId)), waiting };
+      : { ...(await this.#endWakes(owner, this.#applyArchive(owner, plan))), waiting };
   }
 
   /** The names of `rootId` and the agents below it that a watch or a schedule will wake. */
   waitingIn(owner: string, rootId: string): Array<string> {
-    const tree = new Set(this.agentTree(owner, rootId));
-    return this.listAgents(owner, true)
-      .filter(
-        ({ id, watches = [], schedules = [] }) =>
-          tree.has(id) && watches.length + schedules.length > 0,
-      )
-      .map(({ name }) => name);
+    return this.archivePlan(owner, rootId).waiting;
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
@@ -3434,7 +3462,20 @@ export class Control extends DurableObject<Env> {
   }
 
   agentTree(owner: string, rootId: string): Array<string> {
-    return collectDescendants(this.listAgents(owner, true), rootId);
+    const family = this.ctx.storage.sql
+      .exec<{ id: string; parent_id: string | null }>(
+        `WITH RECURSIVE tree(id) AS (
+         VALUES(?) UNION SELECT a.id FROM agents a JOIN tree ON a.parent_id = tree.id WHERE a.owner = ?)
+       SELECT id, parent_id FROM agents WHERE owner = ? AND id IN (SELECT id FROM tree) ORDER BY created_at DESC`,
+        rootId,
+        owner,
+        owner,
+      )
+      .toArray();
+    return collectDescendants(
+      family.map(({ id, parent_id }) => ({ id, parentId: parent_id ?? undefined })),
+      rootId,
+    );
   }
 
   /** The files with these ids, in their order; undefined when one is missing. */

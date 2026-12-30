@@ -82,3 +82,34 @@ it("routes each sign-in callback once, to its own member, even across restarts",
     vi.useRealTimers();
   }
 });
+
+it("uses keyed family reads even among hundreds of archived and unrelated agents", () => {
+  const state = nodeState("control");
+  const control = new Control(state, env);
+  const { sql } = state.storage;
+  sql.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<906)
+    INSERT INTO agents(id,parent_id,owner,name,model,task,created_at,archived_at,plan)
+    SELECT i, CASE WHEN i BETWEEN 2 AND 4 THEN '1' WHEN i=5 THEN '2' END,
+      CASE WHEN i=4 THEN 'other' ELSE 'ada' END,i,'test','plan',i,CASE WHEN i=3 THEN i END,
+      CASE WHEN i>5 THEN 'not family JSON' END FROM n`);
+  sql.exec("INSERT INTO worker_watches VALUES('3','worker')");
+  sql.exec("INSERT INTO runner_watches VALUES('wake','5','mac','hello')");
+  sql.exec("INSERT INTO github_watches VALUES('2','https://example.org','repo',42,NULL,1)");
+  const observed = vi.spyOn(sql, "exec");
+  const plan = control.archivePlan(owner, "1");
+  expect(plan.members.map(({ id }) => id)).toEqual(["3", "5", "2", "1"]);
+  expect(plan.waiting).toEqual(["5", "3", "2"]);
+  expect(plan.ends).toContain("watch:2:https://example.org");
+  expect(control.waitingIn(owner, "3")).toEqual(["3"]);
+  expect(control.agentTree(owner, "900")).toEqual(["900"]);
+  control.markSeen(owner, "1", 1);
+  const calls = [...observed.mock.calls];
+  observed.mockRestore();
+  for (const [query, ...params] of calls) {
+    const details = sql
+      .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
+      .toArray()
+      .map((row) => row.detail);
+    expect(details.join("; ")).not.toMatch(/SCAN (?:agents\b|a\b|\w+_watches\b)/);
+  }
+});
