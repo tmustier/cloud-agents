@@ -2,26 +2,39 @@ import { deepStrictEqual, ok } from "node:assert/strict";
 import { it } from "vite-plus/test";
 import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/chat-model.ts";
 import { earlierContext, earlierContextOf } from "../src/earlier-context.ts";
-import type { Known, TimelineEntry, TimelinePage } from "../src/timeline.ts";
-import { toTimelineEntries, toTimelinePage } from "../src/timeline-view.ts";
-import { endOf } from "../web/kept.ts";
+import { applyTimelineEvent, IDLE } from "../src/timeline.ts";
+import type { Known, Timeline, TimelineEntry, TimelinePage } from "../src/timeline.ts";
+import {
+  readTimelineCursor,
+  TimelineFeed,
+  toTimelineEntries,
+  toTimelinePage,
+} from "../src/timeline-view.ts";
+import { chatFrom, endOf } from "../web/kept.ts";
 import { fc } from "./property.ts";
 
 type RecordOfChat = Parameters<typeof toTimelineEntries>[0][number];
 
+const twoSteps = ["user", "tool", "tool"] as const;
+const hidden = ["hidden", "hidden"] as const;
 const groups = fc.constantFrom(
-  ["user", "tool", "tool"],
+  twoSteps,
   ["user", "answer"],
   ["agent", "tool", "answer"],
   ["child_result", "tool"],
   ["schedule", "answer"],
   ["webhook"],
-  ["hidden", "hidden"],
+  hidden,
   ["summary", "reset"],
   ["stopped", "withdrawn"],
   ["tool", "hidden", "tool", "answer"],
 );
 type History = { helper: boolean; turns: Array<ReadonlyArray<string>>; stride: number };
+const short = (...turns: Array<ReadonlyArray<string>>): History => ({
+  helper: false,
+  turns,
+  stride: 1,
+});
 const history: fc.Arbitrary<History> = fc.record({
   helper: fc.boolean(),
   turns: fc.array(groups, { maxLength: 12 }),
@@ -214,33 +227,131 @@ it("can read every entry once, loading earlier messages and skipped steps in any
     ),
     {
       examples: [
+        [short(hidden, twoSteps), 3, [{ size: 1, which: 0 }], null],
+        [short(["user", "answer"], twoSteps), 2, [], 0],
         [
-          {
-            helper: false,
-            turns: [
-              ["hidden", "hidden"],
-              ["user", "tool", "tool"],
-            ],
-            stride: 1,
-          },
-          3,
-          [{ size: 1, which: 0 }],
-          null,
-        ],
-        [
-          {
-            helper: false,
-            turns: [
-              ["user", "answer"],
-              ["user", "tool", "tool"],
-            ],
-            stride: 1,
-          },
-          2,
-          [],
+          short(twoSteps),
+          1,
+          [
+            { size: 1, which: 0 },
+            { size: 1, which: 0 },
+          ],
           0,
         ],
       ],
     },
+  );
+});
+
+it("keeps loaded messages on reconnect, retires gaps the new window filled and forgets old projections on a build change", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      history,
+      size,
+      fc.array(move),
+      size,
+      groups,
+      async (input, first, moves, extra, incoming) => {
+        const book = journal(input);
+        const revision = "one";
+        const active: Timeline = { ...(await book.page(Infinity, first)), live: IDLE, revision };
+        let known: Known = active;
+        for (const action of moves) {
+          known = await readEarlier(book, known, action);
+        }
+        const before = { timeline: active, known };
+        const continued = journal({ ...input, turns: [...input.turns, incoming] });
+        const timeline = applyTimelineEvent(active, {
+          type: "update",
+          entries: continued.all.slice(book.all.length),
+        });
+        ok(timeline);
+        continued.check(chatFrom(timeline, before).known);
+        const fresh = await book.page(Infinity, first + extra);
+        for (const build of [revision, "two"]) {
+          const snapshot = { ...fresh, type: "snapshot" as const, revision: build, live: IDLE };
+          const latest = applyTimelineEvent(active, snapshot);
+          ok(latest);
+          const shown = chatFrom(latest, before);
+          book.check(shown.known);
+          const entries = build === revision ? [...known.entries, ...fresh.entries] : fresh.entries;
+          const visible = new Set(entries.map(({ id }) => id));
+          deepStrictEqual(
+            shown.known.entries,
+            book.all.filter(({ id }) => visible.has(id)),
+          );
+          if (build !== revision) {
+            deepStrictEqual(shown.known, fresh);
+          }
+        }
+      },
+    ),
+    {
+      examples: [
+        [short(twoSteps), 1, [{ size: 1, which: 0 }], 1, twoSteps],
+        [short(twoSteps, hidden), 1, [{ size: 1, which: 0 }], 1, twoSteps],
+        [short(twoSteps, hidden), 1, [{ size: 1, which: 3 }], 1, twoSteps],
+      ],
+    },
+  );
+});
+
+it("replays a stream, a resumed stream and a fresh snapshot identically, including across invisible cursors", async () => {
+  await fc.assert(
+    fc.property(history, size, fc.nat(50), fc.boolean(), (input, count, cut, deltas) => {
+      const { all, raw } = journal(input);
+      const end = 1 + (cut % raw.length);
+      const prefix = raw.slice(0, end);
+      const docs = { "pi.inbox": { items: [{ id: 1, mode: "steer", content: "still waiting" }] } };
+      const revision = "release + 1";
+      const feed = new TimelineFeed(deltas);
+      const start = applyTimelineEvent(undefined, {
+        ...feed.snapshot({ entries: prefix, docs }),
+        revision,
+      });
+      const id = start?.entries.at(-1)?.id;
+      ok(id !== undefined);
+      const cursor = readTimelineCursor(new URLSearchParams({ after: String(id), revision }));
+      ok(cursor);
+      const resume = new TimelineFeed(deltas);
+      const after = cursor.from - 1;
+      const from = raw.filter((entry) => entry.id >= cursor.from);
+      const resumed = {
+        ...resume.snapshot({ entries: from.slice(0, count), before: after, docs: {} }, after),
+        revision,
+      };
+      const state = applyTimelineEvent(start, resumed);
+      ok(state);
+      deepStrictEqual(applyTimelineEvent(undefined, resumed), undefined);
+      deepStrictEqual(applyTimelineEvent({ ...state, revision: "other" }, resumed), undefined);
+      if (resumed.entries.length > 0) {
+        deepStrictEqual(applyTimelineEvent(state, resumed), undefined);
+      }
+      const expected = { entries: all, live: IDLE, revision };
+      const next = resume.next({ entries: from, before: after, docs: {} });
+      deepStrictEqual(next === undefined ? state : applyTimelineEvent(state, next), expected);
+      let current = start;
+      for (let pos = end; pos <= raw.length; pos += count) {
+        const view = { entries: raw.slice(pos, pos + count), before: raw[pos - 1]?.id, docs: {} };
+        const event = feed.next(view);
+        current = event === undefined ? current : applyTimelineEvent(current, event);
+        if (event?.entries !== undefined) {
+          deepStrictEqual(
+            applyTimelineEvent(current, { type: "update", entries: event.entries }),
+            current,
+          );
+        }
+      }
+      deepStrictEqual(current, expected);
+      const before = prefix.filter((record) => record.id <= id).at(-count)?.id;
+      const reconnect = new TimelineFeed().snapshot({
+        entries: raw.filter(({ id }) => id > (before ?? 0)),
+        before,
+        docs: {},
+      });
+      deepStrictEqual(applyTimelineEvent(start, { ...reconnect, revision }), expected);
+      const rebuilt = { ...reconnect, revision: "other" };
+      deepStrictEqual(applyTimelineEvent(start, rebuilt), applyTimelineEvent(undefined, rebuilt));
+    }),
   );
 });

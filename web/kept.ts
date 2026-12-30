@@ -189,7 +189,7 @@ export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
     previous.timeline.prompt === timeline.prompt &&
     previous.timeline.beforePrompt === timeline.beforePrompt
       ? previous.known
-      : joinKnown(previous?.known, knownOf(timeline));
+      : joinKnown(previous?.known, knownOf(timeline), previous?.timeline.earlier);
   return { timeline, known };
 }
 

@@ -1,3 +1,4 @@
+import { isPersonEntry, startsCleanTurn } from "./timeline.ts";
 import type { TimelineEntry } from "./timeline.ts";
 
 /** Context from before a loaded timeline window: the opening message and any cut-off turn's prompt. */
@@ -6,17 +7,6 @@ export type EarlierContext = {
   prompt?: TimelineEntry;
   beforePrompt?: number;
 };
-
-/** Whether `entry` is a message from a person (or from the parent agent for a helper). */
-export const isPersonEntry = (entry: TimelineEntry, isHelper: boolean): boolean =>
-  entry.role === "user" &&
-  (entry.source === undefined || entry.source === "user" || (isHelper && entry.source === "agent"));
-
-/** Whether `entry` begins a standalone turn, so nothing before it prompted the work that follows. */
-export const startsCleanTurn = (entry: TimelineEntry, isHelper: boolean): boolean =>
-  isPersonEntry(entry, isHelper) ||
-  (entry.role === "user" &&
-    (entry.source === "schedule" || entry.source === "webhook" || entry.source === "agent"));
 
 /**
  * Finds the chat's opening message and (when `firstLoaded` sits mid-turn) the message that prompted that turn,
@@ -31,7 +21,7 @@ export async function earlierContext(
 ): Promise<EarlierContext> {
   let prompt: TimelineEntry | undefined;
   let beforePrompt: number | undefined;
-  if (firstLoaded === undefined || !startsCleanTurn(firstLoaded, isHelper)) {
+  if (firstLoaded === undefined || !startsCleanTurn(firstLoaded)) {
     for await (const entry of fromEarlierBack) {
       if (prompt !== undefined) {
         beforePrompt = entry.id;
@@ -39,7 +29,7 @@ export async function earlierContext(
       }
       if (isPersonEntry(entry, isHelper)) {
         prompt = entry;
-      } else if (startsCleanTurn(entry, isHelper)) {
+      } else if (startsCleanTurn(entry)) {
         break;
       }
     }
@@ -71,7 +61,7 @@ export function earlierContextOf(
 ): EarlierContext {
   let prompt: TimelineEntry | undefined;
   let beforePrompt: number | undefined;
-  if (firstLoaded === undefined || !startsCleanTurn(firstLoaded, isHelper)) {
+  if (firstLoaded === undefined || !startsCleanTurn(firstLoaded)) {
     for (let index = older.length - 1; index >= 0; index -= 1) {
       const entry = older[index];
       if (entry === undefined) {
@@ -83,7 +73,7 @@ export function earlierContextOf(
       }
       if (isPersonEntry(entry, isHelper)) {
         prompt = entry;
-      } else if (startsCleanTurn(entry, isHelper)) {
+      } else if (startsCleanTurn(entry)) {
         break;
       }
     }
