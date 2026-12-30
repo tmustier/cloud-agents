@@ -1,6 +1,6 @@
 import "./page.css";
 import "./places.css";
-import "@earendil-works/elanor-fonts/niphra-sans.css";
+import "./list-motion.css";
 import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";

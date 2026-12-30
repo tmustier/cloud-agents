@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
+import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
@@ -61,7 +62,26 @@ const reader = {
   },
 };
 
-/** Names every built file in the page, for the service worker that keeps them all on the device. */
+const pageChunks: Array<CodeSplittingGroup> = [
+  { name: "page", test: /\/web\/.*\.css$/, tags: ["$initial"] },
+  {
+    name: "theme",
+    test: (id) =>
+      id.includes("/node_modules/") && id.endsWith(".css") && !id.endsWith(".module.css"),
+  },
+  { name: "react", test: /node_modules\/(?:react|react-dom|scheduler)\// },
+  { name: "controls", test: "/elanor-react/", tags: ["$initial"] },
+  { name: "editor", test: /\/elanor-react\/dist\/(?:composer|image-viewer|image-grid)\// },
+  { name: "markdown", test: "/elanor-markdown/dist/core/" },
+  {
+    name: "shared",
+    // Vite's helper for dynamic imports would otherwise make lazy screens import the entry, which names every screen.
+    test: /vite\/preload-helper|\/web\/(?!main\.tsx)/,
+    tags: ["$initial"],
+  },
+];
+
+/** Files the service worker needs for a complete page. The browser picks fallback fonts by glyph and device. */
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
@@ -69,7 +89,9 @@ const namedFiles: Plugin = {
     order: "post",
     handler: (_html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        file.startsWith("assets/") && !file.endsWith(".map") ? [`/${file}`] : [],
+        file.startsWith("assets/") && !file.endsWith(".map") && !file.endsWith(".woff2")
+          ? [`/${file}`]
+          : [],
       );
       return [
         { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
@@ -80,6 +102,11 @@ const namedFiles: Plugin = {
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
+  environments: {
+    client: {
+      build: { rolldownOptions: { output: { codeSplitting: { groups: pageChunks } } } },
+    },
+  },
   define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
   resolve: {
     alias: [
