@@ -9,13 +9,11 @@ import { dayOf } from "./days.ts";
 import { useNow } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
 import { PanelHead } from "./panel.tsx";
-import { glidesUnderFinger } from "./row-glide.ts";
+import { glideRow } from "./row-glide.ts";
 import { byKind, KINDS } from "./started.ts";
 import type { StartedKind } from "./started.ts";
 
 const MINUTE = 60_000;
-
-const glide = (row: HTMLElement | null) => (row === null ? undefined : glidesUnderFinger(row).stop);
 
 /** How the page was left for one of its agents, kept with its place in the browser's history for the way back. */
 type Left = { text: string; kind: StartedKind | undefined; top: number };
@@ -96,7 +94,7 @@ export function StartedView({ of, agents }: { of: string; agents: ReadonlyArray<
           />
         </label>
         {all.size > 1 && (
-          <div ref={glide} className="filters" role="group" aria-label="Show">
+          <div ref={glideRow} className="filters" role="group" aria-label="Show">
             {chip("All", undefined, count)}
             {KINDS.filter((one) => all.has(one.kind)).map((one) =>
               chip(one.heading, one.kind, kinds.get(one.kind)?.length ?? 0),

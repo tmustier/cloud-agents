@@ -2612,8 +2612,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const offered = async () => JSON.stringify((await worker.api("GET", "/models")).json);
     expect(await offered()).not.toContain("antigravity/default");
     await worker.api("PUT", "/credentials/antigravity", { type: "api_key", key: "none" });
-    expect(await offered()).toContain("antigravity/default");
-    await worker.api("DELETE", "/credentials/antigravity");
+    try {
+      expect(await offered()).toContain("antigravity/default");
+      const { press, until, tapMoving, during } = await openPage("/new", {
+        width: 375,
+        height: 812,
+      });
+      await during(async () => {
+        await press('.start [aria-label="Model"]');
+        const tab = ".picker-tabs button:nth-child(2)";
+        await until(`document.querySelector("${tab}") !== null`);
+        await tapMoving(tab);
+        await until(`document.querySelector("${tab}").ariaPressed === "true"`);
+      });
+    } finally {
+      await worker.api("DELETE", "/credentials/antigravity");
+    }
   });
 
   it("gives an agent its owner's details when it asks for them, and only then", async () => {
@@ -3582,6 +3596,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
       return until(withDoneOpen(`${row} !== null && (${row}.click(), true)`));
     };
+    /** Chrome can send just the down and up of a tap that stops a moving row, without a click. */
+    const tapMoving = async (selector: string) => {
+      const { value } = await page.run(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        const row = button.parentElement;
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const at = {clientX:x+width/2, clientY:y+height/2, pointerId:1, pointerType:"touch", bubbles:true};
+        let clicks = 0;
+        const heard = () => { clicks++; };
+        button.addEventListener("click", heard);
+        button.dispatchEvent(new PointerEvent("pointerdown", at));
+        button.dispatchEvent(new PointerEvent("pointerup", at));
+        button.removeEventListener("click", heard);
+        return { clicks, pan: getComputedStyle(row).touchAction };
+      })()`);
+      expect(value).toEqual({ clicks: 1, pan: "pan-y" });
+    };
     const write = async (text: string) => {
       await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
@@ -3606,7 +3637,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.close();
       }
     };
-    return { page, until, press, openRow, write, send, shows, during };
+    return { page, until, press, tapMoving, openRow, write, send, shows, during };
   };
   /** The list of threads on a phone, which "/" opens on only while nothing needs its owner. */
   const openThreads = async (size = { width: 390, height: 844 }) => {
@@ -3645,7 +3676,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
     const id = await start("Desktop phone");
-    const { page, press, until, during } = await openPage(
+    const { page, tapMoving, press, until, during } = await openPage(
       `/a/${id}/desktop`,
       { width: 390, height: 844 },
       `(() => {
@@ -3759,7 +3790,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("copies")).value).toEqual([]);
       await tap(value["x"], 100);
       expect((await page.run("clicks.length")).value).toBe(2);
-      await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
+      const mode = '.desktop-keys [aria-label="Switch to trackpad mode"]';
+      const padding = await page.run(`(() => {
+        const button = document.querySelector('${mode}');
+        const row = button.parentElement;
+        const { left, top, width } = button.getBoundingClientRect();
+        const at = { clientX: left + width / 2, clientY: top - 5, pointerId: 1, pointerType: "touch", bubbles: true };
+        row.dispatchEvent(new PointerEvent("pointerdown", at));
+        row.dispatchEvent(new PointerEvent("pointerup", at));
+        return localStorage.getItem("cloud-agents.desktop-touch-mode");
+      })()`);
+      expect(padding.value).toBeNull();
+      await tapMoving(mode);
       await page.run("window.wasOpen = true; location.reload()");
       await until(`!window.wasOpen && window.offered === true`);
       await page.run("window.initial = starts; window.offered = false; drop(1012)");
@@ -4524,7 +4566,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
-    const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
+    const { page, tapMoving, press, until, shows, during } = await openPage("/", {
+      width: 402,
+      height: 780,
+    });
     await during(async () => {
       await until(`document.querySelector('.list .bar') !== null`);
       await page.run(`(() => {
@@ -4551,6 +4596,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("New profile");
       await until(
         `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Projects' && document.querySelector('.chat .notice') === null`,
+      );
+      await tapMoving('.settings-strip a[href="/settings/sandbox"]');
+      await until(
+        `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Sandbox'`,
       );
     });
   });
@@ -4645,7 +4694,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("has on a phone the files an agent sent one press from its chat", async () => {
-    const id = await start('/send_file {"content":"First test","name":"results.txt"}');
+    const pictures = ["one.svg", "two.svg"].map(
+      (name) =>
+        `/send_file ${JSON.stringify({ content: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>', contentType: "image/svg+xml", name })}`,
+    );
+    const id = await start(
+      [...pictures, '/send_file {"content":"First test","name":"results.txt"}'].join("\n"),
+    );
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
     await phone.during(async () => {
@@ -4660,6 +4715,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
       await see("Files");
       await phone.until(`document.querySelector(".sent a")?.download === "results.txt"`);
+      await phone.until(`document.querySelectorAll(".sent .strip button").length === 2`);
+      await phone.tapMoving(".sent .strip button");
+      await phone.until(`document.querySelector("[role=dialog] img") !== null`);
+      await phone.press('[role=dialog] button[aria-label="Close"]');
+      await phone.until(`document.querySelector("[role=dialog]") === null`);
       await see("Chat");
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
     });
@@ -5769,7 +5829,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       await says(id, "assistant", "Skipped photo URLs:");
 
-      const { page, until, press, shows, during } = await openPage(`/a/${id}`);
+      const { page, tapMoving, until, press, shows, during } = await openPage(`/a/${id}`);
       await during(async () => {
         await until(`document.querySelectorAll(".map-view-superseded").length === 1`);
         await until(
@@ -5784,6 +5844,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".slippy-tiles img")].some((img) => img.complete && img.naturalWidth > 0)`,
         );
+        const tags = ".map-view:not(.map-view-superseded) .map-pills";
+        await tapMoving(`${tags} button:nth-child(2)`);
+        await until(`document.querySelector("${tags} button:nth-child(2)").ariaPressed === "true"`);
+        await press(`${tags} button`);
         await press(`.map-view:not(.map-view-superseded) .place-act-pick`);
         await until(
           `document.querySelector(".field")?.innerText.includes("Book: O'denbar UMAMI (Potts Point)") === true`,
@@ -7911,7 +7975,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return found;
     }, WAIT);
     const seventh = readers.find((row) => row["name"] === "Reader 7")?.["id"];
-    const { page, until, press, during } = await openPage(`/a/${parent}`, {
+    const { page, tapMoving, until, press, during } = await openPage(`/a/${parent}`, {
       width: 390,
       height: 844,
     });
@@ -7937,19 +8001,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         allow: false,
       });
       await until(`document.querySelectorAll(".started-find .filters button").length > 2`);
-      const tapped = await page.run(`(async () => {
-        const row = document.querySelector(".started-find .filters");
-        row.style.inlineSize = "220px";
-        row.scrollLeft = 28;
-        const button = row.querySelector("button:nth-child(2)");
-        const { x, y, width, height } = button.getBoundingClientRect();
-        const at = {clientX:x+width/2, clientY:y+height/2, pointerId:1, pointerType:"touch", bubbles:true};
-        button.dispatchEvent(new PointerEvent("pointerdown", at));
-        button.dispatchEvent(new PointerEvent("pointerup", at));
-        await Promise.resolve();
-        return button.ariaPressed;
-      })()`);
-      expect(tapped.value).toBe("true");
+      await tapMoving(".started-find .filters button:nth-child(2)");
+      await until(
+        `document.querySelector(".started-find .filters button:nth-child(2)").ariaPressed === "true"`,
+      );
       await press('.started-page [aria-label="Back"]');
       await until(`location.pathname === "/a/${parent}"`);
     });

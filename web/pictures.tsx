@@ -3,6 +3,7 @@ import type { ImageViewerItem } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ComponentProps, CSSProperties, MouseEvent } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
+import { glideRow } from "./row-glide.ts";
 import { mediaNow, useHeld, useMedia } from "./media.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
@@ -166,7 +167,7 @@ export function PictureStrip({
   tall?: boolean;
 }) {
   return shots.length === 0 ? null : (
-    <div className="strip" data-tall={tall ? "" : undefined}>
+    <div ref={glideRow} className="strip" data-tall={tall ? "" : undefined}>
       {shots.map(({ src, alt, size }) => (
         <button key={src} type="button" aria-haspopup="dialog" onClick={open}>
           <Picture src={src} alt={alt} size={size} loading="lazy" />

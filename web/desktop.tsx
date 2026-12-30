@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { glideRow } from "./row-glide.ts";
 import { PanelHead } from "./panel.tsx";
 import { DESKTOP_KEYS, DesktopSession } from "../clients/pi-roam/desktop-session.ts";
 import type {
@@ -144,6 +145,7 @@ export function Desktop({ id, onProfile }: { id: string; onProfile: () => void }
         </p>
       )}
       <div
+        ref={glideRow}
         className="desktop-keys only-touch"
         role="toolbar"
         aria-label="Desktop keys"

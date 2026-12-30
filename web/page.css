@@ -9715,14 +9715,17 @@ fieldset.does {
   overflow-x: auto;
   padding: 10px 20px 8px;
   scrollbar-width: none;
+}
+
+[data-glides] {
   touch-action: pan-y;
 }
 
-.filters button:first-child {
+[data-glides] > :first-child {
   margin-inline-start: var(--room-start, 0);
 }
 
-.filters button:last-child {
+[data-glides] > :last-child {
   margin-inline-end: var(--room-end, 0);
 }
 
