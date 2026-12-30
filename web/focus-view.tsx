@@ -16,7 +16,7 @@ import { archivePlan } from "./archive.ts";
 import { ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
-import { BusyCloud, Cloud, Loading } from "./cloud.tsx";
+import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
 import { storedDraft, storeDraft } from "./draft.ts";
@@ -41,6 +41,7 @@ import { PictureViewer } from "./pictures.tsx";
 import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
+import { poke, Sky } from "./sky.tsx";
 import { readSinceAsked, useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
@@ -161,7 +162,8 @@ export function FocusView({
       void readSinceAsked(after);
     }
   }, [after]);
-  const isGlad = useGlad(last.settled);
+  const [pokes, setPokes] = useState(0);
+  const isGlad = useGlad(last.settled + pokes);
   const isNarrow = useNarrow();
   const isClear = item === undefined;
   const hero = useRef<HTMLDivElement>(null);
@@ -182,14 +184,14 @@ export function FocusView({
         <PlainMenuButton onPress={onMenu} />
         <h1>Focus</h1>
       </header>
-      <div className="sky" aria-hidden="true">
-        {working.slice(0, MOST_DRIFTING).map((name) => (
-          <span key={name}>
-            <BusyCloud />
-            <span>{name}</span>
-          </span>
-        ))}
-      </div>
+      <Sky
+        names={working.slice(0, MOST_DRIFTING)}
+        hero={hero}
+        onBump={() => {
+          setPokes((before) => before + 1);
+          poke(hero.current, false);
+        }}
+      />
       <NotificationsOffer />
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
@@ -202,7 +204,19 @@ export function FocusView({
             aria-hidden="true"
           >
             <div key={last.settled} data-hop={last.settled > 0 ? "" : undefined}>
-              <Cloud mood={mood} />
+              <button
+                ref={ticks}
+                type="button"
+                tabIndex={-1}
+                onClick={() => {
+                  setPokes((before) => before + 1);
+                  if (!prefersReducedMotion()) {
+                    poke(hero.current, !isClear);
+                  }
+                }}
+              >
+                <Cloud mood={mood} />
+              </button>
             </div>
           </div>
         ) : (
@@ -391,7 +405,7 @@ function useArriving(
 }
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer";
 
 /**
  * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on

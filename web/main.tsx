@@ -56,6 +56,7 @@ import {
 } from "./notifications.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette } from "./palette.tsx";
+import { ignoreRounds, stirClouds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { timelineOf } from "./scheduled.ts";
@@ -543,6 +544,8 @@ tidyDevice();
 followAppearance();
 sendWhatWaits();
 keepShell();
+ignoreRounds();
+stirClouds();
 
 resizeAboveKeyboard();
 if (window.visualViewport !== null) {

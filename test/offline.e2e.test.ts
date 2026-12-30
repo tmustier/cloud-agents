@@ -3397,6 +3397,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets a cloud on Focus be thrown, which neither opens the menu nor turns the card, and lands it where it was", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${flyer}.querySelector(".busy").getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No cloud drifts by");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      for (const step of [1, 2, 3, 4, 5, 6]) {
+        await page.touch("touchMove", x + step * 25, y + step * 20);
+      }
+      await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      await page.touch("touchEnd");
+      await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
+      await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
+
+      await page.touch("touchStart", x, y);
+      await page.touch("touchEnd");
+      await until(`${flyer}.querySelector(".busy").dataset.face === "glad"`);
+      await until(`${flyer}.querySelector(".busy").dataset.face === "busy"`);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {

@@ -48,7 +48,15 @@ Agents are told to show something with every result and question, and to draw wh
 
 **Going between cards.** Swipe left for the next card and right for the one before, or press the arrows, J or K. Nothing is settled by that. From the first card a swipe right shows the menu. Once a card is settled, the first one that wasn’t passed comes next, then those that were.
 
-**The sky.** Up to three agents at work drift by behind the card, juggling as they do in the list but slower, each at its own pace. With nothing left to look at, each has its name under it.
+**The sky.** Up to three agents at work drift by behind the card, juggling as they do in the list but slower, each at its own pace. With nothing left to look at, each has its name under it. They are there to be played with, by finger or mouse:
+
+- A tap has a cloud throw its balls high. Each further tap within a second has it go faster and higher, and at the fifth it drops them, is startled, and gets new ones.
+- A drag picks a cloud up. Let go, it flies on, in front of the card, bounces off the edges and off the other clouds, and floats back to its place. It can be caught on the way.
+- The big cloud watches the one that is thrown and hops when it is hit. Poked, it hops too, or ducks behind the card and peeks out again.
+
+None of it settles, opens or turns anything, and with reduced motion the clouds keep still.
+
+**Clouds at rest.** Clouds anywhere blink one at a time, at moments of their own, and those that ask take turns to wave. What a screen covers keeps still.
 
 Every card has “Open thread” and “Later”, which puts its family off. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
 
