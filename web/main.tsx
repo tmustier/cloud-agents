@@ -398,6 +398,7 @@ function Page() {
       Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
     }
   }, [hasAgents]);
+  const newKey = `${route.fresh} ${route.project ?? ""}`;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -411,6 +412,7 @@ function Page() {
       : isOver
         ? PLACE_PATHS[under]
         : undefined,
+    route.fresh ? newKey : route.path,
   );
   const menu = useMenu(main, narrow && !isOver, under);
   const hasLinks = !narrow || menu.isOpen;
@@ -582,7 +584,7 @@ function Page() {
           ) : route.fresh || (!narrow && under === "threads") ? (
             <Suspense fallback={<LoadingView title="New agent" />}>
               <NewAgent
-                key={`${route.fresh} ${route.project ?? ""}`}
+                key={newKey}
                 models={models}
                 agents={agents ?? []}
                 checkedStarts={listVersion > 0 && agents !== undefined}
