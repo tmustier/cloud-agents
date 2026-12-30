@@ -13,19 +13,27 @@ except ModuleNotFoundError:
     sys.exit(78)
 
 
-def encode(image, region, max_bytes):
-    output = io.BytesIO()
-    image.save(output, "PNG")
-    if region is not None or output.tell() <= max_bytes:
-        return output.getvalue()
+def as_jpeg(image):
     if "A" in image.getbands():
         background = Image.new("RGB", image.size, "white")
         background.paste(image, mask=image.getchannel("A"))
         image = background
     output = io.BytesIO()
-    # agent-default (not a user rule): 2026-12-29 — use JPEG for a preview too noisy to fit losslessly.
     image.save(output, "JPEG", quality=92)
     return output.getvalue()
+
+
+def encode(image, region, max_bytes, scanned):
+    # agent-default (not a user rule): 2026-12-30 — Thomas picked "Yes, JPEG at 92" for crops and previews of JPEG
+    # sources, about a quarter of the PNG; PNG sources and screenshots stay lossless, as JPEG blurs crisp text.
+    if scanned:
+        return as_jpeg(image)
+    output = io.BytesIO()
+    image.save(output, "PNG")
+    if region is not None or output.tell() <= max_bytes:
+        return output.getvalue()
+    # agent-default (not a user rule): 2026-12-29 — use JPEG for a preview too noisy to fit losslessly.
+    return as_jpeg(image)
 
 
 def tile_axis(start, size, limit):
@@ -60,6 +68,7 @@ def prepare(source, request):
     region = request.get("region")
     max_width, max_height = request["maxWidth"], request["maxHeight"]
     max_bytes = request["maxBytes"] // 4 * 3
+    scanned = source.format == "JPEG"
     width, height = source.size
     frame = " First frame only." if getattr(source, "is_animated", False) else ""
     original = f"{width}x{height}"
@@ -83,12 +92,12 @@ def prepare(source, request):
         image = image.convert("RGBA" if "transparency" in image.info else "RGB")
     image.info.clear()
     while True:
-        data = encode(image, region, max_bytes)
+        data = encode(image, region, max_bytes, scanned)
         if len(data) <= max_bytes:
             break
         if region is not None:
             raise ValueError(
-                f"{edge}That region is too large in bytes for a lossless PNG. "
+                f"{edge}That region is too large in bytes for {'a JPEG' if scanned else 'a lossless PNG'}. "
                 + tiles(x, y, w, h, max_width, max_height, max_bytes)
             )
         if image.size == (1, 1):

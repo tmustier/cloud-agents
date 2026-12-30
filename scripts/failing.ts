@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
+import { noIssueYet } from "../src/failing-case.ts";
 import { parseJsonObject } from "../src/parse.ts";
 
 const LABEL = "failing test";
@@ -108,7 +109,7 @@ async function known(title: string, among: ReadonlyArray<JsonObject>): Promise<K
 export function told(title: string, of: Known): string {
   switch (of.state) {
     case "new":
-      return `${title}\n  No issue yet`;
+      return `${title}\n${noIssueYet(title)}`;
     case "open": {
       const who =
         of.onIt === undefined
@@ -136,7 +137,7 @@ export async function lookUp(titles: ReadonlyArray<string>): Promise<Array<strin
     const unknown = found.flatMap(({ title, of }) => (of.state === "new" ? [title] : []));
     return [
       ...found.flatMap(({ title, of }) => (of.state === "new" ? [] : [told(title, of)])),
-      ...(unknown.length === 0 ? [] : [`${unknown.join("\n")}\n  No issue yet`]),
+      ...(unknown[0] === undefined ? [] : [`${unknown.join("\n")}\n${noIssueYet(unknown[0])}`]),
     ];
   } catch (error) {
     const [why = ""] = (error instanceof Error ? error.message : String(error)).split("\n");
