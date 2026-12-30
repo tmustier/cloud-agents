@@ -1,18 +1,31 @@
 import { isLivePage } from "../src/live-page.ts";
 import { FILE_VIEW_TYPE, parseFileView } from "../src/work-views.ts";
 import { fileUrl } from "./api.ts";
-import { lookOf, textIn } from "./file-text.ts";
+import { extensionOf, lookOf, textIn, typeOf } from "./file-text.ts";
 import type { FileLook } from "./file-text.ts";
 import { onForget } from "./kept.ts";
+import type { PackedFormat } from "./office.ts";
 
 // agent-default (not a user rule): 2026-12-30 — how much of a file is read to show it, in bytes; it is saved whole.
 const MOST = 1_000_000;
+// agent-default (not a user rule): 2026-12-30 — a larger packed file could fill a phone's memory.
+const MOST_PACKED = 30_000_000;
+
+const PACKED: ReadonlyMap<string, PackedFormat> = new Map([
+  ["docx", "word"],
+  ["docm", "word"],
+  ["dotx", "word"],
+  ["xlsx", "excel"],
+  ["xlsm", "excel"],
+  ["zip", "zip"],
+]);
 
 /** A file as its screen shows it. */
 export type OpenedFile = { name: string; contentType: string; size: number } & (
   | {
       kind: "text";
-      text: string;
+      /** What it says, to copy; undefined for a file of another format than text. */
+      text: string | undefined;
       look: FileLook;
       /** The number of its first line, from 1. */
       first: number;
@@ -21,7 +34,10 @@ export type OpenedFile = { name: string; contentType: string; size: number } & (
       /** It is all that is kept, rather than what a download would bring. */
       isExcerpt: boolean;
     }
-  | { kind: "picture" | "recording" | "sound" | "page" | "other" }
+  | { kind: "picture" | "recording" | "sound" | "page" }
+  | { kind: "pdf" }
+  /** `why` it doesn't show, where that isn't plain from its kind. */
+  | { kind: "other"; why?: string }
 );
 
 const ENCODED_NAME = /filename\*=UTF-8''([^;]+)/i;
@@ -36,7 +52,13 @@ function headOf({ headers }: Response) {
   };
 }
 
-function drawnAs(contentType: string): Exclude<OpenedFile["kind"], "text"> | undefined {
+function drawnAs(
+  name: string,
+  contentType: string,
+): Exclude<OpenedFile["kind"], "text" | "other"> | undefined {
+  if (extensionOf(name) === "pdf" || typeOf(contentType) === "application/pdf") {
+    return "pdf";
+  }
   if (isLivePage(contentType)) {
     return "page";
   }
@@ -61,7 +83,7 @@ async function read(id: string, shared: string | undefined): Promise<OpenedFile>
     );
   }
   const head = headOf(response);
-  const kind = drawnAs(head.contentType);
+  const kind = drawnAs(head.name, head.contentType);
   if (kind !== undefined) {
     await response.body?.cancel();
     return { ...head, kind };
@@ -71,7 +93,9 @@ async function read(id: string, shared: string | undefined): Promise<OpenedFile>
   const isCut = size > bytes.length;
   const text = textIn(bytes, isCut);
   if (text === undefined) {
-    return { ...head, size, kind: "other" };
+    return packed({ ...head, size }, async () =>
+      isCut ? new Uint8Array(await (await fetch(url)).arrayBuffer()) : bytes,
+    );
   }
   const { name, contentType } = head;
   if (contentType.startsWith(FILE_VIEW_TYPE)) {
@@ -101,6 +125,29 @@ async function read(id: string, shared: string | undefined): Promise<OpenedFile>
     isCut,
     isExcerpt: false,
   };
+}
+
+/** A Word file, a spreadsheet or a zip, whose parts are packed together; any other file is for another app. */
+async function packed(
+  head: Pick<OpenedFile, "name" | "contentType" | "size">,
+  whole: () => Promise<Uint8Array>,
+): Promise<OpenedFile> {
+  const format = PACKED.get(extensionOf(head.name));
+  if (format === undefined) {
+    return { ...head, kind: "other" };
+  }
+  if (head.size > MOST_PACKED) {
+    return { ...head, kind: "other", why: "It’s too large to show here." };
+  }
+  const bytes = await whole();
+  try {
+    const { lookOfPacked } = await import("./office.ts");
+    const { look, isCut } = await lookOfPacked(format, bytes);
+    return { ...head, kind: "text", text: undefined, look, first: 1, isCut, isExcerpt: false };
+  } catch (error) {
+    reportError(error);
+    return { ...head, kind: "other", why: "It couldn’t be read here." };
+  }
 }
 
 /** The file opened last: what an agent sent never changes, so coming back to it needs no reading. */

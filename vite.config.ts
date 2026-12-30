@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
@@ -61,7 +61,49 @@ const reader = {
   },
 };
 
-/** Names every built file in the page, for the service worker that keeps them all on the device. */
+const readers = join(import.meta.dirname, "node_modules");
+const versionOf = (name: string): string =>
+  /"version": "([^"]+)"/.exec(readFileSync(join(readers, name, "package.json"), "utf8"))?.[1] ??
+  "0";
+const READERS = {
+  pdf: `assets/pdf-${versionOf("pdfjs-dist")}`,
+  word: `assets/word-${versionOf("mammoth")}`,
+};
+
+/**
+ * The libraries that draw PDFs and Word files, as they come, under their own versions: a page from before a release still
+ * finds them, and devices need not keep them.
+ */
+const fileReaders: Plugin = {
+  name: "file-readers",
+  apply: "build",
+  generateBundle() {
+    if (this.environment.name !== "client") {
+      return;
+    }
+    const emit = (folder: string, from: string, files: ReadonlyArray<string>) => {
+      for (const file of files) {
+        this.emitFile({
+          type: "asset",
+          fileName: `${folder}/${file}`,
+          source: readFileSync(join(readers, from, file)),
+        });
+      }
+    };
+    emit(READERS.pdf, "pdfjs-dist/legacy/build", ["pdf.min.mjs", "pdf.worker.min.mjs"]);
+    for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
+      const files = readdirSync(join(readers, "pdfjs-dist", folder));
+      emit(
+        READERS.pdf,
+        `pdfjs-dist/${folder}`,
+        files.filter((file) => /\.(?:bcmap|pfb|ttf)$|_nowasm_fallback\.js$/.test(file)),
+      );
+    }
+    emit(READERS.word, "mammoth", ["mammoth.browser.min.js"]);
+  },
+};
+
+/** Names every built file in the page, for the service worker that keeps them all on the device, without the readers. */
 const namedFiles: Plugin = {
   name: "named-files",
   apply: "build",
@@ -69,7 +111,7 @@ const namedFiles: Plugin = {
     order: "post",
     handler: (_html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        file.startsWith("assets/") && !file.endsWith(".map") ? [`/${file}`] : [],
+        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") ? [`/${file}`] : [],
       );
       return [
         { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
@@ -80,7 +122,11 @@ const namedFiles: Plugin = {
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
-  define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
+  define: {
+    WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local"),
+    PDF_READER: JSON.stringify(`/${READERS.pdf}/`),
+    WORD_READER: JSON.stringify(`/${READERS.word}/mammoth.browser.min.js`),
+  },
   resolve: {
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },
@@ -115,6 +161,7 @@ export default defineConfig((run) => ({
         }
       },
     },
+    fileReaders,
     namedFiles,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],

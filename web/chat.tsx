@@ -109,7 +109,7 @@ import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
 import { useBringBack } from "./away.ts";
 import { FileView } from "./file-view.tsx";
-import type { FileComments } from "./file-view.tsx";
+import type { FileComments } from "./file-comments.tsx";
 import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";

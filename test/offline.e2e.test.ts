@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
+  cpSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -5000,7 +5001,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has a way back from a file that isn't text", async () => {
+  it("reads a PDF, a Word file, a spreadsheet and a zip in the page", async () => {
+    await onRunner("papers", async (cwd) => {
+      const open = async (name: string) => {
+        cpSync(join(import.meta.dirname, "../scripts/preview-files", name), join(cwd, name));
+        const id = await start(`/send_file ${JSON.stringify({ path: join(cwd, name) })}`, {
+          target: "runner:papers",
+          cwd,
+        });
+        await says(id, "assistant", "Uploaded file");
+        const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+        await phone.press(".made a");
+        return { id, phone };
+      };
+      const pdf = await open("family.pdf");
+      await pdf.phone.during(async () => {
+        const { until, press, page } = pdf.phone;
+        await until(`document.querySelector(".pdf-page canvas") !== null`);
+        await until(`document.querySelector(".file-about").innerText.includes("3 pages")`);
+        await until(`(() => {
+          if (document.querySelector(".file-dock q") !== null) return true;
+          const line = [...document.querySelectorAll(".textLayer span")].find((one) =>
+            one.textContent.includes("settlement papers"));
+          const box = line?.getBoundingClientRect();
+          line?.dispatchEvent(new MouseEvent("click", {
+            bubbles: true, clientX: box.left + 5, clientY: box.top + 2,
+          }));
+          return false;
+        })()`);
+        await press(".file-dock button");
+        await until('document.activeElement?.matches(".file-dock textarea") === true');
+        await page.type("Which year?");
+        await press(".file-dock button");
+        await until(`document.querySelector(".file-dock")?.innerText.startsWith("1 comment")`);
+        await press('.file-page button[aria-label="Back"]');
+        await press('button[aria-label="Send"]');
+        await says(
+          pdf.id,
+          "user",
+          "On `family.pdf` page 1:\n> The settlement papers name his father once more, but not his trade. The county archive holds the originals, which nobody has read since they were filmed.\n\nWhich year?",
+        );
+      });
+      const word = await open("family.docx");
+      await word.phone.during(async () => {
+        await word.phone.until(
+          `document.querySelector(".file-document td p")?.innerText === "Year" && document.querySelector(".file-document a")?.href === "https://archive.example.org/wells"`,
+        );
+      });
+      const costs = await open("costs.xlsx");
+      await costs.phone.during(async () => {
+        await costs.phone.until(
+          `document.querySelector('[data-row="4"]')?.innerText.replaceAll(/\\s+/g, " ") === "Films, by post 17 Dec 2026 £1,250.25 2 £2,500.50 97.9%"`,
+        );
+        expect(
+          (
+            await costs.phone.page.run(
+              `[...document.querySelectorAll(".file-text h2")].map((one) => one.innerText).join()`,
+            )
+          ).value,
+        ).toBe("Costs,Letters");
+      });
+      const zip = await open("records.zip");
+      await zip.phone.during(async () => {
+        await zip.phone.until(
+          `document.querySelector(".file-table")?.innerText.includes("registers/1841.csv")`,
+        );
+      });
+    });
+  });
+
+  it("has a way back from a file that can't be read", async () => {
     const id = await start(`/send_file ${JSON.stringify({ name: "tree.pdf", content: "a\0b" })}`);
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
