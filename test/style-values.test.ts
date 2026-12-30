@@ -23,3 +23,22 @@ it("takes its text sizes and corners from those named at the top of page.css", (
     ),
   ).toEqual([]);
 });
+
+it("keeps min-block-size off nested grid links in the agent list for WebKit", () => {
+  const styles = ["page", "places", "workspace", "list-motion"]
+    .map((name) => readFileSync(join(import.meta.dirname, "..", "web", `${name}.css`), "utf8"))
+    .join("\n")
+    .replaceAll(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = [...styles.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+  const hits = blocks.flatMap(([, selector = "", body = ""]) => {
+    const targetsListLink = selector
+      .split(",")
+      .some((part) => /\.(?:list\s+a|row\s*>\s*a)(?:\b|$)/.test(part.trim()));
+    if (!targetsListLink) {
+      return [];
+    }
+    const minBlock = /\bmin-block-size:\s*([^;]+);/.exec(body)?.[1]?.trim();
+    return minBlock === undefined || minBlock === "auto" ? [] : [`${selector.trim()}: ${minBlock}`];
+  });
+  expect(hits).toEqual([]);
+});
