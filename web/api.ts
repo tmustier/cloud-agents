@@ -8,6 +8,7 @@ import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
+import type { UserRecord } from "../src/auth.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -721,7 +722,7 @@ export const api = {
     return me;
   },
   workspace: () => read<Workspace>("/workspace"),
-  setRecordsUse: (on: boolean) => change("/app-events", { on }, "PUT"),
+  setRecordsUse: (on: boolean) => write<{ on: boolean }>("/app-events", { on }, TIMEOUT_MS, "PUT"),
   setDefaultSharing: (sharing: Sharing) =>
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
   projects: async (): Promise<Array<ProjectRow>> =>
@@ -752,8 +753,9 @@ export const api = {
     email?: string;
     role?: Person["role"];
     keepDisabled?: true;
-  }) => change("/users", of),
-  disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
+  }) => write<UserRecord>("/users", of),
+  disableMember: (owner: string) =>
+    write<UserRecord>(`/users/${encodeURIComponent(owner)}`, {}, TIMEOUT_MS, "DELETE"),
   signIns: () => read<Array<SignInRow>>("/logins"),
   /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
   startLogin: (provider: string, method?: string) =>

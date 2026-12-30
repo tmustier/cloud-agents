@@ -1,6 +1,8 @@
 import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
+import type { UserRecord } from "../src/auth.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import type { Member, Workspace } from "./api.ts";
 import { useAction } from "./hooks.ts";
@@ -9,7 +11,7 @@ import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { Answered } from "./question.ts";
 import { SharingChoice } from "./sharing.tsx";
 import type { Sharing } from "../src/sharing.ts";
-import { keepWorkspace, SHARING_CHOICES } from "./workspace.ts";
+import { SHARING_CHOICES } from "./workspace.ts";
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const ONLY_OWNER = "Only the member who started it.";
@@ -17,7 +19,7 @@ const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
 
 /** The people of this deployment and how their new agents are shared. Admins change both. */
 export function Members({ workspace: read }: { workspace: Answered<Workspace> }) {
-  const { value: workspace, refresh } = read;
+  const { value: workspace } = read;
   const isAdmin = workspace?.me.role === "admin";
   return (
     <>
@@ -49,7 +51,6 @@ export function Members({ workspace: read }: { workspace: Answered<Workspace> })
                       <MemberForm
                         member={member}
                         isMe={member.owner === workspace.me.owner}
-                        refresh={refresh}
                         onSaved={close}
                       />
                     )
@@ -61,30 +62,51 @@ export function Members({ workspace: read }: { workspace: Answered<Workspace> })
                 {(close) => (
                   <MemberForm
                     taken={new Set(workspace.members.map(({ owner }) => owner))}
-                    refresh={refresh}
                     onSaved={close}
                   />
                 )}
               </Item>
             )}
           </Group>
-          <NewAgents workspace={workspace} isAdmin={isAdmin} refresh={refresh} />
+          <NewAgents workspace={workspace} isAdmin={isAdmin} />
         </>
       )}
     </>
   );
 }
 
+function keepMember({ owner, displayName, role, email, disabledAt }: UserRecord): void {
+  if (answers.person.known().value?.owner === owner) {
+    answers.person.change(() => ({ owner, displayName, role }));
+  }
+  answers.workspace.change((workspace) => {
+    const me = workspace.me.owner === owner ? { ...workspace.me, role } : workspace.me;
+    const at = workspace.members.findIndex((one) => one.owner === owner);
+    const member: Member = {
+      owner,
+      displayName,
+      role,
+      email: email ?? null,
+      disabled: disabledAt !== undefined,
+      primary: workspace.members[at]?.primary === true,
+    };
+    const members = at === -1 ? [...workspace.members, member] : workspace.members.with(at, member);
+    return {
+      ...workspace,
+      me,
+      members:
+        me.role === "admin"
+          ? members
+          : members
+              .filter((one) => !one.disabled)
+              .map((one) => ({ owner: one.owner, displayName: one.displayName })),
+    };
+  });
+  void answers.workspace.refresh();
+}
+
 /** Lets a member out, or in again. */
-function Access({
-  member,
-  isMe,
-  refresh,
-}: {
-  member: Member;
-  isMe: boolean;
-  refresh: () => Promise<void>;
-}) {
+function Access({ member, isMe }: { member: Member; isMe: boolean }) {
   if (member.primary || isMe) {
     return null;
   }
@@ -93,8 +115,7 @@ function Access({
       <Act
         label="Enable"
         run={async () => {
-          await api.setMember({ owner: member.owner });
-          await refresh();
+          keepMember(await api.setMember({ owner: member.owner }));
         }}
       />
     );
@@ -104,23 +125,14 @@ function Access({
       label="Disable"
       isRisky
       run={async () => {
-        await api.disableMember(member.owner);
-        await refresh();
+        keepMember(await api.disableMember(member.owner));
       }}
     />
   );
 }
 
 /** Who can open the agents that members start from now on. */
-function NewAgents({
-  workspace,
-  isAdmin,
-  refresh,
-}: {
-  workspace: Workspace;
-  isAdmin: boolean;
-  refresh: () => Promise<void>;
-}) {
+function NewAgents({ workspace, isAdmin }: { workspace: Workspace; isAdmin: boolean }) {
   const sharing = useAction();
   const [picked, pick] = useState<Sharing>();
   const usual = SHARING_CHOICES.find((choice) => choice.sharing === workspace.sharing);
@@ -147,8 +159,8 @@ function NewAgents({
                 disabled={sharing.pending}
                 onClick={() =>
                   void sharing.run(async () => {
-                    keepWorkspace(await api.setDefaultSharing(picked));
-                    await refresh();
+                    const saved = await api.setDefaultSharing(picked);
+                    answers.workspace.change(() => saved);
                     pick(undefined);
                   })
                 }
@@ -181,13 +193,11 @@ function NewAgents({
 function MemberForm({
   member,
   taken = new Set(),
-  refresh,
   onSaved,
   isMe = false,
 }: {
   member?: Member;
   taken?: ReadonlySet<string>;
-  refresh: () => Promise<void>;
   onSaved: () => void;
   isMe?: boolean;
 }) {
@@ -208,17 +218,17 @@ function MemberForm({
       label={member === undefined ? "Add" : "Save"}
       isReady={why === undefined}
       save={async () => {
-        await api.setMember({
+        const saved = await api.setMember({
           owner: id,
           displayName,
           email: email.trim(),
           role,
           keepDisabled: true,
         });
-        await refresh();
+        keepMember(saved);
       }}
       onSaved={onSaved}
-      beside={member !== undefined && <Access member={member} isMe={isMe} refresh={refresh} />}
+      beside={member !== undefined && <Access member={member} isMe={isMe} />}
     >
       {member === undefined && (
         <label>
