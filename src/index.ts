@@ -372,7 +372,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const boot = isOpened ? bootFor(request, principal, env) : undefined;
+  const boot = isOpened ? bootFor(web.chatId, principal, env) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
@@ -459,12 +459,11 @@ async function sharedWith(
 
 /** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
 async function bootFor(
-  request: Request,
+  chatId: string | undefined,
   principal: AuthPrincipal,
   env: Env,
 ): Promise<string | undefined> {
   const { owner, role } = principal;
-  const chatId = /^\/a\/([\w-]{1,100})(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
       controlForOwner(owner, env.OWNER).pageBoot(owner),

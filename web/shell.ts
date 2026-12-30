@@ -1,4 +1,4 @@
-/** Where the service worker (`public/notifications.js`) keeps the page and its files. */
+/** Where the service worker (`page-worker.js`) keeps the page and its files. */
 const CACHE = "page";
 
 /** Has the service worker keep the page on the device, so that it opens without a connection. */

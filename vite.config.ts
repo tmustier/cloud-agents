@@ -8,6 +8,7 @@ import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
+import { installedPage } from "./scripts/page-worker.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -195,6 +196,7 @@ export default defineConfig((run) => ({
     },
     fileReaders,
     namedFiles,
+    installedPage,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {
