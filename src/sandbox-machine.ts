@@ -25,7 +25,7 @@ export type MachineProcess = {
 export const READY = "/run/sandbox-ready";
 export const IMAGE = "/run/sandbox-image";
 
-export type GuestAddress = { provider: "e2b"; id: string };
+export type GuestAddress = { provider: "e2b" | "sailbox"; id: string };
 
 /** A private route to the same policy and credentials, whether intercepted by the host or tunneled from the guest. */
 export type MachineNetwork = {

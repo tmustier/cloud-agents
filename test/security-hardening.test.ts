@@ -27,6 +27,7 @@ describe("live-service security hardening", () => {
       "BASH_ENV",
       "GIT_SSH_COMMAND",
       "E2B_API_KEY",
+      "SAIL_API_KEY",
       "BRIDGE_TOKEN",
       "node_options",
     ]) {

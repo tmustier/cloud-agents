@@ -1,4 +1,10 @@
-import { E2B_NO_KEY, E2B_UNSUPPORTED, isSandboxProvider } from "./sandbox-provider";
+import {
+  E2B_NO_KEY,
+  E2B_UNSUPPORTED,
+  SAILBOX_NO_KEY,
+  SAILBOX_UNSUPPORTED,
+  isSandboxProvider,
+} from "./sandbox-provider";
 import { queryDuringRollout, missingMethod } from "./session-queries";
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
@@ -1389,7 +1395,7 @@ async function answerApi(
       if (request.method === "PUT") {
         const provider = (await readJsonObject(request))?.["provider"];
         if (!isSandboxProvider(provider)) {
-          return json({ error: "provider must be cloudflare or e2b" }, 400);
+          return json({ error: "provider must be cloudflare, e2b or sailbox" }, 400);
         }
         const settings = await control.setSandboxProvider(provider);
         return json(settings, "error" in settings ? 400 : 200);
@@ -1569,7 +1575,7 @@ async function answerApi(
         };
         if (body["sandboxProvider"] !== undefined) {
           if (!isSandboxProvider(body["sandboxProvider"])) {
-            return json({ error: "sandboxProvider must be cloudflare or e2b" }, 400);
+            return json({ error: "sandboxProvider must be cloudflare, e2b or sailbox" }, 400);
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
@@ -1775,8 +1781,13 @@ async function answerApi(
           return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider === "e2b") {
-            return json({ error: "E2B has no Chrome profiles" }, 409);
+          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
+            return json(
+              {
+                error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} has no Chrome profiles`,
+              },
+              409,
+            );
           }
           const raw = (await readJsonObject(request))?.["profile"];
           const name = profileName(raw);
@@ -1801,9 +1812,11 @@ async function answerApi(
           return json(await control.network(id));
         }
         if (request.method === "PUT") {
-          if (agentRecord.sandboxProvider === "e2b") {
+          if (agentRecord.sandboxProvider && agentRecord.sandboxProvider !== "cloudflare") {
             return json(
-              { error: "E2B cannot route network requests through a paired runner" },
+              {
+                error: `${agentRecord.sandboxProvider === "sailbox" ? "Sailbox" : "E2B"} cannot route network requests through a paired runner`,
+              },
               409,
             );
           }
@@ -2285,7 +2298,11 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
-    if (formatError(error) === E2B_NO_KEY || formatError(error) === E2B_UNSUPPORTED) {
+    if (
+      [E2B_NO_KEY, E2B_UNSUPPORTED, SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED].includes(
+        formatError(error),
+      )
+    ) {
       return json({ error: formatError(error) }, 400);
     }
     if (formatError(error) === PROFILES_DISABLED) {

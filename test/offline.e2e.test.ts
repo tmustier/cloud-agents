@@ -408,9 +408,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(pick("e2b")).rejects.toThrow("answered 400");
     await expect(startWith("other")).rejects.toThrow("answered 400");
     await expect(startWith("e2b")).rejects.toThrow("answered 400");
+    await expect(pick("sailbox")).rejects.toThrow("answered 400");
+    await expect(startWith("sailbox")).rejects.toThrow("answered 400");
     await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
     expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
     await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
+    await worker.api("PUT", "/credentials/sailbox", { type: "api_key", key: "sample" });
+    expect((await pick("sailbox")).json).toEqual({
+      provider: "sailbox",
+      hasKey: true,
+      hasSailboxKey: true,
+    });
+    await expect(startWith("sailbox", { network: "on" })).rejects.toThrow("answered 400");
     expect(await listed()).toEqual([]);
     expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
   });

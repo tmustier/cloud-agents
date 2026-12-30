@@ -1,5 +1,10 @@
 import type { E2bAccess } from "./e2b-api";
-import { E2B_NO_KEY, E2B_UNSUPPORTED } from "./sandbox-provider";
+import {
+  E2B_NO_KEY,
+  E2B_UNSUPPORTED,
+  SAILBOX_NO_KEY,
+  SAILBOX_UNSUPPORTED,
+} from "./sandbox-provider";
 import type { SandboxProvider, SandboxProviderSettings } from "./sandbox-provider";
 import type { ChromeProfile } from "./chrome-profile";
 import { profileKey } from "./chrome-profile";
@@ -2956,25 +2961,66 @@ export class Control extends DurableObject<Env> {
     return migrated;
   }
 
+  /** The only Sailbox ID this agent may address via Egress. */
+  sailboxAccess(agentId: string, change?: string | null): string | undefined {
+    const key = `sailbox:${agentId}`;
+    if (change === undefined) return this.ctx.storage.kv.get<string>(key);
+    if (change === null) this.ctx.storage.kv.delete(key);
+    else this.ctx.storage.kv.put(key, change);
+    return undefined;
+  }
+
+  /** For stateless Sailbox management requests. Moves the service's original benchmark key out of guest-facing secrets. */
+  sailboxKey(): string | undefined {
+    const key = this.secret(this.#owner(), "sailbox")?.trim();
+    if (key) return key;
+    const name = "SAIL_API_KEY";
+    const secret = this.#secrets
+      .valuesForRepoOnly(SERVICE_REPO)
+      .find((value) => value.name === name);
+    const use = secret?.use;
+    if (
+      !secret ||
+      secret.repos?.length !== 1 ||
+      use?.kind !== "proxy" ||
+      use.hosts.length !== 2 ||
+      !use.hosts.includes("api.sailresearch.com") ||
+      !use.hosts.includes("sailbox-api.sailresearch.com") ||
+      !("header" in use) ||
+      !/^authorization\s*:\s*bearer\s+\{secret\}$/i.test(use.header.trim())
+    )
+      return undefined;
+    const migrated = secret.value.trim();
+    if (!migrated) return undefined;
+    this.#write(this.#owner(), "sailbox", { type: "api_key", key: migrated });
+    this.#secrets.remove(name, [SERVICE_REPO]);
+    return migrated;
+  }
+
   sandboxProvider(): SandboxProviderSettings {
     return {
       provider: this.ctx.storage.kv.get<SandboxProvider>("sandboxProvider") ?? "cloudflare",
       hasKey: this.e2bKey() !== undefined,
+      ...(this.sailboxKey() !== undefined && { hasSailboxKey: true }),
     };
   }
 
+  #missingProviderKey(provider: SandboxProvider) {
+    if (provider === "e2b" && !this.e2bKey()) return E2B_NO_KEY;
+    if (provider === "sailbox" && !this.sailboxKey()) return SAILBOX_NO_KEY;
+    return undefined;
+  }
+
   setSandboxProvider(provider: SandboxProvider): SandboxProviderSettings | { error: string } {
-    const { hasKey } = this.sandboxProvider();
-    if (provider === "e2b" && !hasKey) {
-      return { error: E2B_NO_KEY };
-    }
+    const error = this.#missingProviderKey(provider);
+    if (error) return { error };
     this.ctx.storage.kv.put("sandboxProvider", provider);
-    return { provider, hasKey };
+    return this.sandboxProvider();
   }
 
   defaultSandboxProvider(): SandboxProvider {
-    const { provider, hasKey } = this.sandboxProvider();
-    return hasKey ? provider : "cloudflare";
+    const provider = this.ctx.storage.kv.get<SandboxProvider>("sandboxProvider") ?? "cloudflare";
+    return this.#missingProviderKey(provider) ? "cloudflare" : provider;
   }
 
   #providerFor(input: SpawnAgentInput): SandboxProvider | undefined {
@@ -2985,15 +3031,16 @@ export class Control extends DurableObject<Env> {
       (input.network !== undefined && input.network !== "off") ||
       input.model.startsWith(`${ANTIGRAVITY}/`);
     if (incompatible) {
+      if (input.sandboxProvider === "sailbox") throw new Error(SAILBOX_UNSUPPORTED);
       if (input.sandboxProvider === "e2b") {
         throw new Error(E2B_UNSUPPORTED);
       }
       return runner ? undefined : "cloudflare";
     }
-    if (input.sandboxProvider === "e2b" && !this.sandboxProvider().hasKey) {
-      throw new Error(E2B_NO_KEY);
-    }
-    return input.sandboxProvider ?? this.defaultSandboxProvider();
+    if (!input.sandboxProvider) return this.defaultSandboxProvider();
+    const missing = this.#missingProviderKey(input.sandboxProvider);
+    if (missing) throw new Error(missing);
+    return input.sandboxProvider;
   }
 
   /** Idempotently registers a new agent. Replaying with the same `(owner, requestId)` returns the existing record. */
@@ -3020,7 +3067,7 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     const record: AgentRecord = {
       ...(sandboxProvider !== undefined && { sandboxProvider }),
-      ...(sandboxProvider === "e2b" && { sandboxEgress: "proxy" }),
+      ...(sandboxProvider && sandboxProvider !== "cloudflare" && { sandboxEgress: "proxy" }),
       id: input.id ?? crypto.randomUUID(),
       owner: input.owner,
       requester: input.requester,

@@ -1,0 +1,106 @@
+import { expect, it, vi } from "vite-plus/test";
+import { Control, fake, nodeState } from "./node-worker.ts";
+import { SecretStore } from "../src/secret-store.ts";
+import { SERVICE_REPO } from "../src/test-copy.ts";
+import { SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED } from "../src/sandbox-provider.ts";
+import { SailboxMachine } from "../src/sailbox-machine.ts";
+import type { RemoteLease } from "../src/remote-machine.ts";
+
+const owner = "ada";
+const env = fake<Env>({ OWNER: owner, TIME_ZONE: "UTC", PROFILE_KEY: "ab".repeat(32) });
+const input = { owner, requester: owner, name: "one", task: "work", model: "test" };
+it("moves the dedicated Sailbox benchmark credential, not unrelated request or repository credentials, into Control", () => {
+  const state = nodeState("control");
+  const control = new Control(state, env);
+  const secrets = new SecretStore(state.storage.sql);
+  const name = "SAIL_API_KEY";
+  const use = {
+    kind: "proxy" as const,
+    hosts: ["api.sailresearch.com", "sailbox-api.sailresearch.com"],
+    header: "Authorization: Bearer {secret}",
+  };
+  const setup = { name, value: "the-key", use };
+  secrets.set({ ...setup, repos: ["some/other-project"] });
+  secrets.set({
+    ...setup,
+    repos: [SERVICE_REPO],
+    use: { ...use, hosts: ["api.sailresearch.com"] },
+  });
+  expect(control.sailboxKey()).toBeUndefined();
+  secrets.set({ ...setup, repos: [SERVICE_REPO], use: { ...use, header: "X-API-Key: {secret}" } });
+  expect(control.sailboxKey()).toBeUndefined();
+  secrets.set({ ...setup, repos: [SERVICE_REPO] });
+  expect(control.sandboxProvider()).toEqual({
+    provider: "cloudflare",
+    hasKey: false,
+    hasSailboxKey: true,
+  });
+  expect(control.sailboxKey()).toBe("the-key");
+  expect(secrets.forRepo(SERVICE_REPO)).toEqual([]);
+  expect(secrets.forRepo("some/other-project")).toHaveLength(1);
+  control.deleteCredential(owner, "sailbox");
+  expect(control.sailboxKey()).toBeUndefined();
+});
+it("pins proxy networking across default changes, replay, credential removal and owner restarts", () => {
+  const state = nodeState("control");
+  let c = new Control(state, env);
+  const pick = { ...input, sandboxProvider: "sailbox" as const };
+  expect(() => c.spawnAgent(pick)).toThrow(SAILBOX_NO_KEY);
+  c.putCredential(owner, "sailbox", { type: "api_key", key: "example" });
+  expect(c.setSandboxProvider("sailbox")).toMatchObject({
+    provider: "sailbox",
+    hasSailboxKey: true,
+  });
+  c = new Control(state, env);
+  const request = { ...input, requestId: "once", allowedDomains: ["github.com"] };
+  const first = c.spawnAgent(request).record;
+  expect(first).toMatchObject({
+    sandboxProvider: "sailbox",
+    sandboxEgress: "proxy",
+    allowedDomains: ["github.com"],
+  });
+  expect(c.spawnAgent({ ...input, network: "on" }).record.sandboxProvider).toBe("cloudflare");
+  expect(() => c.spawnAgent({ ...pick, network: "on" })).toThrow(SAILBOX_UNSUPPORTED);
+  expect(() => c.spawnAgent({ ...pick, target: "runner:home" })).toThrow(SAILBOX_UNSUPPORTED);
+  expect(() => c.spawnAgent({ ...pick, model: "antigravity/whatever" })).toThrow(
+    SAILBOX_UNSUPPORTED,
+  );
+  c.deleteCredential(owner, "sailbox");
+  expect(c.defaultSandboxProvider()).toBe("cloudflare");
+  c.setSandboxProvider("cloudflare");
+  expect(c.spawnAgent(request)).toMatchObject({
+    created: false,
+    record: { id: first.id, sandboxProvider: "sailbox", sandboxEgress: "proxy" },
+  });
+});
+it("resumes a sleeping Sailbox without reinstalling, renewing or billing the memory limit", async () => {
+  let lease: RemoteLease | undefined = { id: "a", memory: 3072, cpu: 2, until: 0 };
+  const call = vi.fn(async () => Response.json({ id: "a", memory: 3072, cpu: 2 }));
+  const unexpected = async () => {
+    throw new Error("unexpected bootstrap");
+  };
+  const machine = new SailboxMachine({
+    load: () => lease,
+    save: (value) => {
+      lease = value;
+    },
+    call,
+    daemon: unexpected,
+    squashfuse: unexpected,
+  });
+  expect(machine.paused).toBe(true);
+  expect(await machine.start()).toBe("resumed");
+  expect(machine.running).toBe(true);
+  expect(machine.memoryTier.memoryMib).toBe(3072);
+  expect(machine.renewAt).toBeUndefined();
+  expect(machine.allocation()).toBeUndefined();
+  await machine.setInactivityTimeout();
+  await machine.pause();
+  await machine.destroy();
+  expect(lease).toBeUndefined();
+  expect(call.mock.calls).toEqual([
+    [{ action: "connect", id: "a" }],
+    [{ action: "pause", id: "a" }],
+    [{ action: "remove", id: "a" }],
+  ]);
+});
