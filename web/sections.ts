@@ -44,8 +44,13 @@ const QUIET_MS = 3 * 24 * 3_600_000;
 
 /** Whether an agent goes on by itself with what it is in the middle of: on news from GitHub, or on a look at its own work. */
 export const isInMiddle = (agent: AgentRow): boolean =>
-  awaitedBy(agent).watches.length > 0 ||
-  (agent.schedules ?? []).some((row) => isOwnWork(agent, row));
+  !isDecided(agent) &&
+  (awaitedBy(agent).watches.length > 0 ||
+    (agent.schedules ?? []).some((row) => isOwnWork(agent, row)));
+
+/** Whether its owner decided on the calls it stopped for, and can still take that back. */
+const isDecided = (agent: AgentRow): boolean =>
+  agent.status === "waiting_approval" && agent.needsYou === undefined;
 
 /** Whether `node`'s own name stands out as unread; a working family waits until its work settles. */
 export function isRowUnread(node: AgentNode, now: number): boolean {
@@ -86,7 +91,13 @@ function sectionOf(
   if (sign === "unread" || isBack(agent, family, now)) {
     return "ready";
   }
-  if (sign === "working" || sign === "retrying" || family.some(isInMiddle)) {
+  if (sign === "working" || sign === "retrying") {
+    return "working";
+  }
+  if (family.some(isDecided)) {
+    return "done";
+  }
+  if (family.some(isInMiddle)) {
     return "working";
   }
   return family.some((one) => ["standing", "waiting"].includes(moveOf(one).state))
