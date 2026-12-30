@@ -2012,6 +2012,8 @@ p.under {
 @media (width >= 860px) {
   .chat > .bar[data-pending],
   .chat > .bar[data-pending] ~ .scroll:has(> .rows[data-cover]) {
+    --loops: paused;
+
     visibility: hidden;
   }
 }
@@ -2632,7 +2634,7 @@ img[data-awaited] {
 
 @media (prefers-reduced-motion: no-preference) {
   :is(.recording, .view, .side > button, .strip > button):has(> img[data-awaited]) {
-    animation: awaited 1.2s ease-in-out infinite alternate;
+    animation: awaited 1.2s ease-in-out infinite alternate var(--loops, running);
   }
 
   :is(.recording, .view, .side > button, .strip > button) > img {
@@ -2924,10 +2926,14 @@ img[data-awaited] {
 }
 
 .rows[data-sizing] {
+  --loops: paused;
+
   visibility: hidden;
 }
 
 .rows[data-sizing] .view-cover {
+  --loops: running;
+
   visibility: visible;
 }
 
@@ -6323,6 +6329,8 @@ img[data-awaited] {
 }
 
 .next-wrap[data-reserved] {
+  --loops: paused;
+
   visibility: hidden;
 }
 
@@ -7756,6 +7764,8 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .setup-room[data-pending] {
+  --loops: paused;
+
   visibility: hidden;
 }
 
