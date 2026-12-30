@@ -2,6 +2,7 @@ import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { prepareStop, recordStop } from "./agent-stop.ts";
+import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -37,7 +38,6 @@ import {
   Harness,
   recordUsage,
   hook,
-  InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -1482,6 +1482,7 @@ export class Agent extends DurableObject<Env> {
         rememberFailure(live?.runFailure);
         await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
         await recordStop(pi);
+        await this.#finishRetry(pi);
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -5284,85 +5285,53 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #askAgain(): Promise<boolean> {
-    const { pi, live } = await this.#live();
-    if (live?.run === undefined && live?.runFailure === undefined) {
-      return false;
-    }
-    if (live.run !== undefined && live.generation?.retry === undefined) {
-      return true;
-    }
-    const { kv } = this.ctx.storage;
-    await this.ctx.storage.delete("stopped");
-    const operationId = `retry:${crypto.randomUUID()}`;
+    const pi = await this.harness.pi();
     this.#isAskingAgain = true;
     try {
-      if (live.run === undefined) {
-        await this.harness.session().continue({ operationId });
-        await this.#passReplies(live.runFailure?.inputs ?? [], operationId);
-      } else {
-        // Pi has no way to end a wait early, so the run gives way to one that goes on from the same place.
-        const kept = await this.#keepQueued(pi);
-        await this.harness.abort();
-        await this.harness.session().continue({ operationId });
-        await this.#passReplies(live.run.inputs, operationId);
-        await this.#keepQueued(pi, kept);
+      const retry = await prepareRetry(pi);
+      if (typeof retry === "boolean") {
+        return retry;
       }
-      const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
-      if (asked !== undefined) {
-        const { ended: _, ...again } = asked;
-        kv.put<Asked>("asked", { ...again, at: Date.now() });
+      try {
+        if (retry.abort) {
+          await this.harness.abort();
+        }
+        await this.harness.session().continue({ operationId: retry.operationId });
+      } finally {
+        await this.#finishRetry(pi);
       }
-      kv.delete("outcome");
-      const owner = await this.#owner();
-      await this.#controlFor(owner)
-        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
-        .catch(() => {});
+      return true;
     } finally {
       this.#isAskingAgain = false;
       this.sync.trigger();
     }
-    return true;
   }
 
-  /** Has whoever waits for the answer to one of `inputs` get that of the run `operationId` starts. */
-  async #passReplies(inputs: ReadonlyArray<SubmissionId>, operationId: string): Promise<void> {
-    for (const input of inputs) {
-      const asked = await this.#submissions?.submission(input, BACKGROUND_CONTEXT);
-      if (asked?.requestId !== undefined) {
-        this.ctx.storage.sql.exec(
+  async #finishRetry(pi: Harness): Promise<void> {
+    const { kv, sql } = this.ctx.storage;
+    const admitted = await finishRetry(pi, ({ operationId, at, inputs }) => {
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
           `UPDATE pending_replies SET continued_by = ?
-           WHERE delivered_at IS NULL AND coalesce(continued_by, operation_id) = ?`,
+           WHERE delivered_at IS NULL AND coalesce(continued_by, operation_id) IN (SELECT value FROM json_each(?))`,
           operationId,
-          asked.requestId,
+          JSON.stringify(inputs),
         );
-      }
+        const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
+        if (asked !== undefined) {
+          const { ended: _, ...again } = asked;
+          kv.put<Asked>("asked", { ...again, at });
+        }
+        kv.delete("stopped");
+        kv.delete("outcome");
+      });
+    });
+    if (admitted) {
+      const owner = await this.#owner();
+      await this.#controlFor(owner)
+        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .catch(() => {});
     }
-  }
-
-  /**
-   * Has the queued messages outlast an abort, and gives those that would not have; with these as `lent`, makes the ones
-   * still queued as they were.
-   */
-  async #keepQueued(
-    pi: Harness,
-    lent?: ReadonlySet<SubmissionId>,
-  ): Promise<ReadonlySet<SubmissionId>> {
-    const changed = new Set<SubmissionId>();
-    await pi.commit(async (tx) => {
-      changed.clear();
-      for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
-        if (item.mode === "write") {
-          continue;
-        }
-        if (lent?.has(item.id)) {
-          delete item.onAbort;
-        } else if (lent === undefined && item.onAbort === undefined) {
-          item.onAbort = "keep";
-          changed.add(item.id);
-        }
-      }
-    }, BACKGROUND_CONTEXT);
-    return changed;
   }
 
   async stop(by: string, owner = by): Promise<string | undefined> {

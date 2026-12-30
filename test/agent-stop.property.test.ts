@@ -1,77 +1,10 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import {
-  createRegistry,
-  Harness,
-  InboxDoc,
-  MemoryStorage,
-  ROOT_CONVERSATION_ID,
-} from "@earendil-works/pi-durable";
-import type { HarnessOptions, StorageWrite } from "@earendil-works/pi-durable";
+import { InboxDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
-import type { PiHarnessOptions } from "agents/harness/pi";
-import { Agent, fake, nodeState, objects } from "./node-worker.ts";
-import type { Control } from "./node-worker.ts";
 import { toTimelineEntries } from "../src/timeline-view.ts";
-import { NO_PROVIDERS } from "../src/own-providers.ts";
+import { restore } from "./agent-restart.ts";
+import type { Commits } from "./agent-restart.ts";
 import { fc } from "./property.ts";
-
-const restore = async (commits: Array<ReadonlyArray<StorageWrite>>) => {
-  const storage = new MemoryStorage();
-  for (const batch of commits) {
-    storage.prepareCommit(batch).apply();
-  }
-  const commit = storage.commit.bind(storage);
-  storage.commit = async (batches, receive, ctx) => {
-    const result = await commit(batches, receive, ctx);
-    commits.push(...batches.slice(0, result.stored));
-    return result;
-  };
-  const faux = fauxProvider();
-  const models = createModels();
-  models.setProvider(faux.provider);
-  faux.setResponses([
-    fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit" }),
-  ]);
-  const sleep = Promise.withResolvers<void>();
-  const options: HarnessOptions = {
-    models,
-    registry: createRegistry(),
-    settings: {
-      steeringMode: "all",
-      retry: { enabled: true, maxRetries: 2, baseDelayMs: 60_000 },
-    },
-    now: () => 1000,
-    onWake: ({ active, at }) => {
-      if (!active && at !== undefined) {
-        sleep.resolve();
-      }
-    },
-  };
-  let pi: Harness;
-  if (commits.length) {
-    const state = nodeState("kid");
-    state.storage.kv.put("record", { owner: "aria", id: "kid" });
-    const instance = new Agent(state, fake<Env>({ OWNER: "aria", PORTAL_DOMAIN: "" }));
-    const {
-      options: { harness: open },
-    } = fake<{ options: PiHarnessOptions }>(instance.harness);
-    pi = await open({
-      context,
-      storage: fake(storage),
-      onWake: () => {},
-      instrument: () => options,
-    });
-  } else {
-    pi = await Harness.open(storage, options, context);
-  }
-  const model = faux.getModel();
-  const root = await pi.root(context, {
-    agent: { model: { provider: model.provider, modelId: model.id } },
-  });
-  return { storage, pi, root, asleep: sleep.promise };
-};
 
 const message = fc.record({
   steer: fc.boolean(),
@@ -86,8 +19,8 @@ it("records each withdrawal exactly once across a reset at every durable stop wr
       fc.array(message, { minLength: 1, maxLength: 5 }),
       fc.boolean(),
       async (messages, guarded) => {
-        const commits: Array<ReadonlyArray<StorageWrite>> = [];
-        const { storage, pi, root, asleep } = await restore(commits);
+        const commits: Commits = [];
+        const { agent, state, storage, pi, root, asleep } = await restore(commits);
         let cut = -1;
         try {
           const initial = await root.submit(
@@ -95,29 +28,7 @@ it("records each withdrawal exactly once across a reset at every durable stop wr
             context,
           );
           await asleep;
-          const state = nodeState("kid");
-          const agent = new Agent(state, fake<Env>({ OWNER: "aria", PORTAL_DOMAIN: "" }));
-          const control = fake<Control>({
-            noteAsked: async () => {},
-            connectorCatalog: async () => [],
-            connectorProblems: async () => [],
-            connectorList: async () => [],
-            ownProviders: async () => NO_PROVIDERS,
-            getFile: async () => undefined,
-            restoreAgents: async () => {},
-            overtakeApprovals: async () => [],
-          });
-          objects.Control.getByName.mockReturnValue(control);
           Object.assign(agent.harness, {
-            pi: async () => pi,
-            submit: async (
-              content: string,
-              { operationId: requestId, ...options }: { operationId: string },
-            ) => {
-              const accepted = !(await storage.submissionByRequest(root.id, requestId, context));
-              await root.submit({ type: "input", content, requestId, ...options }, context);
-              return { accepted, operationId: requestId };
-            },
             abort: async () => {
               cut = commits.length;
               return root.abort(context);
