@@ -8229,6 +8229,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-reply.png"), await page.picture());
       }
+      const isStillOpen = async () => {
+        await page.run(`new Promise((resolve) => setTimeout(resolve, 600))`);
+        await until(
+          `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the plums"`,
+        );
+      };
+      const plus = `.focus .hold-new .new`;
+      await page.run(`document.activeElement.blur()`);
+      await until(`getComputedStyle(document.querySelector("${plus}")).visibility === "visible"`);
+      await page.pressAt(plus, 28);
+      await until(`location.pathname === "/new"`);
+      await isStillOpen();
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      await isStillOpen();
+      await page.run(
+        `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+      );
+      await isStillOpen();
       await page.run(
         `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
