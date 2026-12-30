@@ -24,8 +24,16 @@ An agent may use ordinary repositories and paired Macs. A paired Mac runs comman
 
 ## Security patch watch
 
-`node scripts/security-notices.ts` reads all open Dependabot alerts for this repository with `gh`, and uses `jq` for public feeds. It also watches CISA's Known Exploited Vulnerabilities catalog, Debian security announcements, Node security bulletins, Go releases, Linux Chrome stable versions and desktop announcements, and Pillow releases. These are published notices, not an inventory of every binary in a running container.
+`node scripts/security-notices.ts` reads all open Dependabot alerts for this repository with `gh` (using conditional `If-None-Match` ETags on single-page results so unchanged checks spend no GitHub core quota, and tolerating brief shared-quota rate limits for up to two hours before alerting — agent default, not requested), and uses `jq` for public feeds. It also watches CISA's Known Exploited Vulnerabilities catalog, Debian security announcements, Node security bulletins, Go releases, Linux Chrome stable versions and desktop announcements, and Pillow releases. These are published notices, not an inventory of every binary in a running container.
 
 The first run reports open alerts and their CISA matches, and records the current public feeds. Later runs print changes, including newly available fixes, or a feed failure. The last successful snapshot of each feed lives in `.wrangler/security-notices/state.json`. A scheduled cloud agent runs this every 30 minutes (agent default, not requested). The schedule belongs to the agent, not to GitHub Actions or the Worker. A fresh checkout by itself doesn't turn it on.
 
 The agent checks affected versions against `release` as well as `main`. For confirmed active exploitation affecting this deployment it alerts the deployment owner on Slack while remediation starts. For routine fixes it reviews the update, tests and releases it following `AGENTS.md`, then checks the production build and the affected images. If the fixes change an image, pushing the candidate to `build-images` builds the missing digests on Cloudflare before the disposable Worker tests. A successful build alone doesn't establish which running machines have restarted. If no fix is available, check vendor mitigations and keep the advisory open.
+
+## Perimeter telemetry watch
+
+`node scripts/security-perimeter.ts` runs read-only Cloudflare telemetry checks with state in `.wrangler/security-perimeter/state.json`, printing nothing when clean:
+
+- Failed Cloudflare Access logins (`accessLoginRequestsAdaptiveGroups`, `isSuccessfulLogin: 0`) since the last successful check.
+- Daily production Worker volume spikes (`workersInvocationsAdaptive` for the last completed UTC day, ignoring `cloud-agents-test-*` copies), alerting at `>= 5x` rolling median and `>= 5,000` requests/day, or `>= 1,000` requests/day on a previously unseen Worker (agent defaults, not requested).
+- Inbound `4xx` probe and auth-failure bursts on configured production origins (`--origin <url>` or `CLOUD_AGENTS_ORIGINS`), using Workers Observability telemetry: flags scanner paths (`/.env`, `/.git`, `/wp-login.php`, `/actuator`, etc.) and `401`/`403` surges (`>= 100` total or `>= 20` on API/proxy/webhook paths — agent defaults, not requested).
