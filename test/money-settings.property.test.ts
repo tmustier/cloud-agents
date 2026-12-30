@@ -30,10 +30,11 @@ const change = fc.record({
 
 it("writes complete cost settings or nothing, and leaves what was not changed alone on restart", async () => {
   const env = fake<Env>({ OWNER: "ada", TIME_ZONE: "UTC" });
+  using database = new DatabaseSync(":memory:");
+  const sql = nodeSql(database);
   await fc.assert(
     fc.property(fc.array(change, { minLength: 1 }), (changes) => {
-      using database = new DatabaseSync(":memory:");
-      const state = nodeState("control", nodeSql(database));
+      const state = nodeState("control", sql);
       const control = new Control(state, env);
       const expected = { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP };
       for (const { part, sleep, alerts, invalid } of changes) {

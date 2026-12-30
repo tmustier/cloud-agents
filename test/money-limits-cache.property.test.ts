@@ -31,10 +31,11 @@ afterEach(() => {
 it("a restart or a late answer cannot undo a newer reading, resurrect an expired plan or leak it to a different owner", async () => {
   vi.spyOn(Date, "now").mockReturnValue(now);
   vi.stubGlobal("scheduler", scheduler);
+  using database = new DatabaseSync(":memory:");
+  const sql = nodeSql(database);
   await fc.assert(
     fc.asyncProperty(fc.array(reading, { minLength: 1 }), async (readings) => {
-      using database = new DatabaseSync(":memory:");
-      const state = nodeState("control", nodeSql(database));
+      const state = nodeState("control", sql);
       const control = new Control(state, env);
       const old = { at: now - 10, windows: [{ hours: 5, used: 0.4, resetsAt: now + 1 }] };
       state.storage.kv.put(`claudeLimits:${owner}`, old);
