@@ -2,6 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AppEvent } from "../src/app-events.ts";
 import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { takeListMiss } from "./kept.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { hearNotes } from "./note.ts";
 import { challenged, fetchForOwner, stillSignedInHere } from "./owner.ts";
@@ -811,6 +812,10 @@ export function record(): () => void {
     ({ violatedDirective, blockedURI }) => wrong("blocked", `${violatedDirective} ${blockedURI}`),
     heard,
   );
+  const missing = takeListMiss();
+  if (missing !== undefined) {
+    add("list missing", missing);
+  }
   hearNotes(add);
   stops.push(() => hearNotes(undefined));
 

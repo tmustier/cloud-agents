@@ -14,7 +14,7 @@ export function nodeSql(database = new DatabaseSync(":memory:")): Sql {
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As with SqlStorage, the caller names the row its query has.
       const rows = statement.all(...bindings) as Array<Row>;
-      return Object.assign(rows.values(), { toArray: () => rows });
+      return Object.assign(rows.values(), { toArray: () => rows, rowsWritten: 0 });
     },
   };
 }

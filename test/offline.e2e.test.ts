@@ -10494,6 +10494,77 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps archive prefix matches offline and finds deep words on current and older Workers", async () => {
+    const other = await start(`Elsewhere. ${longWord(500)}`, { name: "Town" });
+    await says(other, "assistant", "You said: Elsewhere.");
+    const id = await start(`Opening. Primrose ${"Opening. ".repeat(80)}pimpernel`, {
+      name: "Garden work",
+    });
+    await says(id, "assistant", "You said: Opening.");
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    const { page, until, during } = await openPage("/archive");
+    await during(async () => {
+      const link = `document.querySelector('.archived-link[href="/a/${id}"]')`;
+      await until(`${link} !== null`);
+      await page.run(`(() => {
+        const read = window.fetch;
+        window.fetch = async (path, init) => {
+          const search = String(path).startsWith("/api/search?") && String(path).includes("tasks=only");
+          if (window.offline && search) {window.tried = true; throw new TypeError("Failed to fetch");}
+          const answer = await read(path, init);
+          if (search) {
+            if (window.previous) return Response.json([]);
+            window.found = await answer.clone().json();
+          }
+          if (String(path).startsWith("/api/agents?all=1")) window.fallback = true;
+          return answer;
+        };
+        document.querySelector('.search-archive input').focus();
+      })()`);
+      await page.type("garden pimpernel");
+      await until(`window.found?.ids?.includes("${id}") && ${link} !== null`);
+      await page.run(
+        `window.previous = true; document.querySelector('.search-archive input').select()`,
+      );
+      await page.type("pimpernel");
+      await until(`window.fallback && ${link} !== null`);
+      await page.run(
+        `window.offline = true; document.querySelector('.search-archive input').select()`,
+      );
+      await page.type("primrose");
+      await until(`window.tried && ${link} !== null`);
+      expect(
+        (await page.run(`document.querySelector('.rows.archive > p')?.textContent ?? ""`)).value,
+      ).toBe("");
+    });
+  });
+
+  it("combines task and transcript search in one palette request", async () => {
+    const id = await start(`${"Opening. ".repeat(80)}sundew`, { name: "Garden work" });
+    await says(id, "assistant", "You said: Opening.");
+    const phone = await openThreads();
+    await phone.during(async () => {
+      await phone.press('.list button[aria-label="Search"]');
+      await phone.until(`document.querySelector(".palette input") !== null`);
+      await phone.page.run(`(() => {
+        const read = window.fetch;
+        window.searches = [];
+        window.fetch = async (path, init) => {
+          if (String(path).startsWith('/api/search?')) window.searches.push(String(path));
+          return read(path, init);
+        };
+        document.querySelector('.palette input').focus();
+      })()`);
+      await phone.page.type("sundew");
+      await phone.until(
+        `document.querySelector('.palette [aria-label="Agents"] a[href="/a/${id}"]') !== null && document.querySelector('.palette [aria-label="Said in"] a') !== null`,
+      );
+      expect((await phone.page.run("window.searches")).value).toEqual([
+        "/api/search?q=sundew&tasks=include",
+      ]);
+    });
+  });
+
   it("keeps a chat straight that search opens at a message while it slides in", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");

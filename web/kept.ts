@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import type { Bills } from "../src/bills.ts";
@@ -22,6 +23,8 @@ import {
   readDeviceSession,
 } from "./owner.ts";
 export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { note } from "./note.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";
 import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
@@ -56,7 +59,8 @@ const NOTED_MS = 60_000;
 
 const PREFIX = "kept/";
 const SIGNED_IN_AT = `${PREFIX}signed-in-at`;
-const LIST = `${PREFIX}list/1`;
+const LIST = `${PREFIX}list/2`;
+const FULL_TASK_LIST = `${PREFIX}list/1`;
 const SAVED_AT = `${PREFIX}list-saved-at`;
 const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
@@ -325,17 +329,16 @@ function ensureBoot(): void {
       return;
     }
     const boot = parsed as BootPayload;
-    if (Array.isArray(boot.agents) && boot.agents.every(isRow)) {
+    if (Array.isArray(boot.agents)) {
       startSession(
         boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
       );
-      storeList({
-        agents: boot.agents,
-        approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
-        cursor: Array.isArray(boot.approvals) ? boot.cursor : undefined,
-      });
+      const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
+      storeList(snapshot);
       noteSignedIn();
-      bootedAt = Date.now();
+      if (listMiss === undefined) {
+        bootedAt = Date.now();
+      }
     }
     if (boot.models !== undefined) {
       storeModels(boot.models);
@@ -346,7 +349,7 @@ function ensureBoot(): void {
     if (boot.chat !== undefined) {
       const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
       if (timeline !== undefined) {
-        const row = boot.agents?.find((one) => one.id === boot.chat?.id);
+        const row = savedList?.agents.find((one) => one.id === boot.chat?.id);
         keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
         bootedChatId = boot.chat.id;
       }
@@ -562,17 +565,40 @@ export function claimWarmStream(id: string, current?: Timeline): WarmStream | un
   return claimed;
 }
 
+function record(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 const TEXTS = ["id", "name", "task", "model", "status"] as const;
 const NUMBERS = ["pendingApprovals", "usageCost", "createdAt", "updatedAt"] as const;
-
-/** Whether `row` has what every agent in the list has. What a later release adds is read again from the Worker. */
 function isRow(row: unknown): row is AgentRow {
-  if (typeof row !== "object" || row === null) {
+  return (
+    record(row) &&
+    TEXTS.every((name) => typeof row[name] === "string") &&
+    NUMBERS.every((name) => typeof row[name] === "number")
+  );
+}
+
+function isApproval(value: unknown): value is Approval {
+  if (!record(value)) {
     return false;
   }
-  const has = (name: string, type: string) =>
-    name in row && typeof Object.getOwnPropertyDescriptor(row, name)?.value === type;
-  return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
+  const { key, agentId, taskId, tool, until, prompts, draft } = value;
+  return (
+    typeof key === "string" &&
+    typeof agentId === "string" &&
+    typeof taskId === "string" &&
+    typeof tool === "string" &&
+    typeof until === "number" &&
+    record(value["arguments"]) &&
+    (draft === undefined || record(draft)) &&
+    (prompts === undefined ||
+      (Array.isArray(prompts) &&
+        prompts.every(
+          (p: unknown) =>
+            record(p) && typeof p["author"] === "string" && typeof p["entry"] === "number",
+        )))
+  );
 }
 
 export type SavedList = {
@@ -584,31 +610,76 @@ let savedList: SavedList | undefined;
 let changedListAt: number | undefined;
 let readDeviceList = false;
 
+let listMiss: { why: string; skipped?: number } | undefined;
+
+/** Opening the list precedes loading the recorder. Only counts and the reason cross that gap. */
+export function takeListMiss() {
+  const miss = listMiss;
+  listMiss = undefined;
+  return miss;
+}
+
+function restoreRows(rows: ReadonlyArray<unknown>, waiting: unknown, cursor: unknown): SavedList {
+  const agents = rows.filter(isRow);
+  const approvals = Array.isArray(waiting) ? waiting.filter(isApproval) : [];
+  const skipped =
+    rows.length - agents.length + (Array.isArray(waiting) ? waiting.length - approvals.length : 0);
+  if (skipped > 0 || !Array.isArray(waiting)) {
+    listMiss = { why: skipped > 0 ? "invalid rows" : "incomplete", skipped };
+    return { agents, approvals, cursor: undefined };
+  }
+  return { agents, approvals, cursor: typeof cursor === "string" ? cursor : undefined };
+}
+
+function readList(): void {
+  try {
+    const current = localStorage.getItem(LIST);
+    const raw = current ?? localStorage.getItem(FULL_TASK_LIST);
+    if (raw === null) {
+      listMiss = { why: "absent" };
+      if (session !== undefined) {
+        return;
+      }
+      const rows = readJson<unknown>(AGENTS);
+      if (!Array.isArray(rows)) {
+        return;
+      }
+      savedList = restoreRows(rows, readJson(APPROVALS), undefined);
+    } else {
+      const saved: unknown = JSON.parse(raw);
+      if (!record(saved) || session === undefined || saved["session"] !== session.id) {
+        listMiss = { why: "session" };
+        return;
+      }
+      const list = saved["list"];
+      if (!record(list) || !Array.isArray(list["agents"])) {
+        listMiss = { why: "format" };
+        return;
+      }
+      savedList = restoreRows(list["agents"], list["approvals"], list["cursor"]);
+      if (savedList.cursor === undefined) {
+        listMiss ??= { why: "no cursor" };
+      }
+    }
+    if (current === null) {
+      savedList.agents = savedList.agents.map(compactTask);
+      changedListAt = Date.now();
+    }
+  } catch (error) {
+    listMiss = { why: error instanceof SyntaxError ? "invalid JSON" : "unavailable" };
+  }
+}
+
 /** The server's snapshot, never the page's optimistic edits. A stored cursor belongs only to the rows beside it. */
 export function storedList(): SavedList | undefined {
   ensureBoot();
-  if (!readDeviceList && savedList === undefined) {
+  if (!readDeviceList && savedList === undefined && hasDevice()) {
     readDeviceList = true;
-    const saved = readJson<{ session: string; list: SavedList }>(LIST);
-    if (
-      saved?.session !== undefined &&
-      saved.session === session?.id &&
-      Array.isArray(saved.list?.agents) &&
-      saved.list.agents.every(isRow) &&
-      Array.isArray(saved.list.approvals)
-    ) {
-      savedList = saved.list;
-    } else if (session === undefined) {
-      beginListRead();
-      const agents = readJson<Array<AgentRow>>(AGENTS);
-      if (Array.isArray(agents) && agents.every(isRow)) {
-        const approvals = readJson<Array<Approval>>(APPROVALS);
-        storeList({
-          agents,
-          approvals: Array.isArray(approvals) ? approvals : [],
-          cursor: undefined,
-        });
-      }
+    readList();
+    const unbound = session === undefined && savedList !== undefined;
+    beginListRead();
+    if (unbound) {
+      flushList();
     }
   }
   return savedList;
@@ -625,23 +696,89 @@ export function storeList(list: SavedList): void {
   }
 }
 
+function removeEarlierLists(): void {
+  for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+    localStorage.removeItem(name);
+  }
+}
+
+function isQuota(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "QuotaExceededError";
+}
+
+function writeList(raw: string): void {
+  try {
+    localStorage.setItem(LIST, raw);
+    return;
+  } catch (error) {
+    if (!isQuota(error) || !canPersist()) {
+      throw error;
+    }
+  }
+  const index = readJson<Array<string>>(CHAT_INDEX);
+  const byAge = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
+  const removed = new Map<string, string>();
+  const free = (name: string) => {
+    const value = localStorage.getItem(name);
+    if (value !== null) {
+      removed.set(name, value);
+      localStorage.removeItem(name);
+    }
+  };
+  try {
+    for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+      free(name);
+    }
+    for (;;) {
+      try {
+        localStorage.setItem(LIST, raw);
+        if (byAge.length !== index?.length && index !== undefined) {
+          writeJson(CHAT_INDEX, byAge);
+        }
+        return;
+      } catch (error) {
+        const oldest = byAge.shift();
+        if (!isQuota(error) || oldest === undefined || !canPersist()) {
+          throw error;
+        }
+        free(CHAT_PREFIX + oldest);
+      }
+    }
+  } catch (error) {
+    for (const [name, value] of removed) {
+      if (canPersist() && localStorage.getItem(name) === null) {
+        localStorage.setItem(name, value);
+      }
+    }
+    throw error;
+  }
+}
+
 function flushList(): void {
   if (changedListAt === undefined || savedList === undefined || session === undefined) {
     return;
   }
   const current = readJson<number>(SAVED_AT);
   const savedAt = changedListAt;
-  changedListAt = undefined;
   if (!canPersist() || (current !== undefined && current > savedAt)) {
     return;
   }
+  const rows = savedList.agents.length;
+  let chars = 0;
   try {
-    localStorage.setItem(LIST, JSON.stringify({ session: session.id, list: savedList }));
-    localStorage.removeItem(AGENTS);
-    localStorage.removeItem(APPROVALS);
+    const list = { ...savedList, agents: savedList.agents.map(compactTask) };
+    const raw = JSON.stringify({ session: session.id, list });
+    chars = raw.length;
+    writeList(raw);
+    changedListAt = undefined;
+    removeEarlierLists();
     writeJson(SAVED_AT, savedAt);
-  } catch {
-    // A full store only costs the head start.
+  } catch (error) {
+    note("list save failed", {
+      why: isQuota(error) ? "quota" : "storage",
+      chars,
+      rows,
+    });
   }
 }
 
@@ -767,6 +904,7 @@ ownerSignal.addEventListener("abort", () => {
   }
   pendingPersist.clear();
   savedList = undefined;
+  listMiss = undefined;
   changedListAt = undefined;
   readDeviceList = true;
   knownBills = undefined;

@@ -129,7 +129,14 @@ export async function lookUp(titles: ReadonlyArray<string>): Promise<Array<strin
   }
   try {
     const among = await issues();
-    return await Promise.all(titles.map(async (title) => told(title, await known(title, among))));
+    const found = await Promise.all(
+      titles.map(async (title) => ({ title, of: await known(title, among) })),
+    );
+    const unknown = found.flatMap(({ title, of }) => (of.state === "new" ? [title] : []));
+    return [
+      ...found.flatMap(({ title, of }) => (of.state === "new" ? [] : [told(title, of)])),
+      ...(unknown.length === 0 ? [] : [`${unknown.join("\n")}\n  No issue yet`]),
+    ];
   } catch (error) {
     const [why = ""] = (error instanceof Error ? error.message : String(error)).split("\n");
     return [...titles, `  GitHub couldn't be asked about it: ${why}`];

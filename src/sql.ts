@@ -3,7 +3,7 @@ export type Sql = {
   exec<Row extends Record<string, SqlStorageValue>>(
     query: string,
     ...bindings: Array<string | number | null>
-  ): { toArray(): Array<Row> };
+  ): { toArray(): Array<Row>; readonly rowsWritten: number };
 };
 
 /** Restrict a watch lookup to one agent or a whole family, using the agent_id index in either case. */
