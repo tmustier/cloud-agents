@@ -119,6 +119,17 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 
+/* `text-reach.ts` */
+.pdf-pages[data-selecting] .textLayer {
+  overflow: visible;
+}
+
+.pdf-pages[data-selecting] .textLayer span:not(.markedContent) {
+  margin: calc(-1 * var(--reach-up, 0em)) 0 0 calc(-1 * var(--reach-left, 0em));
+  padding: var(--reach-up, 0) var(--reach-right, 0) var(--reach-down, 0) var(--reach-left, 0);
+  transform-origin: var(--reach-left, 0) var(--reach-up, 0);
+}
+
 .textLayer .markedContent {
   display: contents;
 }

@@ -4,14 +4,16 @@ import { fileUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
 import { CommentDock, FileAbout, useComments, useKeptInSight } from "./file-comments.tsx";
 import type { FileComments, FilePlace, Made, Surface } from "./file-comments.tsx";
+import type { FileParts } from "./file-parts.ts";
 import type { OpenedFile } from "./open-file.ts";
-import { layText, leavePdf, linksOf, openPdf, whyNot } from "./pdf-code.ts";
-import type { Pdf, PdfLink } from "./pdf-code.ts";
+import { layText, linksOf, openPdf, whyNot } from "./pdf-code.ts";
+import type { OpenPdf, PageSize, Pdf, PdfLink } from "./pdf-code.ts";
 import { distanceTo, joined, paragraphAt } from "./pdf-text.ts";
 import "./pdf.css";
 import { usePinch } from "./pinch.ts";
 import { elementOf } from "./swipe.ts";
 import { placeIn, rangesOf } from "./text-place.ts";
+import { reachWhileSelecting, runsIn, wordsBox } from "./text-reach.ts";
 
 // agent-default (not a user rule): 2026-12-30 — how wide a page gets beside a chat, in pixels, before anyone makes it larger.
 const WIDEST = 900;
@@ -27,8 +29,6 @@ const NEAR_PX = 14;
 const AHEAD = "200% 0px";
 const LARGE_AHEAD = "50% 0px";
 
-type Size = { width: number; height: number };
-
 /** A PDF, page under page, with its text to select. `otherwise` shows when it can't be read. */
 export function PdfView({
   id,
@@ -43,15 +43,10 @@ export function PdfView({
   comments: FileComments | undefined;
   otherwise: (why: string) => ReactNode;
 }) {
-  const [opened, setOpened] = useState<{ pdf: Pdf; first: Size } | { why: string }>();
+  const [opened, setOpened] = useState<OpenPdf | { why: string }>();
   useEffect(() => {
     let isOver = false;
-    const open = async () => {
-      const pdf = await openPdf(fileUrl(id, shared), file.parts);
-      const { width, height } = (await pdf.getPage(1)).getViewport({ scale: 1 });
-      return { pdf, first: { width, height } };
-    };
-    open().then(
+    openPdf(fileUrl(id, shared), file.parts).then(
       (read) => !isOver && setOpened(read),
       (error: unknown) => {
         if (!isOver) {
@@ -62,13 +57,13 @@ export function PdfView({
     );
     return () => {
       isOver = true;
-      leavePdf();
     };
   }, [id, shared, file.parts]);
   if (opened === undefined) {
     return (
       <div className="pad">
         <Loading what="file" />
+        <Arrived parts={file.parts} />
       </div>
     );
   }
@@ -77,6 +72,16 @@ export function PdfView({
   ) : (
     <Pages id={id} file={file} {...opened} comments={comments} />
   );
+}
+
+/** How much of a file is there, once it takes long enough to wonder. */
+function Arrived({ parts }: { parts: FileParts }) {
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setArrived(parts.arrived()), REST_MS);
+    return () => clearInterval(timer);
+  }, [parts]);
+  return arrived === 0 ? null : <progress aria-label="Loaded" max={parts.size} value={arrived} />;
 }
 
 function Pages({
@@ -89,7 +94,7 @@ function Pages({
   id: string;
   file: OpenedFile;
   pdf: Pdf;
-  first: Size;
+  first: PageSize;
   comments: FileComments | undefined;
 }) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
@@ -104,6 +109,7 @@ function Pages({
   const surface = useMemo(() => surfaceOf(file.name, pages, texts), [file.name, pages, texts]);
   const state = useComments(id, surface, comments);
   useKeptInSight(scroller, surface, state.writing?.place);
+  useEffect(() => (pages === null ? undefined : reachWhileSelecting(pages)), [pages]);
   const { made, marked, open } = state;
   const pins = useMemo(() => {
     const byPage = new Map<number | undefined, Array<ReactNode>>();
@@ -196,7 +202,7 @@ const Page = memo(function Page({
   pdf: Pdf;
   number: number;
   /** The size of the first page, until this one's is known. */
-  usual: Size;
+  usual: PageSize;
   width: number;
   drawnWidth: number;
   isLarge: boolean;
@@ -263,10 +269,18 @@ const Page = memo(function Page({
 
   useEffect(() => {
     const host = picture.current;
-    if (!isNear && host !== null) {
-      clear(host);
+    if (!isNear || host === null) {
+      return undefined;
     }
-  }, [isNear]);
+    return () => {
+      clear(host);
+      // The pictures in it take memory too.
+      pdf.getPage(number).then(
+        (page) => page.cleanup(),
+        () => {},
+      );
+    };
+  }, [pdf, number, isNear]);
 
   useEffect(() => {
     const layer = text.current;
@@ -402,10 +416,9 @@ function surfaceOf(
       if (page === null) {
         return undefined;
       }
-      const runs = [...page.querySelectorAll<HTMLElement>(".textLayer span")].filter(
-        (run) => run.childElementCount === 0 && run.textContent?.trim(),
-      );
-      const boxes = runs.map((run) => run.getBoundingClientRect());
+      const layer = textOn(page);
+      const runs = layer === null ? [] : runsIn(layer);
+      const boxes = runs.map(wordsBox);
       const distances = boxes.map((box) => distanceTo(box, x, y));
       const nearest = distances.indexOf(Math.min(...distances));
       if ((distances[nearest] ?? Infinity) <= NEAR_PX) {
@@ -420,7 +433,7 @@ function surfaceOf(
           const place = lettersIn(page, range);
           const said = joined(
             paragraph.map((run) => ({
-              box: run.getBoundingClientRect(),
+              box: wordsBox(run),
               text: run.textContent ?? "",
             })),
           );

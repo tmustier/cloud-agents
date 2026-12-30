@@ -1,4 +1,4 @@
-import { checkOwner, fetchForOwner } from "./owner.ts";
+import { checkOwner, ownerSignal, fetchForOwner } from "./owner.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { FILE_VIEW_TYPE, parseFileView } from "../src/work-views.ts";
 import { fileUrl } from "./api.ts";
@@ -117,8 +117,8 @@ async function read(
     const start = response.arrayBuffer().then((bytes) => new Uint8Array(bytes));
     const parts = partsOf(url, head.size, start);
     // Its end says where everything in it is, so that is what the reader asks for first.
-    parts.read(Math.max(head.size - 1, 0), head.size, signal).catch(() => {});
-    parts.readAhead(signal).catch(() => {});
+    parts.read(Math.max(head.size - 1, 0), head.size, ownerSignal).catch(() => {});
+    parts.readAhead(ownerSignal).catch(() => {});
     return { ...head, kind, parts };
   }
   if (kind !== undefined) {

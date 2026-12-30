@@ -7,11 +7,13 @@ import type {
   TextLayer,
 } from "pdfjs-dist";
 import { onForget } from "./kept.ts";
+import { note } from "./note.ts";
 import { PART } from "./file-parts.ts";
 import type { FileParts } from "./file-parts.ts";
 
 /** What is used of it. */
 type Pdfjs = {
+  GlobalWorkerOptions: { rendererSrc: string };
   getDocument: typeof getDocument;
   PDFDataRangeTransport: typeof PDFDataRangeTransport;
   // Its own types have no `port` but null.
@@ -52,6 +54,8 @@ async function load(): Promise<Reader> {
     import(/* @vite-ignore */ `${PDF_READER}pdf.min.mjs`) as Promise<Pdfjs>,
     startWorker(),
   ]);
+  // Draws the pages beside this one's own work, where the browser can.
+  pdfjs.GlobalWorkerOptions.rendererSrc = `${PDF_READER}pdf.renderer.min.mjs`;
   return { pdfjs, worker: new pdfjs.PDFWorker({ port }) };
 }
 
@@ -64,8 +68,12 @@ export function startReader(): Promise<Reader> {
   return reader;
 }
 
+export type PageSize = { width: number; height: number };
+/** A PDF, and the size of its first page. */
+export type OpenPdf = { pdf: Pdf; first: PageSize };
+
 /** The PDF opened last, for when someone comes back to it. */
-let last: { url: string; pdf: Promise<Pdf>; way: AbortController } | undefined;
+let last: { url: string; opened: Promise<OpenPdf>; way: AbortController } | undefined;
 
 function forget(): void {
   last?.way.abort();
@@ -74,14 +82,15 @@ function forget(): void {
 onForget(forget);
 
 /** Opens the PDF at `url`, of which `parts` has what came of it so far. */
-export function openPdf(url: string, parts: FileParts): Promise<Pdf> {
+export function openPdf(url: string, parts: FileParts): Promise<OpenPdf> {
   if (last?.url === url) {
-    return last.pdf;
+    note("opened a pdf", { again: true });
+    return last.opened;
   }
   forget();
   const way = new AbortController();
   const { signal } = way;
-  const open = async () => {
+  const open = async (): Promise<OpenPdf> => {
     const { pdfjs, worker } = await startReader();
     signal.throwIfAborted();
     const range = new pdfjs.PDFDataRangeTransport(parts.size, null);
@@ -106,22 +115,29 @@ export function openPdf(url: string, parts: FileParts): Promise<Pdf> {
     });
     signal.addEventListener("abort", () => void opening.destroy(), { once: true });
     const pdf = await opening.promise;
+    const { width, height } = (await pdf.getPage(1)).getViewport({ scale: 1 });
     parts.readAhead(signal).catch(() => {});
-    return pdf;
+    return { pdf, first: { width, height } };
   };
-  const pdf = open();
-  last = { url, pdf, way };
-  pdf.catch(() => {
+  const began = performance.now();
+  const opened = open();
+  opened.then(
+    ({ pdf }) =>
+      note("opened a pdf", {
+        ms: Math.round(performance.now() - began),
+        pages: pdf.numPages,
+        bytes: parts.size,
+        arrived: parts.arrived(),
+      }),
+    () => {},
+  );
+  last = { url, opened, way };
+  opened.catch(() => {
     if (last?.way === way) {
       forget();
     }
   });
-  return pdf;
-}
-
-/** Frees what the pages of the PDF took, once none of them shows. */
-export function leavePdf(): void {
-  last?.pdf.then((pdf) => pdf.cleanup()).catch(() => {});
+  return opened;
 }
 
 /** Why a PDF doesn't open, in words for its reader. */

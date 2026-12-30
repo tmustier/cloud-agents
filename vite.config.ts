@@ -111,7 +111,11 @@ const fileReaders: Plugin = {
         });
       }
     };
-    emit(READERS.pdf, "pdfjs-dist/legacy/build", ["pdf.min.mjs", "pdf.worker.min.mjs"]);
+    emit(READERS.pdf, "pdfjs-dist/legacy/build", [
+      "pdf.min.mjs",
+      "pdf.worker.min.mjs",
+      "pdf.renderer.min.mjs",
+    ]);
     for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
       const files = readdirSync(join(readers, "pdfjs-dist", folder));
       emit(
