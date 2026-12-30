@@ -8203,4 +8203,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
     }
   });
+
+  it("picks a paired runner and working folder on New agent and starts it on that runner", async () => {
+    const runnerId = `mac-${Date.now().toString(36)}`;
+    const runnerName = "Work Mac";
+    const defaultCwd = "/Users/ada/work";
+    const customCwd = "/Users/ada/work/app";
+    let createdId: string | undefined;
+    try {
+      await worker.api("POST", "/runners", {
+        id: runnerId,
+        name: runnerName,
+        defaultCwd,
+      });
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(
+          `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Sandbox or runner"] .gist')?.textContent === ${JSON.stringify(runnerName)}`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Project"]')?.textContent === "No project"`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(defaultCwd)}`,
+        );
+        await fresh.press('.start [aria-label="Working folder"]');
+        await fresh.until(`document.querySelector('.folder-form input') !== null`);
+        await fresh.page.run(`(() => {
+          const input = document.querySelector('.folder-form input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(customCwd)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await fresh.press('.folder-form button[type="submit"]');
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Working folder"] .gist')?.textContent === ${JSON.stringify(customCwd)}`,
+        );
+        const task = `Run on runner ${runnerId}`;
+        await fresh.send(task);
+        await fresh.until(`location.pathname === "/"`);
+        const created = await vi.waitUntil(
+          async () => (await rows("/agents")).find((row) => row["task"] === task),
+          WAIT,
+        );
+        expect(created?.["target"]).toBe(`runner:${runnerId}`);
+        expect(created?.["cwd"]).toBe(customCwd);
+        createdId = typeof created?.["id"] === "string" ? created["id"] : undefined;
+      });
+    } finally {
+      if (createdId !== undefined) {
+        await worker.api("POST", `/agents/${createdId}/stop`).catch(() => {});
+      }
+      await worker.api("DELETE", `/runners/${encodeURIComponent(runnerId)}`).catch(() => {});
+    }
+  });
 });
