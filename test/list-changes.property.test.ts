@@ -7,7 +7,7 @@ import type { AgentRecord } from "../src/protocol.ts";
 import { forMember } from "../src/sharing.ts";
 import { focusOf } from "../web/focus.ts";
 import { sectionsOf } from "../web/sections.ts";
-import { Control, fake, nodeState } from "./node-worker.ts";
+import { Control, controlCases, fake, temporaryState } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
 const owner = "ada";
@@ -50,6 +50,7 @@ it("sends the latest change to each agent once, even when earlier changes were c
 });
 
 it("drops only expired approvals from the cards, the list and the badge in the same update", async () => {
+  using states = controlCases("control", env);
   const calls = fc.array(
     fc.record({ agentId: fc.constantFrom("a", "b"), until: fc.integer({ min: 1, max: 4 }) }),
     { minLength: 1, maxLength: 8 },
@@ -64,8 +65,7 @@ it("drops only expired approvals from the cards, the list and the badge in the s
         const start = Date.UTC(2026, 11, 1);
         const clock = vi.spyOn(Date, "now").mockReturnValue(start);
         try {
-          const state = nodeState("control");
-          const control = new Control(state, env);
+          const { state, control } = states.fresh();
           spawn(control, "a");
           spawn(control, "b");
           if (question) {
@@ -154,7 +154,8 @@ it("rebuilds the same own or shared list from any earlier poll, across restarts 
       fc.constantFrom(0, 3, 31, 32, 33, 65),
       polls,
       (scope, size, reads) => {
-        const { storage } = nodeState("control");
+        using state = temporaryState("control");
+        const { storage } = state;
         const rows = new Map<string, AgentRecord>();
         for (let i = 0; i < size; i++) {
           const agent = rowOf(i);
