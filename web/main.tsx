@@ -382,7 +382,8 @@ function Page() {
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
-    route.id !== undefined && (route.changes || route.desktop || route.portal !== undefined)
+    route.id !== undefined &&
+      (route.changes || route.desktop || route.started || route.portal !== undefined)
       ? `/a/${route.id}`
       : isOver
         ? PLACE_PATHS[under]
@@ -503,6 +504,7 @@ function Page() {
               models={models}
               showChanges={route.changes}
               showDesktop={route.desktop}
+              showStarted={route.started}
               portal={route.portal}
               refresh={refresh}
               markRead={markRead}

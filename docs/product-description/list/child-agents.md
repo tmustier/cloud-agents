@@ -12,11 +12,15 @@ In the [phone preview](../pictures/current/active-children.png), “Offline mode
 
 ### Starting
 
-The turn that started a child records the call. Once the list knows the new agent, the line is a link with its current name and mark. Several calls in a turn sit behind “Started N agents”. A separate fold near the end of the conversation is for the current family, not just that turn.
+The turn that started a child records the call. Once the list knows the new agent, the line is a link with its current name and mark. Several calls in a turn sit behind “Started N agents”. Of more than eight it shows eight and “Show N more”. A separate line near the end of the conversation is for the current family, not just that turn. Up to eight agents it opens in place; of more it leads to their page, below.
 
 ### Ending at once
 
-Expanding the list or either chat fold is local. A requested child without a known row is a bare name. The count includes descendants at all depths still working, awaiting approval, needing the owner, unread, pinned, put off, contacted directly or keeping a watch or schedule. A branch containing such a child stays visible when expanded. The rest have a separate “finished” fold. With no children in play, the row has no count button. The chat still has the earlier calls. A wide child conversation links back to its parent; the phone sheet says “Started by”.
+Expanding the list or either chat fold is local. A requested child without a known row is a bare name. The count includes descendants at all depths still working, awaiting approval, needing the owner, unread, pinned, put off, contacted directly or keeping a watch or schedule. A branch containing such a child stays visible when expanded. The rest have a separate “finished” line: a fold for up to eight, else a way to their page, with only the one on screen in the list. With no children in play, the row has no count button. The chat still has the earlier calls. A wide child conversation links back to its parent; the phone sheet says “Started by”.
+
+### Finding one among many
+
+`/a/<id>/agents` lists every agent below one, at all depths: over the chat on a phone, beside it on a wide screen. The line at the end of the chat, “N agents” in the phone sheet, “N finished” in the list and “Show its agents” in the search lead there. Search and a filter for each state stay in place above the list. Each agent stands under its own state, whatever those it started are up to: those that need the owner, then those at work, waiting and unread, then the rest by day. Its row has what it last did, how many it started and, where another agent below started it, which one. Back from an agent’s chat, the search, the filter and the place in the list are as they were; opened anew, the page starts at the top.
 
 ### Becoming a run
 
@@ -24,7 +28,7 @@ The child gets a separate run. Direct messages to it go there, not to its parent
 
 ### While the agent works
 
-Family marks give priority to an explicit need over failure, then active work (including retry), unread, waiting and landed work. A missed schedule can displace a lesser mark. List children and the chat’s current family fold put requests, failures, working, retries, waiting, unread and completed children before unmarked ones, keeping creation order within a category. The turn itself preserves which calls were made. In a chat only its own agent juggles: a child under its turn and the line that counts the family have a plain icon, or the cloud of a child that asks, failed or missed a run. Opened folds of several children mark each as the list does.
+Family marks give priority to an explicit need over failure, then active work (including retry), unread, waiting and landed work. A missed schedule can displace a lesser mark. List children and the chat’s current family fold put requests, failures, working, retries, waiting and unread before the rest. Within each the one that last did something is first; those at work go by their start, the newest first, so that their rows keep still. The turn itself preserves which calls were made. In a chat only its own agent juggles: a child under its turn and the line that counts the family have a plain icon, or the cloud of a child that asks, failed or missed a run. Opened folds of several children mark each as the list does.
 
 ### When it ends
 
@@ -42,7 +46,7 @@ stateDiagram-v2
     Report --> Archived: put away
 ```
 
-Source: `web/agent-list.tsx`, `web/chat-rows.tsx`, `web/chat.tsx`, `web/started.ts`, `web/sections.ts`, `clients/pi-roam/agent-tree.ts`, `clients/pi-roam/agent-groups.ts`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`.
+Source: `web/agent-list.tsx`, `web/chat-rows.tsx`, `web/chat.tsx`, `web/started.ts`, `web/started-view.tsx`, `web/sections.ts`, `clients/pi-roam/agent-tree.ts`, `clients/pi-roam/agent-groups.ts`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`.
 
 ## Variants
 

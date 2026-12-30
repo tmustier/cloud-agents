@@ -97,6 +97,8 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
+import { startedPath, startedSummary } from "./started.ts";
+import { StartedView } from "./started-view.tsx";
 import { Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
@@ -174,6 +176,7 @@ const BEHIND_MS = 2000;
 type ActivePanel =
   | { kind: "changes" }
   | { kind: "desktop" }
+  | { kind: "started" }
   | { kind: "portal"; port: number; title: string | undefined };
 
 export function Chat({
@@ -184,6 +187,7 @@ export function Chat({
   models,
   showChanges,
   showDesktop,
+  showStarted,
   portal,
   refresh,
   markRead,
@@ -197,6 +201,7 @@ export function Chat({
   models: Models | undefined;
   showChanges: boolean;
   showDesktop: boolean;
+  showStarted: boolean;
   portal: number | undefined;
   refresh: () => Promise<void>;
   markRead?: (id: string) => void;
@@ -302,7 +307,7 @@ export function Chat({
   const onTheirWay = sending.filter((one) => !received.has(one.key));
   const isRoomy = useRoomy();
   const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
-  const hasPanel = showDesktop || portal !== undefined;
+  const hasPanel = showDesktop || showStarted || portal !== undefined;
   const changes = useChanges(
     id,
     `${busy}:${agent?.updatedAt ?? 0}`,
@@ -779,6 +784,8 @@ export function Chat({
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
   };
   const project = isMine ? agent?.project : undefined;
+  const nodes = useMemo(() => nodesOf(agents), [agents]);
+  const started = useMemo(() => nodes.get(id)?.children.flatMap(familyOf) ?? [], [nodes, id]);
   useOffered([
     ...commands,
     ...(agent === undefined || !isMine
@@ -802,9 +809,11 @@ export function Chat({
     ...(hasDesktop
       ? [{ name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) }]
       : []),
+    ...(started.length === 0
+      ? []
+      : [{ name: "started", label: "Show its agents", run: () => go(startedPath(id)) }]),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
-  const nodes = useMemo(() => nodesOf(agents), [agents]);
   const tracked = useMemo(() => {
     const node = nodes.get(id);
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
@@ -980,6 +989,16 @@ export function Chat({
           },
         ]
       : []),
+    ...(isRoomy && started.length > 0
+      ? [
+          {
+            key: "started",
+            label: "Agents",
+            isOpen: showStarted,
+            open: () => go(startedPath(id)),
+          },
+        ]
+      : []),
     ...(isMine && isRoomy ? (agent?.portals ?? []) : []).map(({ port, title }) => ({
       key: `portal-${port}`,
       label: title,
@@ -1034,12 +1053,14 @@ export function Chat({
     () =>
       seesChanges
         ? { kind: "changes" }
-        : showDesktop && hasAgent
-          ? { kind: "desktop" }
-          : portal !== undefined && hasAgent
-            ? { kind: "portal", port: portal, title: portalTitle }
-            : undefined,
-    [seesChanges, showDesktop, portal, hasAgent, portalTitle],
+        : showStarted && hasAgent
+          ? { kind: "started" }
+          : showDesktop && hasAgent
+            ? { kind: "desktop" }
+            : portal !== undefined && hasAgent
+              ? { kind: "portal", port: portal, title: portalTitle }
+              : undefined,
+    [seesChanges, showDesktop, showStarted, portal, hasAgent, portalTitle],
   );
   const seesPanel = activePanel !== undefined;
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
@@ -1352,7 +1373,7 @@ export function Chat({
                   />
                 </>
               )}
-              <Below started={nodes.get(id)?.children ?? []} />
+              <Below agent={id} started={nodes.get(id)?.children ?? []} />
             </ul>
             <div ref={end} className="end" />
           </div>
@@ -1516,6 +1537,11 @@ export function Chat({
             plan={subscription !== undefined && <PlanLine plan={subscription} />}
             topics={agent?.topics}
             onTopic={goOn}
+            started={
+              started.length === 0
+                ? undefined
+                : { ...startedSummary(started), run: () => go(startedPath(id)) }
+            }
             stop={
               stopItem === undefined
                 ? undefined
@@ -1590,6 +1616,7 @@ export function Chat({
               }
             />
           )}
+          {renderedPanel?.kind === "started" && <StartedView key={id} of={id} agents={started} />}
           {renderedPanel?.kind === "desktop" &&
             (hasDesktop ? (
               <Suspense
