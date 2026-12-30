@@ -27,7 +27,7 @@ import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import {
-  ancestorsOf,
+  currentHead,
   canArchive,
   familyOf,
   isInPlay,
@@ -633,7 +633,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
         ? []
         : [
             ...markOf(agent),
-            ...(ancestorsOf(agents, agent.id).length > 0
+            ...(currentHead(agents, agent.id) === undefined
               ? []
               : [{ name: "later", label: "Later", ask: () => askLater(agent) }]),
             agent.pinned === true

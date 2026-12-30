@@ -19,12 +19,12 @@ function withChildren(agent: AgentRow, children: readonly AgentNode[]): AgentNod
 
 /** Agents under the agent that started them: last active first at the top, children in the order they started. */
 export function treeOf(agents: readonly AgentRow[]): AgentNode[] {
-	const known = new Set(agents.map((agent) => agent.id));
+	const parents = parentsOf(agents);
 	const children = new Map<string, AgentRow[]>();
 	const roots: AgentRow[] = [];
 	for (const agent of agents) {
-		const parent = agent.parentId;
-		if (parent === undefined || parent === agent.id || !known.has(parent)) roots.push(agent);
+		const parent = parents.get(agent.id)?.id;
+		if (parent === undefined) roots.push(agent);
 		else {
 			const siblings = children.get(parent);
 			if (siblings === undefined) children.set(parent, [agent]);
@@ -47,15 +47,28 @@ export function treeOf(agents: readonly AgentRow[]): AgentNode[] {
 	return tree.toSorted((a, b) => lastActive(b) - lastActive(a));
 }
 
-const current = new WeakMap<readonly AgentRow[], readonly AgentNode[]>();
+const current = new WeakMap<
+	readonly AgentRow[],
+	{ trees: readonly AgentNode[]; heads: ReadonlyMap<string, AgentNode> }
+>();
 
-/** Families as the page and its badge count them, apart from the Archive. */
-export function currentTrees(agents: readonly AgentRow[]): readonly AgentNode[] {
+function activeFamilies(agents: readonly AgentRow[]) {
 	const found = current.get(agents);
 	if (found !== undefined) return found;
 	const trees = treeOf(agents.filter(({ archivedAt }) => archivedAt === undefined));
-	current.set(agents, trees);
-	return trees;
+	const next = { trees, heads: new Map(trees.map((node) => [node.agent.id, node])) };
+	current.set(agents, next);
+	return next;
+}
+
+/** Families as the page and its badge count them, apart from the Archive. */
+export function currentTrees(agents: readonly AgentRow[]): readonly AgentNode[] {
+	return activeFamilies(agents).trees;
+}
+
+/** The active family headed by `id`, if it heads one. */
+export function currentHead(agents: readonly AgentRow[], id: string): AgentNode | undefined {
+	return activeFamilies(agents).heads.get(id);
 }
 
 const active = new WeakMap<AgentNode, number>();
@@ -69,15 +82,32 @@ export function lastActive(node: AgentNode): number {
 	return at;
 }
 
-const parentsIn = new WeakMap<readonly AgentRow[], ReadonlyMap<string, string | undefined>>();
+const parentsIn = new WeakMap<readonly AgentRow[], ReadonlyMap<string, AgentRow>>();
 
 /** By the list it was read from, as a list is asked about each of its agents in turn, and is not changed once made. */
-function parentsOf(agents: readonly AgentRow[]): ReadonlyMap<string, string | undefined> {
+function parentsOf(agents: readonly AgentRow[]): ReadonlyMap<string, AgentRow> {
 	const read = parentsIn.get(agents);
 	if (read !== undefined) return read;
-	const parents = new Map(agents.map((agent) => [agent.id, agent.parentId]));
+	const byId = new Map(agents.map((agent) => [agent.id, agent]));
+	const parents = new Map<string, AgentRow>();
+	for (const agent of agents) {
+		if (agent.parentId === undefined || agent.parentId === agent.id) continue;
+		const parent = byId.get(agent.parentId);
+		if (
+			parent !== undefined &&
+			agent.owner === parent.owner &&
+			(agent.access === undefined) === (parent.access === undefined)
+		) {
+			parents.set(agent.id, parent);
+		}
+	}
 	parentsIn.set(agents, parents);
 	return parents;
+}
+
+/** The parent in this owner's list, even if it is archived. */
+export function parentOf(agents: readonly AgentRow[], id: string): AgentRow | undefined {
+	return parentsOf(agents).get(id);
 }
 
 /** The agents above `id`, nearest first. */
@@ -85,11 +115,16 @@ export function ancestorsOf(agents: readonly AgentRow[], id: string): string[] {
 	const parents = parentsOf(agents);
 	const above: string[] = [];
 	let next = parents.get(id);
-	while (next !== undefined && next !== id && parents.has(next) && !above.includes(next)) {
-		above.push(next);
-		next = parents.get(next);
+	while (next !== undefined && next.id !== id && !above.includes(next.id)) {
+		above.push(next.id);
+		next = parents.get(next.id);
 	}
 	return above;
+}
+
+/** The family a read or archive reaches, including already archived branches. */
+export function familyIn(agents: readonly AgentRow[], id: string): AgentRow[] {
+	return agents.filter((agent) => agent.id === id || ancestorsOf(agents, agent.id).includes(id));
 }
 
 const families = new WeakMap<AgentNode, readonly AgentRow[]>();

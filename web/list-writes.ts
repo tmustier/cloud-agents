@@ -1,6 +1,6 @@
 import { createContext, use, useMemo } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { collectDescendants } from "../src/protocol.ts";
+import { familyIn } from "../clients/pi-roam/agent-tree.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { api } from "./api.ts";
@@ -46,12 +46,12 @@ export function listWrites(changed: (apply?: ListChange) => void) {
       }
       const seenAt = Date.now();
       changed((rows) => {
-        const family = new Set(collectDescendants(rows, id));
+        const family = new Set(familyIn(rows, id));
         return rows.map((row) => {
           if (row.id === id) {
             return (row.saidThrough ?? 0) > through ? row : { ...read(row), seenAt };
           }
-          return family.has(row.id) && !row.askedAt && row.unread === true ? read(row) : row;
+          return family.has(row) && !row.askedAt && row.unread === true ? read(row) : row;
         });
       });
     },

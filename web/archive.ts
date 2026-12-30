@@ -1,5 +1,5 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { collectDescendants } from "../src/protocol.ts";
+import { currentHead, familyIn } from "../clients/pi-roam/agent-tree.ts";
 import { archiveEnds } from "../src/archive.ts";
 
 export type ArchivePlan = {
@@ -16,8 +16,7 @@ export function archivePlan(
   agent: AgentRow,
   working = false,
 ): ArchivePlan {
-  const ids = new Set(collectDescendants(agents, agent.id));
-  const family = agents.filter((row) => ids.has(row.id));
+  const family = familyIn(agents, agent.id);
   return {
     id: agent.id,
     name: agent.name,
@@ -28,7 +27,7 @@ export function archivePlan(
         (row) =>
           row.status === "running" || row.status === "waiting_approval" || row.pendingApprovals > 0,
       ),
-    canHide: !agents.some((row) => row.id === agent.parentId && row.id !== agent.id),
+    canHide: currentHead(agents, agent.id) !== undefined,
     ends: archiveEnds(family),
   };
 }

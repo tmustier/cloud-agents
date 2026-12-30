@@ -1,5 +1,5 @@
 import type { AgentRow } from "./agent-row.ts";
-import { ancestorsOf } from "./agent-tree.ts";
+import { currentHead, familyOf } from "./agent-tree.ts";
 
 type Row = Pick<AgentRow, "later" | "askedAt" | "needsAt" | "saidAt" | "seenAt">;
 
@@ -22,14 +22,9 @@ export function isPutOff(agent: Row, family: readonly Row[], now: number): boole
 
 /** `isPutOff` for an agent among all of them. */
 export function isPutOffIn(agents: readonly AgentRow[], agent: AgentRow, now = Date.now()): boolean {
-	return (
-		agent.later !== undefined &&
-		isPutOff(
-			agent,
-			agents.filter(({ id }) => id === agent.id || ancestorsOf(agents, id).includes(agent.id)),
-			now,
-		)
-	);
+	if (agent.later === undefined) return false;
+	const head = currentHead(agents, agent.id);
+	return head !== undefined && isPutOff(agent, familyOf(head), now);
 }
 
 /** Whether the time it was put off to has come, and the person has not looked at it since. */

@@ -16,7 +16,7 @@ import {
 } from "react";
 import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { ancestorsOf, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { currentHead, familyIn, familyOf, parentOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
@@ -939,10 +939,7 @@ export function Chat({
   );
   const putAway = useAskArchive();
   const bringBack = useBringBack(agents);
-  const family = useMemo(
-    () => agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id)),
-    [agents, id],
-  );
+  const family = useMemo(() => familyIn(agents, id), [agents, id]);
   const leaveTo = (next: string) => {
     if (narrow) {
       toPlace();
@@ -958,7 +955,7 @@ export function Chat({
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
-  const isHideable = agent !== undefined && !archived && ancestorsOf(agents, id).length === 0;
+  const isHideable = currentHead(agents, id) !== undefined;
   const isHidden = agent !== undefined && isPutOffIn(agents, agent);
   const laterItem = isHidden
     ? { name: "later", label: "Show in the list again", run: () => bringBack.show(id) }
@@ -1092,8 +1089,7 @@ export function Chat({
       ? []
       : [{ name: "started", label: "Show its agents", run: () => go(startedPath(id)) }]),
   ]);
-  const parent =
-    agent?.parentId === undefined ? undefined : agents.find((one) => one.id === agent.parentId);
+  const parent = parentOf(agents, id);
   const tracked = useMemo(() => {
     const node = nodes.get(id);
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
