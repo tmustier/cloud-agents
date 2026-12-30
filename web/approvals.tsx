@@ -162,6 +162,7 @@ async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Prom
         timing,
       ),
     ),
+    card.animate([{ backgroundColor: "var(--small-card)" }, {}], timing),
     card.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, pseudoElement: "::backdrop" }),
   ];
   await Promise.allSettled(moves.map(({ finished }) => finished));
@@ -270,6 +271,7 @@ export function ApprovalCard({
   const [refused, setRefused] = useState<Problem>();
   const narrow = useNarrow();
   const { card, isFull, fill, shrink } = useFullScreen(shell);
+  const [tools, setTools] = useState<HTMLElement | null>(null);
   const isPreview = editable !== undefined && narrow && !isFull;
   const isCut = isLong && !isFull && (narrow || !isOpen);
   const isTextWritten =
@@ -430,6 +432,7 @@ export function ApprovalCard({
                 from={from}
                 attached={valueOf("Attached")}
                 isCut={isCut}
+                tools={tools}
                 onOpen={() => setOpen(true)}
                 onChange={(next) => {
                   const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
@@ -539,6 +542,7 @@ export function ApprovalCard({
               </div>
             )}
           </div>
+          {isFull && editable !== undefined && <div ref={setTools} className="letter-bar" />}
         </section>
       )}
     </div>

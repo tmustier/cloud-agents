@@ -3758,6 +3758,7 @@ button.view-head:active,
 /* The browser's own look of a popover gives way: it is the card, as large as the screen above the keyboard. */
 .approval[data-full] {
   --under-card: var(--semantic-color-background-canvas);
+  --small-card: color-mix(in srgb, var(--fill) 60%, var(--semantic-color-background-canvas));
 
   position: fixed;
   inset: 0 0 auto;
@@ -3817,8 +3818,13 @@ button.view-head:active,
     flex: 1 0 auto;
   }
 
-  .letter-tools {
-    margin-inline: -16px;
+  /* An iPhone draws the text that is written in over what sticks to its end, so that this has a row of its own. */
+  > .letter-bar {
+    flex: none;
+  }
+
+  .letter-bar > .letter-tools {
+    position: static;
     padding: 2px 8px;
     border-block-start: var(--line);
     border-block-end: 0;
@@ -3833,8 +3839,9 @@ button.view-head:active,
   outline: none;
 }
 
+/* An iPhone shows it behind its status bar, its keyboard and Safari's own bar, and keeps a darker one there for a while. */
 .approval::backdrop {
-  background: rgb(0 0 0 / 25%);
+  background: var(--semantic-color-background-canvas);
 }
 
 @media (width >= 860px) {
@@ -4202,6 +4209,7 @@ button.view-head:active,
 
 .letter-address > span {
   flex: 1;
+  padding-inline-start: 12px;
   max-block-size: 3lh;
   min-inline-size: 0;
   overflow: auto;
