@@ -130,3 +130,42 @@ it("reads the watches for a large family in as few queries as for a single agent
   observed.mockRestore();
   expect(calls).toBe(single);
 });
+
+it("leaves a pinned and scheduled restored grandchild active across an archived parent", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+    const state = nodeState("control");
+    const control = new Control(state, env);
+    const spawn = (id: string, parentId?: string) =>
+      control.spawnAgent({
+        id,
+        owner,
+        requester: owner,
+        name: id,
+        task: "plan",
+        model: "test",
+        parentId,
+        status: "idle",
+        workspaceSharing: "private",
+      });
+    spawn("a");
+    spawn("b", "a");
+    spawn("c", "b");
+    expect(control.archiveAgentTree(owner, "b").archived).toEqual(["c", "b"]);
+    vi.setSystemTime(Date.now() + 10 * 86_400_000);
+    control.restoreAgents(owner, ["c"]);
+    control.pinAgent(owner, "c", true);
+    const nextAt = Date.now() + 5000;
+    control.setSchedules(owner, "c", [
+      { id: "daily", message: "run", nextAt, time: { once: nextAt } },
+    ]);
+    expect(await control.archiveQuiet(owner)).toEqual(["a"]);
+    expect(control.listAgents(owner)).toMatchObject([
+      { id: "c", pinned: true, schedules: [{ id: "daily" }] },
+    ]);
+    expect(control.archivePlan(owner, "a").ends).toEqual(["schedule:c:daily"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

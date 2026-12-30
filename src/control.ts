@@ -3506,11 +3506,11 @@ export class Control extends DurableObject<Env> {
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
-    const archived = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt).flatMap(
-      (root) => this.archiveAgentTree(owner, root).archived,
-    );
-    for (const id of archived) {
-      if (this.agent(owner, id)?.portals !== undefined) {
+    const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
+    const archived = quiet.map(({ id }) => id);
+    this.#markArchived(owner, archived);
+    for (const { id, portals } of quiet) {
+      if (portals !== undefined) {
         await exports.Agent.getByName(id).closePortals();
       }
     }
@@ -3821,6 +3821,11 @@ export class Control extends DurableObject<Env> {
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
+    this.#markArchived(owner, tree);
+    return { archived: tree, busy: [] };
+  }
+
+  #markArchived(owner: string, tree: ReadonlyArray<string>): void {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
@@ -3831,7 +3836,6 @@ export class Control extends DurableObject<Env> {
       );
       this.#listChanges.change(id);
     }
-    return { archived: [...tree], busy: [] };
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
