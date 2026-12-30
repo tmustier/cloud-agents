@@ -32,9 +32,9 @@ export const repliesTo = (agent: string): Replies => known().get(agent) ?? NONE;
 /** Keeps what `change` makes of the replies to `agent`, for the chat, for Focus and for after a reload. */
 export function changeReplies(agent: string, change: (before: Replies) => Replies): void {
   const next = change(repliesTo(agent));
-  const isEmpty = [next.picked, next.looks, next.words].every(
-    (part) => Object.keys(part).length === 0,
-  );
+  const isEmpty =
+    next.at === undefined &&
+    [next.picked, next.looks, next.words].every((part) => Object.keys(part).length === 0);
   if (isEmpty) {
     known().delete(agent);
     dropUnsent(KIND + agent);

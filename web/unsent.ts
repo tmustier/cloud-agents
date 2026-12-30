@@ -15,7 +15,11 @@ export function namesIn(storage: Storage): Array<string> {
 export const isUnsent = (name: string): boolean => name.startsWith(PREFIX);
 
 export function putUnsent(name: string, value: unknown): void {
-  const json = JSON.stringify(value);
+  putUnsentJson(name, JSON.stringify(value));
+}
+
+/** Like `putUnsent`, when the tab already encoded the value for its own copy. */
+export function putUnsentJson(name: string, json: string): void {
   try {
     localStorage.setItem(PREFIX + name, json);
   } catch {

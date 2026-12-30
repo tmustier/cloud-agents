@@ -484,7 +484,9 @@ function SignIn({
       return;
     }
     const timer = setInterval(() => {
-      api.loginStep(id).then(setStep, (error: unknown) => setProblem(problemOf(error)));
+      if (!document.hidden) {
+        api.loginStep(id).then(setStep, (error: unknown) => setProblem(problemOf(error)));
+      }
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [id, isPolled]);

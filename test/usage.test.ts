@@ -9,7 +9,13 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
-import { bookJudgeSpent, countHistory, usageByModel, UsageLedger } from "../src/usage.ts";
+import {
+  bookJudgeSpent,
+  countHistory,
+  historyCounts,
+  usageByModel,
+  UsageLedger,
+} from "../src/usage.ts";
 import type { AgentUsage, ModelUsage } from "../src/usage.ts";
 import { nodeSql } from "./node-sql.ts";
 
@@ -185,4 +191,51 @@ it("keeps what the live release spent on judging in an agent's totals, and off e
   expect(await totals()).toMatchObject({ [HAIKU]: { input: 41, output: 510, cost: 0.75 } });
   ledger.record(agent, await totals(), START);
   expect(ledger.report("ada", 1, START).rows).toMatchObject([{ input: 1, output: 10, cost: 0.5 }]);
+});
+
+it("counts only new tool results on the next visit, including after a restart or an interrupted read", async () => {
+  const kept = new Map<string, unknown>();
+  let writes = 0;
+  const kv = {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As with SyncKvStorage, the caller names what is stored.
+    get: <T>(key: string) => structuredClone(kept.get(key)) as T | undefined,
+    put: (key: string, value: unknown) => {
+      writes++;
+      kept.set(key, structuredClone(value));
+    },
+  };
+  const read: Array<number> = [];
+  const count = (through: number, fail = false) =>
+    historyCounts(kv, async function* (after) {
+      for (let id = after + 1; id <= through; id++) {
+        read.push(id);
+        yield [
+          {
+            id,
+            model: [
+              {
+                role: "toolResult",
+                toolName: "read",
+                toolCallId: String(id),
+                timestamp: id,
+                isError: false,
+                content: [{ type: "text", text: "abc" }],
+              },
+            ],
+          },
+        ];
+        if (fail) {
+          throw new Error("Interrupted");
+        }
+      }
+    });
+  expect((await count(999)).tools.get("read")).toMatchObject({ calls: 1000, characters: 3000 });
+  read.length = 0;
+  await count(999);
+  expect(read).toEqual([]);
+  expect(writes).toBe(1);
+  await expect(count(1001, true)).rejects.toThrow("Interrupted");
+  expect((await count(1001)).tools.get("read")).toMatchObject({ calls: 1002, characters: 3006 });
+  expect(read).toEqual([1000, 1000, 1001]);
+  expect(writes).toBe(2);
 });

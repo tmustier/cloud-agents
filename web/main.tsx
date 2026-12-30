@@ -57,11 +57,11 @@ import {
 import { note } from "./note.ts";
 import { followRecording } from "./recording.ts";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
-import { Palette } from "./palette.tsx";
+import { Palette, useListNeeded } from "./palette.tsx";
 import { ignoreRounds, stirClouds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
-import { timelineOf } from "./scheduled.ts";
+import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { wasBootedFresh } from "./kept.ts";
@@ -276,13 +276,19 @@ function Page() {
     }
   }, [liveBusy, route.id, listVersion, agents, withAnswered, refresh]);
   const approvals = useMemo<Approvals>(() => {
+    if (rawApprovals.waiting.length === 0 && rawApprovals.problem === undefined) {
+      return rawApprovals;
+    }
     const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
     return {
-      waiting: rawApprovals.waiting.filter(
-        (approval) =>
-          asking.has(approval.agentId) &&
-          !sent.has(`${approval.agentId}/${approval.taskId}/${approval.key}`),
-      ),
+      waiting:
+        rawApprovals.waiting.length === 0
+          ? rawApprovals.waiting
+          : rawApprovals.waiting.filter(
+              (approval) =>
+                asking.has(approval.agentId) &&
+                !sent.has(`${approval.agentId}/${approval.taskId}/${approval.key}`),
+            ),
       problem: asking.size > 0 ? rawApprovals.problem : undefined,
     };
   }, [agents, rawApprovals, sent]);
@@ -341,7 +347,10 @@ function Page() {
     agents !== undefined && problem === undefined,
   );
   const { sections, now } = useSections(agents);
-  const needing = agents === undefined ? undefined : countNeeding(agents, now);
+  const needing = useMemo(
+    () => (agents === undefined ? undefined : countNeeding(agents, now)),
+    [agents, now],
+  );
   useBadge(problem?.signedOut === true ? 0 : needing);
   const [focusAt, setFocusAt] = useState<string>();
   const [dismissed, setDismissed] = useState(NOTHING);
@@ -361,24 +370,25 @@ function Page() {
       ).filter(({ key }) => !dismissed.has(key)),
     [sections, approvals.waiting, presses, now, dismissed],
   );
-  const inPlay = sections.filter(({ name: one }) => one !== "done" && one !== "shared");
+
   const counts = useMemo(
     () => ({
       focus: items.length,
-      threads: inPlay.reduce((sum, { nodes }) => sum + nodes.length, 0),
-      scheduled: timelineOf(agents ?? [], now).reduce(
-        (sum, { entries, isFolded }) => sum + (isFolded ? 0 : entries.length),
-        0,
-      ),
+      threads: sections
+        .filter(({ name }) => name !== "done" && name !== "shared")
+        .reduce((sum, { nodes }) => sum + nodes.length, 0),
+      scheduled: scheduledCount(agents ?? [], now),
     }),
-    [items, inPlay, agents, now],
+    [items.length, sections, agents, now],
   );
   useOpensOnFocus(items, agents !== undefined, listVersion);
   useMediaAhead(items, focusAt);
   const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const isReady = agents !== undefined || problem !== undefined;
+  const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
   const isOver = route.place === undefined;
   const isInside = route.path !== "/";
-  useOpening(agents !== undefined || problem !== undefined);
+  useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {
     if (hasAgents) {
@@ -397,10 +407,19 @@ function Page() {
         : undefined,
   );
   const menu = useMenu(main, narrow && !isOver);
-  const working = sections
-    .filter(({ name: one }) => one === "working" || one === "pinned")
-    .flatMap(({ nodes }) => nodes)
-    .filter((node) => familyOf(node).some(({ status }) => status === "running"));
+  const working = useMemo(
+    () =>
+      sections
+        .filter(({ name: one }) => one === "working" || one === "pinned")
+        .flatMap(({ nodes }) => nodes)
+        .filter((node) => familyOf(node).some(({ status }) => status === "running"))
+        .map((node) => node.agent.name),
+    [sections],
+  );
+  const projects = useMemo(
+    () => (under === "focus" ? projectsIn(sections) : []),
+    [sections, under],
+  );
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
   const menuState = useMemo(() => ({ isOpen: menu.isOpen, mood }), [menu.isOpen, mood]);
@@ -413,8 +432,8 @@ function Page() {
           <FocusView
             items={items}
             agents={agents ?? []}
-            working={working.map((node) => node.agent.name)}
-            projects={projectsIn(sections)}
+            working={working}
+            projects={projects}
             models={models}
             approvals={approvals}
             problem={problem}
@@ -467,17 +486,21 @@ function Page() {
             <MenuCloud needs={items.length} onPress={menu.toggle} />
           </>
         )}
-        <AgentList
-          agents={agents}
-          approvals={approvals}
-          models={models}
-          problem={problem}
-          selected={route.id}
-          isInSight={!narrow || !isInside}
-          counts={counts}
-          onMenu={menu.toggle}
-          refresh={refresh}
-        />
+        {(keepList || under === "threads") && (
+          <AgentList
+            agents={agents}
+            approvals={approvals}
+            models={models}
+            problem={problem}
+            selected={route.id}
+            isInSight={!narrow || !isInside}
+            counts={counts}
+            current={sections}
+            now={now}
+            onMenu={menu.toggle}
+            refresh={refresh}
+          />
+        )}
         {under !== "threads" && (
           <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
             <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>

@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { costText, dayText } from "./figure-text.ts";
 import { isIn } from "./usage-model.ts";
 import type { Span } from "./usage-model.ts";
 
 export const spanText = ({ from, to }: Span): string =>
   from === to ? `on ${dayText(from)}` : `from ${dayText(from)} to ${dayText(to)}`;
+
+const NO_PARTS: ReadonlyArray<{ key: string; name: string }> = [];
 
 type Spent = { day: string; cost: number; part?: string };
 
@@ -15,7 +17,7 @@ type Spent = { day: string; cost: number; part?: string };
 export function Days({
   days,
   rows,
-  parts = [],
+  parts = NO_PARTS,
   span,
   onPress,
 }: {
@@ -27,10 +29,29 @@ export function Days({
 }) {
   const [inspecting, inspect] = useState<string>();
   const dragged = useRef(false);
-  const byDay = Map.groupBy(rows, ({ day }) => day);
-  const sum = (of: ReadonlyArray<Spent>) => of.reduce((all, { cost }) => all + cost, 0);
-  const totals = new Map(Array.from(byDay, ([day, own]) => [day, Math.max(0, sum(own))]));
-  const most = Math.max(...totals.values(), 0);
+  const { columns, most } = useMemo(() => {
+    const byDay = Map.groupBy(rows, ({ day }) => day);
+    const sum = (of: ReadonlyArray<Spent>) => of.reduce((all, { cost }) => all + cost, 0);
+    const totals = new Map(Array.from(byDay, ([day, own]) => [day, Math.max(0, sum(own))]));
+    const most = Math.max(...totals.values(), 0);
+    const columns = days.map((day) => {
+      const own = byDay.get(day) ?? [];
+      const total = totals.get(day) ?? 0;
+      const of = parts
+        .map(({ key, name }) => ({
+          key,
+          name,
+          cost: sum(own.filter(({ part }) => part === key)),
+        }))
+        .filter(({ cost }) => cost > 0);
+      const label = [
+        `${dayText(day)}: ${costText(total)}`,
+        ...(of.length > 1 ? of.map(({ name, cost }) => `${name} ${costText(cost)}`) : []),
+      ].join(", ");
+      return { day, total, of, label };
+    });
+    return { columns, most };
+  }, [days, rows, parts]);
   return (
     <div className="daily">
       {inspecting !== undefined && <div className="day-detail">{inspecting}</div>}
@@ -60,20 +81,7 @@ export function Days({
         onPointerCancel={() => inspect(undefined)}
         onPointerUp={() => inspect(undefined)}
       >
-        {days.map((day) => {
-          const own = byDay.get(day) ?? [];
-          const total = totals.get(day) ?? 0;
-          const of = parts
-            .map(({ key, name }) => ({
-              key,
-              name,
-              cost: sum(own.filter(({ part }) => part === key)),
-            }))
-            .filter(({ cost }) => cost > 0);
-          const label = [
-            `${dayText(day)}: ${costText(total)}`,
-            ...(of.length > 1 ? of.map(({ name, cost }) => `${name} ${costText(cost)}`) : []),
-          ].join(", ");
+        {columns.map(({ day, total, of, label }) => {
           return (
             <button
               key={day}

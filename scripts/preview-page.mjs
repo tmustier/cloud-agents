@@ -12,9 +12,11 @@ import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
+import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
 import { sinceAsked } from "../src/since-asked.ts";
+import { earlierContextOf } from "../src/earlier-context.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
@@ -181,6 +183,11 @@ const agents = [
   agent("sydney-itinerary", "Two days in Sydney", 3 * MINUTE, {
     project: inProject("p-trip"),
     task: "Plan Mon 28 and Tue 29 Dec around Bondi, the harbour, and Surry Hills.",
+  }),
+  agent("radar-filters", "Radar map filters", 6 * MINUTE, {
+    repo: APP,
+    task: "Build an interactive radar map view for our weather stations with rainfall intensity, station popups, and quick filters by region so we can compare coastal and inland towns.",
+    activity: "Added walking-time & region filters and clustered overlapping pins",
   }),
   agent("devloop", "overnight-devloop", 2 * MINUTE, {
     repo: APP,
@@ -1295,6 +1302,97 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       ),
     ];
   }
+  if (id === "radar-filters") {
+    const entries = [said(1, task, start - 20 * MINUTE, { author: owner ?? "ada" })];
+    let nextId = 2;
+    for (let step = 0; step < 6; step += 1) {
+      const callId = `r1-${step}`;
+      entries.push(
+        {
+          id: nextId++,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId,
+              name: "read",
+              arguments: { path: `src/radar-${step}.ts` },
+            },
+          ],
+          at: start - 19 * MINUTE + step * 5000,
+        },
+        {
+          id: nextId++,
+          role: "tool",
+          parts: [
+            {
+              type: "tool_result",
+              callId,
+              name: "read",
+              text: `export const station${step} = true;`,
+              isError: false,
+              durationMs: 40,
+            },
+          ],
+          at: start - 19 * MINUTE + step * 5000 + 1000,
+        },
+      );
+    }
+    entries.push(
+      answered(
+        nextId++,
+        "Built the interactive radar map view with live rainfall intensity, station popups, and region filters for coastal and inland towns.",
+        start - 12 * MINUTE,
+      ),
+      said(
+        nextId++,
+        "Also add a 5 / 10 / 20 minute storm-arrival filter from each station and cluster nearby pins on narrow phone screens so labels never overlap when zoomed out.",
+        start - 8 * MINUTE,
+        { author: owner ?? "ada" },
+      ),
+    );
+    for (let step = 0; step < 30; step += 1) {
+      const callId = `r2-${step}`;
+      entries.push(
+        {
+          id: nextId++,
+          role: "assistant",
+          parts: [
+            {
+              type: "tool_call",
+              callId,
+              name: step % 3 === 0 ? "edit" : "read",
+              arguments: { path: `web/radar/layer-${step}.ts` },
+            },
+          ],
+          at: start - 7 * MINUTE + step * 5000,
+        },
+        {
+          id: nextId++,
+          role: "tool",
+          parts: [
+            {
+              type: "tool_result",
+              callId,
+              name: step % 3 === 0 ? "edit" : "read",
+              text: step % 3 === 0 ? "Edited." : `export const layer${step} = {};`,
+              isError: false,
+              durationMs: 55,
+            },
+          ],
+          at: start - 7 * MINUTE + step * 5000 + 1000,
+        },
+      );
+    }
+    entries.push(
+      answered(
+        nextId,
+        "Added the **5 / 10 / 20 minute** storm-arrival filter and clustered nearby station pins on narrow phone screens so labels stay readable when zoomed out.\n\n**Checked:**\n- Zoomed from country to neighbourhood level at 390px width with zero overlapping labels.\n- Verified filter chip counts match active stations.",
+        updatedAt,
+      ),
+    );
+    return entries;
+  }
   if (id === "parish") {
     const showed = (at, type, name) => [
       {
@@ -1638,6 +1736,41 @@ if (many > 0) {
       }),
     );
   }
+}
+const listChanges = new ListChanges();
+const lastRows = new Map();
+let lastApprovals;
+let approvalsVersion = 0;
+function listSince(since) {
+  const rows = new Map(agents.map((one) => [one.id, withEnd(one)]));
+  for (const [id, row] of rows) {
+    const now = JSON.stringify(row);
+    if (lastRows.get(id) !== now) {
+      listChanges.change(id);
+      lastRows.set(id, now);
+    }
+  }
+  for (const id of lastRows.keys()) {
+    if (!rows.has(id)) {
+      listChanges.change(id);
+      lastRows.delete(id);
+    }
+  }
+  const pending = JSON.stringify(approvals);
+  if (pending !== lastApprovals) {
+    approvalsVersion++;
+    lastApprovals = pending;
+  }
+  const [from, approvalsAt] = since?.split("/") ?? [];
+  const { cursor, ids } = listChanges.since(from);
+  const removed = ids?.filter((id) => !rows.has(id));
+  return {
+    cursor: `${cursor}/${approvalsVersion}`,
+    ...(ids !== undefined && { delta: true }),
+    ...(removed?.length && { removed }),
+    agents: ids === undefined ? [...rows.values()] : ids.flatMap((id) => rows.get(id) ?? []),
+    ...((ids === undefined || String(approvalsVersion) !== approvalsAt) && { approvals }),
+  };
 }
 let timesRead = 0;
 const goOn = () => {
@@ -2189,7 +2322,23 @@ const READS = {
     sent: one.id === "parish" ? SENT : [],
   }),
   files: () => ["README.md", "src/alerts.ts", "src/alerts.test.ts"],
-  entries: () => ({ entries: [] }),
+  entries: (one, _body, query) => {
+    const all = entriesOf(one);
+    const through = Number(query?.get("through"));
+    const older = Number.isFinite(through) ? all.filter((entry) => entry.id <= through) : all;
+    const size = 50;
+    const start = Math.max(0, older.length - size);
+    const entries = older.slice(start);
+    const before = older.slice(0, start);
+    const earlier = before.at(-1)?.id;
+    return {
+      entries,
+      ...(earlier !== undefined && {
+        earlier,
+        ...earlierContextOf(before, entries[0], one.parentId !== undefined),
+      }),
+    };
+  },
 };
 const WRITES = {
   skip: (one, { ids }) => {
@@ -2309,13 +2458,32 @@ const WRITES = {
     Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
 };
 
+function snapshotOf(one) {
+  const all = entriesOf(one);
+  if (one.id === "long" || all.length <= 50) {
+    return { type: "snapshot", entries: all, live: live(one.id) };
+  }
+  const start = all.length - 50;
+  const entries = all.slice(start);
+  const before = all.slice(0, start);
+  const earlier = before.at(-1)?.id;
+  return {
+    type: "snapshot",
+    entries,
+    ...(earlier !== undefined && {
+      earlier,
+      ...earlierContextOf(before, entries[0], one.parentId !== undefined),
+    }),
+    live: live(one.id),
+  };
+}
+
 function stream(one, response) {
   response.writeHead(200, { "content-type": "text/event-stream" });
   const open = readers.get(one.id) ?? new Set();
   readers.set(one.id, open.add(response));
   response.on("close", () => open.delete(response));
-  const event = { type: "snapshot", entries: entriesOf(one), live: live(one.id) };
-  response.write(`data: ${JSON.stringify(event)}\n\n`);
+  response.write(`data: ${JSON.stringify(snapshotOf(one))}\n\n`);
 }
 
 const BEARER = 'added to HTTPS requests to registry.npmjs.org as "Authorization: Bearer {secret}"';
@@ -2824,7 +2992,7 @@ async function answer(method, path, body, query) {
   }
   if (kind === "list") {
     goOn();
-    return { agents: agents.map(withEnd), approvals };
+    return listSince(query.get("since"));
   }
   if (kind === "approvals") {
     if (method === "POST" && body.reason?.includes("fail")) {
@@ -2899,7 +3067,7 @@ async function answer(method, path, body, query) {
   ) {
     return undefined;
   }
-  const answer = await does(one, body);
+  const answer = await does(one, body, query);
   if (action === "messages" && body.sendsDraft === true) {
     drafts.get(id)?.delete(body.draftRevision);
   }
@@ -3034,9 +3202,7 @@ const serve = async (request, response) => {
     const readOne = agents.find((one) => one.id === read);
     if (readOne !== undefined) {
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({ type: "snapshot", entries: entriesOf(readOne), live: live(readOne.id) }),
-      );
+      response.end(JSON.stringify(snapshotOf(readOne)));
       return;
     }
     const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];

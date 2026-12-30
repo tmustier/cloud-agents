@@ -16,7 +16,6 @@ import type {
   CredentialStore,
   ImageContent,
   Provider,
-  ToolCall,
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
@@ -139,8 +138,8 @@ import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./out
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { DESKTOP_ASLEEP, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import { readFleet } from "./fleet";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
@@ -152,7 +151,7 @@ import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
-import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
+import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -182,6 +181,7 @@ import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
   storedBlock,
+  hasAssistantEntry,
   imageBytes,
   imageData,
   imagesExtension,
@@ -218,7 +218,7 @@ import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { agyLimits, limitsIn, plansLine, providerWithHeaders } from "./plan-limits";
+import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
 import { blockingCompaction, providerWithBriefSummaries } from "./brief-summaries";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
@@ -237,7 +237,7 @@ import {
   selectModel,
 } from "./models";
 import { slackEscape } from "./slack";
-import { failedRun, replyQueue } from "./replies";
+import { failedRun, INDEX_OUTSTANDING, OUTSTANDING, replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
@@ -264,10 +264,6 @@ import {
   explainReason,
   explainRunFailure,
   hostKeptStopping,
-  collectDescendants,
-  formatFleetTree,
-  withoutFinished,
-  isAgentBusy,
   taskMessageId,
 } from "./protocol";
 import type {
@@ -282,9 +278,12 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { EntryView } from "./entry-view";
 import { lastSaid } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
+import { earlierContext } from "./earlier-context";
+import type { EarlierContext } from "./earlier-context";
 import {
   TimelineFeed,
   toTimelineEntries,
@@ -311,7 +310,7 @@ import {
   runnerDoName,
 } from "./runner-protocol";
 import { saidIn } from "./said";
-import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
+import { bookJudgeSpent, historyCounts, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
@@ -389,6 +388,12 @@ const notRun = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
   isError: true,
 });
+
+async function* toTimelineEntryStream(rows: AsyncIterable<EntryRecord>) {
+  for await (const entry of rows) {
+    yield* toTimelineEntries([entry]);
+  }
+}
 
 export const ChildResult = defineSignal({
   name: "agent.child_result",
@@ -958,7 +963,8 @@ export class Agent extends DurableObject<Env> {
           );
           return { connectors, problems, tools: extensions.flatMap(({ tools }) => tools ?? []) };
         };
-        let found = await connectAgain();
+        const [connected, providers] = await Promise.all([connectAgain(), this.#ownProviders()]);
+        let found = connected;
         this.#connectAgain = async () => {
           found = await connectAgain();
         };
@@ -1235,7 +1241,7 @@ export class Agent extends DurableObject<Env> {
               }
             },
           );
-        await this.#learnProviders();
+        await this.#learnProviders(providers);
         const instrumented = instrument({
           models: this.#models,
           registry: this.registry,
@@ -1264,6 +1270,10 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        const clearViews = () => {
+          this.#lastSaid.clear();
+          this.#sinceAsked.clear();
+        };
         let lastFailure: number | undefined;
         const rememberFailure = (
           failure: { taskId: number; inputs: ReadonlyArray<number> } | undefined,
@@ -1280,6 +1290,14 @@ export class Agent extends DurableObject<Env> {
         };
         pi.observeCommits({
           advance: ({ changes }) => {
+            if (
+              changes.some(
+                (change) =>
+                  change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID,
+              )
+            ) {
+              clearViews();
+            }
             this.#afterFailedRun.observe(changes);
             rememberFailure(failedRun(changes));
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
@@ -1287,7 +1305,7 @@ export class Agent extends DurableObject<Env> {
               showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
             }
           },
-          end: () => {},
+          end: clearViews,
         });
         const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
         rememberFailure(live?.runFailure);
@@ -1388,6 +1406,7 @@ export class Agent extends DurableObject<Env> {
 				slack_thread_ts TEXT,
 				created_at INTEGER NOT NULL,
 				delivered_at INTEGER)`);
+      this.ctx.storage.sql.exec(INDEX_OUTSTANDING);
       const columns = new Set(
         this.ctx.storage.sql
           .exec<{ name: string }>("PRAGMA table_info(pending_replies)")
@@ -1417,8 +1436,7 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
-  async #learnProviders(): Promise<void> {
+  async #ownProviders(): Promise<OwnProviders> {
     const { kv } = this.ctx.storage;
     const last = kv.get<OwnProviders>("ownProviders");
     const own = await ownProvidersFrom(async () => {
@@ -1428,7 +1446,12 @@ export class Agent extends DurableObject<Env> {
     if (JSON.stringify(own) !== JSON.stringify(last ?? NO_PROVIDERS)) {
       kv.put("ownProviders", own);
     }
-    const providers = await withOwn(modelProviders(), own);
+    return own;
+  }
+
+  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
+  async #learnProviders(known?: OwnProviders): Promise<void> {
+    const providers = await withOwn(modelProviders(), known ?? (await this.#ownProviders()));
     for (const provider of providers) {
       this.#models.setProvider(this.#wrapProvider(provider));
     }
@@ -1523,10 +1546,12 @@ export class Agent extends DurableObject<Env> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        const tools = await control.connectorCatalog();
-        const connectors = await control.connectorList();
-        // A Control from before 30 December 2026 can't say.
-        const problems = await control.connectorProblems().catch(() => []);
+        const [tools, connectors, problems] = await Promise.all([
+          control.connectorCatalog(),
+          control.connectorList(),
+          // A Control from before 30 December 2026 can't say.
+          control.connectorProblems().catch(() => []),
+        ]);
         return { catalog: agentCatalog(tools, connectors), connectors, problems };
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -2612,31 +2637,10 @@ export class Agent extends DurableObject<Env> {
         execute: async (rawArgs) => {
           const owner = await this.#owner();
           const control = this.#controlFor(owner);
-          const [rows, { plans }] = await Promise.all([
-            control.listAgents(owner),
-            control.planLimits(owner),
-          ]);
-          const all = formatFleetTree(rows);
-          const listsAll = isJsonObject(rawArgs) && rawArgs["finished"] === true;
-          const tree = listsAll
-            ? all.map((entry) => ({ ...entry, finished: 0 }))
-            : withoutFinished(all, self);
-          const agents = tree
-            .map(({ agent: a, depth, finished }) => {
-              const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
-              const indent = "  ".repeat(depth);
-              const sandboxTag = a.sandbox ? " sandbox:on" : "";
-              const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
-              const selfTag = a.id === self ? " (you)" : "";
-              const wakeTag = [
-                a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
-                a.watches === undefined ? "" : ` watches:${a.watches.length}`,
-              ].join("");
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}${over}`;
-            })
-            .join("\n");
-          const left = plansLine(plans);
-          const text = [left, agents || "No agents."].filter(Boolean).join("\n\n");
+          const text = await readFleet(control, owner, {
+            self,
+            finished: isJsonObject(rawArgs) && rawArgs["finished"] === true,
+          });
           return { output: [{ type: "text", text }] };
         },
       },
@@ -5248,15 +5252,16 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async *#entriesBack(): AsyncGenerator<EntryRecord> {
-    let max: EntryId | undefined;
+  async *#entriesBack(from?: number): AsyncGenerator<EntryRecord> {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+    let max: EntryId | undefined = from === undefined ? undefined : (from as EntryId);
     for (;;) {
-      const { items } = await this.harness
+      const { items, next } = await this.harness
         .session()
         .entries(max === undefined ? {} : { maxEntryId: max }, TIMELINE_PAGE);
       yield* items;
       const oldest = items.at(-1);
-      if (oldest === undefined) {
+      if (oldest === undefined || next === undefined) {
         return;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
@@ -5268,7 +5273,7 @@ export class Agent extends DurableObject<Env> {
   async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     let last = after;
     for (;;) {
-      const { items } = await this.harness.session().entries(
+      const { items, next } = await this.harness.session().entries(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
         { minEntryId: (last + 1) as EntryId, order: "ascending" },
         TIMELINE_PAGE,
@@ -5278,17 +5283,18 @@ export class Agent extends DurableObject<Env> {
         return;
       }
       yield items;
+      if (next === undefined) {
+        return;
+      }
       last = Number(newest.id);
     }
   }
 
   async usage(): Promise<AgentUsage> {
     const { models } = await (await this.harness.pi()).usage(BACKGROUND_CONTEXT);
-    const requests = new Map<string, number>();
-    const tools = new Map<string, AgentUsage["tools"][number]>();
-    for await (const entries of this.#history()) {
-      countHistory(entries, requests, tools);
-    }
+    const { requests, tools } = await historyCounts(this.ctx.storage.kv, (after) =>
+      this.#history(after),
+    );
     const usage: AgentUsage = {
       models: Object.entries(usageByModel(models)).map(([model, used]) => ({
         model,
@@ -5316,14 +5322,46 @@ export class Agent extends DurableObject<Env> {
   /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
   async sessionRows(after: number): Promise<SessionPage> {
     if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
-      return { messages: [], toolCalls: [], through: after };
+      return { messages: [], toolCalls: [], through: after, complete: true };
     }
-    const { items } = await this.harness.session().entries(
+    const { items, next } = await this.harness.session().entries(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
       { minEntryId: (after + 1) as EntryId, order: "ascending" },
       TIMELINE_PAGE,
     );
-    return { ...rowsOf(items), through: Number(items.at(-1)?.id ?? after) };
+    return {
+      ...rowsOf(items),
+      through: Number(items.at(-1)?.id ?? after),
+      complete: next === undefined,
+    };
+  }
+
+  async #earlierContext(
+    entries: ReadonlyArray<TimelineEntry>,
+    earlier: number | undefined,
+  ): Promise<EarlierContext> {
+    if (earlier === undefined) {
+      return {};
+    }
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const isHelper = record?.parentId !== undefined;
+    const fromStart = async function* (pages: AsyncIterable<ReadonlyArray<EntryRecord>>) {
+      for await (const page of pages) {
+        for (const entry of page) {
+          if (Number(entry.id) > earlier) {
+            return;
+          }
+          yield* toTimelineEntries([entry]);
+        }
+      }
+    };
+    return earlierContext(
+      entries[0],
+      earlier,
+      isHelper,
+      fromStart(this.#history()),
+      toTimelineEntryStream(this.#entriesBack(earlier)),
+    );
   }
 
   /** The newest entries and live state as a single snapshot, without holding a stream open. */
@@ -5331,14 +5369,22 @@ export class Agent extends DurableObject<Env> {
     const watch = await this.harness.session().watch();
     try {
       const event = new TimelineFeed().snapshot(watch.value);
-      return { ...event, live: await this.#withTimes(event.live) };
+      const [live, context] = await Promise.all([
+        this.#withTimes(event.live),
+        this.#earlierContext(event.entries, event.earlier),
+      ]);
+      return { ...event, ...context, live };
     } finally {
       await watch.stop();
     }
   }
 
   /** What was last asked of this agent, however long ago, and what came of it. */
-  async sinceAsked(): Promise<SinceAsked> {
+  sinceAsked(): Promise<SinceAsked> {
+    return this.#sinceAsked.get();
+  }
+
+  readonly #sinceAsked = new EntryView(async () => {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     const entries = this.#entriesBack();
     const newestFirst = async function* () {
@@ -5346,25 +5392,30 @@ export class Agent extends DurableObject<Env> {
         yield* toTimelineEntries([entry]);
       }
     };
-    return await sinceAsked(newestFirst(), record?.parentId !== undefined);
-  }
+    return sinceAsked(newestFirst(), record?.parentId !== undefined);
+  });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
-  async timelineStream(): Promise<ReadableStream<Uint8Array>> {
+  async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
     const watch = await this.harness.session().watch();
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
-    const feed = new TimelineFeed();
+    const feed = new TimelineFeed(argumentDeltas);
     let sent = Promise.resolve();
     /** Keeps the order of events, some of which wait for the times of their calls. */
     const send = (event: TimelineEvent): Promise<void> => {
       sent = sent
         .then(async () => {
-          const told =
-            event.live === undefined
-              ? event
-              : { ...event, live: await this.#withTimes(event.live) };
+          const context =
+            event.type === "snapshot"
+              ? await this.#earlierContext(event.entries, event.earlier)
+              : undefined;
+          const told = {
+            ...event,
+            ...context,
+            ...(event.live !== undefined && { live: await this.#withTimes(event.live) }),
+          };
           await writer.write(encoder.encode(`data: ${JSON.stringify(told)}\n\n`));
         })
         .catch(() => {});
@@ -5423,7 +5474,8 @@ export class Agent extends DurableObject<Env> {
       { maxEntryId: through as EntryId },
       TIMELINE_PAGE + 1,
     );
-    return toTimelinePage(items, TIMELINE_PAGE);
+    const page = toTimelinePage(items, TIMELINE_PAGE);
+    return { ...page, ...(await this.#earlierContext(page.entries, page.earlier)) };
   }
 
   /** The durable task whose settled result the reader opened. */
@@ -5517,11 +5569,11 @@ export class Agent extends DurableObject<Env> {
   /** The agents below this one that are still at work, and those with it that wait, which keep it from being archived. */
   async #archiveOnceDone(owner: string): Promise<{ busy: Array<string>; waiting: Array<string> }> {
     const ctrl = this.#controlFor(owner);
-    const rows = await ctrl.listAgents(owner, true);
-    const below = new Set(collectDescendants(rows, this.#selfId()));
-    below.delete(this.#selfId());
-    const busy = rows.filter(({ id, status }) => below.has(id) && isAgentBusy(status));
-    const waiting = await ctrl.waitingIn(owner, this.#selfId());
+    const self = this.#selfId();
+    const plan = await ctrl.archivePlan(owner, self);
+    const busy = plan.members.filter((member) => member.id !== self && member.busy);
+    // Control from before the rollout returns only members and ends.
+    const waiting = "waiting" in plan ? plan.waiting : await ctrl.waitingIn(owner, self);
     if (busy.length + waiting.length === 0) {
       this.ctx.storage.kv.put("archiveOnceDone", true);
     }
@@ -5552,14 +5604,14 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The answer to the last message, and when the conversation last grew. */
-  async #lastSaid() {
+  readonly #lastSaid = new EntryView(async () => {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     return lastSaid(items);
-  }
+  });
 
   /** What it last told its owner, for what answers their questions about their threads. */
   async lastAnswer(): Promise<string | undefined> {
-    return (await this.#lastSaid()).answer?.text;
+    return (await this.#lastSaid.get()).answer?.text;
   }
 
   /** Keeps which inputs' answers reached the Slack thread that asked. */
@@ -5592,11 +5644,14 @@ export class Agent extends DurableObject<Env> {
         continue;
       }
       const task = await pi.getTask(taskId, BACKGROUND_CONTEXT);
-      const call = await this.#toolCall(callId);
-      if (task?.startedAt !== undefined && call !== undefined) {
+      if (task?.startedAt === undefined || !hasAssistantEntry(task.input)) {
+        continue;
+      }
+      const call = await this.#watchedCall(task.input.assistant, callId);
+      if (call !== undefined) {
         const outputSize = droppedBytes + output.length;
         const { startedAt } = task;
-        running.push({ id: taskId, call: callText(call), startedAt, output, outputSize });
+        running.push({ id: taskId, call, startedAt, output, outputSize });
       }
     }
     const written = live.generation?.message?.content ?? [];
@@ -5944,18 +5999,7 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** A call of the current round. */
-  async #toolCall(callId: string): Promise<ToolCall | undefined> {
-    for await (const { model } of this.#entriesBack()) {
-      const message = model?.find(({ role }) => role === "assistant");
-      if (message?.role === "assistant") {
-        return message.content.find(
-          (part): part is ToolCall => part.type === "toolCall" && part.id === callId,
-        );
-      }
-    }
-    return undefined;
-  }
+  readonly #watchedCall = watchedCalls((entry) => this.#entry(entry));
 
   /**
    * Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. The Antigravity CLI is no
@@ -6004,7 +6048,7 @@ export class Agent extends DurableObject<Env> {
   /** What a second reader, the agent's own model, sends it back with over the answer it just gave, once for each time it was woken. */
   async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
     const { kv } = this.ctx.storage;
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (answer === undefined || asked === undefined || record === undefined) {
@@ -6056,7 +6100,7 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined) {
       return;
     }
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
     if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
@@ -6158,7 +6202,7 @@ export class Agent extends DurableObject<Env> {
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
     const { kv } = this.ctx.storage;
-    const { through } = await this.#lastSaid();
+    const { through } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     if (asked === undefined) {
       return undefined;
@@ -6199,7 +6243,7 @@ export class Agent extends DurableObject<Env> {
     if (outcome.tellAt > Date.now()) {
       return outcome.tellAt - Date.now();
     }
-    const { answer, settledBy } = await this.#lastSaid();
+    const { answer, settledBy } = await this.#lastSaid.get();
     const inThread = await this.#repliedInSlack({
       failed: failure?.inputs ?? [],
       ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
@@ -6249,7 +6293,6 @@ export class Agent extends DurableObject<Env> {
   /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
-    const { models } = await pi.usage(BACKGROUND_CONTEXT);
     const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
     const busy = live?.run !== undefined;
     const ending = busy ? undefined : live?.runFailure;
@@ -6260,14 +6303,17 @@ export class Agent extends DurableObject<Env> {
       failure,
       aborted: ending?.reason === "aborted",
       retry: live?.generation?.retry,
-      models,
+      pi,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, retry, models } = await this.#state();
+    const { busy, stopped, failure, retry, pi } = await this.#state();
+    const [{ models }, said] = await Promise.all([
+      pi.usage(BACKGROUND_CONTEXT),
+      this.#lastSaid.get(),
+    ]);
     const usage = sumUsage(models);
-    const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
     const outcome = kv.get<Outcome>("outcome");
     const asked = kv.get<Asked>("asked");
@@ -6332,7 +6378,6 @@ export class Agent extends DurableObject<Env> {
     if (waiting === undefined || waiting.length === 0) {
       return;
     }
-    const pi = await this.harness.pi();
     const closed: Array<string> = [];
     for (const id of waiting) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
@@ -6406,13 +6451,7 @@ export class Agent extends DurableObject<Env> {
     const waited = new Map<string, string>();
     let needsRetry = await this.#flushReplies(
       {
-        outstanding: () =>
-          sql
-            .exec<PendingReplyRow>(
-              `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
-         FROM pending_replies WHERE delivered_at IS NULL ORDER BY rowid`,
-            )
-            .toArray(),
+        outstanding: () => sql.exec<PendingReplyRow>(OUTSTANDING).toArray(),
         wait: async (operationId) => {
           const target = answeredBy(operationId);
           waited.set(operationId, target);

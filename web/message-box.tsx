@@ -174,7 +174,10 @@ export function MessageBox({
       current = false;
     };
   }, [draft, received]);
-  const newestReceipt = received === undefined ? undefined : Array.from(received).at(-1);
+  const newestReceipt = useMemo(
+    () => (received === undefined ? undefined : Array.from(received).at(-1)),
+    [received],
+  );
   const isOpen = useRef(false);
   useEffect(() => {
     isOpen.current = true;
@@ -280,7 +283,7 @@ export function MessageBox({
   const sendDisabled = pending || text === "" || waiting;
   const canQueue = queue !== undefined && !sendDisabled;
   const dropIn = useFileDrop(field, (files) => actionsRef.current?.attach(files));
-  useRoomy(field);
+  useRoomy(field, message, onStop !== undefined, Boolean(voice.buttons));
   const [menuOpen, setMenuOpen] = useState(false);
   const [holding, setHolding] = useState(false);
   const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number }>(undefined);

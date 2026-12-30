@@ -1,6 +1,7 @@
 import type { Observation } from "everystate";
 import { expect, it, vi } from "vite-plus/test";
-import { flushReplies, replyQueue } from "../src/replies.ts";
+import { nodeSql } from "./node-sql.ts";
+import { flushReplies, INDEX_OUTSTANDING, OUTSTANDING, replyQueue } from "../src/replies.ts";
 import type { PendingReplyRow } from "../src/replies.ts";
 import type { ChildResultPayload } from "../src/protocol.ts";
 import { assertConforms } from "./conform.ts";
@@ -308,4 +309,28 @@ it("retries one Slack post for the whole answer, only in the channel that refuse
   expect(rows.size).toBe(0);
   expect(replies.slack).toHaveBeenCalledTimes(3);
   expect(replies.slack).toHaveBeenLastCalledWith("C1", "T", expect.anything(), ["a", "b"]);
+});
+
+it("reads only undelivered replies on each sync, in order, including ones from before the index", () => {
+  const sql = nodeSql();
+  sql.exec(`CREATE TABLE pending_replies (
+    operation_id TEXT PRIMARY KEY, parent_id TEXT, task_id TEXT, signal_key TEXT,
+    slack_channel TEXT, slack_thread_ts TEXT, created_at INTEGER NOT NULL, delivered_at INTEGER)`);
+  sql.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1800)
+    INSERT INTO pending_replies (operation_id,created_at,delivered_at)
+    SELECT 'old-'||i,1,2 FROM n`);
+  sql.exec("INSERT INTO pending_replies(operation_id,created_at) VALUES ('z', 3)");
+  sql.exec(INDEX_OUTSTANDING);
+  sql.exec("INSERT INTO pending_replies(operation_id,created_at) VALUES ('a', 3)");
+  expect(sql.exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${OUTSTANDING}`).toArray()).toEqual([
+    expect.objectContaining({ detail: expect.stringContaining("USING INDEX outstanding_replies") }),
+  ]);
+  const ids = () =>
+    sql
+      .exec<PendingReplyRow>(OUTSTANDING)
+      .toArray()
+      .map((row) => row.operation_id);
+  expect(ids()).toEqual(["z", "a"]);
+  sql.exec("UPDATE pending_replies SET delivered_at = 4 WHERE operation_id = 'z'");
+  expect(ids()).toEqual(["a"]);
 });

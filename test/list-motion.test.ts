@@ -239,7 +239,9 @@ describe("InteractionGate", () => {
     expect(notifications).toBe(0);
     expect(gate.getSnapshot()).toBe(1);
 
+    expect(gate.showing(2)).toBe(2);
     gate.setPressed(true);
+    expect(gate.showing(2)).toBe(1);
     gate.receive(2);
     expect(notifications).toBe(0);
     expect(gate.getSnapshot()).toBe(1);

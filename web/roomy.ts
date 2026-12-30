@@ -1,9 +1,15 @@
 import { useEffect, useLayoutEffect } from "react";
 import type { RefObject } from "react";
+import type { Message } from "./draft.ts";
 
 /** Marks the message box `data-roomy` while its text doesn't fit on one line beside the buttons. */
-export function useRoomy(field: RefObject<HTMLElement | null>): void {
-  useLayoutEffect(() => fit(field.current));
+export function useRoomy(
+  field: RefObject<HTMLElement | null>,
+  message: Message,
+  stops: boolean,
+  voice: boolean,
+): void {
+  useLayoutEffect(() => fit(field.current), [field, message, stops, voice]);
   useEffect(() => {
     const element = field.current;
     const prompt = element?.querySelector('[role="textbox"]');
