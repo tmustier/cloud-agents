@@ -1,3 +1,4 @@
+import { shortened } from "./clip.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { plansLine } from "./plan-limits";
 import type { Limits } from "./plan-limits";
@@ -66,7 +67,7 @@ export function fleetText(
         a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
         a.watches === undefined ? "" : ` watches:${a.watches.length}`,
       ].join("");
-      return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}${over}`;
+      return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${shortened(a.task, 300)}${over}`;
     })
     .join("\n");
   const left = plansLine(limits?.plans ?? {});

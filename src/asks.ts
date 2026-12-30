@@ -1,3 +1,4 @@
+import { head } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isLivePage } from "./live-page.ts";
 import { formatError, isJsonObject } from "./parse.ts";
@@ -71,7 +72,7 @@ function line(value: unknown, most: number, name: string): string | Error {
   }
   const said = value.trim();
   return said.length > most
-    ? new Error(`${name} is longer than ${most} characters: "${said.slice(0, 40)}…"`)
+    ? new Error(`${name} is longer than ${most} characters: "${head(said, 40)}…"`)
     : said;
 }
 

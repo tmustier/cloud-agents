@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
 import { head, shortened, tail } from "../src/clip.ts";
+import { whyOf } from "../src/logins.ts";
+import { whyFailed } from "../src/schedule.ts";
+import { asTable, toolTable } from "../src/session-query.ts";
+import { failuresText } from "../src/worker-failures.ts";
+import { MOST_PUSHED, pushedWords } from "../src/web-push.ts";
+import { noteIn } from "../src/work-views.ts";
 import { fc } from "./property.ts";
 
 const words = fc
@@ -31,6 +37,77 @@ it("each end keeps as many complete code points as will fit, with an ellipsis on
       expect(shortened(text, limit)).toBe(
         text.length <= limit ? text : fit(Array.from(text), limit - 1).join("") + "…",
       );
+    }),
+  );
+});
+
+const previews: Array<[number, (text: string) => string]> = [
+  [MOST_PUSHED, pushedWords],
+  [300, whyOf],
+  [200, (text) => whyFailed({ exitCode: 1, output: "", errors: text })],
+  [400, (text) => noteIn({ note: text }) ?? ""],
+];
+
+it("a notification, failed script or provider error marks a cut at a complete character", async () => {
+  await fc.assert(
+    fc.property(
+      fc.constantFrom("🪴", "𐐀", "🇨🇦", "👩🏾‍🚀"),
+      fc.integer({ min: -4, max: 1 }),
+      (special, offset) => {
+        for (const [limit, render] of previews) {
+          const text = "a".repeat(limit + offset) + special;
+          const shown = render(text);
+          expect(shown.isWellFormed()).toBe(true);
+          expect(shown.length).toBeLessThanOrEqual(limit);
+          if (text.length <= limit) {
+            expect(shown).toBe(text);
+          } else {
+            expect(shown.endsWith("…")).toBe(true);
+            expect(text.startsWith(shown.slice(0, -1))).toBe(true);
+          }
+        }
+      },
+    ),
+  );
+});
+
+it("log fields and query cells stop before a partial character and tell the agent when there's more", async () => {
+  await fc.assert(
+    fc.property(
+      fc.constantFrom("🪴", "𐐀", "🇨🇦", "👩🏾‍🚀"),
+      fc.integer({ min: 1, max: 40 }),
+      (letter, limit) => {
+        const prefix = "a".repeat(limit - 1);
+        expect(
+          asTable({ columns: ["x"], rows: [[prefix + letter]], truncated: false }, limit),
+        ).toBe(`x\n${prefix}…`);
+        const log = "x".repeat(3999);
+        const shown = failuresText({ worker: "garden" }, { result: [{ title: log + letter }] });
+        expect(shown).toContain(`${log}… (cut)`);
+        expect(shown.isWellFormed()).toBe(true);
+      },
+    ),
+  );
+});
+
+it("a cut across query rows says where the last whole character ended", async () => {
+  await fc.assert(
+    fc.property(fc.integer({ min: -4, max: 0 }), words, (offset, suffix) => {
+      const rows = Array.from({ length: 29 }, () => ["a".repeat(1999)]);
+      rows.push(["x".repeat(1998 + offset) + "🪴" + suffix]);
+      const query = { columns: ["x"], rows, truncated: false };
+      const full = asTable(query, 2000);
+      const shown = toolTable(query);
+      expect(shown.isWellFormed()).toBe(true);
+      if (full.length <= 60_000) {
+        expect(shown).toBe(full);
+      } else {
+        const [prefix = "", mark] = shown.split("\n… cut at ");
+        expect(full.startsWith(prefix)).toBe(true);
+        expect(prefix.length).toBeGreaterThanOrEqual(59_999);
+        expect(prefix.length).toBeLessThanOrEqual(60_000);
+        expect(mark).toMatch(new RegExp(`^${prefix.length} characters`));
+      }
     }),
   );
 });

@@ -1,4 +1,5 @@
 /** When an agent's schedules are due, and what the agent is told. Pure, so tests can use it. */
+import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { instantOf, nextRun, parseSchedule, within } from "./job-spec";
 
@@ -166,7 +167,7 @@ const MAX_WHY = 200;
 /** Why a script failed, in a line. */
 export function whyFailed({ exitCode, output, errors }: ScriptEnd): string {
   const said = errors.trim() === "" ? output : errors;
-  return said.trim().split("\n").at(-1)?.slice(0, MAX_WHY) || `exit code ${exitCode}`;
+  return shortened(said.trim().split("\n").at(-1) ?? "", MAX_WHY) || `exit code ${exitCode}`;
 }
 
 export function wakeText(schedule: Schedule, end?: ScriptEnd): string {

@@ -1,3 +1,4 @@
+import { shortened } from "./clip.ts";
 import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
 import type { SignInRow } from "./models";
 import { formatError } from "./parse";
@@ -65,7 +66,7 @@ export function whyOf(error: unknown): string {
   const text = formatError(error);
   const said = /"error_description":\s*"([^"]+)"/.exec(text)?.[1];
   return said === undefined
-    ? (text.split("\n")[0] ?? "").slice(0, MOST_ERROR)
+    ? shortened(text.split("\n")[0] ?? "", MOST_ERROR)
     : `The provider said: ${said}`;
 }
 

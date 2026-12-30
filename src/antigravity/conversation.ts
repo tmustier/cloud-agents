@@ -1,3 +1,4 @@
+import { shortened } from "../clip.ts";
 import type {
   AssistantMessage,
   ImageContent,
@@ -132,10 +133,6 @@ const MOST_PROMPT_BYTES = 185_000;
 // agent-default (not a user rule): 2026-12-26 — how much of one tool call and of its result that has.
 const MOST_CALL_CHARS = 500;
 
-function clip(text: string, most: number): string {
-  return text.length <= most ? text : `${text.slice(0, most)}…`;
-}
-
 function told(message: Message): string {
   switch (message.role) {
     case "user":
@@ -149,12 +146,14 @@ function told(message: Message): string {
             return part.text.trim() === "" ? [] : [`You:\n${part.text}`];
           }
           return part.type === "toolCall"
-            ? [`You used ${part.name}: ${clip(JSON.stringify(part.arguments), MOST_CALL_CHARS)}`]
+            ? [
+                `You used ${part.name}: ${shortened(JSON.stringify(part.arguments), MOST_CALL_CHARS)}`,
+              ]
             : [];
         })
         .join("\n\n");
     case "toolResult":
-      return `${message.isError ? "It failed" : "It gave"}: ${clip(resultText(message), MOST_CALL_CHARS)}`;
+      return `${message.isError ? "It failed" : "It gave"}: ${shortened(resultText(message), MOST_CALL_CHARS)}`;
     default:
       return "";
   }

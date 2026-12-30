@@ -1,3 +1,4 @@
+import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
@@ -272,7 +273,7 @@ import {
 } from "./session-archive";
 import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
-import { asTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
+import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
 import { describeSchedule, parseNewSchedule } from "./schedule";
@@ -412,9 +413,6 @@ const STREAM_PING_MS = 15_000;
 const NOTHING_TO_COMPACT_MS = 1500;
 // agent-default (not a user rule): 2026-12-21 — transcript entries per page of older history.
 const TIMELINE_PAGE = 50;
-// agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
-const MAX_TOOL_CELL = 2000;
-const MAX_TOOL_OUTPUT = 60_000;
 // agent-default (not a user rule): 2026-12-30 — how long building the SQLite file of a sessions export may take.
 const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
@@ -1682,7 +1680,7 @@ export class Agent extends DurableObject<Env> {
       const printed = await this.#antigravity.limits();
       const heard = agyLimits(printed, Date.now());
       if (heard === undefined) {
-        throw new Error(`It printed ${printed.length} characters: ${printed.slice(0, 200)}`);
+        throw new Error(`It printed ${printed.length} characters: ${shortened(printed, 200)}`);
       }
       this.#plans[ANTIGRAVITY] = heard;
       await (await this.#control()).keepPlanLimits(await this.#owner(), { [ANTIGRAVITY]: heard });
@@ -2003,11 +2001,7 @@ export class Agent extends DurableObject<Env> {
     if (!read.ok) {
       throw new Error(`Could not read ${resultPath}: ${read.error.message}`);
     }
-    const table = asTable(parseQueryResult(JSON.parse(read.value)), MAX_TOOL_CELL);
-    const text =
-      table.length > MAX_TOOL_OUTPUT
-        ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
-        : table;
+    const text = toolTable(parseQueryResult(JSON.parse(read.value)));
     const fetched =
       chunks.length === 0
         ? "nothing new to download"
@@ -3165,7 +3159,7 @@ export class Agent extends DurableObject<Env> {
           const page = lines.slice(start, start + limit);
           const body = page.map(
             (l, i) =>
-              `[${start + i}]${l.at === undefined ? "" : ` ${timeOf(l.at)}`} ${l.role}: ${l.text.length > 4000 ? `${l.text.slice(0, 4000)}… (${l.text.length} chars)` : l.text}`,
+              `[${start + i}]${l.at === undefined ? "" : ` ${timeOf(l.at)}`} ${l.role}: ${l.text.length > 4000 ? `${head(l.text, 4000)}… (${l.text.length} chars)` : l.text}`,
           );
           const more =
             start + page.length < lines.length
@@ -3288,11 +3282,7 @@ export class Agent extends DurableObject<Env> {
               notCopied.length === 0
                 ? ""
                 : `\n(Could not copy the newest entries of ${notCopied.length} agents: ${notCopied.join(", ")})`;
-            const table = asTable(result, MAX_TOOL_CELL);
-            const text =
-              table.length > MAX_TOOL_OUTPUT
-                ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
-                : table;
+            const text = toolTable(result);
             return { output: [{ type: "text", text: `${text}${read}${unfetched}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
@@ -4572,7 +4562,7 @@ export class Agent extends DurableObject<Env> {
           const decoded = new TextDecoder().decode(bytes);
           const preview =
             decoded.length > MAX_INLINE_FILE_CHARS || meta.size > MAX_INLINE_FILE_BYTES
-              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
+              ? `${head(decoded, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
               : decoded;
           return {
             output: [
@@ -6317,7 +6307,7 @@ export class Agent extends DurableObject<Env> {
             }
           : asked?.unjudged;
     kv.put<Asked>("asked", {
-      text: text.slice(0, MAX_JUDGED),
+      text: shortened(text, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
       byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),

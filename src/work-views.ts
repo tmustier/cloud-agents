@@ -2,7 +2,7 @@
 
 import type { ChangedFile, WorkspaceChanges } from "./changes.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { head } from "./clip.ts";
+import { head, shortened } from "./clip.ts";
 import { isJsonObject } from "./parse.ts";
 
 export const DESKTOP_VIEW_TYPE = "application/vnd.cloud-agents.desktop+json";
@@ -44,7 +44,7 @@ export type FileRequest = {
 /** What the agent says about what it shows. */
 export const noteIn = (raw: JsonObject): string | undefined =>
   typeof raw["note"] === "string" && raw["note"].trim() !== ""
-    ? raw["note"].trim().slice(0, MAX_NOTE)
+    ? shortened(raw["note"].trim(), MAX_NOTE)
     : undefined;
 
 export function readFileRequest(raw: JsonObject): FileRequest | { error: string } {

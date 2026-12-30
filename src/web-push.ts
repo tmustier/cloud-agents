@@ -3,6 +3,7 @@
  * (RFC 8292).
  */
 
+import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
 /** What a browser gives the page when it subscribes. */
@@ -213,5 +214,5 @@ export function pushedWords(text: string, kind: "outcome" | "message" = "outcome
   const words = (kind === "message" ? parts.join(" ") : (headline ?? parts.at(-1) ?? ""))
     .replaceAll(/\*\*|`/g, "")
     .replaceAll(/\s+/g, " ");
-  return words.length > MOST_PUSHED ? `${words.slice(0, MOST_PUSHED - 1)}…` : words;
+  return shortened(words, MOST_PUSHED);
 }
