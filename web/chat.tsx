@@ -1488,7 +1488,7 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
-              received={fresh || problem !== undefined ? received : undefined}
+              received={fresh ? received : undefined}
               model={picked === undefined ? model : undefined}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
