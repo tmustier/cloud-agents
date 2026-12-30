@@ -4838,8 +4838,10 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.pause(id, isPaused);
   }
 
-  deleteBackups(): Promise<boolean> {
-    return this.sandbox.deleteBackups();
+  /** True once it has none, as when its start was cut off before it could have a machine. */
+  async deleteBackups(): Promise<boolean> {
+    const isSetUp = (await this.ctx.storage.get<AgentRecord>("record")) !== undefined;
+    return !isSetUp || (await this.sandbox.deleteBackups());
   }
 
   keepLatestBackup(): Promise<boolean> {
