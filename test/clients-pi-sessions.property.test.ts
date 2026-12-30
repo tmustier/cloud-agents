@@ -246,3 +246,55 @@ it("Pi's archive has one entry per restorable family, however many of its agents
     }),
   );
 });
+
+const snapshot = fc.uniqueArray(
+  fc.record({
+    session: fc.constantFrom(...sessions),
+    activity: fc.constantFrom("idle", "running", "waiting_approval", "pending", "failed"),
+    archived: fc.boolean(),
+  }),
+  { selector: (row) => row.session, maxLength: sessions.length },
+);
+
+it("Pi keeps the sessions of working or waiting agents connected, dropping missing, archived and idle ones", async () => {
+  let rows: Array<{ id: string; status: string; pendingApprovals: number; archivedAt?: number }> =
+    [];
+  const pi = await piHost(async () => Response.json({ agents: rows, approvals: [] }));
+  try {
+    const { connection } = await configurePi(pi);
+    await pi.host.root(async (ctx) => {
+      const store = await ctx.get(PlacementStore, {});
+      const list = await ctx.get(SessionList, { connection });
+      for (const session of sessions) {
+        await store.set(
+          {
+            session,
+            placement: { at: "cloud", connection, agent: `worker-${session}`, archived: false },
+          },
+          ctx,
+        );
+      }
+      await fc.assert(
+        fc.asyncProperty(fc.array(snapshot, { minLength: 1, maxLength: 4 }), async (polls) => {
+          for (const poll of polls) {
+            rows = poll.map(({ session, activity, archived }) => ({
+              id: `worker-${session}`,
+              status: activity === "pending" ? "idle" : activity,
+              pendingApprovals: activity === "pending" ? 1 : 0,
+              ...(archived && { archivedAt: 1 }),
+            }));
+            const wanted = poll
+              .filter(
+                ({ archived, activity }) =>
+                  !archived && activity !== "idle" && activity !== "failed",
+              )
+              .map((row) => row.session);
+            expect((await list.look(ctx)).working.toSorted()).toEqual(wanted.sort());
+          }
+        }),
+      );
+    }, context);
+  } finally {
+    await pi.close();
+  }
+});
