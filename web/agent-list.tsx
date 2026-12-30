@@ -1108,7 +1108,7 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       {mark === "done" ? (
         <DoneIcon />
       ) : mark === "working" ? (
-        <BusyCloud simple />
+        <BusyCloud />
       ) : (
         <PosingCloud pose={POSES[mark]} />
       )}
