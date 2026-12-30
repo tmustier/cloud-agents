@@ -142,15 +142,15 @@ const USAGE = `cloud-agents <command>
   accounts <id> [add]           The accounts a connector reaches, such as each Gmail account in superhuman;
                                 add prints the link to sign in to one more
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
-  sandbox-provider [cloudflare|e2b]
-                                Show or change your default for new agents. Add a key with creds key e2b.
-                                New E2B agents use a local HTTP(S) proxy, not direct network access. They support
+  sandbox-provider [cloudflare|e2b|sailbox]
+                                Show or change your default for new agents. Use creds key e2b or creds key sailbox.
+                                E2B and Sailbox use a local HTTP(S) proxy, not direct network access. They support
                                 GitHub repositories, domain lists, request and environment secrets, the knowledge
                                 base, shell, files, Pi, terminal, backups and pause. Older offline agents stay offline.
                                 Use Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing
                                 through paired runners or Antigravity. A missing key or incompatible start falls
-                                back to Cloudflare by default; an explicit --sandbox-provider e2b fails instead.
-  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+                                back to Cloudflare by default; an explicit choice fails instead.
+  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
@@ -605,13 +605,13 @@ async function main(argv: Array<string>): Promise<void> {
     case "sandbox-provider": {
       const provider = rest[0];
       if (rest.length > 1 || (provider !== undefined && !isSandboxProvider(provider))) {
-        throw new Error("usage: cloud-agents sandbox-provider [cloudflare|e2b]");
+        throw new Error("usage: cloud-agents sandbox-provider [cloudflare|e2b|sailbox]");
       }
       const settings = await (provider === undefined
         ? apiObject("GET", "/sandbox-provider")
         : apiObject("PUT", "/sandbox-provider", { provider }));
       console.log(
-        `${String(settings["provider"])}\tE2B key: ${settings["hasKey"] === true ? "configured" : "missing"}`,
+        `${String(settings["provider"])}\tE2B key: ${settings["hasKey"] === true ? "configured" : "missing"}\tSailbox key: ${settings["hasSailboxKey"] === true ? "configured" : "missing"}`,
       );
       return;
     }
@@ -635,7 +635,7 @@ async function main(argv: Array<string>): Promise<void> {
       const task = words.join(" ");
       if (task.trim() === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b|sailbox] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
       const payload: StartAgentPayload = { task, network, profile, speed, thinking };
@@ -651,7 +651,7 @@ async function main(argv: Array<string>): Promise<void> {
       }
       if (sandboxProvider !== undefined) {
         if (!isSandboxProvider(sandboxProvider)) {
-          throw new Error("--sandbox-provider must be cloudflare or e2b");
+          throw new Error("--sandbox-provider must be cloudflare, e2b or sailbox");
         }
         payload.sandboxProvider = sandboxProvider;
       }

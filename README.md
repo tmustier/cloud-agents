@@ -135,7 +135,7 @@ For large pictures, `read` prepares a preview on the machine holding the file. A
 
 ### Saved Chrome sign-ins
 
-**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider e2b "..."`. Cloudflare is the initial default. For a new E2B team, run `node scripts/e2b-templates.mjs` once with `E2B_API_KEY` set, then add that team's key in Settings → Platform keys. The private templates start at 2 GiB and allow a move to 3, 4 or 6 GiB. [Sandbox providers](docs/sandbox-providers.md) covers key storage, network and image differences, and the machine contract.
+**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider sailbox "..."`. Cloudflare is the initial default. Add a Sailbox key in **Settings → Platform keys** to use Sail’s Devbox image. Both Sailbox and E2B support proxied HTTP(S), GitHub, secrets, the knowledge base and memory pause. Choose Cloudflare for Chrome, previews or built-in skills. For a new E2B team, run `node scripts/e2b-templates.mjs` once with `E2B_API_KEY` set, then add that team's key in Settings → Platform keys. The private templates start at 2 GiB and allow a move to 3, 4 or 6 GiB. [Sandbox providers](docs/sandbox-providers.md) covers key storage, network and image differences, and the machine contract.
 
 Manage profiles under Settings → Chrome profiles or with `cloud-agents profiles create Travel`, then pick one in New agent, an agent's menu, `agent_start`, or `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.
 
@@ -184,7 +184,7 @@ Store keys on the page under Settings → Platform keys, or with `cloud-agents c
 
 `npm run test:state` checks the models and exercises the real code under competing events in about three seconds. [State checks](specs/README.md) lists the assumptions, the traces checked in the offline Worker and the gaps.
 
-Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions is off, as Thomas chose not to pay for it (27 December 2026); `images.yml` and `ios-link-proof` are disabled in GitHub, and a changed image is built by the release itself.
+Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. `npm run ci -- check unit offline` pushes committed HEAD to a temporary branch and starts [Agent tests](.github/workflows/agent-ci.yml) on demand. Add `ui loads`, `clients` or `specs` as needed. These jobs use no deployment or model secrets. [Live tests](docs/overnight/devloop/e2e.md#github-actions) are a separate opt-in. Standard GitHub runners are free for public repositories; private ones spend the account's shared allowance. `images.yml` and `ios-link-proof` remain disabled in GitHub; changed images are built by the release itself.
 
 The root npm check and test scripts append each result to `.wrangler/checks/` by suite. A failed run and the next pass point back to the failure. Receipts keep the revision, whether there were extra arguments, exit status and, when recognised, a source location or rule and error class. They omit arguments, assertion values and test output, and name a test only by words that its file has.
 

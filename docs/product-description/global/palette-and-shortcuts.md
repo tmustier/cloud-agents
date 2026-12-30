@@ -12,9 +12,11 @@ Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in th
 
 ### Starting
 
-With nothing typed, “Recent agents” shows up to five non-archived agents other than the current one, most recently updated first. This can include children and shared agents not recently visited. “Actions” includes New agent, Show all keys, Focus (`F`), Scheduled, Archive, Models, Cost and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
+With nothing typed, “Recent” shows up to five non-archived threads other than the current one, most recently updated first. It leaves out children, and can include shared agents not recently visited. “Actions” includes New agent, Show all keys, Focus (`F`), Scheduled, Archive, Models, Cost and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
 
-Typing adds projects with active owned agents. “Agents” matches all words as case-insensitive fragments of name, task, activity, project or repository. A shared agent cannot match on its owner’s private project label; the shared row has no project field. “Actions” matches label and internal command name. One agent can also occur in “Said in”, with a different time and a highlighted excerpt.
+Typing adds projects with active owned agents. Each agent occurs once, in the first of these sections that has it. “Threads” has those whose name has every word, the owner’s own before children, newest first. “Actions” matches label and internal command name. “Said in” has other threads in which it was said, with a highlighted excerpt that opens at that message, then those that only match by task, activity, project or repository. “Started by agents” has the same for children, each with the agent that started it. A shared agent cannot match on its owner’s private project label; the shared row has no project field.
+
+On a phone Search covers the whole screen, and a finger that swipes the results puts the keyboard away.
 
 ### Ending at once
 
@@ -26,7 +28,7 @@ Opening a result navigates; an action runs the same underlying operation as its 
 
 ### While the agent works
 
-After 150 ms without typing the Worker searches indexed messages. Old excerpts can remain while the next request is pending. Text matching here uses word starts rather than arbitrary internal fragments. It returns the newest matching message per agent, up to 30 agents, newest first. Tool calls, results, private thoughts and parent copies of child reports do not count. Active runs can have text on screen that is not yet in the index.
+After 150 ms without typing the Worker searches indexed messages. Old excerpts can remain while the next request is pending. Names and text match by word starts, and by forms such as “swipe” and “swiping”, rather than arbitrary internal fragments. It returns the newest matching message per agent, for up to 30 threads and 30 children. Threads asked about it at the start, or with it in many of their messages, come first, and a message’s age counts against it. Threads with the words only in separate messages follow. If nothing has the words, a word that nobody said is replaced by the closest common one, and a line says so. A lone letter only matches names. Tool calls, results, private thoughts and parent copies of child reports do not count. Active runs can have text on screen that is not yet in the index.
 
 ### When it ends
 
@@ -55,7 +57,7 @@ stateDiagram-v2
     Action --> Closed: finish
 ```
 
-Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/agent-groups.ts`, `src/said.ts`, `src/agent.ts`, `test/shortcuts.test.ts`, `test/said.test.ts`.
+Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/agent-groups.ts`, `src/said.ts`, `src/search-words.ts`, `src/agent.ts`, `test/shortcuts.test.ts`, `test/said.test.ts`.
 
 ## Variants
 
@@ -76,7 +78,7 @@ Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.
 | Go elsewhere | Escape closes without navigation | Choosing a hit changes the open conversation. |
 | Agent finishes, asks or fails | Offers can change | A new answer need not appear in an existing query. |
 | Another approval or question | A decision may be offered | Availability follows the active cards. |
-| Another wake | Other work can change Recents | The running agent’s name can already match. |
+| Another wake | Other work can change Recent | The running agent’s name can already match. |
 | Reload | The query is not an address | A chosen message can be linked by its fragment. |
 | Hide and return | The query lives in the page | On return local agent data can refresh. |
 | Network loss | Cached names can still match | The server search can report failure. |
@@ -93,7 +95,7 @@ Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.
 
 **Parents and children.** A child can have its own match even when collapsed.
 
-**Archived agents.** Excluded from empty-query Recents, included in named matches.
+**Archived agents.** Excluded from empty-query Recent, included in named matches.
 
 **Offline and reconnection.** Local actions and remote text results are separate. Late responses to old queries are ignored.
 

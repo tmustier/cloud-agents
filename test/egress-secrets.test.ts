@@ -446,6 +446,27 @@ describe("a sandbox's requests", () => {
     expect(patch.request).toBeUndefined();
   });
 
+  it.each(["api.sailresearch.com", "sailbox-api.sailresearch.com"])(
+    "keeps Sailbox management credentials off guest requests to %s",
+    async (host) => {
+      const secrets = [
+        {
+          name: "SAIL_API_KEY",
+          value: "account-key",
+          updatedAt: 1,
+          use: parseSecretUse({ kind: "proxy", hosts: [host] }),
+        },
+      ];
+      control.agentSecretHosts.mockResolvedValue(secretHosts(secrets));
+      control.agentSecretHeaders.mockImplementation(async (_, name, path) =>
+        secretHeaders(secrets, { host: name, path }),
+      );
+      const { request, response } = await send(`https://${host}/v1/sailboxes`);
+      expect(response.status).toBe(200);
+      expect(request?.headers.has("authorization")).toBe(false);
+    },
+  );
+
   it("never injects E2B_API_KEY into sandbox requests to api.e2b.dev", async () => {
     const e2b = [
       {

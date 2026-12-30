@@ -10,10 +10,9 @@ const input = { owner, requester: owner, name: "one", task: "work", model: "test
 const key = { type: "api_key", key: "example" } as const;
 
 it("accepts exactly the provider names, without coercion", () => {
-  expect(["cloudflare", "e2b", "E2B", "", null, ["e2b"]].filter(isSandboxProvider)).toEqual([
-    "cloudflare",
-    "e2b",
-  ]);
+  expect(
+    ["cloudflare", "e2b", "sailbox", "Sailbox", "E2B", "", null, ["e2b"]].filter(isSandboxProvider),
+  ).toEqual(["cloudflare", "e2b", "sailbox"]);
 });
 
 it("uses only this owner's key and never exposes it in settings", () => {

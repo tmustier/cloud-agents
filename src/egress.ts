@@ -1,3 +1,6 @@
+import { sailboxExec } from "./sailbox-process";
+import { sailboxInputSocket, sailboxRequest } from "./sailbox-api";
+import type { SailboxCall } from "./sailbox-api";
 import type { GuestAddress } from "./sandbox-machine";
 import { serveGuestNetwork } from "./guest-network";
 import { e2bExec } from "./e2b-process";
@@ -88,16 +91,29 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return e2bRequest(agent, call, this.#control());
   }
 
-  async guestTunnel({ id }: GuestAddress): Promise<Response> {
-    const process = await e2bExec(
+  async sailbox(call: SailboxCall): Promise<Response> {
+    const agent = this.ctx.props.agentId;
+    if (!agent) {
+      throw new Error("No agent for the Sailbox sandbox");
+    }
+    return sailboxRequest(agent, call, this.#control());
+  }
+
+  async guestTunnel({ provider, id }: GuestAddress): Promise<Response> {
+    const agent = this.ctx.props.agentId;
+    const execute = provider === "sailbox" ? sailboxExec : e2bExec;
+    const process = await execute(
       (path, init) =>
-        this.e2b({
+        this[provider]({
           action: "process",
           id,
-          request: new Request(`https://envd.internal${path}`, init),
+          request: new Request(`https://guest.internal${path}`, init),
         }),
       ["python3", "-I", "-c", guestProxy],
       { cwd: "/", stdin: "pipe", stderr: "ignore" },
+      provider === "sailbox" && agent
+        ? (exec) => sailboxInputSocket(agent, id, exec, this.#control())
+        : undefined,
     );
     return serveGuestNetwork(process, (request) => this.fetch(request));
   }
@@ -607,11 +623,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const rawSecrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
       ? await this.#control().agentSecretHeaders(agentId, host, path)
       : [];
-    // agent-rule (not a user rule): 2026-12-30 — never inject E2B account keys into sandbox requests (Control owns E2B access).
+    // agent-rule (not a user rule): 2026-12-30 — Control owns VM access; a guest must not use account keys to reach sibling machines.
     const secrets =
       host === "api.e2b.dev"
         ? rawSecrets.filter(({ secret }) => secret !== "E2B_API_KEY")
-        : rawSecrets;
+        : host === "api.sailresearch.com" || host === "sailbox-api.sailresearch.com"
+          ? rawSecrets.filter(({ secret }) => secret !== "SAIL_API_KEY")
+          : rawSecrets;
     if (
       secrets.length > 0 &&
       isCloudflareBuildsPath(host, path) &&

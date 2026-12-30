@@ -648,6 +648,17 @@ p.under {
   }
 }
 
+.starter {
+  font-size: var(--text-dense);
+}
+
+.corrected {
+  margin: 0;
+  padding: 12px 20px 0;
+  color: var(--semantic-color-text-secondary);
+  font-size: var(--text-dense);
+}
+
 .found mark {
   background: none;
   color: var(--semantic-color-text-primary);
@@ -1236,7 +1247,6 @@ p.under {
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   align-items: center;
-  column-gap: 12px;
   padding: 6px 16px;
   color: inherit;
   text-decoration: none;
@@ -8869,9 +8879,24 @@ button.number {
   }
 
   .palette {
-    inset-block-start: calc(8px + env(safe-area-inset-top));
-    max-block-size: calc(var(--page-height, 100dvh) - 16px - env(safe-area-inset-top));
-    border-radius: var(--round-card);
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: var(--page-height, 100dvh);
+    max-block-size: none;
+    max-inline-size: none;
+    padding-block-start: env(safe-area-inset-top);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* What shows around the keyboard is no list that a finger could move. */
+  [role="presentation"]:has(~ .palette) {
+    background: var(--semantic-color-background-canvas);
+  }
+
+  .palette [role="listbox"] {
+    padding-block-end: calc(8px + env(safe-area-inset-bottom));
   }
 
   .palette [data-icon-button]::after {
@@ -10551,7 +10576,7 @@ fieldset.does {
 }
 
 /* The same columns in every row: the name, how many it started, whose it is and the mark. */
-/* Keep min-block-size on .row, not on .row > a: WebKit caches a nested grid item's height when it has a definite min-block-size, so narrowed two-line rows stay stuck at one-line height and overlap the name. */
+/* Keep min-block-size and column-gap off .row > a: WebKit caches a nested grid item's height with a definite min-block-size, and mis-sizes spanning two-line rows when a subgrid overrides its parent's column-gap. */
 .list .row {
   grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto;
   min-block-size: 48px;
@@ -10598,6 +10623,7 @@ fieldset.does {
 .list a > :is(.sign, .state) {
   grid-column: 4;
   justify-self: end;
+  margin-inline-start: 12px;
 }
 
 .list .line {
@@ -10620,6 +10646,7 @@ fieldset.does {
 
 .list .row > .started {
   grid-area: 1 / 2;
+  margin-inline-start: 4px;
 }
 
 .started {

@@ -4,6 +4,7 @@ import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { takeListMiss } from "./kept.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
+import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
 import { challenged, fetchForOwner, stillSignedInHere } from "./owner.ts";
 import { scriptIn } from "./page-script.ts";
@@ -671,6 +672,7 @@ export function record(): () => void {
       }
     | undefined;
   let clickedAt = Number.NEGATIVE_INFINITY;
+  let clickedOn: Element | null = null;
   let touchedAt = Number.NEGATIVE_INFINITY;
   let unheard: Array<number> = [];
   document.addEventListener(
@@ -721,7 +723,9 @@ export function record(): () => void {
     const now = performance.now();
     busyUntil = now + STILL_MS;
     touchedAt = now;
-    const pressed = on?.closest(PRESSED) ?? null;
+    // These answer the finger themselves, not a press: the haptic strip and an agent's screen.
+    const isOwn = (on?.closest(`${DRAG_SURFACE}, .desktop .screen`) ?? null) !== null;
+    const pressed = isOwn ? null : (on?.closest(PRESSED) ?? null);
     const said: JsonObject = {
       at: [whole(x), whole(y)],
       on: describe(pressed ?? on),
@@ -744,8 +748,21 @@ export function record(): () => void {
     }
     // The press itself comes a moment after the finger has left, or never.
     setTimeout(() => {
-      const isHeard = clickedAt >= at;
+      const isHeard = clickedAt >= at || isOwn;
       add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) });
+      if (
+        clickedAt >= at &&
+        pressed?.isConnected === true &&
+        clickedOn?.isConnected === true &&
+        !pressed.contains(clickedOn) &&
+        !clickedOn.contains(pressed)
+      ) {
+        odd("press landed elsewhere", {
+          on: describe(pressed),
+          at: [whole(x), whole(y)],
+          landedOn: describe(clickedOn),
+        });
+      }
       unheard = isHeard ? [] : [...unheard.filter((one) => now - one < 4000), now];
       if (pressed !== null && !isHeard && pressed.isConnected) {
         odd("press without effect", { on: describe(pressed), at: [whole(x), whole(y)] });
@@ -761,6 +778,7 @@ export function record(): () => void {
     "click",
     (event) => {
       clickedAt = performance.now();
+      clickedOn = elementOf(event.target);
       // iOS says "mouse" of a tap too.
       if (
         "pointerType" in event &&

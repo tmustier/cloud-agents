@@ -178,6 +178,7 @@ export type AgentRecord = {
   model: string;
   target?: string;
   sandboxProvider?: SandboxProvider;
+  sandboxTrial?: SandboxProvider;
   sandboxEgress?: "proxy";
   cwd?: string;
   allowedDomains?: Array<string>;

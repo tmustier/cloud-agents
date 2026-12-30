@@ -66,7 +66,7 @@ import { expireShell, openShell } from "./kept-shell";
 import { parseUsage, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
-import type { SandboxEvent, WakeReason } from "./sandbox-usage";
+import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
 import { adaptive, allocation, larger, needs } from "./sandbox-size";
 import type { Size, SizeSample } from "./sandbox-size";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
@@ -391,6 +391,7 @@ type NextFolder = { get: () => string | undefined; take: (folder: string) => voi
 
 export type SandboxActivity = {
   startedAt?: number;
+  allocatedAt?: number;
   workedAt: number;
   agentWorkedAt?: number;
   seenAt: number;
@@ -508,6 +509,7 @@ export class Sandbox {
   /** The machine whose end would come as a surprise. */
   #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
+  #retired = false;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
     | undefined;
@@ -536,6 +538,8 @@ export class Sandbox {
   /** The size of the machine that runs, or last ran. */
   #running: string;
   #startedAt: number | undefined;
+  #allocatedAt: number | undefined;
+  #lastAttempt = 0;
 
   constructor(options: {
     machine: SandboxMachine;
@@ -584,8 +588,10 @@ export class Sandbox {
     this.#keepActivity = options.activity.put;
     const activity = options.activity.get();
     this.#seenAt = activity?.seenAt ?? 0;
+    this.#lastAttempt = activity?.startedAt ?? 0;
     if (options.machine.running && activity) {
       this.#startedAt = activity.startedAt;
+      this.#allocatedAt = activity.allocatedAt;
       this.#workedAt = activity.workedAt;
       this.#agentWorkedAt = activity.agentWorkedAt ?? activity.workedAt;
       this.#cpu = activity.cpu;
@@ -1308,6 +1314,17 @@ export class Sandbox {
     return text;
   }
 
+  async retireForHandoff(): Promise<void> {
+    while (this.#transition) {
+      await this.#transition;
+    }
+    if (this.#machine.running && this.#project.get()) {
+      await this.ready();
+    }
+    await this.stop();
+    this.#retired = true;
+  }
+
   async stop(options?: { force: boolean }): Promise<string | undefined> {
     if (this.#machine.paused && this.dirty && !options?.force) {
       await this.ready();
@@ -1351,8 +1368,11 @@ export class Sandbox {
     if (startedAt === undefined) {
       return {};
     }
-    const allocationUsd = this.#machine.allocation(this.#running, Date.now() - startedAt);
-    return allocationUsd === undefined ? {} : { startedAt, allocationUsd };
+    const allocationUsd = this.#machine.allocation(
+      this.#running,
+      Date.now() - (this.#allocatedAt ?? startedAt),
+    );
+    return allocationUsd === undefined ? { startedAt } : { startedAt, allocationUsd };
   }
 
   async #logUsage(): Promise<void> {
@@ -1731,6 +1751,21 @@ CHECK`);
     if (this.#machine.running || this.#transition !== undefined) {
       return false;
     }
+    const deleting = this.#deleteBackups();
+    // A start that comes meanwhile waits, and goes ahead even if this fails.
+    const settled = deleting.catch(() => {});
+    this.#transition = settled;
+    try {
+      await deleting;
+    } finally {
+      if (this.#transition === settled) {
+        this.#transition = undefined;
+      }
+    }
+    return true;
+  }
+
+  async #deleteBackups(): Promise<void> {
     if (this.#machine.paused) {
       await this.#machine.destroy("its files were deleted");
     }
@@ -1767,10 +1802,9 @@ CHECK`);
     ]);
     if (saved !== undefined) {
       this.#tellAgent(
-        `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,
+        `The files you had in ${SANDBOX_CWD} were deleted, as you had not worked for a while. What you pushed or sent is still there.`,
       );
     }
-    return true;
   }
 
   /**
@@ -1837,7 +1871,7 @@ CHECK`);
     while (this.#transition !== undefined) {
       await this.#transition;
     }
-    if (epoch !== this.#epoch) {
+    if (this.#retired || epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
     if (!isForScript) {
@@ -1847,8 +1881,18 @@ CHECK`);
     }
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#machine.running || this.#restoring.get()) {
+      const begun = Date.now();
+      const startedAt = Math.max(begun, this.#lastAttempt + 1);
+      this.#lastAttempt = startedAt;
+      let stage: StartStage = "prepare";
+      let from: SandboxStart["from"] | undefined;
+      this.#record({
+        event: "sandbox_starting",
+        startedAt,
+        reason,
+        instance: this.#machine.instance,
+      });
       const run = (async () => {
-        const begun = Date.now();
         this.#isPrepared = false;
         this.#isLaunched = false;
         this.#checkout = undefined;
@@ -1903,7 +1947,8 @@ CHECK`);
           return;
         }
         this.#cpu = undefined;
-        this.#startedAt = Date.now();
+        this.#startedAt = startedAt;
+        this.#allocatedAt = Date.now();
         this.noteActivity();
         this.#restoring.set(true);
         // A snapshot has the workspace where it was.
@@ -1965,10 +2010,19 @@ CHECK`);
           await this.#machine.destroy("its setup was forgotten while it was restored");
           snapshot = undefined;
         }
+        stage = "start";
         const resumed =
           !restoredFromSnapshot &&
           snapshot === undefined &&
           (await this.#machine.start(target)) === "resumed";
+        from = resumed
+          ? "memory"
+          : restoredFromSnapshot
+            ? "snapshot"
+            : snapshot
+              ? "setup"
+              : "image";
+        stage = "restore";
         if (!restoredFromSnapshot && !resumed) {
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
@@ -1982,6 +2036,7 @@ CHECK`);
             restoreMs = Date.now() - restoring;
           }
         }
+        stage = "profile";
         try {
           await this.#profile.restore();
         } catch (error) {
@@ -1999,24 +2054,23 @@ CHECK`);
         }
         // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
         const isKeeping = setups !== undefined && !this.#profile.selected;
+        stage = "launch";
         const launching = Date.now();
         await this.#launch(isKeeping);
+        const attempt = {
+          startedAt,
+          instance: this.#running,
+          reason,
+          from,
+          machineId: this.#machine.lastStart?.machineId,
+        };
         this.#record({
           event: "sandbox_started",
-          startedAt: this.#startedAt,
-          instance: this.#running,
+          ...attempt,
           ...(preferred && { preferred }),
           ...(this.#machine.memoryTier
             ? { vcpu: this.#machine.memoryTier.vcpu, memoryMib: this.#machine.memoryTier.memoryMib }
             : preferred && adaptive(this.#running) && allocation(this.#running)),
-          reason,
-          from: resumed
-            ? "memory"
-            : restoredFromSnapshot
-              ? "snapshot"
-              : snapshot !== undefined
-                ? "setup"
-                : "image",
           hasBackup: saved?.r2Key !== undefined,
           totalMs: Date.now() - begun,
           restoreMs,
@@ -2028,10 +2082,10 @@ CHECK`);
         }
         const project =
           this.#project.get() === undefined
-            ? Promise.resolve(undefined)
+            ? Promise.resolve({ failed: false, projectMs: undefined })
             : this.#awaitProject().then(
-                () => Date.now() - begun,
-                () => undefined,
+                (problem) => ({ failed: Boolean(problem), projectMs: Date.now() - begun }),
+                () => ({ failed: true, projectMs: Date.now() - begun }),
               );
         const network =
           this.#machine.networkProbe === undefined
@@ -2040,20 +2094,38 @@ CHECK`);
                 (said) => parseNetworkWait(said),
                 () => undefined,
               );
-        void Promise.all([project, network]).then(([projectMs, wait]) =>
+        void Promise.all([project, network]).then(([{ failed, projectMs }, wait]) => {
+          const totalMs = Date.now() - begun;
+          if (failed) {
+            this.#record({ event: "sandbox_failed", ...attempt, stage: "project", totalMs });
+            return;
+          }
           this.#record({
             event: "sandbox_ready",
-            instance: this.#running,
-            reason,
+            ...attempt,
+            totalMs,
             networkMs: wait?.ms,
             ...(wait?.fails !== undefined && { networkFails: wait.fails }),
             projectMs,
-          }),
-        );
+          });
+        });
         if (!isForScript) {
           this.#markUnsaved();
         }
-      })();
+      })().catch((error: unknown) => {
+        const remote = stage === "prepare" ? undefined : this.#machine.lastStart;
+        this.#record({
+          event: "sandbox_failed",
+          startedAt,
+          reason,
+          instance: this.#running,
+          stage,
+          from: from ?? remote?.from ?? (stage === "start" ? "image" : undefined),
+          machineId: remote?.machineId,
+          totalMs: Date.now() - begun,
+        });
+        throw error;
+      });
       this.#transition = run;
       try {
         await run;
@@ -2101,6 +2173,7 @@ CHECK`);
   #rememberActivity(): void {
     const activity = {
       startedAt: this.#startedAt,
+      allocatedAt: this.#allocatedAt,
       workedAt: this.#workedAt,
       agentWorkedAt: this.#agentWorkedAt,
       seenAt: this.#seenAt,

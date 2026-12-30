@@ -105,6 +105,28 @@ const METERS: Record<MeterName, Meter> = {
   buildMinutes: { product: "builds", price: 0.005, included: 6000 },
 };
 
+/** List price before account-wide allowances, from a containersUsageAdaptiveGroups sum. */
+export function containerUsd(sum: JsonObject): number {
+  const { cpuTimeSec, allocatedMemory, allocatedDisk, txBytes } = sum;
+  if (
+    typeof cpuTimeSec !== "number" ||
+    typeof allocatedMemory !== "number" ||
+    typeof allocatedDisk !== "number" ||
+    typeof txBytes !== "number" ||
+    ![cpuTimeSec, allocatedMemory, allocatedDisk, txBytes].every(
+      (value) => Number.isFinite(value) && value >= 0,
+    )
+  ) {
+    throw new Error("Incomplete Cloudflare container meters");
+  }
+  return (
+    cpuTimeSec * METERS.containerCpu.price +
+    (allocatedMemory / GIB) * METERS.containerMemory.price +
+    (allocatedDisk / GB) * METERS.containerDisk.price +
+    (txBytes / GB) * METERS.containerEgress.price
+  );
+}
+
 /** List price of a sandbox's reserved memory and disk so far, excluding metered CPU and egress. */
 export function allocationUsd(size: { memoryMib: number; diskMb: number }, ms: number): number {
   return (

@@ -18,6 +18,8 @@ import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
+import { nodeSql } from "../test/node-sql.ts";
+import { SaidIndex, saidIn } from "../src/said.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
@@ -289,7 +291,7 @@ const agents = [
     asks: [
       {
         id: "limrun",
-        question: "Add a Limrun key, so I can test on a real iPhone?",
+        question: "Add a Limrun key, so I can test the page on a real iPhone?",
         why: "Create a key under API keys and copy it. The free plan is enough.",
         options: [],
         secret: {
@@ -492,8 +494,14 @@ const agents = [
     activity: "Pushed to main, releases once the checks pass",
     landings: [{ repo: APP, branch: "main", stage: "merged", over: false }],
   }),
-  agent("later", "Is the certificate renewed", 12 * MINUTE, {
+  agent("later", "Renewing the TLS certificate for weather-app", 12 * MINUTE, {
     repo: SITE,
+    activity: "Asked for a new certificate, looks again in an hour",
+  }),
+  agent("later-check", "Check TLS certificate renewal status", 11 * MINUTE, {
+    repo: SITE,
+    parentId: "later",
+    requestId: "start:later:c0",
     schedules: [
       {
         id: "s2",
@@ -502,7 +510,7 @@ const agents = [
         nextAt: now + 48 * MINUTE,
       },
     ],
-    activity: "Asked for a new certificate, looks again in an hour",
+    activity: "Looks again in 48 min",
   }),
   agent("month", "Has the refund arrived", 20 * MINUTE, {
     schedules: [
@@ -2468,6 +2476,10 @@ function bills(asked) {
     ...(settings.keys.some(({ provider }) => provider === "github-billing") && {
       github: { readAt: Date.now() - 6 * 60_000, included: 18, rows: github },
     }),
+    sailbox: {
+      readAt: Date.now() - 6 * 60_000,
+      rows: days.map((day) => ({ day, agentId: agents[0].id, cost: 0.08 })),
+    },
     e2b: days.map((day) => ({ day, agentId: agents[0].id, cost: 0.15 })),
     keys: [],
     covered: usageReport(days.length).rows.map(({ day, agentId, cost }) => ({
@@ -2489,28 +2501,13 @@ function bills(asked) {
   };
 }
 
-function search(query) {
-  const word = query.toLowerCase();
-  return [...chats].flatMap(([agentId, entries]) => {
-    for (const { id, role, at, parts } of entries.toReversed()) {
-      const part = parts.findIndex(({ text }) => text?.toLowerCase().includes(word));
-      if (word !== "" && part !== -1 && role !== "tool") {
-        const { text } = parts[part];
-        const from = text.toLowerCase().indexOf(word);
-        const to = from + word.length;
-        const row = role === "assistant" ? `${id}-${part}` : `${id}`;
-        return [
-          {
-            agentId,
-            row,
-            at,
-            excerpt: [text.slice(0, from), text.slice(from, to), text.slice(to)],
-          },
-        ];
-      }
-    }
-    return [];
-  });
+function search(query, mayCorrect) {
+  const index = new SaidIndex(nodeSql());
+  for (const [id, entries] of chats) {
+    index.add(id, saidIn(entries));
+  }
+  const own = agents.flatMap(({ id, parentId }) => (parentId === undefined ? [id] : []));
+  return index.search(query, own, mayCorrect);
 }
 
 const READS = {
@@ -2980,11 +2977,17 @@ function settingsAnswer(method, kind, id, body, query) {
   }
   if (kind === "sandbox-provider") {
     if (method === "PUT") {
-      settings.sandboxProvider = body.provider;
+      if (id === "trial") {
+        settings.trialUntil = body.until ?? undefined;
+      } else {
+        settings.sandboxProvider = body.provider;
+      }
     }
     return {
       provider: settings.sandboxProvider,
+      trialUntil: settings.trialUntil,
       hasKey: settings.keys.some((key) => key.provider === "e2b"),
+      hasSailboxKey: settings.keys.some((key) => key.provider === "sailbox"),
     };
   }
   if (kind === "credentials") {
@@ -3170,10 +3173,15 @@ async function answer(method, path, body, query) {
   if (kind === "search") {
     const text = query.get("q") ?? "";
     const tasks = query.get("tasks");
-    const found = tasks === "only" ? [] : search(text);
-    return tasks === null
-      ? found
-      : { found, ids: matching(agents.map(withEnd), text).map(({ id }) => id) };
+    const inTasks = (words) => matching(agents.map(withEnd), words).map(({ id }) => id);
+    if (tasks !== "include") {
+      return tasks === null ? search(text, false).found : { found: [], ids: inTasks(text) };
+    }
+    const ids = inTasks(text);
+    const said = search(text, ids.length === 0);
+    return said.corrected === undefined
+      ? { ...said, ids }
+      : { ...said, ids: inTasks(said.corrected) };
   }
   if (kind === "repositories") {
     return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));

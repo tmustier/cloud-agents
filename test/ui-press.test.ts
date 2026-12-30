@@ -21,3 +21,9 @@ it("does not attribute the next action's navigation to the previous press", () =
   expect(resultOf("Back", back, new URL("/", here))).toBeNull();
   expect(resultOf(finger, undefined, here)).toBeNull();
 });
+
+it("checks that tapping a menu button actually toggled the menu", () => {
+  const menuPress = { ...back, label: "Menu", menu: { wasOpen: false } };
+  expect(resultOf(finger, menuPress, here, true)?.menuToggled).toBe(true);
+  expect(resultOf(finger, menuPress, here, false)?.menuToggled).toBe(false);
+});

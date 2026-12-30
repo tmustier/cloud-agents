@@ -16,13 +16,27 @@ const STAND_IN = join(import.meta.dirname, "agy-stand-in.mjs");
 
 type Received = { method: string; params: JsonObject };
 
-const started: Array<ChildProcess> = [];
+const started = new Set<ChildProcess>();
 const folders: Array<string> = [];
 
-afterEach(() => {
-  for (const child of started.splice(0)) {
-    child.kill("SIGKILL");
+async function stopMachine(child: ChildProcess) {
+  if (!started.delete(child) || child.pid === undefined) {
+    return;
   }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
+  }
+  if (child.exitCode === null && child.signalCode === null) {
+    await once(child, "exit");
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(Array.from(started, stopMachine));
   for (const folder of folders.splice(0)) {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -68,9 +82,10 @@ async function start(dir: string, env: Record<string, string>, port: number, tok
       HTTPS_PROXY: "http://127.0.0.1:7421",
       ...env,
     },
+    detached: true,
     stdio: ["inherit", "inherit", "pipe"],
   });
-  started.push(child);
+  started.add(child);
   let complaint = "";
   child.stderr.setEncoding("utf8").on("data", (text: string) => {
     complaint += text;
@@ -158,6 +173,7 @@ export async function bridge(dir: string, env: Record<string, string> = {}, pick
     url,
     token,
     child,
+    stopMachine: () => stopMachine(child),
     call,
     events,
     until,

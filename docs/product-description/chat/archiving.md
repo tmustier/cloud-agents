@@ -4,7 +4,7 @@
 
 **Archive** puts a conversation and the agents below it away, marks the last answers read and ends their watches, schedules and portals. It keeps the conversation. **Later** keeps the work going. **Restore** brings archived conversations back to the list, not the work that was ended. The five seconds of **Undo** are different: they prevent the change from being sent.
 
-Archive is not a permanent file store. A sandbox backup becomes eligible for deletion after a week in the archive. The next visit may start with a fresh machine. The chat, files attached to entries and work already pushed elsewhere have separate lifetimes.
+Archive is not a permanent file store. A sandbox backup becomes eligible for deletion after a week in the archive. That of an agent another agent started goes three days after it last worked, archived or not. The next visit may start with a fresh machine. The chat, files attached to entries and work already pushed elsewhere have separate lifetimes.
 
 ## The simple case
 
@@ -60,13 +60,13 @@ Source: `web/archive.ts`, `web/later-dialog.tsx`, `web/away.ts`, `web/held.tsx`,
 
 ## Interactions with other systems
 
-**Automatic archive.** When the list is maintained, a family can be archived after more than seven days since its last activity, reading or Later deadline. A pin, unread answer, open question, actual work, pending approval, unlanded branch, watch, schedule or current postponement keeps it. A read failure alone does not. Open portals alone do not keep a quiet family; they close. This seven-day clock is distinct from the week after archive for sandbox backups.
+**Automatic archive.** When the list is maintained, a family can be archived after more than seven days since its last activity, reading or Later deadline. A pin, unread answer, open question, actual work, pending approval, unlanded branch, watch, schedule or current postponement keeps it. A read failure alone does not. Open portals alone do not keep a quiet family; they close. This seven-day clock is distinct from the week after archive for sandbox backups, and from the three days without work after which a child’s backup goes even while it is in the list. A child that is at work, asks something or has a watch or schedule keeps its backup.
 
 **Agent-initiated archive.** An agent can request that it be put away at the end. Active descendants, schedules and watches prevent that path. Its own outstanding question or an uncertain judgment on an answer owed to the owner keeps it visible. A quiet turn can still be put away. Owner Archive can put an idle question away deliberately.
 
 **Other interfaces.** The page’s sheet and countdown are local. A command-line request does not pass through either. Pi rolls back a local archive if the Worker reports the agent busy instead of stopping the family. See [CLI](../interfaces/cli.md), [Pi](../interfaces/pi-plugin.md) and [the interrupt table](../cross-cutting/interrupts.md).
 
-Source: `src/quiet.ts`, `src/agent-rows.ts` (`writeRestored`, `withOldBackups`), `src/control.ts` (`archiveQuiet`, `archiveAtRest`), `src/agent.ts` (`#archiveIfAsked`).
+Source: `src/quiet.ts`, `src/agent-rows.ts` (`writeRestored`, `withOldBackups`, `helpersWithOldBackups`), `src/control.ts` (`archiveQuiet`, `archiveAtRest`, `#deleteOldBackups`), `src/agent.ts` (`#archiveIfAsked`).
 
 ## Edge cases and verification
 

@@ -177,6 +177,7 @@ function setUp({
     unpackFails: false,
     hasChanged: true,
     whileUploading: (): void | Promise<void> => {},
+    whileListing: (): void | Promise<void> => {},
     whileStopping: async () => {},
     whileLoading: async () => {},
     notices: new Array<string>(),
@@ -430,6 +431,7 @@ function setUp({
       r2.set(key, latin1(new Uint8Array(await new Response(body).arrayBuffer())));
     },
     list: async ({ prefix, cursor }: { prefix: string; cursor?: string }) => {
+      await state.whileListing();
       const keys = [...r2.keys()].filter((key) => key.startsWith(prefix)).toSorted();
       const from = cursor === undefined ? 0 : Number(cursor);
       const page = keys.slice(from, from + 2);
@@ -840,6 +842,48 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("");
     expect(state.problems.at(-1)).toBeUndefined();
+  });
+
+  it("has a start wait while the backups are deleted, and then begin without files", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.stop();
+    state.files = "";
+    const started = state.starts.length;
+    const listing = Promise.withResolvers<void>();
+    const goOn = Promise.withResolvers<void>();
+    state.whileListing = () => {
+      listing.resolve();
+      return goOn.promise;
+    };
+    const deleting = sandbox.deleteBackups();
+    await listing.promise;
+    const starting = sandbox.ready();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(state.starts).toHaveLength(started);
+    expect(await sandbox.deleteBackups()).toBe(false);
+    goOn.resolve();
+    expect(await deleting).toBe(true);
+    await starting;
+    expect(state.running).toBe(true);
+    expect(state.files).toBe("");
+    expect(state.problems.every((problem) => problem === undefined)).toBe(true);
+    expect(r2.size).toBe(0);
+  });
+
+  it("lets a start go ahead with its files when their deletion fails", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.stop();
+    state.files = "";
+    state.whileListing = () => Promise.reject(new Error("R2 is down"));
+    const deleting = sandbox.deleteBackups();
+    const starting = sandbox.ready();
+    await expect(deleting).rejects.toThrow("R2 is down");
+    await starting;
+    expect(state.files).toBe("one");
   });
 
   it("keeps only the latest backup once stopped, unless files changed while it was packed", async () => {
@@ -1358,6 +1402,49 @@ describe("workspace backups", () => {
     expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 9000 });
   });
 
+  it("tracks one attempt per start, separating even same-millisecond retries from shared waits", async () => {
+    let reject = true;
+    const { sandbox, state } = setUp({
+      loadOwner: async () => {
+        if (reject) {
+          throw new Error("private details");
+        }
+        return "ada";
+      },
+    });
+    const startedAt = Date.now();
+    await expect(sandbox.ready()).rejects.toThrow("private details");
+    reject = false;
+    await Promise.all([sandbox.ready(), sandbox.ready()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.events).toMatchObject([
+      { event: "sandbox_starting", startedAt },
+      { event: "sandbox_failed", startedAt, stage: "prepare", totalMs: 0 },
+      { event: "sandbox_starting", startedAt: startedAt + 1 },
+      { event: "sandbox_started", startedAt: startedAt + 1, from: "image" },
+      { event: "sandbox_ready", startedAt: startedAt + 1, from: "image", totalMs: 0 },
+    ]);
+    expect(JSON.stringify(state.events)).not.toContain("private details");
+  });
+
+  it("records project failure instead of readiness without copying the project log", async () => {
+    const { sandbox, state } = setUp();
+    const startedAt = Date.now();
+    state.project = PROJECT;
+    state.cloneProblem = "sensitive repo name";
+    state.whileStarting = async () => {
+      vi.setSystemTime(startedAt + 123);
+    };
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.events).toMatchObject([
+      { event: "sandbox_starting", startedAt },
+      { event: "sandbox_started", startedAt },
+      { event: "sandbox_failed", stage: "project", startedAt, totalMs: 123, from: "image" },
+    ]);
+    expect(JSON.stringify(state.events)).not.toContain(state.cloneProblem);
+  });
+
   it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
     const { sandbox, state, restart } = setUp();
     const ends = () => state.events.filter((event) => event.event === "sandbox_stopped");
@@ -1571,6 +1658,27 @@ describe("workspace backups", () => {
       }
     },
   );
+
+  it("hands over only after a successful R2 save and never restarts the old machine", async () => {
+    const { sandbox, state, r2, restart } = setUp();
+    await sandbox.ready();
+    state.takesSnapshots = false;
+    state.files = "uncommitted";
+    state.whileUploading = () => {
+      throw new Error("R2 unavailable");
+    };
+    await expect(sandbox.retireForHandoff()).rejects.toThrow("R2 unavailable");
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.retireForHandoff();
+    expect(sandbox.running).toBe(false);
+    expect(archives(r2)).toContain("uncommitted");
+    await expect(sandbox.ready()).rejects.toThrow("stopped");
+    state.image = "different-provider";
+    const next = await restart();
+    await next.ready();
+    expect(state.files).toBe("uncommitted");
+  });
 
   it("keeps the container when a deploy interrupts saving it on stop-sandbox", async () => {
     const { sandbox, state, r2 } = setUp();
@@ -1884,6 +1992,27 @@ touch -d '2020-02-02 02:02:02' ../huge
       ...(await packsOf(state.record?.previous?.files)),
     ]);
     expect([...r2.keys()].filter((key) => !needed.has(key))).toEqual([]);
+  });
+
+  it("deletes every backup with its larger files, and starts empty afterwards", async () => {
+    const { sandbox, state, r2 } = await machine();
+    sh(WORK);
+    await sandbox.saveWorkspace();
+    sh("head -c 150000 /dev/urandom > big");
+    await sandbox.stop();
+    r2.set(`${FOLDER}/pieces/stray`, "left by a backup cut off");
+    r2.set(`${FOLDER}/workspace.tar.zst`, "from before backups had names");
+    expect([...r2.keys()].filter((key) => key.includes("/pieces/")).length).toBeGreaterThan(2);
+    expect(await sandbox.deleteBackups()).toBe(true);
+    expect([...r2.keys()]).toEqual([]);
+    expect([state.record, state.loose]).toEqual([undefined, []]);
+
+    await sandbox.ready();
+    expect(sh("ls -A")).toBe("");
+    sh("echo new > notes");
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(sh("cat notes")).toBe("new\n");
   });
 
   it("finishes a backup a reset object cut off, keeping the last one whole", async () => {

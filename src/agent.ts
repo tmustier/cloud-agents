@@ -1,5 +1,10 @@
+import { startAgent } from "./start-agent";
+import { requestedFeature, TrialHandoff } from "./sandbox-trial";
+import type { TrialFeature } from "./sandbox-trial";
+import { SailboxMachine } from "./sailbox-machine";
+import type { RemoteLease } from "./remote-machine";
 import { E2bMachine } from "./e2b-machine";
-import { isSandboxProvider, E2B_UNSUPPORTED } from "./sandbox-provider";
+import { isSandboxProvider, E2B_UNSUPPORTED, SAILBOX_UNSUPPORTED } from "./sandbox-provider";
 import { CloudflareMachine, sandboxInstance } from "./cloudflare-machine";
 import { isDeepStrictEqual } from "node:util";
 import { sleepText, USUAL_SLEEP } from "./cost-settings";
@@ -380,6 +385,8 @@ const LAST_ENTRIES = 10;
 const MAX_TOLD_INPUTS = 50;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// Pi Roam's own idle time for a session worker (`IDLE_MS`), for a Pi that names none.
+const PI_IDLE_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
 const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
@@ -471,6 +478,8 @@ function buildPreamble(
   parentId?: string,
   sleep = USUAL_SLEEP,
   network: Sandbox["capabilities"]["network"] = "managed",
+  provider?: AgentRecord["sandboxProvider"],
+  trial = false,
 ): string {
   const parent =
     parentId === undefined
@@ -482,7 +491,7 @@ function buildPreamble(
       : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
         : network === "proxy"
-          ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
+          ? `Your bash, read, write and edit tools run in ${provider === "sailbox" ? "a Sailbox" : "an E2B"} Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. ${trial ? "This trial machine moves to Cloudflare when you use agent-browser, cua-driver, desktop, /opt/skills, a preview, a Chrome profile, network routing or Antigravity. The workspace moves with you; running programs do not." : "This image has no desktop, browser profiles, built-in skills or public previews."} Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. At a sign-in you have no login for, \`fill\` in ask_owner gives them a card in the conversation for the password or code, which you type with type_secret and never see. For what a card can't do, such as a puzzle with pictures or a code to scan, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
@@ -681,6 +690,7 @@ export class Agent extends DurableObject<Env> {
   readonly registry = createRegistry();
   readonly #makeSandbox: (record: AgentRecord | undefined) => Sandbox;
   #sandbox: Sandbox | undefined;
+  readonly #handoff = new TrialHandoff();
   get sandbox(): Sandbox {
     if (this.#sandbox) {
       return this.#sandbox;
@@ -752,6 +762,37 @@ export class Agent extends DurableObject<Env> {
       },
       () => this.sandbox.running,
     );
+    const machineFor = (of: AgentRecord | undefined) => {
+      const provider = of?.sandboxProvider;
+      if (!of || !provider || provider === "cloudflare") {
+        return new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE));
+      }
+      const key = `${provider}Lease`;
+      const egress = () => ctx.exports.Egress({ props: { owner: of.owner, agentId: of.id } });
+      const remote = {
+        load: () => ctx.storage.kv.get<RemoteLease>(key),
+        save: (lease: RemoteLease | undefined) => {
+          if (lease) {
+            ctx.storage.kv.put(key, lease);
+          } else {
+            ctx.storage.kv.delete(key);
+          }
+        },
+        daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
+      };
+      return provider === "sailbox"
+        ? new SailboxMachine({
+            ...remote,
+            call: async (call) => egress().sailbox(call),
+            squashfuse: async () =>
+              env.ASSETS.fetch("https://assets.internal/machine/sailbox-squashfuse.gz"),
+          })
+        : new E2bMachine({
+            ...remote,
+            call: async (call) => egress().e2b(call),
+            proxy: of.sandboxEgress === "proxy",
+          });
+    };
     this.#makeSandbox = (of) =>
       new Sandbox({
         awake: () => this.sandboxRest.arm(),
@@ -759,7 +800,7 @@ export class Agent extends DurableObject<Env> {
           get: () => ctx.storage.kv.get("sandboxActivity"),
           put: (activity) => ctx.storage.kv.put("sandboxActivity", activity),
         },
-        record: (event) => void this.#keepSandboxEvent(event),
+        record: (event) => this.ctx.waitUntil(this.#keepSandboxEvent(event)),
         sleep: () => this.#sandboxSleep(),
         size: {
           preferred: async () => {
@@ -796,23 +837,7 @@ export class Agent extends DurableObject<Env> {
             }
           },
         },
-        machine:
-          of?.sandboxProvider === "e2b"
-            ? new E2bMachine({
-                load: () => ctx.storage.kv.get("e2bLease"),
-                save: (lease) => {
-                  if (lease) {
-                    ctx.storage.kv.put("e2bLease", lease);
-                  } else {
-                    ctx.storage.kv.delete("e2bLease");
-                  }
-                },
-                call: async (call) =>
-                  ctx.exports.Egress({ props: { owner: of.owner, agentId: of.id } }).e2b(call),
-                proxy: of.sandboxEgress === "proxy",
-                daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
-              })
-            : new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE)),
+        machine: machineFor(of),
         profile: {
           selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
           load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),
@@ -881,13 +906,7 @@ export class Agent extends DurableObject<Env> {
           if (urgent === "backup" && this.#wakeForBackup(text)) {
             return;
           }
-          const earlier = ctx.storage.kv.get<string>("sandboxNotice");
-          if (earlier === undefined || !earlier.includes(text)) {
-            ctx.storage.kv.put(
-              "sandboxNotice",
-              earlier === undefined ? text : `${earlier}\n${text}`,
-            );
-          }
+          this.#sandboxNotice(text);
         },
         restored: (problem) => this.#filesRestored(problem),
         folder: () => this.#folder(),
@@ -968,6 +987,11 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
+        const trial = record?.sandboxTrial !== undefined;
+        const pending = ctx.storage.kv.get<{ at: number; feature: TrialFeature }>("trialHandoff");
+        if (record && pending) {
+          await this.#finishHandoff(record, pending.at, pending.feature);
+        }
         const codingTools = codingExtension(
           this.#runnerTarget?.read ?? ((...args) => this.sandbox.read(...args)),
         );
@@ -986,6 +1010,7 @@ export class Agent extends DurableObject<Env> {
               target.kind === "sandbox"
                 ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
                 : codingTools,
+              trial ? { handoff: this.#handoff, env: () => this.#executionEnv() } : undefined,
             ),
             steps,
           ),
@@ -1046,6 +1071,12 @@ export class Agent extends DurableObject<Env> {
             hooks: [
               hook(ToolTask, {
                 beforeTool: async (call) => {
+                  if (trial) {
+                    const feature = requestedFeature(call.name, call.arguments);
+                    if (feature) {
+                      await this.#requireCloudflare(feature);
+                    }
+                  }
                   if (call.name !== TYPE_SECRET) {
                     return undefined;
                   }
@@ -1181,6 +1212,8 @@ export class Agent extends DurableObject<Env> {
                     record?.parentId,
                     target.kind === "sandbox" ? await this.#readSandboxSleep() : undefined,
                     this.sandbox.capabilities.network,
+                    record?.sandboxProvider,
+                    trial,
                   ),
                 {
                   tag: false,
@@ -1201,7 +1234,7 @@ export class Agent extends DurableObject<Env> {
                 addedConnectorsText(connections.connectors, connections.problems),
               ),
               section("skills", () =>
-                target.kind === "sandbox" && this.sandbox.capabilities.skills
+                target.kind === "sandbox" && (trial || this.sandbox.capabilities.skills)
                   ? skillsText(skills)
                   : undefined,
               ),
@@ -1217,7 +1250,7 @@ export class Agent extends DurableObject<Env> {
                 }
                 const secrets = await control.agentSecrets(agentId);
                 return secretsText(
-                  this.sandbox.capabilities.desktop
+                  trial || this.sandbox.capabilities.desktop
                     ? secrets
                     : secrets.filter(({ use }) => use.kind !== "typed"),
                   this.ctx.storage.kv.get<Project>("project")?.repo,
@@ -1300,11 +1333,16 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
-              ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
+              ...this.#agentTools(
+                agentId,
+                target.kind,
+                env.TIME_ZONE,
+                trial ? undefined : this.sandbox.capabilities,
+              ),
               ...(isServiceRepo(record?.repo) ? [this.#testCopyTool(agentId)] : []),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
-              this.sandbox.capabilities.previews
+              (trial || this.sandbox.capabilities.previews)
                 ? [portalTool(this.portals)]
                 : []),
             ],
@@ -1763,6 +1801,14 @@ export class Agent extends DurableObject<Env> {
     return true;
   }
 
+  #sandboxNotice(text: string): void {
+    const { kv } = this.ctx.storage;
+    const earlier = kv.get<string>("sandboxNotice");
+    if (!earlier?.includes(text)) {
+      kv.put("sandboxNotice", earlier === undefined ? text : `${earlier}\n${text}`);
+    }
+  }
+
   #takeSandboxNotice(): string | undefined {
     const notice = this.ctx.storage.kv.get<string>("sandboxNotice");
     if (notice !== undefined) {
@@ -1818,7 +1864,7 @@ export class Agent extends DurableObject<Env> {
     };
     written(await machine.writeFile(lines, "", context));
     let size = 0;
-    const counts = await exportLines(
+    const { counts, notFetched } = await exportLines(
       {
         schema: () => sessions.exportSchema(),
         page: (table, after) => sessions.exportPage(table, after),
@@ -1857,7 +1903,11 @@ export class Agent extends DurableObject<Env> {
       notCopied.length === 0
         ? ""
         : ` The newest entries of ${notCopied.length} agents could not be copied first: ${notCopied.join(", ")}.`;
-    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${missing}`;
+    const trimmed =
+      notFetched === 0
+        ? ""
+        : ` ${notFetched} tool results older than 7 days could not be fetched from their agents' transcripts and keep only their start and end.`;
+    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${trimmed}${missing}`;
   }
 
   #executionEnv(): ExecutionEnv {
@@ -1874,8 +1924,15 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #setNetwork(route: NetworkRoute) {
+    if (route !== "off") {
+      await this.#requireCloudflare("routing");
+    }
     if (this.sandbox.capabilities.network !== "managed") {
-      throw new Error(E2B_UNSUPPORTED);
+      throw new Error(
+        this.ctx.storage.kv.get<AgentRecord>("record")?.sandboxProvider === "sailbox"
+          ? SAILBOX_UNSUPPORTED
+          : E2B_UNSUPPORTED,
+      );
     }
     if (route !== "off") {
       this.ctx.storage.kv.put("usesSandboxSettings", true);
@@ -2952,7 +3009,7 @@ export class Agent extends DurableObject<Env> {
             export: {
               type: "string",
               description:
-                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
+                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, older tool results fetched from their agents' transcripts, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
             },
           },
         },
@@ -2988,6 +3045,10 @@ export class Agent extends DurableObject<Env> {
               result.rowsRead === undefined
                 ? ""
                 : `\n(${result.rowsRead.toLocaleString("en-US")} rows read)`;
+            const unfetched =
+              result.notFetched === undefined
+                ? ""
+                : `\n(${result.notFetched} tool results older than 7 days show only their start and end: they could not be fetched whole from their agents' transcripts in this answer)`;
             const note =
               notCopied.length === 0
                 ? ""
@@ -2997,7 +3058,7 @@ export class Agent extends DurableObject<Env> {
               table.length > MAX_TOOL_OUTPUT
                 ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
                 : table;
-            return { output: [{ type: "text", text: `${text}${read}${note}` }] };
+            return { output: [{ type: "text", text: `${text}${read}${unfetched}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
@@ -3035,9 +3096,9 @@ export class Agent extends DurableObject<Env> {
             },
             sandboxProvider: {
               type: "string",
-              enum: ["cloudflare", "e2b"],
+              enum: ["cloudflare", "e2b", "sailbox"],
               description:
-                "Sandbox provider for this child. Cloudflare includes Chrome. E2B has proxied HTTP(S), delegated credentials, GitHub, knowledge base and memory pause; no direct internet, desktop, skills, previews, network routing or Antigravity. Omit to use the owner's default when eligible.",
+                "Sandbox provider for this child. Cloudflare includes Chrome. E2B and Sailbox have proxied HTTP(S), delegated credentials, GitHub, knowledge base and memory pause; no direct internet, desktop, skills, previews, network routing or Antigravity. Omit to use the owner's default when eligible.",
             },
             repo: {
               type: "string",
@@ -3130,7 +3191,7 @@ export class Agent extends DurableObject<Env> {
           };
           if (args["sandboxProvider"] !== undefined) {
             if (!isSandboxProvider(args["sandboxProvider"])) {
-              return toolSays("Choose cloudflare or e2b.", true);
+              return toolSays("Choose cloudflare, e2b or sailbox.", true);
             }
             spawnInput.sandboxProvider = args["sandboxProvider"];
           }
@@ -3213,7 +3274,7 @@ export class Agent extends DurableObject<Env> {
           const replyTo: ReplyTarget = wait
             ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
             : { agentId: self };
-          await exports.Agent.getByName(record.id).start(record, replyTo, first);
+          await startAgent(record, replyTo, first);
           if (wait) {
             const state = await api.readSignal(ChildResult, requestId, context);
             if (state !== undefined) {
@@ -3912,7 +3973,7 @@ export class Agent extends DurableObject<Env> {
             if (targetId === self) {
               continue;
             }
-            await exports.Agent.getByName(targetId).stop(self);
+            await exports.Agent.getByName(targetId).stop(self, owner);
             stopped.push(targetId);
           }
           return {
@@ -3927,7 +3988,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive, and those of an agent that another started three days after it last worked, archived or not. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {
@@ -4327,7 +4388,8 @@ export class Agent extends DurableObject<Env> {
       if (first.usesSandboxSettings) {
         this.ctx.storage.kv.put("usesSandboxSettings", true);
       }
-      await this.ctx.storage.put("record", record);
+      this.ctx.storage.kv.put("record", record);
+      this.#assigned(record);
       this.#takeProject(first.project);
     }
     this.#ownerCache = activeRecord.owner;
@@ -4393,6 +4455,7 @@ export class Agent extends DurableObject<Env> {
       kv.put("folder", `${PI_AGENTS}/${record.id}`);
       kv.put("piSession", true);
       kv.put("record", record);
+      this.#assigned(record);
     } else if (!kv.get("piSession") || kv.get("project")) {
       return;
     }
@@ -4426,30 +4489,20 @@ export class Agent extends DurableObject<Env> {
     if (existing !== undefined) {
       return spawnInputOf(existing);
     }
-    const input = {
+    const { record } = await this.#controlFor(of.owner).spawnAgent({
       ...of,
       requester: of.owner,
       name: PI_SESSION_NAME,
       task: PI_SESSION_NAME,
       model: DEFAULT_MODEL,
-      sandboxProvider: await this.#controlFor(of.owner).defaultSandboxProvider(),
-    };
-    const now = Date.now();
-    await this.ctx.storage.put<AgentRecord>("record", {
-      ...input,
-      ...(input.sandboxProvider === "e2b" && { sandboxEgress: "proxy" }),
-      createdAt: now,
-      updatedAt: now,
       status: "idle",
-      sandbox: false,
-      pendingApprovals: 0,
-      usageInput: 0,
-      usageOutput: 0,
-      usageCost: 0,
+      workspaceSharing: await exports.Directory.getByName("directory").defaultSharing(),
     });
+    this.ctx.storage.kv.put("record", record);
+    this.#assigned(record);
     this.#ownerCache = of.owner;
     await this.harness.root({ agent: { cwd: this.#folder() } });
-    return input;
+    return spawnInputOf(record);
   }
 
   /**
@@ -4689,8 +4742,13 @@ export class Agent extends DurableObject<Env> {
   /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
     if (change.model !== undefined && parseModel(change.model).provider === ANTIGRAVITY) {
+      await this.#requireCloudflare("antigravity");
       if (!this.sandbox.capabilities.antigravity) {
-        throw new Error(E2B_UNSUPPORTED);
+        throw new Error(
+          this.ctx.storage.kv.get<AgentRecord>("record")?.sandboxProvider === "sailbox"
+            ? SAILBOX_UNSUPPORTED
+            : E2B_UNSUPPORTED,
+        );
       }
       const plan = await (await this.#control()).antigravityPlan(await this.#owner());
       if (plan !== undefined) {
@@ -4815,8 +4873,10 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.pause(id, isPaused);
   }
 
-  deleteBackups(): Promise<boolean> {
-    return this.sandbox.deleteBackups();
+  /** True once it has none, as when its start was cut off before it could have a machine. */
+  async deleteBackups(): Promise<boolean> {
+    const isSetUp = (await this.ctx.storage.get<AgentRecord>("record")) !== undefined;
+    return !isSetUp || (await this.sandbox.deleteBackups());
   }
 
   keepLatestBackup(): Promise<boolean> {
@@ -5054,8 +5114,20 @@ export class Agent extends DurableObject<Env> {
     return changed;
   }
 
-  async stop(by: string): Promise<string | undefined> {
+  async stop(by: string, owner = by): Promise<string | undefined> {
     const warning = await this.#settleInOrder(async () => {
+      if (!this.ctx.storage.kv.get("record")) {
+        await this.#controlFor(owner).reportAgentState(owner, this.#selfId(), {
+          status: "stopped",
+          sandbox: false,
+          pendingApprovals: 0,
+          usageInput: 0,
+          usageOutput: 0,
+          usageCost: 0,
+          updatedAt: 0,
+        });
+        return undefined;
+      }
       this.ctx.storage.kv.put("stopped", true);
       await this.#abortRun(by);
       await this.#runnerTarget?.stop();
@@ -5112,7 +5184,10 @@ export class Agent extends DurableObject<Env> {
     const { pathname, searchParams } = url;
     switch (pathname) {
       case "/pi":
-        return this.#connectPi(searchParams.get("session") ?? this.#selfId());
+        return this.#connectPi(
+          searchParams.get("session") ?? this.#selfId(),
+          Number(searchParams.get("idle") ?? PI_IDLE_MS),
+        );
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       case "/desktop/stream":
@@ -5124,8 +5199,11 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** One Pi at a time: a new connection replaces the last one. */
-  async #connectPi(session: string): Promise<Response> {
+  /**
+   * One Pi at a time: a new connection replaces the last one. It closes once nothing of Pi's has used it and the agent
+   * has not worked for `idleMs`, as Pi's own session workers stop; Pi connects again when it next needs the session.
+   */
+  async #connectPi(session: string, idleMs: number): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
     await this.#learnProviders();
@@ -5136,6 +5214,7 @@ export class Agent extends DurableObject<Env> {
     await previous?.close();
     const connection = await connectSession(session, server, {
       durable,
+      idleMs,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
@@ -5194,7 +5273,52 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
+  #assigned(record: AgentRecord): void {
+    if (record.sandboxTrial) {
+      this.ctx.waitUntil(
+        this.#keepSandboxEvent({ event: "sandbox_assigned", instance: record.sandboxTrial }),
+      );
+    }
+  }
+
+  async #requireCloudflare(feature: TrialFeature): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const record = kv.get<AgentRecord>("record");
+    if (!record?.sandboxTrial || record.sandboxProvider === "cloudflare") {
+      return;
+    }
+    await this.#handoff.move(async () => {
+      await this.sandbox.retireForHandoff();
+      const at = Date.now();
+      const latest = kv.get<AgentRecord>("record") ?? record;
+      delete latest.sandboxEgress;
+      latest.sandboxProvider = "cloudflare";
+      kv.put("record", latest);
+      kv.put("trialHandoff", { at, feature });
+      this.#sandbox = this.#makeSandbox(latest);
+      this.#sandboxNotice(
+        `Moved to Cloudflare for ${feature}. The workspace came along; running programs did not.`,
+      );
+      await this.#finishHandoff(latest, at, feature);
+    });
+  }
+
+  async #finishHandoff(record: AgentRecord, at: number, feature: TrialFeature): Promise<void> {
+    await this.#controlFor(record.owner).moveTrialToCloudflare(record.id, at);
+    this.ctx.storage.kv.delete("trialHandoff");
+    await this.#keepSandboxEvent({ event: "sandbox_fallback", instance: "cloudflare", feature });
+    this.sync.trigger();
+  }
+
   async #keepSandboxEvent(event: SandboxEvent): Promise<void> {
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
+    if (record?.sandboxTrial) {
+      event = {
+        ...event,
+        trialArm: record.sandboxTrial,
+        provider: record.sandboxProvider ?? "cloudflare",
+      };
+    }
     const at = Date.now();
     const agentId = this.#selfId();
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -5373,6 +5497,7 @@ export class Agent extends DurableObject<Env> {
       return { error: "this agent works on a runner" };
     }
     try {
+      await this.#requireCloudflare("desktop");
       await this.sandbox.startDesktop();
       this.sandbox.noteInteraction();
       return {};
@@ -5440,7 +5565,10 @@ export class Agent extends DurableObject<Env> {
     return Promise.resolve();
   }
 
-  chooseProfile(profile: ChromeProfile | null): Promise<boolean> {
+  async chooseProfile(profile: ChromeProfile | null): Promise<boolean> {
+    if (profile) {
+      await this.#requireCloudflare("profile");
+    }
     return this.ctx.blockConcurrencyWhile(async () => {
       const record = this.ctx.storage.kv.get<AgentRecord>("record");
       if (!record || !this.sandbox.canChooseProfile) {
@@ -5666,6 +5794,29 @@ export class Agent extends DurableObject<Env> {
       through: Number(items.at(-1)?.id ?? after),
       complete: next === undefined,
     };
+  }
+
+  /** The whole text of each message at `refs` in this transcript, as the sessions database had it; null where none is. */
+  async sessionTexts(
+    refs: ReadonlyArray<{ entry: number; seq: number }>,
+  ): Promise<Array<string | null>> {
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      return refs.map(() => null);
+    }
+    const session = this.harness.session();
+    return Promise.all(
+      refs.map(async ({ entry, seq }) => {
+        const { items } = await session.entries(
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+          { minEntryId: entry as EntryId, order: "ascending" },
+          1,
+        );
+        const [found] = items;
+        return found === undefined || Number(found.id) !== entry
+          ? null
+          : (rowsOf([found]).messages.find((message) => message.seq === seq)?.text ?? null);
+      }),
+    );
   }
 
   async #earlierContext(
@@ -6976,12 +7127,16 @@ function startingAfter<Tool extends ToolRegistration>(
   ) => Promise<void>,
   takeNotice: () => string | undefined,
   extension: Extension<Tool>,
+  trial?: { handoff: TrialHandoff; env: () => ExecutionEnv },
 ): Extension<Tool> {
   const tools = extension.tools?.map((tool): Tool => {
     const execute: Tool["execute"] = async (args, api, context) => {
       try {
-        await ready(args, context);
-        return await tool.execute(args, api, context);
+        const run = async () => {
+          await ready(args, context);
+          return tool.execute(args, trial ? { ...api, env: trial.env() } : api, context);
+        };
+        return await (trial ? trial.handoff.run(run) : run());
       } finally {
         const message = takeNotice();
         if (message !== undefined) {

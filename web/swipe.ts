@@ -175,11 +175,17 @@ export function spendClick(): void {
   const over = new AbortController();
   const heard = { capture: true, signal: over.signal };
   window.addEventListener("pointerdown", () => over.abort(), heard);
+  window.addEventListener("keydown", () => over.abort(), heard);
   window.addEventListener(
     "click",
     (event) => {
-      if (event.detail !== 0) {
-        event.preventDefault();
+      // WebKit fires an `<input type="checkbox" switch>` tap's click with `detail === 0`, and cancelling its default
+      // action prevents the switch flip that triggers the iOS tap haptic.
+      const isSwitch = elementOf(event.target)?.matches("input[switch]") === true;
+      if (event.detail !== 0 || isSwitch) {
+        if (!isSwitch) {
+          event.preventDefault();
+        }
         event.stopPropagation();
         over.abort();
       }

@@ -8,7 +8,9 @@ import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
+import { sailboxPackages } from "./scripts/sailbox-packages.ts";
 import { installedPage } from "./scripts/page-worker.ts";
+import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -22,6 +24,7 @@ const awsWithFetch = { find: /^\.\/runtimeConfig$/, replacement: "./runtimeConfi
 const inDependencies = {
   rolldownOptions: {
     plugins: [
+      narrowUpsert,
       {
         name: "pi-roam-code",
         resolveId: (source: string) =>
@@ -182,11 +185,12 @@ export default defineConfig((run) => ({
   },
   ssr: { optimizeDeps: inDependencies },
   plugins: [
+    narrowUpsert,
     reader,
     {
       name: "linux-daemon",
       apply: "build",
-      generateBundle() {
+      async generateBundle() {
         if (this.environment.name === "client") {
           const executable = join(
             import.meta.dirname,
@@ -196,6 +200,11 @@ export default defineConfig((run) => ({
             type: "asset",
             fileName: "machine/pi-env.gz",
             source: gzipSync(readFileSync(executable)),
+          });
+          this.emitFile({
+            type: "asset",
+            fileName: "machine/sailbox-squashfuse.gz",
+            source: await sailboxPackages(),
           });
         }
       },
@@ -250,5 +259,7 @@ export default defineConfig((run) => ({
         // agent-default (not a user rule): 2026-12-29 — some start real programs, which took over Vitest's 5 s on a
         // machine that ran another suite too. It only takes time from a test that hangs.
         testTimeout: 60_000,
+        // So that the patch of pi-durable in patches/ applies to it here too.
+        server: { deps: { inline: [/@earendil-works\/pi-durable/] } },
       },
 }));

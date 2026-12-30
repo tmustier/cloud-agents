@@ -29,6 +29,7 @@ const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
       make: "https://e2b.dev/dashboard?tab=keys",
     },
   ],
+  ["sailbox", { label: "Sailbox API key", about: "Runs sandboxes on Sailbox." }],
   ["slack-bot", { label: "Slack bot token", about: "Lets agents message you in Slack." }],
   [
     "slack-signing-secret",
