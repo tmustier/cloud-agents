@@ -1,13 +1,13 @@
-import { createContext, useContext, useLayoutEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { answerOnDevice, storeOnDevice } from "./kept.ts";
 
 /** A view whose first drawing will size the chat waits here until it has a size, before the chat is placed. */
 export const Sizing = createContext<(() => () => void) | undefined>(undefined);
 
-// agent-default (not a user rule): 2026-12-30 — how long a chat waits to be shown for the size of its views, some of which may never come.
+// agent-default (not a user rule): 2026-12-30 — how long a chat that could be shown waits for the size of its views, some of which may never come.
 const SIZING_MS = 1500;
 
-export function useSizing() {
+export function useSizing(isCovered: boolean) {
   const [waiting, setWaiting] = useState(false);
   const [views] = useState(() => {
     let count = 0;
@@ -18,17 +18,25 @@ export function useSizing() {
       hold: () => {
         count += 1;
         setWaiting(!isOver);
-        timer ??= setTimeout(() => {
-          isOver = true;
-          setWaiting(false);
-        }, SIZING_MS);
         return () => {
           count -= 1;
           setWaiting(count > 0 && !isOver);
         };
       },
+      limit: () => {
+        timer ??= setTimeout(() => {
+          isOver = true;
+          setWaiting(false);
+        }, SIZING_MS);
+      },
     };
   });
+  const isHolding = waiting && !isCovered;
+  useEffect(() => {
+    if (isHolding) {
+      views.limit();
+    }
+  }, [isHolding, views]);
   return { waiting, views };
 }
 

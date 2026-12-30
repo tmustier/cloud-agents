@@ -457,7 +457,7 @@ export function Chat({
     (listPending || live === undefined || (seeksEarlier && action.problem === undefined)) &&
     problem === undefined &&
     onTheirWay.length === 0;
-  const { waiting: sizing, views } = useSizing();
+  const { waiting: sizing, views } = useSizing(isCovered);
   const read = useEndSeen(end, isJumping || isCovered || sizing ? undefined : newest)
     ? newest
     : undefined;
