@@ -67,7 +67,11 @@ export class SecretStore {
       `CREATE INDEX IF NOT EXISTS secrets_sharing ON secrets (shared, name, repo) WHERE shared IS NOT NULL`,
     );
     sql.exec(`CREATE TABLE IF NOT EXISTS typed_tickets (
-      ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, part TEXT, until INTEGER NOT NULL)`);
+      ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, part TEXT, until INTEGER NOT NULL, repo TEXT COLLATE NOCASE)`);
+    const tickets = sql.exec<{ name: string }>("PRAGMA table_info(typed_tickets)").toArray();
+    if (!tickets.some(({ name }) => name === "repo")) {
+      sql.exec("ALTER TABLE typed_tickets ADD COLUMN repo TEXT COLLATE NOCASE");
+    }
   }
 
   all(): Array<SecretSummary> {
@@ -157,25 +161,47 @@ export class SecretStore {
     return typedSecrets(this.valuesForAgent(agentId));
   }
 
+  #typed(agentId: string, name: string): (TypedSecret & { repo: string }) | undefined {
+    const agent = this.#agent(agentId);
+    if (agent === undefined) {
+      return undefined;
+    }
+    const [row] = this.#sql
+      .exec<SecretRow>(
+        "SELECT * FROM secrets WHERE name = ? AND repo IN ('', ?) ORDER BY repo DESC LIMIT 1",
+        name,
+        agent.repo ?? EVERY,
+      )
+      .toArray();
+    if (row === undefined) {
+      return undefined;
+    }
+    const use = parseSecretUse(JSON.parse(row.how));
+    return use.kind === "typed"
+      ? { name, value: row.value, form: use.form, repo: row.repo }
+      : undefined;
+  }
+
   /**
    * A ticket the agent's sandbox trades once, soon, for the typed secret `name`, or for one `part` of that card. The
    * value itself never passes through the `Agent`. Throws an Error when the agent has no such secret or part.
    */
   typedTicket(agentId: string, name: string, part: CardPart | undefined, now: number): string {
     this.#sql.exec("DELETE FROM typed_tickets WHERE until <= ?", now);
-    const secret = this.typedForAgent(agentId).find((one) => one.name === name);
+    const secret = this.#typed(agentId, name);
     if (secret === undefined) {
       throw new Error(`no secret ${name} is typed into pages`);
     }
     toType(secret, part);
     const ticket = crypto.randomUUID();
     this.#sql.exec(
-      "INSERT INTO typed_tickets (ticket, agent_id, name, part, until) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO typed_tickets (ticket, agent_id, name, part, until, repo) VALUES (?, ?, ?, ?, ?, ?)",
       ticket,
       agentId,
       name,
       part ?? null,
       now + TICKET_MS,
+      secret.repo,
     );
     return ticket;
   }
@@ -183,15 +209,18 @@ export class SecretStore {
   /** What a ticket was for, the first time it is asked for in time by the agent it was given to. */
   redeemTyped(agentId: string, ticket: string, now: number): ToType | undefined {
     const [row] = this.#sql
-      .exec<{ name: string; part: CardPart | null }>(
-        "DELETE FROM typed_tickets WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING name, part",
+      .exec<{ name: string; part: CardPart | null; repo: string | null }>(
+        "DELETE FROM typed_tickets WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING name, part, repo",
         ticket,
         agentId,
         now,
       )
       .toArray();
-    const secret = this.typedForAgent(agentId).find((one) => one.name === row?.name);
-    return row === undefined || secret === undefined
+    if (row === undefined) {
+      return undefined;
+    }
+    const secret = this.#typed(agentId, row.name);
+    return secret === undefined || secret.repo !== row.repo
       ? undefined
       : toType(secret, row.part ?? undefined);
   }
@@ -242,7 +271,7 @@ export class SecretStore {
     const updated_at = Math.max(Date.now(), (first?.updated_at ?? 0) + 1);
     const shared = places.length > 1 ? crypto.randomUUID() : null;
     for (const { repo } of before) {
-      this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name);
+      this.#remove(repo, name);
     }
     for (const repo of places) {
       this.#sql.exec(
@@ -258,12 +287,15 @@ export class SecretStore {
     return summaryOf({ name, how, updated_at }, places);
   }
 
+  #remove(repo: string, name: string): number {
+    this.#sql.exec("DELETE FROM typed_tickets WHERE repo = ? AND name = ?", repo, name);
+    return this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name)
+      .rowsWritten;
+  }
+
   /** Takes it from `repos` alone: others that share it keep it. */
   remove(name: string, repos: ReadonlyArray<string> | undefined): boolean {
-    const removed = (repos ?? [EVERY]).map(
-      (repo) =>
-        this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name).rowsWritten,
-    );
+    const removed = (repos ?? [EVERY]).map((repo) => this.#remove(repo, name));
     return removed.some((count) => count > 0);
   }
 
