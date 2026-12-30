@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { askAbout } from "./ask-in-new.ts";
 import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
 import type { Problem } from "./problem.ts";
 import { signInAgain } from "./shell.ts";
@@ -16,14 +17,33 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
         <span>{problem.text}</span>{" "}
         {problem.showing !== undefined && <span className="quiet">{problem.showing}</span>}
       </p>
-      {problem.signedOut ? (
-        <button type="button" onClick={() => void signInAgain()}>
-          Sign in
-        </button>
-      ) : (
-        retry !== undefined && <Retry problem={problem} retry={retry} />
-      )}
+      <span className="notice-does">
+        {!isConnection && !problem.signedOut && problem.isHint !== true && (
+          <AskWhy key={problem.text} problem={problem} />
+        )}
+        {problem.signedOut ? (
+          <button type="button" onClick={() => void signInAgain()}>
+            Sign in
+          </button>
+        ) : (
+          retry !== undefined && <Retry problem={problem} retry={retry} />
+        )}
+      </span>
     </div>
+  );
+}
+
+/** Starts a thread about the error. New agent is where one would be written, so there it has no place of its own. */
+function AskWhy({ problem }: { problem: Problem }) {
+  const [seen] = useState(() => new Date());
+  return location.pathname === "/new" ? null : (
+    <button
+      type="button"
+      title="Ask an agent about this error"
+      onClick={() => void askAbout(problem, seen)}
+    >
+      Ask why
+    </button>
   );
 }
 

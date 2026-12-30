@@ -3,6 +3,7 @@
  */
 import { parseJsonObject } from "../../src/parse.ts";
 import type { TimelineEntry, TimelineLive, TimelinePart } from "../../src/timeline.ts";
+import { openMicrophone } from "../open-microphone.ts";
 import { BargeInDetector, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
@@ -55,18 +56,6 @@ function textOfParts(parts: ReadonlyArray<TimelinePart>): string {
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n")
     .trim();
-}
-
-function microphoneError(error: unknown): string {
-  if (error instanceof DOMException) {
-    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
-      return "Microphone permission was denied.";
-    }
-    if (error.name === "NotFoundError") {
-      return "No microphone was found.";
-    }
-  }
-  return error instanceof Error ? error.message : "Could not open the microphone.";
 }
 
 /**
@@ -173,9 +162,7 @@ export class SpeechSession {
         return;
       }
       const echoCancellation = echoCancellationFor(devices);
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { ...MIC_CONSTRAINTS_BASE, echoCancellation },
-      });
+      const stream = await openMicrophone({ ...MIC_CONSTRAINTS_BASE, echoCancellation });
       if (this.#stopped) {
         for (const track of stream.getTracks()) {
           track.stop();
@@ -215,7 +202,7 @@ export class SpeechSession {
       }, 5 * 60_000);
       this.#connectSocket();
     } catch (error) {
-      this.#fail(microphoneError(error));
+      this.#fail(error instanceof Error ? error.message : "Could not open the microphone.");
     }
   }
 

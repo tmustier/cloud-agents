@@ -5,7 +5,7 @@ import { isMinutes } from "../src/cost-settings.ts";
 import type { AfterJump, CostAlerts, CostSettings, SandboxSleep } from "../src/cost-settings.ts";
 import { keepCostSettings } from "./answers.ts";
 import { api } from "./api.ts";
-import { askInNew } from "./cost-ask.tsx";
+import { askInNew } from "./ask-in-new.ts";
 import { Group, Item, SaveForm } from "./settings-part.tsx";
 
 const AFTER: ReadonlyArray<{ value: AfterJump; label: string }> = [

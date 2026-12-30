@@ -521,3 +521,49 @@ it("cancels the hold timer on touchend if pointerup is dropped on touch", async 
     await box.unmount();
   }
 });
+
+it("takes a second tap where Send was for Send, not for the microphone that took its place", async () => {
+  useClock();
+  const getUserMedia = vi.fn(() =>
+    Promise.reject(
+      Object.assign(new Error("The request is not allowed."), { name: "NotAllowedError" }),
+    ),
+  );
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia },
+  });
+  vi.stubGlobal("MediaRecorder", class {});
+  HTMLElement.prototype.checkVisibility ??= () => true;
+  const box = await mountBox("send-twice", "check image handling");
+  const microphone = () => {
+    const button = box.host.querySelector<HTMLButtonElement>('[aria-label="Dictate message"]');
+    if (button === null) {
+      throw new Error("Microphone button missing");
+    }
+    return button;
+  };
+  try {
+    await act(() => box.sendButton().click());
+    expect(box.sent.map((one) => one.text)).toEqual(["check image handling"]);
+    await act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    await act(() => microphone().click());
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(box.host.querySelector(".notice")).toBeNull();
+
+    await act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await act(() => microphone().click());
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(box.host.querySelector(".notice")?.textContent).toContain(
+      "Your browser didn’t let this page use the microphone.",
+    );
+    expect(box.host.querySelector(".notice button")?.textContent).toBe("Ask why");
+  } finally {
+    await box.unmount();
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});

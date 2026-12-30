@@ -298,7 +298,7 @@ After any of these the owner is left in the same chat with the box as it was, ex
 
 **Phone and desktop.** Differences: Enter (new line with touch, send with a pointer); the footer under the box (wide only); line comments landing out of sight (narrow); chips other than files removable only by backspace (worse without a hardware keyboard); the 12-line maximum effectively halves with the on-screen keyboard open.
 
-**Keyboard and assistive technology.** The box is a `textbox`, multiline, labelled with the placeholder's words. "Attach files", "Send" and "Stop" are labelled buttons. An uploading chip announces "Uploading *name*". The `@` and `/` lists are listboxes named "Files" and "Commands" with a live status. Removing a chip is announced ("Removed *label*"). The failure notice is an alert.
+**Keyboard and assistive technology.** The box is a `textbox`, multiline, labelled with the placeholder's words. "Attach files", "Send" and "Stop" are labelled buttons. An uploading chip announces "Uploading *name*". The `@` and `/` lists are listboxes named "Files" and "Commands" with a live status. Removing a chip is announced ("Removed *label*"). The failure notice is an alert. Like every notice of an error (`web/notice.tsx`) it offers "Ask why", which opens New agent with a question about it: its words, the page, the time and what the browser said underneath. A lost connection, a sign-in and a hint have no such button, nor has the new-agent screen.
 
 ## Edge cases
 

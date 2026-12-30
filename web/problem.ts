@@ -5,6 +5,10 @@ export type Problem = {
   isConnection?: true;
   /** What the page still shows in spite of it. */
   showing?: string;
+  /** Says what to do next, not that something went wrong. */
+  isHint?: true;
+  /** What the browser or a server called it, where `text` says it in other words or leaves out its kind. */
+  detail?: string;
 };
 
 /** A problem with reading again what the page already shows. */
@@ -26,5 +30,10 @@ export function problemOf(error: unknown): Problem {
       isConnection: true,
     };
   }
-  return { text: error instanceof Error ? error.message : String(error), signedOut: false };
+  if (!(error instanceof Error)) {
+    return { text: String(error), signedOut: false };
+  }
+  const { cause } = error;
+  const detail = cause instanceof Error ? String(cause) : error.name === "Error" ? "" : `${error}`;
+  return { text: error.message, signedOut: false, ...(detail !== "" && { detail }) };
 }

@@ -68,6 +68,8 @@ const HOLD_MS = 380;
 const HOLD_MOVE_PX = 10;
 // agent-default (not a user rule): 2026-12-30 — how long after releasing a held Send press a trailing click is ignored before clearing itself.
 const SUPPRESS_CLICK_MS = 400;
+// agent-default (not a user rule): 2026-12-31 — how long after a message went another tap where Send was is still meant for Send.
+const AGAIN_MS = 500;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
 export type Sent = {
@@ -263,11 +265,13 @@ export function MessageBox({
       : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
   });
   const own = useMicrophoneOwner(field);
+  const sentAt = useRef(-Infinity);
   const voice = useVoice({
     own,
     takesLeft: draft === "new",
     model,
     pending: pending || isUploading,
+    hasJustSent: () => performance.now() - sentAt.current < AGAIN_MS,
     task: onTask,
     speech,
     report: setFailed,
@@ -353,6 +357,7 @@ export function MessageBox({
     setMenuOpen(false);
     clearHold();
     clearSuppress();
+    sentAt.current = performance.now();
     const written = message;
     const said = saidIn(written);
     const files = () => arrivedIds(written);
@@ -450,6 +455,7 @@ export function MessageBox({
           setFailed({
             text: "No command selected. Press Send to send this as text.",
             signedOut: false,
+            isHint: true,
           });
           return;
         }
@@ -493,6 +499,7 @@ export function MessageBox({
               problem={{
                 text: "Switch to GPT-6.3 Astra to send this recording, or remove it to send just the text.",
                 signedOut: false,
+                isHint: true,
               }}
             />
           )}

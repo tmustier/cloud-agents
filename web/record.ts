@@ -1,3 +1,5 @@
+import { openMicrophone } from "./open-microphone.ts";
+
 export const RATE = 24_000;
 
 /** A mono, 24 kHz PCM16 recording for the voice input. */
@@ -82,7 +84,7 @@ export async function record(
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     throw new Error("This browser can’t record audio here.");
   }
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+  const stream = await openMicrophone({ channelCount: 1 });
   const ending = new AbortController();
   const release = () => {
     ending.abort();

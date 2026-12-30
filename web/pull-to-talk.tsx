@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { problemOf } from "./problem.ts";
-import type { Problem } from "./problem.ts";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api.ts";
@@ -63,15 +62,6 @@ type Session = {
   phase: PullPhase;
   arming?: { abort: AbortController; hearing: Hearing; person: AbortSignal; interrupt: () => void };
 };
-
-function microphoneProblem(error: unknown): Problem {
-  return error instanceof Error && error.name === "NotAllowedError"
-    ? {
-        text: "This page may not use the microphone. Allow it for this site in your browser’s settings.",
-        signedOut: false,
-      }
-    : problemOf(error);
-}
 
 /** What was said, on its way. */
 type Going = {
@@ -290,7 +280,7 @@ export function usePullToTalk({
         },
         (error: unknown) => {
           if (!abort.signal.aborted) {
-            report(microphoneProblem(error));
+            report(problemOf(error));
             drop();
           } else if (error instanceof Error && error.name === "AbortError") {
             if (performance.now() - askedAt > ASKED_MS) {
@@ -303,13 +293,21 @@ export function usePullToTalk({
 
     const send = ({ person, hearing }: NonNullable<Session["arming"]>) => {
       if (models === undefined) {
-        report({ text: "The models are still loading. Try again in a moment.", signedOut: false });
+        report({
+          text: "The models are still loading. Try again in a moment.",
+          signedOut: false,
+          isHint: true,
+        });
         drop();
         return;
       }
       const choice = lastChoice(models);
       if (choice === undefined) {
-        report({ text: "Connect a model provider under Models first.", signedOut: false });
+        report({
+          text: "Connect a model provider under Models first.",
+          signedOut: false,
+          isHint: true,
+        });
         drop();
         return;
       }

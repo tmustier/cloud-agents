@@ -43,6 +43,8 @@ type Voice = {
   own: ReturnType<typeof useMicrophoneOwner>;
   model: string | undefined;
   pending: boolean;
+  /** The buttons here take the place of Send as the box empties, under a finger that taps it twice. */
+  hasJustSent: () => boolean;
   insert: (result: File | string) => void;
   task: SpokenTask;
   speech: SpeechChat | undefined;
@@ -395,6 +397,12 @@ export function useVoice(options: Voice) {
     }
   };
 
+  const unlessSent = (act: () => void) => {
+    if (!options.hasJustSent()) {
+      act();
+    }
+  };
+
   const label = options.model === AUDIO_MODEL ? "Record voice message" : "Dictate message";
 
   return {
@@ -408,12 +416,15 @@ export function useVoice(options: Voice) {
           aria-label={label}
           title={label}
           disabled={options.pending || !options.model}
-          onClick={() => void start()}
+          onClick={() => unlessSent(() => void start())}
         >
           <MicIcon />
         </IconButton>
         {options.speech !== undefined ? (
-          <CallButton onTap={startSpeech} onHold={() => void liveCall.start(latest)} />
+          <CallButton
+            onTap={() => unlessSent(startSpeech)}
+            onHold={() => void liveCall.start(latest)}
+          />
         ) : (
           <IconButton
             ref={ticks}
@@ -421,7 +432,7 @@ export function useVoice(options: Voice) {
             className="call"
             aria-label="Start voice call"
             title="Talk to Codex Live, which hands tasks to the agent"
-            onClick={() => void liveCall.start(latest)}
+            onClick={() => unlessSent(() => void liveCall.start(latest))}
           >
             <CallIcon />
           </IconButton>

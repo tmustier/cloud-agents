@@ -1,6 +1,7 @@
 import { isJsonObject } from "../src/parse.ts";
 import type { VoiceTask } from "./voice-replies.ts";
 import { api } from "./api.ts";
+import { openMicrophone } from "./open-microphone.ts";
 
 const TRANSCRIPT = `\n\n<user_voice_transcript>
 These are the user's transcribed words since the previous voice handoff. Use them for details the request above left out; do not redo work already done.
@@ -239,9 +240,7 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
   };
   async function connect() {
     call.status("Requesting microphone");
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-    });
+    const stream = await openMicrophone({ echoCancellation: true, noiseSuppression: true });
     if (lifetime.signal.aborted) {
       for (const track of stream.getTracks()) {
         track.stop();

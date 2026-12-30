@@ -80,7 +80,7 @@ export function FileView({
           saving.problem ??
           (file === undefined ? problem : undefined) ??
           (saving.state === "ready"
-            ? { text: "The file is ready. Press Share once more.", signedOut: false }
+            ? { text: "The file is ready. Press Share once more.", signedOut: false, isHint: true }
             : undefined)
         }
       />
