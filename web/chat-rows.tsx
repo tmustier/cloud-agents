@@ -1250,6 +1250,9 @@ function callNote(call: Call): ReactNode {
   if (call.status === "stopped") {
     return <span className="quiet">stopped</span>;
   }
+  if (call.status === "declined") {
+    return <span className="quiet">not approved</span>;
+  }
   if (call.status === "parked") {
     return <span className="quiet">waiting</span>;
   }

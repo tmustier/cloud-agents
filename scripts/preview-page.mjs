@@ -1,6 +1,8 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
+// PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -21,7 +23,8 @@ const port = Number(process.argv[2] ?? 4173);
 const folder = join(tmpdir(), `cloud-agents-page-${port}`);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
-execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
+const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
+execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir", ...readable], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
   stdio: "inherit",
@@ -1558,6 +1561,44 @@ const queuedByAgent = new Map([
   ],
 ]);
 let nextQueuedId = 1;
+const many = Number(process.env.PREVIEW_MANY ?? 0);
+/** As in a list of its owner's: a third is archived, and most others were started by a few that hand out work. */
+if (many > 0) {
+  agents.push(agent("long", "A long chat", 2 * MINUTE, { repo: APP }));
+  for (let at = 0; agents.length < many; at++) {
+    const name = `${TOWNS[at % TOWNS.length]} ${at}`;
+    agents.push(
+      agent(`many-${at}`, name, (at + 1) * 7 * MINUTE, {
+        activity: FOUND[at % FOUND.length],
+        ...(at % 12 !== 0 && { parentId: `many-${at - (at % 60)}`, requestId: `start:many:${at}` }),
+        ...(at < 34 && { status: "running" }),
+        ...(at >= 34 && at % 3 === 1 && { archivedAt: now - at * MINUTE }),
+      }),
+    );
+  }
+}
+let timesRead = 0;
+const goOn = () => {
+  timesRead += 1;
+  for (const one of agents) {
+    if (one.id.startsWith("many-") && one.status === "running") {
+      Object.assign(one, { updatedAt: Date.now(), activity: `Reading page ${timesRead}` });
+    }
+  }
+};
+/** A few hundred steps with answers between them, as after a day's work. */
+const longChat = (at) =>
+  Array.from({ length: 60 }, (_, turn) => [
+    said(0, `And what about ${TOWNS[turn % TOWNS.length]}?`, at),
+    ...[0, 1, 2, 3].flatMap((step) => [
+      calls(0, `long-${turn}-${step}`, "bash", { command: `rg -n rain logs/${turn}-${step}` }, at),
+      results(0, `long-${turn}-${step}`, "bash", "14 mm at noon\n".repeat(30), at),
+    ]),
+    answered(0, REPORT, at),
+  ])
+    .flat()
+    .map((entry, index) => ({ ...entry, id: index + 1 }));
+
 /** Entries are numbered from 1. */
 const withEnd = (one) => ({
   ...one,
@@ -1580,7 +1621,7 @@ const live = (id) => ({
 });
 const entriesOf = (one) => {
   if (!chats.has(one.id)) {
-    chats.set(one.id, chatOf(one));
+    chats.set(one.id, one.id === "long" ? longChat(one.updatedAt) : chatOf(one));
   }
   return chats.get(one.id);
 };
@@ -1622,6 +1663,27 @@ function stopWork(one, status) {
   }
 }
 
+const BIT = 12;
+const BIT_MS = 50;
+function answerInBits(one) {
+  const whole = `${REPORT}\n\n`.repeat(2);
+  const part = { type: "text", text: "" };
+  tell(one.id, { type: "update", entries: [], live: { ...live(one.id), partial: [part] } });
+  let written = 0;
+  const timer = setInterval(() => {
+    if (written < whole.length) {
+      const text = whole.slice(written, written + BIT);
+      written += BIT;
+      tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+      return;
+    }
+    clearInterval(timer);
+    one.status = "idle";
+    add(one, (id) => answered(id, whole, Date.now()));
+  }, BIT_MS);
+  replies.set(one.id, timer);
+}
+
 /** The agent works for three seconds, then asks something. */
 function hear(one, text) {
   Object.assign(one, {
@@ -1634,6 +1696,10 @@ function hear(one, text) {
   });
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
   add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
+  if (one.id === "long") {
+    answerInBits(one);
+    return;
+  }
   replies.set(
     one.id,
     setTimeout(() => {
@@ -2553,6 +2619,7 @@ async function answer(method, path, body, query) {
     return ofSettings;
   }
   if (kind === "list") {
+    goOn();
     return { agents: agents.map(withEnd), approvals };
   }
   if (kind === "approvals") {

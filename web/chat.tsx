@@ -255,8 +255,11 @@ export function Chat({
     setOpen(busy);
   }
   const said = useMemo(
-    () => (known === undefined || live === undefined ? [] : rowsOf(known.entries, live, names, me)),
-    [known, live, names, me],
+    () =>
+      known === undefined || live === undefined
+        ? []
+        : rowsOf(known.entries, live, names, me, agent?.owner),
+    [known, live, names, me, agent?.owner],
   );
   const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
   const asks = rawAsks ?? agent?.asks;

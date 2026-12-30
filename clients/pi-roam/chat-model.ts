@@ -20,13 +20,17 @@ type Result = Extract<TimelinePart, { type: "tool_result" }>;
 /** How Pi ends the result of a tool that was running when its agent was stopped. */
 const ABORTED = /\[error\] Tool \S+ was aborted\s*(?:<\/harness>)?\s*$/;
 
+/** The result of a call its owner did not say yes to, from the Worker's `refusal` and `UNANSWERED`, with what they said on its card. */
+const DECLINED =
+	/^Your owner (?:wrote to you instead of deciding on this|refused this|did not approve this)(?:, so it was not run\. They said: ([\s\S]+))?/;
+
 export type Call = {
 	readonly kind: "call";
 	readonly key: string;
 	readonly callId: string;
 	readonly name: string;
 	readonly arguments: Readonly<Record<string, string>>;
-	readonly status: LiveTool["status"] | "failed" | "stopped" | "writing";
+	readonly status: LiveTool["status"] | "failed" | "stopped" | "declined" | "writing";
 	readonly output: string;
 	readonly resultEntry?: number;
 	readonly patch?: string | undefined;
@@ -181,6 +185,8 @@ export function rowsOf(
 	live: Timeline["live"],
 	names: ReadonlyMap<string, string> = new Map(),
 	reader?: string,
+	/** Whose yes its calls wait for. */
+	owner?: string,
 ): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const waiting = new Map<string, string>();
@@ -269,6 +275,18 @@ export function rowsOf(
 			const key = `${entry.id}-${index}`;
 			if (part.type === "tool_result") {
 				if (!paired.has(key)) rows.push(callRow(key, part, {}, { result: part, entry }, undefined, []));
+				const words = part.isError ? DECLINED.exec(part.text)?.[1] : undefined;
+				if (words === undefined) return;
+				rows.push({
+					kind: "message",
+					key,
+					text: words,
+					from: owner === undefined || owner === reader ? undefined : (names.get(owner) ?? owner),
+					at: entry.at,
+					entry: entry.id,
+					files: [],
+					images: 0,
+				});
 				return;
 			}
 			if (part.type === "tool_call") {
@@ -451,8 +469,8 @@ export function withSteps(rows: readonly Row[]): Shown[] {
 }
 
 /**
- * `withSteps`, with what lies between each message and the last answer to it folded into one row. While the agent runs,
- * its newest turn stays open.
+ * `withSteps`, with the work between what is said to the reader folded: the last answer to each message, and what the
+ * agent wrote at length before it went on. While the agent runs, its newest turn stays open.
  */
 export function withTurns(rows: readonly Row[], running: boolean): (Shown | Turn)[] {
 	const starts = rows.flatMap((row, index) => (index === 0 || wakes(row) ? [index] : []));
@@ -481,17 +499,32 @@ function folded(rows: readonly Row[]): (Shown | Turn)[] {
 			to--;
 		}
 	} else if (from === 0 && !failed && end?.kind !== "answer") return withSteps(rows);
-	const work = withSteps(rows.slice(from, to));
-	if (work.length === 0) return withSteps(rows);
-	const key = `turn-${first?.key}`;
-	const began = first !== undefined && "at" in first ? first.at : undefined;
-	const ended = said?.at;
-	const ms = began === undefined || ended === undefined ? undefined : ended - began;
+	if (from === to) return withSteps(rows);
 	return [
 		...withSteps(rows.slice(0, from)),
-		{ kind: "turn", key, ms, rows: work.filter((row) => !lasts(row)) },
-		...gathered(work.filter(lasts), key),
+		...foldedWork(rows.slice(from, to), first, said?.at),
 		...withSteps(rows.slice(to)),
+	];
+}
+
+/** Notes on how the work goes are one paragraph; what has more is an answer, a draft or a report. */
+const isAtLength = (row: Row): row is Extract<Row, { kind: "answer" }> =>
+	row.kind === "answer" && /\n\s*\n/.test(row.text.trim());
+
+/** The work after `start` as one fold, or as several around what was said at length during it. */
+function foldedWork(work: readonly Row[], start: Row | undefined, ended: number | undefined): (Shown | Turn)[] {
+	const at = work.findIndex(isAtLength);
+	const said = work[at];
+	const inFold = withSteps(said === undefined ? work : work.slice(0, at));
+	const key = `turn-${start?.key}`;
+	const began = start !== undefined && "at" in start ? start.at : undefined;
+	const until = said !== undefined && "at" in said ? said.at : ended;
+	const ms = began === undefined || until === undefined ? undefined : until - began;
+	const rows = inFold.filter((row) => !lasts(row));
+	return [
+		...(rows.length === 0 ? [] : [{ kind: "turn" as const, key, ms, rows }]),
+		...gathered(inFold.filter(lasts), key),
+		...(said === undefined || said.kind !== "answer" ? [] : [said, ...foldedWork(work.slice(at + 1), said, ended)]),
 	];
 }
 
@@ -738,7 +771,13 @@ function callRow(
 		};
 	}
 	const { result, entry } = done;
-	const status = !result.isError ? "done" : ABORTED.test(result.text) ? "stopped" : "failed";
+	const status = !result.isError
+		? "done"
+		: ABORTED.test(result.text)
+			? "stopped"
+			: DECLINED.test(result.text)
+				? "declined"
+				: "failed";
 	const argumentsShown = result.patch === undefined;
 	const outputShown = argumentsShown || status === "failed";
 	const clippedIn = argumentsShown ? [...clipped] : [];
