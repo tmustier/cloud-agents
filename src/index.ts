@@ -78,7 +78,13 @@ import {
   portalSettings,
 } from "./portals";
 import { parseTestCopy } from "./test-copy";
-import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
+import {
+  formatAgentTarget,
+  parseAgentTarget,
+  runnerDoName,
+  networkRoute,
+  normalizeRunnerId,
+} from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
@@ -363,7 +369,7 @@ export default {
     if (runnerConnectMatch?.[1] !== undefined && request.method === "GET") {
       let runnerId: string;
       try {
-        runnerId = decodeURIComponent(runnerConnectMatch[1]);
+        runnerId = normalizeRunnerId(decodeURIComponent(runnerConnectMatch[1]));
       } catch {
         return json({ error: "invalid runner id" }, 400);
       }
@@ -1024,7 +1030,10 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readJsonObject(request, "optional");
-        const key = typeof body["key"] === "string" ? body["key"] : undefined;
+        const key = body["key"];
+        if (key !== undefined && typeof key !== "string") {
+          return json({ error: "An API key must be text." }, 400);
+        }
         const app = body["app"] === "other" ? "other" : readOwnApp(body["app"]);
         if (body["app"] !== undefined && app === undefined) {
           return json({ error: "app is its id and secret, or other" }, 400);
@@ -1037,6 +1046,9 @@ async function answerApi(
             returnsTo: `${settings}/settings/connections?connected=${connectorId}`,
           }),
         });
+        if ("status" in result) {
+          return json({ error: result.error }, result.status);
+        }
         if (result.authUrl !== undefined) {
           try {
             const state = new URL(result.authUrl).searchParams.get("state");
@@ -1510,13 +1522,26 @@ async function answerApi(
         if (typeof body["id"] !== "string" || body["id"].trim() === "") {
           return json({ error: "id is required" }, 400);
         }
+        let id: string;
+        try {
+          id = normalizeRunnerId(body["id"]);
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
         const name = typeof body["name"] === "string" ? body["name"] : undefined;
         const defaultCwd = typeof body["defaultCwd"] === "string" ? body["defaultCwd"] : undefined;
-        return json(await control.registerRunner(owner, body["id"], name, defaultCwd), 201);
+        return json(await control.registerRunner(owner, id, name, defaultCwd), 201);
       }
       const runnerId = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && runnerId !== undefined) {
-        return json(await control.revokeRunner(owner, runnerId));
+        let id: string;
+        try {
+          id = normalizeRunnerId(decodeURIComponent(runnerId));
+        } catch {
+          return json({ error: "invalid runner id" }, 400);
+        }
+        const revoked = await control.revokeRunner(owner, id);
+        return revoked === undefined ? json({ error: `No runner ${id}` }, 404) : json(revoked);
       }
     }
     const sessionId = parts[1];
@@ -2498,7 +2523,7 @@ function json(value: unknown, status = 200): Response {
 async function handleRunnerConnect(
   request: Request,
   env: Env,
-  rawRunnerId: string,
+  runnerId: string,
 ): Promise<Response> {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     return json({ error: "websocket upgrade required" }, 426);
@@ -2508,7 +2533,7 @@ async function handleRunnerConnect(
     return json({ error: "unauthorised" }, 401);
   }
   const runnerAuth = await getDirectory().resolveRunnerToken(token);
-  if (runnerAuth === undefined || runnerAuth.runnerId !== rawRunnerId.toLowerCase()) {
+  if (runnerAuth === undefined || runnerAuth.runnerId !== runnerId) {
     return json({ error: "unauthorised" }, 401);
   }
   const control = controlForOwner(runnerAuth.owner, env.OWNER);

@@ -221,7 +221,8 @@ import type {
 } from "./protocol";
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
-import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { isHeaderValue } from "./content-type";
+import { forwardingRunners, runnerDoName } from "./runner-protocol";
 import { LentLogins, proxyAddress } from "./model-proxy";
 import type { LentUse } from "./model-proxy";
 import { isServiceRepo, putTestLogin, SERVICE_REPO } from "./test-copy";
@@ -1633,6 +1634,9 @@ export class Control extends DurableObject<Env> {
     const started = await this.connectConnector(this.#origin(), connectorId, {
       ...asked,
     });
+    if ("status" in started) {
+      return { error: started.error };
+    }
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
     }
@@ -1836,16 +1840,24 @@ export class Control extends DurableObject<Env> {
       returnsTo,
       by,
     }: { key?: string; app?: OwnApp | "other"; returnsTo?: string; by?: AskedBy } = {},
-  ): Promise<ConnectResult> {
-    const { kv } = this.ctx.storage;
-    kv.put("origin", origin);
-    await this.lifecycle.start();
+  ): Promise<ConnectResult | { status: 400 | 404; error: string }> {
     const owner = this.#owner();
     const connector = this.connector(id);
     if (connector === undefined) {
       const known = this.connectorList().map((one) => one.id);
-      throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
+      return { status: 404, error: `Unknown connector ${id}; known: ${known.join(", ")}` };
     }
+    const bearer =
+      connector.auth === "bearer" ? (key ?? this.secret(owner, `connector:${id}`)) : undefined;
+    if (
+      connector.auth === "bearer" &&
+      (bearer === undefined || bearer.trim() === "" || !isHeaderValue(bearer))
+    ) {
+      return { status: 400, error: `${id} needs an API key (--key-cmd)` };
+    }
+    const { kv } = this.ctx.storage;
+    kv.put("origin", origin);
+    await this.lifecycle.start();
     if (returnsTo === undefined) {
       kv.delete(`connectorReturn:${id}`);
     } else {
@@ -1869,12 +1881,8 @@ export class Control extends DurableObject<Env> {
       }
       return this.connectors.connect(connector);
     }
-    if (connector.auth !== "bearer") {
-      return this.connectors.connect(connector);
-    }
-    const bearer = key ?? this.secret(owner, `connector:${id}`);
     if (bearer === undefined) {
-      throw new Error(`${id} needs an API key (--key-cmd)`);
+      return this.connectors.connect(connector);
     }
     this.#write(owner, `connector:${id}`, { type: "api_key", key: bearer });
     return this.connectors.connect(connector, bearer);
@@ -4734,11 +4742,10 @@ export class Control extends DurableObject<Env> {
 
   async registerRunner(
     owner: string,
-    rawId: string,
+    id: string,
     name?: string,
     defaultCwd?: string,
   ): Promise<RegisteredRunnerResult> {
-    const id = normalizeRunnerId(rawId);
     const token = generateBearerToken("rnr");
     const tokenHash = await hashToken(token);
     const now = Date.now();
@@ -5169,10 +5176,10 @@ export class Control extends DurableObject<Env> {
       .map(toRunnerRecord);
   }
 
-  async revokeRunner(owner: string, id: string): Promise<RunnerRecord> {
+  async revokeRunner(owner: string, id: string): Promise<RunnerRecord | undefined> {
     const existing = this.getRunner(owner, id);
     if (existing === undefined) {
-      throw new Error(`No runner ${id}`);
+      return undefined;
     }
     const now = Date.now();
     this.ctx.storage.sql.exec(
