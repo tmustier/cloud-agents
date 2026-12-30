@@ -252,6 +252,19 @@ export type DecidedApproval = {
 
 export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
 
+function credentialSummary(
+  provider: string,
+  credential: Credential,
+  updatedAt: number,
+): CredentialSummary {
+  return {
+    provider,
+    type: credential.type,
+    updatedAt,
+    ...(credential.type === "oauth" && { expires: credential.expires }),
+  };
+}
+
 export type SpawnAgentInput = {
   id?: string;
   owner: string;
@@ -742,8 +755,8 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  putCredential(owner: string, provider: string, credential: Credential): void {
-    this.#write(owner, provider, credential);
+  putCredential(owner: string, provider: string, credential: Credential): CredentialSummary {
+    const summary = this.#write(owner, provider, credential);
     if (provider === CLOUDFLARE_KEY) {
       this.#cloudflare.invalidate();
     } else if (provider === GITHUB_BILLING_KEY) {
@@ -751,6 +764,7 @@ export class Control extends DurableObject<Env> {
     }
     this.#forgetLimits(owner, provider);
     this.ctx.waitUntil(this.#listModels(owner, provider));
+    return summary;
   }
 
   putInstructions(owner: string, source: keyof Instructions, text: string): void {
@@ -802,18 +816,9 @@ export class Control extends DurableObject<Env> {
         owner,
       )
       .toArray()
-      .map((row) => {
-        const credential = parseStoredCredential(row.credential);
-        const summary: CredentialSummary = {
-          provider: row.provider,
-          type: credential.type,
-          updatedAt: row.updated_at,
-        };
-        if (credential.type === "oauth") {
-          summary.expires = credential.expires;
-        }
-        return summary;
-      });
+      .map((row) =>
+        credentialSummary(row.provider, parseStoredCredential(row.credential), row.updated_at),
+      );
   }
 
   /** The providers `owner` can sign in to, and which they are signed in to. */
@@ -1772,7 +1777,8 @@ export class Control extends DurableObject<Env> {
     return row === undefined ? undefined : parseStoredCredential(row.credential);
   }
 
-  #write(owner: string, provider: string, credential: Credential): void {
+  #write(owner: string, provider: string, credential: Credential): CredentialSummary {
+    const updatedAt = Date.now();
     if (provider === CLOUDFLARE_KEY || provider === GITHUB_BILLING_KEY || provider === "github") {
       this.#nextCostCheck = 0;
     }
@@ -1782,8 +1788,9 @@ export class Control extends DurableObject<Env> {
       owner,
       provider,
       JSON.stringify(credential),
-      Date.now(),
+      updatedAt,
     );
+    return credentialSummary(provider, credential, updatedAt);
   }
 
   async #locked<T>(key: string, work: () => Promise<T>): Promise<T> {

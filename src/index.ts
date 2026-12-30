@@ -873,8 +873,8 @@ async function answerApi(
         if (credential === undefined) {
           return json({ error: "invalid credential" }, 400);
         }
-        await control.putCredential(owner, provider, credential);
-        return json({ ok: true });
+        const saved = await control.putCredential(owner, provider, credential);
+        return json({ ok: true, credential: saved });
       }
       if (request.method === "DELETE" && parts.length === 2 && provider !== undefined) {
         await control.deleteCredential(owner, provider);

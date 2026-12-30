@@ -437,7 +437,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(startWith("e2b")).rejects.toThrow("answered 400");
     await expect(pick("sailbox")).rejects.toThrow("answered 400");
     await expect(startWith("sailbox")).rejects.toThrow("answered 400");
-    await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    const saved = await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    const listedKey = (await rows("/credentials")).find((key) => key["provider"] === "e2b");
+    expect(listedKey).toEqual({ provider: "e2b", type: "api_key", updatedAt: expect.any(Number) });
+    expect(saved.json).toEqual({ ok: true, credential: listedKey });
     expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
     await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
     await worker.api("PUT", "/credentials/sailbox", { type: "api_key", key: "sample" });
