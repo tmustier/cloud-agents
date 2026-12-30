@@ -7912,6 +7912,11 @@ button.setup-line:is(:active, [data-popup-open]) {
   block-size: 15px;
 }
 
+.picker-tabs > button.picker-back {
+  gap: 2px;
+  padding-inline: 8px 13px;
+}
+
 .picker-tabs > button[aria-pressed="true"] {
   background: var(--semantic-color-background-fill-inverse);
   color: var(--semantic-color-text-on-inverse-fill);
@@ -7934,7 +7939,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   scrollbar-gutter: auto;
 }
 
-.picker-list [role="group"] + [role="group"] {
+.picker-list [role="group"] + [role="group"]:not([data-subheading]) {
   margin-block-start: 6px;
   padding-block-start: 6px;
   border-block-start: var(--line);
@@ -7946,6 +7951,15 @@ button.setup-line:is(:active, [data-popup-open]) {
   align-items: center;
   gap: 12px;
   padding-inline: 12px;
+}
+
+.picker-list [data-subheading] > :first-child {
+  padding-block: 6px 2px;
+  padding-inline-start: 44px;
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .picker-list [role="group"] > :first-child > svg {
@@ -7960,6 +7974,75 @@ button.setup-line:is(:active, [data-popup-open]) {
 .picker-list [data-indented] > :first-child:not(:has(> svg)),
 .picker-list [data-indented] > .pick-row {
   padding-inline-start: 44px;
+}
+
+.picker-fold {
+  margin-inline-start: auto;
+  padding: 2px 4px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+
+.picker-section {
+  margin-block-start: 6px;
+  padding-block-start: 6px;
+  border-block-start: var(--line);
+}
+
+.picker-section-head {
+  padding: 6px 12px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-weight: 500;
+}
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  text-align: start;
+  transition: background-color var(--semantic-transition-feedback);
+}
+
+.provider-row:active {
+  background: var(--pressed);
+}
+
+@media (hover: hover) {
+  .provider-row:hover {
+    background: var(--pressed);
+  }
+}
+
+.provider-row > .plan-left {
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
+.provider-row > svg:last-child {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.provider-row > .plan-left + svg:last-child {
+  margin-inline-start: -4px;
+}
+
+.picker-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.picker-empty > button {
+  min-block-size: 34px;
+  padding-inline: 14px;
+  border-radius: var(--round-full);
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+  font-size: var(--text-dense);
 }
 
 .pick-row {

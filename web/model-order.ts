@@ -1,6 +1,7 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import type { ModelOption, Speed } from "../src/protocol.ts";
+import { MAKER_LABELS, makerOf } from "./maker-logos.ts";
 import { laterVersion, modelFamily, providerIn } from "./model-families.ts";
 
 export type Choice = { model: string; thinking: string; speed: Speed };
@@ -90,7 +91,8 @@ export type MainPick = {
 
 /**
  * The user's main picks up top: their most-used current-generation models across agents, plus their active model and
- * recent local choices (keeping remembered thinking levels and speeds). Empty when there is at most one distinct pick.
+ * recent local choices (keeping remembered thinking levels and speeds). Empty when there is at most one distinct pick,
+ * unless `includeSingle` is set so the active selection stays visible above a provider directory.
  */
 export function mainPicks({
   models,
@@ -100,6 +102,7 @@ export function mainPicks({
   usage,
   fitChoice,
   limit = TOP_PICKS,
+  includeSingle = false,
 }: {
   models: ReadonlyArray<ModelOption>;
   newestIds: ReadonlySet<string>;
@@ -108,6 +111,7 @@ export function mainPicks({
   usage: ModelUse;
   fitChoice: (model: ModelOption | undefined, id: string) => Choice;
   limit?: number;
+  includeSingle?: boolean;
 }): Array<MainPick> {
   const byId = new Map(models.map((one) => [one.id, one]));
   const saved = new Map(recent.map((one) => [one.model, one]));
@@ -129,7 +133,7 @@ export function mainPicks({
       ids.add(id);
     }
   }
-  if (ids.size <= 1) {
+  if (!includeSingle && ids.size <= 1) {
     return [];
   }
   const ranked = [...ids].toSorted((a, b) => {
@@ -155,4 +159,62 @@ export function mainPicks({
       hasSavedMode: remembered !== undefined,
     };
   });
+}
+
+// agent-default (not a user rule): 2026-12-30 — minimum models before a multi-maker provider splits into maker sub-groups.
+const MIN_FOR_MAKER_GROUPS = 7;
+
+export type MakerGroup<Item> = {
+  label: string;
+  items: Array<Item>;
+};
+
+/**
+ * Splits a large multi-maker provider's models into maker sub-groups (by usage, then alphabetically, with "Other" last).
+ * Returns undefined when the provider is small or single-maker.
+ */
+export function groupByMaker<Item>(
+  items: ReadonlyArray<Item>,
+  idOf: (item: Item) => string,
+  uses: ReadonlyMap<string, Use>,
+): Array<MakerGroup<Item>> | undefined {
+  if (items.length < MIN_FOR_MAKER_GROUPS) {
+    return undefined;
+  }
+  const buckets = new Map<string, { label: string; isOther: boolean; items: Array<Item> }>();
+  for (const item of items) {
+    const maker = makerOf(idOf(item));
+    const key = maker ?? "other";
+    const bucket = buckets.get(key) ?? {
+      label: maker === undefined ? "Other" : MAKER_LABELS[maker],
+      isOther: maker === undefined,
+      items: [],
+    };
+    bucket.items.push(item);
+    buckets.set(key, bucket);
+  }
+  const namedCount = [...buckets.values()].filter(({ isOther }) => !isOther).length;
+  if (namedCount < 2) {
+    return undefined;
+  }
+  const useOf = (group: ReadonlyArray<Item>): Use => {
+    let count = 0;
+    let lastAt = 0;
+    for (const item of group) {
+      const one = uses.get(idOf(item));
+      if (one !== undefined) {
+        count += one.count;
+        lastAt = Math.max(lastAt, one.lastAt);
+      }
+    }
+    return { count, lastAt };
+  };
+  return [...buckets.values()]
+    .toSorted(
+      (a, b) =>
+        Number(a.isOther) - Number(b.isOther) ||
+        compareUse(useOf(a.items), useOf(b.items)) ||
+        compareNames(a.label, b.label),
+    )
+    .map(({ label, items: own }) => ({ label, items: own }));
 }
