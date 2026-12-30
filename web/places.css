@@ -234,7 +234,7 @@ main > .place {
 /* Scheduled */
 
 .scheduled {
-  --when: 44px;
+  --when: calc(4 * var(--text-dense));
   --mark: 18px;
   --apart: 14px;
   --row: 11px;

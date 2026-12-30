@@ -5402,6 +5402,13 @@ img[data-awaited] {
   pointer-events: none;
 }
 
+/* agent-default (not a user rule): 2026-12-30 — enough width to spell “No picture” when the gallery is short. */
+.views > .view:has(> .no-view) {
+  --wide: min(max(calc(var(--high) * var(--ratio)), 8em), 80%);
+
+  block-size: var(--high);
+}
+
 .no-view {
   display: grid;
   place-items: center;
@@ -8452,6 +8459,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .files h2 {
+  overflow-wrap: anywhere;
   padding: 8px 16px;
   color: var(--quiet);
   font-size: var(--text-dense);

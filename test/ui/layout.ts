@@ -1,3 +1,4 @@
+import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
 import { answer } from "./layout-data.ts";
@@ -61,7 +62,7 @@ async function ready(expected?: string) {
     const mounted = document.querySelector("#root main, #root .sign-in .notice") !== null;
     const waiting = [
       ...document.querySelectorAll(
-        "#opening:not([data-off]), .rows[data-sizing], .chat > .bar[data-pending], .part-cover, .report-cover, .list-cover",
+        "#opening:not([data-off]), .rows[data-sizing], .chat > .bar[data-pending], .part-cover, .report-cover, .list-cover, .what-cover",
       ),
     ].some((node) => node.checkVisibility({ visibilityProperty: true }));
     const entering = document
@@ -81,6 +82,7 @@ async function ready(expected?: string) {
     if (
       mounted &&
       !waiting &&
+      (one.screen.path !== "/focus" || has(".focus-card, .all-clear")) &&
       (expected === undefined || has(expected)) &&
       !entering &&
       pending === 0 &&
@@ -134,7 +136,7 @@ function check() {
   if (document.body.innerText.trim() === "") {
     found.push("Nothing to read");
   }
-  found.push(...checkContrast(), ...checkNames());
+  found.push(...checkText(), ...checkContrast(), ...checkNames());
   return found;
 }
 
