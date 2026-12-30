@@ -143,12 +143,12 @@ export const routes: ReadonlyArray<Route> = [
     "/sessions/one/machine",
   ]),
   ...calls("token", "account", "POST", ["/tokens", "/pair"], "optional"),
-  ...calls("token", "account", "POST", ["/jobs/one/run", "/jobs/one/stop"]),
+  ...calls("token", "account", "POST", ["/mcp", "/jobs/one/run", "/jobs/one/stop"]),
   ...calls(
     "token",
     "account",
     "POST",
-    ["/mcp", "/test-copies/cloud-agents-test-one/model-login", "/sessions/sql", "/runners"],
+    ["/test-copies/cloud-agents-test-one/model-login", "/sessions/sql", "/runners"],
     "json",
   ),
   ...calls(
