@@ -361,6 +361,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toBe(403);
   });
 
+  it("keeps which agents were started in the page", async () => {
+    const answer = await fetch(`${worker.url}/api/agents`, {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", origin: worker.url },
+      body: JSON.stringify({ task: "Started in the page" }),
+    });
+    const inPage: unknown = await answer.json();
+    if (!isJsonObject(inPage)) {
+      throw new Error(`Unexpected answer: ${JSON.stringify(inPage)}`);
+    }
+    const withToken = await start("Started by a script");
+    const startedIn = Object.fromEntries(
+      (await rows("/agents?all=1")).map((one) => [one["id"], one["startedIn"]]),
+    );
+    expect(startedIn[String(inPage["id"])]).toBe("page");
+    expect(withToken in startedIn).toBe(true);
+    expect(startedIn[withToken]).toBeUndefined();
+  });
+
   it("does not take a server that already runs for its own", async () => {
     const port = Number(new URL(worker.url).port);
     await expect(startOffline({ port, state: worker.state })).rejects.toThrow("in use");
@@ -5630,10 +5649,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `["Send this email?", "40 of us & a dog"].every((text) => ${card}.innerText.includes(text))`,
     );
     expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
+    const listed = (section: string) =>
+      until(
+        `document.querySelector('.group[data-section="${section}"] a[data-agent="${id}"]') !== null`,
+      );
+    await listed("needsYou");
     await pressed("Approve");
     await until(`${card}?.innerText.startsWith("Approved")`);
+    await until(
+      `(() => { const head = document.querySelector('.group[data-section="done"] .head button'); if (head?.ariaExpanded === "false") head.click(); return head !== null; })()`,
+    );
+    await listed("done");
     await pressed("Undo");
     await until(`${card}?.innerText.includes("Send this email?")`);
+    await listed("needsYou");
     expect(await approval(id)).toBeTypeOf("string");
     await pressed("Approve");
     await says(id, "assistant", "It returned: Sent draft1");
@@ -8364,6 +8393,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-reply.png"), await page.picture());
       }
+      const isStillOpen = async () => {
+        await page.run(`new Promise((resolve) => setTimeout(resolve, 600))`);
+        await until(
+          `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the plums"`,
+        );
+      };
+      const plus = `.focus .hold-new .new`;
+      await page.run(`document.activeElement.blur()`);
+      await until(`getComputedStyle(document.querySelector("${plus}")).visibility === "visible"`);
+      await page.pressAt(plus, 28);
+      await until(`location.pathname === "/new"`);
+      await isStillOpen();
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      await isStillOpen();
+      await page.run(
+        `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+      );
+      await isStillOpen();
       await page.run(
         `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
@@ -8755,6 +8803,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await isShown("visible")).toEqual({ value: "488px" });
       // One that stays away gives the page its height back.
       await endsBy(741, 874);
+      // An iPhone that had been turned on its side and back took its open keyboard for the bar above the keys alone.
+      await leaves(488);
+      await endsBy(400, 488);
+      await until(`localStorage.getItem("keyboard/402x874") === "386"`);
+      await leaves(806);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(400, 488);
+      // A height that iOS says on the way is not kept.
+      await leaves(48);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await leaves(806);
+      await endsBy(400, 488);
+      expect(await page.run(`localStorage.getItem("keyboard/402x874")`)).toEqual({ value: "386" });
+      // A keyboard with keys of its own does show that bar alone.
+      await page.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta" }))`);
+      await endsBy(741, 806);
+      await leaves(488);
+      await endsBy(400, 488);
+      await leaves(806);
+      await endsBy(400, 488);
+      // Once turned, it may count with the lower keyboard of its other side.
+      await page.run(`window.dispatchEvent(new Event("orientationchange"))`);
+      await leaves(582);
+      await endsBy(400, 488);
+      await page.run(`sessionStorage.removeItem("keyboard/turned")`);
+      await endsBy(488, 582);
+      await leaves(874);
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8780,6 +8856,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard as high as the screen'",
       );
       expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
+      await page.run(`(() => {
+        localStorage.setItem("keyboard/402x874", "386");
+        Object.defineProperty(visualViewport, "height", { configurable: true, value: 806 });
+        visualViewport.dispatchEvent(new Event("resize"));
+      })()`);
+      const [[overruled = ""] = []] = await found(
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard not believed'",
+      );
+      expect(JSON.parse(String(overruled))).toMatchObject({
+        left: 806,
+        pageHeight: "488px",
+        kept: 386,
+        wasTurned: false,
+      });
       const events = await found("SELECT DISTINCT kind FROM app_events");
       expect(events.flat()).toEqual(expect.arrayContaining(["opened", "focused", "room", "odd"]));
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({

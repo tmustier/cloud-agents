@@ -106,6 +106,11 @@ export class ImageCooling extends LifecycleCapability {
     return "yield";
   }
 
+  /** Whether it went through every agent. */
+  isDone(): boolean {
+    return this.#progress() === "done";
+  }
+
   #progress(): Progress | undefined {
     return parseProgress(this.#kv.get(PROGRESS));
   }

@@ -252,8 +252,13 @@ async function run(args: Array<string>) {
         }
         try {
           const data = await request(trial);
-          const result = validate(data, trial, fingerprint, revision);
+          const result = validate(data, trial, fingerprint, scheduled ? undefined : revision);
           save(join(dir, `${key}.${Date.now()}.${randomUUID()}.json`), data);
+          if (scheduled && data.revision !== revision) {
+            throw new Error(
+              "Release changed. Kept the matching receipt for the next successful build.",
+            );
+          }
           record(key, result);
           if (result.status === "incomplete" && data.reason !== "turn_limit") {
             break;

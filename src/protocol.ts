@@ -170,6 +170,8 @@ export type AgentRecord = {
   requester: string;
   parentId?: string;
   requestId?: string;
+  /** `page` when a person started it in the page; left out when a token, another agent or the Worker did. */
+  startedIn?: "page";
   name: string;
   task: string;
   model: string;

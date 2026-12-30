@@ -7265,14 +7265,14 @@ dialog.later {
 .pulled > div > .tugger {
   --shake: 1.6;
 
-  translate: 0 calc(-8px * var(--held) - 6px * var(--yank, 0));
+  translate: 0 calc(-8px * var(--held) - 6px * var(--pull, 0));
 }
 
 .group h2 button[data-tugged] {
   --shake: 0.9;
 
-  translate: 0 calc(-5px * var(--held) - 4px * var(--yank, 0));
-  rotate: calc(-4deg * var(--held) - 3deg * var(--yank, 0));
+  translate: 0 calc(-5px * var(--held) - 4px * var(--pull, 0));
+  rotate: calc(-4deg * var(--held) - 3deg * var(--pull, 0));
 }
 
 .group h2 button {
@@ -7281,7 +7281,7 @@ dialog.later {
 
 .tugger > .body {
   display: block;
-  transform: rotate(calc(5deg * var(--held) + 0.12deg * var(--longer, 0) + 3deg * var(--yank, 0)));
+  transform: rotate(calc(5deg * var(--held) + 0.2deg * var(--longer, 0) + 3deg * var(--pull, 0)));
   transform-origin: 50% 100%;
 }
 

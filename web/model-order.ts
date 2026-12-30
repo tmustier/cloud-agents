@@ -20,9 +20,9 @@ export type ModelUse = {
   providers: ReadonlyMap<string, Use>;
 };
 
-export type UsedAgent = Pick<AgentRow, "model" | "parentId" | "access" | "createdAt">;
+export type UsedAgent = Pick<AgentRow, "model" | "startedIn" | "access" | "createdAt">;
 
-/** Counts the user's own top-level agents per model and per provider. */
+/** Counts the agents the user started in the page themselves, per model and per provider. */
 export function usageFrom(agents: ReadonlyArray<UsedAgent>): ModelUse {
   const models = new Map<string, Use>();
   const providers = new Map<string, Use>();
@@ -34,7 +34,7 @@ export function usageFrom(agents: ReadonlyArray<UsedAgent>): ModelUse {
     });
   };
   for (const agent of agents) {
-    if (agent.access !== undefined || agent.parentId !== undefined) {
+    if (agent.access !== undefined || agent.startedIn !== "page") {
       continue;
     }
     bump(models, agent.model, agent.createdAt);
@@ -90,7 +90,7 @@ export type MainPick = {
 };
 
 /**
- * The user's main picks up top: their most-used current-generation models across agents, plus their active model and
+ * The user's main picks up top: the current-generation models they started most agents with, plus their active model and
  * recent local choices (keeping remembered thinking levels and speeds). Empty when there is at most one distinct pick,
  * unless `includeSingle` is set so the active selection stays visible above a provider directory.
  */
