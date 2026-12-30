@@ -1202,6 +1202,7 @@ export function Chat({
           <div
             ref={content}
             className="rows"
+            data-cover={isCovered ? "" : undefined}
             data-uncovered={wasCovered && !isCovered ? "" : undefined}
           >
             {known?.earlier !== undefined && (
