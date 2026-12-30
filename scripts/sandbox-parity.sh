@@ -23,7 +23,21 @@ with Image.open('source/pixel.png') as image:
         raise ValueError('Pillow PNG round trip failed')
 PY
 git -C source add pixel.png
-npm view is-number@7.0.0 version --fetch-retries=0 --cache "$tmp/npm-cache" | grep -Fx 7.0.0
+python3 -I - <<'PY'
+import socket, subprocess
+with socket.socket() as server:
+    server.bind(('127.0.0.1', 0))
+    server.listen()
+    port = format(server.getsockname()[1], '04X')
+    version = subprocess.check_output(['npm', 'view', 'is-number@7.0.0', 'version', '--fetch-retries=0', '--cache', 'npm-cache'], text=True)
+    if version.strip() != '7.0.0':
+        raise ValueError('Fresh npm lookup failed')
+    with open('/proc/net/tcp') as sockets:
+        listeners = [line.split()[1] for line in sockets if line.split()[3] == '0A' and line.split()[1].endswith(':' + port)]
+    if listeners != ['0100007F:' + port]:
+        raise ValueError('Loopback server acquired an extra listener')
+print('npm and localhost passed')
+PY
 tar -C source -cf - . | zstd -1 -q > workspace.tar.zst
 tar -tf workspace.tar.zst | grep -Fx ./pixel.png
 mkdir restored

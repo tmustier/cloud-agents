@@ -52,7 +52,7 @@ it("isolates E2B account and machine keys, disables public traffic, and drops lo
   expect(await sent[0]?.json()).toMatchObject({
     templateID: "private2048",
     allow_internet_access: false,
-    network: { allowPublicTraffic: false },
+    network: { allowPublicTraffic: false, exposeLocalhostPorts: false },
     autoPause: true,
     autoPauseMemory: true,
   });

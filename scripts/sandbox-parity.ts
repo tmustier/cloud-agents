@@ -17,10 +17,14 @@ export async function parityProbe(api: Api, sandboxProvider: Provider, model: st
     }
     return json;
   };
+  const marker = `parity-${crypto.randomUUID()}`;
   const file = await request(
     "POST",
     "/files?name=sandbox-parity.sh",
-    readFileSync(`${import.meta.dirname}/sandbox-parity.sh`),
+    Buffer.concat([
+      readFileSync(`${import.meta.dirname}/sandbox-parity.sh`),
+      Buffer.from(`\necho '${marker}'\n`),
+    ]),
   );
   if (!isJsonObject(file) || typeof file["id"] !== "string") {
     throw new Error("Missing probe file ID");
@@ -32,7 +36,7 @@ export async function parityProbe(api: Api, sandboxProvider: Provider, model: st
       model,
       thinking: "off",
       files: [file["id"]],
-      task: `Use read_file_ref with fileId ${file["id"]} and saveTo /tmp/sandbox-parity.sh. Run exactly \`bash /tmp/sandbox-parity.sh\` with bash. Reply with the output, including any errors.`,
+      task: `Run \`bash /cloud/attachments/${file["id"]}/sandbox-parity.sh\` with bash. Reply with the output, including any errors.`,
     });
     if (
       !isJsonObject(started) ||
@@ -61,7 +65,7 @@ export async function parityProbe(api: Api, sandboxProvider: Provider, model: st
         throw new Error(`Agent ${path} did not run on ${sandboxProvider}`);
       }
       const transcript = await request("GET", `${path}/transcript`);
-      return parityResult(transcript);
+      return parityResult(transcript, marker);
     } finally {
       await request("POST", `${path}/stop`);
     }
@@ -70,26 +74,36 @@ export async function parityProbe(api: Api, sandboxProvider: Provider, model: st
   }
 }
 
-export function parityResult(transcript: unknown) {
+export function parityResult(transcript: unknown, marker: string) {
   if (!Array.isArray(transcript)) {
     throw new Error("Missing parity transcript");
   }
   const lines = transcript.filter(isJsonObject);
-  for (const [index, line] of lines.entries()) {
+  let ran = false;
+  for (const line of lines) {
     const text = line["text"];
-    if (line["role"] !== "tool call" || typeof text !== "string" || !text.startsWith("bash ")) {
+    if (typeof text !== "string") {
+      continue;
+    }
+    if (
+      ran &&
+      line["role"] === "tool result" &&
+      text.split("\n").includes(marker) &&
+      text.includes(`sandbox parity passed\n${marker}`)
+    ) {
+      return text.replace(`${marker}\n`, "");
+    }
+    if (line["role"] !== "tool call" || !text.startsWith("bash ")) {
       continue;
     }
     const args: unknown = JSON.parse(text.slice(5));
-    const result = lines[index + 1];
     if (
       isJsonObject(args) &&
-      args["command"] === "bash /tmp/sandbox-parity.sh" &&
-      result?.["role"] === "tool result" &&
-      typeof result["text"] === "string" &&
-      result["text"].trimEnd().endsWith("sandbox parity passed")
+      typeof args["command"] === "string" &&
+      args["command"].includes("sandbox-parity.sh") &&
+      !args["command"].includes(marker)
     ) {
-      return result["text"];
+      ran = true;
     }
   }
   throw new Error(`Parity probe did not pass: ${JSON.stringify(lines)}`);

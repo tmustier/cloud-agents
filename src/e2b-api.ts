@@ -73,7 +73,7 @@ export async function e2bRequest(
       templateID: template.id,
       timeout: call.timeout,
       allow_internet_access: false,
-      network: { allowPublicTraffic: false },
+      network: { allowPublicTraffic: false, exposeLocalhostPorts: false },
       autoPause: true,
       autoPauseMemory: true,
       // agent-default (not a user rule): 2026-12-30 — expire abandoned pauses after a week. R2 still has the workspace.
