@@ -374,6 +374,7 @@ export class Control extends DurableObject<Env> {
   #readingCloudflare: Promise<void> | undefined;
   readonly #github: GitHubLedger;
   #readingGitHub: Promise<void> | undefined;
+  #nextCostCheck = 0;
 
   /** The build this object runs, which may lag behind the Worker's for a while after a deploy. */
   revision(): string {
@@ -393,8 +394,11 @@ export class Control extends DurableObject<Env> {
       (connector) => this.#ownApp(connector),
       () => this.connectorList(),
     );
-    const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
-    ctx.storage.kv.put("usageSince", since);
+    const existing = ctx.storage.kv.get<number>("usageSince");
+    const since = existing ?? Date.now();
+    if (existing === undefined) {
+      ctx.storage.kv.put("usageSince", since);
+    }
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#github = new GitHubLedger(ctx.storage.sql);
@@ -459,7 +463,7 @@ export class Control extends DurableObject<Env> {
     this.#jobWatches = new JobWatches({
       storage: ctx.storage,
       read: async (name, cursor) =>
-        this.jobNames().includes(name)
+        ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE name = ?", name).toArray().length > 0
           ? exports.Job.getByName(`${this.#owner()}:${name}`).review(cursor)
           : undefined,
       send: async (text, signal, active) => {
@@ -495,6 +499,7 @@ export class Control extends DurableObject<Env> {
       .use(this.#slackCards)
       .use(this.#imagePacking);
     void ctx.blockConcurrencyWhile(async () => {
+      const ensureColumn = ensureColumns(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
 				PRIMARY KEY (owner, provider))`);
@@ -506,45 +511,45 @@ export class Control extends DurableObject<Env> {
 				name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
 				status TEXT, activity TEXT, sandbox INTEGER, pending_approvals INTEGER,
 				usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER)`);
-      ensureColumn(this.ctx.storage.sql, "agents", "requester", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "parent_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "request_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "status", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "activity", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sandbox", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "pending_approvals", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_input", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_output", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "usage_cost", "REAL");
-      ensureColumn(this.ctx.storage.sql, "agents", "updated_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sandbox_provider", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "owed", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "checkout_failed", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "said_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "told_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "asks", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "topics", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "plan", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "later", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "needs_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "project", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "requester", "TEXT");
+      ensureColumn("agents", "parent_id", "TEXT");
+      ensureColumn("agents", "request_id", "TEXT");
+      ensureColumn("agents", "status", "TEXT");
+      ensureColumn("agents", "activity", "TEXT");
+      ensureColumn("agents", "sandbox", "INTEGER");
+      ensureColumn("agents", "pending_approvals", "INTEGER");
+      ensureColumn("agents", "usage_input", "INTEGER");
+      ensureColumn("agents", "usage_output", "INTEGER");
+      ensureColumn("agents", "usage_cost", "REAL");
+      ensureColumn("agents", "updated_at", "INTEGER");
+      ensureColumn("agents", "allowed_domains", "TEXT");
+      ensureColumn("agents", "sandbox_provider", "TEXT");
+      ensureColumn("agents", "target", "TEXT");
+      ensureColumn("agents", "cwd", "TEXT");
+      ensureColumn("agents", "archived_at", "INTEGER");
+      ensureColumn("agents", "schedules", "TEXT");
+      ensureColumn("agents", "repo", "TEXT");
+      ensureColumn("agents", "owed", "INTEGER");
+      ensureColumn("agents", "checkout_failed", "INTEGER");
+      ensureColumn("agents", "said_through", "INTEGER");
+      ensureColumn("agents", "told_through", "INTEGER");
+      ensureColumn("agents", "seen_through", "INTEGER");
+      ensureColumn("agents", "needs_answer", "INTEGER");
+      ensureColumn("agents", "replies", "TEXT");
+      ensureColumn("agents", "asks", "TEXT");
+      ensureColumn("agents", "topics", "TEXT");
+      ensureColumn("agents", "plan", "TEXT");
+      ensureColumn("agents", "retry", "TEXT");
+      ensureColumn("agents", "pinned", "INTEGER");
+      ensureColumn("agents", "later", "TEXT");
+      ensureColumn("agents", "needs_at", "INTEGER");
+      ensureColumn("agents", "said_at", "INTEGER");
+      ensureColumn("agents", "portals", "TEXT");
+      ensureColumn("agents", "sharing", "TEXT");
+      ensureColumn("agents", "seen_at", "INTEGER");
+      ensureColumn("agents", "asked_at", "INTEGER");
+      ensureColumn("agents", "project", "TEXT");
+      ensureColumn("agents", "backups_deleted_at", "INTEGER");
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -567,20 +572,20 @@ export class Control extends DurableObject<Env> {
 				until INTEGER NOT NULL, created_at INTEGER NOT NULL, decision TEXT, delivered_at INTEGER,
 				owner TEXT, requester TEXT,
 				PRIMARY KEY (agent_id, task_id, key))`);
-      ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "withdrawn_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "prompts", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "result_task_id", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "alert_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
+      ensureColumn("approvals", "delivered_at", "INTEGER");
+      ensureColumn("approvals", "withdrawn_at", "INTEGER");
+      ensureColumn("approvals", "owner", "TEXT");
+      ensureColumn("approvals", "requester", "TEXT");
+      ensureColumn("approvals", "draft", "TEXT");
+      ensureColumn("approvals", "prompts", "TEXT");
+      ensureColumn("approvals", "result_task_id", "TEXT");
+      ensureColumn("approvals", "alert_at", "INTEGER");
+      ensureColumn("approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
       this.ctx.storage.sql
         .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
         WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
-      ensureColumn(this.ctx.storage.sql, "approvals", "slack_actor", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "approvals", "sent_at", "INTEGER");
+      ensureColumn("approvals", "slack_actor", "TEXT");
+      ensureColumn("approvals", "sent_at", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -592,12 +597,12 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
 				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
-      ensureColumn(this.ctx.storage.sql, "push_devices", "until", "INTEGER");
+      ensureColumn("push_devices", "until", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
 				r2_key TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL)`);
-      ensureColumn(this.ctx.storage.sql, "files", "part_of", "TEXT");
+      ensureColumn("files", "part_of", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS slack_threads (
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
@@ -1221,6 +1226,9 @@ export class Control extends DurableObject<Env> {
   }
 
   #write(owner: string, provider: string, credential: Credential): void {
+    if (provider === CLOUDFLARE_KEY || provider === GITHUB_BILLING_KEY || provider === "github") {
+      this.#nextCostCheck = 0;
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO credentials (owner, provider, credential, updated_at) VALUES (?, ?, ?, ?)
 			 ON CONFLICT (owner, provider) DO UPDATE SET credential = excluded.credential, updated_at = excluded.updated_at`,
@@ -2564,22 +2572,21 @@ export class Control extends DurableObject<Env> {
     ) {
       this.#listChanges.change(id);
     }
-    const agent = this.ctx.storage.sql
-      .exec<{ created_at: number }>(
-        "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
-        owner,
-        id,
-      )
-      .toArray()[0];
-    if (agent !== undefined) {
-      this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+    if (report.models !== undefined) {
+      const agent = this.ctx.storage.sql
+        .exec<{ created_at: number }>(
+          "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
+          owner,
+          id,
+        )
+        .toArray()[0];
+      if (agent !== undefined) {
+        this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+      }
     }
-    this.ctx.waitUntil(
-      this.#readCosts(COSTS_STALE_MS.quiet).catch((error: unknown) => {
-        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.error(JSON.stringify({ event: "costs_read_failed", error: formatError(error) }));
-      }),
-    );
+    if (Date.now() >= this.#nextCostCheck) {
+      this.ctx.waitUntil(this.#checkCosts());
+    }
     this.keepPlanLimits(owner, {
       ...(report.limits !== undefined && { anthropic: report.limits }),
       ...report.plans,
@@ -2652,7 +2659,7 @@ export class Control extends DurableObject<Env> {
 
   #costProjects(): Array<CostProject> {
     return this.#projects
-      .all()
+      .catalog()
       .map(({ id, name, repo }) => ({ id, name, ...(repo !== undefined && { repo }) }));
   }
 
@@ -2772,6 +2779,23 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  async #checkCosts(): Promise<void> {
+    this.#nextCostCheck = Infinity;
+    try {
+      await this.#readCosts(COSTS_STALE_MS.quiet);
+      const first = Math.min(
+        this.#hasKey(CLOUDFLARE_KEY) ? (this.#cloudflare.readAt() ?? 0) : Infinity,
+        this.#hasKey(GITHUB_BILLING_KEY) ? (this.#github.readAt("usage") ?? 0) : Infinity,
+        this.#hasKey("github") ? (this.#github.readAt("checks") ?? 0) : Infinity,
+      );
+      this.#nextCostCheck = first + COSTS_STALE_MS.quiet;
+    } catch (error) {
+      this.#nextCostCheck = 0;
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "costs_read_failed", error: formatError(error) }));
+    }
+  }
+
   /** Reads what Cloudflare and GitHub charge again when what Control has is older than `stale`. */
   async #readCosts(stale: number): Promise<void> {
     await Promise.all([this.#readCloudflare(stale), this.#readGitHub(stale)]);
@@ -2821,7 +2845,7 @@ export class Control extends DurableObject<Env> {
   /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
   #readCloudflare(stale: number): Promise<void> {
     const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
-    if (key === undefined || !this.#isCloudflareOld(stale)) {
+    if (key === undefined || !isOlder(this.#cloudflare.readAt(), stale)) {
       return Promise.resolve();
     }
     this.#readingCloudflare ??= this.#readCloudflareResources()
@@ -2931,11 +2955,12 @@ export class Control extends DurableObject<Env> {
   /** What is known to be left of each of `owner`'s subscriptions, asking the providers that can be when what they said is old. */
   async planLimits(owner: string): Promise<Limits> {
     const now = Date.now();
+    const previous = this.#keptPlans(owner);
     await Promise.all(
       ASKED.map((provider) => {
-        const asked = this.#askLimits(owner, provider, now);
+        const asked = this.#askLimits(owner, provider, now, previous[provider]);
         this.ctx.waitUntil(asked);
-        return (this.#keptPlans(owner)[provider]?.windows.length ?? 0) > 0
+        return (previous[provider]?.windows.length ?? 0) > 0
           ? undefined
           : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
@@ -2948,9 +2973,14 @@ export class Control extends DurableObject<Env> {
     return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
   }
 
-  async #askLimits(owner: string, provider: Asked, now: number): Promise<void> {
+  async #askLimits(
+    owner: string,
+    provider: Asked,
+    now: number,
+    previous: PlanLimits | undefined,
+  ): Promise<void> {
     const key = `${provider}:${owner}`;
-    const { at = 0, windows = [] } = this.#keptPlans(owner)[provider] ?? {};
+    const { at = 0, windows = [] } = previous ?? {};
     const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
     if (now - last < PLAN_LIMITS_MS || this.#read(owner, provider)?.type !== "oauth") {
       return;
@@ -2972,13 +3002,21 @@ export class Control extends DurableObject<Env> {
 
   #keptPlans(owner: string): { [provider: string]: PlanLimits } {
     const { kv } = this.ctx.storage;
+    const saved = kv.get<Record<string, PlanLimits>>(`planLimits:${owner}`);
+    if (saved !== undefined) {
+      return saved;
+    }
     const claude = kv.get<PlanLimits>(`claudeLimits:${owner}`);
-    return kv.get(`planLimits:${owner}`) ?? (claude === undefined ? {} : { anthropic: claude });
+    return claude === undefined ? {} : { anthropic: claude };
   }
 
   keepPlanLimits(owner: string, heard: { [provider: string]: PlanLimits }): void {
+    const plans = Object.entries(heard);
+    if (plans.length === 0) {
+      return;
+    }
     const kept = this.#keptPlans(owner);
-    const newer = Object.entries(heard).filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
+    const newer = plans.filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
     if (newer.length > 0) {
       this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });
     }
@@ -4434,14 +4472,24 @@ function connectedPage(said: string, domain: string): string {
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
 }
 
-function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {
-  const columns = sql
-    .exec<{ name: string }>(`PRAGMA table_info(${table})`)
-    .toArray()
-    .map((row) => row.name);
-  if (!columns.includes(column)) {
-    sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
+function ensureColumns(sql: SqlStorage) {
+  const tables = new Map<string, Set<string>>();
+  return (table: string, column: string, definition: string) => {
+    let columns = tables.get(table);
+    if (columns === undefined) {
+      columns = new Set(
+        sql
+          .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+          .toArray()
+          .map((row) => row.name),
+      );
+      tables.set(table, columns);
+    }
+    if (!columns.has(column)) {
+      sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      columns.add(column);
+    }
+  };
 }
 
 function storedPrompts(raw: string | null): Pick<ApprovalAsk, "prompts"> {

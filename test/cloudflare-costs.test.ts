@@ -545,3 +545,20 @@ it("reads again what it had kept before it told databases, buckets and Workers a
     asked.every(({ variables }) => "from" in variables || variables["start"] === "2026-11-26"),
   ).toBe(true);
 });
+
+it("reads object and resource names once for a full account refresh", async () => {
+  const sql = nodeSql();
+  const reads: Array<string> = [];
+  const book = new CloudflareLedger({
+    exec: (query, ...bindings) => {
+      if (query.startsWith("SELECT")) {
+        reads.push(query);
+      }
+      return sql.exec(query, ...bindings);
+    },
+  });
+  await book.read(cloudflare(twoObjectsOfA1(10)).ask, "acct", AGENTS, NOW);
+  for (const table of ["cloudflare_objects", "cloudflare_owned"]) {
+    expect(reads.filter((query) => query.includes(`FROM ${table}`))).toHaveLength(1);
+  }
+});

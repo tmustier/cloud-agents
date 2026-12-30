@@ -59,6 +59,13 @@ export class AgentProjects {
     );
   }
 
+  catalog(): Array<AgentProject> {
+    return this.#sql
+      .exec<Row>("SELECT id, name, repo, sharing FROM projects ORDER BY name")
+      .toArray()
+      .map(projectOf);
+  }
+
   /** By name, each with how many agents no other agent started are in it. */
   all(): Array<AgentProject & { agents: number }> {
     return this.#sql
@@ -184,10 +191,7 @@ export class AgentProjects {
 
   /** Where the cost of each of `sources` counts: where its owner said, or in the project it is named after. */
   homesOf(sources: Iterable<CostSource>): Array<SourceHome> {
-    const projects = this.#sql
-      .exec<Row>("SELECT id, name, repo, sharing FROM projects ORDER BY name")
-      .toArray()
-      .map(projectOf);
+    const projects = this.catalog();
     const chosen = new Map(
       this.#sql
         .exec<{ source: string; project: string }>("SELECT source, project FROM cost_projects")
