@@ -54,7 +54,6 @@ import type {
   Wake,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
@@ -156,7 +155,10 @@ import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
+import { notSignedIn } from "./connection-problems";
+import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog } from "./connector-policy";
+import { toolSearch } from "./find-tools";
 import type { CatalogTool, Connector } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
@@ -628,6 +630,12 @@ const failed = (text: string) => ({
   isError: true,
 });
 
+type Connections = {
+  catalog: ReadonlyArray<CatalogTool>;
+  connectors: ReadonlyArray<Connector>;
+  problems: ReadonlyArray<ConnectionProblem>;
+};
+
 /**
  * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
  * proxies for GitHub and MCP connectors.
@@ -648,6 +656,8 @@ export class Agent extends DurableObject<Env> {
     return sandbox;
   }
   readonly connectors: ConnectorProxyPool;
+  /** Reads the owner's connections anew, once the agent has read them. */
+  #connectAgain: (() => Promise<void>) | undefined;
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
   readonly callChain: ShortCallChain;
@@ -896,7 +906,6 @@ export class Agent extends DurableObject<Env> {
         this.#submissions = storage;
         const images = new SqlImageStore(this.ctx.storage);
         this.registry.install(imagesExtension(images));
-        this.registry.install(createToolSearchExtension());
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
@@ -918,22 +927,47 @@ export class Agent extends DurableObject<Env> {
           ),
         );
         const control = this.#controlFor(owner);
-        const [[catalog, connectors], providers] = await Promise.all([
-          this.#connectorTools(owner),
-          this.#ownProviders(),
-        ]);
-        for (const extension of connectorExtensions(
-          connectors,
-          catalog,
-          async (tool, args, api, context) => {
-            const call = await signedGmail(tool, args, catalog, api, context);
-            return this.#callConnector(call.tool, call.args, api, context);
-          },
-        )) {
-          this.registry.install(extension);
-        }
-        const gated = new Map(
-          catalog.filter((tool) => tool.gate === "approve").map((tool) => [toolName(tool), tool]),
+        let connections: Connections = { catalog: [], connectors: [...CONNECTORS], problems: [] };
+        let gated = new Map<string, CatalogTool>();
+        const connectAgain = async () => {
+          connections = (await this.#readConnections(owner)) ?? connections;
+          const { catalog, connectors, problems } = connections;
+          const extensions = connectorExtensions(
+            connectors,
+            catalog,
+            async (tool, args, api, context) => {
+              const call = await signedGmail(tool, args, catalog, api, context);
+              try {
+                return await this.#callConnector(call.tool, call.args, api, context);
+              } catch (error) {
+                if (formatError(error).includes(notSignedIn(call.tool.connector))) {
+                  await this.#connectAgain?.();
+                }
+                throw error;
+              }
+            },
+          );
+          for (const extension of extensions) {
+            this.registry.install(extension);
+          }
+          gated = new Map(
+            catalog.filter((tool) => tool.gate === "approve").map((tool) => [toolName(tool), tool]),
+          );
+          return { connectors, problems, tools: extensions.flatMap(({ tools }) => tools ?? []) };
+        };
+        const [connected, providers] = await Promise.all([connectAgain(), this.#ownProviders()]);
+        let found = connected;
+        this.#connectAgain = async () => {
+          found = await connectAgain();
+        };
+        this.registry.install(
+          toolSearch(
+            () => found,
+            async () => {
+              await this.#connectAgain?.();
+              return found;
+            },
+          ),
         );
         const agentId = this.#selfId();
         this.registry.install(
@@ -982,7 +1016,7 @@ export class Agent extends DurableObject<Env> {
                 const call = await signedGmail(
                   gatedTool,
                   args,
-                  catalog,
+                  connections.catalog,
                   api,
                   context,
                   this.connectors,
@@ -1059,7 +1093,9 @@ export class Agent extends DurableObject<Env> {
                   now,
                 );
               }),
-              section("added-connectors", () => addedConnectorsText(connectors)),
+              section("added-connectors", () =>
+                addedConnectorsText(connections.connectors, connections.problems),
+              ),
               section("skills", () =>
                 target.kind === "sandbox" && this.sandbox.capabilities.skills
                   ? skillsText(skills)
@@ -1498,15 +1534,17 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The connectors and what they offer. A release restarts Control too, so it may not answer at once. */
-  async #connectorTools(owner: string): Promise<[Array<CatalogTool>, Array<Connector>]> {
+  async #readConnections(owner: string): Promise<Connections | undefined> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        const [tools, connectors] = await Promise.all([
+        const [tools, connectors, problems] = await Promise.all([
           control.connectorCatalog(),
           control.connectorList(),
+          // A Control from before 30 December 2026 can't say.
+          control.connectorProblems().catch(() => []),
         ]);
-        return [agentCatalog(tools, connectors), connectors];
+        return { catalog: agentCatalog(tools, connectors), connectors, problems };
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(
@@ -1515,7 +1553,7 @@ export class Agent extends DurableObject<Env> {
         await scheduler.wait(wait);
       }
     }
-    return [[], [...CONNECTORS]];
+    return undefined;
   }
 
   #portalAddress(port: number): string {
@@ -2497,6 +2535,7 @@ export class Agent extends DurableObject<Env> {
       ({ connect }) => connect?.connector !== connector || connect.purpose !== purpose,
     );
     kv.put<Array<Ask>>("asks", left);
+    await this.#connectAgain?.();
     const as = account === undefined ? "" : ` as ${account}`;
     await this.#hear({
       ...from,

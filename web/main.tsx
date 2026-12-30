@@ -340,8 +340,7 @@ function Page() {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  const place = route.id ?? `${route.path} ${route.project ?? ""}`;
-  useEffect(() => liveCall.arrive(place), [place]);
+  useLayoutEffect(() => liveCall.arrived(), [route.id]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
     problem?.signedOut === true,

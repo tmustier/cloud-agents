@@ -1,5 +1,6 @@
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
 import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
+import type { RunnerRecord } from "../src/runner-protocol.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
@@ -425,6 +426,8 @@ export const api = {
     /** A project's id. Without `repo` the agent starts in the project's repository. */
     project?: string;
     repo?: string;
+    target?: string;
+    cwd?: string;
     sandboxProvider?: SandboxProvider;
     /** Saved Chrome profile name for a sandbox. */
     profile?: string;
@@ -554,6 +557,7 @@ export const api = {
   /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
   profiles: () => read<Array<ProfileRow>>("/profiles"),
+  runners: () => read<Array<RunnerRecord>>("/runners"),
   createProfile: (name: string) => write<ProfileRow>("/profiles", { name }),
   deleteProfile: (name: string) => remove(`/profiles/${encodeURIComponent(name)}`),
   agentProfile: (id: string) => read<{ profile: string | null }>(`/agents/${id}/profile`),

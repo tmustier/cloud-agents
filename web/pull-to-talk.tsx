@@ -16,7 +16,8 @@ import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PullMotion } from "./pull-motion.ts";
 import type { PullPhase } from "./pull-motion.ts";
 import { wav } from "./record.ts";
-import { hear, leaveRecording, wordsIn } from "./spoken.ts";
+import { hear, keepInterrupted, leaveRecording, wordsIn } from "./spoken.ts";
+import { recordingOwner, useMicrophoneOwner } from "./microphone-owner.ts";
 import type { Hearing } from "./spoken.ts";
 import { startAgent } from "./start-agent.ts";
 import { beginStart } from "./starting.ts";
@@ -57,7 +58,7 @@ type PullToTalk = { readonly begin: () => Pull; readonly view: ReactNode };
 type Session = {
   motion: PullMotion;
   phase: PullPhase;
-  arming?: { abort: AbortController; hearing: Hearing };
+  arming?: { abort: AbortController; hearing: Hearing; person: AbortSignal; interrupt: () => void };
 };
 
 function microphoneProblem(error: unknown): Problem {
@@ -70,7 +71,9 @@ function microphoneProblem(error: unknown): Problem {
 }
 
 /** What was said, on its way. */
-type Going = NonNullable<Session["arming"]> & {
+type Going = {
+  hearing: Hearing;
+  person: AbortSignal;
   choice: ReturnType<typeof lastChoice>;
   row: Parameters<typeof beginStart>[0];
   shown: ReturnType<typeof beginStart>;
@@ -117,6 +120,7 @@ export function usePullToTalk({
   const [words, setWords] = useState("");
   const stage = useRef<HTMLDivElement>(null);
   const session = useRef<Session>(undefined);
+  const own = useMicrophoneOwner(stage);
   const isStill = useReducedMotion();
   const { report } = useHeld();
   useEffect(
@@ -128,7 +132,7 @@ export function usePullToTalk({
     [],
   );
 
-  const sayIt = async ({ abort, hearing, choice, row, shown }: Going) => {
+  const sayIt = async ({ person, hearing, choice, row, shown }: Going) => {
     let said: string | undefined;
     const key = crypto.randomUUID();
     try {
@@ -136,7 +140,7 @@ export function usePullToTalk({
         key,
         shown,
         async () => {
-          said = await understand(hearing, abort.signal);
+          said = await understand(hearing, person);
           if (said === "") {
             throw new Error("Nothing was heard.");
           }
@@ -152,18 +156,20 @@ export function usePullToTalk({
         onStarted,
       );
     } catch (error) {
-      unsent(report, error, said, "That wasn’t sent");
+      if (!person.aborted) {
+        unsent(report, error, said, "That wasn’t sent");
+      }
     }
   };
 
-  const start = async ({ abort, hearing, choice, row, shown }: Going) => {
+  const start = async ({ person, hearing, choice, row, shown }: Going) => {
     let said: string | undefined;
     const key = crypto.randomUUID();
     try {
       await startAgent(
         shown,
         async () => {
-          said = await understand(hearing, abort.signal);
+          said = await understand(hearing, person);
           if (said === "") {
             throw new Error("Nothing was heard.");
           }
@@ -189,7 +195,9 @@ export function usePullToTalk({
       );
       void onStarted();
     } catch (error) {
-      unsent(report, error, said, "The new agent didn’t start");
+      if (!person.aborted) {
+        unsent(report, error, said, "The new agent didn’t start");
+      }
     }
   };
 
@@ -235,11 +243,35 @@ export function usePullToTalk({
 
     const arm = () => {
       const abort = new AbortController();
-      const hearing = hear(abort.signal, (preview) => {
-        heard = preview;
-        setWords(preview);
-      });
-      one.arming = { abort, hearing };
+      const person = recordingOwner();
+      let interrupted = false;
+      const interrupt = () => {
+        interrupted = one.arming?.abort === abort && one.phase === "listening";
+        abort.abort();
+        if (one.arming?.abort === abort) {
+          drop();
+        }
+      };
+      const release = own("recording", interrupt);
+      if (!release) {
+        drop();
+        return;
+      }
+      abort.signal.addEventListener("abort", release, { once: true });
+      const hearing = hear(
+        abort.signal,
+        (preview) => {
+          heard = preview;
+          setWords(preview);
+        },
+        (audio) => {
+          release();
+          if (interrupted && audio !== undefined) {
+            keepInterrupted(person, audio, report);
+          }
+        },
+      );
+      one.arming = { abort, hearing, interrupt, person };
       enter("arming");
       const askedAt = performance.now();
       const held = new Promise((resolve) => {
@@ -266,7 +298,7 @@ export function usePullToTalk({
       );
     };
 
-    const send = ({ abort, hearing }: NonNullable<Session["arming"]>) => {
+    const send = ({ person, hearing }: NonNullable<Session["arming"]>) => {
       if (models === undefined) {
         report({ text: "The models are still loading. Try again in a moment.", signedOut: false });
         drop();
@@ -287,19 +319,7 @@ export function usePullToTalk({
           `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
         ) ?? undefined;
       void one.motion.fly(onSaid === undefined ? rowSign : () => undefined).then(onSaid);
-      void (isAny ? sayIt : start)({ abort, hearing, choice, row, shown });
-    };
-
-    const keep = async ({ abort, hearing }: NonNullable<Session["arming"]>) => {
-      try {
-        const said = await understand(hearing, abort.signal);
-        if (said !== "") {
-          returnToDraft("new", [said]);
-          report("That was interrupted. What you said is in New agent.");
-        }
-      } catch (error) {
-        report(problemOf(error));
-      }
+      void (isAny ? sayIt : start)({ person, hearing, choice, row, shown });
     };
 
     return {
@@ -328,12 +348,11 @@ export function usePullToTalk({
         }
       },
       interrupt: () => {
-        const { arming } = one;
-        if (one.phase === "listening" && arming !== undefined) {
-          delete one.arming;
-          void keep(arming);
+        if (one.arming) {
+          one.arming.interrupt();
+        } else {
+          drop();
         }
-        drop();
       },
     };
   };
@@ -368,9 +387,13 @@ export function usePullToTalk({
 /** All that was said; a recording that can't be turned into words is kept for New agent. */
 async function understand(hearing: Hearing, signal: AbortSignal): Promise<string> {
   const samples = await hearing.finish();
+  signal.throwIfAborted();
   try {
-    return await wordsIn(samples, signal);
+    const words = await wordsIn(samples, signal);
+    signal.throwIfAborted();
+    return words;
   } catch (error) {
+    signal.throwIfAborted();
     leaveRecording(wav(samples));
     const { text, signedOut } = problemOf(error);
     const problem = new Error(

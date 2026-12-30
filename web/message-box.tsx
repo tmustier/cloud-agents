@@ -40,6 +40,7 @@ import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
 import type { SpokenTask } from "./live-call.ts";
 import { useVoice } from "./voice.tsx";
+import { useMicrophoneOwner } from "./microphone-owner.ts";
 import type { SpeechChat } from "./voice.tsx";
 import type { TimelineFile } from "../src/timeline.ts";
 import { arrivedIds, startUpload, stopUpload, sizeOf, useUploads, withArrived } from "./uploads.ts";
@@ -240,7 +241,10 @@ export function MessageBox({
       ? upload.problem
       : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
   });
+  const field = useRef<HTMLDivElement>(null);
+  const own = useMicrophoneOwner(field);
   const voice = useVoice({
+    own,
     takesLeft: draft === "new",
     model,
     pending: pending || isUploading,
@@ -278,7 +282,6 @@ export function MessageBox({
     broken.length > 0 || unsent.some((chip) => chip.voice === true) || voice.recording || mismatch;
   const sendDisabled = pending || text === "" || waiting;
   const canQueue = queue !== undefined && !sendDisabled;
-  const field = useRef<HTMLDivElement>(null);
   const dropIn = useFileDrop(field, (files) => actionsRef.current?.attach(files));
   useRoomy(field, message, onStop !== undefined, Boolean(voice.buttons));
   const [menuOpen, setMenuOpen] = useState(false);
