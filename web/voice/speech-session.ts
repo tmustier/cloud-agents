@@ -361,13 +361,13 @@ export class SpeechSession {
       this.#sendSentences();
       this.#emit();
     });
-    ws.addEventListener("message", (event) => {
+    ws.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
       if (this.#stopped || this.#socket !== ws) {
         return;
       }
       if (typeof event.data === "string") {
         this.#handleEvent(event.data);
-      } else if (event.data instanceof ArrayBuffer) {
+      } else {
         this.#handleBinary(new Uint8Array(event.data));
       }
     });
