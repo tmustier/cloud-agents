@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
+import { HEART, PUFFS } from "./cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
@@ -10,16 +11,6 @@ const LIDS: Record<Exclude<Mood, "open">, string> = {
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
   squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
 };
-
-const HEART = { cx: 50, cy: 51, r: 21 };
-const PUFFS = [
-  { cx: 57, cy: 33, r: 14 },
-  { cx: 73, cy: 46, r: 13 },
-  { cx: 66, cy: 63, r: 13 },
-  { cx: 43, cy: 66, r: 13 },
-  { cx: 28, cy: 53, r: 13 },
-  { cx: 37, cy: 36, r: 13.5 },
-];
 
 function Fluff() {
   return (
@@ -184,8 +175,16 @@ export function Loading({
   );
 }
 
-/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
-export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
+/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. `children` are drawn in place of its body. */
+export function Cloud({
+  mood,
+  watches,
+  children = <Fluff />,
+}: {
+  mood: Mood;
+  watches?: boolean;
+  children?: ReactNode;
+}) {
   const face =
     mood === "open" ? (
       <g className={watches ? undefined : "blink"} fill="var(--cloud-eyes)">
@@ -209,16 +208,14 @@ export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
   if (watches) {
     return (
       <>
-        <Layer>
-          <Fluff />
-        </Layer>
+        <Layer>{children}</Layer>
         <Layer of={mood === "open" ? "look blink" : "look"}>{face}</Layer>
       </>
     );
   }
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
-      <Fluff />
+      {children}
       <g className="look">{face}</g>
     </svg>
   );

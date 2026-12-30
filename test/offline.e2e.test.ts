@@ -1383,6 +1383,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     service.close();
   });
 
+  it("takes a tap on what shows as an email's card closes, and none for a second one on what closed it", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    const id = await gmailCall("send_message", {
+      to: ["info@example.com"],
+      subject: "Dinner",
+      body: "See the menu",
+      htmlBody: '<p>See the <a href="https://example.com/menu">menu</a></p>',
+    });
+    await asked(id);
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const preview = `document.querySelector(".letter-preview")`;
+    await during(async () => {
+      await until(`${preview} !== null`);
+      // A second tap on what closed the card presses nothing. One a moment later presses what shows by then.
+      await page.enableTouch();
+      const close = `document.querySelector('[aria-label="Back to the small card"]')`;
+      const tapAgainAfter = async (ms: number) => {
+        await press(".letter-preview");
+        await until(`document.querySelector(".approval[data-full]")?.getAnimations().length === 0`);
+        const { value } = await page.run(`(async () => {
+          const { x, y, width, height } =
+            document.querySelector(".chat .bar button.only-narrow").getBoundingClientRect();
+          const at = { clientX: x + width / 2, clientY: y + height / 2 };
+          ${close}.click();
+          await new Promise((resolve) => setTimeout(resolve, ${ms}));
+          const target = document.elementFromPoint(at.clientX, at.clientY);
+          const touch = new Touch({ identifier: 1, target, ...at });
+          const of = { bubbles: true, cancelable: true, composed: true, changedTouches: [touch] };
+          target.dispatchEvent(new TouchEvent("touchstart", { ...of, touches: [touch] }));
+          return target.dispatchEvent(new TouchEvent("touchend", { ...of, touches: [] }));
+        })()`);
+        // The browser makes no press of its own out of either.
+        expect(value).toBe(false);
+      };
+      await tapAgainAfter(100);
+      await until(`${preview} !== null`);
+      expect((await page.run("location.pathname")).value).toMatch(/^\/a\//);
+      await tapAgainAfter(330);
+      await until(`location.pathname === "/"`);
+    });
+  });
+
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await vi.waitFor(async () => {
@@ -8421,6 +8463,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await leaves(488);
       await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
       await endsBy(741, 874);
+      // It closes the keyboard of an app that is put away, and opens it again a moment after the app is back.
+      const isShown = (state: string) =>
+        page.run(`(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "${state}" });
+          document.dispatchEvent(new Event("visibilitychange"));
+          return document.documentElement.style.getPropertyValue("--page-height");
+        })()`);
+      await page.run(`${BOX}.focus()`);
+      await endsBy(400, 488);
+      await isShown("hidden");
+      await leaves(874);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      expect(await isShown("visible")).toEqual({ value: "488px" });
+      // One that stays away gives the page its height back.
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8519,6 +8576,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${BOX}.contains(document.activeElement)`);
       await page.type("X");
       await until(`${BOX}.textContent.startsWith("wide Xwords")`);
+      expect(await page.run("window.asked")).toEqual({ value: [true, true] });
+      // A plain text field takes the focus the same way.
+      await page.run(`(() => {
+        const field = document.createElement("textarea");
+        field.id = "plain";
+        field.value = "wide words";
+        field.style.cssText = "position: fixed; z-index: 99; top: 0; left: 0; width: 300px; height: 60px";
+        document.body.append(field);
+        window.asked = [];
+      })()`);
+      await page.touch("touchStart", 40, 15);
+      await page.touch("touchEnd");
+      await until(`document.activeElement?.id === "plain"`);
+      const { value: caret } = await page.run(`document.querySelector("#plain").selectionStart`);
+      expect(caret).toBeGreaterThan(0);
+      expect(caret).toBeLessThan("wide words".length);
       expect(await page.run("window.asked")).toEqual({ value: [true, true] });
     });
   });
