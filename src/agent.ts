@@ -176,7 +176,7 @@ import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
 import { saveAttachments } from "./gmail-attachments";
-import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
+import { mailArguments, mailSnapshot, sameMail, sameMailContext, signedGmail } from "./mail";
 import {
   draftUpdate,
   editableMail,
@@ -6631,7 +6631,6 @@ export class Agent extends DurableObject<Env> {
           if (call.name !== tool.name) {
             tool = { ...tool, name: call.name };
           }
-          draft = await mailSnapshot(this.connectors, tool, args);
         } else {
           const saved = await this.connectors.call(tool.connector, update.name, update.args);
           if (saved.isError) {
@@ -6639,13 +6638,14 @@ export class Agent extends DurableObject<Env> {
               `Your owner edited this email on the card, but ${tool.connector} did not save it: ${textOf(saved.content)}\nNothing sent. ${editedNote(card.edit, true)}`,
             );
           }
-          draft = await mailSnapshot(this.connectors, tool, args);
+        }
+        draft = await mailSnapshot(this.connectors, tool, args);
+        if (!sameMailContext(shownDraft, draft, card.edit)) {
+          return askAgain(draft);
+        }
+        if (update !== undefined) {
           const now = editableMail(args, draft);
-          if (
-            now === undefined ||
-            !isEdited(shown, now, card.edit) ||
-            !hasSameFiles(shownDraft, draft)
-          ) {
+          if (now === undefined || !isEdited(shown, now, card.edit)) {
             return askAgain(draft);
           }
         }

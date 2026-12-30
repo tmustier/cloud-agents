@@ -1,9 +1,11 @@
 import type { HookApi, JsonObject } from "@earendil-works/pi-durable";
+import { plain } from "../clients/pi-roam/letter.ts";
 import { digest } from "./approvals";
 import { gmailDraft } from "./ask-view";
 import type { CallResult, CatalogTool } from "./connector-policy";
 import type { ConnectorProxyPool } from "./connectors";
 import { draftToSend } from "./mail-edit";
+import type { MailEdit } from "./mail-edit";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 type JsonValue = JsonObject[string];
@@ -158,10 +160,37 @@ async function attachmentsOf(attachments: Array<JsonValue>): Promise<Array<JsonV
   );
 }
 
-/** Whether two versions of a draft have the same files, by content where that is known. */
-export const hasSameFiles = (one: JsonObject, other: JsonObject): boolean =>
-  JSON.stringify(ordered(one["attachments"] ?? [])) ===
-  JSON.stringify(ordered(other["attachments"] ?? []));
+/** What the service resolved by reference that an edit leaves alone, independent of its new revision ID. */
+export function sameMailContext(before: JsonObject, now: JsonObject, edit: MailEdit): boolean {
+  const alternative = now["body"];
+  if (
+    now["mail"] === "gmail" &&
+    edit.html !== undefined &&
+    typeof alternative === "string" &&
+    alternative !== "" &&
+    alternative.trimEnd() !== plain(edit.html).trimEnd()
+  ) {
+    return false;
+  }
+  const context = (mail: JsonObject) => ({
+    from: mail["from"] ?? null,
+    account: mail["acting_email"] ?? null,
+    thread: mail["threadId"] ?? mail["thread_id"] ?? null,
+    attachments: mail["attachments"] ?? [],
+    attachmentIds: mail["attachmentIds"] ?? [],
+    quoted: mail["quoted_content"] ?? mail["quoted_body"] ?? null,
+    ...(edit.subject === undefined && {
+      ...(now["subject"] !== undefined && { subject: mail["subject"] ?? "" }),
+      forwarded: mail["forwarded"] ?? null,
+    }),
+    ...(edit.body === undefined &&
+      edit.html === undefined && {
+        body: mail["body"] ?? "",
+        htmlBody: mail["htmlBody"] ?? "",
+      }),
+  });
+  return sameMail(context(before), context(now));
+}
 
 /** Whether a draft has files. Gmail gives them no place in a draft, but only one without any can be read as it stands. */
 async function hasUnnamedFiles(

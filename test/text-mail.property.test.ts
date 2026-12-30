@@ -3,9 +3,11 @@ import { expect, it } from "vite-plus/test";
 import { changesOn } from "../src/approvals.ts";
 import { askView } from "../src/ask-view.ts";
 import type { CatalogTool } from "../src/connector-policy.ts";
-import { mailArguments, mailSnapshot } from "../src/mail.ts";
+import { mailArguments, mailSnapshot, sameMailContext } from "../src/mail.ts";
 import {
   draftToSend,
+  draftUpdate,
+  isEdited,
   editableMail,
   editedCall,
   mailChanges,
@@ -99,6 +101,7 @@ it("addresses edited Gmail replies and sends to exactly the people left on the c
       const call = editedCall(`work__${tool.name}`, args, draft, edit);
       const method = { ...gmail, name: call.name };
       const current = await mailSnapshot(provider, method, call.args);
+      expect(sameMailContext(draft, current, edit)).toBe(true);
       const sending = mailArguments(method, call.args, current);
       expect(sending).toMatchObject({
         to: expected.to,
@@ -131,6 +134,12 @@ it("forwards the note and original together through the owner's Gmail unless fil
       const note = rich ? { html: `<b>${body}</b>` } : { body };
       const edit = approve(args, draft, note);
       const call = editedCall("work__forward", args, draft, edit);
+      const newer = await mailSnapshot(
+        source({ ...original, plaintextBody: "Different invitation" }),
+        tool,
+        call.args,
+      );
+      expect(sameMailContext(draft, newer, edit)).toBe(false);
       const own = draftToSend(call.name, call.args, draft);
       if (attached) {
         expect(own).toBeUndefined();
@@ -143,6 +152,65 @@ it("forwards the note and original together through the owner's Gmail unless fil
         expect(sent).toContain(message.plaintextBody);
         expect(sent).not.toContain("Old");
       }
+    }),
+  );
+});
+
+it("puts the files back on a Gmail draft and detects any drift behind the edited card", async () => {
+  await fc.assert(
+    fc.property(text, fc.boolean(), fc.uint8Array({ minLength: 1 }), (value, writeText, bytes) => {
+      const attachments = [
+        { filename: "menu.txt", content: Buffer.from(bytes).toString("base64") },
+      ];
+      const args = { draftId: "d1" };
+      const draft = {
+        mail: "gmail",
+        messageId: "v1",
+        threadId: "t1",
+        from: "host@example.com",
+        to,
+        cc,
+        bcc,
+        subject,
+        body: "Original text alternative",
+        htmlBody: "<b>Original</b>",
+        attachments,
+        keptFiles: true,
+      };
+      const edit = approve(
+        args,
+        draft,
+        writeText ? { html: `<b>New</b> ${value}` } : { subject: value },
+      );
+      const fields = writeText ? { htmlBody: edit.html ?? "" } : { subject: value };
+      const saved = draftUpdate(args, draft, edit, attachments);
+      expect(saved).toEqual({ name: "update_draft", args: { ...args, ...fields, attachments } });
+      const next = { ...draft, ...fields, messageId: "v2", ...(writeText && { body: "" }) };
+      const before = editableMail(args, draft);
+      if (before === undefined) {
+        throw new Error("Expected an editable draft");
+      }
+      const matches = (now: JsonObject) => {
+        const card = editableMail(args, now);
+        return (
+          card !== undefined && isEdited(before, card, edit) && sameMailContext(draft, now, edit)
+        );
+      };
+      expect(matches(next)).toBe(true);
+      for (const change of [
+        { from: "other@example.com" },
+        { threadId: "t2" },
+        { to: cc },
+        { cc: [] },
+        { bcc: to },
+        { subject: "Different" },
+        { htmlBody: "<b>Other</b>" },
+        { attachments: [{ filename: "menu.txt", content: "" }] },
+        { body: "Other alternative" },
+      ]) {
+        expect(matches({ ...next, ...change })).toBe(false);
+      }
+      expect(editableMail(args, { ...draft, keptFiles: false })).toBeUndefined();
     }),
   );
 });
