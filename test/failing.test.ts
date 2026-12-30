@@ -115,7 +115,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 it("has the first agent open an issue and start a thread, and tells the next who is on it", () => {
   const first = fails(ADA);
-  expect(first.stderr).toContain(`${CASE}\n  No issue yet`);
+  expect(first.stderr).toContain(`${CASE}\ntest/doors.test.ts\n  No issue yet`);
   expect(first.stderr).not.toContain("ada@example.org");
   const opened = failing(ADA, "softly");
   expect(opened.stdout).toContain("Start a thread with agent_start");
@@ -132,6 +132,14 @@ it("has the first agent open an issue and start a thread, and tells the next who
   expect(fails(ADA).stderr).toContain("seen by 2 agents");
   expect(hub().issues).toHaveLength(1);
   expect(hub().comments.at(-1)?.body).toMatch(/Only beside other tests\n\n<!-- cloud-agent -->$/);
+});
+
+it("takes an agent's id where the folder doesn't have it", () => {
+  fails(ADA);
+  failing(ADA, "softly");
+  mkdirSync(join(root, "elsewhere"));
+  expect(failing("elsewhere", "--mine", "1", "--agent", BEN).stderr).toBe("");
+  expect(hub().comments.at(-1)?.body).toContain(`On it: ${BEN}\n`);
 });
 
 it("says that main has the fix, and opens the issue again when it fails with the fix", () => {

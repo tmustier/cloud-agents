@@ -30,6 +30,7 @@ import type {
 } from "../src/protocol.ts";
 import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
+import type { Given } from "../src/fill-ask.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
@@ -514,6 +515,8 @@ export const api = {
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),
+  /** Hands over what a page wants, for one use by the agent, which gets only the names. */
+  give: (agent: string, given: Given) => change(`/agents/${agent}/given`, given),
   /** Closes questions without an answer; also when the page is closed right after. */
   skip: (agent: string, ids: ReadonlyArray<string>) =>
     changeForSure(`/agents/${agent}/skip`, { ids }),

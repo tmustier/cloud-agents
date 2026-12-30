@@ -1144,6 +1144,53 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("DELETE", `/secrets/${secret}`)).status).toBe(200);
   });
 
+  it("types what an owner gave for one use into a page, once", async ({ expect }) => {
+    const value = `kiwi-${crypto.randomUUID()}`;
+    const form = `<form><input id=letters><input id=password></form><p id=seen></p><script>password.oninput = () => { seen.textContent = password.value; };</script>`;
+    const open = [
+      "mkdir -p /tmp/library && cd /tmp/library",
+      `echo '${form}' > index.html`,
+      "(python3 -m http.server 8379 --bind 127.0.0.1 > /dev/null 2>&1 &)",
+      "sleep 1",
+      "agent-browser open http://localhost:8379/ > /dev/null",
+      "agent-browser click '#password' > /dev/null",
+      "echo opened",
+    ].join("; ");
+    const { agentId, status } = await runAgent(
+      `Run this in bash, exactly: ${open}\nThen reply with DONE.`,
+      { model: SONNET },
+    );
+    expect(status).toBe("done");
+    const given = await api("POST", `/agents/${agentId}/given`, {
+      site: "localhost",
+      values: [{ name: "once:password", value }],
+    });
+    expect(given.status).toBe(200);
+    const { status: sent } = await api("POST", `/agents/${agentId}/messages`, {
+      text: [
+        'Call type_secret with secret once:password, site localhost and reason "an e2e test". If it says that no page is open, first run the bash command from before again.',
+        `Then run this in bash, exactly: agent-browser snapshot; echo length=$(agent-browser eval 'password.value.length')`,
+        "Then call type_secret once more in the same way, and reply with DONE whatever it says.",
+      ].join("\n"),
+    });
+    expect(sent).toBe(200);
+    await vi.waitFor(
+      async () =>
+        expect(await transcript(agentId)).toContainEqual(
+          expect.objectContaining({
+            role: "tool error",
+            text: expect.stringContaining("once:password was typed already"),
+          }),
+        ),
+      { timeout: 240_000, interval: POLL_MS },
+    );
+    const results = await resultsOf(agentId);
+    expect(results).toContain("Typed into the field with the cursor on localhost");
+    expect(results).toContain(`length=${value.length}`);
+    expect(results).toContain("[once:password]");
+    expect(results).not.toContain(value);
+  });
+
   it("takes a secret off a page for an agent, which uses it without having read it", async ({
     expect,
   }) => {

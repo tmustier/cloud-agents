@@ -208,6 +208,7 @@ import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
 import { isPurpose, KEEP_SECRET, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
 import type { Purpose } from "./keep-secret";
+import { FILL_ASK_PARAMETERS, isOnceName } from "./fill-ask";
 import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import type { SignInNews } from "./sign-in-view";
 import { secretsText } from "./secrets";
@@ -479,7 +480,7 @@ function buildPreamble(
           ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
-Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
+Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. At a sign-in you have no login for, \`fill\` in ask_owner gives them a card in the conversation for the password or code, which you type with type_secret and never see. For what a card can't do, such as a puzzle with pictures or a code to scan, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
 Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The first call on a machine loads the store and may take some seconds; then \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
@@ -2431,6 +2432,16 @@ export class Agent extends DurableObject<Env> {
     if (typing instanceof Error) {
       return { problem: typing.message };
     }
+    if (isOnceName(typing.secret)) {
+      const { secret, site } = typing;
+      const problem =
+        typing.part === undefined
+          ? await (await this.#control()).givenOnceProblem(this.#selfId(), secret, site)
+          : `${secret} is one line of text and has no parts. Leave part out.`;
+      return problem === undefined
+        ? { secret, site, wholeCard: false, approve: false }
+        : { problem };
+    }
     const secrets = await (await this.#control()).agentSecrets(this.#selfId());
     const typed = secrets.filter(({ use }) => use.kind === "typed");
     const use = typed.find(({ name }) => name === typing.secret)?.use;
@@ -2456,11 +2467,14 @@ export class Agent extends DurableObject<Env> {
     return {
       name: TYPE_SECRET,
       description:
-        "Have the platform type one of your typed secrets into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
+        "Have the platform type one of your typed secrets, or what your owner gave you for one use from ask_owner's `fill`, into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
       parameters: {
         type: "object",
         properties: {
-          secret: { type: "string", description: "The secret's name." },
+          secret: {
+            type: "string",
+            description: "The secret's name, or one such as once:password.",
+          },
           site: {
             type: "string",
             description:
@@ -2486,7 +2500,7 @@ export class Agent extends DurableObject<Env> {
         }
         const made = await (
           await this.#control()
-        ).typedSecretTicket(self, typing.secret, typing.part);
+        ).typedSecretTicket(self, typing.secret, typing.part, typing.site);
         if ("error" in made) {
           return { isError: true, output: [{ type: "text", text: made.error }] };
         }
@@ -2802,6 +2816,10 @@ export class Agent extends DurableObject<Env> {
               this.#controlFor(owner),
               () => exports.Sessions.getByName(owner),
             );
+            const read =
+              result.rowsRead === undefined
+                ? ""
+                : `\n(${result.rowsRead.toLocaleString("en-US")} rows read)`;
             const note =
               notCopied.length === 0
                 ? ""
@@ -2811,7 +2829,7 @@ export class Agent extends DurableObject<Env> {
               table.length > MAX_TOOL_OUTPUT
                 ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
                 : table;
-            return { output: [{ type: "text", text: `${text}${note}` }] };
+            return { output: [{ type: "text", text: `${text}${read}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
           }
@@ -3389,6 +3407,7 @@ export class Agent extends DurableObject<Env> {
                     network !== "offline" && {
                       secret: desktop ? SECRET_ASK_PARAMETERS : HEADLESS_SECRET_PARAMETERS,
                     }),
+                  ...(inSandbox && desktop && { fill: FILL_ASK_PARAMETERS }),
                   connect: CONNECT_ASK_PARAMETERS,
                 },
               },

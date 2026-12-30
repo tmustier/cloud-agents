@@ -1730,7 +1730,13 @@ export function Chat({
                 }
               />
             )}
-            {!isCovered && <Working label={workingLabel} compacting={isCompacting} />}
+            {!isCovered && (
+              <Working
+                label={workingLabel}
+                compacting={isCompacting}
+                isReplaced={lastKind === "event"}
+              />
+            )}
             {!isCompacting && live?.compactionFailure !== undefined && (
               <p className="aside failed" role="alert">
                 Couldn’t compact the conversation: {errorText(live.compactionFailure)}
@@ -2118,14 +2124,23 @@ export function Chat({
   );
 }
 
-function Working({ label, compacting }: { label: string | undefined; compacting: boolean }) {
+function Working({
+  label,
+  compacting,
+  isReplaced,
+}: {
+  label: string | undefined;
+  compacting: boolean;
+  /** The line that says who stopped it takes its place, just as high. */
+  isReplaced: boolean;
+}) {
   const { mounted, shown } = usePresence(label !== undefined, WORKING_EXIT_MS);
   const message = useMemo(
     () => (label === undefined ? undefined : { label, compacting }),
     [label, compacting],
   );
   const line = useRetained(message, mounted);
-  if (!mounted || line === undefined) {
+  if (!mounted || line === undefined || (label === undefined && isReplaced)) {
     return null;
   }
   return (

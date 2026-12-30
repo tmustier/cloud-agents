@@ -5,6 +5,8 @@ import { parseSecretAsk } from "./secret-ask.ts";
 import type { SecretAsk } from "./secret-ask.ts";
 import { parseConnectAsk } from "./connect-ask.ts";
 import type { ConnectAsk } from "./connect-ask.ts";
+import { parseFillAsk } from "./fill-ask.ts";
+import type { FillAsk } from "./fill-ask.ts";
 
 /** A picture or a web page that shows what a question or an option is about. */
 export type Shown = {
@@ -40,6 +42,8 @@ export type Ask = {
   secret?: SecretAsk;
   /** The sign-in it asks for, which its owner does from a card in place of options. */
   connect?: ConnectAsk;
+  /** What a page wants of its owner, who enters it on a card in place of options. */
+  fill?: FillAsk;
   at: number;
 };
 
@@ -179,6 +183,18 @@ function readAsk(
       return new Error(`"${question}": ${formatError(error)}`);
     }
   }
+  if (given["fill"] !== undefined) {
+    if (["options", "pick", "secret", "connect"].some((name) => given[name] !== undefined)) {
+      return new Error(
+        `"${question}" asks to fill in a page, so it has no options, pick, secret or connect`,
+      );
+    }
+    try {
+      ask.fill = parseFillAsk(given["fill"]);
+    } catch (error) {
+      return new Error(`"${question}": ${formatError(error)}`);
+    }
+  }
   const same = before.find(
     (one) =>
       one.question === question &&
@@ -186,6 +202,7 @@ function readAsk(
       one.pick === ask.pick &&
       one.shows?.id === ask.shows?.id &&
       JSON.stringify(one.secret) === JSON.stringify(ask.secret) &&
+      JSON.stringify(one.fill) === JSON.stringify(ask.fill) &&
       one.connect?.connector === ask.connect?.connector &&
       one.connect?.purpose === ask.connect?.purpose &&
       one.options.length === options.length &&
@@ -323,12 +340,13 @@ export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
 /** The questions as an agent's owner reads them where there is no page. */
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
-    .map(({ question, why, options, pick, secret, connect }, index) =>
+    .map(({ question, why, options, pick, secret, connect, fill }, index) =>
       [
         `**${asks.length > 1 ? `${index + 1}. ` : ""}${question}**`,
         ...(why === undefined ? [] : [why]),
         ...(secret === undefined ? [] : ["Open the conversation to add it there."]),
         ...(connect === undefined ? [] : ["Open the conversation to sign in there."]),
+        ...(fill === undefined ? [] : ["Open the conversation to fill it in there."]),
         ...options.map(({ label, about, effect }) => {
           const words = [about, effect].filter((one) => one !== undefined).join(" ");
           return `- ${label}${label === pick ? " (my pick)" : ""}${words === "" ? "" : `: ${words}`}`;

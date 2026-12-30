@@ -11,6 +11,7 @@ An agent can put a specific decision to its owner. This makes a **question**, wi
 | One with a picture for all of it | The picture above the choices | The same as without one. |
 | Several, of which one shows something | One after another in the same card: “1 of 3”, with a way back | Each choice or Skip goes on to the next, which has the answers so far above it, each with “Change”. After the last they are sent together, and the skipped ones closed. |
 | One that asks for a secret | A form with one empty field, for the value. A link leads to where it is made. What it is for, the hosts it is sent to and the repositories whose agents get it are in a sentence under it | Save stores it and answers “Saved as NAME”. “Change” opens the rest of the form. Skip closes it, with five seconds to undo. |
+| One that asks to fill in a page | A picture of the page and a field for each thing it wants, some filled in by the agent to check. The site it is for is under them | “Fill it in” hands it over and answers. “Use the desktop instead” opens the desktop. Skip closes it, with five seconds to undo. |
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
 | Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
@@ -44,6 +45,14 @@ An agent that lacks a key asks for it with `secret` on a question: a name, how i
 An agent that makes a key itself, on a website open in its Chrome, has the platform take it off the page with `keep_secret`: it isn't in the chat, and nobody has to copy it. A new name goes to the secrets for the agent's repository. A name that is there already gets the new value and is used as before; an agent can't change where it is sent.
 
 Source: `src/secret-ask.ts`, `web/secret-card.tsx`, `web/secret-form.tsx`, `src/keep-secret.ts`, `src/take-secret.mjs`.
+
+## Filling in a page
+
+An agent whose page wants what only its owner has, such as a password, asks with `fill` on a question: the site, and a field for each. The reader’s password manager works in a password field. A text field can come filled in, such as with the letters the agent read in a picture on the page: it says “from the agent, please check”, and what is sent goes into the answer, where the agent reads it. Passwords and codes don’t: they go to the Worker’s store by a request of their own, and the answer only names them, as in “Password: given for one use as once:password”. The agent has each typed once, with `type_secret`, on that site alone. All are deleted 15 minutes after they were given, and until then struck out of what the agent’s tools print. They never appear under Secrets. The agent’s machine still runs the browser they are typed into.
+
+The agent’s machine may have stopped by the time the answer comes; it then opens the page again and types what it was given. Puzzles with pictures and codes to scan are for the desktop. Slack shows the question with a link to the card.
+
+Source: `src/fill-ask.ts`, `src/given-once.ts`, `web/fill-card.tsx`, `src/type-secret.mjs`.
 
 ## Signing in to a service
 

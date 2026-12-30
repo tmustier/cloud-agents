@@ -55,6 +55,8 @@ A test that fails without your change being the cause gets one issue and one thr
 
 Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` and `npm run test:loads` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
+On a phone's width `npm run test:ui` puts `test/ui/iphone.js` in the page, a stand-in for an iPhone's keyboard and for how its page follows a finger. One of its rules, `nothingShakes`, follows where things stand in every frame. What iOS turns out to do besides belongs in that stand-in, so that the explorer finds it from then on.
+
 Chrome doesn't show how iOS scrolls, where its keyboard goes or how Safari colours its bars; `npm run phone -- start 4173` does, with the page of `node scripts/preview-page.mjs 4173` opened from the Home Screen as Thomas uses it. After a change to how the page looks or moves on a phone, show him a before and after from it (agent rule; he agreed to it on 30 December 2026). It is a simulator: it has no haptics, and pulling a short list on `c406292` didn't show the jitter that his iPhone did. Agents share 2,000 free minutes; `npm run phone -- end` gives the iPhone back and says what is left.
 
 ## Releasing

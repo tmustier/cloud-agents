@@ -63,6 +63,15 @@ export type AskedSignIn = {
 	readonly client?: string | undefined;
 };
 
+export type AskedField = {
+	readonly label: string;
+	readonly kind: "password" | "code" | "text";
+	/** What the agent would put there. */
+	readonly value?: string | undefined;
+};
+
+export type AskedFill = { readonly site: string; readonly fields: readonly AskedField[] };
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
@@ -77,6 +86,8 @@ export type AgentAsk = {
 	readonly secret?: AskedSecret | undefined;
 	/** The sign-in it asks for (`ConnectAsk` in the Worker), which its owner does from a card. */
 	readonly connect?: AskedSignIn | undefined;
+	/** What a page wants (`FillAsk` in the Worker), which its owner enters on a card. */
+	readonly fill?: AskedFill | undefined;
 };
 
 /** An agent in the Worker's list (`GET /agents`). */
