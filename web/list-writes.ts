@@ -24,7 +24,7 @@ function read(row: AgentRow): AgentRow {
 }
 
 /** Changes to the list confirmed by a write, until the next read from the Worker. */
-function listWrites(changed: (apply?: ListChange) => void) {
+export function listWrites(changed: (apply?: ListChange) => void) {
   const update = (ids: ReadonlyArray<string>, patch: (row: AgentRow) => Partial<AgentRow>) => {
     const affected = new Set(ids);
     changed((rows) => rows.map((row) => (affected.has(row.id) ? { ...row, ...patch(row) } : row)));
