@@ -4969,23 +4969,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("rests the juggling of a working row while it is out of sight, and goes on once it shows again", async () => {
+  it("gives a working row its juggling only while it is in sight", async () => {
     await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
     const { page, until, during } = await openPage("/", { width: 402, height: 780 });
     await during(async () => {
       const cloud = `document.querySelector(".list .row .sign .busy")`;
-      const loops = (state: string) =>
-        `(() => {
-          const all = ${cloud}?.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations === Infinity) ?? [];
-          return all.length >= 5 && all.every(a => a.playState === "${state}");
-        })()`;
-      await until(loops("running"));
-      expect((await page.run(`${cloud}.hasAttribute("data-unseen")`)).value).toBe(false);
+      const loops = `${cloud}?.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations === Infinity)`;
+      const juggles = `${loops}?.length >= 5 && ${loops}.every(a => a.playState === "running")`;
+      await until(juggles);
       await page.resize({ width: 402, height: 60 });
       await until(`${cloud}.getBoundingClientRect().top > innerHeight`);
-      await until(loops("paused"));
+      await until(`${loops}.length === 0`);
       await page.resize({ width: 402, height: 780 });
-      await until(loops("running"));
+      await until(juggles);
     });
   });
 

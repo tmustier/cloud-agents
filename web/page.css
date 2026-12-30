@@ -1491,8 +1491,10 @@ p.under {
   vertical-align: -3px;
 }
 
-.small-cloud[data-unseen] {
-  --loops: paused;
+.small-cloud:not([data-seen]),
+.small-cloud:not([data-seen]) * {
+  /* Above every loop's own rule, whichever of them names it. */
+  animation-name: none !important;
 }
 
 :is(.sign, .loading) .small-cloud {

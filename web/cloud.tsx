@@ -4,7 +4,7 @@ import { EDGE, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 import { ticks } from "./haptics.ts";
 import { HeroPuff } from "./hero-puff.ts";
 import { useJustCounted, useReducedMotion } from "./hooks.ts";
-import { restsUnseen } from "./in-sight.ts";
+import { seenWhileInSight } from "./in-sight.ts";
 
 export type Mood = "open" | "glad" | "asleep" | "squish";
 
@@ -53,7 +53,7 @@ export type BusyFace = "busy" | "glad" | "startled";
  */
 export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
-    <span ref={restsUnseen} className="small-cloud busy" data-face={face} aria-hidden="true">
+    <span ref={seenWhileInSight} className="small-cloud busy" data-face={face} aria-hidden="true">
       <Layer>
         <SmallFluff />
       </Layer>
@@ -97,7 +97,7 @@ const OUTLINE =
 export function PosingCloud({ pose }: { pose: Pose }) {
   if (pose === "compacting") {
     return (
-      <span ref={restsUnseen} className="small-cloud" data-pose={pose} aria-hidden="true">
+      <span ref={seenWhileInSight} className="small-cloud" data-pose={pose} aria-hidden="true">
         <Layer of="squeezed">
           <SmallFluff />
           <path className="face" d={FACES[pose]} />
@@ -107,7 +107,7 @@ export function PosingCloud({ pose }: { pose: Pose }) {
     );
   }
   return (
-    <span ref={restsUnseen} className="small-cloud" data-pose={pose} aria-hidden="true">
+    <span ref={seenWhileInSight} className="small-cloud" data-pose={pose} aria-hidden="true">
       {pose === "asks" && (
         <Layer of="arm">
           <path d="M74 46L84 24" />
@@ -135,7 +135,7 @@ export function Loading({
 }) {
   return (
     <p className="quiet loading">
-      <span ref={restsUnseen} className="small-cloud" aria-hidden="true">
+      <span ref={seenWhileInSight} className="small-cloud" aria-hidden="true">
         <Layer>
           <SmallFluff />
         </Layer>
