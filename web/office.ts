@@ -219,16 +219,16 @@ function shownIn(cell: Element, shared: ReadonlyArray<string>, { codes, date1904
   if (type === "inlineStr") {
     return { text: wordsIn(cell), isNumber: false };
   }
+  if (value === "") {
+    // A program other than a spreadsheet may leave a formula without what it comes to.
+    const formula = named(cell, "f")[0]?.textContent ?? "";
+    return { text: formula === "" ? "" : `=${formula}`, isNumber: false };
+  }
   if (type === "s") {
     return { text: shared[Number(value)] ?? "", isNumber: false };
   }
   if (type === "b") {
     return { text: value === "1" ? "TRUE" : "FALSE", isNumber: false };
-  }
-  if (value === "") {
-    // A program other than a spreadsheet may leave a formula without what it comes to.
-    const formula = named(cell, "f")[0]?.textContent ?? "";
-    return { text: formula === "" ? "" : `=${formula}`, isNumber: false };
   }
   if (type !== "n" || !Number.isFinite(Number(value))) {
     return { text: value, isNumber: false };
