@@ -2,6 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import type {
   AgentState,
   ConversationView,
+  ConversationWindow,
+  ConversationWatch,
+  EntryId,
   EntryRecord,
   InboxState,
   JsonObject,
@@ -34,6 +37,45 @@ type SourceView = Pick<ConversationView, "docs"> & {
   readonly entries: ReadonlyArray<SourceEntry>;
   readonly before?: number;
 };
+
+export type TimelineCursor = { from: EntryId; revision: string };
+
+function isEntryId(id: number): id is EntryId {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
+/** The first raw record to watch, or no cursor for a normal full snapshot. */
+export function readTimelineCursor(params: URLSearchParams): TimelineCursor | undefined {
+  const after = params.get("after");
+  const revision = params.get("revision");
+  if (!revision || !after || !/^[1-9]\d*$/.test(after)) {
+    return undefined;
+  }
+  const from = Number(after) + 1;
+  return isEntryId(from) ? { from, revision } : undefined;
+}
+
+/** Attach atomically at a proven boundary, falling back to a full window when the cursor no longer connects. */
+export async function watchTimeline(
+  session: { watch(window?: ConversationWindow): Promise<ConversationWatch> },
+  revision: string,
+  page: number,
+  cursor?: TimelineCursor,
+): Promise<{ watch: ConversationWatch; after?: number }> {
+  if (cursor?.revision === revision) {
+    const after = cursor.from - 1;
+    // pi-durable returns the newest `min` instead when more than `max` records follow the cursor.
+    const watch = await session.watch({ from: cursor.from, min: page, max: page });
+    if (watch.value.before === after) {
+      return { watch, after };
+    }
+    if (watch.value.before !== undefined && watch.value.before > after) {
+      return { watch };
+    }
+    await watch.stop();
+  }
+  return { watch: await session.watch() };
+}
 
 type Content = ReadonlyArray<
   | { type: "text"; text: string }
@@ -333,7 +375,7 @@ export class TimelineFeed {
     return toTimelineLive(live, queued, agent);
   }
 
-  snapshot(view: SourceView): Extract<TimelineEvent, { type: "snapshot" }> {
+  snapshot(view: SourceView, after?: number): Extract<TimelineEvent, { type: "snapshot" }> {
     this.#newest = newestId(view);
     this.#live = this.#readLive(view);
     const event: Extract<TimelineEvent, { type: "snapshot" }> = {
@@ -341,7 +383,9 @@ export class TimelineFeed {
       entries: toTimelineEntries(view.entries),
       live: this.#live,
     };
-    if (view.before !== undefined) {
+    if (after !== undefined && view.before === after) {
+      event.after = after;
+    } else if (view.before !== undefined) {
       event.earlier = view.before;
     }
     return event;

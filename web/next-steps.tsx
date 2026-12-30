@@ -20,6 +20,7 @@ type StepsSnapshot = {
 export function NextSteps({
   replies,
   about,
+  catchingUp,
   busy,
   onArchive,
   onEdit,
@@ -28,6 +29,7 @@ export function NextSteps({
   replies: ReadonlyArray<string>;
   /** The entry they answer, which tells one question from the next. */
   about: number | undefined;
+  catchingUp: boolean;
   busy: boolean;
   /** Offered once all the agent committed is as far as it can get; it also moves on. */
   onArchive: (() => Promise<void>) | undefined;
@@ -58,7 +60,8 @@ export function NextSteps({
   const archive = busy || isAnswered ? undefined : onArchive;
   const hasArchive = archive !== undefined;
   const hasContent = offered.length > 0 || hasArchive || problem !== undefined;
-  const { mounted, shown } = usePresence(hasContent, EXIT_MS);
+  const keepOpen = useRetained(hasContent || undefined, catchingUp && !busy);
+  const { mounted, shown } = usePresence(keepOpen === true, EXIT_MS);
   const currentView = useMemo<StepsSnapshot | undefined>(
     () => (hasContent ? { offered, hasArchive } : undefined),
     [hasContent, offered, hasArchive],

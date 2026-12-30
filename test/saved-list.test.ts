@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { updateRows } from "../clients/pi-roam/list-update.ts";
+import { IDLE } from "../src/timeline.ts";
 
 const first: AgentRow = {
   id: "first",
@@ -93,6 +94,46 @@ it("saves one snapshot with its cursor when hidden, not once per poll, then drop
   reopened.hide();
   expect(reopened.storedList()).toBeUndefined();
   expect((await page()).storedList()).toBeUndefined();
+});
+
+it("flushes the last chat on disconnection or the end of a hidden call and cancels pending saves", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const { isReading, readDuringCall } = await import("../web/reading.ts");
+  const chat = tab.chatFrom({ entries: [{ id: 1, role: "user", parts: [] }], live: IDLE });
+  vi.useFakeTimers();
+  try {
+    tab.keep("first", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    tab.screen.dispatchEvent(new Event("offline"));
+    expect(device.has("kept/chat/first")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const call = new AbortController();
+    readDuringCall(call.signal);
+    tab.hide();
+    expect(isReading(true)).toBe(false);
+    tab.screen.dispatchEvent(new Event("online"));
+    expect(isReading()).toBe(false);
+    expect(isReading(true)).toBe(true);
+    tab.keep("second", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    call.abort();
+    expect(device.has("kept/chat/second")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const next = new AbortController();
+    readDuringCall(next.signal);
+    tab.keep("third", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    tab.forgetAll();
+    next.abort();
+    expect(isReading(true)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(device.size).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("reads legacy rows without a cursor, and a full device doesn't displace live boot rows", async () => {
@@ -268,4 +309,197 @@ it("reports only counts and category for a failed save and tries again on pagehi
   ]);
   tab.screen.dispatchEvent(new Event("pagehide"));
   expect((await page()).storedList()).toEqual(fresh);
+});
+
+it("resumes from the complete committed tail, not from a trimmed phone copy or an old warmed request", async () => {
+  const one = { id: 1, role: "user" as const, parts: [] };
+  const two = { ...one, id: 2 };
+  const active = {
+    entries: [one, two],
+    revision: "r+2",
+    live: { ...IDLE, busy: true, partial: [{ type: "text" as const, text: "Not committed" }] },
+  };
+  const tab = await page(fresh);
+  tab.storedList();
+  tab.keep("all", tab.chatFrom(active), 1, "now");
+  tab.keep(
+    "trimmed",
+    tab.chatFrom({
+      ...active,
+      entries: [
+        { ...one, role: "assistant", parts: [{ type: "text", text: "x".repeat(100_000) }] },
+        two,
+      ],
+    }),
+    1,
+    "now",
+  );
+  const next = await page();
+  const saved = next.kept("all")?.timeline;
+  expect(saved?.revision).toBe("r+2");
+  expect(saved?.live.partial).toEqual([]);
+  expect(next.kept("trimmed")?.timeline).toEqual({ entries: [two], earlier: 1, live: saved?.live });
+  const calls: Array<string> = [];
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", (url: string) => {
+    calls.push(url);
+    return pending.promise;
+  });
+  next.warmStream("all");
+  const warm = next.claimWarmStream("all", saved);
+  expect(warm).toBeDefined();
+  warm?.controller.abort();
+  next.warmStream("all");
+  expect(
+    next.claimWarmStream("all", { ...active, entries: [...active.entries, { ...two, id: 3 }] }),
+  ).toBeUndefined();
+  expect(calls[0]).toBe("/api/agents/all/stream?deltas=1&after=2&revision=r%2B2");
+  const refreshing = next.fetchAhead("all", 2);
+  expect(calls.at(-1)).toBe("/api/agents/all/snapshot?after=2&revision=r%2B2");
+  next.keep(
+    "all",
+    next.chatFrom({ ...active, entries: [...active.entries, { ...two, id: 3 }] }),
+    3,
+    "now",
+  );
+  pending.resolve(
+    Response.json({ type: "snapshot", after: 2, revision: "r+2", entries: [], live: IDLE }),
+  );
+  await refreshing;
+  expect(next.kept("all")?.timeline.entries.at(-1)?.id).toBe(3);
+});
+
+it("does not write a chat that first arrives after sign-out, even if the response is already in flight", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const pending = Promise.withResolvers<Response>();
+  const called = vi.fn((_url: string, _init: RequestInit) => pending.promise);
+  vi.stubGlobal("fetch", called);
+  const reading = tab.fetchAhead("new");
+  const request = called.mock.calls.at(0)?.[1];
+  tab.forgetAll();
+  pending.resolve(
+    Response.json({
+      type: "snapshot",
+      revision: "r",
+      entries: [{ id: 1, role: "user", parts: [] }],
+      live: IDLE,
+    }),
+  );
+  await reading;
+  expect(tab.kept("new")).toBeUndefined();
+  expect(device.size).toBe(0);
+  expect(request?.signal?.aborted).toBe(true);
+});
+
+const snapshotOf = (revision: string) =>
+  Response.json({
+    type: "snapshot",
+    revision,
+    entries: [{ id: 1, role: "user", parts: [] }],
+    live: IDLE,
+  });
+
+it("retires pending snapshots and unclaimed streams without clearing a later visit's reads", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const old = Promise.withResolvers<Response>();
+  const back = Promise.withResolvers<Response>();
+  const called = vi.fn((_path: string, _init: RequestInit) => old.promise);
+  vi.stubGlobal("fetch", called);
+  const before = tab.fetchAhead("late");
+  tab.warmStream("late");
+  expect(called).toHaveBeenCalledTimes(2);
+  tab.screen.dispatchEvent(new Event("offline"));
+  expect(called.mock.calls.every(([, init]) => init.signal?.aborted)).toBe(true);
+  expect(tab.claimWarmStream("late")).toBeUndefined();
+  tab.warmStream("away");
+  await tab.fetchAhead("away");
+  expect(called).toHaveBeenCalledTimes(2);
+  tab.screen.dispatchEvent(new Event("online"));
+  called.mockImplementation(() => back.promise);
+  const resumed = tab.fetchAhead("late");
+  old.resolve(snapshotOf("old"));
+  await before;
+  expect(tab.kept("late")).toBeUndefined();
+  const repeated = tab.fetchAhead("late");
+  expect(called).toHaveBeenCalledTimes(3);
+  back.resolve(snapshotOf("resumed"));
+  await Promise.all([resumed, repeated]);
+  expect(tab.kept("late")?.timeline.revision).toBe("resumed");
+  tab.hide();
+  tab.warmStream("away");
+  await tab.fetchAhead("away");
+  expect(called).toHaveBeenCalledTimes(3);
+});
+
+it("forgets a retained cursor and a pending chat when the same tab changes owner", async () => {
+  const tab = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
+  tab.storedList();
+  const old = { entries: [{ id: 1, role: "user" as const, parts: [] }], revision: "r", live: IDLE };
+  tab.keep("open", tab.chatFrom(old), 1, "now");
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  const reading = tab.fetchAhead("next");
+  tab.noteSignedIn("bob");
+  pending.resolve(Response.json({ type: "snapshot", ...old }));
+  await reading;
+  expect(tab.kept("open")).toBeUndefined();
+  expect(tab.kept("next")).toBeUndefined();
+  expect((await page()).kept("next")).toBeUndefined();
+});
+
+it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
+  const { warmStream, claimWarmStream, forgetAll } = await page(fresh);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  warmStream("w1");
+  const first = claimWarmStream("w1");
+  expect(first?.id).toBe("w1");
+  expect(claimWarmStream("w1")).toBeUndefined();
+  first?.controller.abort();
+
+  warmStream("w2");
+  warmStream("w3");
+  expect(claimWarmStream("w2")).toBeUndefined();
+  const third = claimWarmStream("w3");
+  expect(third?.id).toBe("w3");
+  third?.controller.abort();
+
+  warmStream("w4");
+  forgetAll();
+  expect(claimWarmStream("w4")).toBeUndefined();
+});
+
+it("does not re-fetch a working agent among the likeliest six at each tool step", async () => {
+  const { fetchAhead, forgetAll } = await page(fresh);
+  const { api } = await import("../web/api.ts");
+  const { chatsAhead } = await import("../web/chats-ahead.ts");
+  const id = "working-likely-unique";
+  const agent = (more: Partial<AgentRow>): AgentRow => ({ ...first, id, ...more });
+  const snapshot = vi.spyOn(api, "snapshot").mockResolvedValue({
+    type: "snapshot",
+    entries: [],
+    live: IDLE,
+  });
+  try {
+    const fetchAll = async (agents: ReadonlyArray<AgentRow>) => {
+      for (const wanted of chatsAhead(agents, undefined, [id])) {
+        await fetchAhead(wanted.id, wanted.updatedAt, wanted.isPersisted);
+      }
+    };
+
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 101 })]);
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 102 })]);
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 103 })]);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+
+    await fetchAll([agent({ status: "running", askedAt: 200, updatedAt: 201 })]);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+
+    await fetchAll([agent({ status: "idle", askedAt: 200, updatedAt: 205 })]);
+    expect(snapshot).toHaveBeenCalledTimes(3);
+  } finally {
+    snapshot.mockRestore();
+    forgetAll();
+  }
 });
