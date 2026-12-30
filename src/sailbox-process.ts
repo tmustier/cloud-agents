@@ -1,3 +1,5 @@
+import { sailboxInput } from "./sailbox-stdin";
+import type { OpenInput } from "./sailbox-stdin";
 import { parseJsonObject } from "./parse";
 import { outputPipe } from "./process-output";
 import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
@@ -30,6 +32,7 @@ export async function sailboxExec(
   request: (path: string, init: RequestInit) => Promise<Response>,
   argv: Array<string>,
   options: ProcessOptions = {},
+  openInput?: OpenInput,
 ): Promise<MachineProcess> {
   if (!argv[0]) {
     throw new Error("Missing Sailbox executable");
@@ -61,6 +64,7 @@ export async function sailboxExec(
     await messages.return();
     throw new Error("Missing or mismatched Sailbox execution ID");
   }
+  const stream = openInput && sailboxInput(openInput, id);
   const out = outputPipe();
   const err = options.stderr === "ignore" ? undefined : outputPipe();
   let finished = false;
@@ -90,6 +94,7 @@ export async function sailboxExec(
       return;
     }
     killed = true;
+    stream?.close();
     void cancel().catch(fail);
   }
   async function readOutput() {
@@ -135,6 +140,7 @@ export async function sailboxExec(
       throw abort.signal.reason ?? error;
     } finally {
       finished = true;
+      stream?.close();
       signal?.removeEventListener("abort", kill);
       if (stdin !== "pipe") {
         abort.abort();
@@ -145,6 +151,12 @@ export async function sailboxExec(
   async function writeInput(bytes: Uint8Array, eof: boolean) {
     const start = offset;
     const end = start + bytes.byteLength;
+    if (stream && !eof) {
+      offset = await stream.write(bytes, start);
+      if (offset === end) {
+        return;
+      }
+    }
     do {
       if (finished || killed) {
         throw new Error("Sailbox stdin closed");
@@ -164,7 +176,7 @@ export async function sailboxExec(
         typeof next !== "number" ||
         !Number.isSafeInteger(next) ||
         next < offset ||
-        next > offset + body.byteLength
+        next > (stream ? end : offset + body.byteLength)
       ) {
         throw new Error("Invalid Sailbox stdin acknowledgement");
       }

@@ -1,5 +1,5 @@
 import { sailboxExec } from "./sailbox-process";
-import { sailboxRequest } from "./sailbox-api";
+import { sailboxInputSocket, sailboxRequest } from "./sailbox-api";
 import type { SailboxCall } from "./sailbox-api";
 import type { GuestAddress } from "./sandbox-machine";
 import { serveGuestNetwork } from "./guest-network";
@@ -100,6 +100,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   async guestTunnel({ provider, id }: GuestAddress): Promise<Response> {
+    const agent = this.ctx.props.agentId;
     const execute = provider === "sailbox" ? sailboxExec : e2bExec;
     const process = await execute(
       (path, init) =>
@@ -110,6 +111,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         }),
       ["python3", "-I", "-c", guestProxy],
       { cwd: "/", stdin: "pipe", stderr: "ignore" },
+      provider === "sailbox" && agent
+        ? (exec) => sailboxInputSocket(agent, id, exec, this.#control())
+        : undefined,
     );
     return serveGuestNetwork(process, (request) => this.fetch(request));
   }
