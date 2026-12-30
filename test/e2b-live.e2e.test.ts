@@ -6,7 +6,7 @@ import proxy from "../src/guest-proxy.py?raw";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { E2bMachine } from "../src/e2b-machine";
 import type { E2bLease } from "../src/e2b-machine";
 import { e2bRequest } from "../src/e2b-api";
@@ -126,14 +126,6 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     activity: { get: () => undefined, put: () => {} },
     sleep: () => ({ quiet: 0, programs: 0, used: 0 }),
   });
-  vi.stubGlobal(
-    "FixedLengthStream",
-    class extends TransformStream {
-      constructor(_size: number) {
-        super();
-      }
-    },
-  );
   try {
     await sandbox.ready();
     await expect(sandbox.startDesktop()).rejects.toThrow("no desktop");
@@ -202,7 +194,6 @@ echo $((free * block))`),
     await sandbox.stop();
   } finally {
     await machine.destroy();
-    vi.unstubAllGlobals();
   }
 });
 

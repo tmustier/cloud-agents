@@ -1493,13 +1493,15 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
             "echo before > revision",
             "free_bytes() { stat -f -c '%f %S' /tmp | awk '{printf \"%.0f\", $1*$2}'; }",
             "sync",
-            "fallocate -l $(($(stat -f -c '%a*%S' /tmp) - 64*1024*1024)) /tmp/ballast",
+            "fallocate -l $(($(free_bytes) - 64*1024*1024)) /tmp/ballast",
             "sync",
-            "test $(free_bytes) -lt $(stat -c %s payload)",
-            "echo disk-''full\r",
+            "echo disk-''free:$(free_bytes):do''ne\r",
           ].join(" && "),
         );
-        await shell.see("disk-full");
+        await shell.see(":done");
+        expect(Number(/disk-free:(\d+):done/.exec(shell.output())?.[1])).toBeLessThan(
+          192 * 1024 * 1024,
+        );
         expect(await api("POST", `/agents/${id}/checkpoint-sandbox`)).toMatchObject({
           status: 200,
           json: { workspace: { r2Key: expect.any(String) } },

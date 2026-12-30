@@ -39,12 +39,6 @@ function fake<T>(parts: unknown): T {
   return parts as T;
 }
 
-class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
-  constructor(_length: number) {
-    super();
-  }
-}
-
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
 function setUp({
   withProfile = false,
@@ -399,7 +393,6 @@ describe("workspace backups", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -1649,7 +1642,6 @@ describe("starting from an earlier setup", () => {
     const { sandbox, state, r2 } = setUpProject();
     r2.set(FIRST, "work");
     Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
-    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
     await sandbox.ready();
     expect(state.starts).toEqual(["image"]);
     expect(state.files).toBe("work");
