@@ -207,17 +207,13 @@ export function Settings({
     sandbox,
     workspace,
   ];
-  const failed = reads.filter(({ problem }) => problem !== undefined);
-  const first = failed[0]?.problem;
+  const failed = reads.flatMap(({ problem }) => problem ?? []);
+  const first = failed[0];
   // agent-default (not a user rule): 2026-12-30 — once this share can't be read, one notice says it for all of them.
   const isMost = failed.length > reads.length / 2;
   const common =
     isMost &&
-    reads.every(({ problem, value }) =>
-      problem === undefined
-        ? value !== undefined
-        : problem.text === first?.text && problem.signedOut === first.signedOut,
-    )
+    failed.every((problem) => problem.text === first?.text && problem.signedOut === first.signedOut)
       ? first
       : undefined;
   const deviceOnly = common !== undefined && reads.every(({ value }) => value === undefined);

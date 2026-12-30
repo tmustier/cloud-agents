@@ -6144,22 +6144,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `(() => {
         const ask = window.fetch;
         const list = /^\\/api\\/(agents|approvals|whoami|workspace)/;
+        const delayed = new Promise(resolve => { window.releaseWorkspace = resolve; });
         window.answers = (url) => !url.startsWith("/api/") || list.test(url);
-        window.fetch = (input, init) => window.answers(String(input))
-          ? ask(input, init) : Promise.reject(new TypeError("unavailable"));
+        window.fetch = async (input, init) => {
+          const url = String(input);
+          if (url === "/api/workspace") await delayed;
+          if (!window.answers(url)) throw new TypeError("unavailable");
+          return ask(input, init);
+        };
       })()`,
     );
     await during(async () => {
       await until(`document.querySelector('.list .bar') !== null`);
       await page.run(`(() => {
         window.answers = (url) => !url.startsWith("/api/");
-        window.recover = () => { window.answers = () => true; };
+        window.recover = () => {
+          window.answers = () => true;
+          window.releaseWorkspace();
+        };
         history.pushState({}, "", "/settings/projects");
         window.dispatchEvent(new PopStateEvent("popstate"));
       })()`);
-      await until(
-        `document.querySelector('.chat .notice') !== null && !document.querySelector('.settings')?.innerText.includes('Loading…')`,
-      );
+      await until(`document.querySelector('.chat .notice') !== null`);
       expect((await page.run(`document.querySelectorAll('.chat [role=alert]').length`)).value).toBe(
         1,
       );
