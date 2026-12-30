@@ -40,6 +40,12 @@ export async function readCard(
   return JSON.stringify({ number, expiry, code, name: holder });
 }
 
+/** Reads a secret directly from stdin without prompting; undefined when empty. */
+export async function readSecretFromStdin(): Promise<string | undefined> {
+  const value = (await readAll(process.stdin)).replace(/[\r\n]+$/, "");
+  return value === "" ? undefined : value;
+}
+
 async function readAll(input: NodeJS.ReadableStream): Promise<string> {
   const chunks = new Array<string>();
   for await (const chunk of input.setEncoding("utf8")) {

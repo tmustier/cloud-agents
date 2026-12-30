@@ -111,7 +111,7 @@ function develop(of: { port: number; state: string }) {
       ["dev", "--mode", "offline", "--port", String(of.port), "--strictPort", "--bypass-lock"],
       {
         cwd: ROOT,
-        env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
+        env: { ...process.env, VITEST: "", CLOUD_AGENTS_OFFLINE: "1", OFFLINE_STATE: of.state },
         stdio: "inherit",
         detached: true,
       },
@@ -165,5 +165,6 @@ The model:   repeats what you write, and calls the tools you name on lines such 
              /schedule {"action":"list"}
              /tool_search {"query":"superhuman send email"}
              /superhuman__send_email {"to":"a@example.com","body":"Hello"}
+Deploy:      when ready for Cloudflare, see docs/onboarding.md or run \`node cli/cloud-agents.ts doctor\`
 `);
 }

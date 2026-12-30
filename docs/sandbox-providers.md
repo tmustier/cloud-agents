@@ -22,7 +22,7 @@ Add an E2B API key in **Settings → Platform keys** or with `cloud-agents creds
 
 ## Sailbox
 
-Add a Sail API key in **Settings → Platform keys** or with `cloud-agents creds key sailbox`. No template build is needed. The service's original benchmark credential (`SAIL_API_KEY` scoped to `tmustier/cloud-agents` with bearer authentication on both Sail API hosts) moves to this key. That credential no longer authorizes shell requests to manage other machines. Control binds each agent ID to its own Sailbox ID; Egress authenticates management, command and file calls. Neither the Agent nor the guest receives the key.
+Add a Sail API key in **Settings → Platform keys** or with `cloud-agents creds key sailbox`. No template build is needed. Any legacy `SAIL_API_KEY` request secret scoped to the Sail API hosts migrates automatically to this platform key, and no longer authorizes shell requests to manage other machines. Control binds each agent ID to its own Sailbox ID; Egress authenticates management, command and file calls. Neither the Agent nor the guest receives the key.
 
 The `cloud-agents-runtime` app uses Sail’s Devbox image, with Git, gh, Python 3.11 and ripgrep when tested. Its HTTP API does not build custom Devbox images. Each new machine receives the shared runtime in parallel with the daemon, checks its package hashes and installs it before checkout. A memory resume reuses the installed runtime. It starts at 2 vCPUs and 2 GiB RAM, with the same 3, 4 and 6 GiB memory upgrades as E2B and a 16 GiB state disk (agent defaults, not requested). Sail forbids direct network access. Idle agents use `sleep` to retain memory and files. Provider autosleep remains active if the Worker disappears. Seven days of inactivity discard the machine (agent default, not requested); the next command restores the saved workspace. An explicit stop discards it immediately.
 
@@ -30,7 +30,7 @@ The `cloud-agents-runtime` app uses Sail’s Devbox image, with Git, gh, Python 
 
 ## E2B machine sizes
 
-On first use of each size, Control builds a private template from E2B’s `base` with the same pinned Node, npm, Pillow and zstd packages as Sailbox. This adds a one-time delay. To build all four in advance, run `node scripts/e2b-templates.mjs` with the team’s `E2B_API_KEY`. Egress checks that the selected template is private, ready and correctly sized before creating by ID. A new account needs these builds even if another account has templates with the same names.
+On first use of each size, Control builds a private template from E2B’s `base` with the same pinned Node, npm, Pillow and zstd packages as Sailbox. This adds a one-time delay. To build all four in advance, run `node scripts/e2b-templates.mjs` with your `E2B_API_KEY`. Egress checks that the selected template is private, ready and correctly sized before creating by ID. A new account needs these builds even if another account has templates with the same names.
 
 E2B uses two vCPUs and the same memory choices as Cloudflare: 2 GiB to start, then 3, 4 or 6 GiB according to agent and project history. Disk is fixed. A paused VM keeps its RAM unless it needs more and its workspace has been saved; in that case the replacement restores `/workspace`, not running processes. At [E2B list prices](https://e2b.dev/pricing), these sizes cost $0.1332, $0.1494, $0.1656 and $0.198 per active hour. Estimates use the actual allocation returned by E2B.
 

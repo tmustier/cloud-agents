@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { vi } from "vite-plus/test";
 import { main } from "../cli/cloud-agents.ts";
 import { formatError } from "../src/parse.ts";
@@ -12,11 +15,13 @@ export async function cli(
   answer: (call: Call) => Response = () => Response.json({}),
 ) {
   const origin = "https://worker.example";
+  const configDir = mkdtempSync(join(tmpdir(), "clients-cli-config-"));
   const requests: Array<Call> = [];
   const out: Array<string> = [];
   const err: Array<string> = [];
   vi.stubEnv("CLOUD_AGENTS_URL", origin);
   vi.stubEnv("CLOUD_AGENTS_TOKEN", "example");
+  vi.stubEnv("CLOUD_AGENTS_CONFIG_DIR", configDir);
   vi.stubGlobal("AbortSignal", { timeout: () => signal });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
@@ -41,5 +46,6 @@ export async function cli(
     process.exitCode = previous;
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    rmSync(configDir, { recursive: true, force: true });
   }
 }

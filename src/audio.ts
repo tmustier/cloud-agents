@@ -104,7 +104,7 @@ export function readAudio(
   };
 }
 
-// https://github.com/tmustier/howaboua-agent-stuff/blob/main/packages/pi-codex-provider/src/providers/openai-codex/audio-input.ts
+// https://github.com/IgorWarzocha/howaboua-agent-stuff/blob/main/packages/pi-codex-provider/src/providers/openai-codex/audio-input.ts
 export function codexAudio(payload: unknown) {
   if (
     !payload ||

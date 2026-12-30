@@ -1,1 +1,4 @@
-API_TOKEN=change-me
+# Local Worker secrets for `vp dev` (not used by `npm run dev:offline`, which reads `.dev.vars.offline`).
+# Copy to `.dev.vars` (untracked) and generate real values with `openssl rand -hex 32`.
+API_TOKEN=replace-with-at-least-32-random-characters
+PROFILE_KEY=0000000000000000000000000000000000000000000000000000000000000000

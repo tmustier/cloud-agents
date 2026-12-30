@@ -13,7 +13,7 @@ const writes: Array<[string, string]> = [
   ["users disable max", "DELETE /users/max"],
   ["tokens create --owner max --label local", "POST /tokens"],
   ["tokens revoke old", "DELETE /tokens/old"],
-  ["login example --link", "POST /logins"],
+  ["login openai-codex --link", "POST /logins"],
   ["creds rm example", "DELETE /credentials/example"],
   ["details address Home --city Bath --default", "PUT /details"],
   ["details phone +15555550123", "PUT /details"],
