@@ -7,7 +7,7 @@ import type { Agent } from "./node-worker.ts";
 import { fc } from "./property.ts";
 import { QUESTION_CLOSED } from "../src/asks.ts";
 import type { Asked } from "../src/outcome.ts";
-import type { MessageEnvelope } from "../src/protocol.ts";
+import type { AgentFleetReport, MessageEnvelope } from "../src/protocol.ts";
 import { startAgent } from "../src/start-agent.ts";
 
 const ask = (id: string) => ({ id, question: `Choose ${id}?`, at: 2, options: [] });
@@ -160,6 +160,7 @@ it("recovers a child's first task and its one return address on either side of t
               const admitted = await storage.submissionByRequest(root.id, operationId, context);
               expect(routing(), after).toEqual(admitted ? [address] : []);
               objects.Agent.getByName
+                .mockClear()
                 .mockReturnValueOnce(
                   fake<Agent>({
                     start: async () => {
@@ -241,5 +242,103 @@ it("distinguishes a lost request from a lost receipt without needing a restart",
       },
     ),
     { numRuns: 12 },
+  );
+});
+
+const skippedState = (kv: SyncKvStorage) => ({
+  asks: kv.get("asks"),
+  skipped: kv.get("skipped"),
+  outcome: kv.get("outcome"),
+  question: kv.get("question"),
+});
+
+it("skipping questions updates the remaining cards, reminder and next owner message together across a reset", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.boolean(), { maxLength: 8 }),
+      fc.boolean(),
+      async (more, prior) => {
+        const selected = [true, ...more];
+        const open = selected.map((_, i) => ask(String(i)));
+        const closed = open.filter((_, i) => selected[i]);
+        const left = open.filter((_, i) => !selected[i]);
+        const ids = ["obsolete", ...closed.map(({ id }) => id).reverse(), "0"];
+        const first = left[0]?.question;
+        const line = left.length > 1 ? `${left.length} questions: ${first}` : first;
+        const old = { ...outcome, tellAt: 10_000, tellTries: 1 };
+        const next =
+          left.length > 0
+            ? { ...old, line, replies: [], unsure: false }
+            : { ...outcome, needsAnswer: false, replies: [] };
+        const note = `Skipped without an answer: ${closed.map(({ question }) => question).join(" · ")}`;
+        const notes = prior ? `${skipped}\n${note}` : note;
+        const expected = {
+          asks: left,
+          skipped: notes,
+          outcome: next,
+          question: left.length > 0 ? question : undefined,
+        };
+        let listed: AgentFleetReport | undefined;
+        const commits: Commits = [];
+        const run = await restore(commits, undefined, (control) => {
+          Object.assign(control, {
+            reportAgentState: async (_owner: string, _id: string, report: AgentFleetReport) => {
+              listed = report;
+              return [];
+            },
+          });
+        });
+        try {
+          const { kv } = run.state.storage;
+          kv.put("asks", open);
+          if (prior) {
+            kv.put("skipped", skipped);
+          }
+          kv.put("outcome", old);
+          kv.put("question", question);
+          const history = cuts(commits, run);
+          await run.agent.skipAsks(ids);
+          expect(history.length).toBeGreaterThan(0);
+          for (const { after, open } of history.slice()) {
+            const restarted = await open();
+            try {
+              const { kv } = restarted.state.storage;
+              expect(skippedState(kv), after).toEqual(expected);
+              listed = undefined;
+              await restarted.agent.skipAsks(ids);
+              expect(skippedState(kv), after).toEqual(expected);
+              expect(listed, after).toMatchObject({
+                needsAnswer: next.needsAnswer,
+                replies: [],
+                ...(left.length > 0 && { asks: left, activity: line }),
+              });
+              expect((await restarted.pi.inspect(context)).submissions).toEqual([]);
+              const owner = record.owner;
+              await restarted.agent.deliver({
+                owner,
+                requester: owner,
+                author: owner,
+                source: "user",
+                id: "next",
+                text: "Hi",
+              });
+              expect(kv.get<Asked>("asked")?.text).toBe(`Hi\n\n${notes}`);
+              expect(kv.get("skipped")).toBeUndefined();
+            } finally {
+              await restarted.close();
+            }
+          }
+        } finally {
+          await run.close();
+        }
+      },
+    ),
+    {
+      numRuns: 14,
+      examples: [
+        [[], true],
+        [[false, true, false], false],
+      ],
+    },
   );
 });

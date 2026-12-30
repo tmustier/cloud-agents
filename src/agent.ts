@@ -5075,22 +5075,24 @@ export class Agent extends DurableObject<Env> {
 
   async #skipAsks(ids: ReadonlyArray<string>): Promise<void> {
     const { kv } = this.ctx.storage;
-    const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
-    if (note === undefined) {
-      return;
-    }
-    kv.put<Array<Ask>>("asks", left);
-    kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
-    const outcome = kv.get<Outcome>("outcome");
-    if (outcome !== undefined && outcome.needsAnswer) {
-      if (left.length === 0) {
-        const { tellAt: _, tellTries: __, ...rest } = outcome;
-        kv.put<Outcome>("outcome", { ...rest, needsAnswer: false, replies: [] });
-        kv.delete("question");
-      } else {
-        kv.put<Outcome>("outcome", { ...outcome, ...questionOf(left) });
+    this.ctx.storage.transactionSync(() => {
+      const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
+      if (note === undefined) {
+        return;
       }
-    }
+      kv.put<Array<Ask>>("asks", left);
+      kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
+      const outcome = kv.get<Outcome>("outcome");
+      if (outcome !== undefined && outcome.needsAnswer) {
+        if (left.length === 0) {
+          const { tellAt: _, tellTries: __, ...rest } = outcome;
+          kv.put<Outcome>("outcome", { ...rest, needsAnswer: false, replies: [] });
+          kv.delete("question");
+        } else {
+          kv.put<Outcome>("outcome", { ...outcome, ...questionOf(left) });
+        }
+      }
+    });
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
       await this.#report(record);
