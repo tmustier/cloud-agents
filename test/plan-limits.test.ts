@@ -124,6 +124,10 @@ it("tells an agent what is left of each subscription, or nothing", () => {
   expect(plansLine({ antigravity: { at, windows } })).toBe(
     "Left of your owner's subscriptions: antigravity 23% of 168 h until 2026-12-30T12:12Z (as of 2026-12-28T13:24Z)",
   );
+  const dollars = { used: 9.7, of: 42 };
+  expect(plansLine({ radius: { at, windows: windows.map((one) => ({ ...one, dollars })) } })).toBe(
+    "Left of your owner's subscriptions: radius $32.30 of $42, 23% of 168 h until 2026-12-30T12:12Z (as of 2026-12-28T13:24Z)",
+  );
   expect(plansLine({})).toBe("");
 });
 
