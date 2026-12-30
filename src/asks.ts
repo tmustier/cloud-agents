@@ -313,7 +313,12 @@ export function settle(
 ): { text: string; left: Array<Ask> } | undefined {
   const answered = open.flatMap((ask) => {
     const answer = answers.find(({ id }) => id === ask.id);
-    return answer === undefined ? [] : [`${ask.question}\n→ ${answer.text}`];
+    if (answer === undefined) {
+      return [];
+    }
+    const question = ask.question.replaceAll("\n", "\n│ ");
+    const reply = answer.text.replaceAll(/\n(?=\n|│ )/g, "\n│ ");
+    return [`${question}\n→ ${reply}`];
   });
   if (answered.length === 0 || answered.length !== answers.length) {
     return undefined;
@@ -323,7 +328,7 @@ export function settle(
   return { text: [...answered, ...rest].join("\n\n"), left };
 }
 
-const asked = ({ question }: Ask) => question;
+const asked = ({ question }: Ask) => question.replaceAll("\n", " ");
 
 /** What stays open once the owner closed the questions `ids` without an answer, and what the agent is told of them. */
 export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
