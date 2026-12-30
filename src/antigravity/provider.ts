@@ -71,7 +71,7 @@ export type AntigravityHost = {
   /** What the agent has to be told of its machine. */
   notice: () => string | undefined;
   /** An image's base64 data, which the conversation may only refer to. */
-  dataOf: (image: ImageContent) => string;
+  dataOf: (image: ImageContent) => Promise<string>;
   /** The CLI has finished a turn, and its machine is still awake. */
   turnEnded?: () => void;
   /** Hears the real context window size reported by `usage_update` for `model`. */
@@ -344,7 +344,7 @@ async function post(
       continue;
     }
     const text = answerText(result, tools);
-    const content = answerContent(result, tools, host.dataOf);
+    const content = await answerContent(result, tools, host.dataOf);
     if (
       here === undefined ||
       !(await bridge.postResult(`call-${call.seq}`, text, result.isError, content))
@@ -388,7 +388,7 @@ async function post(
   let first = here?.seq;
   let last: { turn: string; from: number } | undefined;
   for (const message of asked) {
-    last = await send(await idOf(message), promptOf(message, host.dataOf));
+    last = await send(await idOf(message), await promptOf(message, host.dataOf));
     first ??= last.from;
   }
   if (last === undefined && (here === undefined || lead.length > 0)) {

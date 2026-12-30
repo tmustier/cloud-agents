@@ -202,24 +202,26 @@ export async function idOf(message: UserMessage): Promise<string> {
   return `m-${message.timestamp}-${Buffer.from(digest).toString("hex").slice(0, 12)}`;
 }
 
-export function promptOf(
+export async function promptOf(
   message: UserMessage,
-  dataOf: (image: ImageContent) => string,
-): Array<PromptBlock> {
+  dataOf: (image: ImageContent) => Promise<string>,
+): Promise<Array<PromptBlock>> {
   return typeof message.content === "string"
     ? [{ type: "text", text: message.content }]
-    : message.content.map((part) => {
-        if (part.type === "text") {
-          return { type: "text", text: part.text };
-        }
-        if (part.mimeType.startsWith("audio/")) {
-          return {
-            type: "text",
-            text: "[Audio omitted: this model does not accept inline audio.]",
-          };
-        }
-        return { type: "image", data: dataOf(part), mimeType: part.mimeType };
-      });
+    : Promise.all(
+        message.content.map(async (part): Promise<PromptBlock> => {
+          if (part.type === "text") {
+            return { type: "text", text: part.text };
+          }
+          if (part.mimeType.startsWith("audio/")) {
+            return {
+              type: "text",
+              text: "[Audio omitted: this model does not accept inline audio.]",
+            };
+          }
+          return { type: "image", data: await dataOf(part), mimeType: part.mimeType };
+        }),
+      );
 }
 
 function resultText(result: ToolResultMessage): string {
@@ -252,26 +254,30 @@ export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>
 }
 
 /** Structured MCP content blocks for a tool result when it contains images; undefined for plain text results. */
-export function answerContent(
+export async function answerContent(
   result: ToolResultMessage,
   tools: ReadonlyArray<Tool>,
-  dataOf: (image: ImageContent) => string,
-): Array<ResultBlock> | undefined {
+  dataOf: (image: ImageContent) => Promise<string>,
+): Promise<Array<ResultBlock> | undefined> {
   const hasImage = result.content.some(
     (part) => part.type === "image" && !part.mimeType.startsWith("audio/"),
   );
   if (!hasImage) {
     return undefined;
   }
-  const blocks: Array<ResultBlock> = result.content.map((part) => {
+  const blocks: Array<ResultBlock> = [];
+  for (const part of result.content) {
     if (part.type === "text") {
-      return { type: "text", text: part.text };
+      blocks.push({ type: "text", text: part.text });
+    } else if (part.mimeType.startsWith("audio/")) {
+      blocks.push({
+        type: "text",
+        text: "[Audio omitted: this model does not accept inline audio.]",
+      });
+    } else {
+      blocks.push({ type: "image", data: await dataOf(part), mimeType: part.mimeType });
     }
-    if (part.mimeType.startsWith("audio/")) {
-      return { type: "text", text: "[Audio omitted: this model does not accept inline audio.]" };
-    }
-    return { type: "image", data: dataOf(part), mimeType: part.mimeType };
-  });
+  }
   const addon = toolSearchAddon(result, tools);
   if (addon !== undefined) {
     blocks.push({ type: "text", text: addon });
