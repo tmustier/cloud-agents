@@ -51,8 +51,24 @@ const parsed = (html: string): Document => new DOMParser().parseFromString(html,
 const bareAddress = (link: string) =>
   link.trim().replaceAll(/^(?:https?:\/\/|mailto:|tel:)|\/$/gi, "");
 
-const isPixel = (image: Element): boolean =>
-  ["width", "height"].some((side) => Number(image.getAttribute(side) ?? 2) < 2);
+function describeKept(node: Element): string {
+  if (node.tagName === "IMG") {
+    const alt = node.getAttribute("alt")?.trim() || "Image";
+    const src = node.getAttribute("src")?.trim() ?? "";
+    return src === "" ? `[${alt}]` : `[${alt}: ${leadsTo(src)}]`;
+  }
+  if (node.tagName === "STYLE") {
+    return "[Style rules]";
+  }
+  const text = (node.textContent ?? "").trim();
+  if (text !== "") {
+    return text;
+  }
+  const ref = node.getAttribute("src") ?? node.getAttribute("href") ?? "";
+  return ref !== ""
+    ? `[${node.tagName.toLowerCase()}: ${leadsTo(ref)}]`
+    : `[${node.tagName.toLowerCase()}]`;
+}
 
 /** An email's text while it is written over. What its HTML has that the page neither shows nor runs goes back into it. */
 export class LetterHtml {
@@ -75,7 +91,18 @@ export class LetterHtml {
   /** The nodes to write in. */
   show(): Array<Node> {
     if (this.#source !== undefined) {
-      return [...this.#source.body.childNodes].flatMap((node) => this.#shown(node));
+      const headNotices: Array<Node> = [];
+      for (const _style of this.#source.head.querySelectorAll("style")) {
+        const notice = document.createElement("span");
+        notice.contentEditable = "false";
+        notice.className = "letter-kept";
+        notice.textContent = "[Style rules] ";
+        headNotices.push(notice);
+      }
+      return [
+        ...headNotices,
+        ...[...this.#source.body.childNodes].flatMap((node) => this.#shown(node)),
+      ];
     }
     return (this.text.body ?? "").split("\n").map((line) => {
       const block = document.createElement("div");
@@ -97,15 +124,15 @@ export class LetterHtml {
       kept.contentEditable = "false";
       kept.dataset["kept"] = key;
       kept.className = "letter-kept";
-      kept.hidden = node.tagName !== "IMG" ? (node.textContent ?? "").trim() === "" : isPixel(node);
-      kept.textContent =
-        node.tagName === "IMG" ? `[${node.getAttribute("alt") || "Image"}]` : node.textContent;
+      kept.textContent = describeKept(node);
       return [kept];
     }
     const shown = document.createElement(node.tagName);
     shown.dataset["of"] = key;
     copyStyle(node, shown);
-    shown.hidden = node.style.display === "none";
+    if (node.style.display === "none") {
+      shown.dataset["hiddenInMail"] = "true";
+    }
     const link = node.getAttribute("href") ?? "";
     if (node.tagName === "A" && LINK.test(link)) {
       shown.setAttribute("href", link);
@@ -166,8 +193,12 @@ export class LetterHtml {
       }
     }
     const link = node.getAttribute("href");
-    if (node.tagName === "A" && link !== null && LINK.test(link)) {
-      made.setAttribute("href", link);
+    if (node.tagName === "A") {
+      if (link !== null && LINK.test(link)) {
+        made.setAttribute("href", link);
+      } else {
+        made.removeAttribute("href");
+      }
     }
     made.append(...inside);
     return [made];

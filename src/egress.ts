@@ -12,9 +12,12 @@ import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
 import {
+  buildsRequestAllowed,
   connectEntry,
   sandboxDomainAllowed,
+  isCloudflareBuildsPath,
   isFromBrowser,
+  isGitHubWriteToRepo,
   matchDomainPattern,
   sanitizeEgressPath,
   hasCloudflarePlaceholder,
@@ -274,7 +277,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     try {
       if (hasCloudflarePlaceholder(request)) {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
-        const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
+        const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token, {
+          agentId,
+          testCopyOwner: (worker) => this.#control().testCopyOwner(worker),
+        });
         if ("status" in checked) {
           this.#logEgress({
             owner,
@@ -301,7 +307,23 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         url.port === "" &&
         !isFromBrowser(request.headers)
       ) {
-        credential = await this.#addCredentials(request, forwarded.headers, agentId);
+        const added = await this.#addCredentials(request, forwarded.headers, agentId);
+        if (typeof added === "object") {
+          this.#logEgress({
+            owner,
+            agentId,
+            ts: started,
+            method: request.method,
+            scheme,
+            host,
+            path,
+            status: added.status,
+            allowed: false,
+            durationMs: Date.now() - started,
+          });
+          return added;
+        }
+        credential = added;
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
       const { route, runners } = await this.#forwarding(agentId);
@@ -531,17 +553,54 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     request: Request,
     headers: Headers,
     agentId: string,
-  ): Promise<string | undefined> {
-    const { hostname: host, pathname: path } = new URL(request.url);
+  ): Promise<string | Response | undefined> {
+    const parsedUrl = new URL(request.url);
+    const { hostname: host, pathname: path } = parsedUrl;
     const hosts = await this.#secretHosts(agentId);
-    const secrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
+    const rawSecrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
       ? await this.#control().agentSecretHeaders(agentId, host, path)
       : [];
+    // agent-rule (not a user rule): 2026-12-30 — Thomas agreed not to inject E2B account keys into sandbox requests.
+    const secrets =
+      host === "api.e2b.dev"
+        ? rawSecrets.filter(({ secret }) => secret !== "E2B_API_KEY")
+        : rawSecrets;
+    if (
+      secrets.length > 0 &&
+      isCloudflareBuildsPath(host, path) &&
+      !buildsRequestAllowed(request.method, path)
+    ) {
+      return new Response(
+        "Refused: Workers Builds requests from sandboxes are limited to reads and retries.",
+        { status: 403 },
+      );
+    }
     for (const { name, value } of secrets) {
       headers.set(name, value);
     }
     const added = secrets.map(({ secret }) => secret);
     if (CREDENTIAL_HOST_SET.has(host) && !secrets.some(({ name }) => name === "authorization")) {
+      const protectedRepos = (this.env.ANSWER_CHECK_REPOS ?? "")
+        .split(",")
+        .map((one) => one.trim())
+        .filter((one) => one !== "");
+      if (
+        protectedRepos.some((repo) =>
+          isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
+        )
+      ) {
+        const agentRepo = await this.#control().agentRepo(agentId);
+        // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
+        if (
+          agentRepo === undefined ||
+          !isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, agentRepo)
+        ) {
+          return new Response(
+            "Refused: only an agent started on this repository may write to it with the general GitHub login.",
+            { status: 403 },
+          );
+        }
+      }
       const token = await this.#control().secret(this.ctx.props.owner, "github");
       if (token !== undefined) {
         added.push("github");

@@ -103,6 +103,7 @@ import {
   isUiViewKind,
   normalizeViewId,
   UI_VIEW_KINDS,
+  UI_VIEW_TYPES,
   uiGuide,
   uiMenuText,
   uiViewType,
@@ -197,7 +198,7 @@ import {
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
-import { isPurpose, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
+import { isPurpose, KEEP_SECRET, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
 import type { Purpose } from "./keep-secret";
 import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import type { SignInNews } from "./sign-in-view";
@@ -942,7 +943,8 @@ export class Agent extends DurableObject<Env> {
         );
         const control = this.#controlFor(owner);
         let connections: Connections = { catalog: [], connectors: [...CONNECTORS], problems: [] };
-        let gated = new Map<string, CatalogTool>();
+        let catalogByName = new Map<string, CatalogTool>();
+        let installedExtensions: Array<ReturnType<typeof connectorExtensions>[number]> = [];
         const connectAgain = async () => {
           connections = (await this.#readConnections(owner)) ?? connections;
           const { catalog, connectors, problems } = connections;
@@ -961,12 +963,14 @@ export class Agent extends DurableObject<Env> {
               }
             },
           );
+          for (const previous of installedExtensions) {
+            this.registry.uninstall(previous);
+          }
           for (const extension of extensions) {
             this.registry.install(extension);
           }
-          gated = new Map(
-            catalog.filter((tool) => tool.gate === "approve").map((tool) => [toolName(tool), tool]),
-          );
+          installedExtensions = extensions;
+          catalogByName = new Map(catalog.map((tool) => [toolName(tool), tool]));
           return { connectors, problems, tools: extensions.flatMap(({ tools }) => tools ?? []) };
         };
         const [connected, providers] = await Promise.all([connectAgain(), this.#ownProviders()]);
@@ -1025,10 +1029,18 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           approvalExtension(
             async (tool, args, api, context) => {
-              const gatedTool = gated.get(tool);
-              if (gatedTool !== undefined) {
+              const catalogTool = catalogByName.get(tool);
+              if (catalogTool !== undefined) {
+                const liveGate = await control.connectorToolGate(
+                  catalogTool.connector,
+                  catalogTool.name,
+                  catalogTool.read,
+                );
+                if (liveGate !== "approve") {
+                  return false;
+                }
                 const call = await signedGmail(
-                  gatedTool,
+                  { ...catalogTool, gate: "approve" },
                   args,
                   connections.catalog,
                   api,
@@ -1037,17 +1049,47 @@ export class Agent extends DurableObject<Env> {
                 );
                 return { tool: toolName(call.tool), args: call.args };
               }
-              if (tool !== TYPE_SECRET) {
-                return false;
+              if (tool === TYPE_SECRET) {
+                const typing = await this.#typing(args);
+                if ("problem" in typing || !typing.approve) {
+                  return false;
+                }
+                return { tool, args: { ...args, site: typing.site } };
               }
-              const typing = await this.#typing(args);
-              return !("problem" in typing) && typing.approve;
+              if (tool === KEEP_SECRET) {
+                const keeping = parseKeeping(args);
+                if (keeping instanceof Error) {
+                  return false;
+                }
+                if (!(await control.keepNeedsApproval(agentId, keeping.to))) {
+                  return false;
+                }
+                return { tool, args: { ...args, site: keeping.from.site } };
+              }
+              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before lending the live Anthropic sign-in to a test copy.
+              if (tool === "test_copy_login") {
+                const copy = parseTestCopy(
+                  typeof args["worker"] === "string" ? args["worker"] : "",
+                  args,
+                );
+                return copy !== undefined;
+              }
+              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              if (
+                tool === "agent_start" &&
+                typeof args["target"] === "string" &&
+                args["target"].startsWith("runner:")
+              ) {
+                const current = await this.ctx.storage.get<AgentRecord>("record");
+                return usesAntigravity(owner, agentId, current);
+              }
+              return false;
             },
             (task) => this.#approvalIdentity(owner, task),
             async (ask) => (await this.#control()).requestApproval(agentId, ask),
             this.#approvalReceipts.remember,
             (name, args) => {
-              const tool = gated.get(name);
+              const tool = catalogByName.get(name);
               return tool?.mail === undefined
                 ? this.#draftOf(name, args)
                 : mailSnapshot(this.connectors, tool, args);
@@ -3512,6 +3554,7 @@ export class Agent extends DurableObject<Env> {
           const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
             await this.#owner(),
             copy,
+            self,
           );
           const text = lent.ok
             ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
@@ -3850,6 +3893,17 @@ export class Agent extends DurableObject<Env> {
             typeof args["contentType"] === "string" && args["contentType"].trim() !== ""
               ? args["contentType"].trim()
               : (contentTypeOf(name) ?? defaultContentType);
+          if (contentType.toLowerCase().startsWith(UI_VIEW_TYPES)) {
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: `contentType ${contentType} is reserved for platform views. Use the ui tool instead.`,
+                },
+              ],
+              isError: true,
+            };
+          }
           const note =
             typeof args["note"] === "string" && args["note"].trim() !== ""
               ? args["note"].trim()
@@ -5775,6 +5829,28 @@ export class Agent extends DurableObject<Env> {
         },
       };
     };
+
+    const control = await this.#control();
+    const liveGate = await control.connectorToolGate(tool.connector, tool.name, tool.read);
+    if (liveGate === undefined) {
+      return notRun(
+        `The ${tool.connector} connection no longer allows ${tool.name}. Nothing was run.`,
+      );
+    }
+    if (liveGate === "approve") {
+      tool = { ...tool, gate: "approve" };
+      const receiptKey =
+        previous ?? (await approvalVersion(api, context, toolName(tool), args)).key;
+      const decision = await api.readSignal(Approval, receiptKey, context);
+      const isApproved =
+        (decision?.kind === "value" && decision.value.allow) ||
+        (await control.approvedCard(this.#selfId(), taskId, receiptKey)) !== undefined;
+      if (!isApproved) {
+        return notRun(
+          `The ${tool.connector} connection requires your owner's approval for ${tool.name}. Nothing was run.`,
+        );
+      }
+    }
 
     let draft: JsonObject | undefined;
     let isOwnSend = false;
