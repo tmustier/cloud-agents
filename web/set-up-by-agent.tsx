@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import { go, useAction } from "./hooks.ts";
 import { lastChoice } from "./last-choice.ts";
 import { Notice } from "./notice.tsx";
+import { Act } from "./settings-part.tsx";
 import { beginStart } from "./starting.ts";
 import { startAgent } from "./start-agent.ts";
 
@@ -30,7 +31,7 @@ export function SetUpByAgent({
   id: string;
   purpose: Purpose;
   onByHand: () => void;
-  onClose: () => void;
+  onClose: () => void | Promise<void>;
 }) {
   const action = useAction();
   const [requestId] = useState(() => crypto.randomUUID());
@@ -67,9 +68,7 @@ export function SetUpByAgent({
         <button type="button" className="plain" onClick={onByHand}>
           Do it myself
         </button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
+        <Act label="Cancel" run={async () => onClose()} />
       </div>
     </div>
   );

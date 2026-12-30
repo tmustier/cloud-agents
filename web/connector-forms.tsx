@@ -6,7 +6,7 @@ import type { SenderSetup } from "../src/gmail-sender.ts";
 import { useAction } from "./hooks.ts";
 import { SetUpByAgent } from "./set-up-by-agent.tsx";
 import { Notice } from "./notice.tsx";
-import { SaveForm } from "./settings-part.tsx";
+import { Act, SaveForm } from "./settings-part.tsx";
 
 type Access = ConnectorStatusRow["access"];
 
@@ -78,7 +78,7 @@ function Form({
   label: string;
   isReady: boolean;
   /** For what can't be closed at its row. */
-  onClose?: () => void;
+  onClose?: () => void | Promise<void>;
   children: ReactNode;
 }) {
   return (
@@ -86,13 +86,7 @@ function Form({
       label={label}
       isReady={isReady}
       save={submit}
-      beside={
-        onClose !== undefined && (
-          <button type="button" className="plain" onClick={onClose}>
-            Cancel
-          </button>
-        )
-      }
+      beside={onClose !== undefined && <Act label="Cancel" run={async () => onClose()} />}
     >
       {children}
     </SaveForm>
@@ -241,7 +235,7 @@ export function OwnAppForm({
   typed: OwnApp | undefined;
   onType: (app: OwnApp) => void;
   give: (app: OwnApp | "other") => Promise<void>;
-  onClose: () => void;
+  onClose: () => Promise<void>;
 }) {
   const [app, setApp] = useState(typed ?? NO_APP);
   const change = (next: OwnApp) => {

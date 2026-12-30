@@ -17,9 +17,10 @@ import type { AgentFiles } from "../src/changes.ts";
 import type {
   ConnectResult,
   ConnectorAccount,
-  ConnectorStatusRow,
+  Connector,
   OwnApp,
 } from "../src/connector-policy.ts";
+import type { Connection } from "./connector-rows.ts";
 import type { ClosedService } from "../src/connector-directory.ts";
 import type { LoginStep } from "../src/logins.ts";
 import type { CustomProvider } from "../src/own-providers.ts";
@@ -777,7 +778,7 @@ export const api = {
       "PUT",
     ),
   removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
-  connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
+  connectors: () => read<Array<Connection>>("/connectors"),
   directory: () => read<Directory>("/connectors/directory"),
   /** With `returns`, the sign-in ends on the settings instead of on a page that says how it went. */
   connect: (id: string, of: { key?: string; app?: OwnApp | "other"; returns: boolean }) =>
@@ -804,7 +805,7 @@ export const api = {
       | { url: string; description: string; auth: string; access: string }
       | { service: string; account?: string }
       | { access: string },
-  ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
+  ) => write<Connector>(`/connectors/${encodeURIComponent(id)}`, of, TIMEOUT_MS, "PUT"),
   details: () => read<ShownDetails>("/details"),
   /** Left out, a detail stays as it is; an empty phone or email is taken away. */
   setDetails: (of: Partial<Details>) => write<ShownDetails>("/details", of, TIMEOUT_MS, "PUT"),
