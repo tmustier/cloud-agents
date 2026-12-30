@@ -1491,6 +1491,10 @@ p.under {
   vertical-align: -3px;
 }
 
+.small-cloud[data-unseen] {
+  --loops: paused;
+}
+
 :is(.sign, .loading) .small-cloud {
   margin-inline-end: 0;
 }

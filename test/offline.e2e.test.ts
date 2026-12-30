@@ -4969,6 +4969,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("rests the juggling of a working row while it is out of sight, and goes on once it shows again", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/", { width: 402, height: 780 });
+    await during(async () => {
+      const cloud = `document.querySelector(".list .row .sign .busy")`;
+      const loops = (state: string) =>
+        `(() => {
+          const all = ${cloud}?.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations === Infinity) ?? [];
+          return all.length >= 5 && all.every(a => a.playState === "${state}");
+        })()`;
+      await until(loops("running"));
+      expect((await page.run(`${cloud}.hasAttribute("data-unseen")`)).value).toBe(false);
+      await page.resize({ width: 402, height: 60 });
+      await until(`${cloud}.getBoundingClientRect().top > innerHeight`);
+      await until(loops("paused"));
+      await page.resize({ width: 402, height: 780 });
+      await until(loops("running"));
+    });
+  });
+
   it("lets a cloud on Focus be thrown, which neither opens the menu nor turns the card, and lands it where it was", async () => {
     await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
