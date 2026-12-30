@@ -337,6 +337,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
+  it("resumes a stored snapshot over the live stream and sends a full page on a stale cursor", async () => {
+    const id = await start("Open the blue door");
+    await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    const first = async (query = "") => {
+      const response = await fetch(`${worker.url}/agents/${id}/stream?deltas=1${query}`, {
+        headers: { authorization: `Bearer ${worker.token}` },
+      });
+      if (!response.body) {
+        throw new Error("The stream has no body");
+      }
+      for await (const event of readTimelineEvents(response.body)) {
+        if (event.type === "snapshot") {
+          return event;
+        }
+        throw new Error("The stream started with a delta");
+      }
+      throw new Error("No snapshot");
+    };
+    const full = await first();
+    const newest = full.entries.at(-1)?.id;
+    const older = full.entries.at(-2)?.id;
+    if (!full.revision || !newest || !older) {
+      throw new Error("The answer needs two committed entries and a build");
+    }
+    const query = (after: number) =>
+      `after=${after}&revision=${encodeURIComponent(full.revision ?? "")}`;
+    const resume = await first(`&${query(newest)}`);
+    expect(resume).toMatchObject({ entries: [], after: newest, live: full.live });
+    const missed = await first(`&${query(older)}`);
+    expect(missed.entries).toEqual(full.entries.slice(-1));
+    expect((await worker.api("GET", `/agents/${id}/snapshot?${query(older)}`)).json).toEqual(
+      missed,
+    );
+    const saved = applyTimelineEvent(undefined, { ...full, entries: full.entries.slice(0, -1) });
+    expect(applyTimelineEvent(saved, missed)).toEqual(applyTimelineEvent(undefined, full));
+    expect(await first(`&${query(newest)}-old`)).toEqual(full);
+    expect(await first(`&${query(newest + 1000)}`)).toEqual(full);
+  });
+
   it("streams tool arguments incrementally for a new reader alongside one with the previous page", async () => {
     const content = longWord(7900);
     const id = await start("First task");

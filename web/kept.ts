@@ -3,7 +3,7 @@ import type { Known } from "../clients/pi-roam/chat-model.ts";
 import type { Bills } from "../src/bills.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { Limits } from "../src/plan-limits.ts";
-import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import type { UsageReport } from "../src/usage.ts";
@@ -28,7 +28,7 @@ import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 export type KeptChat = { timeline: Timeline; known: Known };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
-type DeviceChat = Known & { live: TimelineLive; updatedAt?: number };
+type DeviceChat = Known & { live: TimelineLive; updatedAt?: number; revision?: string };
 export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
@@ -75,6 +75,7 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
 const ahead = new Map<string, Promise<void>>();
+const prefetch = new AbortController();
 let wanted: Array<Wanted> = [];
 let fetching = 0;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
@@ -174,6 +175,20 @@ function knownOf(source: Known): Known {
   };
 }
 
+/** Keeps older pages alongside the live window, unless a new build has replaced it. */
+export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
+  const previous = before?.timeline.revision === timeline.revision ? before : undefined;
+  const known =
+    previous?.timeline.entries === timeline.entries &&
+    previous.timeline.earlier === timeline.earlier &&
+    previous.timeline.opening === timeline.opening &&
+    previous.timeline.prompt === timeline.prompt &&
+    previous.timeline.beforePrompt === timeline.beforePrompt
+      ? previous.known
+      : joinKnown(previous?.known, knownOf(timeline));
+  return { timeline, known };
+}
+
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
 export function endOf(known: Known): Known {
   const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
@@ -228,7 +243,13 @@ function persistChatNow(id: string): void {
     if (end.entries.length === 0 && chat.known.entries.length > 0) {
       return;
     }
-    const kept = { ...end, live: chat.timeline.live, updatedAt: chatVersions.get(id) };
+    const complete = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
+    const kept = {
+      ...end,
+      live: chat.timeline.live,
+      updatedAt: chatVersions.get(id),
+      revision: complete ? chat.timeline.revision : undefined,
+    };
     localStorage.setItem(CHAT_PREFIX + id, JSON.stringify(kept));
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
@@ -365,7 +386,11 @@ export function kept(id: string): KeptChat | undefined {
   if (Array.isArray(found?.entries) && found.live !== undefined) {
     const known = knownOf(found);
     const { gaps: _gaps, ...timelineKnown } = known;
-    const timeline: Timeline = { ...timelineKnown, live: found.live };
+    const timeline: Timeline = {
+      ...timelineKnown,
+      live: found.live,
+      ...(found.revision !== undefined && { revision: found.revision }),
+    };
     const clean = stripLive({ timeline, known });
     chats.set(id, clean);
     if (found.updatedAt !== undefined) {
@@ -421,17 +446,27 @@ export async function fetchAhead(
   if (existing !== undefined && (isCurrent || warm?.id === id)) {
     return undefined;
   }
+  const { signal } = prefetch;
   const read = (async () => {
     try {
-      const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS));
+      const snapshot = await api.snapshot(
+        id,
+        AbortSignal.any([signal, AbortSignal.timeout(AHEAD_MS)]),
+        existing?.timeline,
+      );
+      if (signal.aborted || chats.get(id) !== existing || !stillSignedInHere()) {
+        return;
+      }
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
-        keep(id, { timeline, known: knownOf(timeline) }, updatedAt, isPersisted ? "now" : "never");
+        keep(id, chatFrom(timeline, existing), updatedAt, isPersisted ? "now" : "never");
       }
     } catch {
       // Opening the chat reads it again and shows what is wrong.
     } finally {
-      ahead.delete(id);
+      if (!signal.aborted) {
+        ahead.delete(id);
+      }
     }
   })();
   ahead.set(id, read);
@@ -462,7 +497,9 @@ export type WarmStream = {
   readonly startedAt: number;
 };
 
-let warm: (WarmStream & { timer: ReturnType<typeof setTimeout> }) | undefined;
+let warm:
+  | (WarmStream & { timer: ReturnType<typeof setTimeout>; base: Timeline | undefined })
+  | undefined;
 
 function dropWarm(): void {
   if (warm !== undefined) {
@@ -481,11 +518,13 @@ export function warmStream(id: string): void {
   // Cloudflare compresses a snapshot but no event stream, so the first look at a chat comes several times faster from it: https://developers.cloudflare.com/speed/optimization/content/compression/
   void fetchAhead(id);
   const controller = new AbortController();
-  const body = api.stream(id, controller.signal);
+  const base = kept(id)?.timeline;
+  const body = api.stream(id, controller.signal, base);
   // Suppress unhandled rejection if aborted before being claimed.
   void body.catch(() => {});
   const entry = {
     id,
+    base,
     controller,
     body,
     startedAt: Date.now(),
@@ -499,8 +538,12 @@ export function warmStream(id: string): void {
 }
 
 /** Claims an in-flight warm stream for `id`, transferring ownership of its AbortController to the caller. */
-export function claimWarmStream(id: string): WarmStream | undefined {
+export function claimWarmStream(id: string, current?: Timeline): WarmStream | undefined {
   if (warm?.id !== id) {
+    return undefined;
+  }
+  if (warm.base?.revision !== undefined && warm.base.entries !== current?.entries) {
+    dropWarm();
     return undefined;
   }
   const claimed = warm;
@@ -709,6 +752,7 @@ ownerSignal.addEventListener("abort", () => {
   if (hasDevice() && !elsewhere) {
     clearDevice();
   }
+  prefetch.abort();
   dropWarm();
   ahead.clear();
   for (const timer of pendingPersist.values()) {

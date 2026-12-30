@@ -39,7 +39,13 @@ import type { CostSettings } from "../src/cost-settings.ts";
 import type { CostSource } from "../src/cost-sources.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
-import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
+import type {
+  Timeline,
+  TimelineEntry,
+  TimelineEvent,
+  TimelineFile,
+  TimelinePage,
+} from "../src/timeline.ts";
 
 import type { Message } from "./draft.ts";
 import { note } from "./note.ts";
@@ -290,6 +296,13 @@ export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${po
 export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
+function resumeQuery(timeline: Timeline | undefined, separator: "?" | "&") {
+  const after = timeline?.entries.at(-1)?.id;
+  return timeline?.revision && after !== undefined
+    ? `${separator}after=${after}&revision=${encodeURIComponent(timeline.revision)}`
+    : "";
+}
+
 export const api = {
   sandboxProvider: () => read<SandboxProviderSettings>("/sandbox-provider"),
   setSandboxProvider: (provider: SandboxProvider) =>
@@ -350,8 +363,9 @@ export const api = {
   snapshot: async (
     id: string,
     signal?: AbortSignal,
+    timeline?: Timeline,
   ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> => {
-    const response = await call(`/agents/${id}/snapshot`, {
+    const response = await call(`/agents/${id}/snapshot${resumeQuery(timeline, "?")}`, {
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
         : AbortSignal.timeout(TIMEOUT_MS),
@@ -359,8 +373,14 @@ export const api = {
     return answerOf<Extract<TimelineEvent, { type: "snapshot" }>>(response);
   },
   sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
-  stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
-    const { body } = await call(`/agents/${id}/stream?deltas=1`, { signal });
+  stream: async (
+    id: string,
+    signal: AbortSignal,
+    timeline?: Timeline,
+  ): Promise<ReadableStream<Uint8Array>> => {
+    const { body } = await call(`/agents/${id}/stream?deltas=1${resumeQuery(timeline, "&")}`, {
+      signal,
+    });
     if (body === null) {
       throw new Error("The server sent an empty stream");
     }
