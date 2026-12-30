@@ -42,6 +42,7 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { wav } from "../web/record.ts";
 import { markedPng } from "./region-png.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
@@ -185,6 +186,9 @@ const withDoneOpen = (expression: string) =>
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
+const pickDays = (count: number) =>
+  `[...document.querySelectorAll('[aria-label="Days"] button')].find((one) => one.textContent === "${count}d").click()`;
 
 const visibility = (hidden: boolean) => `(() => {
     Object.defineProperty(document, "hidden", {value: ${hidden}, configurable:true});
@@ -410,6 +414,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const newest = timeline?.entries.at(-1)?.id ?? 0;
     const { json } = await worker.api("GET", `/agents/${id}/entries?through=${newest}`);
     expect(json).toMatchObject({ entries: timeline?.entries });
+  });
+
+  it("resumes a stored snapshot over the live stream and sends a full page on a stale cursor", async () => {
+    const id = await start("Open the blue door");
+    await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    const first = async (query = "") => {
+      const response = await fetch(`${worker.url}/agents/${id}/stream?deltas=1${query}`, {
+        headers: { authorization: `Bearer ${worker.token}` },
+      });
+      if (!response.body) {
+        throw new Error("The stream has no body");
+      }
+      for await (const event of readTimelineEvents(response.body)) {
+        if (event.type === "snapshot") {
+          return event;
+        }
+        throw new Error("The stream started with a delta");
+      }
+      throw new Error("No snapshot");
+    };
+    const full = await first();
+    const newest = full.entries.at(-1)?.id;
+    const older = full.entries.at(-2)?.id;
+    if (!full.revision || !newest || !older) {
+      throw new Error("The answer needs two committed entries and a build");
+    }
+    const query = (after: number) =>
+      `after=${after}&revision=${encodeURIComponent(full.revision ?? "")}`;
+    const resume = await first(`&${query(newest)}`);
+    expect(resume).toMatchObject({ entries: [], after: newest, live: full.live });
+    const missed = await first(`&${query(older)}`);
+    expect(missed.entries).toEqual(full.entries.slice(-1));
+    expect((await worker.api("GET", `/agents/${id}/snapshot?${query(older)}`)).json).toEqual(
+      missed,
+    );
+    const saved = applyTimelineEvent(undefined, { ...full, entries: full.entries.slice(0, -1) });
+    expect(applyTimelineEvent(saved, missed)).toEqual(applyTimelineEvent(undefined, full));
+    expect(await first(`&${query(newest)}-old`)).toEqual(full);
+    expect(await first(`&${query(newest + 1000)}`)).toEqual(full);
   });
 
   it("streams tool arguments incrementally for a new reader alongside one with the previous page", async () => {
@@ -4104,19 +4147,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
-    const id = await start("Desktop phone");
-    const { page, press, until, during } = await openPage(
-      `/a/${id}/desktop`,
-      { width: 390, height: 844 },
-      `(() => {
+  const desktopRoom = `(() => {
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
         window.starts = 0;
         window.opened = [];
+        window.sockets = [];
         window.fetch = (url, init) => {
           if (!String(url).endsWith('/desktop')) return request(url, init);
           window.starts++;
+          window.wakeSignal = init.signal;
           if (window.starts === 1) return new Promise(resolve => { window.release = () => resolve(Response.json({ok:true})); });
           return Promise.resolve(Response.json({ok:true}));
         };
@@ -4130,6 +4170,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           constructor(url, ...rest) {
             super();
             if (!String(url).includes('/desktop/')) return new Real(url, ...rest);
+            window.sockets.push(this);
             window.opened.push(new URL(url).pathname.split("/").at(-1) + new URL(url).search);
             this.readyState = 0;
             setTimeout(() => {
@@ -4137,6 +4178,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               this.readyState = 1;
               this.dispatchEvent(new Event('open'));
               if (new URL(url).pathname.endsWith('/control')) {
+                if (window.sleepOnOpen) return this.tell({type:"desktop-asleep"});
                 window.asleep = () => this.tell({type:"desktop-asleep"});
                 window.drop = code => {this.close(); this.dispatchEvent(new CloseEvent('close', {code}));};
                 window.grant = () => this.tell({type:'control-state', state:'active'});
@@ -4162,7 +4204,121 @@ describe("the Worker and its page, without containers and with a stand-in model"
           }
           close() { this.readyState = 3; }
         };
-      })()`,
+      })()`;
+
+  it("resumes a canceled desktop start without waking twice, then waits for Wake if it slept", async () => {
+    const id = await start("Desktop on a train");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      `Object.defineProperty(navigator, 'onLine', {value:false,configurable:true}); ${desktopRoom}`,
+    );
+    await during(async () => {
+      await until(`document.querySelector(".desktop canvas") !== null`);
+      expect((await page.run("starts")).value).toBe(0);
+      const offline = 'window.dispatchEvent(new Event("offline"))';
+      const online = 'window.dispatchEvent(new Event("online"))';
+      await page.run(`delete navigator.onLine; ${online}`);
+      await until(`typeof window.release === "function"`);
+      await page.run(`window.sleepOnOpen = true; ${offline}`);
+      expect((await page.run("wakeSignal.aborted && opened.length === 0")).value).toBe(true);
+      await page.run(online);
+      const asleep = `document.querySelector('.desktop .note button')?.textContent === 'Wake desktop'`;
+      await until(asleep);
+      expect((await page.run("opened.toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      await page.run(`window.sleepOnOpen = false; release(); ${offline}; ${online}`);
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      expect((await page.run(`starts === 1 && opened.length === 2 && ${asleep}`)).value).toBe(true);
+      await press(".desktop .note button");
+      const live = `document.querySelector(".desktop .screen:not([data-dim])") !== null && window.offered === true`;
+      await until(live);
+      expect((await page.run("starts")).value).toBe(2);
+      await page.run(`window.screenBefore = document.querySelector('.desktop canvas');
+        const context = screenBefore.getContext('2d');
+        context.fillStyle = '#123456'; context.fillRect(0,0,1,1);
+        window.offered = false; ${offline}`);
+      expect((await page.run("sockets.every(s => s.readyState === 3)")).value).toBe(true);
+      await page.run(visibility(true));
+      await page.run(online);
+      expect((await page.run("opened.length")).value).toBe(4);
+      await page.run(visibility(false));
+      await page.run(online);
+      await until(live);
+      expect((await page.run("opened.slice(4).toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      expect((await page.run("starts")).value).toBe(2);
+      expect(
+        (
+          await page.run(
+            `screenBefore.isConnected && [...screenBefore.getContext('2d').getImageData(0,0,1,1).data]`,
+          )
+        ).value,
+      ).toEqual([0x12, 0x34, 0x56, 255]);
+    });
+  });
+
+  it("holds the last inline desktop frame offline and never wakes a sandbox for a preview", async () => {
+    const upload = await fetch(`${worker.url}/files?name=dot.png`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "image/png" },
+      body: DOT,
+    });
+    const file: unknown = await upload.json();
+    if (!isJsonObject(file) || typeof file["id"] !== "string") {
+      throw new Error("Upload failed");
+    }
+    const standIn = "application/x-desktop-view";
+    const readsAsView = `(() => {
+      const parse = JSON.parse;
+      JSON.parse = (text, ...more) => parse(String(text).replaceAll("${standIn}", "${DESKTOP_VIEW_TYPE}"), ...more);
+    })()`;
+    const view = {
+      name: "desktop.json",
+      contentType: standIn,
+      content: JSON.stringify({ picture: file["id"], at: Date.now() }),
+    };
+    const id = await start(`/send_file ${JSON.stringify(view)}\n${mail("preview@example.com")}`);
+    const key = await approval(id);
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 1280, height: 1200 },
+      `${desktopRoom};${readsAsView}`,
+    );
+    await during(async () => {
+      const showing = `document.querySelector('.view-screen canvas[data-live]')`;
+      await until(`${showing} !== null`);
+      await page.run(`window.frameBefore = ${showing}; window.dispatchEvent(new Event('offline'))`);
+      expect((await page.run("sockets.every(s => s.readyState === 3)")).value).toBe(true);
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      expect((await page.run("opened.length")).value).toBe(2);
+      expect((await page.run(`${showing} === frameBefore`)).value).toBe(true);
+      await page.run(`window.dispatchEvent(new Event('online'))`);
+      await until("sockets.length === 4 && sockets.slice(2).every(s => s.readyState === 1)");
+      expect((await page.run("starts")).value).toBe(0);
+      expect((await page.run("opened.slice(2).toSorted()")).value).toEqual([
+        "control?resume=1",
+        "stream?resume=1",
+      ]);
+      await decline(key);
+      await until(
+        `document.querySelector('.view-screen canvas') === null && sockets.every(s => s.readyState === 3)`,
+      );
+    });
+  });
+
+  it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
+    const id = await start("Desktop phone");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      desktopRoom,
     );
     await during(async () => {
       await page.enableTouch();
@@ -4832,6 +4988,164 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(value).toBe(true);
       await until(`document.querySelector('.updating') !== null`);
       await until(`(letThrough(), document.querySelector('.updating') === null)`);
+    });
+  });
+
+  it("keeps the way to sign in that was picked, whatever the one before it still answers", async () => {
+    const { page, until, shows, during } = await openPage("/settings/models", {
+      width: 390,
+      height: 844,
+    });
+    await during(async () => {
+      await shows("API key");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        const step = (id, more) => ({ id, provider: "openai-codex", state: "waiting", ...more });
+        const code = { code: { url: "https://code.example.com", text: "OLD-CODE" }, takesLink: true };
+        const waiting = [];
+        window.polls = () => waiting.length;
+        window.answerPolls = (isFailure) => waiting.splice(0).forEach((answer) => answer(
+          isFailure ? Response.json({ error: "No such sign-in" }, { status: 404 }) : Response.json(step("old", code)),
+        ));
+        window.fetch = (input, init) => {
+          const path = String(input);
+          if (path === "/api/logins" && init?.method === "POST") {
+            return Promise.resolve(Response.json(JSON.parse(init.body).method === undefined
+              ? step("old", code)
+              : step("new", { open: { url: "https://link.example.com" }, ask: { message: "Paste it", secret: false } })));
+          }
+          if (path === "/api/logins/old") {
+            return init?.method === "DELETE"
+              ? Promise.resolve(Response.json({}))
+              : new Promise((resolve) => waiting.push(resolve));
+          }
+          return ask(input, init);
+        };
+      })()`);
+      const codex = within("Models", "OpenAI");
+      const pressed = (label: string) =>
+        until(
+          `(() => { const button = [...(${codex})?.querySelectorAll("button") ?? []].find((one) => one.textContent === ${JSON.stringify(label)}); button?.click(); return button !== undefined; })()`,
+        );
+      await until(
+        `(() => { const row = ${codex}?.querySelector(".item-head"); if (row?.getAttribute("aria-expanded") === "false") row.click(); return row?.getAttribute("aria-expanded") === "true"; })()`,
+      );
+      for (const isFailure of [false, true]) {
+        await shows("OLD-CODE");
+        await until("polls() > 0");
+        await pressed("Use a link instead");
+        await shows("Open link.example.com");
+        await page.run(`answerPolls(${isFailure}); new Promise((done) => setTimeout(done, 200))`);
+        const { value } = await page.run("document.body.innerText");
+        expect(value).toContain("Open link.example.com");
+        expect(value).not.toContain("OLD-CODE");
+        expect(value).not.toContain("No such sign-in");
+        await pressed("Use a code instead");
+      }
+    });
+  });
+
+  it("says that it reads the use again only once that lasts, also when it did just before", async () => {
+    const { page, until, during } = await openPage("/settings/models", { width: 390, height: 844 });
+    await during(async () => {
+      const total = `document.querySelector(".models-page .total strong")?.textContent`;
+      await until(`${total} !== undefined`);
+      // The time of one read runs out as its answer is drawn, and other days are picked in the same moment.
+      await page.run(`(() => {
+        const { fetch: ask, setTimeout: later, clearTimeout: forget } = window;
+        const waiting = [];
+        window.reads = () => waiting.length;
+        window.letThrough = () => waiting.splice(0).forEach((send) => send());
+        let answers = 0;
+        window.fetch = async (input, init) => {
+          if (!String(input).startsWith("/api/usage-report")) return ask(input, init);
+          await new Promise((resolve) => waiting.push(resolve));
+          const report = await (await ask(input, init)).json();
+          const usage = { input: ++answers * 1000, output: 0, cacheRead: 0, cacheWrite: 0, cost: 1 };
+          return Response.json({ ...report, rows: [{ day: report.days.at(-1), model: "openai/gpt", agent: "none", ...usage }] });
+        };
+        const lasting = new Map();
+        let held = 0;
+        window.lasting = () => lasting.size;
+        window.setTimeout = (run, ms, ...rest) => {
+          if (ms !== 500) return later(run, ms, ...rest);
+          lasting.set(--held, run);
+          return held;
+        };
+        window.clearTimeout = (timer) => void (lasting.delete(timer) || forget(timer));
+        window.runsOutAsDrawn = (then) => {
+          const due = new Set(lasting.keys());
+          const before = ${total};
+          new MutationObserver((_, seen) => {
+            if (${total} === before) return;
+            seen.disconnect();
+            for (const timer of due) {
+              lasting.get(timer)?.();
+              lasting.delete(timer);
+            }
+            then();
+            window.pickedAgain = true;
+          }).observe(document.body, { subtree: true, childList: true, characterData: true });
+        };
+      })()`);
+      const at = `document.querySelector('[aria-label="Days"] [aria-pressed="true"]')?.textContent`;
+      await page.run(pickDays(14));
+      await until(`reads() > 0 && (letThrough(), true)`);
+      await until(`${total} === "1K tokens"`);
+      await page.run(pickDays(7));
+      await until("reads() > 0 && lasting() === 1");
+      await page.run(`runsOutAsDrawn(() => ${pickDays(14)}); letThrough()`);
+      await until("window.pickedAgain === true && reads() > 0");
+      await until(`${at} === "14d"`);
+      expect((await page.run(`document.querySelector(".updating") === null`)).value).toBe(true);
+      expect((await page.run("lasting()")).value).toBe(1);
+    });
+  });
+
+  it("lets the button to the end of a chat go for good when that is reached as it comes up", async () => {
+    const id = await start(Array.from({ length: 120 }, (_, at) => `Line ${at}.`).join("\n\n"));
+    await says(id, "assistant", "Line 119.");
+    const { page, during, until } = await openPage(`/a/${id}`, { width: 390, height: 600 });
+    await during(async () => {
+      const scroller = `document.querySelector(".chat > .scroll")`;
+      const button = `document.querySelector(".chat .to-end")`;
+      await until(
+        `${scroller}?.scrollHeight > 2000 && document.querySelector(".chat .spoken") !== null`,
+      );
+      await page.run(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+      await until(`${button} === null`);
+      // The second frame of its coming up arrives as its going away is drawn, before React has cleaned up after the first.
+      await page.run(`(() => {
+        const { requestAnimationFrame: next, cancelAnimationFrame: forget } = window;
+        const frames = new Map();
+        let held = 0;
+        window.frames = () => frames.size;
+        window.drawFrames = () => {
+          const due = [...frames.values()];
+          frames.clear();
+          due.forEach((run) => run(performance.now()));
+        };
+        window.requestAnimationFrame = (run) => (frames.set(--held, run), held);
+        window.cancelAnimationFrame = (frame) => void (frames.delete(frame) || forget(frame));
+        window.shownInert = false;
+        let isDrawn = false;
+        new MutationObserver(() => {
+          const one = ${button};
+          if (one?.inert !== true) return;
+          if (!isDrawn) {
+            isDrawn = true;
+            window.drawFrames();
+          }
+          window.shownInert ||= one.dataset.visible !== undefined;
+        }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      })()`);
+      await page.run(`${scroller}.scrollTop = 0`);
+      await until(`${button} !== null && frames() > 0`);
+      await page.run("drawFrames()");
+      expect((await page.run(`${button}.dataset.visible === undefined`)).value).toBe(true);
+      await page.run(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+      await until(`${button} === null`);
+      expect((await page.run("window.shownInert")).value).toBe(false);
     });
   });
 
@@ -7441,6 +7755,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("reconnects from the last complete frame after a cut in the middle of an answer", async () => {
+    const id = await start("Keep the green door");
+    const answer = "You said: Keep the green door";
+    await says(id, "assistant", answer);
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const read = window.fetch;
+        window.links = [];
+        window.fetch = async (input, init) => {
+          const url = new URL(input, location.href);
+          if (url.pathname === "/api/agents/${id}/stream") {
+            window.links.push(Object.fromEntries(url.searchParams));
+            if (window.links.length === 1) {
+              const full = await (await read("/api/agents/${id}/snapshot", init)).json();
+              const last = full.entries.pop();
+              window.expected = { after: String(full.entries.at(-1).id), revision: full.revision };
+              const cut = JSON.stringify({ type: "update", entries: [last] }).slice(0, -4);
+              return new Response("data: " + JSON.stringify(full) + "\\n\\ndata: " + cut);
+            }
+          }
+          return read(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await until("window.links.length >= 2");
+      expect((await page.run("window.links[1]")).value).toEqual(
+        (await page.run("({deltas:'1',...window.expected})")).value,
+      );
+      await until(
+        `document.querySelector(".chat")?.innerText.split(${JSON.stringify(answer)}).length === 2`,
+      );
+    });
+  });
+
   it("opens without a connection as it last was, and sends what was written there once there is one again", async () => {
     const id = await start("Remember the milk");
     await says(id, "assistant", "You said: Remember the milk");
@@ -7694,6 +8045,188 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run('releaseList(); window.dispatchEvent(new Event("online"))');
       await until(`${rowNamed("A late receipt")}?.querySelector("a[data-agent]") != null`);
       await until(`${BOX}.textContent === "" && !document.querySelector(".box .notice")`);
+    });
+  });
+
+  it("keeps the reply strip at the same height but inert while the chat catches up", async () => {
+    const id = await start("One more line to look back at.\n\n".repeat(40));
+    await says(id, "assistant", "You said: One more line");
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      const strip = `document.querySelector(".chat .next-wrap")`;
+      await until(`${strip}?.querySelector(".step")?.innerText.includes("Yes")`);
+      await until(
+        `${strip}?.clientHeight > 0 && ${strip}.getAnimations({subtree:true}).length === 0`,
+      );
+      await page.run(`(() => {
+        window.chatScroll = document.querySelector(".chat > .scroll");
+        chatScroll.scrollTop = 0;
+        window.strip = ${strip};
+        window.height = strip.clientHeight;
+        const read = window.fetch;
+        const hold = new Promise(resolve => { window.release = resolve; });
+        window.fetch = async (url, init) => {
+          if (String(url).startsWith("/api/agents/${id}/stream")) {
+            window.returned = true;
+            await hold;
+          }
+          return read(url, init);
+        };
+      })()`);
+      await until(
+        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight`,
+      );
+      await page.run(visibility(true));
+      await until(`strip.inert || !strip.isConnected`);
+      await page.run(visibility(false));
+      await until(`window.returned === true`);
+      expect(
+        (
+          await page.run(
+            `strip === ${strip} && strip.inert && strip.hasAttribute("data-open") && strip.clientHeight === height && height > 0`,
+          )
+        ).value,
+      ).toBe(true);
+      await page.run("release()");
+      await until(`strip === ${strip} && !strip.inert && strip.clientHeight === height`);
+      expect((await page.run(`chatScroll.scrollTop`)).value).toBe(0);
+    });
+  });
+
+  it("suspends list reads offline and while hidden without stealing the notification's badge", async () => {
+    const id = await start("Come back to this one");
+    await says(id, "assistant", "You said: Come back to this one");
+    const { page, until, shows, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await shows("You said: Come back to this one");
+      await page.run(`(() => {
+        window.polls = [];
+        window.offstage = [];
+        window.badges = [];
+        navigator.setAppBadge = async count => badges.push(count);
+        const ask = window.fetch;
+        window.fetch = (url,init) => {
+          const path = String(url).split("?")[0];
+          if (window.paused && (path.endsWith('/seen') || path.endsWith('/snapshot') || path === '/api/list')) offstage.push(path);
+          if (path === '/api/list') {
+            polls.push(init.signal);
+            if (polls.length === 1) return new Promise((_,reject) => init.signal.addEventListener('abort',()=>reject(init.signal.reason)));
+          }
+          return ask(url,init);
+        };
+        window.dispatchEvent(new Event("online"));
+      })()`);
+      await until("polls.length >= 1");
+      await page.run(`window.paused = true; window.dispatchEvent(new Event("offline"))`);
+      expect((await page.run("polls[0].aborted")).value).toBe(true);
+      await shows("You’re offline");
+      await page.run(visibility(true));
+      await page.run(`badges.push("push"); window.dispatchEvent(new Event("online"))`);
+      const question = await start(ask({ question: "Who is coming back?" }));
+      await vi.waitFor(async () => {
+        expect(await listing(question)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      expect((await page.run("({badge:badges.at(-1), offstage})")).value).toEqual({
+        badge: "push",
+        offstage: [],
+      });
+      await page.run(`window.paused = false; ${visibility(false)}`);
+      await until(`polls.length > 1 && typeof badges.at(-1) === "number"`);
+      await shows("You said: Come back to this one");
+      expect((await page.run("document.body.innerText.includes('You’re offline')")).value).toBe(
+        false,
+      );
+      await worker.api("POST", `/agents/${question}/archive`);
+    });
+  });
+
+  it("pauses a hidden chat and resumes only the missing replies from the kept cursor", async () => {
+    const id = await start("On the tree");
+    await says(id, "assistant", "You said: On the tree");
+    const { page, until, shows, during } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const request = window.fetch;
+        window.streams = [];
+        window.drafts = [];
+        window.fetch = async (input, init) => {
+          const url = new URL(input, location.href);
+          if (url.pathname === "/api/agents/${id}/stream") {
+            streams.push({ signal: init.signal, cursor: Object.fromEntries(url.searchParams) });
+            if (window.hold) await window.hold;
+          }
+          if (url.pathname === "/api/drafts/${id}" && init.method !== "POST") {
+            drafts.push(init.signal);
+            if (drafts.length === 1) {
+              await new Promise(resolve => init.signal.addEventListener("abort", resolve));
+            }
+          }
+          return request(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await shows("You said: On the tree");
+      await until("window.streams.length === 1 && drafts.length === 1");
+      const answer = 'document.querySelector(".chat .answer")';
+      await until(`${answer}?.textContent.includes("On the tree")`);
+      await page.run(
+        `window.keptAnswer = ${answer}; void (window.hold = new Promise(resolve => { window.show = resolve; }))`,
+      );
+      await page.run(visibility(true));
+      expect((await page.run("streams[0].signal.aborted && drafts[0].aborted")).value).toBe(true);
+      const saved = `JSON.parse(localStorage.getItem("kept/chat/${id}"))`;
+      await page.run(`window.before = ${saved}; window.dispatchEvent(new Event("focus"))`);
+      await worker.api("POST", `/agents/${id}/messages`, { text: "Pick the apples" });
+      await says(id, "assistant", "You said: Pick the apples");
+      await worker.api("POST", `/drafts/${id}`, { message: ["From my desk"], at: Date.now() });
+      const hidden = await page.run(`({
+        streams: streams.length, drafts: drafts.length,
+        held: keptAnswer.isConnected && !document.body.innerText.includes("Pick the apples"),
+        saved: !!before.revision && JSON.stringify(before) === JSON.stringify(${saved}),
+        reconnecting: document.body.innerText.includes("Reconnecting…")
+      })`);
+      expect(hidden.value).toEqual({
+        streams: 1,
+        drafts: 1,
+        held: true,
+        saved: true,
+        reconnecting: false,
+      });
+      await page.run(visibility(false));
+      await page.run(visibility(false));
+      await page.run(`window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}))`);
+      expect((await page.run(`streams.map(({signal}) => signal.aborted)`)).value).toEqual([
+        true,
+        false,
+      ]);
+      const cursor = await page.run(`({
+        deltas: "1", after: String(before.entries.at(-1).id), revision: before.revision
+      })`);
+      expect((await page.run("streams[1].cursor")).value).toEqual(cursor.value);
+      expect((await page.run(`keptAnswer.isConnected && drafts.length === 1`)).value).toBe(true);
+      await page.run("window.show()");
+      await shows("You said: Pick the apples");
+      await until(`${BOX}.textContent === "From my desk"`);
+      expect((await page.run("keptAnswer.isConnected")).value).toBe(true);
+      expect((await page.run('document.querySelectorAll(".chat .answer").length')).value).toBe(2);
+      await page.run('window.dispatchEvent(new Event("offline"))');
+      expect((await page.run("streams[1].signal.aborted")).value).toBe(true);
+      await shows("Showing the saved chat");
+      await page.run(visibility(true));
+      await page.run('window.dispatchEvent(new Event("online"))');
+      expect((await page.run("streams.length")).value).toBe(2);
+      await page.run(visibility(false));
+      await until(
+        `streams.length === 3 && !document.body.innerText.includes("Showing the saved chat")`,
+      );
+      await page.run('window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}))');
+      expect((await page.run("streams[2].signal.aborted")).value).toBe(true);
+      await page.run('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}))');
+      await until("streams.length === 4 && !streams[3].signal.aborted");
+      await shows("You said: Pick the apples");
     });
   });
 
@@ -9169,12 +9702,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("delivers a Focus voice task to its card's agent and carries the call and typed draft into chat", async () => {
+  it("delivers a Focus voice task to its card's agent while hidden and carries the call and typed draft into chat", async () => {
     const { page, during, reply, write, call, agent, other, until, press } = await openVoiceCard();
     await during(async () => {
       await reply();
       await write("Half written");
       await call();
+      await page.run(visibility(true));
       await page.run('speak("And the plums")');
       await until(
         `window.receipts.length > 1 || window.answers.length > 0 || window.microphone.readyState === "ended"`,
@@ -9188,6 +9722,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("window.answers")).value).toEqual([
         ["And the plums", "You said: And the plums"],
       ]);
+      await page.run(visibility(false));
       await until(`document.querySelector(".focus-card[inert]") === null`);
       expect(
         (
@@ -9324,10 +9859,63 @@ describe("the Worker and its page, without containers and with a stand-in model"
         this.url = String(url);
         queueMicrotask(() => this.dispatchEvent(new Event("open")));
       }
-      send() {}
+      said = [];
+      receive(frame) {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+      }
+      send(data) {
+        if (typeof data !== "string") return;
+        const { type, text, id } = JSON.parse(data);
+        if (type === "speak") {
+          this.said.push(text);
+          queueMicrotask(() => this.receive({ type: "tts_done", id }));
+        }
+      }
       close() { this.readyState = 3; }
     };
   })()`;
+
+  it("follows work and speaks replies in a hidden chat until the pi-speech room closes", async () => {
+    const id = await start("In the garden");
+    await says(id, "assistant", "You said: In the garden");
+    const { page, until, during, shows } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const request = window.fetch;
+        window.chatSignals = [];
+        window.fetch = (url, init) => {
+          if (String(url).split("?")[0] === "/api/agents/${id}/stream") chatSignals.push(init.signal);
+          return request(url, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await shows("You said: In the garden");
+      await page.run(speechRoom);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      const phase = (name: string) =>
+        until(`document.querySelector('[data-voice-phase="${name}"]') !== null`);
+      await phase("listening");
+      await page.run(visibility(true));
+      const task = `${mail("garden@example.com")}\n/reply "The beds are ready. Plant the herbs."`;
+      await page.run(`socket.receive({ type: "final", text: ${JSON.stringify(task)} })`);
+      const key = await approval(id);
+      await phase("working");
+      await decline(key);
+      await until('socket.said.includes("Plant the herbs.")');
+      await phase("listening");
+      expect((await page.run("socket.said.slice(-2)")).value).toEqual([
+        "The beds are ready.",
+        "Plant the herbs.",
+      ]);
+      const following = "chatSignals.filter(signal => !signal.aborted).length";
+      expect((await page.run(following)).value).toBe(1);
+      await page.run(`socket.close(); socket.dispatchEvent(new CloseEvent('close'))`);
+      await phase("error");
+      await until(`microphone.readyState === "ended" && ${following} === 0`);
+    });
+  });
 
   it("resumes live voice after a late mic unmute and releases the mic and both contexts on room failure", async () => {
     const id = await start("Hello voice");
@@ -9391,7 +9979,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("starts an agent with the first task of a call, which goes on in its chat until it is left", async () => {
+  it("starts an agent with the first task of a hidden call, which goes on in its chat until it is left", async () => {
     const before = await listed();
     const { page, press, until, write, during } = await openPage("/new", {
       width: 390,
@@ -9401,12 +9989,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await write("Half written");
       await page.run(LIVE_VOICE);
       await press(CALL_BUTTON);
-      await until("window.speak !== undefined");
+      await until("window.speak !== undefined && window.microphone.enabled");
+      await page.run(visibility(true));
       await page.run('speak("first"); speak("second")');
       await until(`location.pathname.startsWith("/a/")`);
       await until("window.answers.length >= 2");
       await page.run('speak("third")');
       await until("window.answers.length >= 3");
+      await page.run(visibility(false));
       expect((await page.run("window.answers")).value).toEqual([
         ["first", "You said: first"],
         ["second", "You said: second"],
@@ -9700,8 +10290,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
     const phone = await openThreads();
-    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
-    const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
+    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace; one that `selects` held a word first. */
+    const swipe = (
+      selector: string,
+      x: number,
+      path: Array<[number, number]>,
+      stepMs: number,
+      selects = false,
+    ) =>
       phone.page.run(`(() => {
         const target = document.querySelector(${JSON.stringify(selector)});
         let timeStamp = performance.now();
@@ -9717,6 +10313,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         let ticks = 0;
         navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
+        if (${selects}) getSelection().selectAllChildren(target);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
           timeStamp += ${stepMs};
@@ -9762,6 +10359,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );
       }
+      expect(await swipe(".chat .said", 150, across, 90, true)).toMatchObject({
+        value: expect.stringContaining(" 0 ticks"),
+      });
+      expect(
+        await phone.page.run(
+          `[document.querySelector("main").dataset.peek === undefined, location.pathname, getSelection().isCollapsed]`,
+        ),
+      ).toEqual({ value: [true, `/a/${id}`, false] });
+    });
+  });
+
+  it("brings a large file to an agent's machine whole", async () => {
+    await onRunner("large", async (cwd) => {
+      const large = new Uint8Array(40_000_001).map((_, at) => at % 251);
+      const upload = await fetch(`${worker.url}/files?name=film.mp4`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${worker.token}`, "content-type": "video/mp4" },
+        body: large,
+      });
+      const file: unknown = await upload.json();
+      if (!isJsonObject(file) || typeof file["id"] !== "string") {
+        throw new Error("Upload failed");
+      }
+      const saveTo = join(cwd, "film.mp4");
+      const id = await start(`/read_file_ref ${JSON.stringify({ fileId: file["id"], saveTo })}`, {
+        target: "runner:large",
+        cwd,
+      });
+      await says(id, "assistant", "40000001 bytes");
+      expect(readFileSync(saveTo).equals(large)).toBe(true);
     });
   });
 
@@ -10247,7 +10874,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const followUp =
       "Also add a storm-arrival filter and cluster nearby pins on narrow phone screens.";
     const manyCalls = Array.from({ length: 28 }, () => "/agents_list {}").join("\n");
-    await worker.api("POST", `/agents/${id}/messages`, { text: `${followUp}\n${manyCalls}` });
+    const sent = crypto.randomUUID();
+    await worker.api("POST", `/agents/${id}/messages`, {
+      id: sent,
+      text: `${followUp}\n${manyCalls}`,
+    });
     const snapshot = await vi.waitUntil(async () => {
       const { json } = await worker.api("GET", `/agents/${id}/snapshot`);
       return isJsonObject(json) &&
@@ -10271,10 +10902,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }),
     });
 
-    const chat = await openPage(`/a/${id}`, { width: 390, height: 780 });
+    const chat = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 780 },
+      `sessionStorage.setItem("draft/${id}", JSON.stringify({
+      message: [], isSaved: false, pending: [
+        { key: "task:${id}", message: ["Opening already delivered"] },
+        { key: "${sent}", message: ["Prompt already delivered"] },
+      ]
+    }))`,
+    );
     await chat.during(async () => {
       await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') !== null`);
       await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') !== null`);
+      await chat.until(
+        `!JSON.parse(sessionStorage.getItem("draft/${id}"))?.pending && ${BOX} !== null`,
+      );
+      expect((await chat.page.run(`${BOX}.textContent`)).value).toBe("");
       await chat.shows("Started this chat");
       await chat.shows("Show earlier messages");
       await chat.shows(opening);

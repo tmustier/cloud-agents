@@ -10,7 +10,8 @@ import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
 import { EXTENSION, kindText, sizeText } from "./file-text.ts";
-import { problemOf, useShown } from "./hooks.ts";
+import { problemOf } from "./hooks.ts";
+import { whileReading } from "./reading.ts";
 import type { Problem } from "./hooks.ts";
 import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
@@ -40,41 +41,34 @@ export function useChanges(id: string, when: string, isWanted: boolean) {
   const [attempt, retry] = useState(0);
   const request = useMemo(() => ({ id, when, isWanted, attempt }), [id, when, isWanted, attempt]);
   const refresh = () => retry((n) => n + 1);
-  useShown(() => {
-    if (isWanted) {
-      refresh();
-    }
-  });
   useEffect(() => {
     if (!isWanted) {
       return undefined;
     }
-    let active = true;
-    void api.changes(id).then(
-      (next) => {
-        if (!active) {
-          return;
-        }
-        changesCache.delete(id);
-        changesCache.set(id, next);
-        if (changesCache.size > MAX_CACHED_CHANGES) {
-          const oldest = changesCache.keys().next().value;
-          if (oldest !== undefined) {
-            changesCache.delete(oldest);
+    return whileReading((signal) => {
+      void api.changes(id, signal).then(
+        (next) => {
+          if (signal.aborted) {
+            return;
           }
-        }
-        setLoaded(next);
-        setSettled({ request });
-      },
-      (error: unknown) => {
-        if (active) {
-          setSettled({ request, problem: problemOf(error) });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
+          changesCache.delete(id);
+          changesCache.set(id, next);
+          if (changesCache.size > MAX_CACHED_CHANGES) {
+            const oldest = changesCache.keys().next().value;
+            if (oldest !== undefined) {
+              changesCache.delete(oldest);
+            }
+          }
+          setLoaded(next);
+          setSettled({ request });
+        },
+        (error: unknown) => {
+          if (!signal.aborted) {
+            setSettled({ request, problem: problemOf(error) });
+          }
+        },
+      );
+    });
   }, [id, isWanted, request]);
   const pending = settled?.request !== request;
   return {
@@ -205,7 +199,7 @@ function SentFiles({
         shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
       />
       {others.map(({ id, name, size, createdAt }) => (
-        <FileLink key={id} agent={agent} file={id}>
+        <FileLink key={id} agent={agent} file={id} name={name}>
           <FilesIcon />
           <span className="name">{name.replace(EXTENSION, "")}</span>
           <span className="quiet">

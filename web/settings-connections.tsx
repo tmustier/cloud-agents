@@ -4,7 +4,7 @@ import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-pol
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import { isOnHomeScreen } from "./home-screen.tsx";
+import { canComeBack } from "./home-screen.tsx";
 import type { Directory } from "./api.ts";
 import { ServiceDirectory, ServiceIcon } from "./connector-directory.tsx";
 import {
@@ -130,8 +130,7 @@ export function Connections({
   ) => {
     const { authUrl, needsApp, error } = await api.connect(row.id, {
       ...of,
-      // On a phone's home screen a sign-in opens over the page, in a browser that may not be signed in to it.
-      returns: !isOnHomeScreen,
+      returns: canComeBack,
     });
     if (error !== undefined) {
       throw new Error(error);
@@ -425,7 +424,7 @@ function Sender({
   const signIn = async (app?: OwnApp) => {
     const { authUrl, needsApp } = await api.connectSender(id, {
       ...(app !== undefined && { app }),
-      returns: !isOnHomeScreen,
+      returns: canComeBack,
     });
     if (authUrl !== undefined) {
       keepUnsentApp(undefined);

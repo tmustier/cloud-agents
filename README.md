@@ -46,7 +46,7 @@ cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
 
 ### Voice
 
-On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
+On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. Its 25 MB limit allows about eight and a half minutes; other files can be up to 100 MB.
 
 With other models, the browser sends short phrases to Whisper on Cloudflare Workers AI while you speak. A live transcript appears above the draft. **Finish** puts it in the message box to edit before sending. **Cancel** drops the preview without changing your draft. If live transcription is unavailable, the browser transcribes the whole recording on Finish. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
 
@@ -186,7 +186,9 @@ Store keys on the page under Settings → Platform keys, or with `cloud-agents c
 
 Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions is off, as Thomas chose not to pay for it (27 December 2026); `images.yml` and `ios-link-proof` are disabled in GitHub, and a changed image is built by the release itself.
 
-The root npm check and test scripts append each result to `.wrangler/checks/` by suite. A failed run and the next pass point back to the failure. Receipts keep the revision, whether there were extra arguments, exit status and, when recognised, a source location or rule and error class. They omit arguments, assertion values and test output. The [feedback reports](#feedback) carry the investigation: reporter in `agent_id`, checked revision, case, rerun, cause or progress and any agent who accepted the reproduction in the note. `feedback.revision` is the Worker build, not the checkout.
+The root npm check and test scripts append each result to `.wrangler/checks/` by suite. A failed run and the next pass point back to the failure. Receipts keep the revision, whether there were extra arguments, exit status and, when recognised, a source location or rule and error class. They omit arguments, assertion values and test output, and name a test only by words that its file has.
+
+A failure that the change at hand doesn't explain gets one [issue](https://github.com/tmustier/cloud-agents/issues?q=label%3A%22failing+test%22) and one thread, however many agents meet it. The check says what GitHub knows of each case that failed: how many agents saw it, who is on it, or which commit fixed it when the checkout lacks that. `npm run failing -- "<case, or a part of it>"` adds what an agent saw, or opens the issue and gives a task to start a thread with ([`scripts/failing.ts`](scripts/failing.ts)). `Fixes #12` in a commit message closes the issue once on `main`. Issues hold the case, the receipt and what agents write, so they can be public. Where GitHub can’t be asked, the check says so.
 
 Every hour a cloud agent runs [`scripts/check-main.sh`](scripts/check-main.sh). If `main` has moved, it checks a fresh archive of the latest commit: types, lint and formatting, unit tests, specs, client checks, page build and offline tests. Several pushes can share one run. A break can go unnoticed until the next run finishes. The script wakes the agent on failure; it investigates and alerts Thomas on Slack once per break, with the range since the last pass when available.
 

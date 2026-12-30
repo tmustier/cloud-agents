@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -14,9 +15,10 @@ import {
   beforeEach,
   describe,
   expect,
-  it,
+  it as vitestIt,
   vi,
 } from "vite-plus/test";
+import type { TestContext, TestOptions } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import {
   DESKTOP_ASLEEP,
@@ -194,6 +196,28 @@ describe.concurrent("ephemeral deployment e2e", () => {
   let signedIn: Promise<void> | undefined;
   // agent-default (not a user rule): 2026-12-26
   const smoke = { tags: "smoke" };
+  /** The agents a test started, whose sandboxes stop when it ends rather than after the whole run. */
+  const startedBy = new AsyncLocalStorage<Set<string>>();
+
+  type Body = (context: TestContext) => Promise<void> | void;
+  function it(name: string, body: Body): void;
+  function it(name: string, options: TestOptions, body: Body): void;
+  function it(name: string, options: TestOptions | Body, body?: Body): void {
+    const run = typeof options === "function" ? options : body;
+    if (run === undefined) {
+      throw new Error(`${name} has no body`);
+    }
+    vitestIt(name, typeof options === "function" ? {} : options, async (context) => {
+      const started = new Set<string>();
+      try {
+        await startedBy.run(started, () => run(context));
+      } finally {
+        await Promise.allSettled(
+          [...started].map((id) => apiOnce("POST", `/agents/${id}/stop-sandbox`)),
+        );
+      }
+    });
+  }
 
   /**
    * Cloudflare can reset an object mid-request as a deploy rolls out. Reads, idempotent starts (`requestId`),
@@ -229,6 +253,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
       if (isStart && body["requestId"] === undefined && answer.status === 200) {
         answer.status = 201;
       }
+    }
+    const id = isStart && isJsonObject(answer.json) ? answer.json["id"] : undefined;
+    if (typeof id === "string") {
+      startedBy.getStore()?.add(id);
     }
     return answer;
   }
@@ -583,7 +611,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   let interruption: ReturnType<typeof prepareInterruption> | undefined;
   /** Starts the work early, beside the other tests, so that the deploy alone has to wait for them. */
-  const prepared = (check: typeof expect) => (interruption ??= prepareInterruption(check));
+  const prepared = (check: typeof expect) =>
+    (interruption ??= startedBy.exit(() => prepareInterruption(check)));
 
   beforeAll(async () => {
     const cfToken = resolveCloudflareToken();
@@ -603,6 +632,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     // agent-default (not a user rule): 2026-12-29
     await waitUntilReady(revision, 5);
     expect((await api("DELETE", READY_JOB)).status).toBe(200);
+    // A sandbox nobody stops, as when a run is cut off, ends 5 minutes after the test last used it, not 20.
+    // agent-default (not a user rule): 2026-12-30
+    const sleep = { quiet: 1, programs: 5, used: 5 };
+    expect((await api("PUT", "/cost-settings", { sleep })).status).toBe(200);
     phase("ready");
     earlier = new Set(await listedIds("/agents?all=1"));
     if (GITHUB_TOKEN !== undefined) {
@@ -1085,6 +1118,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
             )
         : undefined;
     };
+    await signedIn;
     await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
       timeout: 240_000,
       interval: POLL_MS,
@@ -1154,6 +1188,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
             )
         : undefined;
     };
+    await signedIn;
     await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
       timeout: 240_000,
       interval: POLL_MS,

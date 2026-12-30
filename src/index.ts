@@ -84,6 +84,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
+import { overdueAnswer, settingsPage } from "./sign-in-page";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -94,10 +95,12 @@ import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
+import { MOST_UPLOADED, tooLargeToSend } from "./upload-limit";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
+import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -288,7 +291,7 @@ export default {
       const owner =
         state !== null && state !== "" ? await getDirectory().consumeOAuthState(state) : undefined;
       if (owner === undefined) {
-        return new Response("Invalid or expired sign-in state.", { status: 400 });
+        return overdueAnswer(request, settingsPage(env.DOMAIN));
       }
       return controlForOwner(owner, env.OWNER).fetch(
         new Request(request.url, { method: "GET", redirect: "manual" }),
@@ -376,7 +379,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const boot = isOpened ? bootFor(request, principal, env) : undefined;
+  const boot = isOpened ? bootFor(web.chatId, principal, env) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
@@ -463,12 +466,11 @@ async function sharedWith(
 
 /** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
 async function bootFor(
-  request: Request,
+  chatId: string | undefined,
   principal: AuthPrincipal,
   env: Env,
 ): Promise<string | undefined> {
   const { owner, role } = principal;
-  const chatId = /^\/a\/([\w-]{1,100})(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
       controlForOwner(owner, env.OWNER).pageBoot(owner),
@@ -1765,12 +1767,16 @@ async function answerApi(
         return json(await agent.transcript());
       }
       if (request.method === "GET" && action === "stream") {
-        return new Response(await agent.timelineStream(url.searchParams.get("deltas") === "1"), {
-          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-        });
+        const cursor = readTimelineCursor(url.searchParams);
+        return new Response(
+          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor),
+          {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          },
+        );
       }
       if (request.method === "GET" && action === "snapshot") {
-        return json(await agent.timelineSnapshot());
+        return json(await agent.timelineSnapshot(readTimelineCursor(url.searchParams)));
       }
       if (request.method === "GET" && action === "since-asked") {
         return json(await agent.sinceAsked());
@@ -2235,8 +2241,6 @@ async function answerApi(
 
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
-// agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
-const MAX_UPLOAD_BYTES = 25_000_000;
 
 /** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 async function uploadFile(
@@ -2250,22 +2254,24 @@ async function uploadFile(
   if (name === "") {
     return json({ error: "name is required" }, 400);
   }
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  const length = request.headers.get("content-length");
+  const size = Number(length);
+  if (length === null || !Number.isSafeInteger(size)) {
+    return json({ error: "content-length is required" }, 411);
   }
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  if (size > MOST_UPLOADED) {
+    return json({ error: tooLargeToSend(name) }, 413);
   }
   const id = crypto.randomUUID();
   const file = {
     id,
     name,
     contentType: request.headers.get("content-type") ?? "application/octet-stream",
-    size: bytes.byteLength,
+    size,
   };
   const r2Key = `files/${owner}/${id}`;
-  await env.FILES.put(r2Key, bytes, {
+  const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
+  await env.FILES.put(r2Key, body, {
     httpMetadata: { contentType: file.contentType },
     customMetadata: { owner, name },
   });

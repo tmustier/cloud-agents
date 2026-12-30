@@ -21,6 +21,17 @@
   color: #000;
 }
 
+/* Only its words can be selected: Safari, held in a gap between them, takes the whole page. */
+.pdf-page {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.textLayer span:not(.markedContent) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .pdf-pages[data-asks] {
   cursor: text;
 }
