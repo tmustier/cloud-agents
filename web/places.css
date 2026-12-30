@@ -418,6 +418,7 @@ main > .place {
 }
 
 .hero button {
+  position: relative;
   display: block;
   inline-size: 100%;
   padding: 0;
@@ -439,18 +440,23 @@ main > .place {
   pointer-events: none;
 }
 
-.hero .look {
-  translate: calc(var(--look-x, 0) * 8px) calc(var(--look-y, 0) * 5px);
-  transition: translate 160ms ease-out;
-}
-
+.hero button > span,
 .hero svg {
   display: block;
   overflow: visible;
 }
 
-.focus:not([data-clear]) .hero[data-mood="open"] .look {
-  translate: calc(var(--look-x, -0.5) * 8px) calc(var(--look-y, 0.8) * 5px);
+.hero .look {
+  position: absolute;
+  inset: 0;
+  translate: calc(var(--look-x, 0) * 8 / 71 * 100%) calc(var(--look-y, 0) * 5 / 60 * 100%);
+  transform-origin: center calc(29 / 60 * 100%);
+  transition: translate 160ms ease-out;
+}
+
+.focus:not([data-clear]) .hero[data-mood="open"] {
+  --look-x: -0.5;
+  --look-y: 0.8;
 }
 
 .focus[data-clear] .deck {
