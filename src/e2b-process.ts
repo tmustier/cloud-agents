@@ -137,7 +137,7 @@ function batches() {
 export async function e2bExec(
   request: RequestEnvd,
   argv: Array<string>,
-  options: ProcessOptions = {},
+  options: ProcessOptions & { proxyInput?: boolean } = {},
 ): Promise<MachineProcess> {
   const [cmd, ...args] = argv;
   if (!cmd) {
@@ -253,10 +253,97 @@ export async function e2bExec(
     } finally {
       finished = true;
       signal?.removeEventListener("abort", kill);
-      if (stdin !== "pipe") {
+      if (stdin !== "pipe" || options.proxyInput) {
         abort.abort();
       }
     }
+  }
+  async function streamInput(body: ReadableStream<Uint8Array>) {
+    const init = {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${btoa("root:")}`,
+        "Connect-Protocol-Version": "1",
+        "Content-Type": "application/connect+proto",
+      },
+      body,
+      duplex: "half",
+      signal: abort.signal,
+    };
+    const response = await request("/process.Process/StreamInput", init);
+    if (!response.ok || !response.body) {
+      throw new Error(`E2B StreamInput (${response.status}): ${await response.text()}`);
+    }
+    let acknowledged = false;
+    for await (const frame of envelopes(response.body, "StreamInput")) {
+      if (acknowledged || frame.length) {
+        throw new Error("Invalid E2B upload response");
+      }
+      acknowledged = true;
+    }
+    if (!acknowledged) {
+      throw new Error("Missing E2B upload response");
+    }
+  }
+  function proxyPipe() {
+    let burst:
+      | { writer: WritableStreamDefaultWriter<Uint8Array>; size: number; sent: Promise<void> }
+      | undefined;
+    let closing = Promise.resolve();
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    function flush() {
+      clearTimeout(idle);
+      if (burst) {
+        closing = Promise.all([burst.writer.close(), burst.sent]).then(() => undefined);
+        void closing.catch(fail);
+        burst = undefined;
+      }
+      return closing;
+    }
+    async function write(bytes: Uint8Array) {
+      clearTimeout(idle);
+      if (burst && burst.size + bytes.length > STREAM_BYTES) {
+        await flush();
+      }
+      if (!burst) {
+        await closing;
+        abort.signal.throwIfAborted();
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+        const writer = writable.getWriter();
+        const sent = streamInput(readable).then(() => {
+          if (burst?.writer === writer) {
+            throw new Error("Premature E2B upload response");
+          }
+        });
+        void sent.catch(fail);
+        burst = { writer, size: 0, sent };
+        await Promise.race([writer.write(startFrame(process.pid)), sent]);
+      }
+      burst.size += bytes.length;
+      await Promise.race([burst.writer.write(dataFrame(bytes)), burst.sent]);
+      // agent-default (not a user rule): 2026-12-30 — finish quiet bursts even behind a buffering HTTP proxy.
+      idle = setTimeout(() => {
+        void flush();
+      }, 25);
+    }
+    return new WritableStream<Uint8Array>({
+      async write(bytes: Uint8Array) {
+        for (let i = 0; i < bytes.length; i += INPUT_BYTES) {
+          await write(bytes.subarray(i, i + INPUT_BYTES));
+        }
+      },
+      async close() {
+        await flush();
+        if (!finished) {
+          await rpc("CloseStdin", { process });
+        }
+      },
+      abort() {
+        clearTimeout(idle);
+        abort.abort();
+        kill();
+      },
+    });
   }
   async function upload(source: ReadableStream<Uint8Array>) {
     const reader = source.pipeThrough(batches(), { signal: abort.signal }).getReader();
@@ -279,31 +366,7 @@ export async function e2bExec(
             }
           },
         });
-        const init = {
-          method: "POST",
-          headers: {
-            Authorization: `Basic ${btoa("root:")}`,
-            "Connect-Protocol-Version": "1",
-            "Content-Type": "application/connect+proto",
-          },
-          body,
-          duplex: "half",
-          signal: abort.signal,
-        };
-        const response = await request("/process.Process/StreamInput", init);
-        if (!response.ok || !response.body) {
-          throw new Error(`E2B StreamInput (${response.status}): ${await response.text()}`);
-        }
-        let acknowledged = false;
-        for await (const frame of envelopes(response.body, "StreamInput")) {
-          if (acknowledged || frame.length) {
-            throw new Error("Invalid E2B upload response");
-          }
-          acknowledged = true;
-        }
-        if (!acknowledged) {
-          throw new Error("Missing E2B upload response");
-        }
+        await streamInput(body);
       }
       if (!finished) {
         await rpc("CloseStdin", { process });
@@ -315,23 +378,25 @@ export async function e2bExec(
   const input =
     stdin !== "pipe"
       ? null
-      : new WritableStream<Uint8Array>({
-          async write(bytes: Uint8Array) {
-            if (finished) {
-              throw new Error("E2B stdin closed");
-            }
-            for (let i = 0; i < bytes.length; i += INPUT_BYTES) {
-              const data = Buffer.from(bytes.subarray(i, i + INPUT_BYTES)).toString("base64");
-              await rpc("SendInput", { process, input: { stdin: data } });
-            }
-          },
-          async close() {
-            if (!finished) {
-              await rpc("CloseStdin", { process });
-            }
-          },
-          abort: kill,
-        });
+      : options.proxyInput
+        ? proxyPipe()
+        : new WritableStream<Uint8Array>({
+            async write(bytes: Uint8Array) {
+              if (finished) {
+                throw new Error("E2B stdin closed");
+              }
+              for (let i = 0; i < bytes.length; i += INPUT_BYTES) {
+                const data = Buffer.from(bytes.subarray(i, i + INPUT_BYTES)).toString("base64");
+                await rpc("SendInput", { process, input: { stdin: data } });
+              }
+            },
+            async close() {
+              if (!finished) {
+                await rpc("CloseStdin", { process });
+              }
+            },
+            abort: kill,
+          });
   signal?.addEventListener("abort", kill, { once: true });
   if (signal?.aborted) {
     kill();

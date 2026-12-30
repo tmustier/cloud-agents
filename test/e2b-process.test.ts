@@ -120,6 +120,72 @@ describe("E2B envd processes", () => {
     expect(await proc.exitCode).toBe(0);
     expect((await reader?.read())?.done).toBe(true);
   });
+  it("streams proxy batches in order and waits for the burst acknowledgement before EOF", async () => {
+    const { request, calls, stream } = envd();
+    const acknowledged = Promise.withResolvers<void>();
+    const pending = e2bExec(
+      async (path, init) => {
+        const response = await request(path, init);
+        if (path.endsWith("/StreamInput")) {
+          await acknowledged.promise;
+        }
+        return response;
+      },
+      ["cat"],
+      { stdin: "pipe", proxyInput: true },
+    );
+    await stream.write(start);
+    const proc = await pending;
+    const writer = proc.stdin?.getWriter();
+    const reader = proc.stdout?.getReader();
+    for (let i = 0; i < 10; i++) {
+      await writer?.write(Uint8Array.of(i, 255));
+    }
+    const closing = writer?.close();
+    for (let i = 0; i < 10; i++) {
+      expect((await reader?.read())?.value).toEqual(Buffer.of(i, 255));
+    }
+    expect(calls.map(({ path }) => path)).not.toContain("/process.Process/CloseStdin");
+    acknowledged.resolve();
+    await closing;
+    expect(await proc.exitCode).toBe(0);
+    expect(calls.slice(1)).toEqual([
+      { path: "/process.Process/StreamInput", body: { count: 10 } },
+      { path: "/process.Process/CloseStdin", body: { process: { pid: 42 } } },
+    ]);
+  });
+  it("finishes isolated proxy replies without EOF even if the provider buffers requests", async () => {
+    const { request, stream } = envd();
+    const pending = e2bExec(request, ["cat"], { stdin: "pipe", proxyInput: true });
+    await stream.write(start);
+    const proc = await pending;
+    const writer = proc.stdin?.getWriter();
+    const reader = proc.stdout?.getReader();
+    for (let i = 0; i < 2; i++) {
+      await writer?.write(Uint8Array.of(i));
+      expect((await reader?.read())?.value).toEqual(Buffer.of(i));
+    }
+    await writer?.close();
+    expect(await proc.exitCode).toBe(0);
+  });
+  it("fails a blocked proxy write on early HTTP failure and kills the guest proxy", async () => {
+    const { request, stream, calls } = envd();
+    const pending = e2bExec(
+      async (path, init) =>
+        path.endsWith("/StreamInput")
+          ? new Response("broken", { status: 500 })
+          : request(path, init),
+      ["cat"],
+      { stdin: "pipe", proxyInput: true },
+    );
+    await stream.write(start);
+    const proc = await pending;
+    await Promise.all([
+      expect(proc.stdin?.getWriter().write(Uint8Array.of(1))).rejects.toThrow("broken"),
+      expect(proc.exitCode).rejects.toThrow("broken"),
+    ]);
+    expect(calls.at(-1)?.path).toBe("/process.Process/SendSignal");
+  });
   it("does not abort an EOF acknowledgement overtaken by the exit event", async () => {
     const { request, stream } = envd();
     const release = Promise.withResolvers<void>();
