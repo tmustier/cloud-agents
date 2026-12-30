@@ -7012,17 +7012,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
-      const right = (
-        await page.run(
-          `(${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect().right`,
-        )
+      const middle = (
+        await page.run(`(() => {
+          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
+          return mark.left + mark.width / 2;
+        })()`)
       ).value;
       await press('.group[data-section="sent"] h2 button');
       await until(`(() => {
         const head = document.querySelector('.group[data-section="sent"] .head');
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
-        return mark !== undefined && Math.abs(mark.right - ${right}) < 1 &&
+        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
       })()`);
       await press('[aria-label="Change where it went"]');
