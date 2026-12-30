@@ -1,52 +1,119 @@
+import { nodeState } from "./node-worker";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { larger, needs, OUTGROWN_FOR_MS, rememberedSize, rememberSize } from "../src/sandbox-size";
+import {
+  allocation,
+  larger,
+  legacySize,
+  needs,
+  OUTGROWN_FOR_MS,
+  rememberedSize,
+  rememberSize,
+} from "../src/sandbox-size";
+import type { Size } from "../src/sandbox-size";
 
 const sample = { peakAnon: 0, anon: 0, file: 0, diskUsed: 0, oomKills: 0 };
+const child = { repo: "me/project", child: true };
+const root = { ...child, child: false };
+function storage() {
+  return nodeState("agent").storage.kv;
+}
+const reading = (run: string, size: Size = "compact") => ({ run, size, measured: true });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-it("keeps earlier big marks and expires the two sizes independently for each agent and repository", () => {
+it("keeps legacy warnings until enough measurements or expiry, counting runs, not backups", () => {
   vi.useFakeTimers();
   const now = Date.now();
-  const kept = new Map<string, number>([
-    ["bigSandbox", now],
-    ["bigSandbox:repo", now],
-  ]);
-  const kv = {
-    get: (k: string) => kept.get(k),
-    put: (k: string, value: number) => void kept.set(k, value),
-  };
+  const kv = storage();
+  kv.put("bigSandbox", now);
+  kv.put("bigSandbox:me/project", now);
   vi.setSystemTime(now + 1000);
-  rememberSize(kv, "small", "repo");
+  for (let i = 0; i < 25; i++) {
+    rememberSize(kv, reading("one"));
+  }
+  rememberSize(kv, reading("two", "small-9"));
+  rememberSize(kv, { ...reading("missing"), measured: false });
   expect(rememberedSize(kv)).toBe("big");
-  expect(rememberedSize(kv, "repo")).toBe("big");
-  expect(rememberedSize(kv, "another")).toBe("compact");
+  rememberSize(kv, reading("three"));
+  expect(rememberedSize(kv)).toBe("medium");
+  expect(rememberedSize(kv, child)).toBe("big");
   vi.setSystemTime(now + OUTGROWN_FOR_MS);
-  expect(rememberedSize(kv)).toBe("compact");
-  expect(rememberedSize(kv, "repo")).toBe("small");
-  rememberSize(kv, "big");
-  expect(larger(rememberedSize(kv), rememberedSize(kv, "repo"))).toBe("big");
-  expect(larger("small", "big")).toBe("big");
+  expect(rememberedSize(kv, child)).toBe("compact-12");
+  expect(rememberedSize(kv)).toBe("small-9");
   vi.setSystemTime(now + OUTGROWN_FOR_MS + 1000);
-  expect(rememberedSize(kv, "repo")).toBe("compact");
+  expect(rememberedSize(kv)).toBe("compact");
 });
 
-it("tracks the thresholds exceeded, even on a larger machine, without promoting twice for one OOM", () => {
+it("preserves a role's high-water mark until 24 quieter runs and shares disk between roles", () => {
+  const kv = storage();
+  rememberSize(kv, reading("root", "big-14"), root);
+  for (let i = 0; i < 23; i++) {
+    rememberSize(kv, reading(`child-${i}`), child);
+  }
+  expect(rememberedSize(kv, child)).toBe("big-14");
+  rememberSize(kv, reading("another"), child);
+  expect(rememberedSize(kv, child)).toBe("medium-14");
+  expect(rememberedSize(kv, root)).toBe("big-14");
+  rememberSize(kv, reading("another", "big-9"), child);
+  rememberSize(kv, reading("another"), child);
+  expect(rememberedSize(kv, child)).toBe("big-14");
+  expect(rememberedSize(kv, { ...child, repo: "me/other" })).toBe("compact-12");
+});
+
+it("combines memory and disk independently, preserving measured disk without pinning RAM", () => {
+  const kv = storage();
+  const disk = needs("compact", { ...sample, diskUsed: 10e9 + 1 });
+  expect(disk).toEqual({ size: "compact-14", moveTo: "compact-14", causes: ["disk"] });
+  rememberSize(kv, reading("disk", disk.size), child);
+  expect(rememberedSize(kv, root)).toBe("compact-14");
+  expect(larger("big-9", disk.size)).toBe("big-14");
+  expect(larger(disk.size, "medium")).toBe("medium-14");
+  expect(allocation("small")).toEqual({ memoryMib: 3072, diskMb: 10_000, vcpu: 4 });
+  expect(allocation("medium-14")).toEqual({ memoryMib: 4096, diskMb: 14_000, vcpu: 4 });
+});
+
+it("moves up one RAM step per OOM run, even with a simultaneous disk warning", () => {
+  for (const [running, target] of [
+    ["compact", "small-14"],
+    ["small-9", "medium-14"],
+    ["medium", "big-14"],
+    ["big", "big-14"],
+  ] as const) {
+    expect(needs(running, { ...sample, oomKills: 2, diskUsed: 10e9 + 1 })).toEqual({
+      size: target,
+      moveTo: target,
+      causes: ["oom", "disk"],
+    });
+  }
+});
+
+it("keeps a safety margin at each threshold and reports only pressures that need a move", () => {
   const gib = 2 ** 30;
-  expect(needs("compact", { ...sample, peakAnon: 1.7 * gib, diskUsed: 7e9 })).toBeUndefined();
+  expect(needs("compact", { ...sample, peakAnon: 1.7 * gib, diskUsed: 7e9 })).toEqual({
+    size: "compact",
+    causes: [],
+  });
   expect(needs("compact", { ...sample, peakAnon: 1.7 * gib + 1, diskUsed: 7e9 + 1 })).toEqual({
-    size: "small",
+    size: "small-12",
+    moveTo: "small-12",
     causes: ["memory", "disk"],
   });
-  expect(needs("compact", { ...sample, oomKills: 2 })).toEqual({ size: "small", causes: ["oom"] });
-  expect(needs("compact", { ...sample, diskUsed: 8e9 + 1 })).toEqual({
-    size: "big",
-    causes: ["disk"],
+  expect(needs("big", { ...sample, peakAnon: 2.5 * gib + 1 })).toEqual({
+    size: "medium-9",
+    causes: [],
   });
-  expect(needs("small", { ...sample, peakAnon: 2.5 * gib, diskUsed: 8e9 })?.size).toBe("small");
-  expect(needs("small", { ...sample, peakAnon: 2.5 * gib + 1 })?.size).toBe("big");
-  expect(needs("big", { ...sample, peakAnon: 2 * gib })?.size).toBe("small");
-  expect(needs("big", { ...sample, oomKills: 1 })?.size).toBe("big");
+  expect(needs("medium", { ...sample, peakAnon: 3.25 * gib + 1 })).toEqual({
+    size: "big-9",
+    moveTo: "big",
+    causes: ["memory"],
+  });
+});
+
+it("sends a size older Workers understand in both directions during a rollout", () => {
+  expect(legacySize("compact")).toBe("compact");
+  expect(legacySize("small-9")).toBe("small");
+  expect(legacySize("compact-14")).toBe("big");
+  expect(legacySize("medium")).toBe("big");
 });
