@@ -12480,6 +12480,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
           `document.querySelector('.start [aria-label="Sandbox or runner"]') !== null`,
         );
         await fresh.press('.start [aria-label="Sandbox or runner"]');
+        await fresh.until(`document.querySelector(".sandbox-options") !== null`);
+        const details = await fresh.page.run(
+          `document.querySelector(".sandbox-options").textContent`,
+        );
+        expect(details.value).toContain("headless Chrome and agent-browser on first use");
+        expect(details.value).toContain(
+          "Cloudflare for an interactive desktop, saved Chrome profiles",
+        );
         await fresh.until(
           `[...document.querySelectorAll(".sandbox-options button.item-head")].some((one) => one.textContent?.includes(${JSON.stringify(runnerName)}) && (one.click(), true))`,
         );
