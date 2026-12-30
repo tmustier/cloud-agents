@@ -42,6 +42,7 @@ const SHORT_LINES = 8;
 
 /** What was to change, by call, when it could not be sent: its card comes back with the words in it. */
 const unsentChanges = new Map<string, string>();
+const unsentLetters = new Map<string, Letter>();
 
 type LeavingApproval = { key: string; said: string; about: string };
 
@@ -367,9 +368,14 @@ export function ApprovalCard({
   const wanted = change.trim();
   const editable = editableMail(approval.arguments, approval.draft);
   /** The email as its owner made it, once they changed something. */
-  const [written, setWritten] = useState<Letter>();
-  const latest = useRef<Letter>(undefined);
+  const [written, setWritten] = useState(() => unsentLetters.get(key));
+  const latest = useRef(written);
   const write = (letter: Letter | undefined) => {
+    if (letter === undefined) {
+      unsentLetters.delete(key);
+    } else {
+      unsentLetters.set(key, letter);
+    }
     latest.current = letter;
     setWritten(letter);
     setRefused(undefined);
@@ -418,7 +424,10 @@ export function ApprovalCard({
               : "Approved as you edited it",
         ms: allow ? HOLD_MS.yes : HOLD_MS.no,
         ...(leaves && { about }),
-        send: () => api.decide(approval, allow, { edit }),
+        send: async () => {
+          await api.decide(approval, allow, { edit });
+          unsentLetters.delete(key);
+        },
       }),
     );
   };
