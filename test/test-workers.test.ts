@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { memoryBudget, serializeChecks, testWorkers } from "../scripts/test-workers";
+import { activeBytes, memoryBudget, serializeChecks, testWorkers } from "../scripts/test-workers";
 
 it("uses the tighter of available RAM and a cgroup limit, including no known limit", () => {
   expect(memoryBudget(0, 123)).toBe(123);
@@ -23,4 +23,14 @@ it("fits concurrent workers to the memory available, within the CPU allowance", 
   expect(testWorkers("offline", 0, 4)).toBe(1);
   expect(testWorkers("unit", 4 * gib, 1)).toBe(1);
   expect(testWorkers("offline", 16 * gib, 2)).toBe(2);
+});
+
+it("leaves room for an open preview even when Linux counts its hot pages as available", () => {
+  const mib = 2 ** 20;
+  const used = activeBytes(2845 * mib, `inactive_file ${1800 * mib}\nactive_file ${510 * mib}\n`);
+  expect(used).toBe(1045 * mib);
+  const budget = memoryBudget(3072 * mib, 2535 * mib, used);
+  expect(testWorkers("offline", budget, 4)).toBe(1);
+  expect(memoryBudget(3072 * mib, 1900 * mib, used)).toBe(1900 * mib);
+  expect(memoryBudget(3072 * mib, 2535 * mib, 3100 * mib)).toBe(0);
 });
