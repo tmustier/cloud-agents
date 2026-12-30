@@ -37,17 +37,25 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "maxTouchPoints");
 });
 
-function desktop(preview = false) {
+function desktop(preview = false, width = 390, height = 700, scale = 1) {
   const canvas = document.createElement("canvas");
   canvas.tabIndex = preview ? -1 : 0;
   canvas.width = 1600;
   canvas.height = 900;
   Object.defineProperties(canvas, {
-    clientWidth: { value: 390 },
-    clientHeight: { value: 700 },
+    clientWidth: { value: width },
+    clientHeight: { value: height },
     getContext: { value: () => ({}) },
     hasPointerCapture: { value: () => false },
-    getBoundingClientRect: { value: () => new DOMRect(0, 0, 390, 700) },
+    getBoundingClientRect: {
+      value: () =>
+        new DOMRect(
+          (width * (1 - scale)) / 2,
+          (height * (1 - scale)) / 2,
+          width * scale,
+          height * scale,
+        ),
+    },
   });
   document.body.append(canvas);
   const sockets: Array<{ channel: DesktopChannel; wake: boolean; socket: WebSocket }> = [];
@@ -83,11 +91,17 @@ function desktop(preview = false) {
     }
     return channel.socket;
   };
+  const grant = () =>
+    control().dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "control-state", state: "active" }),
+      }),
+    );
   const stop = () => {
     session.stop();
     canvas.remove();
   };
-  return { canvas, session, wire, sockets, ready, control, stop };
+  return { canvas, session, wire, sockets, ready, control, grant, stop };
 }
 
 it("uses one wake for an explicit visit and none for previews or automatic reconnects", async () => {
@@ -167,13 +181,35 @@ it("uses one wake for an explicit visit and none for previews or automatic recon
   );
 });
 
+function committed(frame: string) {
+  if (!frame.startsWith("{")) {
+    return "";
+  }
+  const data: unknown = JSON.parse(frame);
+  if (data && typeof data === "object" && "type" in data) {
+    expect(data.type).not.toBe("clipboard-write");
+    if (
+      data.type === "text" &&
+      "action" in data &&
+      data.action === "commit" &&
+      "text" in data &&
+      typeof data.text === "string"
+    ) {
+      expect(Buffer.byteLength(data.text)).toBeLessThanOrEqual(4000);
+      expect(data.text.isWellFormed()).toBe(true);
+      return data.text;
+    }
+  }
+  return "";
+}
+
 it("sends each password fill exactly once across delayed input control, replacement and repeated iPhone echoes", async () => {
   const text = fc
     .array(fc.constantFrom("b", "9", "£", "📱", "北", "ش", "!", " "), { maxLength: 12 })
     .map((parts) => parts.join(""));
   await fc.assert(
     fc.asyncProperty(fc.array(text, { minLength: 1 }), fc.nat(4), async (edits, delay) => {
-      const { canvas, session, wire, control, ready, stop } = desktop();
+      const { canvas, session, wire, grant, ready, stop } = desktop();
       try {
         await ready();
         session.type();
@@ -181,12 +217,6 @@ it("sends each password fill exactly once across delayed input control, replacem
         if (!field) {
           throw new Error("no phone keyboard");
         }
-        const grant = () =>
-          control().dispatchEvent(
-            new MessageEvent("message", {
-              data: JSON.stringify({ type: "control-state", state: "active" }),
-            }),
-          );
         for (const [i, text] of edits.entries()) {
           if (i === delay) {
             grant();
@@ -206,16 +236,7 @@ it("sends each password fill exactly once across delayed input control, replacem
         let remote = "";
         for (const frame of wire) {
           if (typeof frame === "string") {
-            if (!frame.startsWith("{")) {
-              continue;
-            }
-            const data: unknown = JSON.parse(frame);
-            if (data && typeof data === "object" && "type" in data) {
-              expect(data.type).not.toBe("clipboard-write");
-              if (data.type === "text" && "text" in data && typeof data.text === "string") {
-                remote += data.text;
-              }
-            }
+            remote += committed(frame);
           } else {
             const data = new DataView(frame);
             if (data.getUint8(1) === 4 && data.getUint8(2) === 1) {
@@ -234,6 +255,7 @@ it("sends each password fill exactly once across delayed input control, replacem
     }),
   );
 });
+
 function records(wire: Array<string | ArrayBuffer>, tag: number) {
   return wire.flatMap((frame) => {
     if (typeof frame === "string") {
@@ -358,6 +380,118 @@ it("leaves no drag, tap, key or sticky modifier from an interrupted desktop on t
           ]);
         } finally {
           stop();
+        }
+      },
+    ),
+  );
+});
+
+it("taps the shown desktop pixel and focuses only an editable field, never a letterbox margin", async () => {
+  const pane = fc.integer({ min: 128, max: 1600 });
+  const fraction = fc.nat(999).map((n) => (n + 0.5) / 1000);
+  await fc.assert(
+    fc.asyncProperty(
+      pane,
+      pane,
+      fc.integer({ min: 1, max: 6 }),
+      fraction,
+      fraction,
+      async (width, height, scale, x, y) => {
+        const { canvas, wire, ready, control, stop } = desktop(false, width, height, scale);
+        try {
+          await ready();
+          canvas.focus();
+          control().dispatchEvent(
+            new MessageEvent("message", {
+              data: JSON.stringify({
+                type: "desktop-fields",
+                width: 3200,
+                height: 1800,
+                rects: [[800, 450, 1600, 900]],
+              }),
+            }),
+          );
+          const event = {
+            pointerType: "touch",
+            pointerId: 1,
+            clientX: x * width,
+            clientY: y * height,
+          };
+          const down = new PointerEvent("pointerdown", event);
+          canvas.dispatchEvent(down);
+          canvas.dispatchEvent(new PointerEvent("pointerup", event));
+          const fit = scale * Math.min(width / 1600, height / 900);
+          const u = 0.5 + (down.clientX - width / 2) / (1600 * fit);
+          const v = 0.5 + (down.clientY - height / 2) / (900 * fit);
+          if (u < 0 || u > 1 || v < 0 || v > 1) {
+            expect(records(wire, 2)).toHaveLength(0);
+          } else {
+            expect(records(wire, 2).map((b) => b.getUint8(2))).toEqual([1, 0]);
+            const [position] = records(wire, 1);
+            if (!position) {
+              throw new Error("Missing pointer position");
+            }
+            expect(position.getUint32(4, true) / 65_535).toBeCloseTo(u, 4);
+            expect(position.getUint32(8, true) / 65_535).toBeCloseTo(v, 4);
+          }
+          expect(document.activeElement?.matches("input")).toBe(
+            u >= 0.25 && u < 0.75 && v >= 0.25 && v < 0.75,
+          );
+        } finally {
+          stop();
+        }
+      },
+    ),
+  );
+});
+
+it("accepts only the latest paste at the same focus, without splitting a character or writing the remote clipboard", async () => {
+  const order = fc.shuffledSubarray([0, 1, 2], { minLength: 3 });
+  await fc.assert(
+    fc.asyncProperty(
+      order,
+      fc.constantFrom("same", "tab", "refocus"),
+      fc.nat(2000),
+      async (arrivals, focus, n) => {
+        const { session, wire, grant, ready, stop } = desktop();
+        const reads: Array<PromiseWithResolvers<string>> = [];
+        const text = `x${"北🚲".repeat(n)}e\u0301`;
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            readText() {
+              const call = Promise.withResolvers<string>();
+              reads.push(call);
+              return call.promise;
+            },
+          },
+        });
+        try {
+          await ready();
+          for (const _ of arrivals) {
+            session.paste();
+          }
+          grant();
+          expect(reads).toHaveLength(arrivals.length);
+          if (focus === "tab") {
+            session.tapKey(15);
+          }
+          if (focus === "refocus") {
+            document.querySelector("input")?.blur();
+            session.type();
+            grant();
+          }
+          for (const i of arrivals) {
+            reads[i]?.resolve(i === reads.length - 1 ? text : "superseded");
+            await Promise.resolve();
+          }
+          await setImmediate();
+          expect(
+            wire.map((frame) => (typeof frame === "string" ? committed(frame) : "")).join(""),
+          ).toBe(focus === "same" ? text : "");
+        } finally {
+          stop();
+          Reflect.deleteProperty(navigator, "clipboard");
         }
       },
     ),
