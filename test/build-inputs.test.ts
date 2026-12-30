@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { isJsonObject, parseJsonObject } from "../src/parse";
@@ -58,4 +62,45 @@ it("pins the base image and verifies hashes in container-speech", () => {
     expect(base).toMatch(/@sha256:[0-9a-f]{64}(?: AS \w+)?$/);
   }
   expect(dockerfile).toMatch(/sha256sum -c/);
+});
+
+it("fails the speech image build on a bad download even when the last model is valid", () => {
+  const dockerfile = readFileSync(
+    resolve(import.meta.dirname, "../container-speech/Dockerfile"),
+    "utf8",
+  );
+  const command = dockerfile
+    .replaceAll("\\\n", "")
+    .split("\n")
+    .find((line) => line.startsWith("RUN ") && line.includes("/tmp/models.txt"));
+  if (!command) {
+    throw new Error("Missing model installation step");
+  }
+  const dir = mkdtempSync(resolve(tmpdir(), "speech-"));
+  try {
+    const model = resolve(dir, "model");
+    writeFileSync(model, "model");
+    const url = pathToFileURL(model).href;
+    const sha = createHash("sha256").update("model").digest("hex");
+    const run = (first: string) => {
+      writeFileSync(resolve(dir, "models.txt"), `${first}\n${sha} last ${url}\n`);
+      return spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          command
+            .slice(4)
+            .replaceAll("/opt/pi-speech/models", '"$root/models"')
+            .replaceAll("/tmp/models.txt", '"$root/models.txt"'),
+        ],
+        { cwd: dir, env: { ...process.env, root: dir }, encoding: "utf8" },
+      );
+    };
+    const valid = run(`${sha} first ${url}`);
+    expect(valid.status, valid.stderr).toBe(0);
+    expect(run(`${"0".repeat(64)} first ${url}`).status).toBeGreaterThan(0);
+    expect(run(`${sha} first ${url}.missing`).status).toBeGreaterThan(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
