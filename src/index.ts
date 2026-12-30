@@ -716,7 +716,10 @@ async function answerApi(
         return json({ error: "POST /projects or PUT /projects/:id with a JSON object" }, 400);
       }
       const change: ProjectChange = {};
-      if (typeof body["name"] === "string") {
+      if (body["name"] !== undefined) {
+        if (typeof body["name"] !== "string") {
+          return json({ error: "a project name must be text" }, 400);
+        }
         change.name = body["name"];
       }
       if (body["sharing"] !== undefined) {
@@ -736,11 +739,20 @@ async function answerApi(
         }
         change.repo = opened.project.repo;
       } else if (body["repo"] !== undefined) {
+        if (body["repo"] !== null && typeof body["repo"] !== "string") {
+          return json({ error: "a repository is owner/name, or null for none" }, 400);
+        }
         change.repo = null;
       }
-      if (change.sharing !== undefined && change.sharing !== null && change.sharing !== "private") {
-        await directory.addSharer(owner);
-      }
+      const share = async () => {
+        if (
+          change.sharing !== undefined &&
+          change.sharing !== null &&
+          change.sharing !== "private"
+        ) {
+          await directory.addSharer(owner);
+        }
+      };
       if (id === undefined) {
         const { name, repo, sharing } = change;
         const added = await control.addProject({
@@ -748,15 +760,21 @@ async function answerApi(
           ...(typeof repo === "string" && { repo }),
           ...(typeof sharing === "string" && { sharing }),
         });
-        return "error" in added ? json(added, 400) : json(added, 201);
+        if ("error" in added) {
+          return json(added, 400);
+        }
+        await share();
+        return json(added, 201);
       }
       const changed = await control.changeProject(id, change);
       if (changed === undefined) {
         return json({ error: "no such project" }, 404);
       }
-      return "error" in changed
-        ? json(changed, 400)
-        : json({ ...changed.project, changedAgents: changed.agents });
+      if ("error" in changed) {
+        return json(changed, 400);
+      }
+      await share();
+      return json({ ...changed.project, changedAgents: changed.agents });
     }
     if (parts[0] === "workspace" && parts.length === 1) {
       if (request.method === "PUT") {
@@ -1776,8 +1794,12 @@ async function answerApi(
           project = opened.project;
           spawnInput.repo = project.repo;
         }
+        const files = await filesOf(body, control, owner);
+        if (files === undefined) {
+          return json({ error: "no such file" }, 400);
+        }
         if (task === undefined) {
-          if (project === undefined) {
+          if (project === undefined || files.length > 0) {
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
@@ -1787,10 +1809,6 @@ async function answerApi(
           });
           await startIdleAgent(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
-        }
-        const files = await filesOf(body, control, owner);
-        if (files === undefined) {
-          return json({ error: "no such file" }, 400);
         }
         const first: FirstMessage = {};
         if (project !== undefined) {
@@ -2162,11 +2180,6 @@ async function answerApi(
         }
         if (files.length > 0) {
           envelope.files = files;
-          await reached.control.bindFiles(
-            agentRecord.owner,
-            files.map((file) => file.id),
-            id,
-          );
         }
         let receipt;
         try {
@@ -2176,6 +2189,13 @@ async function answerApi(
             return json({ error: QUESTION_CLOSED }, 409);
           }
           throw error;
+        }
+        if (receipt.accepted && files.length > 0) {
+          await reached.control.bindFiles(
+            agentRecord.owner,
+            files.map((file) => file.id),
+            id,
+          );
         }
         if (body["sendsDraft"] === true) {
           const revision = body["draftRevision"];
@@ -2475,7 +2495,6 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
 
-/** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 /** The files `body` names in `files`; undefined when one is not there. */
 async function filesOf(
   body: JsonObject,
@@ -2484,13 +2503,11 @@ async function filesOf(
   },
   owner: string,
 ): Promise<Array<FileRef> | undefined> {
-  const ids = Array.isArray(body["files"]) ? body["files"] : [];
-  return ids.length === 0
-    ? []
-    : control.fileRefs(
-        owner,
-        ids.filter((id) => typeof id === "string"),
-      );
+  const { files = [] } = body;
+  if (!Array.isArray(files) || !files.every((id) => typeof id === "string")) {
+    return undefined;
+  }
+  return files.length === 0 ? [] : control.fileRefs(owner, files);
 }
 
 const EXPECTED_OBJECT = new Error("Expected a JSON object.");
