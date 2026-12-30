@@ -77,7 +77,6 @@ import type { Shot } from "./pictures.tsx";
 import { FileLink } from "./file-link.tsx";
 import { sizeText } from "./file-text.ts";
 import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
-import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
 import type { Sending } from "./sending.ts";
 import { arrivedFile, attachmentUrl, useUploads } from "./uploads.ts";
@@ -690,6 +689,7 @@ export function Said({
 }) {
   const [showsActs, setShowsActs] = useState(false);
   const marks = marksOf(files);
+  const seen = new Map<string, number>();
   return (
     <div
       className="said"
@@ -712,7 +712,7 @@ export function Said({
           <blockquote key={index}>{words}</blockquote>
         ) : (
           <p key={index}>
-            <MarkedWords agent={agent} words={words} marks={marks} />
+            <MarkedWords agent={agent} pieces={piecesOf(words, marks, seen)} />
           </p>
         ),
       )}
@@ -829,15 +829,13 @@ export function Leaving({ agent, one }: { agent: string; one: Sending }) {
 /** Words with the pictures and files that stand between them. */
 function MarkedWords({
   agent,
-  words,
-  marks,
+  pieces,
 }: {
   agent: string | undefined;
-  words: string;
-  marks: FileMarks;
+  pieces: ReadonlyArray<string | TimelineFile>;
 }) {
   const urlOf = useFileUrl(agent);
-  return piecesOf(words, marks).map((piece, index) => {
+  return pieces.map((piece, index) => {
     if (typeof piece === "string") {
       return piece;
     }
