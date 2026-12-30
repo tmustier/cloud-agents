@@ -1,7 +1,12 @@
+import { DatabaseSync } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { parseJobSpec } from "../src/job-spec.ts";
 import { fake, nodeState, objects } from "./node-worker.ts";
+import type { Control } from "./node-worker.ts";
+import { answerJobs } from "../src/jobs-api.ts";
 import { Job } from "../src/job.ts";
+import { nodeSql } from "./node-sql.ts";
 import { fc } from "./property.ts";
 
 const minute = 60_000;
@@ -26,10 +31,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+function fixture(files?: unknown) {
   vi.setSystemTime(origin);
   Object.assign(objects, { JobEgress: () => ({}) });
-  const ctx = nodeState("example");
+  const database = new DatabaseSync(":memory:");
+  const ctx = nodeState("example", nodeSql(database));
   const query = ctx.storage.sql.exec.bind(ctx.storage.sql);
   Object.assign(ctx.storage.sql, {
     exec: (statement: string, ...bindings: Array<string | number | null>) => {
@@ -88,9 +94,12 @@ function fixture() {
     },
   };
   Object.assign(ctx, { container });
-  const open = () => new Job(ctx, fake<Env>({}));
+  const open = () => new Job(ctx, fake<Env>({ OWNER: "ada", FILES: files }));
   let job = open();
   return {
+    [Symbol.dispose]() {
+      database.close();
+    },
     get job() {
       return job;
     },
@@ -121,7 +130,7 @@ it("every manual start has its own receipt, newest first, even if the clock repe
     fc.asyncProperty(
       fc.array(fc.tuple(jump, jump, fc.boolean()), { minLength: 1, maxLength: 8 }),
       async (runs) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", { ...spec, enabled: false });
         const receipts: Array<string> = [];
         let elapsed = 0;
@@ -160,7 +169,7 @@ it("a failed launch gets a minute to appear and a lost run one retry, even after
       late,
       fc.boolean(),
       async (delay, age, retryDelay, failStart) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", spec);
         f.container.failStart = failStart;
         await f.deliver(delay);
@@ -195,7 +204,7 @@ it("a checkpoint survives reconfiguration and restart until the requested retry 
       fc.nat(10 * minute),
       fc.constantFrom("retry", "stop", "disable"),
       async (offset, delay, action) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", spec);
         await f.job.runNow();
         const retry = origin + offset;
@@ -245,7 +254,7 @@ it("a late or repeated alarm starts once, polls through errors and keeps the res
       fc.constantFrom("none", "before", "after"),
       fc.boolean(),
       async (delay, [code, outcome], failures, destroyError, restart) => {
-        const f = fixture();
+        using f = fixture();
         const c = f.container;
         await f.job.configure("ada", spec);
         expect(f.alarm).toBe(origin + hour);
@@ -310,7 +319,7 @@ it("only runs started in the current UTC month consume its budget, across forwar
       fc.integer({ min: 1, max: hour }),
       fc.boolean(),
       async (month, duration, backwards) => {
-        const f = fixture();
+        using f = fixture();
         const at = (offset: number) => Date.UTC(2026, month + offset, 15);
         vi.setSystemTime(at(0));
         await f.job.configure("ada", { ...spec, maxMinutes: 60, maxHoursPerMonth: 1 });
@@ -335,5 +344,174 @@ it("only runs started in the current UTC month consume its budget, across forwar
         expect(f.container.starts).toBe(starts + 1);
       },
     ),
+  );
+});
+
+const logKey = (id: string) => `jobs/ada/example/${id}.log`;
+const cleanup = fc.record({
+  beforeFailure: fc.nat(5),
+  restart: fc.boolean(),
+  byAlarm: fc.boolean(),
+  delay: late,
+});
+it("delete stops first, stays visible through failed cleanup, and resumes on another delete or alarm", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 5 }),
+      fc.constantFrom("idle", "running", "deferred"),
+      fc.array(cleanup, { minLength: 1, maxLength: 5 }),
+      fc.boolean(),
+      async (count, state, attempts, repeat) => {
+        const logs = new Set<string>();
+        let budget = 0;
+        let attempted = 0;
+        let registered = true;
+        let controlFails = false;
+        using f = fixture({
+          async delete(key: string) {
+            attempted++;
+            if (budget-- === 0) {
+              throw new Error("R2 unavailable");
+            }
+            logs.delete(key);
+          },
+          get: async (key: string) => (logs.has(key) ? { body: key } : null),
+        });
+        const control = {
+          jobNames: async () => (registered ? [spec.name] : []),
+          registerJob() {
+            registered = true;
+          },
+          async removeJob(name: string) {
+            if (controlFails) {
+              throw new Error("Control restarting");
+            }
+            if (name === spec.name) {
+              registered = false;
+            }
+          },
+        };
+        objects.Control.getByName.mockClear().mockReturnValue(fake<Control>(control));
+        Object.assign(objects, { Job: { getByName: () => f.job } });
+        const call = (method: string, path = "") => {
+          const url = new URL(`https://example.test/jobs/${spec.name}${path}`);
+          return answerJobs(
+            new Request(url, { method, body: method === "PUT" ? JSON.stringify(spec) : undefined }),
+            url,
+            "ada",
+            fake<DurableObjectStub<Control>>(control),
+          );
+        };
+        await f.job.configure("ada", spec);
+        for (let i = 1; i <= count; i++) {
+          vi.setSystemTime(origin + i);
+          const { id } = await f.job.runNow();
+          if (id === undefined) {
+            throw new Error("run refused");
+          }
+          logs.add(logKey(id));
+          if (i < count || state === "idle") {
+            await f.job.stopRun();
+          } else if (state === "deferred") {
+            f.container.exit = "79";
+            f.container.marker = String(origin + hour);
+            await f.deliver();
+          }
+        }
+        for (const [index, attempt] of attempts.entries()) {
+          const before = logs.size;
+          budget = attempt.beforeFailure % before;
+          const expected = before - budget;
+          const previous = attempted;
+          if (attempt.restart) {
+            f.restart();
+          }
+          if (index > 0 && attempt.byAlarm) {
+            await f.deliver(attempt.delay);
+          } else {
+            expect((await call("DELETE")).status).toBe(202);
+          }
+          expect(attempted).toBeGreaterThan(previous);
+          expect(logs.size).toBe(expected);
+          expect(registered).toBe(true);
+          expect(f.container.running).toBe(false);
+          expect(f.alarm).toBeGreaterThan(Date.now());
+          expect(await (await call("GET")).json()).toMatchObject({
+            deleting: true,
+            spec: { enabled: false },
+          });
+          const status = f.job.status();
+          expect(status?.nextRunAt).toBeUndefined();
+          expect(new Set(status?.runs.map(({ id }) => logKey(id)))).toEqual(logs);
+          const recent = status?.runs[0];
+          if (recent === undefined) {
+            throw new Error("remaining log missing");
+          }
+          expect(await (await call("GET", `/log?run=${recent.id}`)).text()).toBe(logKey(recent.id));
+          expect((await call("PUT")).status).toBe(409);
+          expect((await call("POST", "/run")).status).toBe(409);
+          expect(f.container.starts).toBe(count);
+        }
+        budget = logs.size;
+        controlFails = true;
+        await f.deliver();
+        expect(logs.size).toBe(0);
+        expect(f.alarm).toBeGreaterThan(Date.now());
+        controlFails = false;
+        f.restart();
+        if (repeat) {
+          expect((await call("DELETE")).status).toBe(200);
+        } else {
+          await f.deliver();
+        }
+        expect(registered).toBe(false);
+        expect(f.job.status()).toBeUndefined();
+        expect(f.alarm).toBeUndefined();
+        expect((await call("GET")).status).toBe(404);
+        await f.fire(Date.now() + hour);
+        expect(f.container.starts).toBe(count);
+        expect((await call("PUT")).status).toBe(200);
+      },
+    ),
+  );
+});
+
+it("deletes racing completion wait for one shutdown and do not delete a log twice", async () => {
+  await fc.assert(
+    fc.asyncProperty(ending, fc.integer({ min: 1, max: 5 }), async ([code], copies) => {
+      const steps: Array<string> = [];
+      using f = fixture({
+        async delete() {
+          steps.push("delete");
+        },
+      });
+      objects.Control.getByName.mockClear().mockReturnValue(
+        fake<Control>({
+          async removeJob() {
+            steps.push("unregister");
+          },
+        }),
+      );
+      const release = Promise.withResolvers<void>();
+      f.container.destroy = async () => {
+        steps.push("destroy");
+        await release.promise;
+        f.container.running = false;
+      };
+      await f.job.configure("ada", spec);
+      await f.job.runNow();
+      f.container.exit = String(code);
+      const poll = f.deliver();
+      await setImmediate();
+      const deleting = Array.from({ length: copies }, () => f.job.remove());
+      await setImmediate();
+      expect(steps).toEqual(["destroy"]);
+      expect(f.job.status()).toMatchObject({ deleting: true, spec: { enabled: false } });
+      release.resolve();
+      await poll;
+      expect(await Promise.all(deleting)).toEqual(deleting.map(() => true));
+      expect(steps).toEqual(["destroy", "delete", "unregister"]);
+      expect(f.alarm).toBeUndefined();
+    }),
   );
 });

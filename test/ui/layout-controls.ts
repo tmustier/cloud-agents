@@ -76,10 +76,15 @@ export function checkControls(): Array<string> {
         ".diff .number, .days button, [role=textbox], textarea, input:not([type=checkbox],[type=radio])",
       );
     const label = control.closest("label");
+    const region = control.matches("input[type=checkbox],input[type=radio]")
+      ? (label ?? control)
+      : control;
+    bringIntoView(region);
+    const rect = region.getBoundingClientRect();
     const at = (cx: number, cy: number) => {
       // Chrome tests a one-pixel square down and right of the supplied point.
-      const x = Math.floor(cx);
-      const y = Math.floor(cy);
+      const x = rect.width >= finger ? cx - 0.5 : Math.floor(cx);
+      const y = rect.height >= finger ? cy - 0.5 : Math.floor(cy);
       let hit = document.elementFromPoint(x, y);
       if (hit?.closest(".to-end")) {
         const scroll = control.closest(".chat > .scroll");
@@ -93,11 +98,6 @@ export function checkControls(): Array<string> {
         button === control || (button === null && label?.control === control && label.contains(hit))
       );
     };
-    const region = control.matches("input[type=checkbox],input[type=radio]")
-      ? (label ?? control)
-      : control;
-    bringIntoView(region);
-    const rect = region.getBoundingClientRect();
     const middleX = rect.x + rect.width / 2;
     const middleY = rect.y + rect.height / 2;
     let reachable = false;

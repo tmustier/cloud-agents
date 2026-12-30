@@ -333,6 +333,7 @@ export function Views({
               key={label}
               type="button"
               className="view"
+              data-wide={ratio > 1 || undefined}
               style={style}
               aria-current={index === look}
               aria-disabled={index === look && shows === undefined}

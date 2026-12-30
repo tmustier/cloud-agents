@@ -18,7 +18,7 @@ import {
 } from "./connector-forms.tsx";
 import { addedConnection, isListed, withoutCounts, withState } from "./connector-rows.ts";
 import type { Connection } from "./connector-rows.ts";
-import { go, useAction, useAnswer } from "./hooks.ts";
+import { go, useAction, useAnswer, useStillHere } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { GitHub } from "./settings-keys.tsx";
 import { Act, Group, Item, ValueForm } from "./settings-part.tsx";
@@ -103,6 +103,7 @@ export function Connections({
   directory: Answered<Directory>;
   credentials: Answered<Array<CredentialSummary>>;
 }) {
+  const stillHere = useStillHere();
   const { value: rows, refresh } = connectors;
   const { value: directory = NO_SERVICES, problem: noDirectory } = services;
   const [needed, setNeeded] = useState<{ id: string; service: string; app: NeededApp } | undefined>(
@@ -159,6 +160,9 @@ export function Connections({
       throw new Error(error);
     }
     changed(row.id, (current) => withState(current, state), added);
+    if (!stillHere()) {
+      return;
+    }
     if (needsApp !== undefined) {
       setNeeded({ ...row, app: needsApp });
       return;
@@ -420,6 +424,7 @@ function Manage({
 
 /** Whether an email that its owner approves goes out through their own sign-in to Gmail. */
 function Sender({ id, address }: { id: string; address: string | undefined }) {
+  const stillHere = useStillHere();
   const [setup, setSetup] = useState<SenderSetup | undefined>(() => {
     const unsent = unsentApp();
     return unsent?.purpose === "send" && unsent.id === id ? unsent.setup : undefined;
@@ -429,6 +434,9 @@ function Sender({ id, address }: { id: string; address: string | undefined }) {
       ...(app !== undefined && { app }),
       returns: canComeBack,
     });
+    if (!stillHere()) {
+      return;
+    }
     if (authUrl !== undefined) {
       keepUnsentApp(undefined);
       location.assign(authUrl);

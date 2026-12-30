@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { ownerSignal } from "./owner.ts";
-import { dropUnsent, isStoredObject, putUnsent, unsentOf } from "./unsent.ts";
+import { ownerSignal, stillSignedInHere } from "./owner.ts";
+import { dropUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
 
 export type Reply = { text: string; own: boolean };
 
@@ -43,9 +43,15 @@ function listen(notify: () => void) {
 
 export const repliesTo = (agent: string): Replies => known().get(agent) ?? NONE;
 
-/** Keeps what `change` makes of the replies to `agent`, for the chat, for Focus and for after a reload. */
-export function changeReplies(agent: string, change: (before: Replies) => Replies): void {
-  const next = change(repliesTo(agent));
+function onDevice(agent: string): Replies {
+  const current = unsentAt(KIND + agent);
+  return isReplies(current) ? current : NONE;
+}
+
+function store(agent: string, next: Replies): void {
+  if (!stillSignedInHere()) {
+    return;
+  }
   const isEmpty =
     next.at === undefined &&
     [next.picked, next.looks, next.words].every((part) => Object.keys(part).length === 0);
@@ -59,6 +65,44 @@ export function changeReplies(agent: string, change: (before: Replies) => Replie
   for (const listener of listeners) {
     listener();
   }
+}
+
+type ByQuestion<T> = Readonly<Record<string, T>>;
+
+function applyChanges<T>(
+  current: ByQuestion<T>,
+  before: ByQuestion<T>,
+  next: ByQuestion<T>,
+): ByQuestion<T> {
+  if (next === before) {
+    return current;
+  }
+  const merged = new Map(Object.entries(current));
+  for (const id of Object.keys(before)) {
+    if (!Object.hasOwn(next, id)) {
+      merged.delete(id);
+    }
+  }
+  for (const [id, value] of Object.entries(next)) {
+    if (!Object.hasOwn(before, id) || before[id] !== value) {
+      merged.set(id, value);
+    }
+  }
+  return Object.fromEntries(merged);
+}
+
+/** Applies only this tab's changes, preserving independent answers written elsewhere. */
+export function changeReplies(agent: string, change: (before: Replies) => Replies): void {
+  const before = repliesTo(agent);
+  const next = change(before);
+  const current = onDevice(agent);
+  const at = before.at === next.at ? current.at : next.at;
+  store(agent, {
+    ...(at !== undefined && { at }),
+    picked: applyChanges(current.picked, before.picked, next.picked),
+    looks: applyChanges(current.looks, before.looks, next.looks),
+    words: applyChanges(current.words, before.words, next.words),
+  });
 }
 
 const only = (
@@ -77,7 +121,10 @@ const only = (
 
 /** Forgets the replies to the questions `ids`, which were sent or are closed. */
 export function forgetReplies(agent: string, ids: ReadonlyArray<string>): void {
-  changeReplies(agent, (before) => only(before, (id) => !ids.includes(id)));
+  store(
+    agent,
+    only(onDevice(agent), (id) => !ids.includes(id)),
+  );
 }
 
 /** The replies to `agent`, and what changes them, which keeps none to a question that is not among the `open` ones. */

@@ -4,6 +4,8 @@ import { formatError } from "../src/parse.ts";
 
 type Call = { method: string; path: string; body?: unknown };
 
+const signal = new AbortController().signal;
+
 /** Runs one invocation against a stand-in Worker and captures the two output streams separately. */
 export async function cli(
   argv: Array<string>,
@@ -15,16 +17,18 @@ export async function cli(
   const err: Array<string> = [];
   vi.stubEnv("CLOUD_AGENTS_URL", origin);
   vi.stubEnv("CLOUD_AGENTS_TOKEN", "example");
+  vi.stubGlobal("AbortSignal", { timeout: () => signal });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     const call = { method: init.method ?? "GET", path: url.slice(origin.length), body };
     requests.push(call);
     return answer(call);
   });
-  const stdout = vi.spyOn(console, "log").mockImplementation((line) => void out.push(String(line)));
-  const stderr = vi
-    .spyOn(console, "error")
-    .mockImplementation((line) => void err.push(String(line)));
+  vi.stubGlobal("console", {
+    ...console,
+    log: (line: unknown) => out.push(String(line)),
+    error: (line: unknown) => err.push(String(line)),
+  });
   const previous = process.exitCode;
   process.exitCode = 0;
   try {
@@ -35,8 +39,6 @@ export async function cli(
     return { requests, out, err, code: 1 };
   } finally {
     process.exitCode = previous;
-    stdout.mockRestore();
-    stderr.mockRestore();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }

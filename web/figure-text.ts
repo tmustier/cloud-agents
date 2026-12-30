@@ -1,5 +1,6 @@
 const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const percent = new Intl.NumberFormat("en", { style: "percent" });
 const dayName = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",
   day: "numeric",
@@ -17,7 +18,7 @@ export const costText = (spent: number): string =>
     : dollars.format(spent);
 
 export const percentText = (share: number | undefined): string =>
-  share === undefined ? "–" : `${share > 0 && share < 0.01 ? "<1" : Math.round(share * 100)}%`;
+  share === undefined ? "–" : share > 0 && share < 0.01 ? "<1%" : percent.format(share);
 
 /** `2026-12-25` as Fri 25 Dec. */
 export const dayText = (day: string): string => dayName.format(Date.parse(day)).replace(",", "");

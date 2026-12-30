@@ -6,6 +6,8 @@
  */
 {
   const KEYBOARD_PX = 396;
+  // agent-default (not a user rule): 2026-12-30 — take half the height on its side, as in the portrait measurements.
+  const SIDEWAYS_SHARE = 0.5;
   const OPENS_MS = 100;
   const SLOP_PX = 10;
   const SPEED_MS = 50;
@@ -65,8 +67,10 @@
   const viewport = window.visualViewport;
   let covered = 0;
   let pushed = 0;
+  let reported;
+  let sideways = window.innerWidth > window.innerHeight;
   Object.defineProperties(viewport, {
-    height: { get: () => window.innerHeight - covered },
+    height: { get: () => reported ?? window.innerHeight - covered },
     offsetTop: { get: () => pushed },
     pageTop: { get: () => pushed },
   });
@@ -82,13 +86,27 @@
 
   const follow = () =>
     setTimeout(() => {
-      const next = document.activeElement?.matches(WRITTEN) === true ? KEYBOARD_PX : 0;
+      const size = sideways ? Math.round(window.innerHeight * SIDEWAYS_SHARE) : KEYBOARD_PX;
+      const next = document.activeElement?.matches(WRITTEN) === true ? size : 0;
       if (next !== covered) {
         covered = next;
         push(pushed);
         viewport.dispatchEvent(new Event("resize"));
       }
     }, OPENS_MS);
+  window.addEventListener("resize", () => {
+    const turned = window.innerWidth > window.innerHeight;
+    if (sideways !== turned) {
+      sideways = turned;
+      window.dispatchEvent(new Event("orientationchange"));
+    }
+    follow();
+  });
+  // https://bugs.webkit.org/show_bug.cgi?id=323322 — what WebKit reports after a turn can differ from what is covered.
+  window.addEventListener("report-room", ({ detail }) => {
+    reported = detail;
+    viewport.dispatchEvent(new Event("resize"));
+  });
   document.addEventListener("focusin", follow);
   document.addEventListener("focusout", follow);
 

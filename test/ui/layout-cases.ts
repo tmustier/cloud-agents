@@ -1,6 +1,7 @@
 import process from "node:process";
 import { fc } from "../property.ts";
 import { SCREENS } from "./screens.ts";
+import { lists } from "./layout-data.ts";
 import type { Screen } from "./screens.ts";
 
 export type Answers =
@@ -81,7 +82,17 @@ const sample = fc.record({
 
 export async function examples(): Promise<Array<Example>> {
   const all: Array<Example> = [];
-  const screens = [...SCREENS, ...more, ...phone];
+  const screens: Array<Screen> = [
+    ...SCREENS,
+    ...more,
+    ...phone,
+    {
+      name: "Folded group",
+      path: "/",
+      open: click('.group[data-section="working"] h2 button'),
+      shows: '.group[data-section="working"] .marks > .sign',
+    },
+  ];
   const generated = (
     await fc.sample(sample, {
       numRuns: screens.length,
@@ -127,20 +138,19 @@ export async function examples(): Promise<Array<Example>> {
       scheme,
       scale: 1.25,
     });
+    if (screen.path === "/settings/secrets") {
+      all.push({ ...narrow, scale: 1.25 });
+    }
+    if (screen.path === "/settings/platform" || screen.path === "/settings/secrets") {
+      all.push({ ...narrow, width: 1200, height: 320, scale: 1.25 });
+    }
+    if (screen.path === "/focus") {
+      all.push({ ...narrow, width: 390, height: 320, scale: 1.25 });
+    }
     if (screen.open !== undefined) {
       continue;
     }
-    if (
-      [
-        "/",
-        "/scheduled",
-        "/archive",
-        "/focus",
-        "/a/works/changes",
-        "/a/works/agents",
-        "/settings",
-      ].includes(screen.path)
-    ) {
+    if (lists.has(screen.path)) {
       all.push({ ...narrow, answers: "empty" }, { ...large, answers: "one" });
     }
     if (

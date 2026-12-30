@@ -66,12 +66,21 @@ async function issuesWith(number: number): Promise<Array<JsonObject>> {
   }
 }
 
-/** Whether the checkout has `commit`. */
-const has = (commit: string): boolean =>
-  spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"]).status === 0;
+const isIn = (commit: string, revision: string): boolean =>
+  spawnSync("git", ["merge-base", "--is-ancestor", commit, revision]).status === 0;
 
-/** What GitHub knows of the case called `title`: its open issue, else its latest. */
-async function known(title: string, among: ReadonlyArray<JsonObject>): Promise<Known> {
+/** The commit that a receipt of `check-run.ts` was on, or the one here if a rebase dropped it. */
+function testedAt(receipt: string): string {
+  const commit = /^\S+ ([\da-f]{40})/.exec(receipt)?.[1];
+  return commit !== undefined && isIn(commit, commit) ? commit : "HEAD";
+}
+
+/** What GitHub knows of the case called `title`, which failed at `revision`: its open issue, else its latest. */
+async function known(
+  title: string,
+  among: ReadonlyArray<JsonObject>,
+  revision = "HEAD",
+): Promise<Known> {
   const same = among.filter(
     (issue) => issue["title"] === title && issue["state_reason"] !== "duplicate",
   );
@@ -97,10 +106,10 @@ async function known(title: string, among: ReadonlyArray<JsonObject>): Promise<K
     };
   }
   const closed = (await all(`issues/${number}/events?per_page=100`)).findLast(
-    (event) => event["event"] === "closed",
+    (event) => event["event"] === "closed" && typeof event["commit_id"] === "string",
   );
   const commit = closed?.["commit_id"];
-  return typeof commit === "string" && !has(commit)
+  return typeof commit === "string" && !isIn(commit, revision)
     ? { state: "fixed", number, url, commit }
     : { state: "back", number, url };
 }
@@ -118,7 +127,7 @@ export function told(title: string, of: Known): string {
       return `${title}\n  #${of.number}, seen by ${of.seenBy.length} ${of.seenBy.length === 1 ? "agent" : "agents"} since ${of.since}. ${who}: ${of.url}`;
     }
     case "fixed":
-      return `${title}\n  Fixed by ${of.commit.slice(0, 8)}, which this checkout doesn't have: ${of.url}`;
+      return `${title}\n  Fixed by ${of.commit.slice(0, 8)}, which the checkout that failed didn't have: ${of.url}`;
     case "back":
       return `${title}\n  #${of.number} was closed, and here it is again: ${of.url}`;
   }
@@ -209,7 +218,7 @@ async function report(
     `\`${receipt}\``,
     ...(note === undefined ? [] : ["", note]),
   ];
-  const now = await known(title, await issues());
+  const now = await known(title, await issues(), testedAt(receipt));
   if (now.state === "fixed") {
     say(told(title, now));
     return;

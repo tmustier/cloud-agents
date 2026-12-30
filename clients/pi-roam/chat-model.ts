@@ -807,18 +807,18 @@ export type Did = {
 	readonly failed: number;
 };
 
-const DID: Readonly<Record<string, "ran" | "read" | "edited">> = {
-	bash: "ran",
-	read: "read",
-	edit: "edited",
-	write: "edited",
-};
+const DID = new Map<string, "ran" | "read" | "edited">([
+	["bash", "ran"],
+	["read", "read"],
+	["edit", "edited"],
+	["write", "edited"],
+]);
 
 export function didOf(steps: readonly Step[]): Did {
 	const did = { ran: 0, read: 0, edited: 0, used: 0, failed: 0 };
 	for (const step of steps) {
 		if (step.kind !== "call") continue;
-		did[DID[step.name] ?? "used"]++;
+		did[DID.get(step.name) ?? "used"]++;
 		if (step.status === "failed") did.failed++;
 	}
 	return did;

@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { useMatching } from "./matching.ts";
 import { useSwipedResults } from "./swipe-results.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { parentOf } from "../clients/pi-roam/agent-tree.ts";
 import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { go, MODELS_PATH, newIn, useNarrow } from "./hooks.ts";
@@ -384,7 +385,7 @@ function Results({
       agent={agent}
       row={row}
       at={at}
-      starter={agent.parentId === undefined ? undefined : known.get(agent.parentId)?.name}
+      starter={parentOf(agents, agent.id)?.name}
     >
       {excerpt !== undefined && (
         <SearchDialog.ResultExcerpt>

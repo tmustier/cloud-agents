@@ -1,8 +1,10 @@
+import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fake, nodeState, objects } from "./node-worker.ts";
 import type { Agent, Control } from "./node-worker.ts";
 import { Sessions } from "../src/sessions-db.ts";
+import { nodeSql } from "./node-sql.ts";
 import { fc } from "./property.ts";
 
 const batch = fc.record({
@@ -22,7 +24,8 @@ it("one alarm answers every overlapping copy, including on failure; the next bat
   vi.spyOn(console, "log").mockImplementation(() => {});
   await fc.assert(
     fc.asyncProperty(fc.array(batch, { minLength: 1, maxLength: 5 }), async (batches) => {
-      const ctx = nodeState("sessions");
+      using database = new DatabaseSync(":memory:");
+      const ctx = nodeState("sessions", nodeSql(database));
       const open = () => new Sessions(ctx, fake<Env>({ OWNER: "ada" }));
       let sessions = open();
       for (const { arming, waiting, copying, fail, restart } of batches) {

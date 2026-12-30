@@ -344,6 +344,27 @@ export function Settings({
   );
 }
 
+function followPart(link: HTMLAnchorElement | null) {
+  const nav = link?.closest("nav");
+  if (!link || !nav) {
+    return;
+  }
+  const fit = new ResizeObserver(() => {
+    const item = link.getBoundingClientRect();
+    const area = nav.getBoundingClientRect();
+    if (item.top < area.top) {
+      nav.scrollTop += item.top - area.top;
+    } else if (item.bottom > area.bottom) {
+      nav.scrollTop += item.bottom - area.bottom;
+    }
+  });
+  fit.observe(nav);
+  for (const group of nav.children) {
+    fit.observe(group);
+  }
+  return () => fit.disconnect();
+}
+
 function Indexed({
   index,
   asked,
@@ -398,7 +419,12 @@ function Indexed({
                     const Icon = ICONS[one];
                     const count = counts[one] ?? 0;
                     return (
-                      <a key={one} className="item-head" {...linkTo(one)}>
+                      <a
+                        key={one}
+                        className="item-head"
+                        ref={part === one ? followPart : undefined}
+                        {...linkTo(one)}
+                      >
                         <Icon />
                         <span className="what">{SETTINGS_PARTS[one]}</span>
                         {count > 0 && <span className="value quiet">{count}</span>}

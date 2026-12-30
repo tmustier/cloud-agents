@@ -1,6 +1,8 @@
 // What each screen costs while nobody touches it: how often the page wakes up, what for, and what it asks the server.
-// npm run page:cost -- [--seconds 10] [--wide] [--json file] [--url http://localhost:4173] [path or "path => script"]...
-// Without --url it builds and serves the invented agents of scripts/preview-page.mjs. The script after => runs in the page first.
+// npm run page:cost -- [--seconds 10] [--wide] [--hidden] [--reduced] [--many 900] [--json file] [--url http://localhost:4173] [path or "path => script"]...
+// Without --url it builds and serves the invented agents of scripts/preview-page.mjs, --many of them. The script after => runs in the page first.
+// --hidden measures the page after its window was put away, --reduced as on a device set to reduce motion. "all cpu" is what every process of Chrome took together, the
+// one that draws included, before the trace starts; "drawn/s" is how many pictures a second went to the screen.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -14,6 +16,9 @@ const { values, positionals } = parseArgs({
   options: {
     seconds: { type: "string", default: "10" },
     wide: { type: "boolean", default: false },
+    hidden: { type: "boolean", default: false },
+    reduced: { type: "boolean", default: false },
+    many: { type: "string" },
     json: { type: "string" },
     url: { type: "string" },
   },
@@ -49,7 +54,14 @@ async function serve() {
   const page = spawn(
     process.execPath,
     [join(import.meta.dirname, "preview-page.mjs"), String(PAGE_PORT)],
-    { env: { ...process.env, PREVIEW_READABLE: "1" }, stdio: ["ignore", "pipe", "ignore"] },
+    {
+      env: {
+        ...process.env,
+        PREVIEW_READABLE: "1",
+        ...(values.many !== undefined && { PREVIEW_MANY: values.many }),
+      },
+      stdio: ["ignore", "pipe", "ignore"],
+    },
   );
   ended.push(() => page.kill());
   for await (const chunk of page.stdout) {
@@ -118,13 +130,18 @@ const tally = (items) =>
     .toSorted((one, other) => other.times - one.times);
 const sum = (events) => events.reduce((all, { dur = 0 }) => all + dur, 0) / 1000 / seconds;
 const each = (events) => events.length / seconds;
+const cpuSeconds = async () => {
+  const { processInfo } = await send("SystemInfo.getProcessInfo");
+  return processInfo.reduce((all, { cpuTime }) => all + cpuTime, 0);
+};
 const from = (frame) =>
   frame === undefined
     ? "?"
     : `${frame.functionName || "(anonymous)"} ${frame.url.split("/").at(-1)}:${frame.lineNumber}:${frame.columnNumber}`;
 
 async function measure(screen) {
-  const [path, script] = screen.split(" => ");
+  const [path, ...rest] = screen.split(" => ");
+  const script = rest.length > 0 ? rest.join(" => ") : undefined;
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const page = (method, params) => send(method, params, sessionId);
@@ -158,15 +175,37 @@ async function measure(screen) {
     mobile: !values.wide,
   });
   await page("Emulation.setTouchEmulationEnabled", { enabled: !values.wide });
+  if (values.reduced) {
+    await page("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+  }
   await page("Performance.enable");
   await page("Network.enable");
   await page("Page.enable");
-  await page("Page.navigate", { url: base + path });
+  await page("Page.navigate", { url: /^(?:data|about|https?):/.test(path) ? path : base + path });
   await sleep(SETTLE_MS);
   if (script !== undefined) {
     await evaluate(script);
     await sleep(SETTLE_MS / 2);
   }
+  if (values.hidden) {
+    const { windowId } = await send("Browser.getWindowForTarget", { targetId });
+    await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } });
+    for (const end = Date.now() + SETTLE_MS; ; await sleep(100)) {
+      if ((await evaluate("document.visibilityState")) === "hidden") {
+        break;
+      }
+      if (Date.now() > end) {
+        throw new Error("The page did not notice that it was put away");
+      }
+    }
+    await sleep(SETTLE_MS / 2);
+  }
+  const cpuBefore = await cpuSeconds();
+  await sleep(seconds * 1000);
+  const allCpu = ((await cpuSeconds()) - cpuBefore) * 1000;
   isMeasuring = true;
   await send("Tracing.start", {
     transferMode: "ReportEvents",
@@ -175,6 +214,7 @@ async function measure(screen) {
         "devtools.timeline",
         "disabled-by-default-devtools.timeline",
         "disabled-by-default-devtools.timeline.stack",
+        "disabled-by-default-devtools.timeline.frame",
       ],
     },
   });
@@ -207,6 +247,7 @@ async function measure(screen) {
     (event) => event.pid === pid && threads.get(`${event.pid} ${event.tid}`) !== "Compositor",
   );
   const named = (...names) => main.filter(({ name }) => names.includes(name));
+  const drawn = events.filter((event) => event.pid === pid && event.name === "DrawFrame");
   const installs = new Map(
     main.flatMap(({ name, args }) =>
       name === "TimerInstall" || name === "RequestAnimationFrame"
@@ -215,10 +256,12 @@ async function measure(screen) {
     ),
   );
   return {
-    screen: path + (script === undefined ? "" : " => …"),
+    screen: screen.replace(/ => .*/s, " => …"),
     stylesPerSecond: each(named("UpdateLayoutTree")),
     layoutsPerSecond: each(named("Layout")),
     paintsPerSecond: each(named("Paint")),
+    allCpuMsPerSecond: allCpu / seconds,
+    drawnPerSecond: each(drawn),
     busyMsPerSecond: sum(named("RunTask")),
     scriptMsPerSecond: sum(named("FunctionCall", "EvaluateScript")),
     styleMsPerSecond: sum(named("UpdateLayoutTree")),
@@ -248,6 +291,8 @@ const COLUMNS = [
   ["style/s", "stylesPerSecond"],
   ["layout/s", "layoutsPerSecond"],
   ["paint/s", "paintsPerSecond"],
+  ["all cpu", "allCpuMsPerSecond"],
+  ["drawn/s", "drawnPerSecond"],
   ["busy ms/s", "busyMsPerSecond"],
   ["script", "scriptMsPerSecond"],
   ["style", "styleMsPerSecond"],

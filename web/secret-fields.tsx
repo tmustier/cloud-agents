@@ -30,16 +30,23 @@ export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
 export function AskSwitch({
   isOn,
   isPending = false,
+  disabled = false,
   onChange,
 }: {
   isOn: boolean;
   isPending?: boolean;
+  disabled?: boolean;
   onChange: (isOn: boolean) => void;
 }) {
   return (
     <label className="switch">
       <span>Ask me each time</span>
-      <Switch.Root checked={isOn} disabled={isPending} onCheckedChange={(next) => onChange(next)}>
+      {isPending && (
+        <span className="quiet" role="status">
+          Saving…
+        </span>
+      )}
+      <Switch.Root checked={isOn} disabled={disabled} onCheckedChange={(next) => onChange(next)}>
         <Switch.Thumb />
       </Switch.Root>
     </label>

@@ -1,6 +1,8 @@
 import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
+import { prepareStop, recordStop } from "./agent-stop.ts";
+import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -36,7 +38,6 @@ import {
   Harness,
   recordUsage,
   hook,
-  InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -60,7 +61,7 @@ import type {
   SubmissionId,
   Wake,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
@@ -99,6 +100,7 @@ import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf, isHeaderValue } from "./content-type";
+import { isLivePage } from "./live-page";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { pictureSize } from "./picture-size";
@@ -280,7 +282,8 @@ import { describeSchedule, parseNewSchedule } from "./schedule";
 import type { NewSchedule, Schedule } from "./schedule";
 import { Schedules } from "./schedules";
 import { PI_SENDERS, withoutSender } from "./pi-session/input";
-import type { Choice, SessionConnection } from "./pi-session/session-host";
+import type { Choice, SessionSource } from "./pi-session/session-host";
+import { PiConnections } from "./pi-session/connections";
 import {
   deriveAgentRunState,
   deriveChildRequestId,
@@ -319,7 +322,6 @@ import {
   toTimelineEntries,
   toTimelineEntry,
   toTimelinePage,
-  toUnread,
 } from "./timeline-view";
 import type { TimelineCursor, UnreadMessage } from "./timeline-view";
 import { REVISION } from "./revision";
@@ -447,6 +449,12 @@ export const ChildResult = defineSignal({
     reason: opt(str()),
   }),
 });
+
+type Admission = Pick<MessageEnvelope, "owner" | "source" | "replyTo" | "text"> & {
+  operationId: string;
+  byOwner: boolean;
+  closed: Array<string>;
+};
 
 export type ModelRef = { provider: string; modelId: string };
 
@@ -734,7 +742,7 @@ export class Agent extends DurableObject<Env> {
   #compaction: CompactionSettings = {};
   /** Has a provider of models heed what is this conversation's. */
   #wrapProvider: (provider: Provider) => Provider = (provider) => provider;
-  #piSession: SessionConnection | undefined;
+  readonly #piConnections = new PiConnections();
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
   #imageStore: SqlImageStore | undefined;
@@ -1488,6 +1496,9 @@ export class Agent extends DurableObject<Env> {
         const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
         rememberFailure(live?.runFailure);
         await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
+        await recordStop(pi);
+        await this.#finishRetry(pi);
+        await this.#recoverAdmission();
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -2123,31 +2134,60 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  /** The file at `path` on the agent's machine, or why there is none to send. */
-  async #fileAt(
+  async #readFile<T>(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
-    api?: Parameters<ToolRegistration["execute"]>[1],
-  ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
+    api: Parameters<ToolRegistration["execute"]>[1] | undefined,
+    read: (env: ExecutionEnv) => Promise<Result<T, FileError>>,
+  ): Promise<Result<T, FileError>> {
     await this.#sandboxReady();
     await this.#bringAttachments(path, context);
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
     const env = this.#executionEnv();
-    let read = await env.readBinaryFile(path, context);
+    const result = await read(env);
     if (
-      !read.ok &&
-      read.error.code === "not_found" &&
+      !result.ok &&
+      result.error.code === "not_found" &&
       api &&
       (await appearedAfterWriters(path, api, context))
     ) {
-      read = await env.readBinaryFile(path, context);
+      return read(env);
     }
+    return result;
+  }
+
+  /** The file at `path` on the agent's machine, or why there is none to send. */
+  async #fileAt(
+    path: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+    api?: Parameters<ToolRegistration["execute"]>[1],
+  ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
+    const read = await this.#readFile(path, context, api, (env) =>
+      env.readBinaryFile(path, context),
+    );
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
     }
     return { bytes: read.value, name: path.split("/").findLast(Boolean) ?? "artifact.bin" };
+  }
+
+  async #checkLaterFiles(
+    paths: Array<string>,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string | undefined> {
+    for (const path of [...new Set(paths)].slice(1)) {
+      const reader = await this.#readFile(path, context, api, (env) =>
+        env.openBinaryReader(path, undefined, context),
+      );
+      if (!reader.ok) {
+        return `Could not read ${path}: ${reader.error.message}`;
+      }
+      await reader.value.close(context);
+    }
+    return undefined;
   }
 
   /** Keeps a file of this agent's for its owner. A call that runs again must give the `id` it had. */
@@ -2193,33 +2233,47 @@ export class Agent extends DurableObject<Env> {
     const owner = await this.#owner();
     const shared = new Set(sharedIn(args));
     const files = new Map<string, Shown>();
+    const local = new Map<string, string>();
     for (const named of namedIn(args)) {
       const sent = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(named)
         ? await this.#controlFor(owner).getFile(owner, named)
         : undefined;
-      const read =
-        sent === undefined
-          ? await this.#fileAt(named, context, api)
-          : {
-              bytes: shared.has(named) ? await this.#bytesOf(sent) : new Uint8Array(),
-              name: sent.name,
-            };
-      if ("error" in read) {
-        return new Error(read.error);
+      const name = sent?.name ?? named;
+      const contentType = sent?.contentType ?? contentTypeOf(name) ?? "";
+      let text: string | undefined;
+      if (shared.has(named) && isLivePage(contentType)) {
+        const read = sent
+          ? { bytes: await this.#bytesOf(sent) }
+          : await this.#fileAt(named, context, api);
+        if ("error" in read) {
+          return new Error(read.error);
+        }
+        text = new TextDecoder().decode(read.bytes);
       }
-      const contentType = sent?.contentType ?? contentTypeOf(read.name) ?? "";
-      const text = shared.has(named) ? new TextDecoder().decode(read.bytes) : undefined;
-      const problem = unshowable({ name: read.name, contentType }, text);
+      const problem = unshowable({ name, contentType }, text);
       if (problem !== undefined) {
         return new Error(problem);
       }
-      const { id, name, size, width, height }: Shown =
-        sent ??
-        (await this.#keepFile(self, await sameFileId(self, read), {
-          bytes: read.bytes,
-          name: read.name,
-          contentType,
-        }));
+      if (sent) {
+        files.set(named, { id: sent.id, name, contentType, size: sent.size });
+      } else {
+        local.set(named, contentType);
+      }
+    }
+    const missing = await this.#checkLaterFiles([...local.keys()], api, context);
+    if (missing) {
+      return new Error(missing);
+    }
+    for (const [named, contentType] of local) {
+      const read = await this.#fileAt(named, context, api);
+      if ("error" in read) {
+        return new Error(read.error);
+      }
+      const { id, name, size, width, height } = await this.#keepFile(
+        self,
+        await sameFileId(self, read),
+        { ...read, contentType },
+      );
       files.set(named, {
         id,
         name,
@@ -2357,6 +2411,10 @@ export class Agent extends DurableObject<Env> {
     api: Parameters<ToolRegistration["execute"]>[1],
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ReturnType<ToolRegistration["execute"]>> {
+    const input = parseMapView(data);
+    if ("error" in input) {
+      return failed(`${input.error}\nCall ui({ kind: "map" }) without data to read the schema.`);
+    }
     const rawPlaces = Array.isArray(data["places"]) ? data["places"] : undefined;
     const owner = await this.#owner();
     const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
@@ -2454,6 +2512,18 @@ export class Agent extends DurableObject<Env> {
       caption?: string;
     }> = [];
 
+    const byPlace =
+      rawPlaces?.map((place) => (isJsonObject(place) ? collectPhotoSlots(place) : [])) ?? [];
+    const local = byPlace.flat().flatMap((slot) => (slot.kind === "path" ? [slot.path] : []));
+    for (const path of local) {
+      if (!/^image\/(?:png|jpeg|webp|gif)$/.test(contentTypeOf(path) ?? "")) {
+        return failed(`photo ${path}: must be png, jpg, webp or gif.`);
+      }
+    }
+    const missing = await this.#checkLaterFiles(local, api, context);
+    if (missing) {
+      return failed(missing);
+    }
     if (rawPlaces !== undefined) {
       for (const [placeIndex, rawPlace] of rawPlaces.entries()) {
         if (!isJsonObject(rawPlace)) {
@@ -2465,7 +2535,7 @@ export class Agent extends DurableObject<Env> {
           typeof rawPlace["name"] === "string" && rawPlace["name"].trim() !== ""
             ? rawPlace["name"].trim()
             : `place ${placeIndex + 1}`;
-        const slots = collectPhotoSlots(rawPlace);
+        const slots = byPlace[placeIndex] ?? [];
         const uploaded: Array<{ fileId: string; caption?: string }> = [];
         for (const [photoIndex, slot] of slots.entries()) {
           if (slot.kind === "fileId") {
@@ -2482,18 +2552,7 @@ export class Agent extends DurableObject<Env> {
                 isError: true,
               };
             }
-            const mime = contentTypeOf(read.name) ?? "";
-            if (!/^image\/(?:png|jpeg|webp|gif)$/.test(mime)) {
-              return {
-                output: [
-                  {
-                    type: "text",
-                    text: `photo ${slot.path}: must be png, jpg, webp or gif.`,
-                  },
-                ],
-                isError: true,
-              };
-            }
+            const mime = contentTypeOf(slot.path) ?? "";
             const photoId = await api.memo(
               `map.photo.${api.callId}.${placeIndex}.${photoIndex}`,
               crypto.randomUUID(),
@@ -3890,17 +3949,21 @@ export class Agent extends DurableObject<Env> {
             );
           }
           const before = () => kv.get<Array<Ask>>("asks") ?? [];
-          const checked = readAsks(rawArgs, before(), Date.now());
-          const files =
-            checked instanceof Error
-              ? checked
-              : await this.#shownFiles(self, rawArgs, api, context);
+          const checked = await this.#withServices(readAsks(rawArgs, before(), Date.now()));
+          if (checked instanceof Error) {
+            return toolSays(`${checked.message}. Nothing was asked.`, true);
+          }
+          const files = await this.#shownFiles(self, rawArgs, api, context);
           const asks =
-            files instanceof Error
-              ? files
-              : await this.#withServices(readAsks(rawArgs, before(), Date.now(), files));
+            files instanceof Error ? files : readAsks(rawArgs, before(), Date.now(), files);
           if (asks instanceof Error) {
             return toolSays(`${asks.message}. Nothing was asked.`, true);
+          }
+          for (const [index, ask] of asks.entries()) {
+            const connect = checked[index]?.connect;
+            if (connect) {
+              ask.connect = connect;
+            }
           }
           kv.put<Array<Ask>>("asks", asks);
           kv.delete("question");
@@ -4814,6 +4877,10 @@ export class Agent extends DurableObject<Env> {
     this.#settlingInput = promise;
     await before;
     try {
+      if (this.ctx.storage.kv.get("admitting") !== undefined) {
+        await this.harness.pi();
+        await this.#recoverAdmission();
+      }
       return await work();
     } finally {
       resolve();
@@ -4828,7 +4895,12 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    await this.harness.pi();
     const { kv } = this.ctx.storage;
+    const id = this.#messageId(sent);
+    if (id && (await this.#submitted(id))) {
+      return { operationId: id, accepted: false };
+    }
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
@@ -4847,7 +4919,7 @@ export class Agent extends DurableObject<Env> {
     }
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
-    const envelope = { ...sent, id: this.#messageId(sent), text };
+    const envelope = { ...sent, id, text };
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -4873,28 +4945,83 @@ export class Agent extends DurableObject<Env> {
     };
     const input = await this.#inputOf(envelope);
     const operationId = envelope.id || crypto.randomUUID();
-    if (envelope.replyTo !== undefined) {
-      this.#recordPendingReply(operationId, envelope.replyTo);
-    }
-    const receipt = await this.harness.submit(input, {
-      ...baseSubmitOptions,
+    const admission: Admission = {
       operationId,
-    });
+      byOwner,
+      owner: envelope.owner,
+      source: envelope.source,
+      text: shortened(text, MAX_JUDGED),
+      closed: (sent.answers ?? open).map(({ id }) => id),
+      ...(envelope.replyTo !== undefined && { replyTo: envelope.replyTo }),
+    };
+    kv.put<Admission>("admitting", admission);
+    const receipt = await this.harness
+      .submit(input, { ...baseSubmitOptions, operationId })
+      .catch(async (error: unknown) => {
+        await this.#recoverAdmission();
+        throw error;
+      });
     if (receipt.accepted) {
+      await this.#accept(admission);
+      if (byOwner && steer && sent.answers === undefined) {
+        await this.#overtakeApprovals(envelope.owner);
+      }
+    } else {
+      kv.delete("admitting");
+    }
+    this.sync.trigger();
+    return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  async #submitted(id: string): Promise<boolean> {
+    return (
+      (await this.#submissions?.submissionByRequest(
+        ROOT_CONVERSATION_ID,
+        id,
+        BACKGROUND_CONTEXT,
+      )) !== undefined
+    );
+  }
+
+  async #recoverAdmission(): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const pending = kv.get<Admission>("admitting");
+    if (pending !== undefined) {
+      if (await this.#submitted(pending.operationId)) {
+        await this.#accept(pending);
+      } else {
+        kv.delete("admitting");
+      }
+      this.sync.trigger();
+    }
+  }
+
+  async #accept({
+    owner,
+    source,
+    text,
+    operationId,
+    byOwner,
+    closed,
+    replyTo,
+  }: Admission): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const isUser = source === "user";
+    this.ctx.storage.transactionSync(() => {
+      if (replyTo !== undefined) {
+        this.#recordPendingReply(operationId, replyTo);
+      }
       kv.delete("stopped");
-      const isUser = envelope.source === "user";
-      const record = await this.ctx.storage.get<AgentRecord>("record");
+      const record = kv.get<AgentRecord>("record");
       this.#runAsked(
-        envelope.text,
-        isUser || (envelope.source !== "agent" && record?.parentId === undefined),
+        text,
+        isUser || (source !== "agent" && record?.parentId === undefined),
         byOwner,
-        envelope.source,
+        source,
       );
       if (isUser) {
-        this.sandbox.noteInteraction();
-        const closed = new Set((sent.answers ?? open).map(({ id }) => id));
-        const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.has(id));
         if (byOwner) {
+          const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.includes(id));
           kv.put<Array<Ask>>("asks", left);
           kv.delete("skipped");
           kv.put("lastAnswer", operationId);
@@ -4903,20 +5030,17 @@ export class Agent extends DurableObject<Env> {
         if (plan !== undefined && plan.done === plan.steps.length) {
           kv.delete("plan");
         }
-        await this.#controlFor(envelope.owner)
-          .noteAsked(envelope.owner, this.#selfId(), left)
-          .catch(() => {});
-        if (byOwner && steer && sent.answers === undefined) {
-          await this.#overtakeApprovals(envelope.owner);
-        }
-      } else {
-        this.ctx.waitUntil(
-          this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
-        );
       }
+      kv.delete("admitting");
+    });
+    if (isUser) {
+      this.sandbox.noteInteraction();
+      await this.#controlFor(owner)
+        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .catch(() => {});
+    } else {
+      this.ctx.waitUntil(this.#controlFor(owner).restoreAgents(owner, [this.#selfId()]));
     }
-    this.sync.trigger();
-    return { operationId: receipt.operationId, accepted: receipt.accepted };
   }
 
   /**
@@ -5216,59 +5340,18 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  /** Answers with what `by` had written that the agent had not read. */
-  async #abortAndRecord(
-    pi: Harness,
-    wasRunning: boolean,
-    by: string,
-  ): Promise<Array<UnreadMessage>> {
-    const { withdrawn } = await this.harness.abort();
-    const unread: Array<UnreadMessage> = [];
-    if (!wasRunning && withdrawn.length === 0) {
-      return unread;
-    }
-    const conversation = await pi.root(BACKGROUND_CONTEXT);
-    if (wasRunning) {
-      await conversation.submit(
-        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now(), author: by } } },
-        BACKGROUND_CONTEXT,
-      );
-    }
-    for (const { entry, input } of withdrawn) {
-      if (
-        entry?.kind !== "cloud.message" ||
-        !isJsonObject(entry.data) ||
-        entry.data["source"] !== "user"
-      ) {
-        continue;
-      }
-      const text =
-        typeof input === "string"
-          ? input
-          : input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
-      await conversation.submit(
-        {
-          type: "write",
-          entry: { kind: "cloud.withdrawn", data: { ...entry.data, text, at: Date.now() } },
-        },
-        BACKGROUND_CONTEXT,
-      );
-      if (entry.data["requester"] === by) {
-        unread.push(toUnread(text, entry.data));
-      }
-    }
-    return unread;
-  }
-
   async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<Array<UnreadMessage>> {
-    if (
-      onlyPending !== undefined &&
-      !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
-    ) {
+    const pi = await this.harness.pi();
+    if (!(await prepareStop(pi, by, onlyPending))) {
       return [];
     }
-    const { pi, live } = await this.#live();
-    return this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
+    try {
+      await this.#antigravity.stopWith(this.harness.abort());
+    } catch (error) {
+      await recordStop(pi);
+      throw error;
+    }
+    return recordStop(pi);
   }
 
   /** Answers with what `person` had written that the agent had not read. */
@@ -5291,85 +5374,53 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #askAgain(): Promise<boolean> {
-    const { pi, live } = await this.#live();
-    if (live?.run === undefined && live?.runFailure === undefined) {
-      return false;
-    }
-    if (live.run !== undefined && live.generation?.retry === undefined) {
-      return true;
-    }
-    const { kv } = this.ctx.storage;
-    await this.ctx.storage.delete("stopped");
-    const operationId = `retry:${crypto.randomUUID()}`;
+    const pi = await this.harness.pi();
     this.#isAskingAgain = true;
     try {
-      if (live.run === undefined) {
-        await this.harness.session().continue({ operationId });
-        await this.#passReplies(live.runFailure?.inputs ?? [], operationId);
-      } else {
-        // Pi has no way to end a wait early, so the run gives way to one that goes on from the same place.
-        const kept = await this.#keepQueued(pi);
-        await this.harness.abort();
-        await this.harness.session().continue({ operationId });
-        await this.#passReplies(live.run.inputs, operationId);
-        await this.#keepQueued(pi, kept);
+      const retry = await prepareRetry(pi);
+      if (typeof retry === "boolean") {
+        return retry;
       }
-      const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
-      if (asked !== undefined) {
-        const { ended: _, ...again } = asked;
-        kv.put<Asked>("asked", { ...again, at: Date.now() });
+      try {
+        if (retry.abort) {
+          await this.harness.abort();
+        }
+        await this.harness.session().continue({ operationId: retry.operationId });
+      } finally {
+        await this.#finishRetry(pi);
       }
-      kv.delete("outcome");
-      const owner = await this.#owner();
-      await this.#controlFor(owner)
-        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
-        .catch(() => {});
+      return true;
     } finally {
       this.#isAskingAgain = false;
       this.sync.trigger();
     }
-    return true;
   }
 
-  /** Has whoever waits for the answer to one of `inputs` get that of the run `operationId` starts. */
-  async #passReplies(inputs: ReadonlyArray<SubmissionId>, operationId: string): Promise<void> {
-    for (const input of inputs) {
-      const asked = await this.#submissions?.submission(input, BACKGROUND_CONTEXT);
-      if (asked?.requestId !== undefined) {
-        this.ctx.storage.sql.exec(
+  async #finishRetry(pi: Harness): Promise<void> {
+    const { kv, sql } = this.ctx.storage;
+    const admitted = await finishRetry(pi, ({ operationId, at, inputs }) => {
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
           `UPDATE pending_replies SET continued_by = ?
-           WHERE delivered_at IS NULL AND coalesce(continued_by, operation_id) = ?`,
+           WHERE delivered_at IS NULL AND coalesce(continued_by, operation_id) IN (SELECT value FROM json_each(?))`,
           operationId,
-          asked.requestId,
+          JSON.stringify(inputs),
         );
-      }
+        const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
+        if (asked !== undefined) {
+          const { ended: _, ...again } = asked;
+          kv.put<Asked>("asked", { ...again, at });
+        }
+        kv.delete("stopped");
+        kv.delete("outcome");
+      });
+    });
+    if (admitted) {
+      const owner = await this.#owner();
+      await this.#controlFor(owner)
+        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .catch(() => {});
     }
-  }
-
-  /**
-   * Has the queued messages outlast an abort, and gives those that would not have; with these as `lent`, makes the ones
-   * still queued as they were.
-   */
-  async #keepQueued(
-    pi: Harness,
-    lent?: ReadonlySet<SubmissionId>,
-  ): Promise<ReadonlySet<SubmissionId>> {
-    const changed = new Set<SubmissionId>();
-    await pi.commit(async (tx) => {
-      changed.clear();
-      for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
-        if (item.mode === "write") {
-          continue;
-        }
-        if (lent?.has(item.id)) {
-          delete item.onAbort;
-        } else if (lent === undefined && item.onAbort === undefined) {
-          item.onAbort = "keep";
-          changed.add(item.id);
-        }
-      }
-    }, BACKGROUND_CONTEXT);
-    return changed;
   }
 
   async stop(by: string, owner = by): Promise<string | undefined> {
@@ -5467,10 +5518,7 @@ export class Agent extends DurableObject<Env> {
     await this.#learnProviders();
     const { 0: client, 1: server } = new WebSocketPair();
     server.accept();
-    const previous = this.#piSession;
-    this.#piSession = undefined;
-    await previous?.close();
-    const connection = await connectSession(session, server, {
+    const source: SessionSource = {
       durable,
       idleMs,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
@@ -5509,14 +5557,12 @@ export class Agent extends DurableObject<Env> {
           JSON.stringify({ event: "pi_session_failed", what, error: formatError(error) }),
         );
       },
-    });
-    this.#piSession = connection;
-    server.addEventListener("close", () => {
-      if (this.#piSession === connection) {
-        this.#piSession = undefined;
-      }
-      this.ctx.waitUntil(connection.close());
-    });
+    };
+    await this.#piConnections.replace(
+      server,
+      () => connectSession(session, server, source),
+      (work) => this.ctx.waitUntil(work),
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 

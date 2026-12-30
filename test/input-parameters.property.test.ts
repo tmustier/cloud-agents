@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { routes } from "./access-routes.ts";
 import { api, env } from "./input-request.ts";
-import { Control, Directory, fake, nodeState, objects } from "./node-worker.ts";
+import { Agent, Control, Directory, fake, nodeState, objects } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
 const stop = vi.fn();
@@ -67,7 +67,7 @@ it("a session with a bad idle period never opens, adopts or registers an agent",
       fc.constantFrom("connect", "machine"),
       queryNumber,
       async (id, adopted, channel, idle) => {
-        const query = new URLSearchParams({ idle });
+        const query = new URLSearchParams({ idle, token: id.replaceAll("-", "") });
         if (adopted !== undefined) {
           query.set("agent", adopted);
         }
@@ -153,6 +153,39 @@ it("an egress limit is usable by SQLite or refused, both per agent and for the w
           expect(response.status).toBe(400);
         }
       }
+    }),
+  );
+});
+
+it("a missing or malformed Pi daemon token never registers or adopts a session before rejecting the socket", async () => {
+  const worker = new Agent(nodeState("one"), env);
+  const control = objects.Control.getByName("control");
+  vi.spyOn(worker, "open").mockImplementation(async ({ id }) => session({ id }));
+  vi.spyOn(worker, "adopt").mockImplementation(async ({ id }) => session({ id }));
+  objects.Agent.getByName.mockReturnValue(worker);
+  const token = fc.option(
+    fc.oneof(
+      fc.uuid(),
+      fc.string({ unit: "grapheme" }),
+      fc.constantFrom("0".repeat(31), "f".repeat(33), "G".repeat(32)),
+    ),
+  );
+  await fc.assert(
+    fc.asyncProperty(fc.uuid(), fc.option(fc.uuid()), token, async (id, adopted, value) => {
+      const query = new URLSearchParams();
+      if (value !== null) {
+        query.set("token", value);
+      }
+      if (adopted !== null) {
+        query.set("agent", adopted);
+      }
+      session.mockClear();
+      const response = await api("GET", `/sessions/${id}/machine?${query}`, undefined, {
+        upgrade: "websocket",
+      });
+      expect(response.status).toBe(400);
+      expect(session).not.toHaveBeenCalled();
+      expect(control.agent(env.OWNER, adopted ?? id)).toBeUndefined();
     }),
   );
 });

@@ -85,6 +85,9 @@ export function relayTunnel(
     .finally(() => stop(true));
   return {
     received(data) {
+      if (stopped) {
+        return;
+      }
       if (data === "credit") {
         if (credits < WINDOW) {
           credits++;

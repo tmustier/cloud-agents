@@ -1,0 +1,174 @@
+import { openInChrome } from "../chrome.ts";
+import type { ChromePage } from "../chrome.ts";
+import { fc } from "../property.ts";
+
+const PORTRAIT = { width: 402, height: 812 };
+const SIDEWAYS = { width: 874, height: 402 };
+const BOX = `document.querySelector('main .chat:not(.focus) .box [role=textbox]')`;
+const stops = ["turn", "resume", "release", "offline", "history", "reload"];
+const walk = fc.record({
+  steps: fc.shuffledSubarray(stops, { minLength: stops.length }),
+  start: fc.constantFrom("/new", "/a/patches"),
+  chat: fc.constantFrom("asks", "works", "theirs-read", "merged"),
+  words: fc.constantFrom("A café 🦦", "Which train?", "רכבת 11", "café No. 2"),
+  // Heights that a phone actually reported in place of 416 after turning back.
+  stale: fc.constantFrom(-62, 744),
+});
+
+const PHONE = `(() => {
+  let away = false;
+  let online = true;
+  Object.defineProperties(document, {
+    visibilityState: { get: () => away ? 'hidden' : 'visible' },
+    hidden: { get: () => away },
+  });
+  Object.defineProperty(navigator, 'onLine', { get: () => online });
+  window.away = hidden => {
+    away = hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  window.online = on => {
+    online = on;
+    dispatchEvent(new Event(on ? 'online' : 'offline'));
+  };
+  window.room = detail => dispatchEvent(new CustomEvent('report-room', { detail }));
+  window.missed = 0;
+  window.saved = 0;
+  const ask = window.fetch;
+  window.fetch = async (input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
+    const saving = pathname.startsWith('/api/drafts/') && init?.method === 'POST';
+    if (!online) {
+      if (saving) window.missed++;
+      throw new TypeError('Failed to fetch');
+    }
+    if (window.newer && pathname === '/') {
+      window.sawRelease = true;
+      return new Response('<script src="/assets/new-build.js"></script>');
+    }
+    const response = await ask(input, init);
+    if (saving && response.ok) window.saved++;
+    return response;
+  };
+})()`;
+
+async function until(page: ChromePage, condition: string): Promise<void> {
+  // agent-default (not a user rule): 2026-12-30 — do not wait indefinitely for a broken page or a missing draft.
+  const { value } = await page.run(`(async () => {
+    const end = performance.now() + 5000;
+    while (!(${condition})) {
+      if (performance.now() >= end) return { path: location.pathname, words: ${BOX}?.textContent, field: ${BOX}?.getBoundingClientRect().toJSON(), room: visualViewport.height, missed, saved };
+      await new Promise(requestAnimationFrame);
+    }
+    return true;
+  })()`);
+  if (value !== true) {
+    throw new Error(`Waiting for ${condition}, saw ${JSON.stringify(value)}`);
+  }
+}
+
+async function focus(page: ChromePage) {
+  await until(
+    page,
+    `${BOX}?.checkVisibility() && !document.documentElement.hasAttribute('data-nav')`,
+  );
+  await page.run(`{
+    const box = ${BOX};
+    box.focus({ preventScroll: true });
+    const end = document.createRange();
+    end.selectNodeContents(box);
+    end.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(end);
+  }`);
+  await until(page, `${BOX} === document.activeElement && visualViewport.height < innerHeight`);
+}
+
+/** Judge the box against the glass, not the viewport size WebKit sometimes invents. */
+async function aboveKeyboard(page: ChromePage, left: number) {
+  await until(
+    page,
+    `(() => {
+    const box = ${BOX};
+    if (!box || document.activeElement !== box) return false;
+    const { top, height, bottom } = box.getBoundingClientRect();
+    return height > 0 && top >= -1 && bottom <= ${left} + 1;
+  })()`,
+  );
+}
+
+/** A short walk away from an unsent message, in an order printed with every failure. */
+export async function returnToDraft(url: string, seed: number): Promise<string> {
+  const [one] = await fc.sample(walk, { seed, numRuns: 1 });
+  if (one === undefined) {
+    throw new Error("No draft walk");
+  }
+  const { start, chat, steps, stale } = one;
+  let words = one.words;
+  const page = await openInChrome(url + start, PORTRAIT, PHONE, false);
+  const check = () =>
+    until(
+      page,
+      `location.pathname === "${start}" && ${BOX}?.textContent === ${JSON.stringify(words)}`,
+    );
+  const done: Array<string> = [];
+  try {
+    await focus(page);
+    await page.type(words);
+    await check();
+    await aboveKeyboard(page, 416);
+    await until(page, `localStorage.getItem('keyboard/402x812') === '396'`);
+    for (const step of steps) {
+      done.push(step);
+      await focus(page);
+      if (step === "turn") {
+        await page.resize(SIDEWAYS);
+        await until(page, "visualViewport.height === 201");
+        await aboveKeyboard(page, 201);
+        await page.resize(PORTRAIT);
+        await until(page, "visualViewport.height === 416");
+        await page.run(`room(${stale})`);
+        await aboveKeyboard(page, 416);
+        await page.run("room(null)");
+      } else if (step === "resume") {
+        await page.run("away(true); room(innerHeight); away(false)");
+        await aboveKeyboard(page, 416);
+        await page.run("room(null)");
+      } else if (step === "release") {
+        await page.run("away(true); window.newer = true; away(false)");
+        await until(page, "window.sawRelease === true");
+        await page.run("window.newer = false");
+        await aboveKeyboard(page, 416);
+      } else if (step === "offline") {
+        await page.run("online(false)");
+        await page.type(" offline");
+        words += " offline";
+        await until(page, "missed > 0");
+        await page.run("window.saved = 0; online(true)");
+        await until(page, "saved > 0");
+      } else if (step === "history") {
+        await page.run(
+          `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {data:{open:'/a/${chat}'}}))`,
+        );
+        for (const direction of ["back", "forward", "back"]) {
+          await until(
+            page,
+            `!document.documentElement.hasAttribute('data-nav') && location.pathname === '${direction === "back" ? `/a/${chat}` : start}'`,
+          );
+          await page.run(`history.${direction}()`);
+          if (direction === "back") {
+            await check();
+          }
+        }
+      } else {
+        await page.reload();
+      }
+      await check();
+    }
+    return `${start}: draft and keyboard through ${steps.join(", ")} (reported ${stale} px)`;
+  } catch (error) {
+    throw new Error(`${start} after ${done.join(", ")}: ${String(error)}`, { cause: error });
+  } finally {
+    await page.close();
+  }
+}

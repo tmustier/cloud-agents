@@ -281,16 +281,17 @@ export class SaidIndex {
   }
 
   #likely(word: string): string | undefined {
-    if (word.length < ONE_WRONG || !/^\p{L}+$/u.test(word)) {
+    const length = Array.from(word).length;
+    if (length < ONE_WRONG || !/^\p{L}+$/u.test(word)) {
       return undefined;
     }
-    let most = word.length < TWO_WRONG ? 1 : 2;
+    let most = length < TWO_WRONG ? 1 : 2;
     let likely: string | undefined;
     const terms = this.#sql.exec<{ term: string }>(
       `SELECT term FROM said_vocabulary
        WHERE LENGTH(term) BETWEEN ? AND ? AND doc >= ? ORDER BY doc DESC`,
-      word.length - most,
-      word.length + most,
+      length - most,
+      length + most,
       COMMON,
     );
     for (const { term } of terms.toArray()) {

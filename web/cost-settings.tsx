@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { isMinutes } from "../src/cost-settings.ts";
 import type { AfterJump, CostAlerts, CostSettings, SandboxSleep } from "../src/cost-settings.ts";
+import { keepCostSettings } from "./answers.ts";
 import { api } from "./api.ts";
 import { askInNew } from "./cost-ask.tsx";
 import { Group, Item, SaveForm } from "./settings-part.tsx";
@@ -75,20 +76,19 @@ const amountOf = (typed: string): number | undefined => {
   return typed.trim() !== "" && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
 };
 
+async function saveSettings(next: Partial<CostSettings>): Promise<void> {
+  await api.setCostSettings(next);
+  keepCostSettings(next);
+}
+
 /** What happens by itself about costs: who looks into a jump, and when idle sandboxes stop. */
 export function CostControls({
   settings: { alerts, sleep },
   hasCloudflare,
-  refresh,
 }: {
   settings: CostSettings;
   hasCloudflare: boolean;
-  refresh: () => Promise<void>;
 }) {
-  const save = async (next: Partial<CostSettings>) => {
-    await api.setCostSettings(next);
-    await refresh();
-  };
   return (
     <Group title="Settings">
       {hasCloudflare && (
@@ -97,13 +97,17 @@ export function CostControls({
           value={alerts.then === "nothing" ? "Off" : `${alerts.times}× usual, or $${alerts.day}`}
         >
           {(close): ReactNode => (
-            <AlertsForm kept={alerts} save={(next) => save({ alerts: next })} onSaved={close} />
+            <AlertsForm
+              kept={alerts}
+              save={(next) => saveSettings({ alerts: next })}
+              onSaved={close}
+            />
           )}
         </Item>
       )}
       <Item name="Idle sandboxes" value={`Stop after ${minutesText(sleep.quiet)}`}>
         {(close): ReactNode => (
-          <SleepForm kept={sleep} save={(next) => save({ sleep: next })} onSaved={close} />
+          <SleepForm kept={sleep} save={(next) => saveSettings({ sleep: next })} onSaved={close} />
         )}
       </Item>
     </Group>

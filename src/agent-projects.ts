@@ -199,8 +199,10 @@ export class AgentProjects {
         .map((row) => [row.source, row.project]),
     );
     return [...new Set(sources)].map((source) => {
-      const picked = chosen.get(source) ?? chosen.get(unitOf(source));
-      const project = picked ?? projectNamed(source, projects);
+      const named = projectNamed(source, projects);
+      const picked =
+        chosen.get(source) ?? (named === undefined ? chosen.get(unitOf(source)) : undefined);
+      const project = picked ?? named;
       return { source, isChosen: picked !== undefined, ...(project !== undefined && { project }) };
     });
   }

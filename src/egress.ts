@@ -38,7 +38,7 @@ import {
   leavesUntouched,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { formatError, parseJsonObject } from "./parse";
+import { formatError, parseJsonObject, tryParseJsonObject } from "./parse";
 import { mergedIn, pushesIn } from "./pushes";
 import type { Merge, Push } from "./pushes";
 import { parseKept } from "./keep-secret";
@@ -542,7 +542,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
     const taken = /^\/kept\/([\w-]+)$/.exec(url.pathname)?.[1];
     if (taken !== undefined) {
-      const kept = request.method === "POST" ? parseKept(await request.json()) : undefined;
+      const kept =
+        request.method === "POST" ? parseKept(tryParseJsonObject(await request.text())) : undefined;
       if (kept === undefined) {
         return new Response("Not a secret.", { status: 400 });
       }

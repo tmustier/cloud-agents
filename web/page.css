@@ -397,6 +397,10 @@ p.under {
   border-radius: var(--round-full);
 }
 
+.tools > .icon[data-pinned] {
+  color: var(--accent);
+}
+
 @media (width < 860px) {
   .chat > .bar > .tools {
     padding-inline: 2px;
@@ -415,8 +419,8 @@ p.under {
 }
 
 .ring svg:has(circle) {
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: max(30px, 3.5ch);
+  block-size: max(30px, 3.5ch);
   rotate: -90deg;
 }
 
@@ -937,6 +941,27 @@ p.under {
 }
 
 .used {
+  overflow-x: auto;
+}
+
+.used[data-left] {
+  --fade-left: 24px;
+}
+
+.used[data-right] {
+  --fade-right: 24px;
+}
+
+.used:is([data-left], [data-right]) {
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--fade-left, 0px) calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
+}
+
+.used table {
   inline-size: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -952,6 +977,8 @@ p.under {
 
 .used th:first-child {
   inline-size: 100%;
+  /* agent-default (not a user rule): 2026-12-30 — the space for a name before scrolling the figures instead. */
+  min-inline-size: 8ch;
   padding-inline-start: 0;
   overflow-wrap: anywhere;
   text-align: start;
@@ -5070,6 +5097,10 @@ img[data-awaited] {
   background: radial-gradient(circle, currentColor 4px, transparent 4.5px);
 }
 
+.questions[hidden] {
+  display: none;
+}
+
 .questions {
   display: flex;
   flex-direction: column;
@@ -5342,6 +5373,7 @@ img[data-awaited] {
   box-sizing: border-box;
   inline-size: var(--wide);
   aspect-ratio: var(--ratio);
+  min-block-size: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--round-card);
@@ -5383,6 +5415,11 @@ img[data-awaited] {
   object-position: top;
 }
 
+.view[data-wide] > img {
+  object-fit: contain;
+  object-position: center;
+}
+
 .views > .view::after,
 .thumb::after {
   position: absolute;
@@ -5400,6 +5437,13 @@ img[data-awaited] {
   background: var(--semantic-color-background-canvas);
   transform-origin: 0 0;
   pointer-events: none;
+}
+
+/* agent-default (not a user rule): 2026-12-30 — enough width to spell “No picture” when the gallery is short. */
+.views > .view:has(> .no-view) {
+  --wide: min(max(calc(var(--high) * var(--ratio)), 8em), 80%);
+
+  block-size: var(--high);
 }
 
 .no-view {
@@ -6232,8 +6276,11 @@ img[data-awaited] {
 .job-item[data-leaving] {
   grid-template-rows: 0fr;
   opacity: 0;
-  margin-block-end: -8px;
   pointer-events: none;
+}
+
+.around > .job-item[data-leaving] {
+  margin-block-end: -8px;
 }
 
 .job-item-inner {
@@ -7822,6 +7869,12 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin-block-start: -2px;
 }
 
+.saving-choice {
+  flex: none;
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
 .setup-line > .mode {
   display: none;
 }
@@ -8452,6 +8505,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .files h2 {
+  overflow-wrap: anywhere;
   padding: 8px 16px;
   color: var(--quiet);
   font-size: var(--text-dense);
@@ -9552,6 +9606,18 @@ button.number {
   background: var(--pressed);
 }
 
+.setup-line[data-pinned] > svg {
+  color: var(--accent);
+}
+
+.setup-line > .pin-act {
+  flex: none;
+  padding-inline-end: 4px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-weight: 500;
+}
+
 .topic-group {
   margin-block-start: 28px;
 }
@@ -9698,7 +9764,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     grid-column: 1 / -1;
   }
 
+  .settings-page > .scroll {
+    container-type: size;
+  }
+
   .settings-index {
+    max-block-size: calc(100cqh - 32px);
+    overflow-y: auto;
     position: sticky;
     inset-block-start: 16px;
     display: flex;
@@ -10215,6 +10287,19 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex-direction: column;
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.item-head:has(> .switches) {
+  flex-wrap: wrap;
+}
+
+.item-head:has(> .switches) > .what {
+  flex-basis: min-content;
+  overflow-wrap: normal;
+}
+
+.item-head > .switches button {
+  padding-inline: 0.25em;
 }
 
 .item-head > .what > .quiet {
@@ -10810,6 +10895,11 @@ fieldset.does {
     translate var(--semantic-transition-movement-indicator),
     opacity var(--semantic-transition-fade),
     scale var(--semantic-transition-movement-popup);
+}
+
+.toast[data-sending] {
+  padding-inline: 16px;
+  pointer-events: none;
 }
 
 .toast[data-dragging] {

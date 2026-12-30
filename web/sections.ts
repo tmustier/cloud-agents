@@ -1,8 +1,14 @@
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { currentTrees, familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import {
+  currentHead,
+  currentTrees,
+  familyOf,
+  lastActive,
+  treeOf,
+} from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
+import { isBack, isPutOff, returnAt } from "../clients/pi-roam/later.ts";
 import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -62,6 +68,11 @@ export function isRowUnread(node: AgentNode, now: number): boolean {
   return agent.unread === true || (agent.later !== undefined && isBack(agent, familyOf(node), now));
 }
 
+/** Whether the family has something unread, including a return timed by its owner. */
+export function isReady(node: AgentNode, now: number): boolean {
+  return signOf(node) === "unread" || isBack(node.agent, familyOf(node), now);
+}
+
 function sectionOf(
   node: AgentNode,
   now: number,
@@ -87,10 +98,10 @@ function sectionOf(
   if (needsOwner(node, now)) {
     return "needsYou";
   }
-  const sign = signOf(node);
-  if (sign === "unread" || isBack(agent, family, now)) {
+  if (isReady(node, now)) {
     return "ready";
   }
+  const sign = signOf(node);
   if (sign === "working" || sign === "retrying") {
     return "working";
   }
@@ -140,14 +151,14 @@ export function keep(
   id: string,
   now = Date.now(),
 ): Kept | undefined {
-  const node = currentTrees(agents).find((one) => one.agent.id === id);
+  const node = currentHead(agents, id);
   const section = node && sectionOf(node, now);
   return section === undefined ? undefined : { id, section };
 }
 
 /** When a family last did something, or came back into sight. */
 export const lastNews = (node: AgentNode): number =>
-  Math.max(lastActive(node), node.agent.later?.until ?? 0);
+  Math.max(lastActive(node), returnAt(node.agent, familyOf(node)) ?? 0);
 
 const lastAsked = ({ agent }: AgentNode) => agent.askedAt ?? agent.createdAt;
 
@@ -177,7 +188,9 @@ export function sectionsOf(
   const placed = currentTrees(agents).flatMap((node) => {
     const section = sectionOf(node, now, sent);
     const isKept =
-      section !== "sent" && kept !== undefined && keepsSection(kept, node.agent.id, section);
+      kept !== undefined &&
+      keepsSection(kept, node.agent.id, section) &&
+      !isPutOff(node.agent, familyOf(node), now);
     const placedSection = isKept ? kept.section : section;
     return placedSection === undefined ? [] : [{ node, section: placedSection }];
   });
@@ -209,7 +222,7 @@ export type InProject = {
 };
 
 export const inProject = (node: AgentNode, id: string | undefined): boolean =>
-  node.agent.project?.id === id;
+  node.agent.access === undefined && node.agent.project?.id === id;
 
 /** The projects of the agents in `sections`, the one the person last wrote in first. */
 export function projectsIn(sections: ReadonlyArray<Section>): Array<InProject> {

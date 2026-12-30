@@ -1,5 +1,6 @@
 import { decodeJwt } from "jose";
 import { isJsonObject } from "./parse.ts";
+import { planReading } from "./plan-limits.ts";
 import type { PlanLimits } from "./plan-limits.ts";
 
 // What OpenAI's own Codex reads its limits from: codex-rs/backend-client in github.com/openai/codex.
@@ -46,5 +47,5 @@ export function usageIn(answer: unknown, now: number): PlanLimits | undefined {
       ? [{ hours: seconds / 3600, used: percent / 100, resetsAt: reset * 1000 }]
       : [];
   });
-  return windows.length === 0 ? undefined : { at: now, windows };
+  return planReading({ at: now, windows });
 }

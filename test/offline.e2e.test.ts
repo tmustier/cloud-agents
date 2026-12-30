@@ -936,7 +936,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".usage button", "Show every service");
       await until(`document.querySelector('.used .within button')?.innerText === "D1 databases"`);
     });
-    await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null });
+    expect(
+      (await worker.api("PUT", "/cost-projects", { source: "worker:kb", project: null })).json,
+    ).toMatchObject({ ok: true, home: { source: "worker:kb", isChosen: false } });
+    await worker.api("PUT", "/cost-projects", { source: "jobs", project });
+    expect(
+      (await worker.api("PUT", "/cost-projects", { source: "job:nightly", project: null })).json,
+    ).toMatchObject({ ok: true, home: { source: "job:nightly", isChosen: true, project } });
+    await worker.api("PUT", "/cost-projects", { source: "jobs", project: null });
     await worker.api("DELETE", `/projects/${project}`);
   });
 
@@ -7004,8 +7011,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".chat", '[aria-label="Archive"]');
     await press(".toast", '[aria-label="Dismiss"]');
-    expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);
+    expect(
+      (await page.run(`document.querySelector(".toast:not([data-sending])") === null`)).value,
+    ).toBe(true);
     await vi.waitFor(async () => expect(await listing(id)).toBeUndefined(), WAIT);
+    await until(`document.querySelector(".toast") === null`);
     await page.close();
 
     const other = await start("Tidy me <b>away</b>");
@@ -7295,7 +7305,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
-    const { press, shows, during, until } = await openPage("/scheduled");
+    const { page, press, shows, during, until } = await openPage("/scheduled");
     const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
     const endPlants = async () => {
       await until(
@@ -7335,6 +7345,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ).toBe(0);
       });
       await phone.page.close();
+      expect(
+        await page.run(`(async () => {
+          const row = ${plants};
+          row.querySelector(".slot-head").click();
+          await Promise.resolve();
+          const details = row.querySelector(".slot-body");
+          for (const opening of details.getAnimations()) {
+            opening.currentTime = 0;
+          }
+          return details.offsetHeight;
+        })()`),
+      ).toEqual({ value: 0 });
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");
@@ -8463,16 +8485,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const port = Number(new URL(worker.url).port);
     /** As a phone does with an app it has ended: only what is on the device is still there. */
     const openAgain = async () => {
-      await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
-      await until("window.isOld === undefined && document.readyState === 'complete'");
-      // Other tests' agents may need their owner, which opens it on Focus until something is pressed.
-      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await page.run("sessionStorage.clear()");
+      await page.reload();
+      await shows("Showing the saved list");
       if ((await page.run("location.pathname")).value === "/focus") {
-        await shows("Showing the saved list");
         await press('.place [aria-label="Menu"]');
         await press('.place-menu a[href="/"]');
       }
-      await until('document.querySelector(".place") === null');
+      await until(`document.querySelector('main[data-place="threads"] > .list') !== null`);
     };
     await during(async () => {
       await shows("You said: Remember the milk");
@@ -8722,7 +8742,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await page.run(`(() => {
         window.chatScroll = document.querySelector(".chat > .scroll");
-        chatScroll.scrollTop = 0;
+        // A resize in this frame reaches ResizeObserver before Chrome sends the scroll event.
+        requestAnimationFrame(() => {
+          chatScroll.scrollTop = 0;
+          chatScroll.querySelector(".rows").style.rowGap = "36px";
+        });
         window.strip = ${strip};
         window.height = strip.clientHeight;
         const read = window.fetch;
@@ -8736,7 +8760,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await until(
-        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight`,
+        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight && document.querySelector(".chat .to-end[data-visible]") !== null`,
       );
       await page.run(visibility(true));
       await until(`strip.inert || !strip.isConnected`);
@@ -11058,36 +11082,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("goes on to the next chat of the list after archiving one on a phone, past those it started", async () => {
-    const after = await start("Next in line");
-    await says(after, "assistant", "You said: Next in line");
-    const parent = await start(`/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`);
-    const child = await vi.waitFor(async () => {
-      const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
-      expect(found).toMatchObject({ status: "waiting_approval" });
-      return String(found?.["id"]);
-    }, WAIT);
-    const pin = (pinned: boolean) =>
-      Promise.all([after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })));
-    await pin(true);
-    const { until, press, during } = await openThreads();
-    await during(async () => {
-      const row = `.list a[data-agent="${parent}"]`;
-      await press(`.row:has(> a[data-agent="${parent}"]) .started`);
-      await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
-      await press(row);
-      await until(`location.pathname === "/a/${parent}"`);
-      await press('.tools [aria-label="Archive"]');
-      await press("dialog.later button");
-      await until(`location.pathname === "/a/${after}"`);
-      await press('.chat .bar [aria-label^="All agents"]');
-      await until(`location.pathname === "/"`);
-      await press(".toast button");
-      await until(`document.querySelector('${row}') !== null`);
-    });
-    await pin(false);
-    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
-  });
+  it.each(["list", "notification"])(
+    "goes on to the next chat of the list after archiving one on a phone, past those it started (opened from %s)",
+    async (via) => {
+      const after = await start("Next in line");
+      await says(after, "assistant", "You said: Next in line");
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task: mail("ada@example.com") })}`,
+      );
+      const child = await vi.waitFor(async () => {
+        const found = (await rows("/agents")).find((row) => row["parentId"] === parent);
+        expect(found).toMatchObject({ status: "waiting_approval" });
+        return String(found?.["id"]);
+      }, WAIT);
+      const pin = (pinned: boolean) =>
+        Promise.all(
+          [after, parent].map((id) => worker.api("POST", `/agents/${id}/pin`, { pinned })),
+        );
+      await pin(true);
+      const { page, until, press, during } = await openThreads();
+      await during(async () => {
+        const row = `.list a[data-agent="${parent}"]`;
+        await press(`.row:has(> a[data-agent="${parent}"]) .started`);
+        await until(`document.querySelector('.list a[data-agent="${child}"]') !== null`);
+        if (via === "notification") {
+          await press(`.list a[data-agent="${after}"]`);
+          await until(`location.pathname === "/a/${after}"`);
+          await page.run(
+            `navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: "/a/${parent}" } }))`,
+          );
+        } else {
+          await press(row);
+        }
+        await until(`location.pathname === "/a/${parent}"`);
+        await press('.tools [aria-label="Archive"]');
+        await press("dialog.later button");
+        await until(`location.pathname === "/a/${after}"`);
+        await press('.chat .bar [aria-label^="All agents"]');
+        await until(`location.pathname === "/"`);
+        await press(".toast button");
+        await until(`document.querySelector('${row}') !== null`);
+      });
+      await pin(false);
+      await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
+    },
+  );
 
   it("spends the touch that closed a swiped row, not the next tap or menu swipe", async () => {
     const id = await start("A row to swipe");
@@ -12052,6 +12091,56 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(`document.querySelector('.earlier-steps') !== null`);
       await chat.press(".earlier-steps");
       await chat.until(`document.querySelector('.earlier-steps') === null`);
+    });
+  });
+
+  it("pins and unpins a chat from its desktop header, keyboard shortcut and phone sheet", async () => {
+    const id = await start("Pin from chat");
+    await says(id, "assistant", "You said:");
+
+    const desktop = await openPage(`/a/${id}`, { width: 1280, height: 800 });
+    await desktop.during(async () => {
+      await desktop.until(`document.querySelector('.chat .tools [aria-label="Pin"]') !== null`);
+      await desktop.press('.chat .tools [aria-label="Pin"]');
+      await desktop.until(
+        `document.querySelector('.chat .tools [aria-label="Unpin"][data-pinned]') !== null`,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ pinned: true });
+      }, WAIT);
+      await desktop.until(
+        `[...document.querySelectorAll('.group')].some((g) => g.querySelector('h2')?.textContent?.includes('Pinned') && g.querySelector('[data-agent="${id}"]') !== null)`,
+      );
+
+      await desktop.page.run(
+        `document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "p" }))`,
+      );
+      await desktop.until(`document.querySelector('.chat .tools [aria-label="Pin"]') !== null`);
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.pinned).toBeUndefined();
+      }, WAIT);
+    });
+
+    const mobile = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await mobile.during(async () => {
+      await mobile.until(`document.querySelector('.chat .tools [aria-label="More"]') !== null`);
+      await mobile.press('.chat .tools [aria-label="More"]');
+      await mobile.until(`document.querySelector('.chat-sheet [data-kind="pin"]') !== null`);
+      await mobile.press('.chat-sheet [data-kind="pin"]');
+      await mobile.until(
+        `document.querySelector('.chat-sheet [data-kind="pin"][data-pinned]')?.textContent?.includes('Pinned') === true`,
+      );
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ pinned: true });
+      }, WAIT);
+
+      await mobile.press('.chat-sheet [data-kind="pin"]');
+      await mobile.until(
+        `document.querySelector('.chat-sheet [data-kind="pin"]:not([data-pinned])')?.textContent?.includes('Pin') === true`,
+      );
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.pinned).toBeUndefined();
+      }, WAIT);
     });
   });
 });

@@ -17,7 +17,7 @@ import { storedWorkspace } from "./kept.ts";
 import { checkOwner, ownerSignal, session, stillSignedInHere } from "./owner.ts";
 import { sendInOrder, unlessAborted } from "./sending.ts";
 import { beginStart } from "./starting.ts";
-import { dropUnsent, hasUnsent, isStoredObject, putUnsent, unsentOf } from "./unsent.ts";
+import { dropUnsent, isStoredObject, putUnsent, unsentAt, unsentOf } from "./unsent.ts";
 
 export type Posted = { key: string; written: Message } & (
   | { kind: "message"; agent: string; body: Parameters<typeof api.send>[1] }
@@ -32,7 +32,8 @@ export type Posted = { key: string; written: Message } & (
       row: Pick<AgentRow, "task" | "model">;
     }
 );
-type Kept = Posted & { at: number; owner?: string };
+type Stamp = { at: number; generation?: string };
+type Kept = Posted & Stamp & { owner?: string };
 
 function isPosted(value: unknown, key: string): value is Kept {
   if (
@@ -41,6 +42,7 @@ function isPosted(value: unknown, key: string): value is Kept {
     !isMessage(value.written) ||
     typeof value.at !== "number" ||
     !Number.isFinite(value.at) ||
+    (value.generation !== undefined && typeof value.generation !== "string") ||
     (value.owner !== undefined && typeof value.owner !== "string")
   ) {
     return false;
@@ -73,9 +75,17 @@ function isPosted(value: unknown, key: string): value is Kept {
   ) {
     return false;
   }
-  return value.kind === "say"
-    ? body.key === key && typeof body.text === "string"
-    : value.kind === "start" && typeof body.task === "string" && typeof body.requestId === "string";
+  if (value.kind === "say") {
+    return body.key === key && typeof body.text === "string";
+  }
+  const prefix = `new:${key}:`;
+  return (
+    value.kind === "start" &&
+    typeof body.task === "string" &&
+    typeof body.requestId === "string" &&
+    (body.requestId === key ||
+      (body.requestId.startsWith(prefix) && body.requestId.length > prefix.length))
+  );
 }
 
 // agent-default (not a user rule): 2026-12-29 — how long a message waits before it is tried again, twice as long each time up to the most.
@@ -89,10 +99,9 @@ const NO_CONNECTION = "Waiting for a connection";
 const KIND = "message/";
 const nameOf = (key: string) => KIND + key;
 let lastAt = 0;
-type Attempt = {
+type Attempt = Stamp & {
   undo: AbortController;
   signal: AbortSignal;
-  at: number;
   releaseUpload?: () => void;
 };
 const going = new Map<string, Attempt>();
@@ -108,13 +117,21 @@ export const isLost = (error: unknown): boolean =>
 /** Whether the person took the message back, which is no failure. */
 export const wasTakenBack = (error: unknown): boolean => named(error, "TakenBack");
 
+function stillHeld(key: string, stamp: Stamp): boolean {
+  const current = unsentAt(nameOf(key));
+  return current?.at === stamp.at && current.generation === stamp.generation;
+}
+
 /** Forgets what `hold` has under `key`, unless the error is from an attempt already taken back. */
 export function letGo(key: string, error?: unknown): void {
   if (wasTakenBack(error) || !stillSignedInHere()) {
     return;
   }
-  dropUnsent(nameOf(key));
-  going.get(key)?.releaseUpload?.();
+  const current = going.get(key);
+  if (current && stillHeld(key, current)) {
+    dropUnsent(nameOf(key));
+  }
+  current?.releaseUpload?.();
   going.delete(key);
 }
 
@@ -164,7 +181,7 @@ function withUploadLock(key: string, signal: AbortSignal, work: () => Promise<vo
   });
 }
 
-function attempt(key: string): Attempt {
+function attempt(key: string, replaying?: Stamp): Attempt {
   checkOwner();
   const current = going.get(key);
   if (current !== undefined) {
@@ -172,7 +189,12 @@ function attempt(key: string): Attempt {
   }
   const undo = new AbortController();
   lastAt = Math.max(Date.now(), lastAt + 1);
-  const next = { undo, signal: AbortSignal.any([ownerSignal, undo.signal]), at: lastAt };
+  const next = {
+    undo,
+    signal: AbortSignal.any([ownerSignal, undo.signal]),
+    at: replaying?.at ?? lastAt,
+    generation: replaying === undefined ? crypto.randomUUID() : replaying.generation,
+  };
   going.set(key, next);
   return next;
 }
@@ -181,8 +203,13 @@ const currentOwner = () => session?.owner ?? storedWorkspace()?.me.owner;
 
 /** Keeps `posted` on the device until it is sent, and gives what tells that it was taken back. */
 export function hold(posted: Posted): AbortSignal {
+  const existing = going.get(posted.key);
+  if (existing && !stillHeld(posted.key, existing)) {
+    existing.releaseUpload?.();
+    return existing.signal;
+  }
   const current = attempt(posted.key);
-  const { signal, at } = current;
+  const { signal, at, generation } = current;
   const uploading = isUploading(posted);
   if (uploading && current.releaseUpload === undefined && "locks" in navigator) {
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -193,6 +220,7 @@ export function hold(posted: Posted): AbortSignal {
   putUnsent(nameOf(posted.key), {
     ...posted,
     at,
+    generation,
     ...(owner !== undefined && { owner }),
   });
   if (!uploading && current.releaseUpload !== undefined) {
@@ -216,17 +244,23 @@ export async function sendHeld<T>(
   const send = async () => {
     checkOwner();
     signal.throwIfAborted();
-    if (!hasUnsent(nameOf(key))) {
+    if (!stillHeld(key, current)) {
       return { answer: undefined };
     }
     const slow = setTimeout(() => waits(NO_CONNECTION), SLOW_MS);
     try {
       const answer = await unlessAborted(() => ask(signal), signal);
       signal.throwIfAborted();
+      if (!stillHeld(key, current)) {
+        return { answer: undefined };
+      }
       dropUnsent(nameOf(key));
       return { answer };
     } catch (error) {
       signal.throwIfAborted();
+      if (!stillHeld(key, current)) {
+        return { answer: undefined };
+      }
       if (isLost(error) || named(error, "SignedOut")) {
         return { retry: named(error, "SignedOut") ? "Waiting until you sign in" : NO_CONNECTION };
       }
@@ -274,7 +308,7 @@ async function replay<T>(
   }
   checkOwner();
   signal.throwIfAborted();
-  if (!hasUnsent(nameOf(key))) {
+  if (!stillHeld(key, kept)) {
     return undefined;
   }
   putUnsent(nameOf(key), kept);
@@ -339,7 +373,7 @@ export function hearRefusals(report: (problem: Problem) => void): void {
   refused = report;
 }
 
-function recoverAbandonedUpload({ key, at, owner }: Kept, draft: string) {
+function recoverAbandonedUpload({ key, at, owner, generation }: Kept, draft: string) {
   if (owner === undefined || currentOwner() !== owner) {
     return;
   }
@@ -347,8 +381,14 @@ function recoverAbandonedUpload({ key, at, owner }: Kept, draft: string) {
     if (!stillSignedInHere(owner) || currentOwner() !== owner || going.has(key)) {
       return;
     }
-    const latest = unsentOf(KIND, isPosted).get(key);
-    if (latest?.owner !== owner || latest.at !== at || !isUploading(latest)) {
+    const latest = unsentAt(nameOf(key));
+    if (
+      !isPosted(latest, key) ||
+      latest.owner !== owner ||
+      latest.at !== at ||
+      latest.generation !== generation ||
+      !isUploading(latest)
+    ) {
       return;
     }
     offerRetry(draft, latest.written, key, false);
@@ -365,6 +405,7 @@ async function sendAgain(kept: Kept): Promise<void> {
     recoverAbandonedUpload(kept, draft);
     return;
   }
+  attempt(key, kept);
   const settle = keepWhileSent(draft, written, key);
   if (wasUploading) {
     const files = uploadedIn(written);
@@ -405,9 +446,10 @@ export function sendWhatWaits(): void {
   lastAt = Math.max(lastAt, waiting.at(-1)?.at ?? 0);
   for (const kept of waiting) {
     const owner = currentOwner();
-    if (kept.owner !== undefined && owner !== undefined && kept.owner !== owner) {
-      letGo(kept.key);
-    } else if (!going.has(kept.key)) {
+    if (
+      (kept.owner === undefined || owner === undefined || kept.owner === owner) &&
+      !going.has(kept.key)
+    ) {
       void sendAgain(kept);
     }
   }

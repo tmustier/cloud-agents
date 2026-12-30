@@ -1,12 +1,15 @@
+import { DatabaseSync } from "node:sqlite";
 import type { Sessions } from "../src/sessions-db.ts";
 import type { PiHarnessOptions } from "agents/harness/pi";
 import { vi } from "vite-plus/test";
 import { nodeSql } from "./node-sql.ts";
-import worker, { Agent, Control, Directory, Egress } from "../src/index.ts";
+import worker, { Agent, Control, Directory, Egress, Speech, Runner } from "../src/index.ts";
 
-export { worker, Agent, Control, Directory, Egress };
+export { worker, Agent, Control, Directory, Egress, Speech, Runner };
 
 const objects = vi.hoisted(() => ({
+  Speech: { getByName: vi.fn<(name: string) => Speech>() },
+  Runner: { getByName: vi.fn<(name: string) => Runner>() },
   Agent: { getByName: vi.fn<(name: string) => Agent>() },
   Control: { getByName: vi.fn<(name: string) => Control>() },
   Sessions: { getByName: vi.fn<(name: string) => Sessions>() },
@@ -29,6 +32,7 @@ vi.mock("cloudflare:workers", () => ({
   DurableObject: Entry,
   WorkerEntrypoint: Entry,
   exports: objects,
+  waitUntil() {},
 }));
 vi.mock("cloudflare:sockets", () => ({ connect: () => undefined }));
 vi.mock("agents", () => ({ DurableObjectOAuthClientProvider: class {} }));
@@ -41,6 +45,7 @@ vi.mock("agents/mcp/client", () => ({
 vi.mock("agents/harness/pi", () => ({
   PiHarness: class {
     constructor(readonly options: PiHarnessOptions) {}
+    pi = vi.fn();
     signal = vi.fn();
   },
 }));
@@ -64,7 +69,7 @@ export function fake<T>(parts: unknown): T {
 }
 
 /** Reuse the state with a new instance to reopen an object with its own SQLite and KV. No alarms or RPC transport. */
-export function nodeState(name: string): DurableObjectState {
+export function nodeState(name: string, sql = nodeSql()): DurableObjectState {
   const kv = new Map<string, unknown>();
   return fake<DurableObjectState>({
     id: { name },
@@ -84,8 +89,18 @@ export function nodeState(name: string): DurableObjectState {
         kv.set(key, value);
       },
       delete: async (key: string) => kv.delete(key),
-      sql: nodeSql(),
+      sql,
       transactionSync: (work: () => void) => work(),
+    },
+  });
+}
+
+/** A state for `using` inside a generated case; leaving it closes the SQLite database. */
+export function temporaryState(name: string) {
+  const database = new DatabaseSync(":memory:");
+  return Object.assign(nodeState(name, nodeSql(database)), {
+    [Symbol.dispose]() {
+      database.close();
     },
   });
 }

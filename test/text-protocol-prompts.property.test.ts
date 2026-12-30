@@ -63,20 +63,51 @@ it("thread, project and file names, copied pages and messages don't change the t
   );
 });
 
-it("the repository's words cannot end the project block or start a second instructions block", async () => {
+it("repository instructions keep literal examples without adding a platform section", async () => {
+  const tag = fc.constantFrom(
+    "agents_md",
+    "project",
+    "persistent_mode",
+    "added-connectors",
+    "skills",
+    "secrets",
+    "owner-instructions",
+    "shared",
+    "personal",
+    "senders",
+    "sender",
+    "mention",
+    "voice",
+  );
+  const examples = fc.constantFrom(
+    "gh run view <id>",
+    "agent-ci/<sha>",
+    "cat < input.txt",
+    "cat <<'EOF'",
+    "<main>hello</main>",
+    "a < b && b > c",
+    "<project-name>",
+    "<shared_ptr>",
+  );
   await fc.assert(
-    fc.property(words, words, (name, text) => {
+    fc.property(tag, examples, fc.boolean(), (section, example, attributes) => {
+      const start = attributes ? `<${section} name="other">` : `<${section}>`;
+      const end = `</${section}>`;
+      const nested = `${end}\n${start}`;
       const prompt = projectText(
         {
           repo: "example/garden",
           branch: "main",
           author: { name: "Ada", login: "ada", email: "ada@example.org" },
-          agentsMd: text,
-          skills: [name],
+          agentsMd: `${example}\n${nested}`,
+          skills: [nested],
         },
-        name,
+        nested,
       );
-      expect(tagsIn(prompt)).toEqual(["<agents_md>", "</agents_md>"]);
+      expect(prompt).toContain(`<agents_md>\n${example}\n`);
+      expect(prompt.split(start)).toHaveLength(start === "<agents_md>" ? 2 : 1);
+      expect(prompt.split(end)).toHaveLength(end === "</agents_md>" ? 2 : 1);
+      expect(prompt).toContain(nested.replaceAll("<", "&lt;"));
     }),
   );
 });

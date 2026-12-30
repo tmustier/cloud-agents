@@ -7,8 +7,13 @@ const ATTACHMENTS = "/cloud/attachments";
 const NAMED = /\/cloud\/attachments\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/g;
 
 /** Where an attached file is on an agent's sandbox, once something there names it. */
-export const attachmentPath = ({ id, name }: Pick<FileRecord, "id" | "name">): string =>
-  `${ATTACHMENTS}/${id}/${name.replaceAll(/[\p{Cc}/\\]/gu, "_")}`;
+export function attachmentPath({ id, name }: Pick<FileRecord, "id" | "name">): string {
+  const safe = name.replaceAll(/[\p{Cc}\p{Cs}/\\]/gu, "_");
+  // Linux limits each path component to 255 bytes, not characters.
+  const { read } = new TextEncoder().encodeInto(safe, new Uint8Array(255));
+  const leaf = safe.slice(0, read);
+  return `${ATTACHMENTS}/${id}/${leaf === "" || leaf === "." || leaf === ".." ? "_" : leaf}`;
+}
 
 /** The ids of the attached files whose paths `text` names. */
 export const attachmentsIn = (text: string): Array<string> => [
@@ -36,21 +41,28 @@ export async function saveFile(
       return new Uint8Array();
     }
     const object = await files.get(file.r2Key, { range: { offset, length } });
-    return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
+    const bytes = await object?.arrayBuffer();
+    return bytes?.byteLength === length ? new Uint8Array(bytes) : undefined;
   };
   let part = await read(0);
   for (let at = 0; at === 0 || at < file.size; at += PART_BYTES) {
     if (part === undefined) {
       return `File ${file.id} is missing from R2 storage.`;
     }
-    const [written, next] = await Promise.all([
+    const [written, next] = await Promise.allSettled([
       at === 0 ? machine.writeFile(path, part, context) : machine.appendFile(path, part, context),
       read(at + PART_BYTES),
     ]);
-    if (!written.ok) {
-      return `Could not save to ${path}: ${written.error.message}`;
+    if (written.status === "rejected") {
+      throw written.reason;
     }
-    part = next;
+    if (!written.value.ok) {
+      return `Could not save to ${path}: ${written.value.error.message}`;
+    }
+    if (next.status === "rejected") {
+      throw next.reason;
+    }
+    part = next.value;
   }
   return undefined;
 }
@@ -73,11 +85,18 @@ export class Attachments {
     const path = attachmentPath(file);
     const copy = async () => {
       const there = await machine.exists(path, context);
-      if (there.ok && there.value) {
+      if (!there.ok) {
+        return `Could not check ${path}: ${there.error.message}`;
+      }
+      if (there.value) {
         return undefined;
       }
-      await machine.createDir(`${ATTACHMENTS}/${file.id}`, { recursive: true }, context);
-      const unfinished = `${ATTACHMENTS}/${file.id}/.unfinished`;
+      const dir = `${ATTACHMENTS}/${file.id}`;
+      const made = await machine.createDir(dir, { recursive: true }, context);
+      if (!made.ok) {
+        return `Could not create ${dir}: ${made.error.message}`;
+      }
+      const unfinished = path === `${dir}/.unfinished` ? `${dir}/.part` : `${dir}/.unfinished`;
       const problem = await saveFile(files, file, unfinished, machine, context);
       if (problem !== undefined) {
         return problem;

@@ -33,12 +33,13 @@ export async function answerJobs(
   if (method === "PUT" && action === undefined) {
     let spec;
     try {
-      spec = parseJobSpec(name, await request.json());
+      spec = parseJobSpec(name, await request.json().catch(() => undefined));
     } catch (error) {
       return Response.json({ error: `${name}: ${formatError(error)}` }, { status: 400 });
     }
     await control.registerJob(name);
-    return Response.json(await jobOf(owner, name).configure(owner, spec));
+    const result = await jobOf(owner, name).configure(owner, spec);
+    return Response.json(result, { status: "error" in result ? 409 : 200 });
   }
   if (!(await control.jobNames()).includes(name)) {
     return Response.json({ error: "no such job" }, { status: 404 });
@@ -47,10 +48,17 @@ export async function answerJobs(
   switch (`${method} ${action ?? ""}`) {
     case "GET ":
       return Response.json(await job.status());
-    case "DELETE ":
-      await job.remove();
-      await control.removeJob(name);
+    case "DELETE ": {
+      const removed = await job.remove();
+      if (removed === false) {
+        return Response.json({ deleting: name }, { status: 202 });
+      }
+      // Objects on earlier Worker releases leave deregistration to the caller.
+      if (removed === undefined) {
+        await control.removeJob(name);
+      }
       return Response.json({ deleted: name });
+    }
     case "POST run": {
       const started = await job.runNow();
       return Response.json(started, { status: started.error === undefined ? 200 : 409 });

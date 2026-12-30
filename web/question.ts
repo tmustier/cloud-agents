@@ -21,6 +21,8 @@ export const isSettled = ({ value, problem }: Pick<Known<unknown>, "value" | "pr
 type Options<T> = {
   /** What the device keeps of it, so that a page opened later begins with it; without it, the page alone keeps it. */
   device?: (value: T) => T;
+  /** Reads a saved answer, treating an older or damaged shape as a cache miss. */
+  restore?: (raw: unknown) => T | undefined;
   /** Whether it never changes, and so is asked only once. */
   isFinal?: boolean;
 };
@@ -29,9 +31,11 @@ type Options<T> = {
 export class Question<T> {
   readonly #name: string;
   readonly #read: (note: (value: T) => void) => Promise<T>;
-  readonly #device: ((value: T) => T) | undefined;
+  readonly #device: Options<T>["device"];
+  readonly #restore: Options<T>["restore"];
   readonly isFinal: boolean;
   readonly #listeners = new Set<() => void>();
+  readonly #pending = new Set<Array<(value: T) => T>>();
   #known: Known<T> | undefined;
   #underway: Promise<void> | undefined;
   /** Counts what was asked, so that an answer to something older never takes the place of a newer one. */
@@ -43,11 +47,12 @@ export class Question<T> {
   constructor(
     name: string,
     read: (note: (value: T) => void) => Promise<T>,
-    { device, isFinal = false }: Options<T> = {},
+    { device, restore, isFinal = false }: Options<T> = {},
   ) {
     this.#name = name;
     this.#read = read;
     this.#device = device;
+    this.#restore = restore;
     this.isFinal = isFinal;
     onForget(() => this.#forget());
   }
@@ -55,7 +60,8 @@ export class Question<T> {
   /** What is known now: from this page, or else from the device. */
   readonly known = (): Known<T> => {
     if (this.#known === undefined) {
-      const value = this.#device === undefined ? undefined : answerOnDevice<T>(this.#name);
+      const value =
+        this.#device === undefined ? undefined : answerOnDevice<T>(this.#name, this.#restore);
       this.#known = { value, isWhole: false, problem: undefined, isAsked: false };
     }
     return this.#known;
@@ -96,7 +102,16 @@ export class Question<T> {
     }
     this.#asked += 1;
     const turn = this.#asked;
-    const note = (value: T) => this.#note(value, turn);
+    const patches: Array<(value: T) => T> = [];
+    this.#pending.add(patches);
+    const note = (value: T) => {
+      if (turn >= this.#answered) {
+        this.#note(
+          patches.reduce((next, patch) => patch(next), value),
+          turn,
+        );
+      }
+    };
     const underway = this.#read(note)
       .then(note, (error: unknown) => {
         if (turn >= this.#answered && turn >= this.#failed) {
@@ -105,6 +120,7 @@ export class Question<T> {
         }
       })
       .finally(() => {
+        this.#pending.delete(patches);
         if (this.#underway === underway) {
           this.#underway = undefined;
           this.#tell({ isAsked: false });
@@ -124,13 +140,28 @@ export class Question<T> {
     }
   }
 
+  /** Applies a confirmed, idempotent edit to the cache and to answers already on their way, even when only part is cached. */
+  patch(to: (value: T) => T): void {
+    for (const patches of this.#pending) {
+      patches.push(to);
+    }
+    const { value } = this.known();
+    if (value !== undefined) {
+      this.#save(to(value), {});
+    }
+  }
+
+  #save(value: T, change: Partial<Known<T>>): void {
+    this.#tell({ ...change, value });
+    if (this.#device !== undefined && this.#known?.value === value) {
+      storeOnDevice(this.#name, this.#device(value));
+    }
+  }
+
   #note(value: T, turn: number): void {
     if (turn >= this.#answered) {
       this.#answered = turn;
-      this.#tell({ value, isWhole: true, ...(turn >= this.#failed && { problem: undefined }) });
-      if (this.#device !== undefined && turn === this.#answered) {
-        storeOnDevice(this.#name, this.#device(value));
-      }
+      this.#save(value, { isWhole: true, ...(turn >= this.#failed && { problem: undefined }) });
     }
   }
 
@@ -143,6 +174,7 @@ export class Question<T> {
     this.#asked += 1;
     this.#answered = this.#asked;
     this.#underway = undefined;
+    this.#pending.clear();
     this.#known = { value: undefined, isWhole: false, problem: undefined, isAsked: false };
     this.#tell({});
   }

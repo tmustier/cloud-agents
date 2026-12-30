@@ -36,6 +36,9 @@ function current(): string | undefined {
   }
 }
 
+export const isOwner = <T>(value: T): value is T & string =>
+  typeof value === "string" && value.length > 0 && value.isWellFormed();
+
 function sessionOf(raw: string | undefined): Session | undefined {
   if (raw === undefined) {
     return undefined;
@@ -46,10 +49,15 @@ function sessionOf(raw: string | undefined): Session | undefined {
       saved !== null &&
       typeof saved === "object" &&
       "id" in saved &&
-      typeof saved.id === "string"
+      typeof saved.id === "string" &&
+      saved.id.length > 0
     ) {
-      const owner = "owner" in saved && typeof saved.owner === "string" ? saved.owner : undefined;
-      return { id: saved.id, ...(owner !== undefined && { owner }) };
+      if (!("owner" in saved)) {
+        return { id: saved.id };
+      }
+      if (isOwner(saved.owner)) {
+        return { id: saved.id, owner: saved.owner };
+      }
     }
   } catch {
     return undefined;
@@ -57,11 +65,12 @@ function sessionOf(raw: string | undefined): Session | undefined {
   return undefined;
 }
 
-/** Picks up the sign-in the other tabs know. */
-export function readDeviceSession(): void {
+/** Picks up the sign-in the other tabs know. False for a damaged reservation. */
+export function readDeviceSession(): boolean {
   marker = current();
   session = sessionOf(marker);
   onDevice = session !== undefined;
+  return marker === undefined || onDevice;
 }
 
 /** Reserves a generation before even the first request, so a late response cannot revive it. */
@@ -151,7 +160,7 @@ export let challenged = false;
 
 /** Only a live answer identifies the writer. The device tells us whom to expect. */
 export function confirmOwner(owner: string): void {
-  if (typeof owner !== "string" || owner.length === 0) {
+  if (!isOwner(owner)) {
     throw new TypeError("Couldn't confirm who is signed in.");
   }
   checkOwner(owner);

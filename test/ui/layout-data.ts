@@ -1,8 +1,23 @@
-import type { Example } from "./layout-cases.ts";
-
 import type { JsonObject as Row } from "@earendil-works/pi-durable";
 import { isJsonObject as row } from "../../src/parse.ts";
+import type { Example } from "./layout-cases.ts";
+
 const rows = (list: unknown): Array<Row> => (Array.isArray(list) ? list.filter(row) : []);
+
+export const lists = new Map([
+  ["/", { rows: ".list a[data-agent]", empty: /no agents/i }],
+  ["/scheduled", { rows: ".day .slot-head", empty: /nothing scheduled/i }],
+  ["/focus", { rows: ".focus-card", empty: /all clear/i }],
+  ["/cost", { rows: ".used th[scope=row] > a", empty: /\$0\.00/ }],
+  ["/settings/models", { rows: ".used th[scope=row] > a", empty: /\b0 tokens\b/ }],
+  ["/archive", { rows: ".archived-link", empty: /nothing is archived/i }],
+  ["/a/works/agents", { rows: ".started-row", empty: /none at the moment/i }],
+  ["/a/works/changes", { rows: ".files details.file", empty: /no files/i }],
+  [
+    "/settings",
+    { rows: ".settings [data-part=projects] .item:not([data-add])", empty: /starting an agent/i },
+  ],
+]);
 
 function list(reply: Row, { screen, answers, letters }: Example, names: Array<string>) {
   const agents = rows(reply["agents"]);
@@ -171,6 +186,25 @@ function fill(path: string, value: unknown, one: Example) {
       }
     }
   }
+  if (count !== undefined) {
+    const forOne = (of: unknown) =>
+      rows(of)
+        .slice(0, count)
+        .map((entry) => ({ ...entry, agentId: "asks", cost: 1e-6 }));
+    if (path === "usage-report") {
+      return { ...value, rows: forOne(value["rows"]) };
+    }
+    if (path === "bills") {
+      return {
+        month: value["month"],
+        months: value["months"],
+        days: value["days"],
+        plans: [],
+        keys: [],
+        e2b: forOne(value["e2b"]),
+      };
+    }
+  }
   if (path === "usage-report" || path === "bills" || path.endsWith("/usage")) {
     const costs = row(value["cloudflare"])
       ? value["cloudflare"]["rows"]
@@ -178,6 +212,9 @@ function fill(path: string, value: unknown, one: Example) {
     for (const [at, entry] of rows(costs).entries()) {
       if (at === 0) {
         entry["cost"] = 12_345_678.91;
+        if (answers === "varied" && (path === "usage-report" || path === "bills")) {
+          entry["agentId"] = "0aceba11-1ba4-4e71-9944-edb3732bee51";
+        }
       }
       if (at === 1) {
         entry["cost"] = 1e-6;
@@ -227,8 +264,8 @@ export async function answer(
       return Response.json({ error: `Cannot read ${"resource-".repeat(18)}now.` }, { status: 503 });
     }
   }
-  if (answers === "varied" && (path === "files/charts-light" || path === "files/charts-dark")) {
-    const [width, height] = path.endsWith("light") ? [80, 1600] : [1600, 80];
+  if (answers === "varied" && (path === "files/forecast-bars" || path === "files/forecast-line")) {
+    const [width, height] = path.endsWith("bars") ? [80, 1600] : [1600, 80];
     return new Response(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#56aaa8"/></svg>`,
       { headers: { "Content-Type": "image/svg+xml" } },

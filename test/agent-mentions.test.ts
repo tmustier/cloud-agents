@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { agentIdOf, isOnMachine, linkAgents } from "../web/agent-ids.ts";
+import { agentIdOf, isOnMachine, ID_IN_TEXT } from "../web/agent-ids.ts";
 
 const ID = "3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f";
 const agents = [
@@ -19,21 +19,16 @@ describe("agents named in an answer", () => {
     expect(agentIdOf(unlisted, rows)).toBe(unlisted);
   });
 
-  it("become links outside code, addresses and links", () => {
-    expect(linkAgents(`agent 3f2a9c1e found it; notes in ${ID}.`, rows)).toBe(
-      `agent [3f2a9c1e](/a/${ID}) found it; notes in [${ID}](/a/${ID}).`,
-    );
-    const untouched = [
-      "`3f2a9c1e` in code",
-      "```\n3f2a9c1e\n```",
-      `https://agents.example/a/${ID}`,
-      `[the critique](/a/${ID})`,
-      "commit 3f2a9c1e0",
-      "aaaa1111 is two agents",
-    ];
-    for (const text of untouched) {
-      expect(linkAgents(text, rows)).toBe(text);
-    }
+  it("picks out ids from prose but not paths or longer words", () => {
+    expect(`agent 3f2a9c1e found it; notes in ${ID}.`.split(ID_IN_TEXT)).toEqual([
+      "agent ",
+      "3f2a9c1e",
+      " found it; notes in ",
+      ID,
+      ".",
+    ]);
+    expect(ID_IN_TEXT.test(`https://agents.example/a/${ID}`)).toBe(false);
+    expect(ID_IN_TEXT.test("commit 3f2a9c1e0")).toBe(false);
   });
 });
 

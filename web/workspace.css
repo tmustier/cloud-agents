@@ -29,6 +29,7 @@
 }
 
 .choice > span {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
 }
@@ -72,6 +73,7 @@ dialog.share .quiet {
 }
 
 .read-only {
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   color: var(--quiet);

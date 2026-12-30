@@ -1,6 +1,6 @@
 import type { Bills, CostProject } from "../src/bills.ts";
 import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
-import { isCostSource, sourceName, unitOf } from "../src/cost-sources.ts";
+import { isCostSource, projectNamed, sourceName, unitOf } from "../src/cost-sources.ts";
 import type { CostSource, SourceHome } from "../src/cost-sources.ts";
 import type { ModelUsage, UsageReport } from "../src/usage.ts";
 import { sumOf } from "../src/usage.ts";
@@ -316,8 +316,38 @@ export function placesOf(
     projectName: (key: string): string =>
       key === NO_PROJECT
         ? "Agents in no project"
-        : (names.get(key) ?? (key === ACCOUNT || isCostSource(key) ? sourceName(key) : key)),
+        : (names.get(key) ??
+          (key === ACCOUNT || isCostSource(key) ? sourceName(key) : "Unknown project")),
   };
+}
+
+/** A source counts for its chosen project; a group choice leaves individual overrides alone. */
+export function withCostProject(
+  bills: Bills,
+  source: CostSource,
+  project: CostProject | undefined,
+  home: SourceHome | undefined,
+): Bills {
+  const projects = bills.projects ?? [];
+  const catalog =
+    project !== undefined && !projects.some(({ id }) => id === project.id)
+      ? [...projects, project]
+      : projects;
+  const sources = bills.sources?.map((row) => {
+    if (row.source === source && home !== undefined) {
+      return home;
+    }
+    if (row.source !== source && (unitOf(row.source) !== source || row.isChosen)) {
+      return row;
+    }
+    const id = project?.id ?? projectNamed(row.source, catalog);
+    return {
+      source: row.source,
+      isChosen: project !== undefined,
+      ...(id !== undefined && { project: id }),
+    };
+  });
+  return { ...bills, projects: catalog, ...(sources !== undefined && { sources }) };
 }
 
 export type Places = ReturnType<typeof placesOf>;

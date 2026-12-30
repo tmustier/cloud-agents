@@ -71,6 +71,14 @@ it("one-off, daily and weekly alarms agree with the local calendar across gaps a
 });
 
 it("the displayed days, time and place describe the schedule the Worker accepted", async () => {
+  const localClock = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
   await fc.assert(
     fc.property(
       instant,
@@ -92,16 +100,13 @@ it("the displayed days, time and place describe the schedule the Worker accepted
               ? DAYS.slice(1, 6)
               : when?.toLowerCase().split(", ");
         expect(shown).toEqual(DAYS.filter((day) => days.includes(day)));
-        const once = scheduleLabel({ time: { once: schedule.nextAt } }, "en", reader);
-        const expected = new Intl.DateTimeFormat("en-GB", {
-          timeZone: reader,
-          weekday: "short",
-          day: "numeric",
-          month: "short",
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        expect(once).toBe(expected.format(schedule.nextAt).replace(" at ", ", "));
+        for (const offset of DAYS.keys()) {
+          const due = schedule.nextAt + offset * DAY;
+          const once = scheduleLabel({ time: { once: due } }, "en", reader);
+          const wall = Temporal.Instant.fromEpochMilliseconds(due).toZonedDateTimeISO(reader);
+          const displayed = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
+          expect(once).toBe(localClock.format(displayed).replace(" at ", ", "));
+        }
       },
     ),
   );

@@ -1,11 +1,13 @@
 import { assert as assertWith } from "fast-check";
 import type { Parameters, Property } from "fast-check";
+import { setImmediate } from "node:timers/promises";
 
 const seconds = Number(process.env["PROPERTY_SECONDS"] ?? 0);
 const seed = process.env["PROPERTY_SEED"];
 const path = process.env["PROPERTY_PATH"];
 /** The real clock, also while a test has a false one. */
 const now = performance.now.bind(performance);
+const nextTurn = setImmediate;
 
 // oxlint-disable-next-line import/export -- fast-check exports its functions with `export declare`, which the rule doesn't see
 export * from "fast-check";
@@ -32,5 +34,7 @@ export async function assert<Ts>(
   do {
     await assertWith(property, { ...parameters, seed: nextSeed });
     nextSeed += 1;
+    // V8 keeps what a WeakRef points to until the event loop goes round.
+    await nextTurn();
   } while (now() < until);
 }

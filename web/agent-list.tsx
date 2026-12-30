@@ -27,7 +27,7 @@ import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import {
-  ancestorsOf,
+  currentHead,
   canArchive,
   familyOf,
   isInPlay,
@@ -165,6 +165,9 @@ function useDeferredListData(
   }, [gate, incoming]);
   useEffect(() => {
     gate.setSwiping(isSwiping);
+    if (isSwiping) {
+      gate.setPressed(false);
+    }
   }, [gate, isSwiping]);
   useEffect(() => {
     const element = scroller.current;
@@ -185,13 +188,20 @@ function useDeferredListData(
       gate.setPressed(true);
       timer = setTimeout(release, POINTER_HOLD_MS);
     };
+    const clicked = () => {
+      // Chrome hit-tests a tap again for the click after pointerup. Keep the row under it until then.
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = setTimeout(release);
+      }
+    };
     element.addEventListener("pointerdown", down);
-    window.addEventListener("pointerup", release);
+    window.addEventListener("click", clicked, true);
     window.addEventListener("pointercancel", release);
     return () => {
       clearTimeout(timer);
       element.removeEventListener("pointerdown", down);
-      window.removeEventListener("pointerup", release);
+      window.removeEventListener("click", clicked, true);
       window.removeEventListener("pointercancel", release);
     };
   }, [gate, scroller]);
@@ -633,7 +643,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
         ? []
         : [
             ...markOf(agent),
-            ...(ancestorsOf(agents, agent.id).length > 0
+            ...(currentHead(agents, agent.id) === undefined
               ? []
               : [{ name: "later", label: "Later", ask: () => askLater(agent) }]),
             agent.pinned === true
@@ -1306,7 +1316,7 @@ const Item = memo(function Item({
             }
           }}
         >
-          <Row
+          <AgentLine
             node={node}
             now={now}
             isSent={section === "sent"}
@@ -1375,7 +1385,7 @@ function Finished({
 }
 
 /** One agent in a line, and below it what it needs its owner for. */
-function Row({
+export function AgentLine({
   node,
   now,
   isSent,
@@ -1433,7 +1443,7 @@ function Row({
     goesOn !== undefined ||
     waits !== undefined;
   const line = says
-    ? (news === undefined ? parts : parts.slice(0, 1)).join(" · ")
+    ? (news === undefined ? parts : parts.slice(0, 1)).filter(Boolean).join(" · ")
     : isDone
       ? [isOneProject ? undefined : agent.project?.name, ...parts].filter(Boolean).join(" · ")
       : "";

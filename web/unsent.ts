@@ -1,7 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Message } from "./draft.ts";
 import type { Replies } from "./replies-kept.ts";
-import { holdsDevice, session, stillSignedInHere } from "./owner.ts";
+import { holdsDevice, isOwner, session, stillSignedInHere } from "./owner.ts";
 
 type Writing = { message: Message } | { written: Message } | Pick<Replies, "words">;
 
@@ -37,10 +37,10 @@ function parse(raw: string): JsonObject | undefined {
 
 function writerOf(saved: JsonObject | undefined): string | undefined {
   if (saved) {
-    if (typeof saved.writer === "string") {
+    if (isOwner(saved.writer)) {
       return saved.writer;
     }
-    if (typeof saved.owner === "string") {
+    if (isOwner(saved.owner)) {
       return saved.owner;
     }
   }
@@ -119,6 +119,20 @@ export function hasUnsent(name: string): boolean {
   return (localStorage.getItem(key) ?? inTab(key)) !== null;
 }
 
+/** The current copy of one unsent item, until its writer leaves. */
+export function unsentAt(name: string): JsonObject | undefined {
+  if (!stillSignedInHere()) {
+    return undefined;
+  }
+  const key = PREFIX + name;
+  const json = inTab(key) ?? localStorage.getItem(key);
+  const value = json === null ? undefined : parse(json);
+  const writer = writerOf(value);
+  return writer === undefined || session === undefined || writer === session.owner
+    ? value
+    : undefined;
+}
+
 export const tabNames = () => new Set([...namesIn(sessionStorage), ...inMemory.keys()]);
 
 /** What was put under names that start with `kind`, by the rest of the name. */
@@ -140,15 +154,9 @@ export function unsentOf(
     if (!name.startsWith(prefix)) {
       continue;
     }
-    const json = inTab(name) ?? localStorage.getItem(name);
-    const value = json === null ? undefined : parse(json);
     const key = name.slice(prefix.length);
-    const writer = writerOf(value);
-    if (
-      value !== undefined &&
-      (writer === undefined || session === undefined || writer === session.owner) &&
-      (valid === undefined || valid(value, key))
-    ) {
+    const value = unsentAt(kind + key);
+    if (value !== undefined && (valid === undefined || valid(value, key))) {
       found.set(key, value);
     }
   }
@@ -194,23 +202,30 @@ export function parkWriting(previous: string | undefined, leavesDevice: boolean)
 
 /** Includes a tab reopened after a sign-out it slept through. */
 export function pickUpWriting(owner?: string): void {
-  const prefix = owner === undefined ? undefined : parkedFor(owner);
-  for (const name of tabNames()) {
-    if (!isWriting(name) && !name.startsWith("waiting/")) {
+  const names = tabNames();
+  for (const name of names) {
+    if (!isWriting(name)) {
       continue;
     }
     const value = inTab(name);
-    if (value === null) {
-      continue;
-    }
-    if (prefix !== undefined && name.startsWith(prefix)) {
-      setInTab(name, null);
-      setInTab(name.slice(prefix.length), value);
-    } else if (isWriting(name)) {
+    if (value !== null) {
       const previous = writerOf(parse(value));
       if (previous !== undefined && previous !== owner) {
         setInTab(name, null);
         park(name, value, previous);
+      }
+    }
+  }
+  if (owner === undefined) {
+    return;
+  }
+  const prefix = parkedFor(owner);
+  for (const name of names) {
+    if (name.startsWith(prefix)) {
+      const value = inTab(name);
+      if (value !== null) {
+        setInTab(name, null);
+        setInTab(name.slice(prefix.length), value);
       }
     }
   }

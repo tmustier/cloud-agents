@@ -16,6 +16,7 @@ import { askSorter } from "./ask-sorter";
 import { say, sendElsewhere } from "./say";
 import type { Goal, Threads } from "./say";
 import { PI_SESSION_NAME } from "./agent";
+import { isDaemonToken } from "./machine";
 import { repoRefusal } from "./project";
 import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
@@ -29,6 +30,7 @@ import {
   searchNameForOwner,
   timingSafeEqualStrings,
 } from "./auth";
+import { NO_PARENT_AGENT } from "./control";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import type { Search } from "./said";
@@ -78,7 +80,13 @@ import {
   portalSettings,
 } from "./portals";
 import { parseTestCopy } from "./test-copy";
-import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
+import {
+  formatAgentTarget,
+  parseAgentTarget,
+  runnerDoName,
+  networkRoute,
+  normalizeRunnerId,
+} from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
@@ -103,6 +111,7 @@ import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/list-update.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
@@ -363,7 +372,7 @@ export default {
     if (runnerConnectMatch?.[1] !== undefined && request.method === "GET") {
       let runnerId: string;
       try {
-        runnerId = decodeURIComponent(runnerConnectMatch[1]);
+        runnerId = normalizeRunnerId(decodeURIComponent(runnerConnectMatch[1]));
       } catch {
         return json({ error: "invalid runner id" }, 400);
       }
@@ -527,12 +536,14 @@ async function sharedWith(
     return sharedWith(owner, sharers, defaultOwner);
   }
   return {
-    agents: batches.flatMap((batch) =>
-      batch.agents.flatMap((record) => {
-        const access = accessTo(record, owner);
-        return access === undefined || access === "owner" ? [] : [forMember(record, access)];
-      }),
-    ),
+    agents: batches
+      .flatMap((batch) =>
+        batch.agents.flatMap((record) => {
+          const access = accessTo(record, owner);
+          return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+        }),
+      )
+      .sort(listOrder),
     cursors: batches.map((batch) => batch.cursor),
     removed: batches.flatMap((batch) => batch.removed),
     replace,
@@ -723,7 +734,10 @@ async function answerApi(
         return json({ error: "POST /projects or PUT /projects/:id with a JSON object" }, 400);
       }
       const change: ProjectChange = {};
-      if (typeof body["name"] === "string") {
+      if (body["name"] !== undefined) {
+        if (typeof body["name"] !== "string") {
+          return json({ error: "a project name must be text" }, 400);
+        }
         change.name = body["name"];
       }
       if (body["sharing"] !== undefined) {
@@ -743,11 +757,20 @@ async function answerApi(
         }
         change.repo = opened.project.repo;
       } else if (body["repo"] !== undefined) {
+        if (body["repo"] !== null && typeof body["repo"] !== "string") {
+          return json({ error: "a repository is owner/name, or null for none" }, 400);
+        }
         change.repo = null;
       }
-      if (change.sharing !== undefined && change.sharing !== null && change.sharing !== "private") {
-        await directory.addSharer(owner);
-      }
+      const share = async () => {
+        if (
+          change.sharing !== undefined &&
+          change.sharing !== null &&
+          change.sharing !== "private"
+        ) {
+          await directory.addSharer(owner);
+        }
+      };
       if (id === undefined) {
         const { name, repo, sharing } = change;
         const added = await control.addProject({
@@ -755,15 +778,21 @@ async function answerApi(
           ...(typeof repo === "string" && { repo }),
           ...(typeof sharing === "string" && { sharing }),
         });
-        return "error" in added ? json(added, 400) : json(added, 201);
+        if ("error" in added) {
+          return json(added, 400);
+        }
+        await share();
+        return json(added, 201);
       }
       const changed = await control.changeProject(id, change);
       if (changed === undefined) {
         return json({ error: "no such project" }, 404);
       }
-      return "error" in changed
-        ? json(changed, 400)
-        : json({ ...changed.project, changedAgents: changed.agents });
+      if ("error" in changed) {
+        return json(changed, 400);
+      }
+      await share();
+      return json({ ...changed.project, changedAgents: changed.agents });
     }
     if (parts[0] === "workspace" && parts.length === 1) {
       if (request.method === "PUT") {
@@ -821,30 +850,40 @@ async function answerApi(
         return json(await directory.listUsers());
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readJsonObject(request);
-        if (typeof body["owner"] !== "string") {
+        const {
+          owner: user,
+          role,
+          keepDisabled,
+          displayName,
+          email,
+          slackUserId,
+        } = await readJsonObject(request);
+        if (typeof user !== "string") {
           return json({ error: "owner is required" }, 400);
         }
-        const role =
-          body["role"] === "admin" ? "admin" : body["role"] === "member" ? "member" : undefined;
-        const input: Parameters<typeof directory.upsertUser>[0] = { owner: body["owner"] };
-        if (body["keepDisabled"] === true) {
-          input.keepDisabled = true;
+        if (role !== undefined && role !== "member" && role !== "admin") {
+          return json({ error: "role must be member or admin" }, 400);
         }
-        if (typeof body["displayName"] === "string") {
-          input.displayName = body["displayName"];
+        if (keepDisabled !== undefined && typeof keepDisabled !== "boolean") {
+          return json({ error: "keepDisabled must be true or false" }, 400);
         }
-        if (typeof body["email"] === "string") {
-          input.email = body["email"];
-        }
-        if (typeof body["slackUserId"] === "string") {
-          input.slackUserId = body["slackUserId"];
-        }
-        if (role !== undefined) {
-          input.role = role;
+        if (
+          (displayName !== undefined && typeof displayName !== "string") ||
+          (email !== undefined && typeof email !== "string") ||
+          (slackUserId !== undefined && typeof slackUserId !== "string")
+        ) {
+          return json({ error: "displayName, email and slackUserId must be text" }, 400);
         }
         try {
-          return json(await directory.upsertUser(input), 201);
+          const saved = await directory.upsertUser({
+            owner: user,
+            role,
+            displayName,
+            email,
+            slackUserId,
+            ...(keepDisabled && { keepDisabled }),
+          });
+          return json(saved, 201);
         } catch (error) {
           return json({ error: formatError(error) }, 400);
         }
@@ -867,15 +906,17 @@ async function answerApi(
         return json(await directory.listTokens(isAdmin ? requestedOwner : owner));
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readJsonObject(request, "optional");
-        const targetOwner =
-          typeof body["owner"] === "string" && body["owner"].trim() !== ""
-            ? body["owner"].trim().toLowerCase()
-            : owner;
+        const { owner: forOwner = owner, label = "cli" } = await readJsonObject(
+          request,
+          "optional",
+        );
+        if (typeof forOwner !== "string" || forOwner.trim() === "" || typeof label !== "string") {
+          return json({ error: "Supply an owner id and a text label, or omit them." }, 400);
+        }
+        const targetOwner = forOwner.trim().toLowerCase();
         if (targetOwner !== owner && !isAdmin) {
           return json({ error: "admin role required to create tokens for another user" }, 403);
         }
-        const label = typeof body["label"] === "string" ? body["label"] : "cli";
         const created = await directory.createToken(targetOwner, label);
         return created === undefined
           ? json({ error: "no such active user" }, 404)
@@ -1038,7 +1079,10 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readJsonObject(request, "optional");
-        const key = typeof body["key"] === "string" ? body["key"] : undefined;
+        const key = body["key"];
+        if (key !== undefined && typeof key !== "string") {
+          return json({ error: "An API key must be text." }, 400);
+        }
         const app = body["app"] === "other" ? "other" : readOwnApp(body["app"]);
         if (body["app"] !== undefined && app === undefined) {
           return json({ error: "app is its id and secret, or other" }, 400);
@@ -1051,6 +1095,9 @@ async function answerApi(
             returnsTo: `${settings}/settings/connections?connected=${connectorId}`,
           }),
         });
+        if ("status" in result) {
+          return json({ error: result.error }, result.status);
+        }
         if (result.authUrl !== undefined) {
           try {
             const state = new URL(result.authUrl).searchParams.get("state");
@@ -1292,8 +1339,9 @@ async function answerApi(
       if (!isCostSource(source) || (project !== null && typeof project !== "string")) {
         return json({ error: "source must be one of a bill, project an id or null" }, 400);
       }
-      return (await control.setCostProject(source, project ?? undefined))
-        ? json({ ok: true })
+      const home = await control.setCostProject(source, project ?? undefined);
+      return home !== undefined
+        ? json({ ok: true, home })
         : json({ error: "no such project" }, 404);
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
@@ -1524,13 +1572,26 @@ async function answerApi(
         if (typeof body["id"] !== "string" || body["id"].trim() === "") {
           return json({ error: "id is required" }, 400);
         }
+        let id: string;
+        try {
+          id = normalizeRunnerId(body["id"]);
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
         const name = typeof body["name"] === "string" ? body["name"] : undefined;
         const defaultCwd = typeof body["defaultCwd"] === "string" ? body["defaultCwd"] : undefined;
-        return json(await control.registerRunner(owner, body["id"], name, defaultCwd), 201);
+        return json(await control.registerRunner(owner, id, name, defaultCwd), 201);
       }
       const runnerId = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && runnerId !== undefined) {
-        return json(await control.revokeRunner(owner, runnerId));
+        let id: string;
+        try {
+          id = normalizeRunnerId(decodeURIComponent(runnerId));
+        } catch {
+          return json({ error: "invalid runner id" }, 400);
+        }
+        const revoked = await control.revokeRunner(owner, id);
+        return revoked === undefined ? json({ error: `No runner ${id}` }, 404) : json(revoked);
       }
     }
     const sessionId = parts[1];
@@ -1555,6 +1616,9 @@ async function answerApi(
       const idle = url.searchParams.get("idle");
       if (idle !== null && !/^\d{1,15}$/.test(idle)) {
         return json({ error: "idle is a number of milliseconds" }, 400);
+      }
+      if (parts[2] === "machine" && !isDaemonToken(url.searchParams.get("token") ?? "")) {
+        return json({ error: "a daemon token is required" }, 400);
       }
       const agent = exports.Agent.getByName(adopted ?? sessionId);
       const opened =
@@ -1679,8 +1743,18 @@ async function answerApi(
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
-        if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
+        if (body["parentId"] !== undefined) {
+          if (typeof body["parentId"] !== "string" || body["parentId"].trim() === "") {
+            return json({ error: "a parent agent id is required" }, 400);
+          }
           spawnInput.parentId = body["parentId"];
+        }
+        if (body["sharing"] !== undefined) {
+          const sharing = parseSharing(body["sharing"]);
+          if (sharing === undefined) {
+            return json({ error: "sharing must be private, view or prompt" }, 400);
+          }
+          spawnInput.sharing = sharing;
         }
         if (typeof body["requestId"] === "string" && body["requestId"] !== "") {
           spawnInput.requestId = body["requestId"];
@@ -1753,12 +1827,12 @@ async function answerApi(
           project = opened.project;
           spawnInput.repo = project.repo;
         }
-        const sharing = parseSharing(body["sharing"]);
-        if (sharing !== undefined) {
-          spawnInput.sharing = sharing;
+        const files = await filesOf(body, control, owner);
+        if (files === undefined) {
+          return json({ error: "no such file" }, 400);
         }
         if (task === undefined) {
-          if (project === undefined) {
+          if (project === undefined || files.length > 0) {
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
@@ -1768,10 +1842,6 @@ async function answerApi(
           });
           await startIdleAgent(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
-        }
-        const files = await filesOf(body, control, owner);
-        if (files === undefined) {
-          return json({ error: "no such file" }, 400);
         }
         const first: FirstMessage = {};
         if (project !== undefined) {
@@ -2001,7 +2071,7 @@ async function answerApi(
                 upgrade: "websocket",
                 "x-room": roomName(agentRecord.owner, id),
                 "x-participant-id": owner,
-                "x-participant-name": displayName,
+                "x-participant-name-encoded": encodeURIComponent(displayName.toWellFormed()),
               },
             }),
           );
@@ -2143,11 +2213,6 @@ async function answerApi(
         }
         if (files.length > 0) {
           envelope.files = files;
-          await reached.control.bindFiles(
-            agentRecord.owner,
-            files.map((file) => file.id),
-            id,
-          );
         }
         let receipt;
         try {
@@ -2157,6 +2222,13 @@ async function answerApi(
             return json({ error: QUESTION_CLOSED }, 409);
           }
           throw error;
+        }
+        if (receipt.accepted && files.length > 0) {
+          await reached.control.bindFiles(
+            agentRecord.owner,
+            files.map((file) => file.id),
+            id,
+          );
         }
         if (body["sendsDraft"] === true) {
           const revision = body["draftRevision"];
@@ -2340,8 +2412,11 @@ async function answerApi(
           : json({ error: "There is nothing to try again." }, 409);
       }
       if (request.method === "POST" && action === "stop") {
-        const body = await readJsonObject(request, "optional");
-        const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
+        const { tree = false } = await readJsonObject(request, "optional");
+        if (typeof tree !== "boolean") {
+          return json({ error: "tree must be true or false" }, 400);
+        }
+        const plan = tree ? await control.archivePlan(owner, id) : undefined;
         const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
@@ -2359,6 +2434,9 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "archive") {
         const { stops, ends } = await readJsonObject(request, "optional");
+        if (stops !== undefined && typeof stops !== "boolean") {
+          return json({ error: "stops must be true or false" }, 400);
+        }
         if (
           ends !== undefined &&
           (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
@@ -2439,6 +2517,9 @@ async function answerApi(
     ) {
       return json({ error: formatError(error) }, 400);
     }
+    if (formatError(error) === NO_PARENT_AGENT) {
+      return json({ error: NO_PARENT_AGENT }, 404);
+    }
     if (formatError(error) === PROFILES_DISABLED) {
       return json({ error: PROFILES_DISABLED }, 412);
     }
@@ -2453,7 +2534,6 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
 
-/** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 /** The files `body` names in `files`; undefined when one is not there. */
 async function filesOf(
   body: JsonObject,
@@ -2462,13 +2542,11 @@ async function filesOf(
   },
   owner: string,
 ): Promise<Array<FileRef> | undefined> {
-  const ids = Array.isArray(body["files"]) ? body["files"] : [];
-  return ids.length === 0
-    ? []
-    : control.fileRefs(
-        owner,
-        ids.filter((id) => typeof id === "string"),
-      );
+  const { files = [] } = body;
+  if (!Array.isArray(files) || !files.every((id) => typeof id === "string")) {
+    return undefined;
+  }
+  return files.length === 0 ? [] : control.fileRefs(owner, files);
 }
 
 const EXPECTED_OBJECT = new Error("Expected a JSON object.");
@@ -2512,7 +2590,7 @@ function json(value: unknown, status = 200): Response {
 async function handleRunnerConnect(
   request: Request,
   env: Env,
-  rawRunnerId: string,
+  runnerId: string,
 ): Promise<Response> {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     return json({ error: "websocket upgrade required" }, 426);
@@ -2522,7 +2600,7 @@ async function handleRunnerConnect(
     return json({ error: "unauthorised" }, 401);
   }
   const runnerAuth = await getDirectory().resolveRunnerToken(token);
-  if (runnerAuth === undefined || runnerAuth.runnerId !== rawRunnerId.toLowerCase()) {
+  if (runnerAuth === undefined || runnerAuth.runnerId !== runnerId) {
     return json({ error: "unauthorised" }, 401);
   }
   const control = controlForOwner(runnerAuth.owner, env.OWNER);

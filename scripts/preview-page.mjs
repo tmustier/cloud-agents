@@ -7,6 +7,7 @@
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 // PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
+// PREVIEW_HEAD=file.html puts that file at the start of the page's head, to try the page with a script or a style of one's own.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -64,6 +65,15 @@ if (process.env.PREVIEW_IPHONE !== undefined) {
   writeFileSync(
     index,
     readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
+
+if (process.env.PREVIEW_HEAD !== undefined) {
+  const index = join(folder, "index.html");
+  const added = readFileSync(process.env.PREVIEW_HEAD, "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head>${added}`),
   );
 }
 
@@ -1961,12 +1971,13 @@ const withEnd = (one) => ({
   ...one,
   ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
 });
+let longAnswer;
 const live = (id) => {
   const one = agents.find((agent) => agent.id === id);
   return {
     busy: one?.status === "running" || one?.status === "waiting_approval",
     ...(one?.status === "failed" && { failure: { reason: "error", detail: one.activity } }),
-    partial: [],
+    partial: id === "long" && longAnswer !== undefined ? [{ type: "text", text: longAnswer }] : [],
     tools: id === "works" && one?.status === "running" ? [LONG_TEST] : [],
     queued: queuedByAgent.get(id) ?? [],
     compacting: false,
@@ -1998,6 +2009,9 @@ const replies = new Map();
 function stopWork(one, status) {
   const { id } = one;
   const running = live(id).busy;
+  if (id === "long") {
+    longAnswer = undefined;
+  }
   clearTimeout(replies.get(id));
   replies.delete(id);
   approvals = approvals.filter((ask) => ask.agentId !== id);
@@ -2021,27 +2035,39 @@ function stopWork(one, status) {
 
 const BIT = 12;
 const BIT_MS = 50;
-function answerInBits(one) {
+function nextBit(one, text) {
+  if (text !== undefined) {
+    longAnswer += text;
+    tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+    return;
+  }
+  const whole = longAnswer;
+  longAnswer = undefined;
+  one.status = "idle";
+  add(one, (id) => answered(id, whole, Date.now()));
+}
+
+function answerInBits(one, byHand) {
+  longAnswer = "";
+  tell(one.id, { type: "update", entries: [], live: live(one.id) });
+  if (byHand) {
+    return;
+  }
   const whole = `${REPORT}\n\n`.repeat(2);
-  const part = { type: "text", text: "" };
-  tell(one.id, { type: "update", entries: [], live: { ...live(one.id), partial: [part] } });
-  let written = 0;
   const timer = setInterval(() => {
+    const written = longAnswer.length;
     if (written < whole.length) {
-      const text = whole.slice(written, written + BIT);
-      written += BIT;
-      tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+      nextBit(one, whole.slice(written, written + BIT));
       return;
     }
     clearInterval(timer);
-    one.status = "idle";
-    add(one, (id) => answered(id, whole, Date.now()));
+    nextBit(one);
   }, BIT_MS);
   replies.set(one.id, timer);
 }
 
 /** The agent works for three seconds, then asks something. */
-function hear(one, text) {
+function hear(one, text, byHand = false) {
   Object.assign(one, {
     status: "running",
     activity: "Reading README.md",
@@ -2053,7 +2079,7 @@ function hear(one, text) {
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
   add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
   if (one.id === "long") {
-    answerInBits(one);
+    answerInBits(one, byHand);
     return;
   }
   replies.set(
@@ -2579,6 +2605,15 @@ function changeFamily(one, change) {
 }
 
 const WRITES = {
+  /** The phone explorer chooses when each bit reaches the reader. */
+  bit: (one, { text }) => {
+    if (one.id === "long") {
+      if (longAnswer === undefined) {
+        hear(one, "Go on", true);
+      }
+      nextBit(one, text);
+    }
+  },
   given: () => {},
   skip: (one, { ids }) => {
     if (!one.asks?.length) {

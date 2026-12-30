@@ -15,120 +15,9 @@ import {
   restoreOrder,
   storePieces,
 } from "../src/workspace-pieces";
-import type { Found, Piece, PieceList } from "../src/workspace-pieces";
+import type { PieceList } from "../src/workspace-pieces";
 
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-function found(path: string, size: number, contents = path): Found {
-  return [path, size, sha(contents), 0o644, 0, 0, "1700000000000000000"];
-}
-
-function piece(file: Found, pack: string, offset: number): Piece {
-  return [...file, pack, offset, file[1], 0];
-}
-
-function fakeBucket(parts: unknown): R2Bucket {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
-  return parts as R2Bucket;
-}
-
-function memory() {
-  const objects = new Map<string, Uint8Array>();
-  const calls: Array<string> = [];
-  const files = fakeBucket({
-    put: async (key: string, data: Uint8Array) => {
-      calls.push(`put ${key}`);
-      objects.set(key, data.slice());
-    },
-    createMultipartUpload: async (key: string) => {
-      const parts: Array<Uint8Array> = [];
-      calls.push(`create ${key}`);
-      return {
-        uploadId: "u1",
-        uploadPart: async (partNumber: number, data: Uint8Array) => {
-          parts[partNumber - 1] = data.slice();
-          return { partNumber, etag: String(partNumber) };
-        },
-        complete: async () => {
-          objects.set(key, new Uint8Array(Buffer.concat(parts)));
-        },
-        abort: async () => void calls.push(`abort ${key}`),
-      };
-    },
-    get: async (key: string, options?: { range: { offset: number; length: number } }) => {
-      const data = objects.get(key);
-      if (data === undefined) {
-        return null;
-      }
-      const { offset, length } = options?.range ?? { offset: 0, length: data.length };
-      return { body: new Blob([data.slice(offset, offset + length)]).stream() };
-    },
-  });
-  return { objects, calls, files };
-}
-
-/** What the machine's `send` writes for each file: its length, encoding, bytes in chunks, SHA-256 and flags. */
-function frames(
-  ...files: Array<[contents: Uint8Array, flags?: number, stored?: Uint8Array]>
-): Uint8Array {
-  return new Uint8Array(
-    Buffer.concat(
-      files.flatMap(([contents, flags = 0, stored]) => {
-        const header = Buffer.alloc(9);
-        header.writeBigUInt64BE(BigInt(contents.length));
-        header.writeUInt8(stored === undefined ? 0 : 1, 8);
-        const bytes = stored ?? contents;
-        const chunks = [];
-        for (let at = 0; at < bytes.length; at += 1 << 20) {
-          const part = bytes.subarray(at, at + (1 << 20));
-          const size = Buffer.alloc(4);
-          size.writeUInt32BE(part.length);
-          chunks.push(size, part);
-        }
-        const digest = createHash("sha256").update(contents).digest();
-        return [header, ...chunks, Buffer.alloc(4), digest, Buffer.from([flags])];
-      }),
-    ),
-  );
-}
-
-function chunked(data: Uint8Array, size: number): ReadableStream<Uint8Array> {
-  let at = 0;
-  return new ReadableStream({
-    pull(controller) {
-      if (at >= data.length) {
-        controller.close();
-        return;
-      }
-      controller.enqueue(data.slice(at, at + size));
-      at += size;
-    },
-  });
-}
-
-/** A byte stream as workerd's, with readAtLeast, which Node's lack. */
-function wholeStream(data: Uint8Array): ReadableStream<Uint8Array> {
-  let at = 0;
-  const stream = new ReadableStream<Uint8Array>();
-  const take = (view: Uint8Array) => {
-    const count = Math.min(view.byteLength, data.length - at);
-    view.set(data.subarray(at, at + count));
-    at += count;
-    return count === 0
-      ? { done: true, value: undefined }
-      : { done: false, value: view.subarray(0, count) };
-  };
-  vi.spyOn(stream, "getReader").mockReturnValue(
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
-    {
-      readAtLeast: async (_least: number, view: Uint8Array) => take(view),
-      read: async (view: Uint8Array) => take(view),
-      cancel: async () => {},
-      releaseLock: () => {},
-    } as never,
-  );
-  return stream;
-}
+import { chunked, found, frames, memory, piece, sha, wholeStream } from "./sandbox-piece-fixture";
 
 describe("larger files kept apart", () => {
   it("keeps what an earlier backup has, and sends again what sits in a pack that is mostly gone", () => {
@@ -240,7 +129,7 @@ describe("larger files kept apart", () => {
       expect(header).toEqual(
         restoreOrder(list).map((file) => [...file.slice(0, 7), ...file.slice(9)]),
       );
-      expect(read.subarray(8 + length)).toEqual(new Uint8Array(Buffer.concat([big, small])));
+      expect(Buffer.concat([big, small]).equals(read.subarray(8 + length))).toBe(true);
     },
   );
 

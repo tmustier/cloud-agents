@@ -16,11 +16,12 @@ export function startsOf(word: string): Array<string> {
 export const plain = (text: string): string =>
   text.normalize("NFD").replaceAll(/\p{M}/gu, "").toLowerCase();
 
-const INSIDE_WORD = /[\p{L}\p{N}]/u;
+const INSIDE_WORD = /(?<=[\p{L}\p{N}])/uy;
 
 function startsAWord(text: string, start: string): boolean {
   for (let at = text.indexOf(start); at !== -1; at = text.indexOf(start, at + 1)) {
-    if (at === 0 || !INSIDE_WORD.test(text[at - 1] ?? "")) {
+    INSIDE_WORD.lastIndex = at;
+    if (!INSIDE_WORD.test(text)) {
       return true;
     }
   }
@@ -36,8 +37,10 @@ export function hasWords(text: string, query: string): boolean {
   );
 }
 
-/** How many letters to add, drop, change or swap with the next to make `a` of `b`; more than `most` counts as `most + 1`. */
-export function lettersApart(a: string, b: string, most: number): number {
+/** How many letters to add, drop, change or swap with the next to make `first` of `second`; more than `most` counts as `most + 1`. */
+export function lettersApart(first: string, second: string, most: number): number {
+  const a = Array.from(first);
+  const b = Array.from(second);
   if (Math.abs(a.length - b.length) > most) {
     return most + 1;
   }
@@ -63,5 +66,5 @@ export function lettersApart(a: string, b: string, most: number): number {
     before = last;
     last = row;
   }
-  return last[b.length] ?? most + 1;
+  return Math.min(last[b.length] ?? most + 1, most + 1);
 }

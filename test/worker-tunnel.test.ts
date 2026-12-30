@@ -1,42 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { leavesUntouched } from "../src/egress-policy.ts";
 import { FRAME_BYTES, WINDOW } from "../src/network.ts";
-import { relayTunnel } from "../src/worker-tunnel.ts";
-
-function tunnel(opened: Promise<unknown> = Promise.resolve()) {
-  const sent: Array<string | Uint8Array> = [];
-  const fromRemote = new TransformStream<Uint8Array, Uint8Array>();
-  const written: Array<Uint8Array> = [];
-  const ended: Array<[number, number]> = [];
-  const closed = { proxy: false, socket: false };
-  const { received, stop } = relayTunnel(
-    {
-      send: (data) => void sent.push(typeof data === "string" ? data : data.slice()),
-      close: () => {
-        closed.proxy = true;
-      },
-    },
-    {
-      opened,
-      readable: fromRemote.readable,
-      writable: new WritableStream({ write: (chunk) => void written.push(chunk) }),
-      close: async () => {
-        closed.socket = true;
-      },
-    },
-    (status, bytes) => ended.push([status, bytes]),
-  );
-  return {
-    sent,
-    frames: () => sent.filter((data) => typeof data !== "string"),
-    says: received,
-    leaves: stop,
-    remote: fromRemote.writable.getWriter(),
-    written,
-    ended,
-    closed,
-  };
-}
+import { tunnel } from "./worker-tunnel-fixture.ts";
 
 const settle = () =>
   new Promise<void>((resolve) => {

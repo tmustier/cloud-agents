@@ -15,7 +15,7 @@ function terminal(answers: Array<string>) {
         if (answer === undefined) {
           throw new Error("Unexpected prompt");
         }
-        queueMicrotask(() => input.write(answer));
+        setImmediate(() => input.write(answer));
       }
     },
   });

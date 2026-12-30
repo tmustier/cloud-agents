@@ -8,7 +8,19 @@ import { compactTask } from "../../clients/pi-roam/task-preview.ts";
 import { useMatching } from "../../web/matching.ts";
 import { api } from "../../web/api.ts";
 import { useAgents } from "../../web/hooks.ts";
-import { storedList, storeList } from "../../web/kept.ts";
+import {
+  storedList,
+  storeList,
+  kept,
+  keep,
+  fetchAhead,
+  isKeptCurrent,
+  chatFrom,
+} from "../../web/kept.ts";
+import { IDLE } from "../../src/timeline.ts";
+import { useChatsAhead } from "../../web/chats-ahead.ts";
+import { AgentLine } from "../../web/agent-list.tsx";
+import { answers } from "../../web/answers.ts";
 import { fc } from "../property.ts";
 
 vi.hoisted(() => {
@@ -402,4 +414,173 @@ it("lets only the last search finish, even going back to the same query", async 
       );
     }),
   );
+});
+
+it("resumes the latest prefetch once after a hidden tab or lost connection, without running a queued read while away", async () => {
+  const snapshot = vi.spyOn(api, "snapshot");
+  const action = fc.constantFrom(
+    "leave",
+    "return",
+    "offline",
+    "online",
+    "new",
+    "repeat",
+    "open",
+    "close",
+    "still",
+  );
+  await fc.assert(
+    fc.asyncProperty(fc.array(action, { maxLength: 12 }), async (steps) => {
+      let version = 1;
+      let selected: string | undefined;
+      let away = false;
+      let offline = false;
+      let last: number | undefined;
+      const list = { current: null };
+      const seen: Array<{ version: number; signal?: AbortSignal }> = [];
+      const expected: Array<number> = [];
+      snapshot.mockImplementation(async (_, signal) => {
+        seen.push({ version, signal });
+        throw new Error("unavailable");
+      });
+      await mounted(
+        () => useChatsAhead([agent(version)], selected, list),
+        async (_, render) => {
+          try {
+            for (const step of ["still", ...steps, "online", "return", "close", "still"]) {
+              if (step === "new") {
+                version += 1;
+              } else if (step === "offline" || step === "online") {
+                offline = step === "offline";
+                window.dispatchEvent(new Event(step));
+              } else if (step === "leave" || step === "return") {
+                away = step === "leave";
+                hide(away);
+              } else if (step === "open" || step === "close") {
+                selected = step === "open" ? agent(version).id : undefined;
+              }
+              await render();
+              if (away || offline) {
+                last = undefined;
+                expect(seen.every(({ signal }) => signal?.aborted)).toBe(true);
+              }
+              if (step === "still" || step === "repeat" || offline || away) {
+                await vi.runOnlyPendingTimersAsync();
+                if (!away && !offline) {
+                  if (!selected && last !== version) {
+                    expected.push(version);
+                  }
+                  last = selected ? undefined : version;
+                }
+                expect(seen.map(({ version }) => version)).toEqual(expected);
+              }
+            }
+          } finally {
+            window.dispatchEvent(new Event("online"));
+            hide(false);
+          }
+        },
+      );
+    }),
+  );
+});
+
+const chatSnapshot = (revision: number) => ({
+  type: "snapshot" as const,
+  revision: String(revision),
+  entries: [{ id: revision, role: "user" as const, parts: [] }],
+  live: IDLE,
+});
+
+it("does not let a slow prefetch swallow later list versions or overwrite an open chat", async () => {
+  const snapshot = vi.spyOn(api, "snapshot");
+  let n = 0;
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.integer({ min: 1, max: 5 }), { maxLength: 10 }),
+      fc.constantFrom("live", "leave", "stay", "stay"),
+      fc.boolean(),
+      fc.boolean(),
+      async (updates, action, fails, warm) => {
+        const id = `chat-${n++}`;
+        const latest = Math.max(1, ...updates);
+        const first = Promise.withResolvers<Awaited<ReturnType<typeof api.snapshot>>>();
+        snapshot
+          .mockReset()
+          .mockImplementationOnce(() => first.promise)
+          .mockResolvedValue(chatSnapshot(latest));
+        const all = [warm ? undefined : 1, ...updates].map((revision) => fetchAhead(id, revision));
+        expect(snapshot).toHaveBeenCalledTimes(1);
+        if (action === "live") {
+          keep(id, chatFrom(chatSnapshot(latest + 1)), latest + 1, "never");
+        } else if (action === "leave") {
+          hide(true);
+          hide(false);
+        }
+        if (fails) {
+          first.reject(new Error("lost connection"));
+        } else {
+          first.resolve(chatSnapshot(1));
+        }
+        await Promise.all(all);
+        const refresh = action === "stay" && updates.some((version) => warm || version > 1);
+        expect(snapshot).toHaveBeenCalledTimes(refresh ? 2 : 1);
+        const expected =
+          action === "live"
+            ? latest + 1
+            : action === "leave" || (fails && !refresh)
+              ? undefined
+              : latest;
+        expect(kept(id)?.timeline.revision).toBe(expected?.toString());
+        expect(isKeptCurrent(id, latest)).toBe(
+          expected !== undefined && (!warm || action === "live" || refresh),
+        );
+      },
+    ),
+  );
+});
+
+it("tells the owner when a thread returns, without empty details or extra separators", async () => {
+  vi.spyOn(answers.workspace, "look").mockResolvedValue(undefined);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom(undefined, "", "Tickets ready", "朝の列車", "🚋"),
+        async (read, interrupted, done, activity) => {
+          const row = {
+            ...agent(1),
+            pendingApprovals: 0,
+            later: { at: 2, until: 4 },
+            seenAt: read ? 5 : undefined,
+            needsAt: interrupted ? 3 : undefined,
+            activity,
+          };
+          await act(async () =>
+            root.render(
+              createElement(AgentLine, {
+                node: { agent: row, children: [] },
+                now: 5,
+                isSent: false,
+                isDone: done,
+              }),
+            ),
+          );
+          const returned = !read && !interrupted;
+          expect(host.querySelector(".name")?.hasAttribute("data-unread")).toBe(returned);
+          const expected = [
+            ...(returned ? ["Back, as you asked"] : []),
+            ...((done || returned) && activity ? [activity] : []),
+          ];
+          expect(host.querySelector(".line")?.textContent?.split(" · ") ?? []).toEqual(expected);
+        },
+      ),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

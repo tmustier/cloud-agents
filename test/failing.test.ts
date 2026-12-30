@@ -66,7 +66,7 @@ const git = (id: string, ...args: ReadonlyArray<string>) =>
     cwd: folder(id),
     encoding: "utf8",
   }).stdout.trim();
-type Closed = { of: number; event: "closed"; commit_id: string };
+type Closed = { of: number; event: "closed"; commit_id: string | null };
 type Hub = {
   issues: Array<{ state: string }>;
   comments: Array<{ of: number; body: string }>;
@@ -152,13 +152,29 @@ it("says that main has the fix, and opens the issue again when it fails with the
     events: [{ of: 1, event: "closed", commit_id: commit }],
   });
 
-  expect(fails(ADA).stderr).toContain(`Fixed by ${commit.slice(0, 8)}, which this checkout`);
+  expect(fails(ADA).stderr).toContain(`Fixed by ${commit.slice(0, 8)}, which the checkout`);
   expect(failing(ADA, "softly").stdout).not.toContain("agent_start");
   expect(hub().issues[0]?.state).toBe("closed");
 
   expect(fails(BEN).stderr).toContain("#1 was closed, and here it is again");
   expect(failing(BEN, "softly").stdout).toContain("agent_start");
   expect(hub().issues[0]?.state).toBe("open");
+});
+
+it("still says so once the checkout has the fix too, and somebody closed the issue by hand", () => {
+  fails(ADA);
+  failing(ADA, "softly");
+  git(ADA, "commit", "--allow-empty", "-qm", "Fixes #1");
+  const commit = git(ADA, "rev-parse", "HEAD");
+  has({
+    issues: [{ ...hub().issues[0], state: "closed" }],
+    events: [
+      { of: 1, event: "closed", commit_id: commit },
+      { of: 1, event: "closed", commit_id: null },
+    ],
+  });
+  expect(failing(ADA, "softly").stdout).toContain(`Fixed by ${commit.slice(0, 8)}`);
+  expect(hub().issues[0]?.state).toBe("closed");
 });
 
 it("leaves one issue when two agents open it at once", () => {

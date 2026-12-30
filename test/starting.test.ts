@@ -24,6 +24,16 @@ describe("withStarting", () => {
     expect(withStarting(listed, [{ row, requestId: "new:other:1" }])).toEqual([row, ...listed]);
   });
 
+  it("labels rows without a name, including while starting, without changing the stored list", () => {
+    const blank = agent("b", { name: "  " });
+    const start = agent("starting-c", { name: "" });
+    const rows = withStarting([...listed, blank], [{ row: start }]);
+    expect(rows.map(({ name }) => name)).toEqual(["Unnamed agent", "a", "Unnamed agent"]);
+    expect(rows[1]).toBe(listed[0]);
+    expect(blank.name).toBe("  ");
+    expect(start.name).toBe("");
+  });
+
   it("shows an agent once when the list has it, by its id or before the answer that names it", () => {
     expect(withStarting(listed, [{ row: agent("a") }])).toBe(listed);
     expect(withStarting(listed, [{ row: agent("starting-a"), requestId: "new:key:1" }])).toBe(

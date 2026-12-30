@@ -98,8 +98,9 @@ it("reserves incompatible starts, including child tasks, for full-image sandboxe
     { task: "Use Chrome" },
     { task: "Generate a contract.docx" },
   ];
+  const parentId = c.spawnAgent(input).record.id;
   for (const option of options) {
-    const { record } = c.spawnAgent({ ...input, parentId: "parent", ...option });
+    const { record } = c.spawnAgent({ ...input, parentId, ...option });
     expect(record.sandboxProvider).toBe("cloudflare");
     expect(record.sandboxTrial).toBeUndefined();
   }

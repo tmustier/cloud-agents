@@ -1,13 +1,13 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AppEvent } from "../src/app-events.ts";
+import { tryParseJsonObject } from "../src/parse.ts";
 import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { takeListMiss } from "./kept.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
-import { challenged, fetchForOwner, stillSignedInHere } from "./owner.ts";
-import { scriptIn } from "./page-script.ts";
+import { canPersist, fetchForOwner, ownerSignal, session } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 
 // What happens in the page, for whoever looks into something that went wrong in it: agents read it as `app_events`
@@ -42,7 +42,7 @@ const ERRORS_ALIKE = 5;
 
 const { documentElement: root } = document;
 
-const UNSENT = "kept/recorded/1";
+const UNSENT = "kept/recorded/2";
 const OPEN = "kept/recording/1";
 const DEVICE = "kept/recorder/1";
 
@@ -51,13 +51,36 @@ const PRESSED =
 const LOADING = "main .loading, main .cover";
 const STREAM = /\/(?:stream|room|control)$/;
 
-type Batch = { n: number; body: string; isGoing: boolean };
+type Batch = { body: string; isGoing: boolean };
 
 const whole = (value: number) => Math.round(value);
 const shortId = () => crypto.randomUUID().slice(0, 8);
 
+function fromStorage<T>(read: () => T): NonNullable<T> | null {
+  try {
+    return read() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function restored(): Array<Batch> {
+  if (!canPersist() || session === undefined) {
+    return [];
+  }
+  keep("kept/recorded/1", undefined);
+  const saved = fromStorage(() => localStorage.getItem(UNSENT));
+  const kept = saved === null ? undefined : tryParseJsonObject(saved);
+  if (kept?.["session"] !== session.id || !Array.isArray(kept["bodies"])) {
+    return [];
+  }
+  return kept["bodies"].flatMap((body) =>
+    typeof body === "string" ? [{ body, isGoing: false }] : [],
+  );
+}
+
 function keep(name: string, value: string | undefined): void {
-  if (challenged || !stillSignedInHere()) {
+  if (!canPersist()) {
     return;
   }
   try {
@@ -99,9 +122,28 @@ export function describe(element: Element | null): string | null {
   return parts.join(" > ");
 }
 
-/** What an error says, without what it quotes, which may be from a conversation. */
-export const unquoted = (message: string): string =>
-  message.replaceAll(/"[^"]*"|“[^”]*”|`[^`]*`/g, '"…"').slice(0, 500);
+const standardMessage =
+  /^(?:ResizeObserver loop completed with undelivered notifications\.|Script error\.|(?:TypeError: )?(?:Load failed|Failed to fetch))$/;
+const errorType =
+  /^(?:Uncaught )?(?:TypeError|SyntaxError|ReferenceError|RangeError|AbortError|SecurityError|QuotaExceededError|NetworkError|Error)\b/;
+const problem = (message: string) =>
+  standardMessage.test(message) ? message : `${errorType.exec(message)?.[0] ?? ""}…`;
+
+const framesOf = (stack: string): string =>
+  stack
+    .slice(0, 1500)
+    .split("\n")
+    .flatMap((line) => {
+      const frame =
+        /^\s*(?:at )?([\w.$]+)?(?: \(|@)?(https?:\/\/[^/]+)(\/assets\/[\w.-]+\.js:\d+:\d+)\)?$/.exec(
+          line,
+        );
+      return frame?.[2] === location.origin ? [`${frame[1] ?? ""}@${frame[3]}`] : [];
+    })
+    .join("\n");
+
+const layoutState =
+  /^data-(?:(?:inside|over|from-list|menu-cut|menu-peek|dragging-new)=|nav=(?:forward|back)|place=(?:focus|threads|scheduled|archive)|peek=(?:list|place)?|menu=open|cloud-out=(?:under|over)|color-scheme=(?:light|dark))$/;
 
 const place = (element: Element | null): Array<number> | null => {
   if (element === null) {
@@ -111,11 +153,17 @@ const place = (element: Element | null): Array<number> | null => {
   return [left, top, right, bottom].map(whole);
 };
 
+const withoutNames = (path: string) =>
+  path
+    .split(/[?#]/, 1)[0]
+    ?.replace(
+      /^(\/(?:api\/)?(?:secrets|projects|profiles|connectors|files|drafts|credentials|logins|providers|users)\/)[^/]+/,
+      "$1:name",
+    ) ?? "";
+
 /** An address without the ids and names in it, so that alike requests count together. */
 export const alike = (path: string): string =>
-  path
-    .replaceAll(/[\da-f]{8}-[\da-f-]{27}|(?<=\/)\d+(?=\/|$)/g, ":id")
-    .replace(/(?<=\/(?:secrets|projects|profiles|connectors|files|drafts)\/)[^/]+/, ":name");
+  withoutNames(path).replaceAll(/[\da-f]{8}-[\da-f-]{27}|(?<=\/)\d+(?=\/|$)/g, ":id");
 
 const isResource = (entry: PerformanceEntry): entry is PerformanceResourceTiming =>
   entry.entryType === "resource";
@@ -135,35 +183,36 @@ const touchAt = ({ touches, changedTouches }: TouchEvent) => ({
   touch: changedTouches[0],
   fingers: touches.length,
 });
-const isError = (value: unknown): value is Error =>
-  Object.prototype.toString.call(value) === "[object Error]";
 const stackOf = (error: unknown): JsonObject =>
-  isError(error) && error.stack !== undefined
-    ? { stack: unquoted(error.stack.slice(0, 1500)) }
-    : {};
+  error instanceof Error && typeof error.stack === "string" ? { stack: framesOf(error.stack) } : {};
 
 /** Records what happens from now on; returns the way to stop. */
 export function record(): () => void {
   const over = new AbortController();
   const { signal } = over;
-  const visit = shortId();
-  const heldDevice = localStorage.getItem(DEVICE);
+  const visit = crypto.randomUUID();
+  const heldDevice = fromStorage(() => localStorage.getItem(DEVICE));
   const device =
     heldDevice ?? `${isIPhoneOrIPad ? "ios" : navigator.platform.split(" ")[0]}-${shortId()}`;
   if (heldDevice === null) {
     keep(DEVICE, device);
   }
-  const build = scriptIn(root.outerHTML)?.split("/").at(-1) ?? "";
+  const build =
+    document.querySelector<HTMLScriptElement>('script[src^="/assets/"]')?.src.split("/").at(-1) ??
+    "";
   const stops: Array<() => void> = [() => over.abort()];
 
   let events: Array<AppEvent> = [];
-  let batches: Array<Batch> = [];
+  let batches = restored();
   let sent = 0;
   let dropped = 0;
   let shownAt = performance.now();
   let busyUntil = 0;
 
   const add = (kind: string, details?: JsonObject) => {
+    if (signal.aborted) {
+      return;
+    }
     const event: AppEvent = [Date.now(), kind, location.pathname];
     if (details !== undefined) {
       event.push(details);
@@ -215,7 +264,7 @@ export function record(): () => void {
       answers.clear();
     }
     if (dropped > 0) {
-      add("lost", { events: dropped });
+      events.push([Date.now(), "lost", location.pathname, { events: dropped }]);
       dropped = 0;
     }
     let part: Array<string> = [];
@@ -223,7 +272,6 @@ export function record(): () => void {
     const close = () => {
       const head = JSON.stringify({ visit, n: sent, device, build });
       batches.push({
-        n: sent,
         body: `${head.slice(0, -1)},"events":[${part.join(",")}]}`,
         isGoing: false,
       });
@@ -242,7 +290,7 @@ export function record(): () => void {
     close();
     events = [];
   };
-  let hasKept = localStorage.getItem(UNSENT) !== null;
+  let hasKept = batches.length > 0;
   const keepUnsent = () => {
     if (batches.length > 0 || hasKept) {
       const bodies = batches.map(({ body }) => body);
@@ -253,7 +301,7 @@ export function record(): () => void {
         bodies.shift();
       }
       hasKept = bodies.length > 0;
-      keep(UNSENT, hasKept ? JSON.stringify(bodies) : undefined);
+      keep(UNSENT, hasKept ? JSON.stringify({ session: session?.id, bodies }) : undefined);
     }
   };
   /** Not through `api.ts`: it would note its own requests, and hold back a newer page while one is under way. */
@@ -293,6 +341,15 @@ export function record(): () => void {
     if (hasKept) {
       keepUnsent();
     }
+    if (
+      !isLeaving &&
+      navigator.onLine &&
+      !ownerSignal.aborted &&
+      document.visibilityState === "visible" &&
+      batches.some(({ isGoing }) => !isGoing)
+    ) {
+      sendIn(SEND_MS);
+    }
   };
 
   // What is odd
@@ -310,8 +367,8 @@ export function record(): () => void {
     window: [window.innerWidth, window.innerHeight],
     page: [root.clientWidth, root.clientHeight],
     scrolled: whole(window.scrollY),
-    kept: keptHeight() ?? null,
-    wasTurned: wasTurned(),
+    kept: fromStorage(keptHeight),
+    wasTurned: fromStorage(wasTurned),
     focused: describe(document.activeElement),
     focusedAt: place(document.activeElement),
     boxAt: place(document.querySelector(".field")),
@@ -319,7 +376,7 @@ export function record(): () => void {
     inMiddle: describe(document.elementFromPoint(root.clientWidth / 2, root.clientHeight / 2)),
     state: [root, document.querySelector("main")].flatMap((element) =>
       [...(element?.attributes ?? [])].flatMap(({ name, value }) =>
-        name.startsWith("data-") ? [`${name}=${value}`] : [],
+        layoutState.test(`${name}=${value}`) ? [`${name}=${value}`] : [],
       ),
     ),
     hasFocus: document.hasFocus(),
@@ -342,7 +399,7 @@ export function record(): () => void {
       add("room", { ...measured(), isWriting: writes(), ...(!isTold && { isUntold: true }) });
     }
   };
-  const look = () => {
+  const look = (checkingAgain = false) => {
     lookAtRoom(false);
     if (document.visibilityState !== "visible" || viewport === null || viewport.scale !== 1) {
       return;
@@ -353,7 +410,11 @@ export function record(): () => void {
       odd("keyboard as high as the screen");
     } else if (!isWriting && document.activeElement?.localName !== "iframe") {
       if (left < root.clientHeight - 50) {
-        odd("keyboard that is not there");
+        if (checkingAgain) {
+          odd("keyboard that is not there");
+        } else {
+          looking = setTimeout(() => look(true), SETTLED_MS);
+        }
       }
     } else if (isWriting) {
       const given = Number.parseFloat(root.style.getPropertyValue("--page-height"));
@@ -414,7 +475,7 @@ export function record(): () => void {
 
   // Visits
 
-  const lastVisit = localStorage.getItem(OPEN);
+  const lastVisit = fromStorage(() => localStorage.getItem(OPEN));
   const isApp = window.matchMedia("(display-mode: standalone)").matches;
   // Several tabs of a browser would take each other's visits for cut off.
   if (isApp && lastVisit !== null) {
@@ -434,7 +495,7 @@ export function record(): () => void {
     language: navigator.language,
     online: navigator.onLine,
     cores: navigator.hardwareConcurrency,
-    keptThings: localStorage.length,
+    keptThings: fromStorage(() => localStorage.length),
     hasWorker: "serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
     recordedFrom: whole(performance.now()),
     ...(navigation !== undefined && {
@@ -524,6 +585,7 @@ export function record(): () => void {
 
   // Where the reader goes
 
+  let response: { went: boolean; clickedOn?: Element | null } | undefined;
   let path = location.pathname;
   let loading: ReturnType<typeof setTimeout> | undefined;
   stops.push(
@@ -532,6 +594,9 @@ export function record(): () => void {
       path = location.pathname;
       if (from === path) {
         return;
+      }
+      if (response) {
+        response.went = true;
       }
       add("went", { from });
       watchFrames(1000, "went");
@@ -671,8 +736,6 @@ export function record(): () => void {
         on: Element | null;
       }
     | undefined;
-  let clickedAt = Number.NEGATIVE_INFINITY;
-  let clickedOn: Element | null = null;
   let touchedAt = Number.NEGATIVE_INFINITY;
   let unheard: Array<number> = [];
   document.addEventListener(
@@ -688,6 +751,7 @@ export function record(): () => void {
         return;
       }
       const { clientX: x, clientY: y } = touch;
+      response = { went: false };
       finger = {
         x,
         y,
@@ -715,7 +779,7 @@ export function record(): () => void {
     heard,
   );
   const lifted = (event: TouchEvent) => {
-    if (finger === undefined || touchAt(event).fingers > 0) {
+    if (finger === undefined || response === undefined || touchAt(event).fingers > 0) {
       return;
     }
     const { x, y, toX, toY, at, late, fingers, on } = finger;
@@ -734,6 +798,7 @@ export function record(): () => void {
       ...(fingers > 1 && { fingers }),
     };
     if (event.type === "touchcancel" || Math.hypot(toX - x, toY - y) > TAP_PX) {
+      response = undefined;
       watchFrames(600, "finger");
       add("swiped", {
         ...said,
@@ -743,15 +808,23 @@ export function record(): () => void {
       return;
     }
     if (now - at > TAP_MS) {
+      response = undefined;
       add("held", said);
       return;
     }
+    const answer = response;
     // The press itself comes a moment after the finger has left, or never.
     setTimeout(() => {
-      const isHeard = clickedAt >= at || isOwn;
+      if (signal.aborted) {
+        return;
+      }
+      if (response === answer) {
+        response = undefined;
+      }
+      const { clickedOn, went } = answer;
+      const isHeard = clickedOn !== undefined || went || isOwn;
       add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) });
       if (
-        clickedAt >= at &&
         pressed?.isConnected === true &&
         clickedOn?.isConnected === true &&
         !pressed.contains(clickedOn) &&
@@ -777,8 +850,10 @@ export function record(): () => void {
   window.addEventListener(
     "click",
     (event) => {
-      clickedAt = performance.now();
-      clickedOn = elementOf(event.target);
+      const clickedAt = performance.now();
+      if (response) {
+        response.clickedOn ??= elementOf(event.target);
+      }
       // iOS says "mouse" of a tap too.
       if (
         "pointerType" in event &&
@@ -807,7 +882,11 @@ export function record(): () => void {
     const times = (errors.get(message) ?? 0) + 1;
     errors.set(message, times);
     if (times <= ERRORS_ALIKE) {
-      add(kind, { message: unquoted(message), times, ...more });
+      add(kind, {
+        message: kind === "error" || kind === "unhandled" ? problem(message) : message,
+        times,
+        ...more,
+      });
       sendIn(SEND_ODD_MS);
     }
   };
@@ -825,19 +904,40 @@ export function record(): () => void {
   );
   window.addEventListener(
     "unhandledrejection",
-    ({ reason }) => wrong("unhandled", String(reason), stackOf(reason)),
+    ({ reason }) =>
+      wrong(
+        "unhandled",
+        reason instanceof Error || typeof reason === "string" ? String(reason) : "…",
+        stackOf(reason),
+      ),
     heard,
   );
   document.addEventListener(
     "securitypolicyviolation",
-    ({ violatedDirective, blockedURI }) => wrong("blocked", `${violatedDirective} ${blockedURI}`),
+    ({ violatedDirective, blockedURI }) =>
+      wrong(
+        "blocked",
+        `${violatedDirective} ${/^(?:https?|blob|data):/.exec(blockedURI)?.[0] ?? "…"}`,
+      ),
     heard,
   );
   const missing = takeListMiss();
   if (missing !== undefined) {
     add("list missing", missing);
   }
-  hearNotes(add);
+  hearNotes((kind, details) => {
+    if (details === undefined) {
+      add(kind);
+      return;
+    }
+    const { error, under, path } = details;
+    add(kind, {
+      ...details,
+      ...(typeof error === "string" && { error: problem(error) }),
+      ...(typeof under === "string" && { under: framesOf(under) }),
+      ...(typeof path === "string" && { path: withoutNames(path) }),
+    });
+  });
   stops.push(() => hearNotes(undefined));
 
   // What the browser measures by itself
@@ -862,7 +962,7 @@ export function record(): () => void {
     const about = alike(pathname);
     const ms = whole(duration);
     if (STREAM.test(pathname)) {
-      add("stream ended", { path: pathname, ms });
+      add("stream ended", { path: withoutNames(pathname), ms });
       return;
     }
     const before = answers.get(about) ?? { n: 0, ms: 0, most: 0 };
@@ -930,19 +1030,6 @@ export function record(): () => void {
     }
   }
 
-  // What the last page could not send
-
-  if (hasKept) {
-    const kept = localStorage.getItem(UNSENT) ?? "[]";
-    try {
-      const bodies: unknown = JSON.parse(kept);
-      batches = Array.isArray(bodies)
-        ? bodies.map((body) => ({ n: -1, body: String(body), isGoing: false }))
-        : [];
-    } catch {
-      batches = [];
-    }
-  }
   startWriting(document.activeElement);
   lookSoon();
   let isOver = false;

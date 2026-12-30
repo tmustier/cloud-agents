@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { parseNewSchedule } from "../src/schedule.ts";
 import type { Schedule, ScriptEnd } from "../src/schedule.ts";
 import { Schedules } from "../src/schedules.ts";
@@ -22,6 +22,23 @@ vi.mock("agents/lifecycle", () => ({
 const MINUTE = 60_000;
 const START = Date.UTC(2028, 1, 29, 10, 7);
 
+const look = vi.fn(async (): Promise<ScriptEnd | "gone"> => ({
+  exitCode: 0,
+  output: "news",
+  errors: "",
+}));
+const wake = vi.fn<(id: string, text: string) => Promise<void>>();
+const unanswered = vi.fn(async (): Promise<Array<string>> => []);
+const changed = vi.fn(async (_rows: Array<Schedule>) => {});
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 async function fixture({
   minutes,
   once = false,
@@ -31,7 +48,7 @@ async function fixture({
   once?: boolean;
   script?: boolean;
 }) {
-  const clock = vi.spyOn(Date, "now").mockReturnValue(START);
+  vi.setSystemTime(START);
   const db = new DatabaseSync(":memory:");
   const attempts = new Set<string>();
   const heard = new Map<string, string>();
@@ -39,17 +56,13 @@ async function fixture({
     sql: nodeSql(db),
     machine: {
       start: async (attempt: string) => void attempts.add(attempt),
-      look: vi.fn(async (): Promise<ScriptEnd | "gone"> => ({
-        exitCode: 0,
-        output: "news",
-        errors: "",
-      })),
+      look: look.mockReset(),
       kill: async () => {},
       rest: async () => {},
     },
-    wake: vi.fn(async (id: string, text: string) => void heard.set(id, text)),
-    unanswered: vi.fn(async (): Promise<Array<string>> => []),
-    changed: vi.fn(async (_rows: Array<Schedule>) => {}),
+    wake: wake.mockReset().mockImplementation(async (id, text) => void heard.set(id, text)),
+    unanswered: unanswered.mockReset(),
+    changed: changed.mockReset(),
   };
   let schedules = new Schedules(options);
   const { id } = await schedules.add(
@@ -91,7 +104,7 @@ async function fixture({
     heard,
     options,
     fire,
-    at: (now: number) => clock.mockReturnValue(now),
+    at: (now: number) => vi.setSystemTime(now),
     row: () => schedules.list()[0],
     pause: (paused: boolean) => schedules.pause(id, paused),
     run: () => schedules.run(id),
@@ -101,7 +114,6 @@ async function fixture({
       await schedules.onStart();
     },
     close: () => {
-      clock.mockRestore();
       alarms.clear();
       db.close();
     },
@@ -190,7 +202,7 @@ it("a running script survives machine loss and an interrupted delivery, with the
       }),
       async ({ minutes, once, manual, pause, lost, clockChange, interrupted }) => {
         const app = await fixture({ minutes, once, script: true });
-        const { machine, wake, changed } = app.options;
+        const { machine } = app.options;
         try {
           if (manual) {
             expect(await app.run()).toBe(true);

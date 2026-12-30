@@ -49,7 +49,10 @@ const writes: Array<[string, string]> = [
   ["slack-config --bot-token example", "PUT /credentials/slack-bot"],
 ];
 
-const reply = () => Response.json({ projects: [{ id: "p", name: "One" }], state: "done" });
+const reply = ({ path }: { path: string }) =>
+  path === "/runners"
+    ? Response.json({ runner: { id: "laptop" }, token: "rnr_sample" })
+    : Response.json({ projects: [{ id: "p", name: "One" }], state: "done" });
 
 it("each command writes once to the advertised destination", async () => {
   for (const [line, action] of writes) {

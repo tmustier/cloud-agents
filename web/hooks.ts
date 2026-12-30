@@ -301,6 +301,20 @@ function onMove(listener: () => void) {
   };
 }
 
+/** Whether an action may still open a page: the screen that began it is mounted and the reader hasn't left it. */
+export function useStillHere(): () => boolean {
+  const address = useSyncExternalStore(onMove, () => location.href);
+  const visit = useMemo(() => ({ address }), [address]);
+  const current = useRef<typeof visit>(null);
+  useLayoutEffect(() => {
+    current.current = visit;
+    return () => {
+      current.current = null;
+    };
+  }, [visit]);
+  return () => current.current === visit && location.href === visit.address;
+}
+
 export { MODELS_PATH } from "../src/page-route.ts";
 
 export function useRoute(): Route {

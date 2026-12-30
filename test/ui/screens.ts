@@ -60,7 +60,22 @@ export const SCREENS: ReadonlyArray<Screen> = [
   { name: "Another member's chat", path: "/a/theirs-read" },
   { name: "Files of an agent", path: "/a/works/changes" },
   { name: "Agents an agent started", path: "/a/works/agents" },
-  { name: "Project dialog", path: "/a/merged", open: press("More", "Move to another project") },
-  { name: "Chrome profile dialog", path: "/a/merged", open: press("More", "Chrome profile") },
-  { name: "Tokens and cost", path: "/a/merged", open: press("More", "Tokens and cost") },
+  {
+    name: "Project dialog",
+    path: "/a/merged",
+    open: press("More", "Move to another project"),
+    shows: 'dialog[open][aria-label="Move to a project"]',
+  },
+  {
+    name: "Chrome profile dialog",
+    path: "/a/merged",
+    open: press("More", "Chrome profile"),
+    shows: 'dialog[open][aria-label="Chrome profile"]',
+  },
+  {
+    name: "Tokens and cost",
+    path: "/a/merged",
+    open: press("More", "Tokens and cost"),
+    shows: "[role=dialog].usage",
+  },
 ];

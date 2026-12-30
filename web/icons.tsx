@@ -187,3 +187,12 @@ export const SettingsIcon = icon(
     <circle cx="9" cy="16.5" r="2" />
   </>,
 );
+
+/** Filled Material Symbol pushpin matching KeepIcon's geometry for the active pinned state. */
+export function PinnedIcon() {
+  return (
+    <svg viewBox="0 -960 960 960" width="20" height="20" fill="currentColor" aria-hidden="true">
+      <path d="m624-480 96 96v72H516v228l-36 36-36-36v-228H240v-72l96-96v-264h-48v-72h384v72h-48v264Z" />
+    </svg>
+  );
+}

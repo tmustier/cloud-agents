@@ -16,7 +16,6 @@ import { Act, Group, Item, SaveForm, ValueForm } from "./settings-part.tsx";
 import type { Answered } from "./question.ts";
 
 type TypedUse = Extract<SecretUse, { kind: "typed" }>;
-type CardUse = Extract<SecretUse, { form: "card" }>;
 
 function gistOf(use: SecretUse): string {
   switch (use.kind) {
@@ -119,9 +118,8 @@ function Secret({
     <>
       <p className="quiet">{aboutOf(use)}</p>
       <ForAgentsIn repos={repos} save={(moveTo) => change({ moveTo })} />
-      {use.kind === "typed" && <AskFirst use={use} save={(asks) => change({ use: asks })} />}
-      {isCard && addresses !== undefined && (
-        <BilledTo use={use} addresses={addresses} save={(billed) => change({ use: billed })} />
+      {use.kind === "typed" && (
+        <TypedSettings use={use} addresses={addresses} save={(next) => change({ use: next })} />
       )}
       {isCard && !isReplacing ? (
         <div className="does">
@@ -159,78 +157,87 @@ function ForAgentsIn({
   return (
     <div className="fields">
       <div className="starts-in">
-        <span>For agents in</span>
-        <RepositoriesPicker
-          value={chosen}
-          onChange={setChosen}
-          onClose={() => {
-            if (chosen?.length === 0) {
-              setChosen(repos);
-            } else if (isChanged) {
-              apply();
-            }
-          }}
-        />
+        <span>For agents in{action.pending && <span role="status"> · Saving…</span>}</span>
+        <div inert={action.pending}>
+          <RepositoriesPicker
+            value={chosen}
+            onChange={setChosen}
+            onClose={() => {
+              if (chosen?.length === 0) {
+                setChosen(repos);
+              } else if (isChanged) {
+                apply();
+              }
+            }}
+          />
+        </div>
       </div>
       {isChanged && <Notice problem={action.problem} retry={apply} />}
     </div>
   );
 }
 
-/** Whether agents ask before they type a secret into a page, changed at once. */
-function AskFirst({ use, save }: { use: TypedUse; save: (use: TypedUse) => Promise<void> }) {
-  const action = useAction();
-  return (
-    <>
-      <AskSwitch
-        isOn={use.approve === true}
-        isPending={action.pending}
-        onChange={(approve) => void action.run(() => save({ ...use, approve }))}
-      />
-      <Notice problem={action.problem} />
-    </>
-  );
-}
-
-/** Which of the owner's addresses a card is billed to. */
-function BilledTo({
+function TypedSettings({
   use,
   addresses,
   save,
 }: {
-  use: CardUse;
-  addresses: ReadonlyArray<SavedAddress>;
-  save: (use: CardUse) => Promise<void>;
+  use: TypedUse;
+  addresses: ReadonlyArray<SavedAddress> | undefined;
+  save: (use: TypedUse) => Promise<void>;
 }) {
   const action = useAction();
-  const billed = billedTo(use.billing, addresses);
-  if (billed === undefined) {
-    return <p className="quiet">No billing address: add one under Your details.</p>;
-  }
-  if (addresses.length === 1) {
-    return <p className="quiet">Billing address: {billed.name}.</p>;
-  }
+  const [field, setField] = useState<"approval" | "billing">();
+  const billed =
+    use.form === "card" && addresses !== undefined ? billedTo(use.billing, addresses) : undefined;
   return (
-    <div className="fields">
-      <label>
-        <span>Billing address</span>
-        <select
-          value={billed.id}
-          disabled={action.pending}
-          onChange={(event) => {
-            const billing = event.target.value;
-            void action.run(() => save({ ...use, billing }));
-          }}
-        >
-          {addresses.map(({ id, name, address }) => (
-            <option key={id} value={id}>
-              {name}: {addressLine(address)}
-            </option>
-          ))}
-        </select>
-      </label>
+    <>
+      <AskSwitch
+        isOn={use.approve === true}
+        disabled={action.pending}
+        isPending={action.pending && field === "approval"}
+        onChange={(approve) =>
+          void action.run(() => {
+            setField("approval");
+            return save({ ...use, approve });
+          })
+        }
+      />
+      {use.form === "card" &&
+        addresses !== undefined &&
+        (billed === undefined ? (
+          <p className="quiet">No billing address: add one under Your details.</p>
+        ) : addresses.length === 1 ? (
+          <p className="quiet">Billing address: {billed.name}.</p>
+        ) : (
+          <div className="fields">
+            <label>
+              <span>
+                Billing address
+                {action.pending && field === "billing" && <span role="status"> · Saving…</span>}
+              </span>
+              <select
+                value={billed.id}
+                disabled={action.pending}
+                onChange={(event) => {
+                  const billing = event.target.value;
+                  void action.run(() => {
+                    setField("billing");
+                    return save({ ...use, billing });
+                  });
+                }}
+              >
+                {addresses.map(({ id, name, address }) => (
+                  <option key={id} value={id}>
+                    {name}: {addressLine(address)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ))}
       <Notice problem={action.problem} />
-    </div>
+    </>
   );
 }
 

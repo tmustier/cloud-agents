@@ -305,7 +305,8 @@ export function applyLiveBusy(
       return agent;
     }
     changed = true;
-    return { ...agent, status: "idle" };
+    const { retry: _retry, ...rest } = agent;
+    return { ...rest, status: "idle" };
   });
   return changed ? next : agents;
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { daysOf } from "../src/bills.ts";
 import { Loading } from "./cloud.tsx";
 import { dayText } from "./figure-text.ts";
+import { Figures } from "./usage-table.tsx";
 
 // agent-default (not a user rule): 2026-12-29 — the widths of the rows that stand in for names, and how high the columns do, in percent.
 const NAMES = [38, 56, 44, 50, 32];
@@ -16,7 +17,7 @@ export function TableCover({
   columns?: ReadonlyArray<string>;
 }) {
   return (
-    <table className="used" aria-hidden="true">
+    <Figures isCover>
       <thead>
         <tr>
           <th scope="col">{title}</th>
@@ -41,7 +42,7 @@ export function TableCover({
           </tr>
         ))}
       </tbody>
-    </table>
+    </Figures>
   );
 }
 

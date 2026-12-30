@@ -2,11 +2,13 @@ import { SegmentedControl } from "@earendil-works/elanor-react";
 
 export function Choices<Value extends string>({
   label,
+  disabled = false,
   options,
   value,
   onChange,
 }: {
   label: string;
+  disabled?: boolean;
   options: ReadonlyArray<{ value: Value; label: string }>;
   value: Value;
   onChange: (value: Value) => void;
@@ -15,6 +17,7 @@ export function Choices<Value extends string>({
     <SegmentedControl.Root
       className="switches"
       aria-label={label}
+      disabled={disabled}
       value={[value]}
       onValueChange={([next]) => {
         if (next !== undefined) {

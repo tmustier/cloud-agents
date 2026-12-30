@@ -1,7 +1,7 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import { api } from "./api.ts";
-import { go, useAction } from "./hooks.ts";
+import { go, useAction, useStillHere } from "./hooks.ts";
 import { lastChoice } from "./last-choice.ts";
 import { Notice } from "./notice.tsx";
 import { Act } from "./settings-part.tsx";
@@ -34,6 +34,7 @@ export function SetUpByAgent({
   onClose: () => void | Promise<void>;
 }) {
   const action = useAction();
+  const stillHere = useStillHere();
   const [requestId] = useState(() => crypto.randomUUID());
   const start = async () => {
     const choice = lastChoice(await api.models());
@@ -52,7 +53,9 @@ export function SetUpByAgent({
         }),
       {},
     );
-    go(`/a/${agent}`);
+    if (stillHere()) {
+      go(`/a/${agent}`);
+    }
   };
   return (
     <div className="fields">

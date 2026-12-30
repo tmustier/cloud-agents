@@ -1,6 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { nodeState } from "./node-worker.ts";
-import { nodeSql } from "./node-sql.ts";
+import { temporaryState } from "./node-worker.ts";
 import { fc } from "./property.ts";
 import { GivenOnce, ONCE_MS } from "../src/given-once.ts";
 import { SecretStore } from "../src/secret-store.ts";
@@ -24,7 +23,8 @@ it("a saved typing ticket follows neither replacements nor a change of scope", a
       ),
       fc.boolean(),
       (value, local, action, late) => {
-        const sql = nodeState("owner").storage.sql;
+        using state = temporaryState("owner");
+        const sql = state.storage.sql;
         sql.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, repo TEXT, checkout_failed INTEGER)");
         sql.exec("INSERT INTO agents VALUES ('a','me/project',0), ('b','me/project',0)");
         sql.exec(`CREATE TABLE typed_tickets (
@@ -98,7 +98,8 @@ it("only the last ticket of a one-use value works, once; used and replaced value
         { minLength: 1, maxLength: 24 },
       ),
       async (steps) => {
-        const sql = nodeSql();
+        using state = temporaryState("owner");
+        const sql = state.storage.sql;
         let store = new GivenOnce(sql);
         const name = "once:code",
           site = "a.example.test";

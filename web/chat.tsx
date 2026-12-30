@@ -1,4 +1,5 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Input } from "@earendil-works/elanor-react";
@@ -16,7 +17,7 @@ import {
 } from "react";
 import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { ancestorsOf, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { currentHead, familyIn, familyOf, parentOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
@@ -82,7 +83,7 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, DesktopIcon, FilesIcon, MoreIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.tsx";
 import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
@@ -98,6 +99,8 @@ const AgentUsageDialog = lazy(() =>
   import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
 );
 import type { Sent } from "./message-box.tsx";
+import { answeredChoice, observedChoice, sendingChoice, showingChoice } from "./chat-choice.ts";
+import type { ChatChoice } from "./chat-choice.ts";
 import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -116,6 +119,7 @@ import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { problemOf, stillShowing } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { Notice } from "./notice.tsx";
 import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead, Views } from "./panel.tsx";
@@ -467,7 +471,6 @@ export function Chat({
   }
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
-  const [picked, setPicked] = useState<Choice>();
   /** Opened at an answer that asks, and not moved since: what loads or grows keeps its question in view. */
   const atAsk = useRef(false);
   const toEnd = useCallback(() => {
@@ -475,8 +478,13 @@ export function Chat({
     if (element === null || (!atEnd.current && !atAsk.current)) {
       return;
     }
+    // The browser can run layout effects and ResizeObserver before delivering an upward scroll.
+    if (!atAsk.current && element.scrollTop < scrolledTo.current && !nearEnd(element)) {
+      return;
+    }
     element.scrollTop = element.scrollHeight;
     if (!atAsk.current) {
+      scrolledTo.current = element.scrollTop;
       return;
     }
     const ask = askTop(element);
@@ -860,21 +868,46 @@ export function Chat({
   const usual = models?.default;
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
-  const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
-  const changing = useAction(report);
+  const current = { model, thinking, speed: live?.speed ?? "standard" } satisfies Choice;
+  const [selection, setSelection] = useState<ChatChoice>({ live: current, awaitingEcho: [] });
+  const observed = observedChoice(selection, current);
+  if (observed !== selection) {
+    setSelection(observed);
+  }
+  const choice = showingChoice(observed);
+  const { saving, failed } = observed;
+  const pin = usePin(id, agent?.pinned === true, writes, report);
   const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
-    setPicked(next);
-    saves.current = saves.current.then(async () => {
-      await changing.run(async () => {
-        await api.settings(id, next);
-        if (models !== undefined && next.model !== model) {
+    setSelection((state) => ({ ...state, saving: next, failed: undefined }));
+    saves.current = saves.current
+      .then(async () => {
+        setSelection((state) => sendingChoice(state, next));
+        try {
+          await api.settings(id, next);
+        } catch (error) {
+          const failure = problemOf(error);
+          setSelection((state) => answeredChoice(state, next, failure));
+          return;
+        }
+        setSelection((state) => answeredChoice(state, next));
+        if (models !== undefined && next.model !== choice.model) {
           rememberChoice(models, next);
         }
-      });
-      setPicked((current) => (current === next ? undefined : current));
-    });
+      })
+      .catch((error: unknown) => report(problemOf(error)));
   };
+  const savingInDock = narrow && !showMore && saving !== undefined;
+  const modelNotice = failed !== undefined && (
+    <Notice
+      problem={{
+        ...failed.problem,
+        text: `Couldn’t save ${modelName(failed.choice.model)} · ${failed.choice.thinking} · ${failed.choice.speed}. ${failed.problem.text}`,
+      }}
+      retry={() => configure(failed.choice)}
+    />
+  );
+  const picks = { agents, value: choice, onChange: configure, saving: saving !== undefined };
   // A summary starts the context over; its size is known with the next answer.
   const measured = useMemo(
     () =>
@@ -939,10 +972,7 @@ export function Chat({
   );
   const putAway = useAskArchive();
   const bringBack = useBringBack(agents);
-  const family = useMemo(
-    () => agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id)),
-    [agents, id],
-  );
+  const family = useMemo(() => familyIn(agents, id), [agents, id]);
   const leaveTo = (next: string) => {
     if (narrow) {
       toPlace();
@@ -954,11 +984,11 @@ export function Chat({
     const next = pathAfter(family.map((one) => one.id));
     const isInOtherOrder = narrow && ["scheduled", "archive"].includes(lastPlace());
     if (plan !== undefined) {
-      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : go(next, true)));
+      putAway([plan], () => (isInOtherOrder || next === "/" ? leaveTo(next) : backTo(next)));
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
-  const isHideable = agent !== undefined && !archived && ancestorsOf(agents, id).length === 0;
+  const isHideable = currentHead(agents, id) !== undefined;
   const isHidden = agent !== undefined && isPutOffIn(agents, agent);
   const laterItem = isHidden
     ? { name: "later", label: "Show in the list again", run: () => bringBack.show(id) }
@@ -1000,9 +1030,11 @@ export function Chat({
     ...(archived
       ? []
       : [
-          agent?.pinned === true
-            ? { name: "unpin", label: "Unpin", run: () => writes.pin(id, false) }
-            : { name: "pin", label: "Pin", run: () => writes.pin(id, true) },
+          {
+            name: "pin",
+            label: pin.pinned ? "Unpin" : "Pin",
+            run: () => pin.set(!pin.pinned),
+          },
         ]),
     ...(archived || busy || agent?.saidThrough === undefined
       ? []
@@ -1056,7 +1088,10 @@ export function Chat({
       : ownItems.find(({ name }) => name === "stop");
   const isRunnerAgent = agent?.target?.startsWith("runner:") === true;
   const hasDesktop = agent !== undefined && isMine && !archived && !isRunnerAgent;
-  const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
+  const commands = items.map((item) => ({
+    ...item,
+    run: item.name === "pin" ? pin.toggle : () => act(item.run),
+  }));
   const asked = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
@@ -1092,8 +1127,7 @@ export function Chat({
       ? []
       : [{ name: "started", label: "Show its agents", run: () => go(startedPath(id)) }]),
   ]);
-  const parent =
-    agent?.parentId === undefined ? undefined : agents.find((one) => one.id === agent.parentId);
+  const parent = parentOf(agents, id);
   const tracked = useMemo(() => {
     const node = nodes.get(id);
     return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
@@ -1221,7 +1255,7 @@ export function Chat({
     ) : (
       <>
         {isMine ? (
-          <ModelPicker models={models.models} agents={agents} value={choice} onChange={configure} />
+          <ModelPicker models={models.models} {...picks} />
         ) : (
           <span className="quiet">{modelName(choice.model)}</span>
         )}
@@ -1422,6 +1456,18 @@ export function Chat({
                 onClick={() => (showDesktop ? backTo(`/a/${id}`) : go(`/a/${id}/desktop`))}
               >
                 <DesktopIcon />
+              </button>
+            )}
+            {isMine && !narrow && !archived && agent !== undefined && (
+              <button
+                type="button"
+                className="icon"
+                data-pinned={pin.pinned ? "" : undefined}
+                aria-label={pin.pinned ? "Unpin" : "Pin"}
+                title={pin.pinned ? "Unpin" : "Pin"}
+                onClick={pin.toggle}
+              >
+                {pin.pinned ? <PinnedIcon /> : <KeepIcon />}
               </button>
             )}
             {isMine && agent !== undefined && (
@@ -1775,12 +1821,7 @@ export function Chat({
                   {waitsToRetry ? "Try now" : "Try again"}
                 </button>
                 {isMine && models !== undefined && (
-                  <ModelPicker
-                    models={models.models}
-                    agents={agents}
-                    value={choice}
-                    onChange={configure}
-                  />
+                  <ModelPicker models={models.models} {...picks} />
                 )}
               </div>
             )}
@@ -1828,10 +1869,11 @@ export function Chat({
               : problem
           }
         />
+        {!showMore && modelNotice}
         <div className="dock">
-          {isBehind && (
+          {(savingInDock || isBehind) && (
             <p className="updating" role="status">
-              Reconnecting…
+              {savingInDock ? "Saving model settings…" : "Reconnecting…"}
             </p>
           )}
           {toEndPresence.mounted && (
@@ -1891,7 +1933,7 @@ export function Chat({
               key={id}
               draft={id}
               received={fresh ? received : null}
-              model={picked === undefined ? model : undefined}
+              model={saving === undefined ? choice.model : undefined}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
                 const forget = hear(key);
@@ -1963,10 +2005,16 @@ export function Chat({
             }
             picks={
               isMine && models !== undefined && live !== undefined
-                ? { models: models.models, agents, value: choice, onChange: configure }
+                ? { models: models.models, ...picks }
                 : undefined
             }
+            modelNotice={modelNotice}
             onRename={isMine && agent !== undefined ? () => setRenaming(true) : undefined}
+            pin={
+              isMine && !archived && agent !== undefined
+                ? { pinned: pin.pinned, toggle: pin.toggle }
+                : undefined
+            }
             project={
               isMine && agent !== undefined
                 ? { ...placeOf(agent), run: () => setMoving(true) }
@@ -2231,6 +2279,36 @@ function placeOf({ project, repo }: Pick<AgentRow, "project" | "repo">) {
 }
 
 type MenuItem = { name: string; label: string; run: () => Promise<void> };
+
+function usePin(
+  id: string,
+  actual: boolean,
+  writes: Pick<ReturnType<typeof useListWrites>, "pin">,
+  report: (problem: Problem) => void,
+) {
+  const [choice, setChoice] = useState<boolean>();
+  const pinned = choice ?? actual;
+  const saves = useRef(Promise.resolve());
+  const set = useCallback(
+    (next: boolean) => {
+      setChoice(next);
+      const done = saves.current.then(async () => {
+        try {
+          await writes.pin(id, next);
+        } finally {
+          setChoice((current) => (current === next ? undefined : current));
+        }
+      });
+      saves.current = done.catch(() => {});
+      return done;
+    },
+    [id, writes],
+  );
+  const toggle = () => {
+    void set(!pinned).catch((error: unknown) => report(problemOf(error)));
+  };
+  return { pinned, set, toggle };
+}
 
 function useMenuItems(open: boolean, items: ReadonlyArray<MenuItem>) {
   const [before, setBefore] = useState<ReadonlyArray<MenuItem>>();

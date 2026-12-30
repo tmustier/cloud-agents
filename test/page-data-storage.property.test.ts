@@ -69,6 +69,9 @@ it("recovers the last unsent edit for each writer when the device fills, empties
   );
 });
 
+const row = { task: "One chat", model: "demo" };
+const start = { ...row, sendsDraft: true, files: [], speed: "standard", thinking: "high" };
+const queued = { key: "bad", row, at: 0, written: [row.task] };
 const broken = fc.oneof(
   fc.constant("{"),
   fc.json(),
@@ -81,6 +84,8 @@ const broken = fc.oneof(
       { message: [], isSaved: false, leaving: 42 },
       { words: 3, picked: {}, looks: {} },
       { written: [], at: 0, key: "bad", kind: "start" },
+      { ...queued, kind: "start", body: { ...start, requestId: "new:other:1" } },
+      { ...queued, kind: "say", body: { ...start, text: row.task, key: "other" } },
       {
         written: ["lost"],
         at: 0,
@@ -108,6 +113,8 @@ it("reads each draft, pending message and reply independently of unreadable or m
         const { repliesTo, forgetReplies } = await import("../web/replies-kept.ts");
         const { api } = await import("../web/api.ts");
         const sent = vi.spyOn(api, "send").mockResolvedValue({ operationId: "ok" });
+        const opened = vi.spyOn(api, "start").mockResolvedValue({ id: "unexpected" });
+        const routed = vi.spyOn(api, "say").mockResolvedValue([]);
         for (const name of ["draft", "message", "replies"]) {
           device.setItem(`unsent/${name}/bad`, raw);
         }
@@ -138,6 +145,8 @@ it("reads each draft, pending message and reply independently of unreadable or m
         sendWhatWaits();
         await afterSends("chat");
         expect(sent.mock.calls.map(([, body]) => body.id)).toEqual(["ok"]);
+        expect(opened).not.toHaveBeenCalled();
+        expect(routed).not.toHaveBeenCalled();
         vi.clearAllTimers();
         vi.restoreAllMocks();
       }),

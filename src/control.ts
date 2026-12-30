@@ -31,6 +31,7 @@ import type {
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/list-update.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { parseSharing } from "./sharing";
@@ -163,7 +164,7 @@ import type { Billed, Bills, CostProject, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { ReadCloudflare } from "./cloudflare-resources";
 import { sourceName } from "./cost-sources";
-import type { CostSource } from "./cost-sources";
+import type { CostSource, SourceHome } from "./cost-sources";
 import { USUAL_ALERTS, USUAL_SLEEP } from "./cost-settings";
 import type { CostSettings } from "./cost-settings";
 import { GitHubLedger } from "./github-costs";
@@ -221,7 +222,8 @@ import type {
 } from "./protocol";
 import { networkReset } from "./network-reset";
 import type { NetworkReset } from "./network-reset";
-import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { isHeaderValue } from "./content-type";
+import { forwardingRunners, runnerDoName } from "./runner-protocol";
 import { LentLogins, proxyAddress } from "./model-proxy";
 import type { LentUse } from "./model-proxy";
 import { isServiceRepo, putTestLogin } from "./test-copy";
@@ -271,6 +273,8 @@ function credentialSummary(
     ...(credential.type === "oauth" && { expires: credential.expires }),
   };
 }
+
+export const NO_PARENT_AGENT = "no such parent agent";
 
 export type SpawnAgentInput = {
   id?: string;
@@ -407,7 +411,7 @@ const PLAN_WAIT_MS = 2000;
  * R2 file index, Slack thread bindings, and sandbox egress logs.
  */
 export class Control extends DurableObject<Env> {
-  readonly #askedLimits = new Map<string, number>();
+  readonly #askedLimits = new Map<string, { at: number }>();
   readonly #unreadLimits = new Set<string>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
@@ -652,6 +656,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "owed", "INTEGER");
       ensureColumn("agents", "checkout_failed", "INTEGER");
       ensureColumn("agents", "said_through", "INTEGER");
+      ensureColumn("agents", "quiet_since", "INTEGER");
       ensureColumn("agents", "told_through", "INTEGER");
       ensureColumn("agents", "seen_through", "INTEGER");
       ensureColumn("agents", "needs_answer", "INTEGER");
@@ -1643,6 +1648,9 @@ export class Control extends DurableObject<Env> {
     const started = await this.connectConnector(this.#origin(), connectorId, {
       ...asked,
     });
+    if ("status" in started) {
+      return { error: started.error };
+    }
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
     }
@@ -1846,16 +1854,24 @@ export class Control extends DurableObject<Env> {
       returnsTo,
       by,
     }: { key?: string; app?: OwnApp | "other"; returnsTo?: string; by?: AskedBy } = {},
-  ): Promise<ConnectResult> {
-    const { kv } = this.ctx.storage;
-    kv.put("origin", origin);
-    await this.lifecycle.start();
+  ): Promise<ConnectResult | { status: 400 | 404; error: string }> {
     const owner = this.#owner();
     const connector = this.connector(id);
     if (connector === undefined) {
       const known = this.connectorList().map((one) => one.id);
-      throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
+      return { status: 404, error: `Unknown connector ${id}; known: ${known.join(", ")}` };
     }
+    const bearer =
+      connector.auth === "bearer" ? (key ?? this.secret(owner, `connector:${id}`)) : undefined;
+    if (
+      connector.auth === "bearer" &&
+      (bearer === undefined || bearer.trim() === "" || !isHeaderValue(bearer))
+    ) {
+      return { status: 400, error: `${id} needs an API key (--key-cmd)` };
+    }
+    const { kv } = this.ctx.storage;
+    kv.put("origin", origin);
+    await this.lifecycle.start();
     if (returnsTo === undefined) {
       kv.delete(`connectorReturn:${id}`);
     } else {
@@ -1879,12 +1895,8 @@ export class Control extends DurableObject<Env> {
       }
       return this.connectors.connect(connector);
     }
-    if (connector.auth !== "bearer") {
-      return this.connectors.connect(connector);
-    }
-    const bearer = key ?? this.secret(owner, `connector:${id}`);
     if (bearer === undefined) {
-      throw new Error(`${id} needs an API key (--key-cmd)`);
+      return this.connectors.connect(connector);
     }
     this.#write(owner, `connector:${id}`, { type: "api_key", key: bearer });
     return this.connectors.connect(connector, bearer);
@@ -3288,6 +3300,11 @@ export class Control extends DurableObject<Env> {
         return this.#registration(kept, false);
       }
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    if (input.parentId !== undefined && parent === undefined) {
+      throw new Error(NO_PARENT_AGENT);
+    }
     const { sandboxProvider, sandboxTrial } = this.#providerFor(input);
     const now = Date.now();
     const record: AgentRecord = {
@@ -3330,8 +3347,6 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
-    const parent =
-      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
     const own = parent === undefined ? this.#projectOfNew(input) : undefined;
     const project = own ?? parent?.project;
     if (project !== undefined) {
@@ -3534,9 +3549,11 @@ export class Control extends DurableObject<Env> {
       .map(({ id, name, repo }) => ({ id, name, ...(repo !== undefined && { repo }) }));
   }
 
-  /** False when there is no such project. */
-  setCostProject(source: CostSource, project: string | undefined): boolean {
-    return this.#projects.chooseHome(source, project);
+  /** The resulting project, including any inheritance when a choice is removed. Undefined for an unknown project. */
+  setCostProject(source: CostSource, project: string | undefined): SourceHome | undefined {
+    return this.#projects.chooseHome(source, project)
+      ? this.#projects.homesOf([source])[0]
+      : undefined;
   }
 
   costSettings(): CostSettings {
@@ -3831,13 +3848,14 @@ export class Control extends DurableObject<Env> {
       ASKED.map((provider) => {
         const asked = this.#askLimits(owner, provider, now, previous[provider]);
         this.ctx.waitUntil(asked);
-        return (previous[provider]?.windows.length ?? 0) > 0
+        return limitsLeft(previous[provider], now) !== undefined
           ? undefined
           : Promise.race([asked, scheduler.wait(PLAN_WAIT_MS)]);
       }),
     );
+    const readAt = Date.now();
     const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {
-      const left = limitsLeft(limits, now);
+      const left = limitsLeft(limits, readAt);
       return left === undefined ? [] : [[provider, left] as const];
     });
     const plans = Object.fromEntries(kept);
@@ -3853,7 +3871,7 @@ export class Control extends DurableObject<Env> {
   ): Promise<void> {
     const key = `${provider}:${owner}`;
     const { at = 0, windows = [] } = previous ?? {};
-    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key) ?? 0);
+    const last = Math.max(windows.length > 0 ? at : 0, this.#askedLimits.get(key)?.at ?? 0);
     if (now - last < PLAN_LIMITS_MS) {
       return;
     }
@@ -3861,16 +3879,25 @@ export class Control extends DurableObject<Env> {
     if (credential === undefined || !mayHavePlan(provider, credential.type)) {
       return;
     }
-    this.#askedLimits.set(key, now);
+    const request = { at: now };
+    this.#askedLimits.set(key, request);
     try {
       const secret = await this.renewedSecret(owner, provider);
+      if (this.#askedLimits.get(key) !== request) {
+        return;
+      }
       const heard = secret === undefined ? undefined : await USAGE_READERS[provider](secret, now);
       if (heard === undefined) {
         throw new Error("The answer has no usage in it");
       }
-      this.keepPlanLimits(owner, { [provider]: heard });
-      this.#unreadLimits.delete(key);
+      if (this.#askedLimits.get(key) === request) {
+        this.#saveLimits(owner, { [provider]: heard }, "provider");
+        this.#unreadLimits.delete(key);
+      }
     } catch (error) {
+      if (this.#askedLimits.get(key) !== request) {
+        return;
+      }
       this.#unreadLimits.add(key);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(
@@ -3890,12 +3917,28 @@ export class Control extends DurableObject<Env> {
   }
 
   keepPlanLimits(owner: string, heard: { [provider: string]: PlanLimits }): void {
+    this.#saveLimits(owner, heard, "agent");
+  }
+
+  #saveLimits(
+    owner: string,
+    heard: { [provider: string]: PlanLimits },
+    from: "agent" | "provider" | "sign-in",
+  ): void {
     const plans = Object.entries(heard);
     if (plans.length === 0) {
       return;
     }
     const kept = this.#keptPlans(owner);
-    const newer = plans.filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
+    const newer = plans.filter(([id, { at }]) => {
+      const previous = kept[id];
+      return (
+        from === "sign-in" ||
+        previous === undefined ||
+        at > previous.at ||
+        (from === "provider" && at === previous.at && previous.windows.length === 0)
+      );
+    });
     if (newer.length > 0) {
       this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });
     }
@@ -3903,7 +3946,7 @@ export class Control extends DurableObject<Env> {
 
   /** What an agent heard before now was about another sign-in. */
   #forgetLimits(owner: string, provider: string): void {
-    this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
+    this.#saveLimits(owner, { [provider]: { at: Date.now(), windows: [] } }, "sign-in");
     this.#askedLimits.delete(`${provider}:${owner}`);
     this.#unreadLimits.delete(`${provider}:${owner}`);
   }
@@ -4032,7 +4075,7 @@ export class Control extends DurableObject<Env> {
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     return (
       includeArchived ? Array.from(this.#rowsById(owner).values()) : this.#activeAgents(owner)
-    ).sort((a, b) => b.createdAt - a.createdAt);
+    ).sort(listOrder);
   }
 
   async fleetText(owner: string, forAgent?: ForAgent): Promise<string> {
@@ -4253,7 +4296,7 @@ export class Control extends DurableObject<Env> {
       removed: changes.ids?.filter((id) => !this.#sharedRows.has(id)) ?? [],
       agents:
         changes.ids === undefined
-          ? Array.from(this.#sharedRows.values()).sort((a, b) => b.createdAt - a.createdAt)
+          ? Array.from(this.#sharedRows.values()).sort(listOrder)
           : changes.ids.flatMap((id) => this.#sharedRows.get(id) ?? []),
     };
   }
@@ -4454,7 +4497,9 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = COALESCE(archived_at, ?), seen_through = COALESCE(said_through, seen_through) WHERE owner = ? AND id = ?",
+        `UPDATE agents SET archived_at = COALESCE(archived_at, ?),
+           seen_through = CASE WHEN seen_through IS NULL OR seen_through < said_through THEN said_through ELSE seen_through END
+         WHERE owner = ? AND id = ?`,
         now,
         owner,
         id,
@@ -4748,11 +4793,10 @@ export class Control extends DurableObject<Env> {
 
   async registerRunner(
     owner: string,
-    rawId: string,
+    id: string,
     name?: string,
     defaultCwd?: string,
   ): Promise<RegisteredRunnerResult> {
-    const id = normalizeRunnerId(rawId);
     const token = generateBearerToken("rnr");
     const tokenHash = await hashToken(token);
     const now = Date.now();
@@ -5183,10 +5227,10 @@ export class Control extends DurableObject<Env> {
       .map(toRunnerRecord);
   }
 
-  async revokeRunner(owner: string, id: string): Promise<RunnerRecord> {
+  async revokeRunner(owner: string, id: string): Promise<RunnerRecord | undefined> {
     const existing = this.getRunner(owner, id);
     if (existing === undefined) {
-      throw new Error(`No runner ${id}`);
+      return undefined;
     }
     const now = Date.now();
     this.ctx.storage.sql.exec(

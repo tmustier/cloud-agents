@@ -23,11 +23,25 @@ export type Piece = [...Found, string, number, number, number];
 /** The pieces of one backup, and the size of each pack they are in. */
 export type PieceList = { packs: Record<string, number>; files: Array<Piece> };
 
+function filePath(path: unknown): boolean {
+  return (
+    typeof path === "string" &&
+    path.startsWith("./") &&
+    !/[\0\n\\]/.test(path) &&
+    path
+      .slice(2)
+      .split("/")
+      .every((part) => part !== "" && part !== "." && part !== "..")
+  );
+}
+
+const byteCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 function hasFile(value: Array<unknown>): boolean {
   return (
-    typeof value[0] === "string" &&
-    value[0].startsWith("./") &&
-    Number.isSafeInteger(value[1]) &&
+    filePath(value[0]) &&
+    byteCount(value[1]) &&
     typeof value[2] === "string" &&
     /^[0-9a-f]{64}$/.test(value[2]) &&
     [value[3], value[4], value[5]].every(Number.isSafeInteger) &&
@@ -48,8 +62,9 @@ function isPiece(value: unknown): value is Piece | RawPiece {
     Array.isArray(value) &&
     (value.length === 9 ||
       (value.length === 11 &&
-        Number.isSafeInteger(value[9]) &&
-        (value[10] === RAW || value[10] === DEFLATED))) &&
+        byteCount(value[9]) &&
+        ((value[10] === RAW && value[9] === value[1]) ||
+          (value[10] === DEFLATED && value[9] > 0)))) &&
     hasFile(value) &&
     typeof value[7] === "string" &&
     Number.isSafeInteger(value[8])
@@ -75,7 +90,7 @@ export function parsePieceList(text: string): PieceList {
   const files = parsed["files"];
   if (
     !isJsonObject(packs) ||
-    !Object.values(packs).every(Number.isSafeInteger) ||
+    !Object.values(packs).every(byteCount) ||
     !Array.isArray(files) ||
     !files.every(isPiece)
   ) {
@@ -88,7 +103,7 @@ export function parsePieceList(text: string): PieceList {
   const pieces = files.map(withStored);
   for (const [, , , , , , , pack, offset, stored] of pieces) {
     const packSize = sizes[pack];
-    if (packSize === undefined || offset < 0 || offset + stored > packSize) {
+    if (typeof packSize !== "number" || offset < 0 || offset + stored > packSize) {
       throw new Error("A piece lies outside its pack");
     }
   }
@@ -203,8 +218,10 @@ class Exactly {
       return view;
     }
     if ("whole" in this.#reader) {
-      const { value } = await this.#reader.whole.readAtLeast(view.byteLength, view);
-      if (value === undefined || value.byteLength < view.byteLength) {
+      // A BYOB read can transfer the buffer, leaving view.byteLength at zero.
+      const length = view.byteLength;
+      const { value } = await this.#reader.whole.readAtLeast(length, view);
+      if (value === undefined || value.byteLength !== length) {
         throw new Error("The machine's output ended early");
       }
       return value;
@@ -377,7 +394,11 @@ export async function storePieces(options: {
         const sha = [...trailer.subarray(0, 32)]
           .map((byte) => byte.toString(16).padStart(2, "0"))
           .join("");
-        const [path, , , mode, uid, gid, mtime] = file;
+        const [path, expectedLength, expectedSha, mode, uid, gid, mtime] = file;
+        changed ||= length !== expectedLength || sha !== expectedSha;
+        if ((encoding === RAW && length !== stored) || (encoding === DEFLATED && stored === 0)) {
+          throw new Error("The machine sent an incomplete piece");
+        }
         if (pack !== undefined) {
           pieces.push([
             path,

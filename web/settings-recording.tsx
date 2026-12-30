@@ -24,9 +24,12 @@ export function RecordingSettings({ workspace }: { workspace: Workspace }) {
       label="Record how the app runs"
       note="On all your devices. Your agents can read it for 30 days to find out why the app misbehaved: taps, the keyboard, slow moments and errors. Never what you write."
     >
-      <div className="item-head" inert={pending}>
-        <span className="what">Record how the app runs</span>
+      <div className="item-head">
+        <span className="what" role={pending ? "status" : undefined}>
+          {pending ? "Saving recording choice…" : "Record how the app runs"}
+        </span>
         <Choices
+          disabled={pending}
           label="Record how the app runs"
           options={SWITCH}
           value={workspace.me.recordsUse === true ? "on" : "off"}
