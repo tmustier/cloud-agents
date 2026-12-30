@@ -3,11 +3,13 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "../web/api.ts";
 import type { Item } from "../web/focus.ts";
 import { openFile } from "../web/open-file.ts";
-import { cardsAhead, readCards, readMedia, stillUrl } from "../web/media.ts";
+import { cardsAhead, handOver, picturesOn, readAhead, readCards } from "../web/cards-ahead.ts";
+import { readMedia, stillUrl } from "../web/media.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const file = (id: string, contentType: string, size = 1000) => ({ id, contentType, size });
@@ -35,7 +37,7 @@ function card(id: string, options = [id]): Item {
         pick: options.at(-1),
         options: options.map((label) => ({
           label,
-          shows: { ...file(label, "image/png"), name: label },
+          shows: { ...file(label, label === "film" ? "video/mp4" : "image/png"), name: label },
         })),
       },
     ],
@@ -173,4 +175,74 @@ it("keeps the first megabyte of an opened picture, reading only the remaining or
   const bytes = await (await localFetch(file?.url ?? "")).arrayBuffer();
   expect(Buffer.from(bytes).equals(original)).toBe(true);
   expect(ranges).toEqual(["bytes=0-999999", "bytes=1000000-"]);
+});
+
+it("reads the next card's pictures one at a time once nothing in view loads or plays, and hands over one on its way", async () => {
+  vi.useFakeTimers();
+  const video = { paused: false };
+  const page = Object.assign(new EventTarget(), { querySelectorAll: () => [video] });
+  vi.stubGlobal("document", page);
+  const asked: Array<{ src: string; signal: AbortSignal | null | undefined }> = [];
+  vi.stubGlobal(
+    "fetch",
+    (src: string, { signal }: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        asked.push({ src, signal });
+        signal?.addEventListener("abort", () => reject(new Error("left")));
+      }),
+  );
+  const next = card("next", ["film", "other", "pick"]);
+  const pictures = picturesOn(next);
+  expect(pictures).toEqual(["/api/files/pick", "/api/files/film?as=still", "/api/files/other"]);
+
+  const stop = new AbortController();
+  const work = readAhead(pictures, stop.signal);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked).toEqual([]);
+  video.paused = true;
+  page.dispatchEvent(new Event("pause"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ src }) => src)).toEqual(["/api/files/pick"]);
+
+  video.paused = false;
+  page.dispatchEvent(new Event("play"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ signal }) => signal?.aborted)).toEqual([true]);
+  video.paused = true;
+  page.dispatchEvent(new Event("ended"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ src }) => src)).toEqual(["/api/files/pick", "/api/files/pick"]);
+
+  handOver(pictures);
+  const shown = new AbortController();
+  void readMedia("/api/files/pick", shown.signal);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked[1]?.signal?.aborted).toBe(false);
+  shown.abort();
+  await work;
+  expect(asked[1]?.signal?.aborted).toBe(true);
+  expect(asked).toHaveLength(2);
+});
+
+it("ends the picture read ahead when Focus is left", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { querySelectorAll: () => [] }));
+  const signals: Array<AbortSignal | null | undefined> = [];
+  vi.stubGlobal(
+    "fetch",
+    (_src: string, { signal }: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        signals.push(signal);
+        signal?.addEventListener("abort", () => reject(new Error("left")));
+      }),
+  );
+  const stop = new AbortController();
+  const work = readAhead(["/api/files/a", "/api/files/b"], stop.signal);
+  await vi.advanceTimersByTimeAsync(1000);
+  stop.abort();
+  handOver([]);
+  await work;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
 });

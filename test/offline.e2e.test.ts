@@ -7083,7 +7083,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("reads on a phone only the pictures in view, each once, and none of the next card in Focus", async () => {
+  it("reads on a phone only the pictures in view, each once, and in Focus then those of one more card", async () => {
     await onRunner("unseen", async (cwd) => {
       const names = Array.from({ length: 6 }, (_, at) => `tall-${at}.png`);
       for (const [at, name] of names.entries()) {
@@ -7091,13 +7091,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       const size = greyPng(402, 874, 0).byteLength;
       const [a = "", b = "", c = "", d = "", e = "", f = ""] = names;
-      const other = await start(sendPair(b, a), { target: "runner:unseen", cwd });
-      await says(other, "assistant", "Shown before and after");
-      const id = await start([sendPair(b, a), sendPair(d, c), sendPair(f, e)].join("\n"), {
+      for (const _card of ["now", "next", "later"]) {
+        const other = await start(sendPair(b, a), { target: "runner:unseen", cwd });
+        await says(other, "assistant", "Shown before and after");
+      }
+      const long = await start([sendPair(b, a), sendPair(d, c), sendPair(f, e)].join("\n"), {
         target: "runner:unseen",
         cwd,
       });
-      await says(id, "assistant", f);
+      await says(long, "assistant", f);
+
       const phone = { width: 402, height: 780 };
       const reads = `performance.getEntriesByType("resource").filter(({ name }) => name.includes("/api/files/")).map(({ name, encodedBodySize }) => [name, encodedBodySize])`;
       const drawn = `[...document.querySelectorAll(".change img")].filter((image) => {
@@ -7116,7 +7119,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return list.length;
       };
 
-      const chat = await openPage(`/a/${id}`, phone);
+      const chat = await openPage(`/a/${long}`, phone);
       await chat.during(async () => {
         await chat.until(`document.querySelectorAll(".change img").length === 6`);
         await chat.until(settled);
@@ -7134,13 +7137,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect(await readNow(chat.page)).toBeLessThanOrEqual(6);
       });
 
+      await worker.api("POST", `/agents/${long}/archive`);
       const focus = await openPage("/focus", phone);
       await focus.during(async () => {
         await focus.until(settled);
+        await focus.until(`${reads}.length === 4`);
+        await setTimeout(1500);
+        expect(await readNow(focus.page)).toBe(4);
+        await focus.press('.pager [aria-label="Next card"]');
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 6`);
         await setTimeout(1000);
-        const shown = (await focus.page.run(`document.querySelectorAll(".change img").length`))
-          .value;
-        expect(await readNow(focus.page)).toBeLessThanOrEqual(Number(shown));
+        expect(await readNow(focus.page)).toBe(6);
       });
     });
   });
