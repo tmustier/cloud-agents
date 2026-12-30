@@ -104,3 +104,24 @@ export function temporaryState(name: string) {
     },
   });
 }
+
+/** Fresh Control objects and KV over the same empty schema, one generated case at a time. */
+export function controlCases(name: string, env: Env) {
+  const database = new DatabaseSync(":memory:");
+  const sql = nodeSql(database);
+  const open = () => {
+    const state = nodeState(name, sql);
+    return { state, control: new Control(state, env) };
+  };
+  open();
+  database.exec("SAVEPOINT empty");
+  return {
+    fresh() {
+      database.exec("ROLLBACK TO empty");
+      return open();
+    },
+    [Symbol.dispose]() {
+      database.close();
+    },
+  };
+}

@@ -2,7 +2,15 @@ import { expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { updateRows } from "../clients/pi-roam/list-update.ts";
 import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
-import { Control, Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
+import {
+  Control,
+  controlCases,
+  Directory,
+  fake,
+  temporaryState,
+  objects,
+  worker,
+} from "./node-worker.ts";
 import { fc } from "./property.ts";
 
 const env = fake<Env>({
@@ -29,11 +37,6 @@ const get = async (compact: boolean, cursor?: string) => {
   return response.json<ListUpdate<AgentRow> & { cursor: string }>();
 };
 
-const account = (owner: string) => {
-  const state = nodeState(owner === env.OWNER ? "control" : `owner:${owner}`);
-  return { owner, state, control: new Control(state, env) };
-};
-
 const poll = fc.record({
   writes: fc.array(
     fc.record({
@@ -50,6 +53,11 @@ const poll = fc.record({
 });
 
 it("replays any earlier /list poll in full-list order, even with tied starts and changing sharers", async () => {
+  using databases = new DisposableStack();
+  const stores = ["ada", "bea", "cal"].map((owner) => ({
+    owner,
+    cases: databases.use(controlCases(owner === env.OWNER ? "control" : `owner:${owner}`, env)),
+  }));
   await fc.assert(
     fc.asyncProperty(
       fc.boolean(),
@@ -58,8 +66,9 @@ it("replays any earlier /list poll in full-list order, even with tied starts and
         let at = Date.UTC(2026, 11, 1);
         const clock = vi.spyOn(Date, "now").mockImplementation(() => at);
         try {
-          const directory = new Directory(nodeState("directory"), env);
-          const accounts = [account("ada"), account("bea"), account("cal")];
+          using directoryState = temporaryState("directory");
+          const directory = new Directory(directoryState, env);
+          const accounts = stores.map(({ owner, cases }) => ({ owner, ...cases.fresh() }));
           objects.Control.getByName.mockImplementation((name) => {
             const one = accounts.find(({ state }) => state.id.name === name);
             if (one === undefined) {
@@ -125,11 +134,11 @@ it("replays any earlier /list poll in full-list order, even with tied starts and
             history.push(snapshot);
           }
         } finally {
+          objects.Directory.getByName.mockReset();
+          objects.Control.getByName.mockReset();
           clock.mockRestore();
         }
       },
     ),
-    // agent-default (not a user rule): 2026-12-30 — each case migrates three SQLite stores and reopens them across polls.
-    { numRuns: 30 },
   );
 });
