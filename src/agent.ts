@@ -316,7 +316,7 @@ import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
-import { larger, rememberedSize, rememberSize } from "./sandbox-size";
+import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
@@ -719,24 +719,34 @@ export class Agent extends DurableObject<Env> {
           preferred: async () => {
             const own = rememberedSize(ctx.storage.kv);
             const project = ctx.storage.kv.get<Project>("project");
-            if (own === "big" || !project) {
-              return own;
+            if (!project) {
+              return { own };
             }
             try {
-              return larger(own, await (await this.#control()).sandboxSize(project.repo));
+              return {
+                own,
+                project: await (
+                  await this.#control()
+                ).sandboxSize(project.repo, of?.parentId !== undefined),
+              };
             } catch (error) {
               // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
               console.log(
                 JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
               );
-              return own;
+              // agent-default (not a user rule): 2026-12-30 — keep room for a build if the project history is unavailable.
+              return { own, project: "big" };
             }
           },
-          remember: async (size) => {
-            rememberSize(ctx.storage.kv, size);
+          remember: async (sample) => {
+            rememberSize(ctx.storage.kv, sample);
             const project = ctx.storage.kv.get<Project>("project");
             if (project !== undefined) {
-              await (await this.#control()).noteOutgrownSandbox(project.repo, size);
+              const control = await this.#control();
+              await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
+                ...sample,
+                child: of?.parentId !== undefined,
+              });
             }
           },
         },

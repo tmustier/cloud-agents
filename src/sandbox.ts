@@ -53,15 +53,11 @@ import { parseUsage, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, WakeReason } from "./sandbox-usage";
-import { larger, needs, SIZES } from "./sandbox-size";
-import type { Size, Upgrade } from "./sandbox-size";
+import { adaptive, allocation, larger, needs } from "./sandbox-size";
+import type { Size, SizeSample } from "./sandbox-size";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
 import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
-
-function adaptive(instance: string): instance is Size {
-  return Object.hasOwn(SIZES, instance);
-}
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -347,7 +343,10 @@ export type SandboxActivity = {
   instance: string;
 };
 
-type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) => Promise<void> };
+type SizeMemory = {
+  preferred: () => Promise<{ own: Size; project?: Size }>;
+  remember: (sample: SizeSample) => Promise<void>;
+};
 
 /** Processes of the browser and the desktop, by the name `ps` gives them, which never count as the agent's work. */
 const DESKTOP_PROGRAMS =
@@ -513,7 +512,10 @@ export class Sandbox {
     }
     this.#sleep = options.sleep ?? (() => USUAL_SLEEP);
     this.#record = options.record ?? (() => {});
-    this.#size = options.size ?? { preferred: async () => "compact", remember: async () => {} };
+    this.#size = options.size ?? {
+      preferred: async () => ({ own: "compact" }),
+      remember: async () => {},
+    };
     this.#running =
       options.machine.running && activity ? activity.instance : options.machine.instance;
     this.#project = options.project;
@@ -1267,20 +1269,29 @@ export class Sandbox {
     try {
       const usage = parseUsage(await this.#read(READ_USAGE));
       const instance = this.#running;
-      const need = adaptive(instance) ? needs(instance, usage) : undefined;
+      const tier = this.#machine.memoryTier;
+      const need = tier
+        ? needs(tier.size, { ...usage, diskUsed: 0 })
+        : this.managedNetwork && adaptive(instance)
+          ? needs(instance, usage)
+          : undefined;
       const sample: SandboxEvent = {
         event: "sandbox_usage",
         instance,
         ...usage,
         ...this.#allocation(),
       };
-      if (need && adaptive(instance) && larger(need.size, instance) !== instance) {
-        sample.moveTo = need.size;
+      if (need?.moveTo) {
+        sample.moveTo = need.moveTo;
         sample.causes = need.causes;
       }
       this.#record(sample);
-      if (need) {
-        await this.#size.remember(need.size);
+      if (need && this.#startedAt !== undefined) {
+        await this.#size.remember({
+          run: `${this.#agentId}:${this.#startedAt}`,
+          size: need.size,
+          measured: usage.peakAnon > 0 || usage.oomKills > 0,
+        });
       }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -1521,9 +1532,22 @@ CHECK`);
           return;
         }
         const image = this.#machine.image;
-        this.#running = adaptive(this.#machine.instance)
-          ? larger(this.#machine.instance, await this.#size.preferred())
-          : this.#machine.instance;
+        const minimum = this.#machine.instance;
+        let preferred;
+        let target = minimum;
+        if (this.#machine.memoryTier) {
+          preferred = await this.#size.preferred();
+          if (!hasLostWork || !this.#machine.paused) {
+            target = larger(preferred.own, preferred.project ?? "compact");
+          }
+          this.#running = minimum;
+        } else if (this.managedNetwork && adaptive(minimum)) {
+          preferred = await this.#size.preferred();
+          this.#running = larger(minimum, larger(preferred.own, preferred.project ?? "compact"));
+          target = this.#running;
+        } else {
+          this.#running = minimum;
+        }
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
         await this.#awake();
@@ -1596,7 +1620,7 @@ CHECK`);
         const resumed =
           !restoredFromSnapshot &&
           snapshot === undefined &&
-          (await this.#machine.start(this.#running)) === "resumed";
+          (await this.#machine.start(target)) === "resumed";
         if (!restoredFromSnapshot && !resumed) {
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
@@ -1633,6 +1657,10 @@ CHECK`);
           event: "sandbox_started",
           startedAt: this.#startedAt,
           instance: this.#running,
+          ...(preferred && { preferred }),
+          ...(this.#machine.memoryTier
+            ? { vcpu: this.#machine.memoryTier.vcpu, memoryMib: this.#machine.memoryTier.memoryMib }
+            : preferred && adaptive(this.#running) && allocation(this.#running)),
           reason,
           from: resumed
             ? "memory"

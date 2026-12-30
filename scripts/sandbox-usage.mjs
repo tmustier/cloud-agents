@@ -124,7 +124,7 @@ const runs = new Map(
       {
         instance: s.instance,
         causes: new Set(),
-        moveTo: undefined,
+        moves: new Set(),
         oomKills: 0,
         allocationUsd: 0,
       },
@@ -142,8 +142,8 @@ for (const sample of [...usage, ...stops]) {
   run.peakAnon = Math.max(run.peakAnon ?? 0, sample.peakAnon);
   run.diskUsed = Math.max(run.diskUsed ?? 0, sample.diskUsed);
   run.oomKills = Math.max(run.oomKills, sample.oomKills);
-  if (sample.moveTo && run.moveTo !== "big") {
-    run.moveTo = sample.moveTo;
+  if (sample.moveTo) {
+    run.moves.add(sample.moveTo);
   }
   for (const cause of sample.causes ?? []) {
     run.causes.add(cause);
@@ -154,9 +154,9 @@ console.log(
 );
 for (const [instance, group] of Map.groupBy(runs.values(), (run) => run.instance)) {
   const measured = group.filter((run) => run.peakAnon !== undefined);
-  const moves = measured.filter((run) => run.moveTo !== undefined);
-  const targets = ["small", "big"].map(
-    (size) => `${size} ${moves.filter((run) => run.moveTo === size).length}`,
+  const moves = measured.filter((run) => run.moves.size > 0);
+  const targets = [...new Set(moves.flatMap((run) => [...run.moves]))].map(
+    (size) => `${size} ${moves.filter((run) => run.moves.has(size)).length}`,
   );
   const causes = ["memory", "disk", "oom"].map(
     (cause) => `${cause} ${moves.filter((run) => run.causes.has(cause)).length}`,

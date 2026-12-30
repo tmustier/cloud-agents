@@ -941,7 +941,10 @@ describe("workspace backups", () => {
     let preferred: Size = "compact";
     const { sandbox, state, restart } = setUp({
       instance: sandboxInstance(undefined),
-      size: { preferred: async () => preferred, remember: async (size) => void (preferred = size) },
+      size: {
+        preferred: async () => ({ own: preferred }),
+        remember: async ({ size }) => void (preferred = size),
+      },
     });
     const startedAt = Date.now();
     await sandbox.ready();
@@ -952,7 +955,7 @@ describe("workspace backups", () => {
     expect(preferred).toBe("compact");
     state.usage = `peak ${1.75 * 2 ** 30}`;
     await sandbox.saveWorkspace();
-    expect(preferred).toBe("small");
+    expect(preferred).toBe("small-9");
     await sandbox.ready();
     expect(state.instances).toHaveLength(1);
     const next = await restart();
@@ -964,7 +967,7 @@ describe("workspace backups", () => {
         event: "sandbox_usage",
         startedAt,
         instance: "compact",
-        moveTo: "small",
+        moveTo: "small-9",
         causes: ["oom"],
         oomKills: 1,
       }),
@@ -975,11 +978,11 @@ describe("workspace backups", () => {
       allocationUsd: expect.closeTo(0.000563, 8),
     });
     await next.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 9000 });
     await next.stop();
-    expect(preferred).toBe("big");
+    expect(preferred).toBe("medium-9");
     await next.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 9000 });
   });
 
   it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
@@ -1003,13 +1006,42 @@ describe("workspace backups", () => {
   it("starts big directly for a project that already needed it", async () => {
     const { sandbox, state } = setUp({
       instance: "compact",
-      size: { preferred: async () => "big", remember: async () => {} },
+      size: {
+        preferred: async () => ({ own: "compact", project: "big" }),
+        remember: async () => {},
+      },
     });
     await sandbox.ready();
     expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 6144, diskMb: 12_000 }]);
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
     expect(state.events.find((e) => e.event === "sandbox_usage")).not.toHaveProperty("moveTo");
+  });
+
+  it("prices a disk-heavy project by the actual shape after a restart", async () => {
+    const { sandbox, state, restart } = setUp({
+      instance: "compact",
+      size: {
+        preferred: async () => ({ own: "medium-9", project: "compact-14" }),
+        remember: async () => {},
+      },
+    });
+    const start = Date.now();
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 14_000 });
+    expect(state.events.find((e) => e.event === "sandbox_started")).toMatchObject({
+      instance: "medium-14",
+      preferred: { own: "medium-9", project: "compact-14" },
+      memoryMib: 4096,
+      diskMb: 14_000,
+    });
+    const next = await restart();
+    vi.setSystemTime(start + 100_000);
+    await next.stop();
+    expect(state.events.at(-1)).toMatchObject({
+      instance: "medium-14",
+      allocationUsd: expect.closeTo(0.001098, 8),
+    });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
