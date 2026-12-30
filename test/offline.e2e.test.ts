@@ -7376,6 +7376,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect(
           (await phone.page.run("Math.max(slid, document.querySelector('main').scrollLeft)")).value,
         ).toBe(0);
+        await goTo("/focus");
+        await phone.until(
+          `document.querySelector(".focus .hero") !== null && !document.querySelector("main[data-cloud-out]")`,
+        );
+        const { value } = await phone.page.run(`(async () => {
+          const style = document.createElement("style");
+          style.textContent = ".scheduled { padding-top: 100vh !important }";
+          document.head.append(style);
+          const start = document.querySelector(".focus .hero").getBoundingClientRect().top;
+          document.querySelector('.place-menu a[href="/scheduled"]').click();
+          await new Promise(requestAnimationFrame);
+          const cloud = document.querySelector(".day-cloud");
+          const flight = cloud.getAnimations()[0];
+          flight.pause();
+          flight.currentTime = 0;
+          return [cloud.closest(".scroll").scrollTop > 0, Math.round(cloud.getBoundingClientRect().top - start)];
+        })()`);
+        expect(value).toEqual([true, 0]);
       });
       await phone.page.close();
       expect(
