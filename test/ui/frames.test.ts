@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { followFrames } from "./frames.ts";
+import { followFrames, onReaderInput } from "./frames.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -47,5 +47,25 @@ it("keeps a menu leaving and returning in frame order even when observer deliver
     [20, -64],
     [30, -6],
     [40, 8],
+  ]);
+});
+
+it("separates the Scheduled header's return and exit at notification taps, not background messages", () => {
+  const serviceWorker = new EventTarget();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { navigator: { serviceWorker } }));
+  const paths = [[0, -14, 0]];
+  onReaderInput(window, () => paths.push([]));
+  const message = (data: { open: string } | { updated: boolean }) =>
+    serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
+  message({ open: "/a/pushed" });
+  paths.at(-1)?.push(0, -11);
+  message({ open: "/a/other" });
+  paths.at(-1)?.push(0, -11, 0);
+  message({ updated: true });
+  paths.at(-1)?.push(-11, 0);
+  expect(paths).toEqual([
+    [0, -14, 0],
+    [0, -11],
+    [0, -11, 0, -11, 0],
   ]);
 });
