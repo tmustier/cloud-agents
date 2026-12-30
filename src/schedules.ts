@@ -45,6 +45,8 @@ const LOOK_MS = 30_000;
 // agent-default (not a user rule): 2026-12-23 — a run whose machine stopped is tried again, this often and this soon.
 const LOST_TRIES = 3;
 const LOST_RETRY_MS = 60_000;
+// agent-default (not a user rule): 2026-12-30 — grace after timeout -k 10 before killing a script that still reports running.
+const OVERRUN_GRACE_MS = 5 * 60_000;
 // Starting a machine and unpacking a large workspace may take this long.
 const HUNG_S = 15 * 60;
 
@@ -124,17 +126,16 @@ export class Schedules extends LifecycleCapability {
 
   /**
    * Has one run now, whatever its time says and also while it is paused. Refuses a fresh run already in progress,
-   * unless `restart` is set or the in-progress run is already overdue.
+   * and silently restarts one that is already overdue.
    */
-  async run(id: string, { restart = false } = {}): Promise<RunScheduleResult> {
+  async run(id: string): Promise<RunScheduleResult> {
     const schedule = this.#get(id);
     if (schedule === undefined) {
       return "ended";
     }
     const now = Date.now();
     if (inProgress(schedule)) {
-      const stuck = isMissed(publicPart(schedule), now);
-      if (!restart && !stuck) {
+      if (!isMissed(publicPart(schedule), now)) {
         return "running";
       }
       if (schedule.delivery !== undefined) {
@@ -155,12 +156,7 @@ export class Schedules extends LifecycleCapability {
         lost: undefined,
       });
       if (previousScript !== undefined) {
-        await this.#machine.kill(previousScript).catch((error: unknown) => {
-          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-          console.log(
-            JSON.stringify({ event: "schedule_kill_failed", id, error: formatError(error) }),
-          );
-        });
+        await this.#killQuietly(id, previousScript);
       }
       await this.#push(id, now);
       await this.#publishQuietly();
@@ -275,6 +271,14 @@ export class Schedules extends LifecycleCapability {
     }
     if (seen === "running") {
       const elapsed = Date.now() - (schedule.startedAt ?? Date.now());
+      if (elapsed > schedule.maxMinutes * 60_000 + OVERRUN_GRACE_MS) {
+        await this.#killQuietly(schedule.id, schedule.scriptId ?? schedule.id);
+        return this.#finish(schedule, {
+          exitCode: 124,
+          output: "",
+          errors: "The script stayed running past its time limit.",
+        });
+      }
       const wait = Math.min(Math.max(elapsed / 4, FIRST_LOOK_MS), LOOK_MS);
       return { rescheduleAt: Date.now() + wait };
     }
@@ -366,6 +370,13 @@ export class Schedules extends LifecycleCapability {
     return current === undefined || current.isPaused === true
       ? undefined
       : { rescheduleAt: current.nextAt };
+  }
+
+  async #killQuietly(id: string, scriptId: string): Promise<void> {
+    await this.#machine.kill(scriptId).catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "schedule_kill_failed", id, error: formatError(error) }));
+    });
   }
 
   async #publishQuietly(): Promise<void> {

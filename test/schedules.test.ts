@@ -288,7 +288,7 @@ describe("a schedule", () => {
     expect(options.wake).toHaveBeenCalledOnce();
   });
 
-  it("publishes startedAt while running, restarts a stuck run cleanly, and clears startedAt when done", async () => {
+  it("publishes startedAt while running, restarts an overdue run on run(), and clears startedAt when done", async () => {
     const { schedules, hourly, one, options } = setUp();
     const { id } = await hourly("sleep 999");
     vi.setSystemTime(NOON + HOUR);
@@ -296,10 +296,10 @@ describe("a schedule", () => {
     expect(one()?.startedAt).toBe(NOON + HOUR);
     expect(await schedules.run(id)).toBe("running");
 
-    // Once overdue, both explicit restart and plain run reset the hung attempt and kill the old script.
+    // Once overdue, plain run() resets the hung attempt and kills the old script.
     const stuckAt = NOON + 2 * HOUR;
     vi.setSystemTime(stuckAt);
-    expect(await schedules.run(id, { restart: true })).toBe("restarted");
+    expect(await schedules.run(id)).toBe("restarted");
     expect(options.machine.kill).toHaveBeenCalledOnce();
     expect(one()?.startedAt).toBeUndefined();
     expect(one()?.nextAt).toBe(stuckAt);
@@ -313,15 +313,28 @@ describe("a schedule", () => {
     expect(one()?.runs).toEqual({ all: 1, woke: 0 });
   });
 
-  it("restarts an overdue in-progress run even without the explicit restart flag", async () => {
+  it("kills and fails a script that keeps reporting running past its time limit", async () => {
     const { schedules, hourly, one, options } = setUp();
     const { id } = await hourly("sleep 999");
     vi.setSystemTime(NOON + HOUR);
     await schedules.onJob(due(id));
-    vi.setSystemTime(NOON + 2 * HOUR);
-    expect(await schedules.run(id)).toBe("restarted");
+    options.machine.look.mockResolvedValue("running");
+
+    vi.setSystemTime(NOON + HOUR + 10 * 60_000);
+    expect(await schedules.onJob(due(id))).toEqual({
+      rescheduleAt: NOON + HOUR + 10 * 60_000 + 30_000,
+    });
+    expect(options.machine.kill).not.toHaveBeenCalled();
+
+    vi.setSystemTime(NOON + HOUR + 16 * 60_000);
+    expect(await schedules.onJob(due(id))).toEqual({ rescheduleAt: NOON + 2 * HOUR });
     expect(options.machine.kill).toHaveBeenCalledOnce();
+    expect(options.wake).toHaveBeenCalledOnce();
     expect(one()?.startedAt).toBeUndefined();
+    expect(one()?.last).toMatchObject({
+      result: "failed",
+      why: "The script stayed running past its time limit.",
+    });
   });
 
   it("caps hung job exhaustion and repeated job errors so the agent is woken instead of looping forever", async () => {

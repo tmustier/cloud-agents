@@ -15,7 +15,7 @@ import {
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
-import { clockOf, isStuck } from "../clients/pi-roam/schedule-label.ts";
+import { clockOf } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { AgentsContext } from "./agent-mentions.tsx";
@@ -826,9 +826,7 @@ function Missed({ agent, row, done }: { agent: AgentRow; row: ScheduleRow; done:
   const writes = useListWrites();
   const now = useMinute();
   const { pending, problem, run } = useAction();
-  const stuck = isStuck(row, now);
-  const once = "once" in row.time;
-  const act = (what: "run" | "restart" | "pause" | "stop") =>
+  const act = (what: "run" | "pause" | "stop") =>
     void run(async () => {
       await writes.schedule(agent.id, what, row.id);
       done();
@@ -836,29 +834,20 @@ function Missed({ agent, row, done }: { agent: AgentRow; row: ScheduleRow; done:
   return (
     <>
       <h2>{row.name ?? row.message}</h2>
-      <p data-amiss={stuck ? "" : undefined}>
-        {stuck
-          ? `Stuck since ${clockOf(row.startedAt ?? row.nextAt, now)}`
-          : `Didn’t run · ${clockOf(row.nextAt, now)}`}
-      </p>
+      <p>Didn’t run · {clockOf(row.nextAt, now)}</p>
       <Notice problem={problem} />
       <div className="buttons">
-        <Button ref={ticks} disabled={pending} onClick={() => act(stuck ? "restart" : "run")}>
-          {stuck ? "Restart it" : "Run it now"}
+        <Button ref={ticks} disabled={pending} onClick={() => act("run")}>
+          Run it now
         </Button>
         <Button
           ref={ticks}
           hierarchy="secondary"
           disabled={pending}
-          onClick={() => act(once ? "stop" : "pause")}
+          onClick={() => act("once" in row.time ? "stop" : "pause")}
         >
-          {once ? "Skip it" : "Pause it"}
+          {"once" in row.time ? "Skip it" : "Pause it"}
         </Button>
-        {!once && (
-          <Button ref={ticks} hierarchy="tertiary" disabled={pending} onClick={() => act("stop")}>
-            Stop it
-          </Button>
-        )}
       </div>
     </>
   );

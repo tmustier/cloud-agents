@@ -5356,8 +5356,8 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.remove(id);
   }
 
-  runSchedule(id: string, restart = false): Promise<RunScheduleResult> {
-    return this.schedules.run(id, { restart });
+  runSchedule(id: string): Promise<RunScheduleResult> {
+    return this.schedules.run(id);
   }
 
   pauseSchedule(id: string, isPaused: boolean): Promise<boolean> {

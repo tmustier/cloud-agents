@@ -359,7 +359,7 @@ export type Models = {
   models: Array<ModelOption>;
 };
 
-export type ScheduleAction = "run" | "restart" | "pause" | "resume" | "stop";
+export type ScheduleAction = "run" | "pause" | "resume" | "stop";
 export type ScheduleOutcome = "ok" | "ended" | "running";
 
 /** A call whose answer says nothing more than that it worked. */

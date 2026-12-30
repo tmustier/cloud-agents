@@ -1,11 +1,7 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import { isPutOff } from "../clients/pi-roam/later.ts";
-import {
-  isMissed,
-  isOwnCheck as isHelperCheck,
-  isStuck,
-} from "../clients/pi-roam/schedule-label.ts";
+import { isMissed, isOwnCheck as isHelperCheck } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { isWorkerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { dueWords } from "./later.ts";
@@ -334,14 +330,14 @@ export function nextWords(row: ScheduleRow, now: number): string {
   if (isPaused === true) {
     return "Paused";
   }
-  if (isStuck(row, now)) {
-    return "Stuck";
+  if (isMissed(row, now)) {
+    return "Missed";
   }
   if (row.startedAt !== undefined) {
     return "Running";
   }
   if (nextAt <= now) {
-    return isMissed(row, now) ? "Missed" : "Due";
+    return "Due";
   }
   const minutes = Math.max(1, Math.round((nextAt - now) / 60_000));
   return minutes < 60 ? `in ${minutes} min` : dueWords(nextAt, now);
@@ -359,9 +355,6 @@ function dayWords(at: number, now: number): string {
 
 /** What went wrong with a job's last run, if anything did. */
 export function amissWords(row: ScheduleRow, now: number): string | undefined {
-  if (isStuck(row, now)) {
-    return `Stuck ${dayWords(row.startedAt ?? row.nextAt, now)}`;
-  }
   if (isMissed(row, now)) {
     return `Did not run ${dayWords(row.nextAt, now)}`;
   }

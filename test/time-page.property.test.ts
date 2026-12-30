@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { isMissed, isOff, isStuck, receiptOf, toldRun } from "../clients/pi-roam/schedule-label.ts";
+import { isMissed, isOff, receiptOf, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { dayOf } from "../web/days.ts";
 import { fieldTime, nextMorning, untilChoices } from "../web/later.ts";
@@ -86,13 +86,11 @@ it("every surface agrees about a missed or stuck run, including the last millise
           last: { at: now, result: "quiet" },
         };
         const missed = !isPaused && offset === 1;
-        const stuck = missed && isStarted;
         expect(isMissed(job, now)).toBe(missed);
-        expect(isStuck(job, now)).toBe(stuck);
         expect(isOff([recent, job], now)).toBe(missed);
         expect(toldRun([recent, job], now)).toBe(missed ? job : recent);
         expect(nextWords(job, now)).toBe(
-          isPaused ? "Paused" : stuck ? "Stuck" : isStarted ? "Running" : missed ? "Missed" : "Due",
+          isPaused ? "Paused" : missed ? "Missed" : isStarted ? "Running" : "Due",
         );
         expect(amissWords(job, now) !== undefined).toBe(missed);
         expect(receiptOf(job, now) !== undefined).toBe(missed);

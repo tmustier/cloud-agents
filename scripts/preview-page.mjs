@@ -679,7 +679,6 @@ const agents = [
         script: "node fares.mjs LIS --below 90",
         maxMinutes: 10,
         nextAt: now - 2 * HOUR,
-        startedAt: now - 2 * HOUR,
         last: { at: now - 8 * HOUR, result: "quiet" },
         runs: { all: 19, woke: 1 },
       },
@@ -2708,8 +2707,7 @@ const WRITES = {
   restore: (one) => ({ restored: changeFamily(one, { archivedAt: undefined }) }),
   watches: (one, { stop }) =>
     Object.assign(one, { watches: one.watches?.filter((url) => url !== stop) }),
-  schedules: (one, { stop, run, restart, pause, resume }) => {
-    const startId = restart ?? run;
+  schedules: (one, { stop, run, pause, resume }) => {
     const now = Date.now();
     const schedules = one.schedules
       ?.filter(({ id }) => id !== stop)
@@ -2718,16 +2716,16 @@ const WRITES = {
           ? { ...row, isPaused: true }
           : row.id === resume
             ? { ...row, isPaused: false }
-            : row.id === startId
+            : row.id === run
               ? { ...row, nextAt: now, startedAt: row.script === undefined ? undefined : now }
               : row,
       );
     Object.assign(one, { schedules });
-    if (startId !== undefined) {
+    if (run !== undefined) {
       setTimeout(() => {
         Object.assign(one, {
           schedules: one.schedules.map((row) =>
-            row.id === startId ? { ...ran(row), startedAt: undefined } : row,
+            row.id === run ? { ...ran(row), startedAt: undefined } : row,
           ),
         });
       }, 3000);

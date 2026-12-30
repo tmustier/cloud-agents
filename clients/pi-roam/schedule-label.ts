@@ -136,11 +136,6 @@ export function isMissed(row: ScheduleRow, now: number): boolean {
 	return now >= missedAt(row);
 }
 
-/** Whether a run that started has stayed in progress long past when it should have finished. */
-export function isStuck(row: ScheduleRow, now: number): boolean {
-	return row.startedAt !== undefined && isMissed(row, now);
-}
-
 /** The first millisecond when the schedule is reported as missed. */
 export function missedAt({ nextAt, startedAt, maxMinutes = 0, isPaused }: ScheduleRow): number {
 	if (isPaused === true) return Infinity;
@@ -157,8 +152,7 @@ export function clockOf(at: number, now: number, timeZone?: string): string {
 
 /** What became of the last run, or that one was missed; undefined while there is nothing to say of it. */
 export function receiptOf(row: ScheduleRow, now: number, timeZone?: string): string | undefined {
-	const { last, nextAt, startedAt } = row;
-	if (isStuck(row, now)) return `stuck since ${clockOf(startedAt ?? nextAt, now, timeZone)}`;
+	const { last, nextAt } = row;
 	if (isMissed(row, now)) return `missed the run of ${clockOf(nextAt, now, timeZone)}`;
 	if (last === undefined) return undefined;
 	const at = clockOf(last.at, now, timeZone);

@@ -7309,9 +7309,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow(
       "That schedule has ended.",
     );
-    await expect(worker.api("POST", path, { restart: "gone" })).rejects.toThrow(
-      "That schedule has ended.",
-    );
   });
 
   it("shows list controls on a phone without boot data while the first list is pending", async () => {

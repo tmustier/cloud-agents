@@ -2411,18 +2411,13 @@ async function answerApi(
           return json(await agent.listSchedules());
         }
         if (request.method === "POST") {
-          const { stop, run, restart, pause, resume } = await readJsonObject(request);
+          const { stop, run, pause, resume } = await readJsonObject(request);
           if (typeof stop === "string") {
             return json({ stopped: (await agent.unschedule(stop)).length });
           }
-          const scheduleId =
-            typeof restart === "string" ? restart : typeof run === "string" ? run : undefined;
-          if (scheduleId !== undefined) {
+          if (typeof run === "string") {
             // An Agent DO from the previous release still returns boolean while draining.
-            const status: unknown = await agent.runSchedule(
-              scheduleId,
-              typeof restart === "string",
-            );
+            const status: unknown = await agent.runSchedule(run);
             if (status === true || status === "started" || status === "restarted") {
               return json({ ok: true, status: status === true ? "started" : status });
             }
@@ -2446,7 +2441,7 @@ async function answerApi(
                 ? await agent.pauseSchedule(resume, false)
                 : undefined;
           if (isDone === undefined) {
-            const error = "stop, run, restart, pause or resume is required: the id of a schedule";
+            const error = "stop, run, pause or resume is required: the id of a schedule";
             return json({ error }, 400);
           }
           return isDone

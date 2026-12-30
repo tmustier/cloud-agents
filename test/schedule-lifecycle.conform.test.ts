@@ -305,7 +305,8 @@ it("conforms to ScheduleLifecycle across remove-during-start, lost retries, fail
     s.observe("BeginStart", [], { phase: "starting" });
     s.applyOutcome(await s.schedules.onJob(due(id)), before);
     s.observe("StartSucceeded");
-    expect(await s.schedules.run(id, { restart: true })).toBe("restarted");
+    vi.setSystemTime(NOON + 2 * HOUR);
+    expect(await s.schedules.run(id)).toBe("restarted");
     s.observe("Restart");
     before = jobs.get(id);
     s.observe("BeginStart", [], { phase: "starting" });

@@ -122,7 +122,7 @@ it("move, share and restore affect just the rows the Worker names, preserving un
   );
 });
 
-it("applies schedule outcomes cleanly across ended, running, restart, pause and stop", async () => {
+it("applies schedule outcomes cleanly across ended, running and ok", async () => {
   const scheduled = agent("a");
   const withJob: AgentRow = {
     ...scheduled,
@@ -156,7 +156,7 @@ it("applies schedule outcomes cleanly across ended, running, restart, pause and 
   {
     const { rows, writes } = page([withJob]);
     vi.mocked(api.schedule).mockResolvedValueOnce("ok");
-    expect(await writes.schedule("a", "restart", "s1")).toBe("ok");
+    expect(await writes.schedule("a", "run", "s1")).toBe("ok");
     expect(rows()[0]?.schedules?.[0]?.nextAt).toBeGreaterThan(10);
   }
 });
