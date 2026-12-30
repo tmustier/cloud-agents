@@ -52,6 +52,8 @@ import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { detailsText, shownDetails } from "./details";
 import type { ShownDetails } from "./details";
+import { ListChanges } from "./list-changes";
+import { sessionAgent } from "./session-agents";
 import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
 import { SayingStore } from "./saying-store";
@@ -343,6 +345,7 @@ export class Control extends DurableObject<Env> {
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
+  readonly #listChanges = new ListChanges();
   readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
@@ -2327,6 +2330,7 @@ export class Control extends DurableObject<Env> {
       Date.now(),
       agentId,
     );
+    this.#listChanges.change(agentId);
   }
 
   /** The agent's current envd login, for Egress. Cleared when the machine is paused or removed. */
@@ -2514,6 +2518,7 @@ export class Control extends DurableObject<Env> {
         record.sandboxProvider ?? null,
       );
     });
+    this.#listChanges.change(record.id);
     return this.#registration(record, true);
   }
 
@@ -2543,13 +2548,17 @@ export class Control extends DurableObject<Env> {
     const pendingApprovals = Math.max(report.pendingApprovals, waiting.length);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
-    writeReport(
-      this.ctx.storage.sql,
-      owner,
-      id,
-      { ...report, status, pendingApprovals },
-      Date.now(),
-    );
+    if (
+      writeReport(
+        this.ctx.storage.sql,
+        owner,
+        id,
+        { ...report, status, pendingApprovals },
+        Date.now(),
+      )
+    ) {
+      this.#listChanges.change(id);
+    }
     const agent = this.ctx.storage.sql
       .exec<{ created_at: number }>(
         "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
@@ -2985,17 +2994,22 @@ export class Control extends DurableObject<Env> {
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
+    this.#listChanges.change(id);
   }
 
   /** Keeps when a person last wrote to or answered an agent, and what questions remain open. */
   noteAsked(owner: string, id: string, asks: ReadonlyArray<Ask> = []): void {
     writeAsked(this.ctx.storage.sql, owner, id, asks, Date.now());
+    this.#listChanges.change(id);
   }
 
   markSeen(owner: string, id: string, through: number): void {
     writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
+    this.#listChanges.change(id);
     if (through > 0) {
-      writeSeenBelow(this.ctx.storage.sql, owner, id);
+      for (const child of writeSeenBelow(this.ctx.storage.sql, owner, id)) {
+        this.#listChanges.change(child.id);
+      }
     }
   }
 
@@ -3006,10 +3020,35 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
     writeLater(this.ctx.storage.sql, owner, id, later);
+    this.#listChanges.change(id);
+  }
+
+  #listRows(owner: string, ids: ReadonlyArray<string> | undefined): Array<AgentSqlRow> {
+    if (ids?.length === 0) {
+      return [];
+    }
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? ${ids === undefined ? "" : "AND id IN (SELECT value FROM json_each(?))"}`,
+        owner,
+        ...(ids === undefined ? [] : [JSON.stringify(ids)]),
+      )
+      .toArray();
+  }
+
+  /** All agents for Sessions on first read, then only those that may have changed. */
+  sessionsAgents(owner: string, since?: string) {
+    const { cursor, ids } = this.#listChanges.since(since);
+    return {
+      cursor,
+      full: ids === undefined,
+      agents: this.#listRows(owner, ids).map((row) => sessionAgent(this.#agentRecord(row))),
+    };
   }
 
   querySessions(query: string) {
@@ -3167,7 +3206,14 @@ export class Control extends DurableObject<Env> {
         return undefined;
       }
       const { sharing } = change;
-      const agents = sharing === undefined || sharing === null ? [] : this.#projects.agents(id);
+      const affected =
+        change.name !== undefined || (sharing !== undefined && sharing !== null)
+          ? this.#projects.agents(id)
+          : [];
+      for (const agent of affected) {
+        this.#listChanges.change(agent);
+      }
+      const agents = sharing === undefined || sharing === null ? [] : affected;
       for (const agent of agents) {
         this.ctx.storage.sql.exec(
           "UPDATE agents SET sharing = ? WHERE id = ?",
@@ -3183,6 +3229,9 @@ export class Control extends DurableObject<Env> {
 
   /** Its agents stay as they are, in no project. */
   removeProject(id: string): boolean {
+    for (const agent of this.#projects.agents(id)) {
+      this.#listChanges.change(agent);
+    }
     return this.#projects.remove(id);
   }
 
@@ -3228,6 +3277,7 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
+      this.#listChanges.change(id);
     }
     return tree;
   }
@@ -3264,6 +3314,7 @@ export class Control extends DurableObject<Env> {
         owner,
         id,
       );
+      this.#listChanges.change(id);
     }
     return { archived: [...tree], busy: [] };
   }
@@ -3314,6 +3365,7 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of ids) {
       writeRestored(this.ctx.storage.sql, owner, id, now);
+      this.#listChanges.change(id);
     }
   }
 
@@ -3325,6 +3377,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   /** Keeps an agent's schedules for the list of agents. The agent itself runs them. */
@@ -3335,6 +3388,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   #agentRecord(row: AgentSqlRow): AgentRecord {
@@ -3354,6 +3408,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
     return isListed;
   }
 
@@ -3364,6 +3419,7 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+    this.#listChanges.change(id);
   }
 
   agent(owner: string, id: string): AgentRecord | undefined {
