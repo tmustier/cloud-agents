@@ -5065,12 +5065,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`location.pathname === "/focus"`);
     });
 
-    const holdSnapshot = `(() => {
-      try { localStorage.clear(); } catch {}
-      new MutationObserver((_, o) => {
-        const boot = document.getElementById("boot");
-        if (boot) { boot.remove(); o.disconnect(); }
-      }).observe(document, { childList: true, subtree: true });
+    const holdSnapshot = `${holdList}; (() => {
       const original = window.fetch.bind(window);
       const waiting = [];
       window.releaseSnap = () => waiting.splice(0).forEach((go) => go());
@@ -5084,13 +5079,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return original(url, init);
       };
     })()`;
-    const chat = await openPage(`/a/${id}`, { width: 402, height: 780 }, holdSnapshot);
+    const chatId = await start("A long chat");
+    const chat = await openPage(`/a/${chatId}`, { width: 402, height: 780 }, holdSnapshot);
     await chat.during(async () => {
       await chat.page.enableTouch();
       const poked = `document.querySelector(".rows .poked")`;
       await chat.until(
         `${poked}?.checkVisibility() && getComputedStyle(document.querySelector(".rows .cover")).opacity === "1"`,
       );
+      const cloudTop = `${poked}.offsetTop`;
+      const beforeList = await chat.page.run(cloudTop);
+      await chat.until(`window.releaseList !== undefined`);
+      await chat.page.run(`window.releaseList()`);
+      await chat.until(`document.querySelector(".rows .cover h2") !== null`);
+      expect((await chat.page.run(cloudTop)).value).toBe(beforeList.value);
       const { value: spot } = await chat.page.run(`(() => {
         const { left, top, width, height } = ${poked}.getBoundingClientRect();
         return { x: left + width / 2, y: top + height / 2 };
@@ -5107,7 +5109,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await chat.until(
         `${poked}.dataset.squish === undefined && ${poked}.querySelector(":scope > span").style.transform === ""`,
       );
-      expect((await chat.page.run(`location.pathname`)).value).toBe(`/a/${id}`);
+      expect((await chat.page.run(`location.pathname`)).value).toBe(`/a/${chatId}`);
       await chat.page.run(`window.releaseSnap()`);
       await chat.until(`document.querySelector(".cover") === null`);
     });

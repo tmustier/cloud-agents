@@ -2142,6 +2142,17 @@ p.under {
   }
 }
 
+@media (width < 860px) {
+  :where(.chat .rows[data-cover]) > .cover:has(.poked) {
+    /* agent-default (not a user rule): 2026-12-30 — anchor the cloud above mid-screen as the title and reply strip arrive. */
+    margin-block-start: max(0px, calc(var(--page-height, 100dvh) / 2 - var(--over) - 112px));
+
+    > .quiet {
+      grid-row: 2;
+    }
+  }
+}
+
 /* Beside what it asks or plans, which says more, it takes one line. */
 .cover:has(~ :is(.agent-plan, .questions, .approval), ~ * :is(.questions, .approval)) {
   grid-template-columns: auto 1fr;
