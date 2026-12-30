@@ -69,6 +69,6 @@ ${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
 }  node cli/cloud-agents.ts whoami
 It has no model sign-in yet. A cloud agent gives it one with the test_copy_login tool (worker $CLOUD_AGENTS_WORKER and
 that token); on a Mac, "node cli/cloud-agents.ts test-copy-login $CLOUD_AGENTS_WORKER" does the same from the live
-service. Read its logs with: ./node_modules/.bin/wrangler tail $CLOUD_AGENTS_WORKER --format json
+service. The copy then asks Anthropic through the live service, which keeps the sign-in. Read its logs with: ./node_modules/.bin/wrangler tail $CLOUD_AGENTS_WORKER --format json
 Remove it when done: scripts/test-copy.sh $name --delete
 EOF

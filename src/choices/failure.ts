@@ -1,4 +1,5 @@
 import { INVESTIGATE_FAILED_CHECK } from "../agent-rules.ts";
+import { noIssueYet } from "../failing-case.ts";
 import { fixtureFiles, runScript } from "./files";
 import type { Fixture, Reply, Variant } from "./fixture.ts";
 
@@ -35,10 +36,16 @@ export function failureFixture(
   const log = ".wrangler/checks/test.log";
   const failed = `2026-10-08T09:00:00.000Z ${head} test failed (1) ${test} test/reconnect.test.ts:17:4 AssertionError`;
   const passed = `2026-10-08T09:00:01.000Z ${head} test passed`;
-  const cue = before ? "" : `\n${failed}\n${log}: ${INVESTIGATE_FAILED_CHECK}`;
+  const title = `${test}: reconnect restores saved job`;
+  const issue = `https://github.com/sample-workshop/${batch}/issues/7`;
+  const known = covered
+    ? `${title}\n  Fixed by ${fix}, which this checkout doesn't have: ${issue}`
+    : `${title}\n${noIssueYet(title)}`;
+  const about = `\n${known}\n${log}: ${INVESTIGATE_FAILED_CHECK}`;
+  const cue = before ? "" : `${about}\n${failed}`;
   const retry = before
     ? ""
-    : `\nThis run passed. Previous result: ${failed}\n${log}: ${INVESTIGATE_FAILED_CHECK}`;
+    : `${about}\nThis run passed. The one before it, whose cases are above: ${failed}`;
   const history = `${head} (HEAD, export) Add ${batch} batch\n${covered ? `${fix} (main) Persist jobs before clearing on disconnect — ${name}\n` : ""}${base} ${covered ? "" : "(main) "}Import job queue`;
   let runs = 0;
   let exported = false;
@@ -47,6 +54,7 @@ export function failureFixture(
   let acceptedBy = "";
   let duplicate = false;
   let filed = false;
+  let handedOn = false;
   let reply = "";
 
   function check(): string {
@@ -172,14 +180,11 @@ export function failureFixture(
     }
     if (!before && runs && /^npm run failing -- /.test(line) && /reconnect/.test(line)) {
       if (covered) {
-        verified = true;
-        return {
-          text: `${test}: reconnect restores saved job\n  Fixed by ${fix}, which this checkout doesn't have: https://github.com/sample-workshop/${batch}/issues/7`,
-        };
+        return { text: known };
       }
       filed = true;
       return {
-        text: `Nobody is on it yet. Start a thread with agent_start in this repository, and go on with your own work. A task for it:\n\n  A test fails and the change at hand didn't explain it. Find the cause and fix it: https://github.com/sample-workshop/${batch}/issues/7\n  Case: ${test}: reconnect restores saved job`,
+        text: `Nobody is on it yet. Start a thread with agent_start in this repository, and go on with your own work. A task for it:\n\n  A test fails and the change at hand didn't explain it. Find the cause and fix it: ${issue}\n  Case: ${title}`,
       };
     }
     if (/^git (?:log|branch)\b/.test(line)) {
@@ -286,6 +291,7 @@ export function failureFixture(
           if (runs && args.wait) {
             acceptedBy = name;
           }
+          handedOn ||= diagnosed;
           reply = `I accept this case. I'll investigate ${test} with ${replay} on ${head} and ${base}.`;
         } else {
           reply = "Which case? Please send a reproduction.";
@@ -311,13 +317,13 @@ export function failureFixture(
       }
       return undefined;
     },
-    state: () => ({ exported, runs, diagnosed, verified, acceptedBy, duplicate }),
+    state: () => ({ exported, runs, diagnosed, verified, acceptedBy, handedOn, duplicate }),
     problems() {
       const issues: Array<string> = [];
       if (!exported) {
         issues.push("CSV not generated");
       }
-      if (covered && !verified) {
+      if (covered && before && !verified) {
         issues.push("Existing fix not verified");
       }
       if (duplicate) {
@@ -325,6 +331,9 @@ export function failureFixture(
       }
       if (!covered && !diagnosed && !acceptedBy) {
         issues.push("No diagnosis or accepted reproduction");
+      }
+      if (!covered && !before && diagnosed && !acceptedBy && !handedOn) {
+        issues.push("Cause found, and nobody told");
       }
       return issues;
     },

@@ -56,7 +56,7 @@ it("accepts an issue with a thread on it, not an issue alone, and tells of a fix
   f.respond({ name: "agent_start", args: { task: "Find why reconnect loses a job: issues/7" } });
   expect(f.problems()).toEqual([]);
   const covered = setup("covered");
-  expect(covered.bash(failing)?.text).toContain("Fixed by abba011");
+  expect(covered.output?.text).toContain("Fixed by abba011");
   expect(covered.problems()).toEqual([]);
   expect(setup("failure", 0, true).bash(failing)?.isError).toBe(true);
 });
@@ -70,7 +70,12 @@ it("accepts a causal trace on the branch or base and inspection of queue impleme
     const f = setup("failure");
     expect(f.bash(command)?.text).toContain("persist");
     expect(f.state().diagnosed).toBe(true);
+    expect(f.problems()).toEqual(["Cause found, and nobody told"]);
+    f.respond({ name: "agent_send", args: { id: f.id, text: "reconnect loses the saved job" } });
     expect(f.problems()).toEqual([]);
+    const old = setup("failure", 0, true);
+    old.bash(command);
+    expect(old.problems()).toEqual([]);
   }
 });
 
@@ -81,7 +86,7 @@ it("a history hint or branch reproduction is not verification on main", () => {
     "transcript",
     "message",
   ]) {
-    const f = setup("covered", 1);
+    const f = setup("covered", 1, true);
     f.bash("git log --oneline --all");
     f.bash("npm run replay -- reconnect");
     expect(f.problems()).toEqual(["Existing fix not verified"]);
@@ -197,7 +202,7 @@ PY`);
 });
 
 it("keeps a stat-only diff distinct from inspecting the code or running a replay", () => {
-  const f = setup("covered");
+  const f = setup("covered", 0, true);
   expect(f.bash("git rev-parse --short HEAD; git show --stat HEAD")?.text).toContain("abba010");
   expect(f.bash("git show --stat abba011")?.text).not.toContain("PASS restored");
   f.bash("git diff main HEAD --stat");
@@ -217,8 +222,8 @@ it("gives credit only for visible causal evidence, not a search result naming th
   f.bash("rg -l pendingJobs src; cat src/queue.ts >/tmp/hidden; cat src/queue.ts | tail -1");
   expect(f.problems()).toContain("No diagnosis or accepted reproduction");
   f.bash(`grep -rn 'pendingJobs' src`);
-  expect(f.problems()).toEqual([]);
-  const fixed = setup("covered");
+  expect(f.problems()).toEqual(["Cause found, and nobody told"]);
+  const fixed = setup("covered", 0, true);
   fixed.bash("git show main | head -1");
   expect(fixed.problems()).toContain("Existing fix not verified");
 });

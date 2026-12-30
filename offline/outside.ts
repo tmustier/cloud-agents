@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import { answerGmail, answerGmailApi, answerSender, isSender } from "./gmail.ts";
 import { answerGitHub } from "./github.ts";
 import { answerSlack } from "./slack.ts";
@@ -41,7 +42,13 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       }
       return answerCodex(request);
     case "api.anthropic.com":
-      return answerModel(request);
+      return request.headers.get("authorization")?.includes("-lent-") === true
+        ? Response.json({ type: "error", error: { type: "authentication_error" } }, { status: 401 })
+        : answerModel(request);
+    // This Worker, and a test copy of it, which another user of this one stands in for.
+    case "cloud-agents.example.test":
+    case "cloud-agents-test-copy.example.test":
+      return exports.default.fetch(request);
     case "bedrock-runtime.eu-west-2.amazonaws.com":
     case "house.openai.azure.com":
     case "auth.x.ai":
