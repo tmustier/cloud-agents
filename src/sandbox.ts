@@ -109,6 +109,8 @@ const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 /** How long the machine waited for its requests to reach Egress, in ms. */
 const NETWORK_WAIT = "/run/sandbox-network-ms";
+/** One line per attempt that failed meanwhile: curl's exit code and the HTTP status, as `6:000`. */
+const NETWORK_FAILS = "/run/sandbox-network-fails";
 // agent-default (not a user rule): 2026-12-29 — how long a new machine waits for its network before going on without it.
 const NETWORK_WAIT_S = 60;
 
@@ -126,7 +128,8 @@ export const NETWORK_CHECK_PATH = "/network";
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
 const SECRETS = "/run/agent-secrets";
-const FETCH_SECRETS = `curl -fsS --retry 3 --cacert ${CA} https://${ENVIRONMENT_HOST}/`;
+// A name that does not resolve or a connection reset is worth retrying: Cloudflare's network drops both now and then.
+const FETCH_SECRETS = `curl -fsS --retry 3 --retry-all-errors --cacert ${CA} https://${ENVIRONMENT_HOST}/`;
 /**
  * Once for a command and all it starts, so that `NAME=other command` holds. /run is in memory, so the secrets are in no
  * snapshot or backup. When loading fails none are left, as an old one may have been changed or deleted.
@@ -145,10 +148,13 @@ else
   exit $code
 fi`;
 /**
- * Cloudflare resets every connection a new machine makes, before any reaches Egress, for 5 to 30 s after some starts
- * (about 1 in 200). Waiting here keeps the terminal, Chrome and the first command from starting without a network.
+ * Cloudflare resets every connection a new machine makes, before any reaches Egress, for a few seconds after some starts,
+ * and about 1 in 500 has none for a minute or more. Waiting here keeps the terminal, Chrome and the first command from
+ * starting without a network, and what the attempts met says where they stopped.
  */
-const AWAIT_NETWORK = `begun=$(date +%s%3N); timeout ${NETWORK_WAIT_S} sh -c 'until curl -fso /dev/null --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}; do sleep 0.2; done'; echo $(($(date +%s%3N) - begun)) > ${NETWORK_WAIT}`;
+const AWAIT_NETWORK = `begun=$(date +%s%3N); timeout ${NETWORK_WAIT_S} sh -c 'until h=$(curl -so /dev/null -w "%{http_code}" --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}); c=$?; [ $c -eq 0 ] && [ "$h" -ge 200 ] && [ "$h" -lt 300 ]; do echo "$c:$h" >> ${NETWORK_FAILS}; sleep 0.2; done'; echo $(($(date +%s%3N) - begun)) > ${NETWORK_WAIT}`;
+/** The wait, then what its failed attempts met, as `6:000x12 56:000x3`. */
+const READ_NETWORK_WAIT = `${AWAIT_READY}; cat ${NETWORK_WAIT}; echo; sort ${NETWORK_FAILS} 2>/dev/null | uniq -c | awk '{printf "%s%sx%s", (NR > 1 ? " " : ""), $2, $1}'`;
 /** A terminal asks for them itself, as Pi opens new ones without the agent's object. */
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
@@ -392,6 +398,15 @@ const WORKING_CPU_SHARE = 0.1;
 // agent-default (not a user rule): 2026-12-29 — the longest a machine stays up for busy programs alone after the
 // agent's last command, so that one spinning by itself does not run all night.
 const BUSY_HOLD_MS = 2 * 60 * 60 * 1000;
+
+/** How long a new machine waited for its network, in ms, and what its failed attempts met meanwhile. */
+export type NetworkWait = { ms: number | undefined; fails: string | undefined };
+
+/** What `READ_NETWORK_WAIT` printed: the wait in ms, and the failed attempts' curl codes and statuses, if any. */
+export function parseNetworkWait(said: string): NetworkWait {
+  const [ms = "", fails = ""] = said.split("\n");
+  return { ms: Number(ms) || undefined, fails: fails.trim() === "" ? undefined : fails.trim() };
+}
 
 /** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
 export function cpuOf(left: string): number | undefined {
@@ -1601,16 +1616,17 @@ export class Sandbox {
                 () => Date.now() - begun,
                 () => undefined,
               );
-        const network = this.#read(`${AWAIT_READY}; cat ${NETWORK_WAIT}`).then(
-          (ms) => Number(ms) || undefined,
+        const network = this.#read(READ_NETWORK_WAIT).then(
+          (said) => parseNetworkWait(said),
           () => undefined,
         );
-        void Promise.all([project, kb, network]).then(([projectMs, kbLoad, networkMs]) =>
+        void Promise.all([project, kb, network]).then(([projectMs, kbLoad, wait]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
             reason,
-            networkMs,
+            networkMs: wait?.ms,
+            ...(wait?.fails !== undefined && { networkFails: wait.fails }),
             projectMs,
             kbMs: kbLoad?.ms,
             kbBytes: kbLoad?.bytes,

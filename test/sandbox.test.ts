@@ -10,7 +10,7 @@ import type { Observation } from "everystate";
 import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
+import { parseNetworkWait, Sandbox, sandboxInstance, WAIT_FOREVER } from "../src/sandbox";
 import type { SandboxSleep } from "../src/cost-settings";
 import type { SandboxEvent } from "../src/sandbox-usage";
 import type { Size } from "../src/sandbox-size";
@@ -1648,3 +1648,18 @@ it.runIf(process.platform === "linux" && process.getuid?.() === 0)(
     }
   },
 );
+
+describe("parseNetworkWait", () => {
+  it("reads the wait and what the failed attempts met", () => {
+    expect(parseNetworkWait("60005\n6:000x12 56:000x3")).toEqual({
+      ms: 60_005,
+      fails: "6:000x12 56:000x3",
+    });
+  });
+  it("has no failures when every attempt got through", () => {
+    expect(parseNetworkWait("21\n")).toEqual({ ms: 21, fails: undefined });
+  });
+  it("has no wait when the machine wrote none", () => {
+    expect(parseNetworkWait("")).toEqual({ ms: undefined, fails: undefined });
+  });
+});

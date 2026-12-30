@@ -67,6 +67,8 @@ export type SandboxEvent =
       reason: WakeReason;
       /** How long the machine waited for its requests to reach Egress before it let anything run. */
       networkMs: number | undefined;
+      /** What its failed attempts met meanwhile: curl's exit code, the HTTP status and how often, as `6:000x12`. */
+      networkFails?: string;
       projectMs: number | undefined;
       kbMs: number | undefined;
       /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
