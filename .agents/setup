@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-npm ci --ignore-scripts --no-audit --no-fund
-(cd clients/pi-roam && npm ci --ignore-scripts --no-audit --no-fund)
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+install_deps() {
+  local status delay
+  local -a install=(npm ci --ignore-scripts --no-audit --no-fund)
+  if "${install[@]}" 2>&1 | tee "$log"; then
+    return 0
+  else
+    status=$?
+  fi
+  grep -Eq '^npm (error|ERR!) code ECONNRESET[[:space:]]*$' "$log" || return "$status"
+  # agent-default (not a user rule): 2026-12-30 — retry once with jitter to spread simultaneous checkouts.
+  delay=$((1 + RANDOM % 3))
+  echo "npm ci in $PWD: retrying after ECONNRESET in ${delay}s" >&2
+  sleep "$delay"
+  "${install[@]}"
+}
+
+install_deps
+(cd clients/pi-roam && install_deps)
