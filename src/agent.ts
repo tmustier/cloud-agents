@@ -5024,14 +5024,18 @@ export class Agent extends DurableObject<Env> {
   /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
   async sessionRows(after: number): Promise<SessionPage> {
     if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
-      return { messages: [], toolCalls: [], through: after };
+      return { messages: [], toolCalls: [], through: after, complete: true };
     }
-    const { items } = await this.harness.session().entries(
+    const { items, next } = await this.harness.session().entries(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
       { minEntryId: (after + 1) as EntryId, order: "ascending" },
       TIMELINE_PAGE,
     );
-    return { ...rowsOf(items), through: Number(items.at(-1)?.id ?? after) };
+    return {
+      ...rowsOf(items),
+      through: Number(items.at(-1)?.id ?? after),
+      complete: next === undefined,
+    };
   }
 
   /** The newest entries and live state as a single snapshot, without holding a stream open. */

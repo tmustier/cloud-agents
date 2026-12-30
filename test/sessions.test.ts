@@ -359,3 +359,49 @@ it("counts only new E2B allocation per run across daily and monthly boundaries",
   ]);
   expect(store.e2bCosts("2027-02").rows).toEqual([]);
 });
+
+it("carries busy agents and failed copies across empty deltas and retries the last page after a restart", () => {
+  const sql = nodeSql();
+  const store = new SessionStore(sql);
+  const page = { messages: [], toolCalls: [], through: 1, complete: true };
+  const rows = Array.from({ length: 906 }, (_, i) => agent(String(i), 10));
+  store.setAgents(rows);
+  for (const { id } of store.behind(rows)) {
+    store.add(id, page, 20);
+  }
+  const changed = [agent("10", 30, "running"), agent("22", 30)];
+  store.setAgents(changed);
+  expect(store.behind(changed, false)).toEqual([
+    { id: "10", through: 1 },
+    { id: "22", through: 1 },
+  ]);
+  store.add("10", { ...page, through: 2 }, 40);
+  store.add("22", { ...page, through: 51, complete: false }, 40);
+  const stillDue = [
+    { id: "10", through: 2 },
+    { id: "22", through: 51 },
+  ];
+  expect(store.behind([], false)).toEqual(stillDue);
+  const changes = () => sql.exec("SELECT total_changes() AS n").toArray();
+  const before = changes();
+  store.add("10", { ...page, through: 2 }, 41);
+  expect(changes()).toEqual(before);
+  const fresh = new SessionStore(sql);
+  expect(fresh.behind(rows)).toEqual(stillDue);
+  fresh.add("22", { ...page, through: 53 }, 42);
+  expect(fresh.behind([agent("10", 50)], false)).toEqual([{ id: "10", through: 2 }]);
+  fresh.add("10", { ...page, through: 3 }, 55);
+  expect(fresh.behind([], false)).toEqual([]);
+  expect(new SessionStore(sql).behind(rows)).toEqual([]);
+});
+
+it("reads just the user's turns for a history of prompts", () => {
+  const sql = nodeSql();
+  new SessionStore(sql);
+  const plan = sql
+    .exec<{ detail: string }>(
+      "EXPLAIN QUERY PLAN SELECT text FROM messages WHERE role='user' AND source='user' AND at<=100 ORDER BY at",
+    )
+    .toArray();
+  expect(plan[0]?.detail).toContain("messages_user");
+});

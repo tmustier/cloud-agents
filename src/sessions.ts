@@ -3,7 +3,7 @@ import { checkerOf } from "./answer-check";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
-import type { AgentRecord } from "./protocol";
+import type { SessionAgent } from "./session-agents";
 import type { SandboxEvent } from "./sandbox-usage";
 import type { Sql } from "./sql";
 
@@ -49,6 +49,7 @@ export type SessionPage = {
   messages: Array<MessageRow>;
   toolCalls: Array<ToolCallRow>;
   through: number;
+  complete?: boolean;
 };
 
 type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
@@ -84,7 +85,9 @@ const EMPTY = {
 } as const;
 
 /** The rows of the sessions database that `entries` make. */
-export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "through"> {
+export function rowsOf(
+  entries: ReadonlyArray<SourceEntry>,
+): Pick<SessionPage, "messages" | "toolCalls"> {
   const messages: Array<MessageRow> = [];
   const toolCalls: Array<ToolCallRow> = [];
   for (const entry of entries) {
@@ -185,6 +188,7 @@ const SCHEMA = [
     stop_reason TEXT, error TEXT, tool_call_id TEXT, tool_name TEXT, is_error INTEGER, duration_ms INTEGER,
     PRIMARY KEY (agent_id, entry, seq))`,
   "CREATE INDEX IF NOT EXISTS messages_at ON messages (at)",
+  "CREATE INDEX IF NOT EXISTS messages_user ON messages (at) WHERE role = 'user'",
   `CREATE INDEX IF NOT EXISTS messages_call ON messages (agent_id, tool_call_id)
     WHERE tool_call_id IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS tool_calls (
@@ -231,6 +235,7 @@ const SCHEMA = [
 /** A copy of every transcript of one owner, in tables to query. */
 export class SessionStore {
   readonly #sql: Sql;
+  readonly #pending = new Map<string, { through: number; busy: boolean; updatedAt: number }>();
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -307,7 +312,7 @@ export class SessionStore {
   }
 
   /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */
-  setAgents(records: ReadonlyArray<AgentRecord>): void {
+  setAgents(records: ReadonlyArray<SessionAgent>): void {
     for (const agent of records) {
       this.#sql.exec(
         `INSERT INTO agents (agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at,
@@ -340,22 +345,33 @@ export class SessionStore {
     }
   }
 
-  /** The agents whose transcripts may have grown since they were last copied, with the entry each was copied to. */
-  behind(records: ReadonlyArray<AgentRecord>): Array<{ id: string; through: number }> {
-    const synced = new Map(
-      this.#sql
-        .exec<{ agent_id: string; through: number; synced_at: number }>(
-          "SELECT agent_id, through, synced_at FROM sync",
-        )
-        .toArray()
-        .map((row) => [row.agent_id, row]),
-    );
-    return records.flatMap((agent) => {
-      const row = synced.get(agent.id);
-      const isCurrent =
-        row !== undefined && row.synced_at > agent.updatedAt && !isAgentBusy(agent.status);
-      return isCurrent ? [] : [{ id: agent.id, through: row?.through ?? -1 }];
-    });
+  /** Changed agents not yet copied, plus busy agents and interrupted copies from earlier batches. */
+  behind(
+    records: ReadonlyArray<SessionAgent>,
+    full = true,
+  ): Array<{ id: string; through: number }> {
+    if (full) {
+      this.#pending.clear();
+    }
+    if (records.length > 0) {
+      const synced = new Map(
+        this.#sql
+          .exec<{ agent_id: string; through: number; synced_at: number }>(
+            `SELECT agent_id, through, synced_at FROM sync ${full ? "" : "WHERE agent_id IN (SELECT value FROM json_each(?))"}`,
+            ...(full ? [] : [JSON.stringify(records.map(({ id }) => id))]),
+          )
+          .toArray()
+          .map((row) => [row.agent_id, row]),
+      );
+      for (const { id, updatedAt, status } of records) {
+        const busy = isAgentBusy(status);
+        const row = synced.get(id);
+        if (row === undefined || row.synced_at <= updatedAt || busy || this.#pending.has(id)) {
+          this.#pending.set(id, { through: row?.through ?? -1, busy, updatedAt });
+        }
+      }
+    }
+    return Array.from(this.#pending, ([id, { through }]) => ({ id, through }));
   }
 
   add(agentId: string, page: SessionPage, now: number): void {
@@ -407,12 +423,24 @@ export class SessionStore {
         call.at,
       );
     }
+    const pending = this.#pending.get(agentId);
+    const complete = page.complete !== false && pending?.busy !== true;
+    if (!complete && pending?.through === page.through) {
+      return;
+    }
     this.#sql.exec(
       `INSERT INTO sync (agent_id, through, synced_at) VALUES (?, ?, ?)
        ON CONFLICT (agent_id) DO UPDATE SET through = MAX(through, excluded.through), synced_at = excluded.synced_at`,
       agentId,
       page.through,
-      now,
+      complete ? now : 0,
     );
+    if (pending !== undefined) {
+      if (complete && pending.updatedAt < now) {
+        this.#pending.delete(agentId);
+      } else {
+        pending.through = page.through;
+      }
+    }
   }
 }
