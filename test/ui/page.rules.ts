@@ -482,6 +482,7 @@ const covered = extract(({ document, window }) => {
     return [];
   }
   const hasChatOver = document.querySelector("main[data-inside]") !== null;
+  const keyboardTop = document.querySelector("main")?.getBoundingClientRect().bottom ?? Infinity;
   return [...document.querySelectorAll<HTMLElement>(FLOATING)].flatMap((one) => {
     const { left, top, width, height } = one.getBoundingClientRect();
     const x = left + width / 2;
@@ -500,6 +501,9 @@ const covered = extract(({ document, window }) => {
     let isMoving = false;
     for (let up: Element | null = one; up !== null; up = up.parentElement) {
       isMoving ||= up.getAnimations().length > 0;
+    }
+    if (isShown && !isPushedOut && !isMoving && one.closest(".dock") !== null && y > keyboardTop) {
+      return [`${one.getAttribute("aria-label") ?? one.className} under the keyboard`];
     }
     const hit = document.elementFromPoint(x, y);
     const isPassing = one.matches(".scroll") && hit?.closest(".toast") !== null;

@@ -11826,6 +11826,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the message box above the keyboard of an iPhone on its side while the microphone is awaited", async () => {
+    const id = await start("Prune the quince");
+    await says(id, "assistant", "You said: Prune the quince");
+    const { page, until, during } = await openPage(
+      `/a/${id}`,
+      { width: 402, height: 812 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await page.run(`navigator.mediaDevices.getUserMedia = () => new Promise(() => {})`);
+      for (const [width, height] of [
+        [874, 402],
+        [844, 390],
+      ] as const) {
+        await page.resize({ width, height });
+        await until(`document.querySelector('.chat [aria-label="Dictate message"]') !== null
+          || document.querySelector(".chat .voice") !== null`);
+        await page.run(`document.querySelector('.chat [aria-label="Dictate message"]')?.click()`);
+        await until(`document.querySelector(".chat .voice") !== null`);
+        await page.run(`document.querySelector(".chat [contenteditable]").focus()`);
+        await page.type("Words that go on for more than a line. ".repeat(8));
+        await until(
+          `document.documentElement.style.getPropertyValue("--page-height") === "${height / 2}px"`,
+        );
+        await until(`document.querySelector(".chat .field[data-roomy]") !== null`);
+        const { value } = await page.run(`(() => {
+          const at = (what) => document.querySelector(".chat > " + what).getBoundingClientRect();
+          return { below: at(".dock").bottom - ${height / 2}, covered: at(".bar").bottom - at(".dock").top };
+        })()`);
+        expect(value).toEqual({ below: 0, covered: expect.any(Number) });
+        expect(value).toMatchObject({ covered: expect.toSatisfy((px: number) => px <= 0) });
+      }
+    });
+  });
+
   it("scrolls the results above an iPhone's keyboard, and opens one that a shaky finger presses", async () => {
     const id = await start("Prune the medlar", { name: "Medlar" });
     await says(id, "assistant", "You said: Prune the medlar");

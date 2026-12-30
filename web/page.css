@@ -7011,6 +7011,49 @@ button.chip-picture {
   padding-block-start: 2px;
 }
 
+/*
+ * agent-default (not a user rule): 2026-12-30 — a phone on its side keeps about 200px above its keyboard. The message
+ * box stays within that, voice bar included: text beside its buttons, and the model and usage below it wait.
+ */
+@media (height < 480px) {
+  :root[style*="--page-height"] .dock {
+    .box {
+      padding-block-end: 6px;
+    }
+
+    .footer {
+      display: none;
+    }
+
+    .field[data-roomy] {
+      flex-wrap: nowrap;
+    }
+
+    .field > [role="presentation"] {
+      flex: 1;
+      order: 0;
+      max-block-size: calc(var(--page-height) * 0.3);
+    }
+
+    .field[data-roomy] > button:first-of-type {
+      margin-inline-end: 0;
+    }
+
+    .box:has(.dictation, .voice ~ .voice) .field > [role="presentation"] {
+      max-block-size: 40px;
+    }
+
+    .dictation {
+      max-height: 1lh;
+    }
+
+    .dictation:has(~ .voice ~ .voice),
+    &:has(.voice) :is(.next-wrap, .draft-copies) {
+      display: none;
+    }
+  }
+}
+
 .footer .pick {
   flex: 0 1000 auto;
   min-inline-size: 0;
