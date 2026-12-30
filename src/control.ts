@@ -1147,6 +1147,10 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.forAgent(agentId);
   }
 
+  agentEnvironmentVersion(agentId: string): string {
+    return this.#secrets.environmentVersion(agentId);
+  }
+
   /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
   agentSecretHosts(agentId: string): Array<string> {
     return secretHosts(this.#secrets.forAgent(agentId));

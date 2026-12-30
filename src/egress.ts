@@ -511,16 +511,18 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   async #secretHosts(agentId: string): Promise<ReadonlyArray<string>> {
-    for (const [id, { until }] of secretHostsOf) {
-      if (until <= Date.now()) {
-        secretHostsOf.delete(id);
-      }
-    }
     const known = secretHostsOf.get(agentId);
-    if (known !== undefined) {
+    if (known !== undefined && known.until > Date.now()) {
       return known.hosts;
     }
     const hosts = await this.#control().agentSecretHosts(agentId);
+    for (const [id, { until }] of secretHostsOf) {
+      if (until > Date.now()) {
+        break;
+      }
+      secretHostsOf.delete(id);
+    }
+    secretHostsOf.delete(agentId);
     secretHostsOf.set(agentId, { until: Date.now() + SECRET_HOSTS_MS, hosts });
     return hosts;
   }

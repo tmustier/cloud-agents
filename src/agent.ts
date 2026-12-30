@@ -852,8 +852,12 @@ export class Agent extends DurableObject<Env> {
           },
         },
         secrets: async () => {
-          const secrets = await (await this.#control()).agentSecrets(this.#selfId());
-          return secrets.length === 0 ? "" : JSON.stringify(secrets);
+          const control = await this.#control();
+          const id = this.#selfId();
+          return control.agentEnvironmentVersion(id).catch(async () => {
+            const secrets = await control.agentSecrets(id);
+            return secrets.length === 0 ? "" : JSON.stringify(secrets);
+          });
         },
         project: {
           get: () => ctx.storage.kv.get<Project>("project"),

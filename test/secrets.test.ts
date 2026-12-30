@@ -38,6 +38,7 @@ const at = (host: string, path = "/") => ({ host, path });
 function store(
   agents: Record<string, string | null> = {},
   prepare: (database: DatabaseSync) => void = () => {},
+  count: (read: number) => void = () => {},
 ): SecretStore {
   const database = new DatabaseSync(":memory:");
   prepare(database);
@@ -52,6 +53,7 @@ function store(
       const statement = database.prepare(query);
       const isRead = /^(?:SELECT|PRAGMA)/.test(query) || query.includes("RETURNING");
       const rows = isRead ? statement.all(...bindings) : [];
+      count(rows.length);
       const rowsWritten = isRead ? 0 : Number(statement.run(...bindings).changes);
       return { toArray: () => rows, rowsWritten };
     },
@@ -232,7 +234,7 @@ describe("what an agent is told", () => {
 });
 
 describe("the store", () => {
-  const env = { kind: "env" };
+  const env: SecretUse = { kind: "env" };
 
   const seeded = (agents?: Record<string, string | null>) => {
     const secrets = store(agents);
@@ -242,6 +244,48 @@ describe("the store", () => {
     secrets.set(parseSecretChange("OTHER", ["me/other"], { value: "o", use: env }));
     return secrets;
   };
+
+  it("reads just the applicable rows to check for changes, without values, hosts or typed secrets", () => {
+    let read = 0;
+    const secrets = store(
+      { shop: "me/shop", other: "me/other", "not cloned": "me/shop" },
+      undefined,
+      (rows) => {
+        read += rows;
+      },
+    );
+    for (let i = 0; i < 100; i++) {
+      secrets.set({ name: `KEY${i}`, repos: ["me/other"], value: "elsewhere", use: env });
+    }
+    secrets.set({ name: "HIDDEN", value: "secret", use: proxy(["example.com"]) });
+    secrets.set({ name: "TYPED", value: "secret", use: { kind: "typed", form: "text" } });
+    secrets.set({ name: "SHARED", repos: ["me/shop", "me/app"], value: "secret", use: env });
+    read = 0;
+    const version = secrets.environmentVersion("shop");
+    expect(version).toMatch(/^HIDDEN,SHARED:me\/shop:\d+$/);
+    expect(read).toBe(4);
+    read = 0;
+    expect(secrets.forAgent("shop")).toHaveLength(3);
+    expect(read).toBe(6);
+    read = 0;
+    expect(secrets.valuesForAgent("shop")).toHaveLength(3);
+    expect(read).toBe(6);
+    expect(secrets.environmentVersion("not cloned")).toBe("HIDDEN");
+    expect(secrets.environmentVersion("missing")).toBe("");
+    secrets.set({ name: "HIDDEN", value: "new" });
+    expect(secrets.environmentVersion("shop")).toBe(version);
+    secrets.set({ name: "SHARED", repos: ["me/app"], value: "rotated" });
+    expect(secrets.environmentVersion("shop")).not.toBe(version);
+    secrets.set({
+      name: "HIDDEN",
+      repos: ["me/shop"],
+      value: "typed",
+      use: { kind: "typed", form: "text" },
+    });
+    expect(secrets.environmentVersion("shop")).not.toContain("HIDDEN");
+    secrets.remove("SHARED", ["me/shop"]);
+    expect(secrets.environmentVersion("shop")).toBe("");
+  });
 
   it("gives an agent its repository's secrets and everyone's, its repository's first", () => {
     const secrets = seeded({
