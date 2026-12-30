@@ -12,6 +12,7 @@ export type WakeReason =
   | "files"
   | "prepare";
 
+export const OFFLINE_HINT = "/run/sandbox-offline";
 const PEAK = "/run/sandbox-peak-anon";
 const STAT = "/sys/fs/cgroup/memory.stat";
 
@@ -27,10 +28,12 @@ export const READ_USAGE = [
   `echo "peak $(cat ${PEAK} 2>/dev/null || echo 0)"`,
   `sed -n 's/^\\(anon\\|file\\) /\\1 /p' ${STAT}`,
   `if test -r /sys/fs/cgroup/memory.events; then sed -n 's/^oom_kill /oom /p' /sys/fs/cgroup/memory.events; else sed -n 's/^oom_kill /oom /p' /proc/vmstat; fi`,
+  `if test -d ${OFFLINE_HINT}; then echo "offline 1"; fi`,
   `echo "disk $(df -B1 --output=used / | tail -1)"`,
 ].join("; ");
 
 export type SandboxUsage = {
+  offline?: boolean;
   peakAnon: number;
   anon: number;
   file: number;
@@ -49,6 +52,7 @@ export function parseUsage(output: string): SandboxUsage {
   }
   const anon = values.get("anon") ?? 0;
   return {
+    ...(values.get("offline") === 1 && { offline: true }),
     peakAnon: Math.max(values.get("peak") ?? 0, anon),
     anon,
     file: values.get("file") ?? 0,

@@ -3,10 +3,11 @@
 import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { OFFLINE_HINT } from "../src/sandbox-usage.ts";
 import { testWorkers } from "./test-workers.ts";
 import { buildOffline } from "../offline/built.ts";
 
@@ -16,6 +17,13 @@ if (some.includes("--")) {
     'Extra "--" stops test filtering. Use one separator: npm run test:offline -- -t "email"',
   );
   process.exit(1);
+}
+const limit = process.constrainedMemory();
+if (!some.length && limit && limit <= 2 * 2 ** 30 && existsSync("/run/sandbox-image")) {
+  mkdirSync(OFFLINE_HINT, { recursive: true });
+  console.log(
+    "The full offline suite is slow at 2 GiB. The next sandbox backup will request at least 3 GiB for the next start.",
+  );
 }
 const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? testWorkers("offline"));
 // A new order each time, so that a test which only passes after another one shows. The same for all runs, which take

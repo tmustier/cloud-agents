@@ -66,7 +66,8 @@ const DOWN = { 2: 2, 3: 2, 4: 3, 6: 4 } as const;
 export function needs(running: Size, usage: SandboxUsage) {
   const current = dimensions(running);
   const peak = usage.peakAnon / 2 ** 30;
-  const memory = peak > 3.25 ? 6 : peak > 2.5 ? 4 : peak > 1.7 ? 3 : 2;
+  // agent-default (not a user rule): 2026-12-30 — the full offline suite repeatedly rereads hot files at 2 GiB even with one worker.
+  const memory = peak > 3.25 ? 6 : peak > 2.5 ? 4 : peak > 1.7 || usage.offline ? 3 : 2;
   const disk = usage.diskUsed > 10e9 ? 14 : usage.diskUsed > 7e9 ? 12 : 9;
   const causes: Array<Cause> = [];
   if (usage.oomKills > 0) {

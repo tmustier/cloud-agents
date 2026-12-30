@@ -857,6 +857,27 @@ describe("workspace backups", () => {
     expect(woken).toBe(2);
   });
 
+  it("remembers a full offline run on compact without counting it as an OOM", async () => {
+    let preferred: Size = "compact";
+    const { sandbox, state } = setUp({
+      instance: "compact",
+      size: {
+        preferred: async () => ({ own: preferred }),
+        remember: async (sample) => {
+          expect(sample.oom).toBeUndefined();
+          preferred = sample.size;
+        },
+      },
+    });
+    await sandbox.ready();
+    state.usage = "peak 1350000000\noffline 1\noom 0";
+    await sandbox.stopForAgent();
+    expect(preferred).toBe("small-9");
+    expect(state.notices).toEqual([]);
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toMatchObject({ memoryMib: 3072 });
+  });
+
   it("reports a confirmed OOM once and restores the workspace one step up on request", async () => {
     let preferred: Size = "compact";
     const { sandbox, state, restart } = setUp({
