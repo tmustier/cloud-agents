@@ -304,7 +304,7 @@ import {
   runnerDoName,
 } from "./runner-protocol";
 import { saidIn } from "./said";
-import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
+import { bookJudgeSpent, historyCounts, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
@@ -5009,11 +5009,9 @@ export class Agent extends DurableObject<Env> {
 
   async usage(): Promise<AgentUsage> {
     const { models } = await (await this.harness.pi()).usage(BACKGROUND_CONTEXT);
-    const requests = new Map<string, number>();
-    const tools = new Map<string, AgentUsage["tools"][number]>();
-    for await (const entries of this.#history()) {
-      countHistory(entries, requests, tools);
-    }
+    const { requests, tools } = await historyCounts(this.ctx.storage.kv, (after) =>
+      this.#history(after),
+    );
     const usage: AgentUsage = {
       models: Object.entries(usageByModel(models)).map(([model, used]) => ({
         model,
