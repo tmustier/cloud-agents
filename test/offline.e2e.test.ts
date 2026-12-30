@@ -6322,7 +6322,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const { until, press, during } = await openPage(`/a/${id}`);
+      const lateStills = `document.addEventListener("error", (event) => {
+        const image = event.target;
+        if (event.isTrusted && image.matches?.(".change .recording img")) {
+          event.stopImmediatePropagation();
+          image.dataset.missing = "";
+          document.addEventListener("play", () => image.dispatchEvent(new Event("error")), { capture: true, once: true });
+        }
+      }, true);`;
+      const { page, until, press, during } = await openPage(`/a/${id}`, undefined, lateStills);
       await during(async () => {
         await until(
           `(() => {
@@ -6337,11 +6345,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           })()`,
         );
         await until(
-          `[...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
+          `document.querySelectorAll(".change img[data-missing]").length === 2 &&
+            [...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
         );
+        const played = `document.querySelector(".change .side:last-child video").src`;
+        const source = (await page.run(played)).value;
         await press(".change .side:last-child .plays");
+        await until(`document.querySelector(".change .recording img") === null`);
+        expect((await page.run(played)).value).toBe(source);
         await until(
-          `[...document.querySelectorAll(".change .recording")].every(({ dataset }) => dataset.state === "playing")`,
+          `[...document.querySelectorAll(".change video")].every((video) =>
+            video.closest(".recording").dataset.state === "playing" && !video.paused && video.currentTime > 0)`,
         );
         await press(".change .side:first-child .plays");
         await until(
