@@ -75,10 +75,13 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
-const ahead = new Map<string, Promise<void>>();
-const prefetch = new AbortController();
-let wanted: Array<Wanted> = [];
-let fetching = 0;
+type Prefetch = {
+  signal: AbortSignal;
+  ahead: Map<string, Promise<void>>;
+  wanted: Array<Wanted>;
+  fetching: number;
+};
+let prefetch: Prefetch | undefined;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
 
 type BootPayload = {
@@ -283,7 +286,14 @@ if (typeof document !== "undefined") {
       persistChatNow(id);
     }
   };
-  whileReading(() => flushList);
+  whileReading((signal) => {
+    prefetch = { signal, ahead: new Map(), wanted: [], fetching: 0 };
+    return () => {
+      prefetch = undefined;
+      dropWarm();
+      flushList();
+    };
+  });
   whileReading(() => flushChats, { throughCalls: true });
 }
 
@@ -429,6 +439,10 @@ export async function fetchAhead(
   updatedAt?: number,
   isPersisted = true,
 ): Promise<void> {
+  if (prefetch === undefined) {
+    return;
+  }
+  const { signal, ahead } = prefetch;
   const underway = ahead.get(id);
   if (underway !== undefined) {
     return underway;
@@ -438,7 +452,6 @@ export async function fetchAhead(
   if (existing !== undefined && (isCurrent || warm?.id === id)) {
     return undefined;
   }
-  const { signal } = prefetch;
   const read = (async () => {
     try {
       const snapshot = await api.snapshot(
@@ -456,9 +469,7 @@ export async function fetchAhead(
     } catch {
       // Opening the chat reads it again and shows what is wrong.
     } finally {
-      if (!signal.aborted) {
-        ahead.delete(id);
-      }
+      ahead.delete(id);
     }
   })();
   ahead.set(id, read);
@@ -467,18 +478,25 @@ export async function fetchAhead(
 
 /** Fetches these chats ahead a few at a time, in this order, instead of any that were still to come. */
 export function fetchEachAhead(next: ReadonlyArray<Wanted>): void {
-  wanted = [...next];
-  while (fetching < AHEAD_AT_ONCE && wanted.length > 0) {
-    void fetchNext();
+  if (prefetch === undefined) {
+    return;
+  }
+  prefetch.wanted = [...next];
+  while (prefetch.fetching < AHEAD_AT_ONCE && prefetch.wanted.length > 0) {
+    void fetchNext(prefetch);
   }
 }
 
-async function fetchNext(): Promise<void> {
-  fetching += 1;
-  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
+async function fetchNext(batch: Prefetch): Promise<void> {
+  batch.fetching += 1;
+  while (!batch.signal.aborted) {
+    const next = batch.wanted.shift();
+    if (next === undefined) {
+      break;
+    }
     await fetchAhead(next.id, next.updatedAt, next.isPersisted);
   }
-  fetching -= 1;
+  batch.fetching -= 1;
 }
 
 /** A live timeline stream started early on touch-down/hover so opening the chat claims it without a second round trip. */
@@ -503,7 +521,7 @@ function dropWarm(): void {
 
 /** Starts opening `/api/agents/:id/stream` on pointer-down/hover so tapping the row has a ~80-150ms head start. */
 export function warmStream(id: string): void {
-  if (warm?.id === id) {
+  if (prefetch === undefined || warm?.id === id) {
     return;
   }
   dropWarm();
@@ -744,14 +762,10 @@ ownerSignal.addEventListener("abort", () => {
   if (hasDevice() && !elsewhere) {
     clearDevice();
   }
-  prefetch.abort();
-  dropWarm();
-  ahead.clear();
   for (const timer of pendingPersist.values()) {
     clearTimeout(timer);
   }
   pendingPersist.clear();
-  wanted = [];
   savedList = undefined;
   changedListAt = undefined;
   readDeviceList = true;

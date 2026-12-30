@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { fetchEachAhead } from "./kept.ts";
 import type { Wanted } from "./kept.ts";
+import { whileReading } from "./reading.ts";
 import { isStarting } from "./starting.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how many likely-next chats are fetched ahead wherever the list is scrolled.
@@ -82,30 +83,25 @@ export function useChatsAhead(
         fetchEachAhead(next);
       }
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const scroller = list.current;
-    const wait = () => {
-      clearTimeout(timer);
-      if (document.hidden) {
-        fetchEachAhead([]);
-        last.current = "";
-      } else {
-        timer = setTimeout(look, STILL_MS);
-      }
-    };
-    wait();
-    document.addEventListener("visibilitychange", wait);
-    // A click can unfold more rows.
-    const kinds = ["scroll", "click"];
-    for (const kind of kinds) {
-      scroller?.addEventListener(kind, wait, { passive: true });
-    }
-    return () => {
-      document.removeEventListener("visibilitychange", wait);
-      clearTimeout(timer);
-      for (const kind of kinds) {
-        scroller?.removeEventListener(kind, wait);
-      }
-    };
+    return whileReading(
+      (signal) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const scroller = list.current;
+        const wait = () => {
+          clearTimeout(timer);
+          timer = setTimeout(look, STILL_MS);
+        };
+        wait();
+        for (const kind of ["scroll", "click"]) {
+          scroller?.addEventListener(kind, wait, { passive: true, signal });
+        }
+        return () => clearTimeout(timer);
+      },
+      {
+        paused: () => {
+          last.current = "";
+        },
+      },
+    );
   }, [agents, selected, list]);
 }

@@ -7103,6 +7103,53 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("suspends list reads offline and while hidden without stealing the notification's badge", async () => {
+    const id = await start("Come back to this one");
+    await says(id, "assistant", "You said: Come back to this one");
+    const { page, until, shows, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await shows("You said: Come back to this one");
+      await page.run(`(() => {
+        window.polls = [];
+        window.offstage = [];
+        window.badges = [];
+        navigator.setAppBadge = async count => badges.push(count);
+        const ask = window.fetch;
+        window.fetch = (url,init) => {
+          const path = String(url).split("?")[0];
+          if (window.paused && (path.endsWith('/seen') || path.endsWith('/snapshot') || path === '/api/list')) offstage.push(path);
+          if (path === '/api/list') {
+            polls.push(init.signal);
+            if (polls.length === 1) return new Promise((_,reject) => init.signal.addEventListener('abort',()=>reject(init.signal.reason)));
+          }
+          return ask(url,init);
+        };
+        window.dispatchEvent(new Event("online"));
+      })()`);
+      await until("polls.length >= 1");
+      await page.run(`window.paused = true; window.dispatchEvent(new Event("offline"))`);
+      expect((await page.run("polls[0].aborted")).value).toBe(true);
+      await shows("You’re offline");
+      await page.run(visibility(true));
+      await page.run(`badges.push("push"); window.dispatchEvent(new Event("online"))`);
+      const question = await start(ask({ question: "Who is coming back?" }));
+      await vi.waitFor(async () => {
+        expect(await listing(question)).toMatchObject({ needsYou: "question" });
+      }, WAIT);
+      expect((await page.run("({badge:badges.at(-1), offstage})")).value).toEqual({
+        badge: "push",
+        offstage: [],
+      });
+      await page.run(`window.paused = false; ${visibility(false)}`);
+      await until(`polls.length > 1 && typeof badges.at(-1) === "number"`);
+      await shows("You said: Come back to this one");
+      expect((await page.run("document.body.innerText.includes('You’re offline')")).value).toBe(
+        false,
+      );
+      await worker.api("POST", `/agents/${question}/archive`);
+    });
+  });
+
   it("pauses a hidden chat and resumes only the missing replies from the kept cursor", async () => {
     const id = await start("On the tree");
     await says(id, "assistant", "You said: On the tree");

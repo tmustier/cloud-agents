@@ -319,7 +319,7 @@ export function useShown(onShown: (() => void) | undefined): void {
     }
     let lastFired = 0;
     const fire = () => {
-      if (document.visibilityState !== "visible") {
+      if (!isReading()) {
         return;
       }
       const now = Date.now();
@@ -464,6 +464,7 @@ export function useAgents() {
   const lastRead = useRef<number>(0);
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
+  const reading = useRef<AbortSignal>(undefined);
   const isSlow = useRef(false);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
@@ -475,96 +476,107 @@ export function useAgents() {
     );
   }, []);
   const version = useRef(0);
-  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
-  const read = useCallback(async (isAwaited: boolean) => {
-    const request = ++latest.current;
-    const withAge = (problem: Problem): Problem => {
-      if (problem.signedOut || confirmed.current === undefined) {
-        return problem;
-      }
-      return stillShowing(
-        problem,
-        lastRead.current === 0
-          ? "Showing the saved list"
-          : `Last updated ${timeOf(lastRead.current)}`,
-      );
-    };
-    isAsking.current = true;
-    const slow = setTimeout(() => {
-      if (request === latest.current) {
-        isSlow.current = true;
-        setProblem(
-          (previous) =>
-            previous ?? withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
-        );
-      }
-    }, SLOW_MS);
-    try {
-      const before = confirmed.current;
-      const answer = await api.list(before?.cursor);
-      if (request !== latest.current || ownerSignal.aborted) {
-        return;
-      }
-      lastRead.current = Date.now();
-      noteSignedIn(answer.owner);
-      if (ownerSignal.aborted) {
-        return;
-      }
-      const recovered = hasFailed.current;
-      if (recovered) {
-        hasFailed.current = false;
-        saveDrafts();
-      }
-      const found = updateRows(before?.agents, answer);
-      const waiting = answer.approvals ?? before?.approvals ?? [];
-      const hasNewAgents = found !== before?.agents || optimistic.current;
-      const hasNewApprovals = waiting !== before?.approvals;
-      optimistic.current = false;
-      if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
-        confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
-        storeList(confirmed.current);
-      }
-      const checked = ++version.current;
-      if (
-        !isAwaited &&
-        !isSlow.current &&
-        !recovered &&
-        !hasNewAgents &&
-        !hasNewApprovals &&
-        checked > 1
-      ) {
-        return;
-      }
-      isSlow.current = false;
-      const show = () => {
-        if (hasNewAgents) {
-          setAgents(found);
-        }
-        if (hasNewApprovals) {
-          setApprovals({ waiting, problem: undefined });
-        }
-        setListVersion(checked);
-        setProblem(undefined);
-      };
-      if (isAwaited) {
-        show();
-      } else {
-        startTransition(show);
-      }
-    } catch (error) {
-      if (request !== latest.current || ownerSignal.aborted) {
-        return;
-      }
-      const problem = problemOf(error);
-      hasFailed.current = true;
-      setProblem(withAge(problem));
-    } finally {
-      clearTimeout(slow);
-      if (request === latest.current) {
-        isAsking.current = false;
-      }
+  const withAge = useCallback((problem: Problem): Problem => {
+    if (problem.signedOut || confirmed.current === undefined) {
+      return problem;
     }
+    return stillShowing(
+      problem,
+      lastRead.current === 0
+        ? "Showing the saved list"
+        : `Last updated ${timeOf(lastRead.current)}`,
+    );
   }, []);
+  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
+  const read = useCallback(
+    async (isAwaited: boolean) => {
+      const signal = reading.current;
+      if (signal === undefined || signal.aborted) {
+        return;
+      }
+      const request = ++latest.current;
+      isAsking.current = true;
+      const slow = setTimeout(() => {
+        if (request === latest.current) {
+          isSlow.current = true;
+          setProblem(
+            (previous) =>
+              previous ??
+              withAge({ text: "Slow connection.", signedOut: false, isConnection: true }),
+          );
+        }
+      }, SLOW_MS);
+      const cancel = () => clearTimeout(slow);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const before = confirmed.current;
+        const answer = await api.list(before?.cursor, signal);
+        if (request !== latest.current || ownerSignal.aborted) {
+          return;
+        }
+        lastRead.current = Date.now();
+        noteSignedIn(answer.owner);
+        if (ownerSignal.aborted) {
+          return;
+        }
+        const recovered = hasFailed.current;
+        if (recovered) {
+          hasFailed.current = false;
+          saveDrafts();
+        }
+        const found = updateRows(before?.agents, answer);
+        const waiting = answer.approvals ?? before?.approvals ?? [];
+        const hasNewAgents = found !== before?.agents || optimistic.current;
+        const hasNewApprovals = waiting !== before?.approvals;
+        optimistic.current = false;
+        if (found !== before?.agents || hasNewApprovals || answer.cursor !== before?.cursor) {
+          confirmed.current = { agents: found, approvals: waiting, cursor: answer.cursor };
+          storeList(confirmed.current);
+        }
+        const checked = ++version.current;
+        if (
+          !isAwaited &&
+          !isSlow.current &&
+          !recovered &&
+          !hasNewAgents &&
+          !hasNewApprovals &&
+          checked > 1
+        ) {
+          return;
+        }
+        isSlow.current = false;
+        const show = () => {
+          if (hasNewAgents) {
+            setAgents(found);
+          }
+          if (hasNewApprovals) {
+            setApprovals({ waiting, problem: undefined });
+          }
+          setListVersion(checked);
+          setProblem(undefined);
+        };
+        if (isAwaited) {
+          show();
+        } else {
+          startTransition(show);
+        }
+      } catch (error) {
+        if (request !== latest.current || ownerSignal.aborted) {
+          return;
+        }
+        const problem = problemOf(error);
+        hasFailed.current = true;
+        setProblem(withAge(problem));
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+        if (request === latest.current) {
+          isAsking.current = false;
+        }
+      }
+    },
+    [withAge],
+  );
   const refresh = useCallback(() => read(true), [read]);
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
@@ -613,20 +625,42 @@ export function useAgents() {
       return pending === undefined ? one : asWorking(one, pending.at);
     });
   }, [agents, replying]);
-  useShown(() => void refresh());
   useEffect(() => {
-    const first = wasBootedFresh() ? undefined : setTimeout(() => void refresh());
-    const timer = setInterval(() => {
-      // On a slow connection the next answer would otherwise always be asked for before the last one came.
-      if (document.visibilityState === "visible" && !isAsking.current) {
-        void read(false);
-      }
-    }, LIST_MS);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [read, refresh]);
+    let opening = true;
+    const ask = () => void refresh();
+    const stop = whileReading(
+      (signal) => {
+        reading.current = signal;
+        const first = opening && !wasBootedFresh() ? setTimeout(ask) : undefined;
+        if (!opening) {
+          ask();
+        }
+        window.addEventListener("online", ask, { signal });
+        const timer = setInterval(() => {
+          if (!isAsking.current) {
+            void read(false);
+          }
+        }, LIST_MS);
+        return () => {
+          reading.current = undefined;
+          latest.current += 1;
+          isAsking.current = false;
+          clearTimeout(first);
+          clearInterval(timer);
+        };
+      },
+      {
+        paused(offline) {
+          if (offline) {
+            hasFailed.current = true;
+            setProblem(withAge({ text: "You’re offline.", signedOut: false, isConnection: true }));
+          }
+        },
+      },
+    );
+    opening = false;
+    return stop;
+  }, [read, refresh, withAge]);
   return {
     agents: visibleAgents,
     approvals,
@@ -902,26 +936,26 @@ export function useSeen(
     if (through === undefined) {
       return undefined;
     }
-    if (!unread && sent.current?.id === id && sent.current.through === through) {
-      return undefined;
-    }
-    sent.current = { id, through };
-    if (unread) {
-      optimistic.current?.();
-    }
-    let again: ReturnType<typeof setTimeout> | undefined;
-    let left = false;
-    api.seen(id, through).then(onSeen, () => {
-      // The list, read all the time, shows what is wrong.
-      if (!left) {
-        sent.current = undefined;
-        again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
+    return whileReading((signal) => {
+      if (!unread && sent.current?.id === id && sent.current.through === through) {
+        return undefined;
       }
+      const message = { id, through };
+      sent.current = message;
+      if (unread) {
+        optimistic.current?.();
+      }
+      let again: ReturnType<typeof setTimeout> | undefined;
+      api.seen(id, through).then(onSeen, () => {
+        if (sent.current === message) {
+          sent.current = undefined;
+          if (!signal.aborted) {
+            again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
+          }
+        }
+      });
+      return () => clearTimeout(again);
     });
-    return () => {
-      left = true;
-      clearTimeout(again);
-    };
   }, [id, through, unread, onSeen, tries]);
 }
 
@@ -936,30 +970,41 @@ export const signInsChanged = (): void => {
 export function useModels(): Models | undefined {
   const [models, setModels] = useState<Models | undefined>(storedModels);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let left = false;
-    const ask = async () => {
-      try {
-        const found = await api.models();
-        if (!left) {
-          setModels(found);
-          storeModels(found);
+    let needed = !wasBootedFresh() || storedModels() === undefined;
+    let refresh: (() => void) | undefined;
+    const stop = whileReading((signal) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ask = async () => {
+        clearTimeout(timer);
+        try {
+          const found = await api.models(signal);
+          if (!signal.aborted) {
+            needed = false;
+            setModels(found);
+            storeModels(found);
+          }
+        } catch {
+          if (!signal.aborted) {
+            timer = setTimeout(() => void ask(), LIST_MS);
+          }
         }
-      } catch {
-        // The list of agents, read at the same time, shows what is wrong.
-        if (!left) {
-          timer = setTimeout(() => void ask(), LIST_MS);
-        }
+      };
+      refresh = () => void ask();
+      if (needed) {
+        refresh();
       }
+      return () => {
+        refresh = undefined;
+        clearTimeout(timer);
+      };
+    });
+    const again = () => {
+      needed = true;
+      refresh?.();
     };
-    const again = () => void ask();
-    if (!wasBootedFresh() || storedModels() === undefined) {
-      again();
-    }
     signIns.addEventListener("change", again);
     return () => {
-      left = true;
-      clearTimeout(timer);
+      stop();
       signIns.removeEventListener("change", again);
     };
   }, []);

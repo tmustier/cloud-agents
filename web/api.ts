@@ -356,9 +356,10 @@ export const api = {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
-  list: (cursor?: string) =>
+  list: (cursor?: string, signal?: AbortSignal) =>
     read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
       cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
+      signal,
     ),
   snapshot: async (
     id: string,
@@ -429,7 +430,7 @@ export const api = {
     const isSmall = JSON.stringify(body).length < KEEPALIVE_CHARS;
     await write<object>(`/approvals/${key}`, body, TIMEOUT_MS, "POST", isSmall);
   },
-  changes: (id: string) => read<AgentFiles>(`/agents/${id}/changes`),
+  changes: (id: string, signal?: AbortSignal) => read<AgentFiles>(`/agents/${id}/changes`, signal),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
   billsKept: (month?: string) =>
@@ -511,7 +512,7 @@ export const api = {
   /** Closes questions without an answer; also when the page is closed right after. */
   skip: (agent: string, ids: ReadonlyArray<string>) =>
     changeForSure(`/agents/${agent}/skip`, { ids }),
-  models: () => read<Models>("/models"),
+  models: (signal?: AbortSignal) => read<Models>("/models", signal),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */
   secrets: (repo: string | null) =>

@@ -307,3 +307,44 @@ it("does not write a chat that first arrives after sign-out, even if the respons
   expect(device.size).toBe(0);
   expect(request?.signal?.aborted).toBe(true);
 });
+
+const snapshotOf = (revision: string) =>
+  Response.json({
+    type: "snapshot",
+    revision,
+    entries: [{ id: 1, role: "user", parts: [] }],
+    live: IDLE,
+  });
+
+it("retires pending snapshots and unclaimed streams without clearing a later visit's reads", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const old = Promise.withResolvers<Response>();
+  const back = Promise.withResolvers<Response>();
+  const called = vi.fn((_path: string, _init: RequestInit) => old.promise);
+  vi.stubGlobal("fetch", called);
+  const before = tab.fetchAhead("late");
+  tab.warmStream("late");
+  expect(called).toHaveBeenCalledTimes(2);
+  tab.screen.dispatchEvent(new Event("offline"));
+  expect(called.mock.calls.every(([, init]) => init.signal?.aborted)).toBe(true);
+  expect(tab.claimWarmStream("late")).toBeUndefined();
+  tab.warmStream("away");
+  await tab.fetchAhead("away");
+  expect(called).toHaveBeenCalledTimes(2);
+  tab.screen.dispatchEvent(new Event("online"));
+  called.mockImplementation(() => back.promise);
+  const resumed = tab.fetchAhead("late");
+  old.resolve(snapshotOf("old"));
+  await before;
+  expect(tab.kept("late")).toBeUndefined();
+  const repeated = tab.fetchAhead("late");
+  expect(called).toHaveBeenCalledTimes(3);
+  back.resolve(snapshotOf("resumed"));
+  await Promise.all([resumed, repeated]);
+  expect(tab.kept("late")?.timeline.revision).toBe("resumed");
+  tab.hide();
+  tab.warmStream("away");
+  await tab.fetchAhead("away");
+  expect(called).toHaveBeenCalledTimes(3);
+});
