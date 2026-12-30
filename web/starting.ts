@@ -39,16 +39,28 @@ export const rowIdOf = (id: string): string => firstIds.get(id) ?? id;
 /** Whether the cloud took this agent's task to the list. */
 export const isSpoken = (id: string): boolean => spoken.has(rowIdOf(id));
 
-const confirmedAs = (startingId: string): string | undefined =>
-  [...firstIds].find(([, first]) => first === startingId)?.[0];
+const confirmed = new Map<string, string>();
 
 function confirm(startingId: string, id: string): void {
-  if (!firstIds.has(id)) {
-    firstIds.set(id, startingId);
-    show(
-      starts.map((one) => (one.row.id === startingId ? { ...one, row: { ...one.row, id } } : one)),
-    );
+  if (confirmed.has(startingId)) {
+    return;
   }
+  confirmed.set(startingId, id);
+  if (firstIds.has(id)) {
+    show(starts.filter((one) => one.row.id !== startingId));
+    return;
+  }
+  firstIds.set(id, startingId);
+  show(
+    starts.map((one) =>
+      one.row.id === startingId
+        ? {
+            row: { ...one.row, id },
+            requestId: one.requestId,
+          }
+        : one,
+    ),
+  );
 }
 
 /** Shows an agent in the list before the Worker has answered. */
@@ -88,7 +100,7 @@ export function beginStart(
     confirm: (agent: string) => confirm(id, agent),
     fail: () => show(starts.filter((one) => one.row.id !== id)),
     /** The agent, once the Worker's answer or the list has named it. */
-    agent: () => confirmedAs(id),
+    agent: () => confirmed.get(id),
   };
 }
 
@@ -149,7 +161,7 @@ export function useStartedPath(id: string | undefined): string | undefined {
     if (id === undefined || !isStarting(id)) {
       return undefined;
     }
-    const agent = confirmedAs(id);
+    const agent = confirmed.get(id);
     if (agent !== undefined) {
       return `/a/${agent}`;
     }
