@@ -11893,6 +11893,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("leaves the simulated page in place when a keyboard opens just after a swipe", async () => {
+    const { page, until, during } = await openPage(
+      "/archive",
+      { width: 402, height: 780 },
+      readFileSync(join(ROOT, "test/ui/iphone.js"), "utf8"),
+    );
+    await during(async () => {
+      await until(`document.querySelector(".archive") !== null`);
+      const { value: furthest } = await page.run(`(async () => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const field = document.createElement("input");
+        const target = document.createElement("div");
+        document.body.append(field, target);
+        const touch = (kind, clientY) => {
+          const one = new Touch({ identifier: 1, target, clientX: 100, clientY });
+          const touches = kind === "touchend" ? [] : [one];
+          target.dispatchEvent(new TouchEvent(kind, { bubbles: true, cancelable: true, touches }));
+        };
+        touch("touchstart", 400);
+        for (const y of [380, 360, 340, 320]) {
+          await frame();
+          touch("touchmove", y);
+        }
+        touch("touchend");
+        field.focus({ preventScroll: true });
+        let isOpen = false;
+        let furthest = 0;
+        visualViewport.addEventListener("resize", () => {
+          isOpen ||= visualViewport.height < innerHeight;
+        });
+        for (let frames = 0; frames < 20; frames += isOpen ? 1 : 0) {
+          await frame();
+          furthest = Math.max(furthest, visualViewport.offsetTop);
+        }
+        return furthest;
+      })()`);
+      expect(furthest).toBe(0);
+    });
+  });
+
   it("keeps the message box above the keyboard of an iPhone on its side while the microphone is awaited", async () => {
     const id = await start("Prune the quince");
     await says(id, "assistant", "You said: Prune the quince");

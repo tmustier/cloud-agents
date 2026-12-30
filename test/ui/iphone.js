@@ -177,6 +177,10 @@
     let last = from;
     let at = pushed;
     const step = (now) => {
+      // Without a keyboard the page has nowhere to go, so a swipe leaves nothing for a later keyboard to set off.
+      if (what === "page" && covered === 0) {
+        return;
+      }
       const ms = Math.max(now - last, 0);
       last = now;
       speed *= Math.exp(-ms / FADES_MS);
