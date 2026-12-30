@@ -1132,7 +1132,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       "agent-browser open http://localhost:8378/ > /dev/null",
       "echo opened",
     ].join("; ");
-    const { agentId, status } = await runAgent(
+    const run = runAgent(
       [
         `Run this in bash, exactly: ${open}`,
         `Then call keep_secret with site localhost, press Create, label Client secret, name ${secret} and kind env.`,
@@ -1141,6 +1141,31 @@ describe.concurrent("ephemeral deployment e2e", () => {
       ].join("\n"),
       { model: SONNET },
     );
+    const waiting = async () => {
+      const rows = (await api("GET", "/approvals")).json;
+      return Array.isArray(rows)
+        ? rows
+            .filter(isJsonObject)
+            .find(
+              (one) =>
+                one["tool"] === "keep_secret" &&
+                isJsonObject(one["arguments"]) &&
+                one["arguments"]["name"] === secret,
+            )
+        : undefined;
+    };
+    await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
+      timeout: 240_000,
+      interval: POLL_MS,
+    });
+    const asked = await waiting();
+    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
+      allow: true,
+      agentId: asked?.["agentId"],
+      taskId: asked?.["taskId"],
+    });
+    expect(decided.status).toBe(200);
+    const { agentId, status } = await run;
     expect(status).toBe("done");
     const results = await resultsOf(agentId);
     expect(results).toContain(`It has ${value.length} characters`);

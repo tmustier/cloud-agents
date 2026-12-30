@@ -591,10 +591,13 @@ function MessageChipView({ chip }: { chip: Exclude<MessageChip, { kind: "file" }
       </Chip.Root>
     );
   }
+  const fullText = chip.kind === "answer" ? chip.text : undefined;
+  const isTruncated =
+    fullText !== undefined && fullText.replaceAll(/\s+/g, " ").trim().length > chip.label.length;
   return (
-    <Chip.Root variant="soft" density="compact">
+    <Chip.Root variant="soft" density="compact" title={fullText}>
       <Chip.Icon>{CHIP_ICONS[chip.kind]}</Chip.Icon>
-      <Chip.Label>{chip.label}</Chip.Label>
+      <Chip.Label>{isTruncated ? `${chip.label}…` : chip.label}</Chip.Label>
     </Chip.Root>
   );
 }

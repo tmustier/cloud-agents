@@ -16,6 +16,7 @@ import { partOf } from "../src/downloads.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { signInPage } from "../src/sign-in-page.ts";
 import { sinceAsked } from "../src/since-asked.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
@@ -23,6 +24,7 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
+const SIGN_IN_PORT = port + 1;
 const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
 process.on("SIGTERM", () => process.exit());
@@ -3142,7 +3144,9 @@ async function answer(method, path, body, query) {
       WRITES.skip(one, { ids: [ask.id] });
       one.activity = "Signed in on the preview";
       add(one, (key) => answered(key, one.activity, Date.now()));
-      return { authUrl: `/a/${one.id}` };
+      return {
+        authUrl: body.returns === true ? `/a/${one.id}` : `http://localhost:${SIGN_IN_PORT}/`,
+      };
     }
   }
   if (kind === "connectors" && action === "accounts") {
@@ -3422,6 +3426,33 @@ const serve = async (request, response) => {
     response.writeHead(404).end();
   }
 };
+
+/** A service that asks to be allowed at the end of a long page, as Google does, and what comes after that. */
+const serveSignIn = (request, response) => {
+  const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
+  response.setHeader("content-type", "text/html; charset=utf-8");
+  if (pathname !== "/connectors/callback") {
+    response.end(
+      `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in</title><body style="font: 17px system-ui; padding: 24px"><h1>Allow agents?</h1><p style="height: 1200px">Scroll down.</p><p><a href="/connectors/callback">Allow</a></p><p><a href="/connectors/callback?error=Its+owner+said+no.">Refuse</a></p>`,
+    );
+    return;
+  }
+  const worked = !searchParams.has("error");
+  response.statusCode = worked ? 200 : 400;
+  response.end(
+    signInPage({
+      worked,
+      title: worked ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
+      detail: worked ? "The agent that asked has been told." : searchParams.get("error"),
+      settings: `http://localhost:${port}/settings`,
+      isOver: !searchParams.has("returns"),
+    }),
+  );
+};
+// At an address of its own, so that an iPhone lays it over the app, as it does with a real one.
+createServer(serveSignIn)
+  .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
+  .listen(SIGN_IN_PORT);
 
 const server = createServer((request, response) => void serve(request, response));
 server.listen(port, () => console.log(`http://localhost:${server.address().port}`));

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
 import type {
   Api,
   AssistantMessageEventStream,
@@ -70,8 +70,8 @@ export const KEPT_IMAGES: ImageLimits = requestLimits({
   provider: "anthropic",
   contextWindow: Infinity,
 });
-// agent-default (not a user rule): 2026-12-30 — base64 characters of the images put in one R2 object, about 25
-// pictures: R2 bills each write, and a range of an object reads as fast as an object of its own.
+// agent-default (not a user rule): 2026-12-30 — the most base64 characters of images put in one R2 object, about 25
+// pictures, when many go at once: R2 bills each write, and a range of an object reads as fast as an object of its own.
 const COLD_BATCH = 16_000_000;
 // agent-default (not a user rule): 2026-12-30 — images a batch takes at most, however small.
 const COLD_BATCH_COUNT = 256;
@@ -88,6 +88,8 @@ export type ImageStore = {
   read(id: string): AsyncIterable<string>;
   /** Has the images a request is about to send where they are read fastest. */
   warm(ids: Iterable<string>): Promise<void>;
+  /** Notes the images a request of the agent carries, of all it has. */
+  carried(ids: Iterable<string>): void;
 };
 
 /** A stored piece of an image, in the order pieces are kept. */
@@ -177,6 +179,9 @@ type Place = {
   cold?: { object: string; start: number; length: number; text: boolean };
 };
 
+/** What the last request carried: images among those saved up to `through` that it left out are not sent again. */
+type Carried = { through: number; ids: ReadonlySet<string> };
+
 /** Pieces of base64 from the bytes of `body`, which start at a piece of an image kept as bytes or as `text`. */
 async function* piecesOf(body: ReadableStream<Uint8Array>, text: boolean): AsyncIterable<string> {
   const unit = text ? CHUNK : PIECE_BYTES;
@@ -217,7 +222,9 @@ export class SqlImageStore implements ImageStore {
   readonly #recent: (() => AsyncIterable<EntryRecord>) | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #isCooling = false;
+  #isAskedAgain = false;
   #isRegistered = false;
+  #carried: Carried | undefined;
 
   /**
    * `recent` gives the transcript's entries, newest first, by which to order the images kept from before; `background`
@@ -364,9 +371,30 @@ export class SqlImageStore implements ImageStore {
     return typeof row?.["next"] === "number" ? row["next"] : 1;
   }
 
-  /** Moves images that no request will send again to R2 in the background, once there are enough for a batch. */
+  /**
+   * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 straight away: the
+   * next request carries the same, and the ones that came since.
+   */
+  carried(ids: Iterable<string>): void {
+    this.#carried = { through: this.#nextUse() - 1, ids: new Set(ids) };
+    this.#coolSoon();
+  }
+
+  /** Whether any image is kept here rather than in R2. */
+  holdsAny(): boolean {
+    return (
+      this.#storage.sql.exec("SELECT 1 AS found FROM stored_images WHERE hot = 1 LIMIT 1").toArray()
+        .length > 0
+    );
+  }
+
+  /** Moves the images no request will send again to R2 in the background. */
   #coolSoon(): void {
-    if (this.#cold === undefined || this.#isCooling) {
+    if (this.#cold === undefined) {
+      return;
+    }
+    this.#isAskedAgain = this.#isCooling;
+    if (this.#isCooling) {
       return;
     }
     this.#isCooling = true;
@@ -378,7 +406,8 @@ export class SqlImageStore implements ImageStore {
           }
           let more = true;
           while (more) {
-            more = await this.cool(KEPT_IMAGES, false);
+            this.#isAskedAgain = false;
+            more = (await this.cool(KEPT_IMAGES)) || this.#isAskedAgain;
           }
         } catch (error: unknown) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -391,52 +420,56 @@ export class SqlImageStore implements ImageStore {
   }
 
   /**
-   * Moves a batch of the images older than the most recent `keep` to R2; with `flush`, even fewer than a batch.
-   * Answers whether there are more.
+   * Moves a batch of the images no request will send again to R2: those the last request left out of what came before
+   * it, and any older than the most recent `keep`. Answers whether there are more.
    */
-  cool(keep: ImageLimits, flush: boolean): Promise<boolean> {
-    const done = this.#queue.then(() => this.#coolOnce(keep, flush));
+  cool(keep: ImageLimits): Promise<boolean> {
+    const done = this.#queue.then(() => this.#coolOnce(keep));
     this.#queue = done.catch(() => {});
     return done;
   }
 
-  async #coolOnce(keep: ImageLimits, flush: boolean): Promise<boolean> {
+  async #coolOnce(keep: ImageLimits): Promise<boolean> {
     if (this.#cold === undefined) {
       return false;
     }
     const boundary = this.#boundary(keep);
-    if (boundary === undefined) {
-      return false;
-    }
-    const candidates = this.#storage.sql
-      .exec(
-        `SELECT image_id, size, object FROM stored_images WHERE hot = 1 AND used <= ?
-         ORDER BY used LIMIT ?`,
-        boundary,
-        COLD_BATCH_COUNT + 1,
-      )
-      .toArray();
-    const batch: Array<{ id: string; size: number }> = [];
-    let total = 0;
-    for (const { image_id: id, size, object } of candidates) {
-      if (typeof id !== "string" || typeof size !== "number") {
+    const carried = this.#carried;
+    const isLeft = (id: string, used: number) =>
+      (boundary !== undefined && used <= boundary) ||
+      (carried !== undefined && used <= carried.through && !carried.ids.has(id));
+    const left: Array<{ id: string; size: number; used: number }> = [];
+    for (const { image_id: id, size, object, used } of this.#storage.sql
+      .exec("SELECT image_id, size, object, used FROM stored_images WHERE hot = 1 ORDER BY used")
+      .toArray()) {
+      if (
+        typeof id !== "string" ||
+        typeof size !== "number" ||
+        typeof used !== "number" ||
+        !isLeft(id, used)
+      ) {
         continue;
       }
-      if (object !== null) {
-        this.#dropPieces(id, boundary);
-      } else if (batch.length < COLD_BATCH_COUNT && (total < COLD_BATCH || batch.length === 0)) {
-        batch.push({ id, size });
-        total += size;
+      if (object === null) {
+        left.push({ id, size, used });
+      } else {
+        this.#dropPieces(id, used, carried);
       }
     }
-    if (batch.length === 0) {
-      return candidates.length > COLD_BATCH_COUNT;
+    const batch: typeof left = [];
+    let total = 0;
+    for (const image of left) {
+      if (batch.length === COLD_BATCH_COUNT || (total >= COLD_BATCH && batch.length > 0)) {
+        break;
+      }
+      batch.push(image);
+      total += image.size;
     }
-    if (!flush && total < COLD_BATCH && batch.length < COLD_BATCH_COUNT) {
+    if (batch.length === 0) {
       return false;
     }
-    await this.#putCold(batch, boundary);
-    return candidates.length > batch.length;
+    await this.#putCold(batch, carried);
+    return left.length > batch.length;
   }
 
   /** The `used` of the newest image beyond `keep`, counted from the most recent; `undefined` when all fit. */
@@ -454,14 +487,20 @@ export class SqlImageStore implements ImageStore {
     return undefined;
   }
 
-  /** Deletes the pieces of image `id`, which R2 has, unless a request got it again since `boundary`. */
-  #dropPieces(id: string, boundary: number): void {
+  /**
+   * Deletes the pieces of image `id`, which R2 has, unless it was saved or brought back since it was `used`, or a
+   * request since the one `carried` names carries it.
+   */
+  #dropPieces(id: string, used: number, carried: Carried | undefined): void {
+    if (this.#carried !== carried && this.#carried?.ids.has(id) === true) {
+      return;
+    }
     this.#storage.transactionSync(() => {
       const [row] = this.#storage.sql
         .exec(
           "UPDATE stored_images SET hot = 0 WHERE image_id = ? AND used <= ? RETURNING image_id",
           id,
-          boundary,
+          used,
         )
         .toArray();
       if (row !== undefined) {
@@ -470,7 +509,10 @@ export class SqlImageStore implements ImageStore {
     });
   }
 
-  async #putCold(batch: ReadonlyArray<{ id: string; size: number }>, boundary: number) {
+  async #putCold(
+    batch: ReadonlyArray<{ id: string; size: number; used: number }>,
+    carried: Carried | undefined,
+  ) {
     const cold = this.#cold;
     if (cold === undefined) {
       return;
@@ -511,7 +553,7 @@ export class SqlImageStore implements ImageStore {
     const length = layout.reduce((sum, image) => sum + image.length, 0);
     await cold.put(key, length, body());
     let start = 0;
-    for (const image of layout) {
+    for (const [index, image] of layout.entries()) {
       this.#storage.sql.exec(
         "UPDATE stored_images SET object = ?, start = ?, length = ?, text = ? WHERE image_id = ?",
         key,
@@ -521,7 +563,7 @@ export class SqlImageStore implements ImageStore {
         image.id,
       );
       start += image.length;
-      this.#dropPieces(image.id, boundary);
+      this.#dropPieces(image.id, batch[index]?.used ?? Number.MIN_SAFE_INTEGER, carried);
     }
   }
 
@@ -958,6 +1000,16 @@ function fitContext(model: Model<Api>, context: TranscriptContext): TranscriptCo
   };
 }
 
+/** The stored images a request of `model` with `messages` carries. */
+export function carriedBy(model: Model<Api>, messages: ReadonlyArray<Message>): Array<string> {
+  const fitted = leaveOutImages(
+    messages,
+    requestLimits(model),
+    takesAudio(model.provider, model.id),
+  );
+  return refsIn({ model: fitted }).map(({ id }) => id);
+}
+
 /** `provider`, sending the images its transcripts refer to from `store`. */
 export function providerWithImages<TApi extends Api>(
   provider: Provider<TApi>,
@@ -970,9 +1022,14 @@ export function providerWithImages<TApi extends Api>(
         (message) => holdsBlocks(message) && message.content.some((part) => part.type === "image"),
       );
       if (!media) {
+        // A summary, as of a compaction, is asked for with no tools: the agent's next request carries what it did.
+        if (getCurrentTools(context.messages).length > 0) {
+          store.carried([]);
+        }
         return provider.streamSimple(model, context, options);
       }
       const fitted = fitContext(model, context);
+      store.carried(refsIn({ model: fitted.messages }).map(({ id }) => id));
       if (provider.id === INLINE_ONLY) {
         return afterwards(model, async () => {
           const messages = await Promise.all(

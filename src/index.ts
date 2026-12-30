@@ -276,12 +276,18 @@ export default {
     }
     // OAuth providers redirect here; Directory routes the state parameter to the initiating owner's Control DO.
     if (url.pathname === "/connectors/callback") {
+      if (request.method !== "GET") {
+        return new Response("Not found", { status: 404 });
+      }
       const state = url.searchParams.get("state");
       const owner =
-        state !== null && state !== ""
-          ? ((await getDirectory().consumeOAuthState(state)) ?? env.OWNER)
-          : env.OWNER;
-      return controlForOwner(owner, env.OWNER).fetch(request);
+        state !== null && state !== "" ? await getDirectory().consumeOAuthState(state) : undefined;
+      if (owner === undefined) {
+        return new Response("Invalid or expired sign-in state.", { status: 400 });
+      }
+      return controlForOwner(owner, env.OWNER).fetch(
+        new Request(request.url, { method: "GET", redirect: "manual" }),
+      );
     }
     if (url.pathname === "/slack/events" && request.method === "POST") {
       return handleSlackEvents(request, env, ctx);
@@ -305,7 +311,13 @@ export default {
     }
     const runnerConnectMatch = /^\/runners\/([^/]+)\/connect$/.exec(url.pathname);
     if (runnerConnectMatch?.[1] !== undefined && request.method === "GET") {
-      return handleRunnerConnect(request, env, decodeURIComponent(runnerConnectMatch[1]));
+      let runnerId: string;
+      try {
+        runnerId = decodeURIComponent(runnerConnectMatch[1]);
+      } catch {
+        return json({ error: "invalid runner id" }, 400);
+      }
+      return handleRunnerConnect(request, env, runnerId);
     }
     const web = webRequest(url, env.PORTAL_DOMAIN !== "");
     if (web !== undefined) {
@@ -889,7 +901,20 @@ async function answerApi(
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {
-        return json(await control.connectorStatus());
+        const rows = await control.connectorStatus();
+        for (const row of rows) {
+          if (row.authUrl !== undefined) {
+            try {
+              const state = new URL(row.authUrl).searchParams.get("state");
+              if (state !== null && state !== "") {
+                await directory.registerOAuthState(state, owner);
+              }
+            } catch {
+              // Ignore malformed authUrl.
+            }
+          }
+        }
+        return json(rows);
       }
       if (request.method === "GET" && parts[1] === "directory") {
         return json(serviceDirectory());
@@ -1253,6 +1278,11 @@ async function answerApi(
           return json({ error: "no such file" }, 404);
         }
         if (url.searchParams.get("as") === "page" && isLivePage(meta.contentType)) {
+          if (request.headers.get("sec-fetch-dest") === "document") {
+            return new Response("Live pages can only open inside the conversation.", {
+              status: 403,
+            });
+          }
           const page = await env.FILES.get(meta.r2Key);
           return page === null
             ? json({ error: "file missing from storage" }, 404)

@@ -45,6 +45,8 @@ it("only borrows a global E2B request key for the provider host and header", () 
   expect(c.e2bKey()).toBeUndefined();
   secrets.set(change);
   expect(c.e2bKey()).toBe("request-key");
+  // Migrating moves the key into the platform credential store and removes the sandbox request secret.
+  expect(secrets.globalSecret("E2B_API_KEY")).toBeUndefined();
   expect(c.sandboxProvider()).toEqual({ provider: "cloudflare", hasKey: true });
   c.putCredential(owner, "e2b", key);
   expect(c.e2bKey()).toBe(key.key);

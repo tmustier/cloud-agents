@@ -12,6 +12,7 @@ const store: ImageStore = {
     yield kept.get(id) ?? "";
   },
   warm: async () => {},
+  carried: () => {},
 };
 
 const PIXEL =
