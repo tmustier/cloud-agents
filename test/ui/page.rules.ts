@@ -17,6 +17,7 @@ declare global {
     lastPress?: Press;
     lastPointerId?: number;
     shaking?: Set<string>;
+    wrongSince?: Map<string, { path: string; at: number }>;
   }
 }
 
@@ -419,21 +420,41 @@ export const useThePage = weighted([
   ],
 ]);
 
-const mismatch = extract(({ document }) => wrongScreen(document));
-const stuck = extract(({ document, window }) => noWayOut(document, window));
-const behind = extract(({ document }) => strandedFocus(document));
-
 // agent-default (not a user rule): 2026-12-30 — let slides, modal exits and route loads finish, as for a retiring dialog.
-const SETTLE_SECONDS = 1;
-export const theScreenMatchesItsAddress = always(
-  eventually(() => mismatch.current === null).within(SETTLE_SECONDS, "seconds"),
+const SETTLE_MS = 1000;
+/**
+ * What is wrong, once the same address has had it that long. The page's own clock tells, not the time to the next look:
+ * a slow swipe takes a second by itself, and a quick walk passes several addresses before any of them has slid in.
+ */
+function lasting(window: Window, rule: string, problem: string | null): string | null {
+  const { pathname: path } = window.location;
+  const now = window.performance.now();
+  window.wrongSince ??= new Map();
+  const known = window.wrongSince.get(rule);
+  if (problem === null) {
+    window.wrongSince.delete(rule);
+    return null;
+  }
+  if (known?.path !== path) {
+    window.wrongSince.set(rule, { path, at: now });
+    return null;
+  }
+  return now - known.at > SETTLE_MS ? problem : null;
+}
+
+const mismatch = extract(({ document, window }) =>
+  lasting(window, "mismatch", wrongScreen(document)),
 );
-export const thereIsAWayBack = always(
-  eventually(() => stuck.current === null).within(SETTLE_SECONDS, "seconds"),
+const stuck = extract(({ document, window }) =>
+  lasting(window, "stuck", noWayOut(document, window)),
 );
-export const focusIsNotBehindADialog = always(
-  eventually(() => behind.current === null).within(SETTLE_SECONDS, "seconds"),
+const behind = extract(({ document, window }) =>
+  lasting(window, "behind", strandedFocus(document)),
 );
+
+export const theScreenMatchesItsAddress = always(() => mismatch.current === null);
+export const thereIsAWayBack = always(() => stuck.current === null);
+export const focusIsNotBehindADialog = always(() => behind.current === null);
 
 const hiddenModal = extract(({ document }) =>
   [...document.querySelectorAll("dialog:modal")].flatMap((dialog) =>
