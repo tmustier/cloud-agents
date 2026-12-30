@@ -5,6 +5,14 @@ import { fc } from "./property";
 import { fake } from "./sandbox-fixture";
 import { wholeStream } from "./sandbox-piece-fixture";
 
+// Vitest’s .rejects hooks can hold each exception stack, including a 16 MiB part, until the test ends.
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) {
+    throw error;
+  }
+  return error.message;
+}
+
 it("publishes exactly the verified bytes across arbitrary cuts and abandons failed multipart uploads", async () => {
   const archive = Buffer.alloc(PART_BYTES + 512, Buffer.from("portable workspace"));
   const size = fc.oneof(fc.nat(128), fc.integer({ min: PART_BYTES - 2, max: PART_BYTES + 128 }));
@@ -81,12 +89,18 @@ it("publishes exactly the verified bytes across arbitrary cuts and abandons fail
           (id) => events.push(id),
         );
         if (result === "sent" && bytes > 0) {
-          await expect(saved).resolves.toBe(bytes);
+          expect(await saved).toBe(bytes);
           expect(offset).toBe(bytes);
           expect(events.filter((e) => e === "committed")).toHaveLength(1);
           expect(events).not.toContain("abort");
         } else {
-          await expect(saved).rejects.toThrow();
+          expect(await saved.catch(reason)).toBe(
+            bytes === 0
+              ? "Empty workspace archive"
+              : result === "short"
+                ? `Workspace archive size mismatch: received ${bytes} bytes, expected ${bytes + 1}`
+                : `${result} failed`,
+          );
           expect(events).not.toContain("committed");
           expect(events.filter((e) => e === "abort")).toHaveLength(
             events.includes("attempt") ? 1 : 0,
@@ -144,9 +158,9 @@ it("allows exactly R2's last full part but never starts an extra one", async () 
           () => {},
         );
         if (size <= limit) {
-          await expect(saved).resolves.toBe(size);
+          expect(await saved).toBe(size);
         } else {
-          await expect(saved).rejects.toThrow("part limit");
+          expect(await saved.catch(reason)).toContain("part limit");
         }
         expect(largest).toBe(MOST_PARTS);
         expect(completed).toBe(size <= limit);
