@@ -66,6 +66,8 @@ export type Row =
 	| {
 			readonly kind: "answer";
 			readonly interim?: boolean;
+			/** It was interrupted while it was written, so it ends where the agent had got to. */
+			readonly cut?: boolean;
 			/** A second reader had the agent give it again, so the one that came of it stands for both. */
 			readonly sentBack?: boolean;
 			readonly key: string;
@@ -433,11 +435,13 @@ function committedRows(
 				return;
 			}
 			const isFirst = entry.parts.findIndex((one) => one.type === "text" && one.text.trim() !== "") === index;
+			const isLast = entry.parts.findLastIndex((one) => one.type === "text" && one.text.trim() !== "") === index;
 			const to = isFirst ? recipients.get(entry.id) : undefined;
 			rows.push({
 				...row,
 				at: entry.at,
 				...(interim.has(entry.id) && { interim: true }),
+				...(entry.cut === true && isLast && { cut: true }),
 				...(to !== undefined && { to }),
 			});
 		});

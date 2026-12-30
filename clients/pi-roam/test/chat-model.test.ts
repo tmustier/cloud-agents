@@ -84,6 +84,21 @@ it("shows a running call's output, and the answer being written", () => {
 	assert.ok(rows[1]?.kind === "answer" && rows[1].writing);
 });
 
+it("says of an interrupted answer that it was cut off, at its last words only", () => {
+	const cut: TimelineEntry = {
+		id: 3,
+		role: "assistant",
+		cut: true,
+		parts: [
+			{ type: "text", text: "First I looked." },
+			{ type: "text", text: "Then I began to wri" },
+		],
+	};
+	const rows = rowsOf([said(1, "user", "go"), cut, said(4, "assistant", "Then I began to write. Done.")], IDLE);
+	const answers = rows.flatMap((row) => (row.kind === "answer" ? [row.cut === true] : []));
+	assert.deepEqual(answers, [false, true, false]);
+});
+
 it("shows a call the run left without a result as failed", () => {
 	const row = rowsOf([call], IDLE)[0];
 	assert.ok(row?.kind === "call" && row.status === "failed");

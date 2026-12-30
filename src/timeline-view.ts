@@ -135,6 +135,9 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       if (message.errorMessage !== undefined) {
         result.error = message.errorMessage;
       }
+      if (message.stopReason === "aborted") {
+        result.cut = true;
+      }
       result.parts.push(...contentParts(message.content, clip));
     } else if (message.role === "toolResult") {
       result.role = "tool";

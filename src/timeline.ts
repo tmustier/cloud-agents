@@ -64,6 +64,8 @@ export type TimelineEntry = {
   cached?: number;
   /** Why an `assistant` entry failed. */
   error?: string;
+  /** An `assistant` entry that was interrupted while it was written, by a stop or a restart. */
+  cut?: boolean;
   /** Some text was shortened; `GET /agents/:id/entries/:entryId` has all of it. */
   clipped?: boolean;
 };
