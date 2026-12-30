@@ -145,6 +145,9 @@ it("opening or adopting a Pi session never turns a workspace share into a machin
         if (adopt) {
           url.searchParams.set("agent", id);
         }
+        if (use === "machine") {
+          url.searchParams.set("token", session.replaceAll("-", ""));
+        }
         const open = (token: string) =>
           worker.fetch(
             new Request(url, {
