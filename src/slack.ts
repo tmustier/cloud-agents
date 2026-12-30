@@ -309,7 +309,9 @@ export function buildAlertBlocks(input: {
           type: "plain_text",
           text: open.some(({ secret }) => secret !== undefined)
             ? `${input.agentName} · open it to add the secret, as a reply here would show it to the agent`
-            : `${input.agentName} · reply in this message's thread to answer it`,
+            : open.some(({ connect }) => connect !== undefined)
+              ? `${input.agentName} · open it to sign in`
+              : `${input.agentName} · reply in this message's thread to answer it`,
         },
         ...(input.url === undefined ? [] : [{ type: "mrkdwn", text: `<${input.url}|Open it>` }]),
       ],

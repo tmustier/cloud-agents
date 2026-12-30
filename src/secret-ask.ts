@@ -60,7 +60,8 @@ export const HEADLESS_SECRET_PARAMETERS = {
   },
 } as const;
 
-function parseUse(given: JsonObject): SecretUse {
+/** How agents use a secret, from the arguments of a tool. Throws an Error saying what is wrong. */
+export function parseAskedUse(given: JsonObject): SecretUse {
   switch (given["kind"]) {
     case "request": {
       const { hosts, header, basicUser } = given;
@@ -101,5 +102,5 @@ export function parseSecretAsk(value: unknown): SecretAsk {
   if (typeof name !== "string" || !SECRET_NAME.test(name)) {
     throw new Error("a secret is named like an environment variable: letters, digits and _");
   }
-  return { name, use: parseUse(value), ...(link !== undefined && { link: linkOf(link) }) };
+  return { name, use: parseAskedUse(value), ...(link !== undefined && { link: linkOf(link) }) };
 }

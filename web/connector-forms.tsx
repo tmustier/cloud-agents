@@ -171,14 +171,22 @@ const isWhole = (app: OwnApp) => Object.values(trimmed(app)).every((part) => par
 /** The steps to the owner's own sign-in to Gmail, which sends what they approve. */
 export function SenderForm({
   setup: { redirectUri, setup },
+  typed,
+  onType,
   give,
   onClose,
 }: {
   setup: SenderSetup;
+  typed: OwnApp | undefined;
+  onType: (app: OwnApp) => void;
   give: (app: OwnApp) => Promise<void>;
   onClose: () => void;
 }) {
-  const [app, setApp] = useState(NO_APP);
+  const [app, setApp] = useState(typed ?? NO_APP);
+  const change = (next: OwnApp) => {
+    setApp(next);
+    onType(next);
+  };
   return (
     <Form
       label="Sign in to Google"
@@ -198,7 +206,7 @@ export function SenderForm({
         </li>
         <li>Paste the ID and secret it shows.</li>
       </ol>
-      <AppFields app={app} onChange={setApp} />
+      <AppFields app={app} onChange={change} />
       <p className="quiet">
         This lets cloud-agents manage drafts and send, not open your other mail. If Google says the
         app isn’t verified, press “Advanced” and go on: the app is your own.
@@ -210,14 +218,22 @@ export function SenderForm({
 /** The steps to make an app of your own at a provider, whose id and secret go in here. */
 export function OwnAppForm({
   needed,
+  typed,
+  onType,
   give,
   onClose,
 }: {
   needed: NeededApp;
+  typed: OwnApp | undefined;
+  onType: (app: OwnApp) => void;
   give: (app: OwnApp | "other") => Promise<void>;
   onClose: () => void;
 }) {
-  const [app, setApp] = useState(NO_APP);
+  const [app, setApp] = useState(typed ?? NO_APP);
+  const change = (next: OwnApp) => {
+    setApp(next);
+    onType(next);
+  };
   const other = useAction();
   return (
     <Form
@@ -240,7 +256,7 @@ export function OwnAppForm({
         </li>
         <li>Paste the client ID and secret it shows.</li>
       </ol>
-      <AppFields app={app} onChange={setApp} />
+      <AppFields app={app} onChange={change} />
       {needed.hasOther && (
         <>
           <button

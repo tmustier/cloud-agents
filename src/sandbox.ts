@@ -14,7 +14,11 @@ import type {
 } from "@earendil-works/pi-env";
 import script from "./changes.py?raw";
 import branchesScript from "./branches.py?raw";
+import chromeScript from "./sandbox-chrome.mjs?raw";
 import typeSecretScript from "./type-secret.mjs?raw";
+import takeSecretScript from "./take-secret.mjs?raw";
+import openPageScript from "./open-page.mjs?raw";
+import type { Taking } from "./keep-secret";
 import fieldsScript from "./desktop-fields.mjs?raw";
 import { desktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
@@ -186,14 +190,30 @@ function writeShell(folder: string, managed: boolean): string {
   ].join("\n");
 }
 
-// agent-default (not a user rule): 2026-12-27 — longest that typing a secret into a page may take.
-const TYPE_SECRET_TIMEOUT_S = 60;
+const NO_CHROME = { ok: false, said: "This sandbox has no Chrome." };
+
+// agent-default (not a user rule): 2026-12-27 — longest that work with a secret in a page may take.
+const IN_CHROME_TIMEOUT_S = 60;
+
+/** A script for the sandbox's node, with what it imports: node takes a program of one file from the command line. */
+const forNode = (source: string): string =>
+  source.replace(
+    '"./sandbox-chrome.mjs"',
+    JSON.stringify(`data:text/javascript,${encodeURIComponent(chromeScript)}`),
+  );
 
 /**
  * Where a secret is typed: on a page of `site`, as a `wholeCard` into its payment form or into the field with the
  * cursor. With a `ticket` it is typed; without, the sandbox only says whether it could be.
  */
 export type TypingRequest = { site: string; wholeCard: boolean; ticket?: string };
+
+/** What the scripts for a page of Chrome read. */
+type InChrome =
+  | TypingRequest
+  | (TypingRequest & { check: true })
+  | (Taking & { ticket: string })
+  | { url: string };
 
 /** The port of the gateway that container/desktop/desktop starts. */
 const DESKTOP_PORT = 7420;
@@ -707,19 +727,42 @@ export class Sandbox {
     ticket,
   }: TypingRequest): Promise<{ ok: boolean; said: string }> {
     if (!this.#machine.desktop) {
-      return { ok: false, said: "This sandbox has no Chrome." };
+      return NO_CHROME;
     }
     await this.ready();
-    const request =
-      ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket };
+    return this.#inChrome(
+      typeSecretScript,
+      ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket },
+    );
+  }
+
+  /** Takes a secret off a page of the sandbox's Chrome and hands it to `Control`; what to tell the agent. */
+  async keepSecret(from: Taking & { ticket: string }): Promise<{ ok: boolean; said: string }> {
+    if (!this.#machine.desktop) {
+      return NO_CHROME;
+    }
+    await this.ready();
+    return this.#inChrome(takeSecretScript, from);
+  }
+
+  /** Opens an address in a new tab of the desktop's Chrome. */
+  async openPage(url: string): Promise<{ ok: boolean; said: string }> {
+    if (!this.#machine.desktop) {
+      return NO_CHROME;
+    }
+    await this.startDesktop();
+    return this.#inChrome(openPageScript, { url });
+  }
+
+  async #inChrome(script: string, request: InChrome): Promise<{ ok: boolean; said: string }> {
     const proc = await this.#machine.exec(
       [
         "timeout",
-        String(TYPE_SECRET_TIMEOUT_S),
+        String(IN_CHROME_TIMEOUT_S),
         "node",
         "--input-type=module",
         "-e",
-        typeSecretScript,
+        forNode(script),
       ],
       { env: this.#machine.shellEnv, stdin: new Blob([JSON.stringify(request)]).stream() },
     );
@@ -729,7 +772,7 @@ export class Sandbox {
       return { ok: true, said: decoder.decode(stdout).trim() };
     }
     const reason = exitCode === 124 ? "Chrome took too long." : decoder.decode(stderr).trim();
-    return { ok: false, said: reason === "" ? "Typing failed." : reason };
+    return { ok: false, said: reason === "" ? "Chrome gave no answer." : reason };
   }
 
   async #intercept(
