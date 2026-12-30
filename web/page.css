@@ -1728,6 +1728,8 @@ p.under {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* agent-default (not a user rule): 2026-12-30 — a wait shorter than this shows nothing, where a word would only flash. */
+  animation: fade-in 120ms 160ms backwards;
 }
 
 .notice {
