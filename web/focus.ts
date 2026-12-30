@@ -64,7 +64,7 @@ function needsIn(
     : [
         ...asked,
         {
-          key: `${missed.schedule.id} missed ${missed.schedule.nextAt}`,
+          key: `${missed.agent.id} missed ${missed.schedule.id} ${missed.schedule.nextAt}`,
           kind: "missed",
           row: missed.schedule,
           head,
@@ -76,7 +76,9 @@ function needsIn(
 function resultsIn(node: AgentNode): ReadonlyArray<Item> {
   const unread = familyOf(node).filter((agent) => agent.unread === true);
   return (unread.length > 0 ? unread : [node.agent]).map((agent) => ({
-    key: `${agent.id} result ${agent.saidThrough ?? 0}`,
+    key: agent.unread
+      ? `${agent.id} result ${agent.saidThrough ?? 0} read ${agent.seenAt ?? 0}`
+      : `${agent.id} back ${agent.later?.until ?? 0}`,
     kind: "result",
     head: node.agent,
     agent,

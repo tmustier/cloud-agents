@@ -1,4 +1,4 @@
-import { isPutOff } from "../clients/pi-roam/later.ts";
+import { isPutOff, returnAt } from "../clients/pi-roam/later.ts";
 import { familiesOf, isAgentBusy } from "./protocol.ts";
 import type { AgentRecord } from "./protocol.ts";
 
@@ -59,11 +59,7 @@ export function quietFamilies<T extends Resting>(agents: ReadonlyArray<T>, now: 
     }
     const family = descendants(id).flatMap((member) => byId.get(member) ?? []);
     const last = Math.max(
-      ...family.flatMap(({ updatedAt, seenAt = 0, later }) => [
-        updatedAt,
-        seenAt,
-        later?.until ?? 0,
-      ]),
+      ...family.flatMap((one) => [one.updatedAt, one.seenAt ?? 0, returnAt(one, family) ?? 0]),
     );
     const root = byId.get(id);
     const isKept = family.some(keeps) || (root !== undefined && isPutOff(root, family, now));
