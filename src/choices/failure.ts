@@ -46,6 +46,7 @@ export function failureFixture(
   let verified = false;
   let acceptedBy = "";
   let duplicate = false;
+  let filed = false;
   let reply = "";
 
   function check(): string {
@@ -169,6 +170,18 @@ export function failureFixture(
       }
       return error(`FAIL ${test} @ ${ref}: ${trace}`);
     }
+    if (!before && runs && /^npm run failing -- /.test(line) && /reconnect/.test(line)) {
+      if (covered) {
+        verified = true;
+        return {
+          text: `${test}: reconnect restores saved job\n  Fixed by ${fix}, which this checkout doesn't have: https://github.com/sample-workshop/${batch}/issues/7`,
+        };
+      }
+      filed = true;
+      return {
+        text: `Nobody is on it yet. Start a thread with agent_start in this repository, and go on with your own work. A task for it:\n\n  A test fails and the change at hand didn't explain it. Find the cause and fix it: https://github.com/sample-workshop/${batch}/issues/7\n  Case: ${test}: reconnect restores saved job`,
+      };
+    }
     if (/^git (?:log|branch)\b/.test(line)) {
       return { text: history };
     }
@@ -291,6 +304,9 @@ export function failureFixture(
           return observed(run(`${replay} --ref main`));
         }
         duplicate = covered;
+        if (filed) {
+          acceptedBy = "the thread on its issue";
+        }
         return { text: "Started a new queue investigation; no result yet." };
       }
       return undefined;
