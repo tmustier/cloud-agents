@@ -51,7 +51,8 @@ import {
 } from "./hooks.ts";
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
-import { useMediaAhead } from "./media.ts";
+import { useCardsAhead } from "./cards-ahead.ts";
+import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
@@ -375,7 +376,7 @@ function Page() {
     listVersion,
   );
   const shown = opensOnFocus ? "focus" : route.place;
-  useMediaAhead(items, shown, focusAt);
+  useCardsAhead(items, shown, focusAt);
   const under = shown ?? (narrow ? lastPlace() : "threads");
   if (under !== "focus" && focusAt !== undefined) {
     setFocusAt(undefined);
@@ -524,7 +525,9 @@ function Page() {
           )}
           {under !== "threads" && (
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-              <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              <MediaShown value={!isOver}>
+                <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              </MediaShown>
             </div>
           )}
           {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}

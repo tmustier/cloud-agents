@@ -2,34 +2,17 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "../web/api.ts";
 import type { Item } from "../web/focus.ts";
-import { aheadOf, cardsAhead, readCards, readMedia, stillUrl } from "../web/media.ts";
+import { openFile } from "../web/open-file.ts";
+import { cardsAhead, handOver, picturesOn, readAhead, readCards } from "../web/cards-ahead.ts";
+import { readMedia, stillUrl } from "../web/media.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const file = (id: string, contentType: string, size = 1000) => ({ id, contentType, size });
-
-it("reads what is seen first ahead: pictures and stills, then small recordings", () => {
-  expect(
-    aheadOf(
-      [
-        file("film", "video/mp4"),
-        file("photo", "image/png"),
-        file("long-film", "video/mp4", 50_000_000),
-        file("large-photo", "image/png", 50_000_000),
-        file("notes", "text/plain"),
-      ],
-      "agent",
-    ),
-  ).toEqual([
-    "/api/files/film?agent=agent&as=still",
-    "/api/files/photo?agent=agent",
-    "/api/files/long-film?agent=agent&as=still",
-    "/api/files/film?agent=agent",
-  ]);
-});
 
 it("asks for no still of a recording that was only just picked on this device", () => {
   expect(stillUrl("/api/files/film")).toBe("/api/files/film?as=still");
@@ -54,7 +37,7 @@ function card(id: string, options = [id]): Item {
         pick: options.at(-1),
         options: options.map((label) => ({
           label,
-          shows: { ...file(label, "image/png"), name: label },
+          shows: { ...file(label, label === "film" ? "video/mp4" : "image/png"), name: label },
         })),
       },
     ],
@@ -72,46 +55,78 @@ it("keeps the first card ready from Threads, the current and next ones in Focus,
   }
 });
 
-it("finishes the current card first, starting with the pick, and warms only its chat", async () => {
+it("reads summaries in order, warming one chat but no pictures or recordings", async () => {
   const chat = vi.spyOn(api, "snapshot").mockRejectedValue(new Error("offline"));
-  const brief = vi.spyOn(api, "sinceAsked").mockResolvedValue({ before: [], sent: [] });
-  const first = Promise.withResolvers<Response>();
-  const reads: Array<string> = [];
-  vi.stubGlobal("fetch", async (src: string) => {
-    reads.push(src);
-    return src.endsWith("/pick") ? first.promise : new Response(null, { status: 404 });
-  });
+  const first = Promise.withResolvers<{ before: []; sent: [] }>();
+  const brief = vi
+    .spyOn(api, "sinceAsked")
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ before: [], sent: [] });
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
   const work = readCards(
     [card("one", ["left", "pick"]), card("two")],
     true,
     new AbortController().signal,
   );
-  expect(reads).toEqual(["/api/files/pick", "/api/files/left"]);
   expect(brief.mock.calls).toEqual([["one"]]);
-  first.resolve(new Response(null, { status: 404 }));
+  first.resolve({ before: [], sent: [] });
   await work;
-  expect(reads).toEqual(["/api/files/pick", "/api/files/left", "/api/files/two"]);
   expect(brief.mock.calls).toEqual([["one"], ["two"]]);
   expect(chat.mock.calls.map(([id]) => id)).toEqual(["one"]);
   await readCards([card("two")], true, new AbortController().signal);
   expect(chat.mock.calls.map(([id]) => id)).toEqual(["one", "two"]);
   expect(brief).toHaveBeenCalledTimes(2);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
-it("drops queued work on leaving, letting reads that started finish", async () => {
-  const chat = vi.spyOn(api, "snapshot").mockRejectedValue(new Error("offline"));
-  vi.spyOn(api, "sinceAsked").mockResolvedValue({ before: [], sent: [] });
-  const stop = new AbortController();
-  const loading = Promise.withResolvers<Response>();
-  const fetch = vi.fn(() => loading.promise);
+it("shares pending and decoded originals while one of the views is still visible", async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn((_url: string, _options: RequestInit) => response.promise);
   vi.stubGlobal("fetch", fetch);
-  const work = readCards([card("many", ["a", "b", "c", "d"]), card("later")], false, stop.signal);
-  expect(fetch).toHaveBeenCalledTimes(3);
-  stop.abort();
-  loading.resolve(new Response(null, { status: 404 }));
-  await work;
-  expect(fetch).toHaveBeenCalledTimes(3);
-  expect(chat).not.toHaveBeenCalled();
+  vi.stubGlobal(
+    "Image",
+    class {
+      naturalWidth = 1200;
+      naturalHeight = 1300;
+      decode() {
+        return Promise.resolve();
+      }
+    },
+  );
+  const src = "/api/files/same";
+  const first = new AbortController();
+  const second = new AbortController();
+  const a = readMedia(src, first.signal);
+  const b = readMedia(src, second.signal);
+  first.abort();
+  await Promise.resolve();
+  expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(false);
+  response.resolve(new Response(new Uint8Array(404_820)));
+  const picture = await b;
+  expect(picture?.size).toEqual({ width: 1200, height: 1300 });
+  expect(await a).toBe(picture);
+  expect(await readMedia(src)).toBe(picture);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("aborts a read after the last view leaves and allows a new visit to try again", async () => {
+  const fetch = vi.fn(
+    (_url: string, options: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => reject(new Error("left")));
+      }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const src = "/api/files/covered";
+  for (const visit of [1, 2]) {
+    const stop = new AbortController();
+    const pending = readMedia(src, stop.signal);
+    stop.abort();
+    expect(await pending).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(visit);
+    expect(fetch.mock.calls[visit - 1]?.[1].signal?.aborted).toBe(true);
+  }
 });
 
 it("releases a blob when its picture cannot be decoded", async () => {
@@ -127,4 +142,107 @@ it("releases a blob when its picture cannot be decoded", async () => {
   const release = vi.spyOn(URL, "revokeObjectURL");
   expect(await readMedia("/api/files/broken")).toBeUndefined();
   expect(release).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^blob:/));
+});
+
+it("keeps the first megabyte of an opened picture, reading only the remaining original bytes", async () => {
+  const original = new Uint8Array(1_000_017);
+  original[0] = 1;
+  original[1_000_016] = 2;
+  const ranges: Array<string | null> = [];
+  const localFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (_src: string, { headers }: RequestInit) => {
+    const range = new Headers(headers).get("range");
+    ranges.push(range);
+    const start = ranges.length === 1 ? 0 : 1_000_000;
+    const bytes = original.slice(start, start + 1_000_000);
+    return Promise.resolve(
+      new Response(bytes, {
+        status: 206,
+        headers: {
+          "content-type": "image/png",
+          "content-range": `bytes ${start}-${start + bytes.length - 1}/${original.length}`,
+          "content-disposition": "attachment; filename*=UTF-8''chart.png",
+        },
+      }),
+    );
+  });
+  expect(await openFile("chart", undefined, new AbortController().signal)).toMatchObject({
+    kind: "picture",
+    name: "chart.png",
+    size: original.length,
+  });
+  const file = await readMedia("/api/files/chart");
+  const bytes = await (await localFetch(file?.url ?? "")).arrayBuffer();
+  expect(Buffer.from(bytes).equals(original)).toBe(true);
+  expect(ranges).toEqual(["bytes=0-999999", "bytes=1000000-"]);
+});
+
+it("reads the next card's pictures one at a time once nothing in view loads or plays, and hands over one on its way", async () => {
+  vi.useFakeTimers();
+  const video = { paused: false };
+  const page = Object.assign(new EventTarget(), { querySelectorAll: () => [video] });
+  vi.stubGlobal("document", page);
+  const asked: Array<{ src: string; signal: AbortSignal | null | undefined }> = [];
+  vi.stubGlobal(
+    "fetch",
+    (src: string, { signal }: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        asked.push({ src, signal });
+        signal?.addEventListener("abort", () => reject(new Error("left")));
+      }),
+  );
+  const next = card("next", ["film", "other", "pick"]);
+  const pictures = picturesOn(next);
+  expect(pictures).toEqual(["/api/files/pick", "/api/files/film?as=still", "/api/files/other"]);
+
+  const stop = new AbortController();
+  const work = readAhead(pictures, stop.signal);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked).toEqual([]);
+  video.paused = true;
+  page.dispatchEvent(new Event("pause"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ src }) => src)).toEqual(["/api/files/pick"]);
+
+  video.paused = false;
+  page.dispatchEvent(new Event("play"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ signal }) => signal?.aborted)).toEqual([true]);
+  video.paused = true;
+  page.dispatchEvent(new Event("ended"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.map(({ src }) => src)).toEqual(["/api/files/pick", "/api/files/pick"]);
+
+  handOver(pictures);
+  const shown = new AbortController();
+  void readMedia("/api/files/pick", shown.signal);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked[1]?.signal?.aborted).toBe(false);
+  shown.abort();
+  await work;
+  expect(asked[1]?.signal?.aborted).toBe(true);
+  expect(asked).toHaveLength(2);
+});
+
+it("ends the picture read ahead when Focus is left", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { querySelectorAll: () => [] }));
+  const signals: Array<AbortSignal | null | undefined> = [];
+  vi.stubGlobal(
+    "fetch",
+    (_src: string, { signal }: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        signals.push(signal);
+        signal?.addEventListener("abort", () => reject(new Error("left")));
+      }),
+  );
+  const stop = new AbortController();
+  const work = readAhead(["/api/files/a", "/api/files/b"], stop.signal);
+  await vi.advanceTimersByTimeAsync(1000);
+  stop.abort();
+  handOver([]);
+  await work;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
 });

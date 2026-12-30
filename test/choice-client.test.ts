@@ -67,7 +67,7 @@ esac`,
     `#!/usr/bin/env node
 const fs=require('node:fs');
 const args=process.argv.slice(2);
-const {REV,FP,MODE,POST_REV,CA}=process.env;
+const {REV,FP,MODE,POST_REV,POST_FP,CA}=process.env;
 if (args.at(-1)!=='https://environment.cloud-agents.internal/choice'||args[0]!=='-q'||args[args.indexOf('--cacert')+1]!==CA||args[args.indexOf('--noproxy')+1]!=='*') process.exit(17);
 const post=args.indexOf('--json');
 if(post<0){
@@ -80,7 +80,7 @@ fs.appendFileSync('calls',JSON.stringify(trial)+'\\n');
 if(MODE==='broken'){ console.log('export KEY=do-not-print');process.exit(0); }
 if(MODE==='offline')process.exit(22);
 const status = MODE==='mixed' ? (trial.before?'failed':'incomplete') : MODE;
-console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:FP,thinking:'medium',status,
+console.log(JSON.stringify({...trial,revision:POST_REV||REV,fingerprint:POST_FP||FP,thinking:'medium',status,
   problems:status==='passed'?[]:['sample finding'], trace:{calls:[],answer:'answer',commentary:[]}, state:{},prompt:'task',
   usage:[{model:trial.model,cost:0.125,input:4,output:5,cacheRead:1,cacheWrite:0}]}));`,
   );
@@ -206,6 +206,43 @@ linux(
     expect(retried).toEqual({ status: 0, output: "" });
     expect(f.read(join(f.root, "checked.json"))).toContain(changed.FP);
     expect(f.calls()).toHaveLength(98);
+  },
+  30_000,
+);
+
+linux(
+  "keeps matching in-flight decisions across a release without advancing the scheduled checkpoint",
+  ({ onTestFinished }) => {
+    const f = fixture(onTestFinished);
+    const next = "c".repeat(10);
+    const current = join(f.root, fingerprint, "current");
+    const checkpoint = f.file(join(f.root, "checked.json"));
+    const changed = f.run("scheduled", { POST_REV: next, POST_FP: "d".repeat(64) });
+    expect(changed.status, changed.output).toBe(2);
+    expect(readdirSync(f.file(current))).toEqual([]);
+    const previous = f.calls().length;
+    const crossing = f.run("scheduled", { MODE: "failed", POST_REV: next });
+    expect(crossing.status, crossing.output).toBe(2);
+    expect(existsSync(checkpoint)).toBe(false);
+    const saved = readdirSync(f.file(current));
+    expect(saved).toHaveLength(2);
+    for (const path of saved) {
+      expect(JSON.parse(f.read(join(current, path)))).toMatchObject({
+        revision: next,
+        status: "failed",
+      });
+    }
+    expect(f.run("scheduled", { REV: next, BUILD: "pending" })).toEqual({ status: 0, output: "" });
+    expect(existsSync(checkpoint)).toBe(false);
+    const resumed = f.run("scheduled", { REV: next });
+    expect(resumed.status, resumed.output).toBe(1);
+    expect(resumed.output).toContain("46 passed, 2 failed, 0 incomplete; $6.0000");
+    expect(f.calls().slice(previous)).toHaveLength(48);
+    expect(new Set(f.calls().slice(previous)).size).toBe(48);
+    expect(JSON.parse(readFileSync(checkpoint, "utf8"))).toMatchObject({
+      revision: next,
+      failed: 2,
+    });
   },
   30_000,
 );
