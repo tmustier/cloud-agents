@@ -2,6 +2,7 @@ import { e2bExec } from "./e2b-process";
 import { e2bHourly } from "./e2b-api";
 import type { E2bCall } from "./e2b-api";
 import type { RangeSource } from "./sandbox-machine";
+import { RUNTIME_READY } from "./remote-runtime";
 import { RemoteMachine } from "./remote-machine";
 import type { RemoteLease, RemoteOptions } from "./remote-machine";
 import { E2B_UNSUPPORTED } from "./sandbox-provider";
@@ -52,7 +53,11 @@ export class E2bMachine extends RemoteMachine {
     });
   }
   protected async install() {
-    await this.bootstrap(this.daemonScript(), await this.options.daemon());
+    await this.bootstrap(
+      `(${RUNTIME_READY}) || { echo "E2B image is missing its runtime" >&2; exit 1; }
+${this.daemonScript()}`,
+      await this.options.daemon(),
+    );
   }
   async stageFile(path: string, { size, read }: RangeSource) {
     const span = Math.ceil(size / UPLOAD_LANES);

@@ -786,6 +786,7 @@ export class Agent extends DurableObject<Env> {
         ? new SailboxMachine({
             ...remote,
             call: async (call) => egress().sailbox(call),
+            runtime: async (name) => env.ASSETS.fetch(`https://assets.internal/machine/${name}`),
             squashfuse: async () =>
               env.ASSETS.fetch("https://assets.internal/machine/sailbox-squashfuse.gz"),
           })

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vite-plus/test";
+import { runtimeAssets } from "../scripts/guest-packages.ts";
 import { sailboxPackages } from "../scripts/sailbox-packages.ts";
 import { serveGuestNetwork } from "../src/guest-network.ts";
 import proxy from "../src/guest-proxy.py?raw";
@@ -31,6 +32,7 @@ it("runs a network-isolated Devbox, resumes processes and proxy, then grows from
         return identity;
       },
     });
+  const runtime = await runtimeAssets();
   const machine = new SailboxMachine({
     load: () => lease,
     save: (value) => {
@@ -41,6 +43,13 @@ it("runs a network-isolated Devbox, resumes processes and proxy, then grows from
       new Response(
         gzipSync(readFileSync("node_modules/@earendil-works/pi-env/bin/pi-env-linux-x64/pi-env")),
       ),
+    runtime: async (name) => {
+      const part = runtime.find(({ fileName }) => fileName === `machine/${name}`);
+      if (!part) {
+        throw new Error(`Missing runtime part: ${name}`);
+      }
+      return new Response(new Uint8Array(part.source));
+    },
     squashfuse: async () => new Response(await sailboxPackages()),
   });
   await machine.configure({

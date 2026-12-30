@@ -1,5 +1,4 @@
 import { KB_BOOTSTRAP } from "./remote-bootstrap";
-import zstd from "./remote-zstd.py?raw";
 import { adaptive, allocation, memoryTier } from "./sandbox-size";
 import { SAMPLE_MEMORY } from "./sandbox-usage";
 import { GuestNetwork } from "./guest-network";
@@ -181,12 +180,6 @@ export abstract class RemoteMachine implements SandboxMachine {
     return `mkdir -p /workspace /usr/local/bin
 gzip -dc > /usr/local/bin/pi-env
 chmod +x /usr/local/bin/pi-env
-if ! command -v zstd >/dev/null; then
-cat > /usr/local/bin/zstd <<'PY'
-${zstd}
-PY
-chmod +x /usr/local/bin/zstd
-fi
 ${this.network === "proxy" ? KB_BOOTSTRAP : ""}
 printf '%s' '${this.image}' > ${IMAGE}
 touch ${READY}

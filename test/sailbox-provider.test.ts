@@ -88,6 +88,7 @@ it("resumes a sleeping Sailbox without reinstalling, renewing or billing the mem
     call,
     daemon: unexpected,
     squashfuse: unexpected,
+    runtime: unexpected,
   });
   expect(machine.paused).toBe(true);
   expect(await machine.start()).toBe("resumed");
@@ -117,6 +118,7 @@ it("unpins a vanished Sailbox when opening its guest tunnel fails after a Worker
     },
     daemon: unexpected,
     squashfuse: unexpected,
+    runtime: unexpected,
   });
   await machine.configure({ routed: false, egress: () => fake<Fetcher>({}) });
   await expect(machine.ensureNetwork()).rejects.toThrow("cannot tunnel");
