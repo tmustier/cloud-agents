@@ -4049,10 +4049,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const settingsY = await rowY("/settings");
       const archiveY = await rowY("/archive");
       await until(
-        `(() => { const box = document.querySelector(".place .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+        `(() => { const box = document.querySelector(".place [data-menu-button]")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
       );
       const { value: scheduledBtn } = await page.run(`(() => {
-        const box = document.querySelector(".place .cloud-button").getBoundingClientRect();
+        const box = document.querySelector(".place [data-menu-button]").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
       })()`);
       if (!isJsonObject(scheduledBtn)) {
