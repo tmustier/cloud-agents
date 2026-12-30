@@ -26,7 +26,7 @@ Opening and dismissing More does not change the agent. The wide menu’s current
 | Pin / Unpin (header button on desktop, top row of phone sheet, More menu, `/pin`, or `P`) | Pins or unpins an active top-level chat at the top of Threads. |
 | “Rename”, sharing, “Put in a project” or “Move to another project” | Open a separate form. Moving can affect parents and siblings too. See [projects](projects.md) and [sharing](sharing.md). |
 | “Mark as unread” | At rest with an answer, resets reading and leaves the chat. If the owner has moved elsewhere, a late response does not move them back. |
-| Later or “Hide until later…” | Postpone the whole head. “Show again” reverses it. Not a control on an individual child. |
+| “Later…” | Postpone the whole head. “Show again” reverses it. Not a control on an individual child. |
 | “Compact the conversation” | At rest, requests a shorter context. The old conversation remains readable. A short conversation can be refused immediately. A [later failure](model-context-cost.md) shows its reason in chat, including after reopening. |
 | Stop | On a phone only while an agent below works. “Stop this agent”, “Stop it and its agent” or a count such as “Stop it and its 5 agents”. One press stops the family, including its active children and future work. No countdown. |
 | Archive or Restore | Put away, or bring back, this conversation and descendants. See [Archive](archiving.md) for the sheet and Undo. |

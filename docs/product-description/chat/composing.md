@@ -171,7 +171,7 @@ Source: `web/suggestions.tsx`, `src/agent.ts` (`files`), `src/sandbox.ts` (`list
 | `/compact` Compact the conversation | `/stop` Stop this agent and those it started |
 | `/restore` Restore (archived only) | `/restore` if archived |
 | `/archive` Archive unless archived | the same, with the busy-family choice |
-| `/later` Hide until later… or Show in the list again, for active top-level agents | the same |
+| `/later` Later… or Show in the list again, for active top-level agents | the same |
 
 On another member's agent the only command is `/usage`. The new-agent screen has none.
 

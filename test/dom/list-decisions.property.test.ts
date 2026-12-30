@@ -237,7 +237,14 @@ it("undoing a held list change after new rows arrive shows exactly those rows an
   const unwatch = vi.spyOn(api, "unwatch").mockResolvedValue();
   await fc.assert(
     fc.asyncProperty(
-      fc.constantFrom("archive parent", "later parent 123", "later parent", "watch", "schedule"),
+      fc.constantFrom(
+        "archive parent",
+        "later parent 123",
+        "later parent news",
+        "later parent pin",
+        "watch",
+        "schedule",
+      ),
       fc.boolean(),
       fc.nat(19),
       fc.string({ maxLength: 8 }),

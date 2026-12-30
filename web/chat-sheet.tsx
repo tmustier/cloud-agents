@@ -17,6 +17,7 @@ import { ChevronIcon, PinnedIcon } from "./icons.tsx";
 import { ticks } from "./haptics.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Picks } from "./model-picker.tsx";
+import { Sheet } from "./sheet.tsx";
 import { TopicPage } from "./topics.tsx";
 import { hasTopics, topicsLine } from "./topics-line.ts";
 
@@ -200,36 +201,5 @@ export function ChatSheet({
         )}
       </Sheet>
     </Drawer.Root>
-  );
-}
-
-function Sheet({
-  title,
-  about,
-  isFurther = false,
-  children,
-}: {
-  title: ReactNode;
-  about?: ReactNode;
-  isFurther?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Drawer.Portal>
-      <Drawer.Backdrop className="scrim" forceRender={isFurther} />
-      <Drawer.Viewport>
-        <Drawer.Popup
-          className="sheet chat-sheet"
-          render={(props, state) => <div {...props} inert={!state.open} />}
-        >
-          <Drawer.Content>
-            <div className="grab" aria-hidden="true" />
-            <Drawer.Title className="name">{title}</Drawer.Title>
-            {about}
-            {children}
-          </Drawer.Content>
-        </Drawer.Popup>
-      </Drawer.Viewport>
-    </Drawer.Portal>
   );
 }

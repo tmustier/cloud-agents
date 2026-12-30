@@ -2691,12 +2691,13 @@ const WRITES = {
     tell(one.id, { type: "update", entries: [], live: live(one.id) });
   },
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
-  later: (one, { until }) =>
+  later: (one, { until, pin }) =>
     Object.assign(one, {
       later:
         until === null
           ? undefined
-          : { at: Date.now(), until: until === "news" ? undefined : until },
+          : { at: Date.now(), until: until === "news" ? undefined : until, pin },
+      ...(pin && { pinned: true }),
     }),
   name: (one, { name }) => Object.assign(one, { name }),
   abort: (one, { onlyPending }) => {

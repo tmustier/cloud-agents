@@ -55,7 +55,7 @@ function corrupted(value: unknown) {
     "POST /agents/one/name": { name: value },
     "POST /agents/one/seen": { through: value },
     "POST /agents/one/pin": { pinned: value },
-    "POST /agents/one/later": { until: "news", heldFor: value },
+    "POST /agents/one/later": { until: "news", pin: value },
     "POST /agents/one/watches": { stop: value },
     "POST /agents/one/schedules": { pause: value },
     "POST /agents/one/portals": { close: value },

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import type { Approval } from "../web/api.ts";
 import { cardOf, focusOf } from "../web/focus.ts";
 import type { Item } from "../web/focus.ts";
@@ -102,6 +103,27 @@ describe("Focus", () => {
     expect(keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 1 }))).not.toBe(
       keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 2 })),
     );
+  });
+
+  it("leaves out what was pinned for later, until it has something new or is unpinned", () => {
+    const aside = agent("aside", {
+      ...ask("a"),
+      needsAt: NOW - 9,
+      unread: true,
+      pinned: true,
+      later: { at: NOW - 5, pin: true },
+    });
+    const places = (one: AgentRow) => sectionsOf([one], NOW).map(({ name }) => name);
+    expect(cards([aside])).toEqual([]);
+    expect(places(aside)).toEqual(["pinned"]);
+    expect(countNeeding([aside], NOW)).toBe(0);
+    expect(focusOf(sectionsOf([aside], NOW), [], NOW, "aside asks a")).toEqual([]);
+    for (const news of [{ needsAt: NOW - 1 }, { saidAt: NOW - 1 }, { askedAt: NOW - 1 }]) {
+      expect(cards([{ ...aside, ...news }])).toEqual(["aside questions"]);
+    }
+    const unpinned = { ...aside, pinned: false };
+    expect(cards([unpinned])).toEqual(["aside questions"]);
+    expect(places(unpinned)).toEqual(["needsYou"]);
   });
 });
 

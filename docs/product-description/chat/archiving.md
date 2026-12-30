@@ -10,7 +10,7 @@ Archive is not a permanent file store. A sandbox backup becomes eligible for del
 
 Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once and the next one in the list opens in its place, or the one before when it was the last. If the chat was opened from a notification and the successor chat is already directly beneath it in browser history, the page pops back to that preceding chat rather than pushing a duplicate history entry. A small “Archived” notice names it and offers Undo. Open [Archive](../list/places.md) to read it again. The bar now offers “Restore” and the box says “Send to restore”.
 
-A chat with a daily reminder takes a different path. The choice sheet offers “End the schedule and archive” or “Keep it, hide until it has news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
+A chat with a daily reminder takes a different path. The choice sheet offers “End the schedule and archive” or “Hide until it has news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
 
 ## The interaction, event by event
 
@@ -20,7 +20,7 @@ The owner can use the bar, More, a list action or a keyboard command (`E`). A se
 
 ### Ending at once
 
-With no work or resources to end, one press is enough. Otherwise the sheet says what is still working or counts the schedules, watches and portals that would end. Its action names the consequence: for example, “Stop it and archive” or “End the schedule and archive”. For a single root, Later is the alternative; for a child or a batch there is Cancel instead. Neither a dismissal nor a cancelled gesture sends anything.
+With no work or resources to end, one press is enough. Otherwise the sheet says what is still working or counts the schedules, watches and portals that would end. Its action names the consequence: for example, “Stop it and archive” or “End the schedule and archive”. For a single root, Later is the alternative; a child or a batch has none. Neither closing the sheet nor a cancelled gesture sends anything.
 
 ### Becoming a change
 

@@ -216,8 +216,11 @@ export type AgentRecord = {
   plan?: Plan;
   retry?: ModelRetry;
   pinned?: boolean;
-  /** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
-  later?: { at: number; until?: number };
+  /**
+   * Its owner put it out of sight `at` this time, `until` that one or until it has something new. With `pin` it stays in
+   * sight among the pinned ones instead, and asks for no attention until it has something new.
+   */
+  later?: { at: number; until?: number; pin?: boolean };
   /** When it last came to need its owner. */
   needsAt?: number;
   /** When it last said something its owner was to hear. */

@@ -1,6 +1,7 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { isPinnedForLater } from "../clients/pi-roam/later.ts";
 import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import type { Approval } from "./api.ts";
@@ -120,7 +121,7 @@ export function focusOf(
 ): Array<Item> {
   const nodesIn = (name: Section["name"]) =>
     sections.filter((section) => section.name === name).flatMap(({ nodes }) => nodes);
-  const pinned = nodesIn("pinned");
+  const pinned = nodesIn("pinned").filter((node) => !isPinnedForLater(node.agent, familyOf(node)));
   const needs = [...pinned.filter((node) => needsOwner(node, now)), ...nodesIn("needsYou")];
   const ready = [...pinned.filter((node) => isReady(node, now)), ...nodesIn("ready")];
   const items = [

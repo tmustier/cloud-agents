@@ -1,7 +1,7 @@
 import type { AgentRow } from "./agent-row.ts";
 import { currentHead, familyOf } from "./agent-tree.ts";
 
-type Row = Pick<AgentRow, "later" | "askedAt" | "needsAt" | "saidAt" | "seenAt">;
+type Row = Pick<AgentRow, "later" | "pinned" | "askedAt" | "needsAt" | "saidAt" | "seenAt">;
 
 /** Whether something came between: the person wrote, an agent came to need them, or, with no time set, said something. */
 function isCutShort({ later }: Row, family: readonly Row[]): boolean {
@@ -17,7 +17,22 @@ function isCutShort({ later }: Row, family: readonly Row[]): boolean {
 /** Whether the person put `agent`, with all of its `family`, out of their sight and nothing has brought it back. */
 export function isPutOff(agent: Row, family: readonly Row[], now: number): boolean {
 	const { later } = agent;
-	return later !== undefined && (later.until ?? Number.POSITIVE_INFINITY) > now && !isCutShort(agent, family);
+	return (
+		later !== undefined &&
+		later.pin !== true &&
+		(later.until ?? Number.POSITIVE_INFINITY) > now &&
+		!isCutShort(agent, family)
+	);
+}
+
+/** Whether the person pinned it for later: it keeps its place in the list, and asks for no attention until something new. */
+export function isPinnedForLater(agent: Row, family: readonly Row[]): boolean {
+	return agent.later?.pin === true && agent.pinned === true && !isCutShort(agent, family);
+}
+
+/** Whether the person said that `agent`, with all of its `family`, can wait. */
+export function canWait(agent: Row, family: readonly Row[], now: number): boolean {
+	return isPutOff(agent, family, now) || isPinnedForLater(agent, family);
 }
 
 /** `isPutOff` for an agent among all of them. */

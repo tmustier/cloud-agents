@@ -151,7 +151,7 @@ const isRow = fields<AgentRow>({
   plan: maybe(fields({ steps: list(text), done: number })),
   retry: maybe(fields({ at: instant, why: text })),
   pinned: maybe(flag),
-  later: maybe(fields({ at: instant, until: maybe(instant) })),
+  later: maybe(fields({ at: instant, until: maybe(instant), pin: maybe(flag) })),
   needsAt: maybe(instant),
   saidAt: maybe(instant),
   seenAt: maybe(instant),

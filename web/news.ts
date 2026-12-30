@@ -1,6 +1,6 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { currentTrees, familyOf } from "../clients/pi-roam/agent-tree.ts";
-import { isPutOff } from "../clients/pi-roam/later.ts";
+import { canWait } from "../clients/pi-roam/later.ts";
 
 /** The agents other than `id` that have something new for the person: those that wait for them first, then last active first. */
 export function withNews(
@@ -10,7 +10,7 @@ export function withNews(
 ): Array<AgentRow> {
   return currentTrees(agents)
     .map((node) => ({ node, family: familyOf(node) }))
-    .flatMap(({ node, family }) => (isPutOff(node.agent, family, now) ? [] : family))
+    .flatMap(({ node, family }) => (canWait(node.agent, family, now) ? [] : family))
     .filter((agent) => agent.id !== id && (agent.needsYou !== undefined || agent.unread === true))
     .toSorted(
       (a, b) =>

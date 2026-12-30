@@ -12,6 +12,17 @@ const HOLD_MS = 5000;
 const archivedBy = (key: string) =>
   key.startsWith(ARCHIVE) ? key.slice(ARCHIVE.length).split(" ") : [];
 
+/** What the key of a held press says after the agent's id. */
+const laterOf = (until: string | undefined): Omit<NonNullable<AgentRow["later"]>, "at"> =>
+  until === "pin"
+    ? { pin: true }
+    : until === undefined || until === "news"
+      ? {}
+      : { until: Number(until) };
+
+const laterRow = (later: AgentRow["later"]): Pick<AgentRow, "later" | "pinned"> =>
+  later?.pin === true ? { later, pinned: true } : { later };
+
 /**
  * `agents` with those that are being archived, and all they started, among the archived ones already, and those being
  * put off as if they were. Archiving ends what would wake them for good, so it is only asked for once it can't be taken
@@ -29,9 +40,7 @@ export function useWithoutAway(
         const [id, until] = key.startsWith(LATER) ? key.slice(LATER.length).split(" ") : [];
         // Nothing cuts it short yet.
         const at = Number.POSITIVE_INFINITY;
-        return id === undefined
-          ? []
-          : [[id, until === undefined ? { at } : { at, until: Number(until) }]];
+        return id === undefined ? [] : [[id, { at, ...laterOf(until) }]];
       }),
     );
     if (agents === undefined || going.length + later.size === 0) {
@@ -47,7 +56,7 @@ export function useWithoutAway(
             archivedAt: agent.archivedAt ?? Math.max(agent.updatedAt, latestArchived + 1),
           }
         : later.has(agent.id)
-          ? { ...agent, later: later.get(agent.id) }
+          ? { ...agent, ...laterRow(later.get(agent.id)) }
           : agent,
     );
   }, [agents, presses, sent]);
@@ -74,18 +83,26 @@ export function useArchive() {
   );
 }
 
-/** Puts an agent out of sight until a time, or without one until it has something new, with a moment to take it back. */
+/** Until when an agent can wait: a time, when it has `news`, or as long as that among the pinned ones. */
+export type LaterUntil = number | "news" | "pin";
+
+/** Puts an agent off, with a moment to take it back. */
 export function usePutOff() {
   const { press } = useHeld();
   const writes = useListWrites();
   return useCallback(
-    ({ id, name }: Pick<AgentRow, "id" | "name">, until: number | undefined) => {
+    ({ id, name }: Pick<AgentRow, "id" | "name">, until: LaterUntil) => {
       const pressedAt = Date.now();
-      press(`${LATER}${id}${until === undefined ? "" : ` ${until}`}`, {
-        said: until === undefined ? "Back when new" : `Back ${dueWords(until, pressedAt)}`,
+      press(`${LATER}${id} ${until}`, {
+        said:
+          until === "pin"
+            ? "Pinned for later"
+            : until === "news"
+              ? "Back when new"
+              : `Back ${dueWords(until, pressedAt)}`,
         about: name,
         ms: HOLD_MS,
-        send: () => writes.later(id, { at: pressedAt, until }),
+        send: () => writes.later(id, { at: pressedAt, ...laterOf(String(until)) }),
       });
     },
     [press, writes],

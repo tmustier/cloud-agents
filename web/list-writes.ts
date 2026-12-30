@@ -100,9 +100,10 @@ export function listWrites(changed: (apply?: ListChange) => void) {
       await api.later(
         id,
         later === undefined ? null : (later.until ?? "news"),
+        later?.pin === true,
         later === undefined ? 0 : Date.now() - later.at,
       );
-      update([id], () => ({ later }));
+      update([id], () => (later?.pin === true ? { later, pinned: true } : { later }));
     },
     async restore(id: string) {
       const { restored } = await api.restore(id);

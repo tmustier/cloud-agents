@@ -512,7 +512,7 @@ function Page() {
           data-menu-cut={menu.isAtOnce ? "" : undefined}
         >
           <Palette agents={agents ?? []} selected={route.id} />
-          <LaterDialog />
+          <LaterDialog agents={agents ?? []} />
           {narrow && (
             <>
               <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />

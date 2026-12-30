@@ -249,7 +249,13 @@ function toTopics(r: Record<string, unknown> | undefined): Pick<AgentRow, "topic
 
 function toLater(r: Record<string, unknown> | undefined): Pick<AgentRow, "later"> {
 	if (typeof r?.at !== "number") return {};
-	return { later: { at: r.at, ...(typeof r.until === "number" ? { until: r.until } : {}) } };
+	return {
+		later: {
+			at: r.at,
+			...(typeof r.until === "number" ? { until: r.until } : {}),
+			...(r.pin === true ? { pin: true } : {}),
+		},
+	};
 }
 
 const isNeed = (v: unknown): v is NonNullable<AgentRow["needsYou"]> =>

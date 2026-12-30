@@ -2385,13 +2385,20 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "later") {
-        const { until, heldFor = 0 } = await readJsonObject(request);
+        const { until, pin = false, heldFor = 0 } = await readJsonObject(request);
         if (typeof heldFor !== "number" || !(heldFor >= 0)) {
           return json({ error: "heldFor is how many milliseconds ago it was asked" }, 400);
         }
+        if (typeof pin !== "boolean" || (pin && until !== "news")) {
+          return json({ error: 'pin is true or false, and true only until "news"' }, 400);
+        }
         const at = Date.now() - heldFor;
         if (until === null || until === "news") {
-          await control.putOffAgent(owner, id, until === null ? undefined : { at });
+          await control.putOffAgent(
+            owner,
+            id,
+            until === null ? undefined : pin ? { at, pin } : { at },
+          );
         } else if (typeof until === "number" && Number.isSafeInteger(until) && until > at) {
           await control.putOffAgent(owner, id, { at, until });
         } else {

@@ -4074,6 +4074,9 @@ export class Control extends DurableObject<Env> {
 
   putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
     writeLater(this.ctx.storage.sql, owner, id, later);
+    if (later?.pin === true) {
+      this.pinAgent(owner, id, true);
+    }
     this.#listChanges.change(id);
   }
 

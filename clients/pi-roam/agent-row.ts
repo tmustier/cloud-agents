@@ -143,7 +143,9 @@ export type AgentRow = {
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;
 	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
-	readonly later?: { readonly at: number; readonly until?: number | undefined } | undefined;
+	readonly later?:
+		| { readonly at: number; readonly until?: number | undefined; readonly pin?: boolean | undefined }
+		| undefined;
 	/** When it last came to need its owner. */
 	readonly needsAt?: number | undefined;
 	/** When it last said something its owner was to hear. */

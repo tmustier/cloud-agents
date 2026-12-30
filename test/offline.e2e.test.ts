@@ -7248,14 +7248,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(`document.querySelector('[data-section="${section}"] ${row}') !== null`);
     await isIn("needsYou");
     await press(`${row} [aria-label^="Later"]`);
-    await press("dialog.later button", "Tomorrow");
+    await press(".later button", "Tomorrow");
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press(".toast button", "Undo");
     await isIn("needsYou");
     await press(`${row} [aria-label^="Later"]`);
-    await press("dialog.later button", "It has something new");
+    await press(".later button", "Pin for later");
+    await isIn("pinned");
     await press('.toast [aria-label="Dismiss"]');
-    await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ pinned: true, later: { pin: true } }),
+      WAIT,
+    );
+    await isIn("pinned");
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: false });
+    await isIn("needsYou");
+    await worker.api("POST", `/agents/${id}/later`, { until: "news" });
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
     const name = String((await listing(id))?.["name"]);
@@ -11462,7 +11470,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await press('.tools [aria-label="Archive"]');
         // Keep the five-second Undo window open across the driver's round trips to Chrome.
         await until(`(() => {
-          const confirm = document.querySelector('dialog.later button${LIVE}');
+          const confirm = document.querySelector('.later button${LIVE}');
           if (!confirm || confirm.disabled) return false;
           const later = window.setTimeout;
           try {
@@ -11941,7 +11949,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", shiftKey: true, bubbles: true, cancelable: true }));
             })()`),
         },
-        { shows: "dialog.later", open: () => press(`${row} [aria-label^="Later"]`) },
+        { shows: ".later", open: () => press(`${row} [aria-label^="Later"]`) },
       ];
       for (const { shows, open } of overlays) {
         await open();
@@ -12302,17 +12310,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start('/schedule {"action":"add","in_minutes":600,"message":"Later"}');
     await says(id, "assistant", "It returned:");
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
-    const { during, press, until, shows } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const { page, during, press, until, shows } = await openPage(`/a/${id}`, {
+      width: 402,
+      height: 780,
+    });
     await during(async () => {
       await press('.tools [aria-label="Archive"]');
       await shows("End the schedule and archive");
-      await until(`(document.querySelector('dialog.later')?.close(),true)`);
+      await page.run(
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`,
+      );
+      await until(`document.querySelector(".later") === null`);
       await press(".around button.icon");
       await shows("Ended the schedule");
       await press(".toast button");
       await until(`!!document.querySelector('.around button.icon')`);
       await press('.tools [aria-label="Archive"]');
-      await press("dialog.later button");
+      await press(".later button");
       await until(`location.pathname !== "/a/${id}"`);
       await press(".toast button");
     });
@@ -12334,7 +12348,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await during(async () => {
         await press('.tools [aria-label="Archive"]');
         await shows("is still working");
-        await press("dialog.later button");
+        await press(".later button");
         await until(`location.pathname !== "/a/${id}"`);
         await vi.waitFor(async () => {
           expect(await listing(id)).toBeUndefined();

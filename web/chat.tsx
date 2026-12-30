@@ -1011,7 +1011,7 @@ export function Chat({
     ? { name: "later", label: "Show in the list again", run: () => bringBack.show(id) }
     : {
         name: "later",
-        label: "Hide until later…",
+        label: "Later…",
         run: async () => {
           const next = pathAfter();
           askLater({ id, name: agent?.name ?? "this agent" }, () => leaveTo(next));
