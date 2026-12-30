@@ -52,7 +52,7 @@ import type { SandboxEvent, WakeReason } from "./sandbox-usage";
 import { larger, needs, SIZES } from "./sandbox-size";
 import type { Size, Upgrade } from "./sandbox-size";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
-import type { SandboxMachine } from "./sandbox-machine";
+import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
 
 function adaptive(instance: string): instance is Size {
@@ -112,7 +112,7 @@ export AGENT_SECRETS=1`;
 /** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
 export { KB_OBJECT, KB_TARBALL };
 
-export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
+export type EgressBinding = (init: { props: EgressProps }) => ReturnType<MachineNetwork["egress"]>;
 
 export type WorkspaceSnapshotRecord = {
   image: string;
@@ -587,8 +587,18 @@ export class Sandbox {
     return this.#machine.running;
   }
 
+  get capabilities() {
+    return {
+      network: this.#machine.network,
+      desktop: this.#machine.desktop,
+      skills: this.#machine.builtInSkills,
+      antigravity: this.#machine.antigravity,
+      previews: this.#machine.fetch !== undefined,
+    };
+  }
+
   get managedNetwork(): boolean {
-    return this.#machine.network === "managed";
+    return this.#machine.network !== "offline";
   }
 
   get canChooseProfile(): boolean {
@@ -1645,6 +1655,9 @@ CHECK`);
     }
     // The object may have restarted, or failed, between the container's start and this.
     if (!this.#isLaunched) {
+      if (this.#machine.network === "proxy") {
+        await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
+      }
       await this.#launch();
     }
     await this.#machine.setInactivityTimeout(this.#inactivityMs);
@@ -1928,6 +1941,7 @@ CHECK`);
     if (!this.managedNetwork) {
       return;
     }
+    await this.#machine.ensureNetwork?.();
     // Without an answer the machine asks for itself, and has none if it gets none either.
     const version = await this.#secrets().catch(() => undefined);
     if (version !== undefined && version === this.#loadedSecrets) {

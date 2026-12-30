@@ -1,7 +1,7 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { Bills } from "../src/bills.ts";
 import { api } from "./api.ts";
-import { useLasting, useRead } from "./hooks.ts";
+import { useLasting, useReadFor } from "./hooks.ts";
 import { storeBills, storedBills } from "./kept.ts";
 import { isReadOnce } from "./usage-model.ts";
 
@@ -14,30 +14,28 @@ export function useBills() {
   const [current, setCurrent] = useState(() => new Date().toISOString().slice(0, 7));
   const [known, setKnown] = useState(storedBills);
   const [reading, setReading] = useState<symbol>();
-  const { problem, refresh } = useRead(
-    useCallback(async () => {
-      const note = (bills: Bills) => {
-        storeBills(bills);
-        setKnown(storedBills());
-        if (picked === undefined) {
-          setCurrent(bills.month);
-        }
-      };
-      const mine = Symbol(picked);
-      setReading(mine);
-      try {
-        const kept = await api.billsKept(picked);
-        if (isReadOnce(kept) || kept.isOld !== true) {
-          note(kept);
-        }
-        if (kept.isOld === true) {
-          note(await api.bills(picked));
-        }
-      } finally {
-        setReading((now) => (now === mine ? undefined : now));
+  const { problem, refresh } = useReadFor(picked, async () => {
+    const note = (bills: Bills) => {
+      storeBills(bills);
+      setKnown(storedBills());
+      if (picked === undefined) {
+        setCurrent(bills.month);
       }
-    }, [picked]),
-  );
+    };
+    const mine = Symbol(picked);
+    setReading(mine);
+    try {
+      const kept = await api.billsKept(picked);
+      if (isReadOnce(kept) || kept.isOld !== true) {
+        note(kept);
+      }
+      if (kept.isOld === true) {
+        note(await api.bills(picked));
+      }
+    } finally {
+      setReading((now) => (now === mine ? undefined : now));
+    }
+  });
   const month = picked ?? current;
   const shown = known.get(month);
   const months = shown?.bills.months ?? [...known.values()].at(-1)?.bills.months ?? [];

@@ -1,3 +1,8 @@
+import type { MachineNetwork } from "../src/sandbox-machine";
+import { serveGuestNetwork } from "../src/guest-network";
+import { e2bExec } from "../src/e2b-process";
+import type { E2bCall } from "../src/e2b-api";
+import proxy from "../src/guest-proxy.py?raw";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -198,5 +203,86 @@ echo $((free * block))`),
   } finally {
     await machine.destroy();
     vi.unstubAllGlobals();
+  }
+});
+
+it("tunnels curl and gh over an isolated machine stream, including after memory resume", async () => {
+  const key = process.env["E2B_API_KEY"];
+  if (!key) {
+    throw new Error("Set E2B_API_KEY for this live test");
+  }
+  let login: E2bAccess | undefined;
+  const control = {
+    e2bKey: async () => key,
+    e2bAccess: async (_id: string, change?: E2bAccess | null) => {
+      if (change !== undefined) {
+        login = change ?? undefined;
+      }
+      return login;
+    },
+  };
+  const call = (request: E2bCall) => e2bRequest("network-test", request, control);
+  const machine = new E2bMachine({
+    load: () => undefined,
+    save: () => {},
+    call,
+    daemon: async () =>
+      new Response(
+        gzipSync(readFileSync("node_modules/@earendil-works/pi-env/bin/pi-env-linux-x64/pi-env")),
+      ),
+    proxy: true,
+  });
+  await machine.configure({
+    routed: false,
+    egress: () =>
+      fake<ReturnType<MachineNetwork["egress"]>>({
+        guestTunnel: async ({ id }: { id: string }) => {
+          const process = await e2bExec(
+            (path, init) =>
+              call({
+                action: "process",
+                id,
+                request: new Request(`https://envd.internal${path}`, init),
+              }),
+            ["python3", "-I", "-c", proxy],
+            { cwd: "/", stdin: "pipe", stderr: "ignore" },
+          );
+          return serveGuestNetwork(process, async (request) => {
+            if (request.url === "https://api.github.com/user") {
+              return Response.json({ login: "stub-user" });
+            }
+            if (request.url === "https://example.org/" && request.method === "POST") {
+              return new Response(await request.text());
+            }
+            return new Response("blocked", { status: 403 });
+          });
+        },
+      }),
+  });
+  const check = async () => {
+    await machine.ensureNetwork();
+    const command = await machine.exec(
+      [
+        "sh",
+        "-ec",
+        `test -x /usr/local/bin/kb
+curl --max-time 10 -fsS --data 'from-guest' https://example.org/
+gh api user --jq .login
+curl --max-time 10 -sS https://denied.example.test/`,
+      ],
+      { env: machine.shellEnv },
+    );
+    const result = await command.output();
+    expect(result.exitCode, new TextDecoder().decode(result.stderr)).toBe(0);
+    expect(new TextDecoder().decode(result.stdout)).toBe("from-gueststub-user\nblocked");
+  };
+  try {
+    expect(await machine.start()).toBe("fresh");
+    await check();
+    await machine.pause();
+    expect(await machine.start()).toBe("resumed");
+    await check();
+  } finally {
+    await machine.destroy();
   }
 });

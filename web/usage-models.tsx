@@ -1,10 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { sumOf } from "../src/usage.ts";
 import { api } from "./api.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
-import { useLasting, useRead } from "./hooks.ts";
+import { useLasting, useReadFor } from "./hooks.ts";
 import { FIRST_DAYS, storedUsage, storeUsage } from "./kept.ts";
 import type { KnownUsage } from "./kept.ts";
 import { FAMILIES, providerIn } from "./model-families.ts";
@@ -30,13 +30,11 @@ export function useModelUse() {
     value: readDays,
     problem,
     refresh,
-  } = useRead(
-    useCallback(async () => {
-      storeUsage(days, await api.usage(days));
-      setKnown(storedUsage());
-      return days;
-    }, [days]),
-  );
+  } = useReadFor(days, async () => {
+    storeUsage(days, await api.usage(days));
+    setKnown(storedUsage());
+    return days;
+  });
   const shown = known.get(days);
   return {
     days,

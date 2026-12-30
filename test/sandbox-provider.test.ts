@@ -82,10 +82,7 @@ it("pins the choice across a restart, request and Pi session replays, default ch
 });
 
 const incompatible: Array<Partial<SpawnAgentInput>> = [
-  { repo: "one/two" },
   { profile: { id: "abc", name: "mine" } },
-  { allowedDomains: [] },
-  { allowedDomains: ["example.com"] },
   { network: "on" },
   { network: "runner:mac" },
   { model: "antigravity/pro" },
@@ -104,4 +101,26 @@ it.each(incompatible)("rejects explicit E2B but allows implicit fallback for %j"
   const fallback = c.spawnAgent(start);
   expect(fallback.created).toBe(true);
   expect(fallback.record.sandboxProvider).toBe(options.target ? undefined : "cloudflare");
+});
+
+it("pins proxied egress only on new E2B agents and preserves domain lists", () => {
+  const state = nodeState("control");
+  const c = new Control(state, env);
+  c.putCredential(owner, "e2b", key);
+  const args = {
+    ...input,
+    sandboxProvider: "e2b",
+    repo: "one/two",
+    allowedDomains: ["github.com"],
+    requestId: "proxy",
+  } satisfies SpawnAgentInput;
+  const first = c.spawnAgent(args).record;
+  expect(c.spawnAgent(args).record).toMatchObject({
+    sandboxEgress: "proxy",
+    sandboxProvider: "e2b",
+    repo: "one/two",
+    allowedDomains: ["github.com"],
+  });
+  state.storage.sql.exec("UPDATE agents SET sandbox_egress=NULL WHERE id=?", first.id);
+  expect(c.spawnAgent(args).record.sandboxEgress).toBeUndefined();
 });

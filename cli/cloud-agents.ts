@@ -144,10 +144,12 @@ const USAGE = `cloud-agents <command>
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
   sandbox-provider [cloudflare|e2b]
                                 Show or change your default for new agents. Add a key with creds key e2b.
-                                E2B: offline shell, files, terminal, backups and pause. No network, credentials,
-                                knowledge base, skills, desktop or previews. Repositories, profiles, domain lists,
-                                network routes and Antigravity use Cloudflare unless you explicitly request E2B,
-                                which rejects them. Without a key the E2B default falls back to Cloudflare.
+                                New E2B agents use a local HTTP(S) proxy, not direct network access. They support
+                                GitHub repositories, domain lists, request and environment secrets, the knowledge
+                                base, shell, files, Pi, terminal, backups and pause. Older offline agents stay offline.
+                                Use Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing
+                                through paired runners or Antigravity. A missing key or incompatible start falls
+                                back to Cloudflare by default; an explicit --sandbox-provider e2b fails instead.
   start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--sandbox-provider cloudflare|e2b] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
