@@ -5,13 +5,10 @@ import { SLOP } from "./swipe.ts";
 const GIVES = 0.55;
 const SPRING = 0.015;
 
-/** A finger can land between two controls while a row is moving. */
-function controlAt(
-  row: HTMLElement,
-  x: number,
-  y: number,
-  moving: boolean,
-): HTMLElement | undefined {
+type Hit = "direct" | "nearest";
+
+/** A project can be pressed just beside it, where a row of keys needs an exact hit. */
+function controlAt(row: HTMLElement, x: number, y: number, hit: Hit): HTMLElement | undefined {
   let nearest: HTMLElement | undefined;
   let gap = SLOP;
   for (const control of row.querySelectorAll<HTMLElement>(":scope > :is(button, a[href])")) {
@@ -23,7 +20,7 @@ function controlAt(
     if (away === 0) {
       return control;
     }
-    if (moving && away < gap) {
+    if (hit === "nearest" && away < gap) {
       nearest = control;
       gap = away;
     }
@@ -39,7 +36,7 @@ export type RowGlide = {
 
 /** A ref for a strip of buttons or links that can be pressed while it moves. */
 export const glideRow = (row: HTMLElement | null) =>
-  row === null ? undefined : glidesUnderFinger(row).stop;
+  row === null ? undefined : glidesUnderFinger(row, "direct").stop;
 
 /**
  * Lets a finger push a row of buttons or links sideways, and press them while the row still moves.
@@ -51,7 +48,7 @@ export const glideRow = (row: HTMLElement | null) =>
  * none of the first after a flick that `touch-action` kept from it. The row's CSS leaves
  * `--room-start` before the first button and `--room-end` after the last.
  */
-export function glidesUnderFinger(row: HTMLElement): RowGlide {
+export function glidesUnderFinger(row: HTMLElement, hit: Hit): RowGlide {
   row.dataset["glides"] = "";
   const ended = new AbortController();
   const { signal } = ended;
@@ -127,7 +124,7 @@ export function glidesUnderFinger(row: HTMLElement): RowGlide {
         return;
       }
       isClickSpent = true;
-      const button = controlAt(row, x, y, gliding !== 0);
+      const button = controlAt(row, x, y, hit);
       halt();
       if (past === 0) {
         at = row.scrollLeft;

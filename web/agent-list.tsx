@@ -472,7 +472,7 @@ function Projects({
     if (row.current === null) {
       return undefined;
     }
-    const gliding = glidesUnderFinger(row.current);
+    const gliding = glidesUnderFinger(row.current, "nearest");
     glide.current = gliding;
     return gliding.stop;
   }, []);
