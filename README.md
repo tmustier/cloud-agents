@@ -133,7 +133,7 @@ For large pictures, `read` prepares a preview on the machine holding the file. A
 
 ### Saved Chrome sign-ins
 
-**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider e2b "..."`. Cloudflare is the initial default. [Sandbox providers](docs/sandbox-providers.md) covers the E2B key, network and image differences, and the machine contract.
+**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider e2b "..."`. Cloudflare is the initial default. For a new E2B team, run `node scripts/e2b-templates.mjs` once with `E2B_API_KEY` set, then add that team's key in Settings → Platform keys. The private templates start at 2 GiB and allow a move to 3, 4 or 6 GiB. [Sandbox providers](docs/sandbox-providers.md) covers key storage, network and image differences, and the machine contract.
 
 Manage profiles under Settings → Chrome profiles or with `cloud-agents profiles create Travel`, then pick one in New agent, an agent's menu, `agent_start`, or `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.
 

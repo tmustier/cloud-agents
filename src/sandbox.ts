@@ -1269,7 +1269,12 @@ export class Sandbox {
     try {
       const usage = parseUsage(await this.#read(READ_USAGE));
       const instance = this.#running;
-      const need = this.managedNetwork && adaptive(instance) ? needs(instance, usage) : undefined;
+      const tier = this.#machine.memoryTier;
+      const need = tier
+        ? needs(tier.size, { ...usage, diskUsed: 0 })
+        : this.managedNetwork && adaptive(instance)
+          ? needs(instance, usage)
+          : undefined;
       const sample: SandboxEvent = {
         event: "sandbox_usage",
         instance,
@@ -1529,9 +1534,17 @@ CHECK`);
         const image = this.#machine.image;
         const minimum = this.#machine.instance;
         let preferred;
-        if (this.managedNetwork && adaptive(minimum)) {
+        let target = minimum;
+        if (this.#machine.memoryTier) {
+          preferred = await this.#size.preferred();
+          if (!hasLostWork || !this.#machine.paused) {
+            target = larger(preferred.own, preferred.project ?? "compact");
+          }
+          this.#running = minimum;
+        } else if (this.managedNetwork && adaptive(minimum)) {
           preferred = await this.#size.preferred();
           this.#running = larger(minimum, larger(preferred.own, preferred.project ?? "compact"));
+          target = this.#running;
         } else {
           this.#running = minimum;
         }
@@ -1607,7 +1620,7 @@ CHECK`);
         const resumed =
           !restoredFromSnapshot &&
           snapshot === undefined &&
-          (await this.#machine.start(this.#running)) === "resumed";
+          (await this.#machine.start(target)) === "resumed";
         if (!restoredFromSnapshot && !resumed) {
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
@@ -1644,7 +1657,10 @@ CHECK`);
           event: "sandbox_started",
           startedAt: this.#startedAt,
           instance: this.#running,
-          ...(preferred && adaptive(this.#running) && { preferred, ...allocation(this.#running) }),
+          ...(preferred && { preferred }),
+          ...(this.#machine.memoryTier
+            ? { vcpu: this.#machine.memoryTier.vcpu, memoryMib: this.#machine.memoryTier.memoryMib }
+            : preferred && adaptive(this.#running) && allocation(this.#running)),
           reason,
           from: resumed
             ? "memory"

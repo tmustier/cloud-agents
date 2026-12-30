@@ -10,6 +10,7 @@ if (existsSync(".env")) {
 
 const workerName = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
 const live = workerName === "cloud-agents";
+const e2e = workerName.startsWith("cloud-agents-test-") && Boolean(process.env["E2E_DEPLOY_ID"]);
 const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] || undefined;
 // Only the real Worker takes the address; test Workers read the same .env.
 const domains =
@@ -129,6 +130,9 @@ export default defineConfig({
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
       // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
       SANDBOX_INSTANCE: bindings.text(live ? "compact" : "basic"),
+      // agent-default (not a user rule): 2026-12-30 — the longest gap between E2E voice requests was 2 s.
+      // agent-default (not a user rule): 2026-12-28 — otherwise keep speech warm past pi-speech's 10-minute model unload.
+      SPEECH_IDLE_MS: bindings.json(e2e ? 5000 : 15 * 60_000),
       // "off" has a test copy's sandboxes load no knowledge base: the live tests use none, and each would download it.
       KNOWLEDGE_BASE: bindings.text(live ? "" : (process.env["KNOWLEDGE_BASE"] ?? "")),
       ...storage,
