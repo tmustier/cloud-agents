@@ -7165,7 +7165,7 @@ dialog.later {
 /* From the cloud's sides to where both paws meet. */
 .hold > i {
   --spread: calc(23px * min(1, var(--size, 0)));
-  --drop: max(1px, var(--reach, 0px) - 18px);
+  --drop: max(1px, var(--reach, 0px) - 18px * var(--grip, 0));
 
   position: absolute;
   inset: calc(-1 * var(--drop)) auto auto calc(50% - 16px - var(--spread));
