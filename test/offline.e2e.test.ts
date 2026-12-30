@@ -7372,7 +7372,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has the cloud heave at a phone's list for as long as a finger keeps it pulled down", async () => {
+  it("has the cloud tug at a list's first heading for as long as a finger pulls the other way", async () => {
     await start("Mend the fence");
     const { page, until, during } = await openThreads();
     /** Chrome's lists don't bounce as those of an iPhone do. */
@@ -7390,29 +7390,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
           bubbles: true, changedTouches: [at], touches: ${kind === "touchend" ? "[]" : "[at]"},
         }));
       })()`);
-    const heaves = (isSo: boolean) =>
+    const tugs = (isSo: boolean) =>
       until(
-        `document.querySelector(".list > .scroll").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
+        `document.querySelector(".group h2 button").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
       );
-    const holds = (visibility: string) =>
-      until(`getComputedStyle(document.querySelector(".hold")).visibility === "${visibility}"`);
+    const isOut = (isSo: boolean) =>
+      until(
+        `getComputedStyle(document.querySelector(".pulled > div")).visibility === "${isSo ? "visible" : "hidden"}"`,
+      );
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
-      await holds("hidden");
+      await isOut(false);
       await finger("touchstart");
       await pull(40);
-      await heaves(false);
+      await isOut(true);
+      await tugs(false);
       await pull(120);
-      await holds("visible");
-      await heaves(true);
+      await tugs(true);
       await finger("touchend");
-      await heaves(false);
+      await tugs(false);
       await pull(0);
-      await holds("hidden");
+      await isOut(false);
       await pull(120);
-      await heaves(false);
+      await tugs(false);
       await pull(0);
-      await until(`document.querySelector(".list[data-pulled]") === null`);
+      await isOut(false);
     });
   });
 
