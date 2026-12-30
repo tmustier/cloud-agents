@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { keepShell, signInAgain } from "../web/shell.ts";
 import { device, origin } from "./page-cache.ts";
@@ -75,7 +76,7 @@ it("opens only a whole release after each update, cache failure, refusal or evic
               (fail === "add" && missing) ||
               (fail === "put" && replacing)
             ) {
-              await expect(install(next)).rejects.toThrow("Cache refused");
+              await rejects(install(next), /Cache refused/);
             } else {
               expect(await install(next)).toBe(next.html);
               current = next;
@@ -120,7 +121,7 @@ it("does not let a slow response undo a later check that already installed a com
         let installed = -1;
         const arrivals = requests.toSorted((a, b) => a.delay - b.delay);
         for (const group of Map.groupBy(arrivals, (item) => item.delay).values()) {
-          const responses = group.map(({ page, refused, index, answer, result }) => {
+          const responses = group.map(async ({ page, refused, index, answer, result }) => {
             answer.resolve(
               new Response(page.html, {
                 status: refused ? 401 : 200,
@@ -131,7 +132,7 @@ it("does not let a slow response undo a later check that already installed a com
               installed = Math.max(installed, index);
             }
             const expected = refused ? page.html : checks[installed]?.page.html;
-            return expect(result).resolves.toBe(expected);
+            expect(await result).toBe(expected);
           });
           await Promise.all(responses);
           const newest = checks[installed]?.page;
