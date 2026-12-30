@@ -2,6 +2,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
 import { usageIn } from "../src/chatgpt-usage.ts";
+import { creditsIn } from "../src/grok-usage.ts";
+import { goUsageIn } from "../src/opencode-usage.ts";
 import { membershipIn } from "../src/radius-usage.ts";
 import {
   agyLimits,
@@ -149,6 +151,49 @@ it("reads what ChatGPT says of its plan when asked", () => {
   });
   expect(usageIn({ plan_type: "free", rate_limit: null }, 5)).toBeUndefined();
   expect(usageIn("no", 5)).toBeUndefined();
+});
+
+it("reads the credits of a Grok subscription, whose zero xAI leaves out", () => {
+  const start = "2026-12-28T18:42:45.537749+00:00";
+  const end = "2027-01-04T18:42:45.537749+00:00";
+  const resetsAt = Date.parse(end);
+  const currentPeriod = { type: "USAGE_PERIOD_TYPE_WEEKLY", start, end };
+  expect(creditsIn({ config: { creditUsagePercent: 12.5, currentPeriod } }, 5)).toEqual({
+    at: 5,
+    windows: [{ hours: 168, used: 0.125, resetsAt }],
+  });
+  expect(creditsIn({ config: { currentPeriod } }, 5)?.windows).toEqual([
+    { hours: 168, used: 0, resetsAt },
+  ]);
+  const monthly = {
+    monthlyLimit: { val: 2000 },
+    used: { val: 500 },
+    billingPeriodStart: "2026-12-01T00:00:00Z",
+    billingPeriodEnd: "2027-01-01T00:00:00Z",
+  };
+  expect(creditsIn({ config: monthly }, 5)?.windows).toEqual([
+    { hours: 744, used: 0.25, resetsAt: Date.parse("2027-01-01T00:00:00Z") },
+  ]);
+  expect(creditsIn({ config: { creditUsagePercent: 3 } }, 5)).toBeUndefined();
+  expect(creditsIn({ config: null }, 5)).toBeUndefined();
+});
+
+it("reads the three windows of an OpenCode Go subscription", () => {
+  const resetsAt = "2026-12-30T17:00:00.000Z";
+  const meter = (percent: number) => ({ status: "ok", percent, resetsAt });
+  const at = Date.parse(resetsAt);
+  expect(
+    goUsageIn({ usage: { rolling: meter(42), weekly: meter(18), monthly: meter(100) } }, 5),
+  ).toEqual({
+    at: 5,
+    windows: [
+      { hours: 5, used: 0.42, resetsAt: at },
+      { hours: 168, used: 0.18, resetsAt: at },
+      { hours: 720, used: 1, resetsAt: at },
+    ],
+  });
+  expect(goUsageIn({ usage: {} }, 5)).toBeUndefined();
+  expect(goUsageIn({ type: "error" }, 5)).toBeUndefined();
 });
 
 it("reads the owner's seat in a Radius membership", () => {
