@@ -1,0 +1,247 @@
+import { parseJsonObject } from "./parse";
+import { outputPipe } from "./process-output";
+import type { MachineProcess, ProcessOptions } from "./sandbox-machine";
+
+// https://docs.sailresearch.com/sailboxes-http-api#stream-standard-input
+const WRITE_BYTES = 256 * 1024;
+
+async function* events(body: ReadableStream<unknown>) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of body) {
+    if (!ArrayBuffer.isView(chunk)) {
+      throw new Error("Invalid Sailbox response bytes");
+    }
+    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) {
+      if (line.trim()) {
+        yield parseJsonObject(line);
+      }
+    }
+  }
+  pending += decoder.decode();
+  if (pending.trim()) {
+    yield parseJsonObject(pending);
+  }
+}
+
+export async function sailboxExec(
+  request: (path: string, init: RequestInit) => Promise<Response>,
+  argv: Array<string>,
+  options: ProcessOptions = {},
+): Promise<MachineProcess> {
+  if (!argv[0]) {
+    throw new Error("Missing Sailbox executable");
+  }
+  const { env, cwd, signal, stdin } = options;
+  signal?.throwIfAborted();
+  const id = crypto.randomUUID();
+  const abort = new AbortController();
+  const headers = { "Content-Type": "application/json" };
+  const response = await request("/exec", {
+    method: "POST",
+    headers,
+    signal: abort.signal,
+    body: JSON.stringify({
+      command: argv,
+      cwd,
+      env,
+      open_stdin: !!stdin,
+      close_stdin_on_disconnect: !!stdin,
+      idempotency_key: id,
+    }),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error(`Sailbox exec (${response.status}): ${await response.text()}`);
+  }
+  const messages = events(response.body);
+  const first = await messages.next();
+  if (first.value?.type !== "started" || first.value.exec_request_id !== id) {
+    await messages.return();
+    throw new Error("Missing or mismatched Sailbox execution ID");
+  }
+  const out = outputPipe();
+  const err = options.stderr === "ignore" ? undefined : outputPipe();
+  let finished = false;
+  let killed = false;
+  function fail(error: unknown) {
+    if (finished || abort.signal.aborted) {
+      return;
+    }
+    out.fail(error);
+    err?.fail(error);
+    abort.abort(error);
+    kill();
+  }
+  async function cancel() {
+    const result = await request(`/exec/${id}/cancel`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ force: true }),
+    });
+    if (!result.ok && result.status !== 404) {
+      throw new Error(`Sailbox cancel (${result.status}): ${await result.text()}`);
+    }
+    await result.arrayBuffer();
+  }
+  function kill() {
+    if (finished || killed) {
+      return;
+    }
+    killed = true;
+    void cancel().catch(fail);
+  }
+  async function readOutput() {
+    const bytes = { stdout: 0, stderr: 0 };
+    const seq = { stdout: 0, stderr: 0 };
+    try {
+      for await (const event of messages) {
+        abort.signal.throwIfAborted();
+        const { type, data, return_code: code } = event;
+        if (type === "heartbeat") {
+          continue;
+        }
+        if (type === "stdout" || type === "stderr") {
+          if (typeof data !== "string" || event.seq !== ++seq[type]) {
+            throw new Error(`Invalid Sailbox ${type} event`);
+          }
+          const pipe = type === "stdout" ? out : err;
+          if (pipe) {
+            bytes[type] += await pipe.write(data);
+          }
+        } else if (type === "exit") {
+          if (typeof code !== "number" || !Number.isInteger(code)) {
+            throw new Error("Invalid Sailbox exit code");
+          }
+          if (
+            (event.stdout_total_bytes ?? bytes.stdout) !== bytes.stdout ||
+            (err && (event.stderr_total_bytes ?? bytes.stderr) !== bytes.stderr)
+          ) {
+            throw new Error("Truncated Sailbox output");
+          }
+          out.close();
+          err?.close();
+          return code;
+        } else {
+          throw new Error(
+            `Sailbox process error: ${event.error_code ?? type}: ${event.message ?? event.error ?? "unexpected event"}`,
+          );
+        }
+      }
+      throw new Error("Missing Sailbox process exit");
+    } catch (error) {
+      fail(error);
+      throw abort.signal.reason ?? error;
+    } finally {
+      finished = true;
+      signal?.removeEventListener("abort", kill);
+      if (stdin !== "pipe") {
+        abort.abort();
+      }
+    }
+  }
+  let offset = 0;
+  async function writeInput(bytes: Uint8Array, eof: boolean) {
+    const start = offset;
+    const end = start + bytes.byteLength;
+    do {
+      if (finished || killed) {
+        throw new Error("Sailbox stdin closed");
+      }
+      const body = bytes.subarray(offset - start, offset - start + WRITE_BYTES);
+      const result = await request(`/exec/${id}/stdin?offset=${offset}&eof=${eof}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body,
+        signal: abort.signal,
+      });
+      if (!result.ok) {
+        throw new Error(`Sailbox stdin (${result.status}): ${await result.text()}`);
+      }
+      const { accepted_through: next } = parseJsonObject(await result.text());
+      if (
+        typeof next !== "number" ||
+        !Number.isSafeInteger(next) ||
+        next < offset ||
+        next > offset + body.byteLength
+      ) {
+        throw new Error("Invalid Sailbox stdin acknowledgement");
+      }
+      if (next === offset && !eof) {
+        // agent-default (not a user rule): 2026-12-30 — Sail asks for a short wait when its input buffer is full.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      offset = next;
+    } while (offset < end);
+  }
+  async function send(bytes: Uint8Array, eof = false) {
+    try {
+      await writeInput(bytes, eof);
+    } catch (error) {
+      if (!killed) {
+        fail(error);
+      }
+      throw error;
+    }
+  }
+  const pending = stdin && stdin !== "pipe" ? new Uint8Array(WRITE_BYTES) : undefined;
+  let buffered = 0;
+  const input = stdin
+    ? new WritableStream<Uint8Array>({
+        async write(bytes: Uint8Array) {
+          if (!pending) {
+            if (bytes.length) {
+              await send(bytes);
+            }
+            return;
+          }
+          let i = 0;
+          while (i < bytes.length) {
+            const n = Math.min(bytes.length - i, WRITE_BYTES - buffered);
+            pending.set(bytes.subarray(i, i + n), buffered);
+            buffered += n;
+            i += n;
+            if (buffered === WRITE_BYTES) {
+              await send(pending);
+              buffered = 0;
+            }
+          }
+        },
+        async close() {
+          if (pending && buffered) {
+            await send(pending.subarray(0, buffered));
+          }
+          if (!finished && !killed) {
+            await send(new Uint8Array(), true);
+          }
+        },
+        abort: kill,
+      })
+    : null;
+  signal?.addEventListener("abort", kill, { once: true });
+  if (signal?.aborted) {
+    kill();
+  }
+  const exitCode = readOutput();
+  if (input && stdin && stdin !== "pipe") {
+    void stdin.pipeTo(input, { signal: abort.signal }).catch(fail);
+  }
+  return {
+    stdin: stdin === "pipe" ? input : null,
+    stdout: out.stream,
+    stderr: err?.stream ?? null,
+    exitCode,
+    kill,
+    async output() {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(out.stream).arrayBuffer(),
+        new Response(err?.stream).arrayBuffer(),
+        exitCode,
+      ]);
+      return { stdout, stderr, exitCode: code };
+    },
+  };
+}
