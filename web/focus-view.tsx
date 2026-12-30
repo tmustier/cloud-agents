@@ -1,5 +1,14 @@
+import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
@@ -26,7 +35,7 @@ import { leadOf } from "./hand-back.ts";
 import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
-import { go, problemOf, showInstead, useAction, useNarrow, useNow } from "./hooks.ts";
+import { go, problemOf, showInstead, useAction, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
@@ -78,7 +87,7 @@ const CardReplyContext = createContext({
 });
 
 /** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
-export function FocusView({
+function FocusViewScreen({
   items,
   agents,
   working,
@@ -268,6 +277,8 @@ export function FocusView({
     </section>
   );
 }
+
+export const FocusView = memo(FocusViewScreen, (a, b) => !a.isShown && !b.isShown);
 
 const startNew = () => go("/new");
 
@@ -708,7 +719,7 @@ function Missed({
   done: () => void;
   refresh: Refresh;
 }) {
-  const now = useNow();
+  const now = useMinute();
   const { pending, problem, run } = useAction();
   const act = (what: "run" | "pause" | "stop") =>
     void run(async () => {
