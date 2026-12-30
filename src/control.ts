@@ -1106,6 +1106,9 @@ export class Control extends DurableObject<Env> {
     if (credential?.type !== "api_key" || typeof credential.key !== "string") {
       return { ok: false, error: "There is no Anthropic API key to lend" };
     }
+    if (!this.env.WORKER_ORIGIN) {
+      return { ok: false, error: "WORKER_ORIGIN is not configured" };
+    }
     const origin = new URL(this.env.WORKER_ORIGIN);
     origin.hostname = [worker, ...origin.hostname.split(".").slice(1)].join(".");
     return this.#locked(`lend/${worker}`, async () => {

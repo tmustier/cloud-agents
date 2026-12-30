@@ -391,7 +391,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       '/test_copy_login {"worker":"cloud-agents-test-copy","token":"anything"}',
       { repo: "tmustier/cloud-agents" },
     );
-    await says(id, "tool error", "There is no Anthropic API key to lend");
+    await says(id, "tool error", "WORKER_ORIGIN is not configured");
     expect(await rows("/approvals?all=1")).toEqual([]);
   });
 
