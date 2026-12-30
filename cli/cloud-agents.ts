@@ -13,6 +13,7 @@ import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
+import { normalizeRunnerId } from "../src/runner-protocol.ts";
 import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import type { SandboxProvider } from "../src/sandbox-provider.ts";
 import { parseSharing } from "../src/sharing.ts";
@@ -216,7 +217,9 @@ export async function main(argv: Array<string>): Promise<void> {
         throw new Error("usage: cloud-agents config <url> <token>");
       }
       mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-      writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2));
+      writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2), {
+        mode: 0o600,
+      });
       chmodSync(CONFIG, 0o600);
       console.log(`Saved ${CONFIG}`);
       return;
@@ -752,7 +755,7 @@ export async function main(argv: Array<string>): Promise<void> {
         const name = option(rest, "--name");
         const cwd = option(rest, "--cwd");
         const save = flag(rest, "--save");
-        const id = single(rest.slice(1));
+        const id = normalizeRunnerId(single(rest.slice(1)));
         const payload: RegisterRunnerPayload = { id };
         if (name) {
           payload.name = name;
@@ -760,26 +763,24 @@ export async function main(argv: Array<string>): Promise<void> {
         if (cwd) {
           payload.defaultCwd = cwd;
         }
-        const res = await apiObject("POST", "/runners", payload);
-        const runner = isJsonObject(res["runner"]) ? res["runner"] : {};
-        const token = String(res["token"] ?? "");
-        const runnerId = String(runner["id"] ?? id);
+        const cfg = loadConfig();
+        const res = await apiObject("POST", "/runners", payload, cfg);
+        const { runner, token } = res;
+        if (!isJsonObject(runner) || runner["id"] !== id || typeof token !== "string" || !token) {
+          throw new Error("Invalid runner registration from the Worker");
+        }
         if (save) {
           mkdirSync(RUNNERS_DIR, { recursive: true, mode: 0o700 });
-          const runnerFile = join(RUNNERS_DIR, `${runnerId}.json`);
-          const cfg = loadConfig();
+          const runnerFile = join(RUNNERS_DIR, `${id}.json`);
           writeFileSync(
             runnerFile,
-            JSON.stringify(
-              { url: cfg.url, id: runnerId, token, cwd: cwd ?? process.cwd() },
-              null,
-              2,
-            ),
+            JSON.stringify({ url: cfg.url, id, token, cwd: cwd ?? process.cwd() }, null, 2),
+            { mode: 0o600 },
           );
           chmodSync(runnerFile, 0o600);
-          console.log(`Registered runner ${runnerId} and saved credentials to ${runnerFile}`);
+          console.log(`Registered runner ${id} and saved credentials to ${runnerFile}`);
         } else {
-          console.log(`id=${runnerId}\tname=${String(runner["name"] ?? runnerId)}`);
+          console.log(`id=${id}\tname=${String(runner["name"] ?? id)}`);
           console.log(`token=${token}`);
           console.log(
             "(save this token now; pass --save to store in ~/.config/cloud-agents/runners/)",
@@ -788,7 +789,7 @@ export async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "revoke") {
-        const id = single(rest.slice(1));
+        const id = normalizeRunnerId(single(rest.slice(1)));
         await apiObject("DELETE", `/runners/${encodeURIComponent(id)}`);
         console.log(`Revoked runner ${id}`);
         return;
@@ -824,7 +825,7 @@ export async function main(argv: Array<string>): Promise<void> {
       const tokenOpt = option(rest, "--token");
       const cwdOpt = option(rest, "--cwd");
       const shareNetwork = flag(rest, "--share-network");
-      const id = single(rest.slice(1));
+      const id = normalizeRunnerId(single(rest.slice(1)));
       const savedPath = join(RUNNERS_DIR, `${id}.json`);
       let workerUrl = process.env["CLOUD_AGENTS_URL"];
       let token = tokenOpt ?? process.env["CLOUD_AGENTS_RUNNER_TOKEN"];
@@ -835,7 +836,12 @@ export async function main(argv: Array<string>): Promise<void> {
           if (!workerUrl && typeof saved["url"] === "string") {
             workerUrl = saved["url"];
           }
-          if (!token && typeof saved["token"] === "string") {
+          if (!token && typeof saved["token"] === "string" && typeof saved["url"] === "string") {
+            if (workerUrl && new URL(workerUrl).origin !== new URL(saved["url"]).origin) {
+              throw new Error(
+                "The saved runner token is for a different Worker. Pass --token or unset CLOUD_AGENTS_URL.",
+              );
+            }
             token = saved["token"];
           }
           if (!cwd && typeof saved["cwd"] === "string") {
@@ -1459,8 +1465,12 @@ async function waitFor(id: string, operationId: string): Promise<void> {
   }
 }
 
-async function api(method: string, path: string, body?: unknown): Promise<JsonValue | undefined> {
-  const config = loadConfig();
+async function api(
+  method: string,
+  path: string,
+  body?: unknown,
+  config = loadConfig(),
+): Promise<JsonValue | undefined> {
   const headers = new Headers({ authorization: `Bearer ${config.token}` });
   const init: RequestInit = { method, headers, signal: AbortSignal.timeout(60_000) };
   if (body !== undefined) {
@@ -1491,8 +1501,13 @@ async function api(method: string, path: string, body?: unknown): Promise<JsonVa
   return parsed;
 }
 
-async function apiObject(method: string, path: string, body?: unknown): Promise<JsonObject> {
-  const value = await api(method, path, body);
+async function apiObject(
+  method: string,
+  path: string,
+  body?: unknown,
+  config?: Config,
+): Promise<JsonObject> {
+  const value = await api(method, path, body, config);
   if (!isJsonObject(value)) {
     throw new Error(`${method} ${path}: expected JSON object`);
   }
