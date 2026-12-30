@@ -126,6 +126,24 @@ export { Speech } from "./speech";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+function countOf(text: string | undefined): number | undefined {
+  return text !== undefined && /^\d+$/.test(text) && Number.isSafeInteger(Number(text))
+    ? Number(text)
+    : undefined;
+}
+
+async function egressLog(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  url: URL,
+  agent?: string,
+) {
+  const limit = countOf(url.searchParams.get("limit") ?? "100");
+  return limit === undefined
+    ? json({ error: "limit must be a whole number" }, 400)
+    : json(await control.listEgress(owner, agent, limit));
+}
+
 function controlForOwner(owner: string, defaultOwner: string) {
   return exports.Control.getByName(controlNameForOwner(owner, defaultOwner));
 }
@@ -582,6 +600,9 @@ async function answerApi(
   env: Env,
   askedIn: SpawnAgentInput["startedIn"],
 ): Promise<Response> {
+  if (url.pathname.includes("//")) {
+    return json({ error: "not found" }, 404);
+  }
   const parts = url.pathname.split("/").filter(Boolean);
   const owner = principal.owner;
   const isAdmin = principal.role === "admin";
@@ -970,10 +991,10 @@ async function answerApi(
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.connectorStatus());
       }
-      if (request.method === "GET" && parts[1] === "directory") {
+      if (request.method === "GET" && parts[1] === "directory" && parts.length === 2) {
         return json(serviceDirectory());
       }
-      if (request.method === "GET" && parts[1] === "tools") {
+      if (request.method === "GET" && parts[1] === "tools" && parts.length === 2) {
         const tools = await control.connectorCatalog();
         return json(
           tools.map(
@@ -1399,8 +1420,7 @@ async function answerApi(
     }
     if (parts[0] === "egress" && request.method === "GET" && parts.length === 1) {
       const agentId = url.searchParams.get("agentId") ?? undefined;
-      const limit = Number(url.searchParams.get("limit") ?? 100);
-      return json(await control.listEgress(owner, agentId, Number.isFinite(limit) ? limit : 100));
+      return await egressLog(control, owner, url, agentId);
     }
     if (parts[0] === "job-watches") {
       if (parts.length === 1 && request.method === "GET") {
@@ -1518,6 +1538,10 @@ async function answerApi(
       if (adopted !== null && !SESSION_ID.test(adopted)) {
         return json({ error: "an agent id is required" }, 400);
       }
+      const idle = url.searchParams.get("idle");
+      if (idle !== null && !/^\d{1,15}$/.test(idle)) {
+        return json({ error: "idle is a number of milliseconds" }, 400);
+      }
       const agent = exports.Agent.getByName(adopted ?? sessionId);
       const opened =
         adopted === null
@@ -1527,10 +1551,6 @@ async function answerApi(
         return json({ error: "no such session" }, 404);
       }
       await keepNew(env.OWNER, { ...opened, status: "idle" });
-      const idle = url.searchParams.get("idle");
-      if (idle !== null && !/^\d{1,15}$/.test(idle)) {
-        return json({ error: "idle is a number of milliseconds" }, 400);
-      }
       const socket =
         parts[2] === "machine"
           ? `machine${url.search}`
@@ -1541,24 +1561,26 @@ async function answerApi(
         }),
       );
     }
-    if (parts[0] === "said" && request.method === "POST") {
+    if (
+      parts[0] === "said" &&
+      request.method === "POST" &&
+      (parts.length === 1 || parts.length === 3)
+    ) {
       const threads = threadsOf(owner, env.OWNER, askedIn);
       const [, key, at] = parts;
       const body = await readJsonObject(request);
       if (key !== undefined && at !== undefined && parts.length === 3) {
+        const index = countOf(at);
+        if (index === undefined) {
+          return json({ error: "a part number is required" }, 400);
+        }
         const goal = parseGoal(body["to"]);
         const from = body["from"];
         if (goal === undefined) {
           return json({ error: "to is required: a thread's id, or new, or none" }, 400);
         }
         const moved = await toTheEnd(
-          sendElsewhere(
-            key,
-            Number(at),
-            goal,
-            typeof from === "string" ? from : undefined,
-            threads,
-          ),
+          sendElsewhere(key, index, goal, typeof from === "string" ? from : undefined, threads),
         );
         return moved === undefined
           ? json({ error: "That was too long ago to change here." }, 404)
@@ -1772,6 +1794,17 @@ async function answerApi(
       }
       const agentRecord = reached.record;
       const action = parts[2];
+      if (
+        parts.length > 3 &&
+        !(
+          request.method === "GET" &&
+          (action === "entries" ||
+            (parts.length === 4 &&
+              (action === "wait" || action === "desktop" || action === "voice")))
+        )
+      ) {
+        return json({ error: "not found" }, 404);
+      }
       if (!mayCall(reached.access, request.method, action)) {
         return json(
           {
@@ -2001,21 +2034,28 @@ async function answerApi(
         return json({ ...changes, sent } satisfies AgentFiles);
       }
       if (request.method === "GET" && action === "entries") {
-        const raw = parts[3] ?? url.searchParams.get("through") ?? "";
-        if (!/^\d+$/.test(raw)) {
+        const number = countOf(parts[3] ?? url.searchParams.get("through") ?? undefined);
+        if (number === undefined) {
           return json({ error: "an entry id is required" }, 400);
         }
         if (parts[3] === undefined) {
-          return json(await agent.timelinePage(Number(raw)));
+          return json(await agent.timelinePage(number));
         }
-        if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
-          return await agent.entryImage(Number(raw), Number(parts[5]));
+        if (parts[4] === "images") {
+          const image = countOf(parts[5]);
+          if (image === undefined || parts.length !== 6) {
+            return json({ error: "an image index is required" }, 400);
+          }
+          return await agent.entryImage(number, image);
         }
         if (parts[4] === "approvals" && parts.length === 5) {
-          const task = await agent.resultTaskId(Number(raw));
+          const task = await agent.resultTaskId(number);
           return json(task === undefined ? [] : await reached.control.approvalOutcomes(id, task));
         }
-        const entry = await agent.timelineEntry(Number(raw));
+        if (parts.length !== 4) {
+          return json({ error: "not found" }, 404);
+        }
+        const entry = await agent.timelineEntry(number);
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }
       if (request.method === "POST" && action === "messages") {
@@ -2114,10 +2154,20 @@ async function answerApi(
       }
       const opId = parts[3];
       if (request.method === "GET" && action === "wait" && opId !== undefined) {
-        // agent-default (not a user rule): 2026-12-08 — longest a single wait request holds open.
-        const timeout = Math.min(Number(url.searchParams.get("timeout") ?? 25_000), 25_000);
+        const requested = countOf(url.searchParams.get("timeout") ?? "25000");
+        if (requested === undefined) {
+          return json({ error: "timeout must be a whole number of milliseconds" }, 400);
+        }
+        let operation: string;
         try {
-          return json(await agent.wait(decodeURIComponent(opId), timeout));
+          operation = decodeURIComponent(opId);
+        } catch {
+          return json({ error: "invalid operation id" }, 400);
+        }
+        // agent-default (not a user rule): 2026-12-08 — longest a single wait request holds open.
+        const timeout = Math.min(requested, 25_000);
+        try {
+          return json(await agent.wait(operation, timeout));
         } catch (error) {
           if (isTimeout(error)) {
             return json({ status: "running" }, 202);
@@ -2360,8 +2410,7 @@ async function answerApi(
         return json({ ok: true, warning });
       }
       if (request.method === "GET" && action === "egress") {
-        const limit = Number(url.searchParams.get("limit") ?? 100);
-        return json(await control.listEgress(owner, id, Number.isFinite(limit) ? limit : 100));
+        return await egressLog(control, owner, url, id);
       }
     }
     return json({ error: "not found" }, 404);
