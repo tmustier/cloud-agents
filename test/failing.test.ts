@@ -134,6 +134,14 @@ it("has the first agent open an issue and start a thread, and tells the next who
   expect(hub().comments.at(-1)?.body).toMatch(/Only beside other tests\n\n<!-- cloud-agent -->$/);
 });
 
+it("takes an agent's id where the folder doesn't have it", () => {
+  fails(ADA);
+  failing(ADA, "softly");
+  mkdirSync(join(root, "elsewhere"));
+  expect(failing("elsewhere", "--mine", "1", "--agent", BEN).stderr).toBe("");
+  expect(hub().comments.at(-1)?.body).toContain(`On it: ${BEN}\n`);
+});
+
 it("says that main has the fix, and opens the issue again when it fails with the fix", () => {
   fails(ADA);
   failing(ADA, "softly");
