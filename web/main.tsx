@@ -485,7 +485,7 @@ function Page() {
             <MenuCloud needs={items.length} onPress={menu.toggle} />
           </>
         )}
-        {(keepList || !isInside) && (
+        {(keepList || under === "threads") && (
           <AgentList
             agents={agents}
             approvals={approvals}
