@@ -474,3 +474,51 @@ it("works with unavailable or full storage and does no synchronous layout, stora
     ),
   );
 });
+
+it("keeps one recording while enabled and none after disabling or losing the workspace, even during lazy load", async () => {
+  const workspace = await import("../../web/workspace.ts");
+  const { followRecording } = await import("../../web/recording.ts");
+  const listen = vi.spyOn(workspace, "followWorkspace").mockImplementation(() => {});
+  vi.useFakeTimers();
+  followRecording();
+  vi.useRealTimers();
+  const changed = listen.mock.calls[0]?.[0];
+  if (!changed) {
+    throw new Error("Page did not follow recording preference");
+  }
+  const change = fc.constantFrom("on", "off", "gone");
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.array(change, { minLength: 1, maxLength: 5 }), { minLength: 1, maxLength: 5 }),
+      async (steps) => {
+        const { batches } = visit();
+        try {
+          for (const updates of steps) {
+            for (const state of updates) {
+              changed(
+                state === "gone"
+                  ? undefined
+                  : {
+                      me: { owner: "reader", role: "member", recordsUse: state === "on" },
+                      members: [],
+                      sharing: "private",
+                    },
+              );
+            }
+            await vi.dynamicImportSettled();
+            const before = batches.length;
+            leave();
+            expect(batches.length - before).toBe(updates.at(-1) === "on" ? 1 : 0);
+            if (updates.at(-1) !== "on") {
+              expect(saved()).toBeNull();
+            }
+            await setImmediate();
+          }
+        } finally {
+          changed(undefined);
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
