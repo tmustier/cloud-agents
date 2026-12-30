@@ -3,6 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { SentPart } from "../src/say.ts";
 import { api } from "./api.ts";
 import { letGo } from "./outbox.ts";
+import { ownerSignal } from "./owner.ts";
 import type { beginStart } from "./starting.ts";
 
 export type Saying = {
@@ -26,6 +27,8 @@ function show(next: Saying | undefined): void {
   ends = next && setTimeout(show, SHOWN_MS, undefined);
   changes.dispatchEvent(new Event("change"));
 }
+
+ownerSignal.addEventListener("abort", () => show(undefined), { once: true });
 
 function listen(notify: () => void) {
   changes.addEventListener("change", notify);
@@ -69,7 +72,7 @@ export async function sendSaying(
   show({ key, rowId: shown.id, parts: [] });
   try {
     const parts = await ask();
-    if (parts !== undefined && last?.key === key) {
+    if (parts !== undefined && last?.rowId === shown.id) {
       show({ ...last, parts });
     }
     const [only, ...others] = parts ?? [];
@@ -79,8 +82,8 @@ export async function sendSaying(
     await refresh();
     return parts;
   } catch (error) {
-    letGo(key);
-    if (last?.key === key) {
+    letGo(key, error);
+    if (last?.rowId === shown.id) {
       show(undefined);
     }
     throw error;

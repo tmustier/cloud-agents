@@ -1,5 +1,5 @@
 /** Secrets the platform types into a web page for an agent, which never reads them. Pure, so tests can use it. */
-import { isJsonObject } from "./parse";
+import { isJsonObject } from "./parse.ts";
 
 export type Card = {
   number: string;

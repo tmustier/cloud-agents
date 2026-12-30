@@ -3,6 +3,7 @@ import { SERVICES } from "./connector-directory";
 import type { APPS } from "./connector-directory";
 import { problemText } from "./connection-problems.ts";
 import type { ConnectionProblem } from "./connection-problems.ts";
+import { SAVE_ATTACHMENTS } from "./gmail-attachments.ts";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 /**
@@ -366,7 +367,7 @@ type MailService = "gmail" | "superhuman";
 export const isGmail = ({ service, url }: Pick<Connector, "service" | "url">): boolean =>
   service === "gmail" || new URL(url).hostname === "gmailmcp.googleapis.com";
 
-function mailSend(connector: Connector, name: string): MailService | undefined {
+export function mailSend(connector: Connector, name: string): MailService | undefined {
   if (!/^(?:send_(?:draft|e?mail|message)|reply|forward)$/.test(name)) {
     return undefined;
   }
@@ -414,9 +415,27 @@ export type CatalogTool = {
   inputSchemaJson: string;
   gate: Gate;
   mail?: MailService;
+  /** One of ours, which its server doesn't have. */
+  isOwn?: true;
   /** Only reads replay after a restart so writes cannot execute twice. */
   read: boolean;
 };
+
+/** The tools that open an email name the one that saves its files, which comes with them. */
+function besideGmail(tool: CatalogTool): Array<CatalogTool> {
+  if (tool.name !== "get_message" && tool.name !== "get_thread") {
+    return [tool];
+  }
+  const [first = "", ...rest] = tool.description.split("\n");
+  const hint = `${tool.connector}__${SAVE_ATTACHMENTS.name} saves the attached files, which this only lists.`;
+  const told = { ...tool, description: [`${first} ${hint}`.trim(), ...rest].join("\n") };
+  return tool.name === "get_thread"
+    ? [told]
+    : [
+        told,
+        { connector: tool.connector, ...SAVE_ATTACHMENTS, gate: "run", read: true, isOwn: true },
+      ];
+}
 
 /** `tools` with the present access to each email connection, which Control may have listed under an earlier release. */
 export function agentCatalog(
@@ -430,7 +449,7 @@ export function agentCatalog(
     }
     const mail = mailSend(connector, tool.name);
     if (mail === undefined) {
-      return [tool];
+      return isGmail(connector) ? besideGmail(tool) : [tool];
     }
     const present = gate(connector, tool);
     if (present === undefined) {

@@ -103,6 +103,7 @@ import {
   isUiViewKind,
   normalizeViewId,
   UI_VIEW_KINDS,
+  UI_VIEW_TYPES,
   uiGuide,
   uiMenuText,
   uiViewType,
@@ -157,12 +158,13 @@ import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
-import { addedConnectorsText, agentCatalog } from "./connector-policy";
+import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
-import type { CatalogTool, Connector } from "./connector-policy";
+import type { CatalogTool, Connector, Gate } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
+import { saveAttachments } from "./gmail-attachments";
 import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
 import {
   draftUpdate,
@@ -185,8 +187,11 @@ import {
   imageBytes,
   imageData,
   imagesExtension,
+  carriedBy,
   imagesOf,
+  KEPT_IMAGES,
   providerWithImages,
+  r2ColdImages,
   readImagesSafely,
   SqlImageStore,
   waitForWriters,
@@ -197,7 +202,7 @@ import {
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
-import { isPurpose, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
+import { isPurpose, KEEP_SECRET, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
 import type { Purpose } from "./keep-secret";
 import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import type { SignInNews } from "./sign-in-view";
@@ -627,10 +632,10 @@ const appSteps = (
 ): string =>
   [
     `It goes through an app of your owner's at ${name}, which there isn't yet. To make it:`,
-    `1. Open ${setup} in Chrome, signed in as your owner.`,
+    `1. Open ${setup} in Chrome, signed in as your owner with the account this is for. If nobody is, show them the desktop with \`ui\` once Google's sign-in is open: it may want letters typed from a picture, then their password. This machine and its Chrome stop after a few quiet minutes, so have a schedule run a script every 3 minutes that prints something once the page's address is the one above: it keeps the page open for them and wakes you when they are in.`,
     `2. ${purpose === "send" ? "Make a client for a web application, with the switch for AI agents off, in a project that has the Gmail API turned on" : "Make a client for a web application"}, with this redirect address: ${redirectUri}`,
     `3. Leave the button that makes it to keep_secret: press "${purpose === "send" ? "Create" : "Continue"}", label "Client secret", app {"connector":"${connector}","for":"${purpose}","idLabel":"Client ID"}.`,
-    "4. Call connect_account again.",
+    "4. Call connect_account again. If the sign-in then asks for a passkey, which is on your owner's own device, `connect` in ask_owner lets them finish it there with one press. Signing them out of this Chrome afterwards doesn't end the connection.",
   ].join("\n");
 
 const failed = (text: string) => ({
@@ -681,6 +686,7 @@ export class Agent extends DurableObject<Env> {
   #piSession: SessionConnection | undefined;
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
+  #imageStore: SqlImageStore | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
@@ -916,7 +922,7 @@ export class Agent extends DurableObject<Env> {
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         this.#submissions = storage;
-        const images = new SqlImageStore(this.ctx.storage);
+        const images = this.#images();
         this.registry.install(imagesExtension(images));
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
@@ -942,7 +948,8 @@ export class Agent extends DurableObject<Env> {
         );
         const control = this.#controlFor(owner);
         let connections: Connections = { catalog: [], connectors: [...CONNECTORS], problems: [] };
-        let gated = new Map<string, CatalogTool>();
+        let catalogByName = new Map<string, CatalogTool>();
+        let installedExtensions: Array<ReturnType<typeof connectorExtensions>[number]> = [];
         const connectAgain = async () => {
           connections = (await this.#readConnections(owner)) ?? connections;
           const { catalog, connectors, problems } = connections;
@@ -952,6 +959,9 @@ export class Agent extends DurableObject<Env> {
             async (tool, args, api, context) => {
               const call = await signedGmail(tool, args, catalog, api, context);
               try {
+                if (tool.isOwn === true) {
+                  return await this.#saveAttachments(tool.connector, args, context);
+                }
                 return await this.#callConnector(call.tool, call.args, api, context);
               } catch (error) {
                 if (formatError(error).includes(notSignedIn(call.tool.connector))) {
@@ -961,12 +971,14 @@ export class Agent extends DurableObject<Env> {
               }
             },
           );
+          for (const previous of installedExtensions) {
+            this.registry.uninstall(previous);
+          }
           for (const extension of extensions) {
             this.registry.install(extension);
           }
-          gated = new Map(
-            catalog.filter((tool) => tool.gate === "approve").map((tool) => [toolName(tool), tool]),
-          );
+          installedExtensions = extensions;
+          catalogByName = new Map(catalog.map((tool) => [toolName(tool), tool]));
           return { connectors, problems, tools: extensions.flatMap(({ tools }) => tools ?? []) };
         };
         const [connected, providers] = await Promise.all([connectAgain(), this.#ownProviders()]);
@@ -1025,10 +1037,19 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           approvalExtension(
             async (tool, args, api, context) => {
-              const gatedTool = gated.get(tool);
-              if (gatedTool !== undefined) {
+              const catalogTool = catalogByName.get(tool);
+              if (catalogTool !== undefined) {
+                const liveGate = await this.#liveConnectorGate(
+                  control,
+                  catalogTool.connector,
+                  catalogTool.name,
+                  catalogTool.read,
+                );
+                if (liveGate !== "approve") {
+                  return false;
+                }
                 const call = await signedGmail(
-                  gatedTool,
+                  { ...catalogTool, gate: "approve" },
                   args,
                   connections.catalog,
                   api,
@@ -1037,17 +1058,50 @@ export class Agent extends DurableObject<Env> {
                 );
                 return { tool: toolName(call.tool), args: call.args };
               }
-              if (tool !== TYPE_SECRET) {
-                return false;
+              if (tool === TYPE_SECRET) {
+                const typing = await this.#typing(args);
+                if ("problem" in typing || !typing.approve) {
+                  return false;
+                }
+                return { tool, args: { ...args, site: typing.site } };
               }
-              const typing = await this.#typing(args);
-              return !("problem" in typing) && typing.approve;
+              if (tool === KEEP_SECRET) {
+                const keeping = parseKeeping(args);
+                if (keeping instanceof Error) {
+                  return false;
+                }
+                const needs = await control
+                  .keepNeedsApproval(agentId, keeping.to)
+                  .catch(() => true);
+                if (!needs) {
+                  return false;
+                }
+                return { tool, args: { ...args, site: keeping.from.site } };
+              }
+              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before lending the live Anthropic sign-in to a test copy.
+              if (tool === "test_copy_login") {
+                const copy = parseTestCopy(
+                  typeof args["worker"] === "string" ? args["worker"] : "",
+                  args,
+                );
+                return copy !== undefined;
+              }
+              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              if (
+                tool === "agent_start" &&
+                typeof args["target"] === "string" &&
+                args["target"].startsWith("runner:")
+              ) {
+                const current = await this.ctx.storage.get<AgentRecord>("record");
+                return usesAntigravity(owner, agentId, current);
+              }
+              return false;
             },
             (task) => this.#approvalIdentity(owner, task),
             async (ask) => (await this.#control()).requestApproval(agentId, ask),
             this.#approvalReceipts.remember,
             (name, args) => {
-              const tool = gated.get(name);
+              const tool = catalogByName.get(name);
               return tool?.mail === undefined
                 ? this.#draftOf(name, args)
                 : mailSnapshot(this.connectors, tool, args);
@@ -2592,7 +2646,12 @@ export class Agent extends DurableObject<Env> {
 
   /** Public sandbox declarations for fictional choice tests, independent of this agent's owner and session. */
   choiceSurface(): ChoiceSurface {
-    const images = imagesExtension({ save() {}, read: () => [] });
+    const images = imagesExtension({
+      save() {},
+      async *read() {},
+      warm: async () => {},
+      carried() {},
+    });
     const tools = [
       ...(images.tools ?? []),
       ...(codingExtension().tools ?? []),
@@ -3512,6 +3571,7 @@ export class Agent extends DurableObject<Env> {
           const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
             await this.#owner(),
             copy,
+            self,
           );
           const text = lent.ok
             ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
@@ -3850,6 +3910,17 @@ export class Agent extends DurableObject<Env> {
             typeof args["contentType"] === "string" && args["contentType"].trim() !== ""
               ? args["contentType"].trim()
               : (contentTypeOf(name) ?? defaultContentType);
+          if (contentType.toLowerCase().startsWith(UI_VIEW_TYPES)) {
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: `contentType ${contentType} is reserved for platform views. Use the ui tool instead.`,
+                },
+              ],
+              isError: true,
+            };
+          }
           const note =
             typeof args["note"] === "string" && args["note"].trim() !== ""
               ? args["note"].trim()
@@ -4431,7 +4502,7 @@ export class Agent extends DurableObject<Env> {
         if (typeof block === "string") {
           text += `\n${file.name}: ${block}`;
         } else {
-          images.push(storedBlock(block, new SqlImageStore(this.ctx.storage)));
+          images.push(storedBlock(block, this.#images()));
         }
         continue;
       }
@@ -4897,7 +4968,7 @@ export class Agent extends DurableObject<Env> {
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
-      withImageData: (entry) => withImageData(entry, new SqlImageStore(this.ctx.storage)),
+      withImageData: (entry) => withImageData(entry, this.#images()),
       onMessage: (text) => {
         this.#runAsked(text, true, true);
         this.ctx.waitUntil(this.#nameFromMessage(text));
@@ -5326,7 +5397,50 @@ export class Agent extends DurableObject<Env> {
 
   /** Keeps some of the image pieces this agent stored as base64 text as bytes instead; see `SqlImageStore.pack`. */
   packImages(limit: number, after: ChunkKey | null): ChunkKey | null {
-    return new SqlImageStore(this.ctx.storage).pack(limit, after ?? undefined) ?? null;
+    return this.#images().pack(limit, after ?? undefined) ?? null;
+  }
+
+  /**
+   * Moves a batch of the images that no request of this agent will send again to R2, all of them with `all`; first
+   * notes the order of those kept from before. Answers whether there are more to move.
+   */
+  async coolImages(all: boolean): Promise<boolean> {
+    const images = this.#images();
+    await images.register(this.#entriesBack(), KEPT_IMAGES);
+    if (!all && images.holdsAny()) {
+      const next = await this.#carriedNext();
+      if (next !== undefined) {
+        images.carried(next);
+      }
+    }
+    return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES);
+  }
+
+  /** The stored images this agent's next model request would carry; `undefined` when it has no model yet. */
+  async #carriedNext(): Promise<Array<string> | undefined> {
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      return undefined;
+    }
+    const pi = await this.harness.pi();
+    const ref = (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
+    const model = ref && this.#models.getModel(ref.provider, ref.modelId);
+    if (!model) {
+      return undefined;
+    }
+    const root = await pi.root(BACKGROUND_CONTEXT);
+    const { messages } = await root.context(BACKGROUND_CONTEXT);
+    return carriedBy(model, messages);
+  }
+
+  /** This agent's images, of which those no request will send again are kept in R2. */
+  #images(): SqlImageStore {
+    this.#imageStore ??= new SqlImageStore(
+      this.ctx.storage,
+      r2ColdImages(this.env.FILES, `images/${this.#selfId()}/`),
+      (work) => this.ctx.waitUntil(work),
+      () => this.#entriesBack(),
+    );
+    return this.#imageStore;
   }
 
   /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
@@ -5509,7 +5623,7 @@ export class Agent extends DurableObject<Env> {
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
-      : pictureAnswer(imageBytes(image, new SqlImageStore(this.ctx.storage)), image.mimeType);
+      : pictureAnswer(imageBytes(image, this.#images()), image.mimeType);
   }
 
   async #entry(id: number): Promise<EntryRecord | undefined> {
@@ -5671,7 +5785,45 @@ export class Agent extends DurableObject<Env> {
     return { first: Number(live.run.first), running, partial };
   }
 
+  async #liveConnectorGate(
+    control: ReturnType<typeof exports.Control.getByName>,
+    connectorId: string,
+    name: string,
+    read: boolean,
+  ): Promise<Gate | undefined> {
+    try {
+      return await control.connectorToolGate(connectorId, name, read);
+    } catch {
+      const connector = await control.connector(connectorId);
+      if (connector === undefined) {
+        return undefined;
+      }
+      return mailSend(connector, name) !== undefined
+        ? gate(connector, { name })
+        : gate(connector, { name, annotations: { readOnlyHint: read } });
+    }
+  }
+
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
+  async #saveAttachments(
+    connector: string,
+    args: JsonObject,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ToolExecutionResult> {
+    const gmail = this.ctx.exports.Egress({
+      props: { owner: await this.#owner(), agentId: this.#selfId(), target: connector },
+    });
+    return saveAttachments(args, {
+      list: (messageId) => gmail.gmailFiles(messageId),
+      fetch: (messageId, attachmentId) => gmail.gmailFile(messageId, attachmentId),
+      write: async (path, bytes) => {
+        await this.#sandboxReady();
+        const written = await this.#executionEnv().writeFile(path, bytes, context);
+        return written.ok ? undefined : written.error.message;
+      },
+    });
+  }
+
   async #callConnector(
     askedTool: CatalogTool,
     asked: JsonObject,
@@ -5775,6 +5927,28 @@ export class Agent extends DurableObject<Env> {
         },
       };
     };
+
+    const control = await this.#control();
+    const liveGate = await this.#liveConnectorGate(control, tool.connector, tool.name, tool.read);
+    if (liveGate === undefined) {
+      return notRun(
+        `The ${tool.connector} connection no longer allows ${tool.name}. Nothing was run.`,
+      );
+    }
+    if (liveGate === "approve") {
+      tool = { ...tool, gate: "approve" };
+      const receiptKey =
+        previous ?? (await approvalVersion(api, context, toolName(tool), args)).key;
+      const decision = await api.readSignal(Approval, receiptKey, context);
+      const isApproved =
+        (decision?.kind === "value" && decision.value.allow) ||
+        (await control.approvedCard(this.#selfId(), taskId, receiptKey)) !== undefined;
+      if (!isApproved) {
+        return notRun(
+          `The ${tool.connector} connection requires your owner's approval for ${tool.name}. Nothing was run.`,
+        );
+      }
+    }
 
     let draft: JsonObject | undefined;
     let isOwnSend = false;

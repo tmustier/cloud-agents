@@ -580,4 +580,107 @@ describe("Cloudflare test copy deployments", () => {
     );
     await refused("POST", "containers/image-preparations", '{"image":"unrelated"}');
   });
+
+  it("blocks reads of other accounts, live buckets, container SSH, KV values and protected Worker code", async () => {
+    const otherAccount = await cloudflareRequest(
+      new Request("https://api.cloudflare.com/client/v4/accounts/OTHER/workers/scripts", {
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+    );
+    expect("status" in otherAccount && otherAccount.status).toBe(403);
+    await refused("GET", "r2/buckets/cloud-agents-files/objects/backup.tar", undefined, "R2");
+    await refused("GET", "r2/buckets/cloud-agents-kb/objects/index", undefined, "R2");
+    await refused("GET", `containers/instances/${id}/ssh`, undefined, "SSH");
+    await refused("GET", `storage/kv/namespaces/${id}/values/secret`, undefined, "KV");
+    await refused("GET", "workers/scripts/cloud-agents/content", undefined, "protected Worker");
+    await refused("GET", "workers/scripts/cloud-agents/secrets", undefined, "protected Worker");
+    await allowed("GET", "workers/scripts/cloud-agents/settings");
+    await allowed("GET", "r2/buckets/other-bucket/objects/a");
+  });
+
+  it("restricts observability queries to unprotected Workers and protects the live VISITS D1", async () => {
+    await refused(
+      "POST",
+      "workers/observability/telemetry/query",
+      JSON.stringify({ parameters: { filters: [] } }),
+      "unprotected Worker",
+    );
+    await refused(
+      "POST",
+      "workers/observability/telemetry/query",
+      JSON.stringify({
+        parameters: {
+          filters: [
+            { key: "$metadata.service", operation: "eq", type: "string", value: "cloud-agents" },
+          ],
+        },
+      }),
+      "protected",
+    );
+    await allowed(
+      "POST",
+      "workers/observability/telemetry/query",
+      JSON.stringify({
+        parameters: {
+          filters: [
+            { key: "$metadata.service", operation: "eq", type: "string", value: "how-i-ai" },
+          ],
+        },
+      }),
+    );
+    await refused(
+      "PUT",
+      "workers/scripts/other",
+      upload({
+        main_module: "index.js",
+        bindings: [{ name: "VISITS", type: "d1", id: "00000000-0000-4000-8000-000000000006" }],
+      }),
+      "VISITS",
+    );
+  });
+
+  it("prevents another agent from overwriting an owned test copy, while allowing stale e2e cleanup", async () => {
+    const now = Date.now();
+    const ownedByOther = async () => ({ agentId: "agent-owner", deployedAt: now });
+    const overwrite = await cloudflareRequest(
+      new Request(root + script, {
+        method: "PUT",
+        body: upload(captured),
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      { agentId: "agent-attacker", testCopyOwner: ownedByOther },
+    );
+    expect("status" in overwrite && overwrite.status).toBe(403);
+    const sameAgent = await cloudflareRequest(
+      new Request(root + script, {
+        method: "PUT",
+        body: upload(captured),
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      { agentId: "agent-owner", testCopyOwner: ownedByOther },
+    );
+    expect("status" in sameAgent).toBe(false);
+    const staleDelete = await cloudflareRequest(
+      new Request(`${root}workers/scripts/cloud-agents-test-e2e-old`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => ({
+          agentId: "agent-owner",
+          deployedAt: Date.now() - 25 * 60 * 60 * 1000,
+        }),
+      },
+    );
+    expect("status" in staleDelete).toBe(false);
+  });
 });

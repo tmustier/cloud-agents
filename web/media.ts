@@ -5,6 +5,7 @@ import type { Made } from "../clients/pi-roam/chat-model.ts";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileUrl } from "./api.ts";
+import { fetchForOwner } from "./owner.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
 import { askedOf } from "./shown.ts";
@@ -50,9 +51,25 @@ function makeRoom(): void {
   }
 }
 
+/** Takes ownership of an uploaded picture's preview until it is evicted or the owner signs out. */
+export function keepUpload(
+  src: string,
+  url: string,
+  bytes: number,
+  { width, height }: TimelineFile,
+): void {
+  if (held.has(src) || coming.has(src)) {
+    URL.revokeObjectURL(url);
+    return;
+  }
+  const size = width === undefined || height === undefined ? undefined : { width, height };
+  held.set(src, { media: { url, size }, bytes, users: 0, image: undefined });
+  makeRoom();
+}
+
 async function read(src: string): Promise<Media | undefined> {
   const during = signedIn;
-  const response = await fetch(src);
+  const response = await fetchForOwner(src);
   if (!response.ok) {
     return undefined;
   }

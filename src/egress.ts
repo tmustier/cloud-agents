@@ -11,17 +11,30 @@ import { controlNameForOwner } from "./auth";
 import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
+import type { Connector } from "./connectors";
+import { isGmail } from "./connector-policy";
 import {
+  attachmentAddress,
+  fileBytes,
+  filesIn,
+  googleProblem,
+  messageAddress,
+} from "./gmail-attachments";
+import type { MailFiles } from "./gmail-attachments";
+import {
+  buildsRequestAllowed,
   connectEntry,
   sandboxDomainAllowed,
+  isCloudflareBuildsPath,
   isFromBrowser,
+  isGitHubWriteToRepo,
   matchDomainPattern,
   sanitizeEgressPath,
   hasCloudflarePlaceholder,
   leavesUntouched,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { formatError } from "./parse";
+import { formatError, parseJsonObject } from "./parse";
 import { mergedIn, pushesIn } from "./pushes";
 import type { Merge, Push } from "./pushes";
 import { parseKept } from "./keep-secret";
@@ -116,6 +129,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (connector === undefined || url.origin !== new URL(connector.url).origin) {
       return new Response("Forbidden", { status: 403 });
     }
+    return this.#signedIn(connector, url, request);
+  }
+
+  /** Sends a request with a connection's sign-in, renewed when it is refused. */
+  async #signedIn(connector: Connector, url: URL, request: Request): Promise<Response> {
+    const control = this.#control();
     const token = await control.connectorBearer(this.ctx.props.owner, connector.id);
     if (token === undefined) {
       return new Response(notSignedIn(connector.id), { status: 401 });
@@ -274,7 +293,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     try {
       if (hasCloudflarePlaceholder(request)) {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
-        const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
+        const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token, {
+          agentId,
+          testCopyOwner: (worker) =>
+            this.#control()
+              .testCopyOwner(worker)
+              .catch(() => undefined),
+        });
         if ("status" in checked) {
           this.#logEgress({
             owner,
@@ -301,7 +326,23 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         url.port === "" &&
         !isFromBrowser(request.headers)
       ) {
-        credential = await this.#addCredentials(request, forwarded.headers, agentId);
+        const added = await this.#addCredentials(request, forwarded.headers, agentId);
+        if (typeof added === "object") {
+          this.#logEgress({
+            owner,
+            agentId,
+            ts: started,
+            method: request.method,
+            scheme,
+            host,
+            path,
+            status: added.status,
+            allowed: false,
+            durationMs: Date.now() - started,
+          });
+          return added;
+        }
+        credential = added;
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
       const { route, runners } = await this.#forwarding(agentId);
@@ -531,17 +572,56 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     request: Request,
     headers: Headers,
     agentId: string,
-  ): Promise<string | undefined> {
-    const { hostname: host, pathname: path } = new URL(request.url);
+  ): Promise<string | Response | undefined> {
+    const parsedUrl = new URL(request.url);
+    const { hostname: host, pathname: path } = parsedUrl;
     const hosts = await this.#secretHosts(agentId);
-    const secrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
+    const rawSecrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
       ? await this.#control().agentSecretHeaders(agentId, host, path)
       : [];
+    // agent-rule (not a user rule): 2026-12-30 — Thomas agreed not to inject E2B account keys into sandbox requests.
+    const secrets =
+      host === "api.e2b.dev"
+        ? rawSecrets.filter(({ secret }) => secret !== "E2B_API_KEY")
+        : rawSecrets;
+    if (
+      secrets.length > 0 &&
+      isCloudflareBuildsPath(host, path) &&
+      !buildsRequestAllowed(request.method, path)
+    ) {
+      return new Response(
+        "Refused: Workers Builds requests from sandboxes are limited to reads and retries.",
+        { status: 403 },
+      );
+    }
     for (const { name, value } of secrets) {
       headers.set(name, value);
     }
     const added = secrets.map(({ secret }) => secret);
     if (CREDENTIAL_HOST_SET.has(host) && !secrets.some(({ name }) => name === "authorization")) {
+      const protectedRepos = (this.env.ANSWER_CHECK_REPOS ?? "")
+        .split(",")
+        .map((one) => one.trim())
+        .filter((one) => one !== "");
+      if (
+        protectedRepos.some((repo) =>
+          isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
+        )
+      ) {
+        const agentRepo = await this.#control()
+          .agentRepo(agentId)
+          .catch(async () => (await this.#control().agent(this.ctx.props.owner, agentId))?.repo);
+        // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
+        if (
+          agentRepo === undefined ||
+          !isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, agentRepo)
+        ) {
+          return new Response(
+            "Refused: only an agent started on this repository may write to it with the general GitHub login.",
+            { status: 403 },
+          );
+        }
+      }
       const token = await this.#control().secret(this.ctx.props.owner, "github");
       if (token !== undefined) {
         added.push("github");
@@ -646,6 +726,32 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return results;
+  }
+
+  /** Asks Gmail itself with the sign-in that agents read email through, as Google's server for them hands out no files. */
+  async #readGmail(url: URL): Promise<Response> {
+    const { target = "" } = this.ctx.props;
+    const connector = await this.#control().connector(target);
+    if (connector === undefined || !isGmail(connector)) {
+      return new Response(`${target} is no connection to Gmail`, { status: 403 });
+    }
+    return this.#signedIn(connector, url, new Request(url));
+  }
+
+  /** The files of an email, for an agent whose `target` is a connection to Gmail. */
+  async gmailFiles(messageId: string): Promise<MailFiles> {
+    const response = await this.#readGmail(messageAddress(messageId));
+    return response.ok
+      ? { files: filesIn(parseJsonObject(await response.text())["payload"]) }
+      : { problem: await googleProblem(response) };
+  }
+
+  /** What is in one of them, or an answer that isn't ok and says why. */
+  async gmailFile(messageId: string, attachmentId: string): Promise<Response> {
+    const response = await this.#readGmail(attachmentAddress(messageId, attachmentId));
+    return response.ok
+      ? new Response(response.body?.pipeThrough(fileBytes()))
+      : new Response(await googleProblem(response), { status: response.status });
   }
 
   /** Sends a draft through the owner's own sign-in to Gmail, once, and only when they approved it. */
