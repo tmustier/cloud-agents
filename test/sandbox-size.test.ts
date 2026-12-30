@@ -6,6 +6,7 @@ import {
   legacySize,
   needs,
   OUTGROWN_FOR_MS,
+  preferredSize,
   rememberedSize,
   rememberSize,
 } from "../src/sandbox-size";
@@ -35,15 +36,15 @@ it("keeps legacy warnings until enough measurements or expiry, counting runs, no
   }
   rememberSize(kv, reading("two", "small-9"));
   rememberSize(kv, { ...reading("missing"), measured: false });
-  expect(rememberedSize(kv)).toBe("big");
+  expect(rememberedSize(kv).size).toBe("big");
   rememberSize(kv, reading("three"));
-  expect(rememberedSize(kv)).toBe("medium");
-  expect(rememberedSize(kv, child)).toBe("big");
+  expect(rememberedSize(kv).size).toBe("medium");
+  expect(rememberedSize(kv, child).size).toBe("big");
   vi.setSystemTime(now + OUTGROWN_FOR_MS);
-  expect(rememberedSize(kv, child)).toBe("compact-12");
-  expect(rememberedSize(kv)).toBe("small-9");
+  expect(rememberedSize(kv, child).size).toBe("compact-12");
+  expect(rememberedSize(kv).size).toBe("small-9");
   vi.setSystemTime(now + OUTGROWN_FOR_MS + 1000);
-  expect(rememberedSize(kv)).toBe("compact");
+  expect(rememberedSize(kv).size).toBe("compact");
 });
 
 it("preserves a role's high-water mark until 24 quieter runs and shares disk between roles", () => {
@@ -52,14 +53,14 @@ it("preserves a role's high-water mark until 24 quieter runs and shares disk bet
   for (let i = 0; i < 23; i++) {
     rememberSize(kv, reading(`child-${i}`), child);
   }
-  expect(rememberedSize(kv, child)).toBe("big-14");
+  expect(rememberedSize(kv, child).size).toBe("big-14");
   rememberSize(kv, reading("another"), child);
-  expect(rememberedSize(kv, child)).toBe("medium-14");
-  expect(rememberedSize(kv, root)).toBe("big-14");
+  expect(rememberedSize(kv, child).size).toBe("medium-14");
+  expect(rememberedSize(kv, root).size).toBe("big-14");
   rememberSize(kv, reading("another", "big-9"), child);
   rememberSize(kv, reading("another"), child);
-  expect(rememberedSize(kv, child)).toBe("big-14");
-  expect(rememberedSize(kv, { ...child, repo: "me/other" })).toBe("compact-12");
+  expect(rememberedSize(kv, child).size).toBe("big-14");
+  expect(rememberedSize(kv, { ...child, repo: "me/other" }).size).toBe("compact-12");
 });
 
 it("combines memory and disk independently, preserving measured disk without pinning RAM", () => {
@@ -67,7 +68,7 @@ it("combines memory and disk independently, preserving measured disk without pin
   const disk = needs("compact", { ...sample, diskUsed: 10e9 + 1 });
   expect(disk).toEqual({ size: "compact-14", moveTo: "compact-14", causes: ["disk"] });
   rememberSize(kv, reading("disk", disk.size), child);
-  expect(rememberedSize(kv, root)).toBe("compact-14");
+  expect(rememberedSize(kv, root).size).toBe("compact-14");
   expect(larger("big-9", disk.size)).toBe("big-14");
   expect(larger(disk.size, "medium")).toBe("medium-14");
   expect(allocation("small")).toEqual({ memoryMib: 3072, diskMb: 10_000, vcpu: 4 });
@@ -116,4 +117,41 @@ it("sends a size older Workers understand in both directions during a rollout", 
   expect(legacySize("small-9")).toBe("small");
   expect(legacySize("compact-14")).toBe("big");
   expect(legacySize("medium")).toBe("big");
+});
+
+it("uses the project for a cold or expired agent but not for a measured compact agent", () => {
+  vi.useFakeTimers();
+  const kv = storage();
+  const next = () => {
+    const { size: own, measured } = rememberedSize(kv);
+    return preferredSize({ own, measured, project: "big-14" });
+  };
+  expect(next()).toBe("big-14");
+  rememberSize(kv, { ...reading("silent"), measured: false });
+  expect(next()).toBe("big-14");
+  rememberSize(kv, reading("light"));
+  expect(next()).toBe("compact-14");
+  rememberSize(kv, reading("heavy", "small-9"));
+  expect(next()).toBe("small-14");
+  vi.setSystemTime(Date.now() + OUTGROWN_FOR_MS);
+  expect(next()).toBe("big-14");
+});
+
+it("restores project warnings after distinct OOM runs, not repeated samples of one kill", () => {
+  vi.useFakeTimers();
+  const kv = storage();
+  const miss = (run: string) => rememberSize(kv, { ...reading(run, "small-9"), oom: true }, child);
+  const next = () => {
+    const { size: project, repeatedOom } = rememberedSize(kv, root);
+    return preferredSize({ own: "compact", measured: true, project, repeatedOom });
+  };
+  rememberSize(kv, reading("project peak", "big"), child);
+  miss("first");
+  miss("first");
+  expect(next()).toBe("compact-12");
+  miss("second");
+  expect(next()).toBe("big");
+  expect(rememberedSize(kv, { ...child, repo: "other" }).repeatedOom).toBe(false);
+  vi.setSystemTime(Date.now() + 3 * 24 * 60 * 60 * 1000);
+  expect(next()).toBe("compact-12");
 });

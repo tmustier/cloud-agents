@@ -67,8 +67,8 @@ import { parseUsage, READ_USAGE } from "./sandbox-usage";
 import { longestSleep, USUAL_SLEEP } from "./cost-settings";
 import type { SandboxSleep } from "./cost-settings";
 import type { SandboxEvent, SandboxStart, StartStage, WakeReason } from "./sandbox-usage";
-import { adaptive, allocation, larger, needs } from "./sandbox-size";
-import type { Size, SizeSample } from "./sandbox-size";
+import { adaptive, allocation, larger, needs, preferredSize } from "./sandbox-size";
+import type { PreferredSize, SizeSample } from "./sandbox-size";
 import { IMAGE, READY, ENVIRONMENT_HOST, CA } from "./sandbox-machine";
 import type { MachineNetwork, SandboxMachine } from "./sandbox-machine";
 export { CA, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox-machine";
@@ -419,7 +419,7 @@ function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
 }
 
 type SizeMemory = {
-  preferred: () => Promise<{ own: Size; project?: Size }>;
+  preferred: () => Promise<PreferredSize>;
   remember: (sample: SizeSample) => Promise<void>;
 };
 
@@ -1401,6 +1401,7 @@ export class Sandbox {
           run: `${this.#agentId}:${this.#startedAt}`,
           size: need.size,
           measured: usage.peakAnon > 0 || usage.oomKills > 0,
+          ...(usage.oomKills > 0 && need.moveTo && { oom: true }),
         });
       }
     } catch (error) {
@@ -1930,12 +1931,12 @@ CHECK`);
         if (this.#machine.memoryTier) {
           preferred = await this.#size.preferred();
           if (!hasLostWork || !this.#machine.paused) {
-            target = larger(preferred.own, preferred.project ?? "compact");
+            target = preferredSize(preferred);
           }
           this.#running = minimum;
         } else if (this.managedNetwork && adaptive(minimum)) {
           preferred = await this.#size.preferred();
-          this.#running = larger(minimum, larger(preferred.own, preferred.project ?? "compact"));
+          this.#running = larger(minimum, preferredSize(preferred));
           target = this.#running;
         } else {
           this.#running = minimum;

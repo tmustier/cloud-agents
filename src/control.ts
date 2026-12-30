@@ -191,7 +191,7 @@ import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
-import type { Size, SizeSample } from "./sandbox-size";
+import type { SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
@@ -4788,8 +4788,14 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
-  sandboxSize(repo: string, child?: boolean): Size {
-    const size = rememberedSize(this.ctx.storage.kv, { repo, child: child ?? false });
+  sandboxSize(repo: string, child?: boolean, withPressure = false) {
+    const { size, repeatedOom } = rememberedSize(this.ctx.storage.kv, {
+      repo,
+      child: child ?? false,
+    });
+    if (withPressure) {
+      return { project: size, repeatedOom };
+    }
     return child === undefined ? legacySize(size) : size;
   }
 

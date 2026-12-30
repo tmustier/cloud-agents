@@ -1478,6 +1478,18 @@ describe("workspace backups", () => {
     expect(state.events.find((e) => e.event === "sandbox_usage")).not.toHaveProperty("moveTo");
   });
 
+  it("keeps a measured agent's RAM and its project's disk, respecting the machine minimum", async () => {
+    const { sandbox, state } = setUp({
+      instance: "small",
+      size: {
+        preferred: async () => ({ own: "compact", measured: true, project: "big-14" }),
+        remember: async () => {},
+      },
+    });
+    await sandbox.ready();
+    expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 3072, diskMb: 14_000 }]);
+  });
+
   it("prices a disk-heavy project by the actual shape after a restart", async () => {
     const { sandbox, state, restart } = setUp({
       instance: "compact",
