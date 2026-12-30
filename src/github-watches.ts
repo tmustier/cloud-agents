@@ -58,7 +58,7 @@ type WatchRow = {
 export class GitHubWatches extends LifecycleCapability {
   readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: SqlStorage;
-  readonly #token: () => string | undefined;
+  readonly #token: (repo?: string) => string | undefined;
   /** Where GitHub sends deliveries. */
   readonly #address: () => string;
   readonly #closed: (repo: string, number: number, closure: PullClosure) => Promise<void>;
@@ -68,7 +68,7 @@ export class GitHubWatches extends LifecycleCapability {
 
   constructor(
     sql: SqlStorage,
-    token: () => string | undefined,
+    token: (repo?: string) => string | undefined,
     address: () => string,
     closed: (repo: string, number: number, closure: PullClosure) => Promise<void>,
     hear: (agentId: string, id: string, text: string) => Promise<void>,
@@ -574,7 +574,8 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   #send(method: string, path: string, body?: JsonObject): Promise<Response> {
-    const token = this.#token();
+    const repo = /^\/repos\/([^/]+\/[^/]+)(?:\/|$)/.exec(path)?.[1];
+    const token = this.#token(repo);
     if (token === undefined) {
       throw new Error("Your owner hasn't connected GitHub.");
     }

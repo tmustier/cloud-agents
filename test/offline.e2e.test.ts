@@ -54,6 +54,28 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+const EXPIRES_AS_REPLACED = `
+  const { setTimeout: later, clearTimeout: forget } = window;
+  const notice = () => document.querySelector(".toasts")?.textContent ?? "";
+  const waiting = new Map();
+  let held = 0;
+  window.replaced = 0;
+  window.setTimeout = (run, ms, ...rest) => {
+    if (ms !== 5000 || notice() === "") return later(run, ms, ...rest);
+    waiting.set(--held, { run, of: notice() });
+    return held;
+  };
+  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
+  new MutationObserver(() => {
+    for (const [timer, { run, of }] of waiting) {
+      if (notice() === "" || notice() === of) continue;
+      waiting.delete(timer);
+      window.replaced++;
+      run();
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+`;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
   Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
@@ -942,6 +964,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await settings.during(async () => {
       await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
       await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      await settings.until(`(${settingsRow("Do it myself")}.click(), true)`);
       await settings.shows("Client secret");
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
@@ -1071,6 +1095,29 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await gmailIs({ sender: null });
     expect((await gmailCalls()).at(-1)).toMatchObject({ action: "revoked" });
     await worker.api("DELETE", "/connectors/gmail");
+  });
+
+  it("has an agent make the app for a Gmail account that needs one, from Settings", async () => {
+    await setUpGmail("gmail-alt", { account: "alt" }, {});
+    const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Sign in")}.click(), true)`);
+      await settings.shows("Have an agent set it up");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "set-up-by-agent.png"), await settings.page.picture());
+      }
+      await settings.until(`(${settingsRow("Have an agent set it up")}.click(), true)`);
+      await settings.until(`location.pathname.startsWith("/a/")`);
+      await settings.shows("Connect gmail-alt for my agents");
+      const { value } = await settings.page.run(`location.pathname.split("/")[2]`);
+      expect(await rows("/agents")).toContainEqual(
+        expect.objectContaining({ id: value, sandboxProvider: "cloudflare" }),
+      );
+    });
+    const steps = await start('/connect_account {"connector":"gmail-alt","for":"agents"}');
+    await says(steps, "assistant", "a schedule run a script every 3 minutes");
+    await worker.api("DELETE", "/connectors/gmail-alt");
   });
 
   it("lets an agent ask its owner to sign in from a card, and shows both what was allowed", async () => {
@@ -1245,6 +1292,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until } = await openPage("/settings/connections", { width: 402, height: 874 });
     await until(`(${settingsRow("Gmail")}.click(), true)`);
     await until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+    await until(`(${settingsRow("Do it myself")}.click(), true)`);
     const field = `[...document.querySelectorAll("label")].find((one) => one.innerText.startsWith("Client ID"))?.querySelector("input")`;
     await until(`${field} !== undefined && (${field}.focus(), true)`);
     await page.type("506-typed-by-hand");
@@ -3966,6 +4014,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const Real = window.WebSocket;
         window.clicks = [];
         window.commits = [];
+        window.keys = [];
         window.copies = [];
         window.WebSocket = class extends EventTarget {
           static OPEN = 1;
@@ -3995,6 +4044,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               const record = new DataView(frame);
               if (record.getUint8(1) === 1) this.at = [4,8].map(offset => record.getUint32(offset,true) / 65535);
               if (record.getUint8(1) === 2 && record.getUint8(2) === 1) clicks.push(this.at);
+              if (record.getUint8(1) === 4 && record.getUint8(2) === 1) keys.push(record.getUint32(4,true));
             } else if (frame.startsWith('{')) {
               const data = JSON.parse(frame);
               if (data.type === 'text' && data.action === 'commit') commits.push(data.text);
@@ -4070,8 +4120,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
         clipboardData.setData('text/plain', 'sample-Ù');
         document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable:true}));
       })()`);
-      expect((await page.run("document.activeElement.value")).value).toBe("");
+      expect((await page.run("document.activeElement.value")).value).toBe("sample-Ù");
       expect((await page.run("commits.at(-1)")).value).toBe("sample-Ù");
+      // What iOS 27 does to fill a password: keys, the whole text if the field lacks it, then the value itself.
+      const filled = await page.run(`(() => {
+        const field = document.activeElement;
+        const before = commits.length;
+        const seen = [];
+        const sent = () => seen.push([field.value, keys.splice(0), commits.splice(before)]);
+        const insert = data => field.dispatchEvent(new InputEvent('beforeinput', {data, inputType:'insertText', cancelable:true}));
+        const put = data => { field.value = data; field.dispatchEvent(new InputEvent('input', {data, inputType:'insertText'})); };
+        const again = () => { field.blur(); field.focus(); grant(); keys.length = 0; };
+        again();
+        for (const key of ['q','w']) for (const type of ['keydown','keyup'])
+          field.dispatchEvent(new KeyboardEvent(type, {key, code:'Key' + key.toUpperCase(), cancelable:true}));
+        sent();
+        put('qw');
+        sent();
+        put('q7-Ù');
+        sent();
+        again();
+        sent();
+        insert('kiwi42');
+        put('kiwi42');
+        sent();
+        return seen;
+      })()`);
+      expect(filled.value).toEqual([
+        ["qw", [16, 17], []],
+        ["qw", [], []],
+        ["q7-Ù", [14], ["7-Ù"]],
+        ["", [], []],
+        ["kiwi42", [], ["kiwi42"]],
+      ]);
       await page.run(
         `navigator.clipboard.readText = () => new Promise(resolve => { window.finishPaste = resolve })`,
       );
@@ -5958,6 +6039,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("Water the plants");
       await shows("Every 10 hours");
       await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      const phone = await openPage("/focus", { width: 402, height: 780 });
+      await phone.during(async () => {
+        await phone.page.run(
+          `window.slid = 0; document.addEventListener("scroll", () => { slid = Math.max(slid, document.querySelector("main").scrollLeft); }, true)`,
+        );
+        const goTo = async (path: string) => {
+          await phone.press("main > .place [data-menu-button]");
+          await phone.until(
+            `document.querySelector("main").dataset.menu === "open" && document.querySelector("main > .place").getAnimations().length === 0`,
+          );
+          await phone.press(`.place-menu a[href="${path}"]`);
+          await phone.until(
+            `location.pathname === "${path}" && document.querySelector("main > .place").getBoundingClientRect().left === 0`,
+          );
+        };
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        await goTo("/focus");
+        // Its code is there by now, so that the timeline comes while the screen is still on its way in.
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        expect(
+          (await phone.page.run("Math.max(slid, document.querySelector('main').scrollLeft)")).value,
+        ).toBe(0);
+      });
+      await phone.page.close();
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");
@@ -6306,7 +6413,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         '{"speed":1.2}',
       );
       await pick("Light");
-      await background("rgb(255, 247, 238)");
+      await background("rgb(248, 250, 254)");
       await open(`/a/${id}`);
       await saysScheme("light");
       await open("/settings/appearance");
@@ -7555,7 +7662,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(atStart);
 
       await flick(150, 330, y);
-      await flick(60, 330, y);
+      await flick(150, 330, y);
+      expect((await page.run("window.landings")).value).toHaveLength(4);
       await until(
         `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--room-start") === "0px"`,
       );
@@ -7577,7 +7685,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has the cloud heave at a phone's list for as long as a finger keeps it pulled down", async () => {
+  it("has the cloud tug at a list's first heading for as long as a finger pulls the other way", async () => {
     await start("Mend the fence");
     const { page, until, during } = await openThreads();
     /** Chrome's lists don't bounce as those of an iPhone do. */
@@ -7595,29 +7703,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
           bubbles: true, changedTouches: [at], touches: ${kind === "touchend" ? "[]" : "[at]"},
         }));
       })()`);
-    const heaves = (isSo: boolean) =>
+    const tugs = (isSo: boolean) =>
       until(
-        `document.querySelector(".list > .scroll").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
+        `document.querySelector(".group h2 button").getAnimations().some((one) => one.effect.getTiming().iterations === Infinity) === ${isSo}`,
       );
-    const holds = (visibility: string) =>
-      until(`getComputedStyle(document.querySelector(".hold")).visibility === "${visibility}"`);
+    const isOut = (isSo: boolean) =>
+      until(
+        `getComputedStyle(document.querySelector(".pulled > div")).visibility === "${isSo ? "visible" : "hidden"}"`,
+      );
     await during(async () => {
       await until(`${rowNamed("Mend the fence")} !== undefined`);
-      await holds("hidden");
+      await isOut(false);
       await finger("touchstart");
       await pull(40);
-      await heaves(false);
+      await isOut(true);
+      await tugs(false);
       await pull(120);
-      await holds("visible");
-      await heaves(true);
+      await tugs(true);
       await finger("touchend");
-      await heaves(false);
+      await tugs(false);
       await pull(0);
-      await holds("hidden");
+      await isOut(false);
       await pull(120);
-      await heaves(false);
+      await tugs(false);
       await pull(0);
-      await until(`document.querySelector(".list[data-pulled]") === null`);
+      await isOut(false);
     });
   });
 
@@ -7667,6 +7777,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.mics.push(...stream.getTracks());
           return stream;
         };
+        ${EXPIRES_AS_REPLACED}
       })()`);
 
       await pull();
@@ -7707,6 +7818,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
+      await until("window.replaced === 1");
       await shows("I didn’t hear anything, so no agent started.");
       await isGone();
 
@@ -7863,6 +7975,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
+    const id = await start(
+      ask({
+        question: "Add a key for the test?",
+        secret: { name: "FOCUS_REPLY_KEY", kind: "env" },
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const nextAsk = ask({
+      question: "Try another route?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    });
+    await during(async () => {
+      await shows("Add a key for the test?");
+      await press(".focus-card .reply-line");
+      await write(nextAsk);
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", nextAsk);
+      await shows("Try another route?");
+      await until(`document.querySelector(".focus-card .reply-line") !== null`);
+    });
   });
 
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
@@ -9051,14 +9190,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(`document.querySelector(".chat .said") !== null`);
         await page.run("history.back()");
         await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
-        const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
-        await until(withDoneOpen(`${row} !== null`));
-        const slide = await page.run(`(async () => {
+        const observe = withDoneOpen(`(async () => {
+          const row = document.querySelector('a[data-agent="${id}"]${LIVE}');
+          if (row === null) return false;
           const style = document.createElement("style");
           style.textContent = "html[data-nav] main > :is(.agent, .list) { " +
             "animation-duration: 10s !important; animation-timing-function: linear !important; }";
           document.head.append(style);
-          ${row}.click();
+          row.click();
           await new Promise(requestAnimationFrame);
           const chat = document.querySelector("main > .agent");
           const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
@@ -9074,7 +9213,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
           }
           return state;
         })()`);
-        expect(slide.value).toEqual([true, "running", "forward"]);
+        const slide = await vi.waitUntil(async () => (await page.run(observe)).value, WAIT);
+        expect(slide).toEqual([true, "running", "forward"]);
         if (end === "caught") {
           const began = Date.now();
           await page.touch("touchStart", 240, 400, began);

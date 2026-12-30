@@ -34,12 +34,17 @@ function asksOf(
           : [],
       );
     case "failure":
-      return [{ key: `${agent.id} failure`, kind: "failure" }];
+      return [{ key: `${agent.id} failure ${agent.needsAt ?? 0}`, kind: "failure" }];
     case "question": {
       const asks = agent.asks ?? [];
       return asks.length === 0
         ? [{ key: `${agent.id} said ${agent.saidThrough ?? 0}`, kind: "said" }]
-        : [{ key: `${agent.id} asks`, kind: "questions" }];
+        : [
+            {
+              key: `${agent.id} asks ${asks.map(({ id }) => id).join(" ")}`,
+              kind: "questions",
+            },
+          ];
     }
   }
 }

@@ -3,7 +3,7 @@
 const CACHE = "page";
 /** What the Worker answers with the page (`src/web.ts`). */
 const PAGE =
-  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|portal\/\d{1,5}))?$)/;
+  /^\/(?:$|new$|focus$|archive$|scheduled$|standing$|cost$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|agents|portal\/\d{1,5}|file\/[\w-]{1,100}))?$)/;
 
 const MATCH = { ignoreSearch: true, ignoreVary: true };
 const kept = async (path) => (await caches.open(CACHE)).match(path, MATCH);

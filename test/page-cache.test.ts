@@ -99,7 +99,7 @@ it("opens Cost offline and verifies an unchanged install once without rewriting 
   expect(calls.splice(0)).toEqual(["open", "match /", "keys"]);
   expect(await refresh(page)).toBe(page);
   expect(calls).toEqual(["open", "match /", "keys"]);
-  for (const path of [...Object.values(PLACE_PATHS), "/a/a1/agents", "/cost"]) {
+  for (const path of [...Object.values(PLACE_PATHS), "/a/a1/agents", "/a/a1/file/f1", "/cost"]) {
     expect(webRequest(new URL(path, origin))).toEqual({ kind: "page" });
     expect(await open(path)).toBe(page);
   }

@@ -23,6 +23,7 @@ const cards = (agents: ReadonlyArray<AgentRow>, approvals: ReadonlyArray<Approva
   focusOf(sectionsOf(agents, NOW), approvals, NOW).map(
     ({ kind, agent: one }) => `${one.id} ${kind}`,
   );
+const keyOf = (one: AgentRow) => focusOf(sectionsOf([one], NOW), [], NOW)[0]?.key;
 
 describe("Focus", () => {
   it("shows what waits for its owner before what came of the rest, and nothing else", () => {
@@ -53,6 +54,27 @@ describe("Focus", () => {
         agent("helper", { parentId: "head", needsYou: "question" }),
       ]),
     ).toEqual(["helper said"]);
+  });
+
+  it("gives new questions and failures distinct card keys", () => {
+    expect(
+      keyOf(
+        agent("a", {
+          needsYou: "question",
+          asks: [{ id: "q1", question: "Sign in?", options: [] }],
+        }),
+      ),
+    ).not.toBe(
+      keyOf(
+        agent("a", {
+          needsYou: "question",
+          asks: [{ id: "q2", question: "Sign in again?", options: [] }],
+        }),
+      ),
+    );
+    expect(keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 1 }))).not.toBe(
+      keyOf(agent("a", { status: "failed", needsYou: "failure", needsAt: 2 })),
+    );
   });
 });
 

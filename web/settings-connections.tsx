@@ -171,6 +171,7 @@ export function Connections({
   const appForm = (row: { id: string; service: string }) =>
     needed?.id === row.id && (
       <OwnAppForm
+        id={row.id}
         needed={needed.app}
         typed={typedFor(row.id, "agents")}
         onType={(app) => keepUnsentApp({ ...row, purpose: "agents", setup: needed.app, app })}
@@ -222,7 +223,7 @@ export function Connections({
                   }
                   onClose={close}
                 />
-              ) : (
+              ) : needed?.id === row.id ? null : (
                 <>
                   {problemOf(row) !== stateOf(row) && <p className="quiet">{problemOf(row)}</p>}
                   <Unfinished
@@ -435,6 +436,7 @@ function Sender({
   if (setup !== undefined) {
     return (
       <SenderForm
+        id={id}
         setup={setup}
         typed={typedFor(id, "send")}
         onType={(app) => keepUnsentApp({ id, purpose: "send", setup, app })}

@@ -54,7 +54,10 @@ async function page(change?: "hooks.ts" | "page.css") {
     expect(index).toBeGreaterThan(cloud);
     expect(index).toBeLessThan(script);
   }
-  expect(html.slice(cloud, script)).toContain('src="data:image/svg+xml');
+  const picture = /src="(data:image\/svg\+xml,[^"]+)"/.exec(html.slice(cloud, script))?.[1];
+  const colours = /--cloud:([^;}]+)/.exec(html)?.[1]?.match(/#[\da-f]{6}/gi);
+  expect(colours).toHaveLength(2);
+  expect(decodeURIComponent(picture ?? "").match(/#[\da-f]{6}/gi)).toEqual(colours);
   const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1]?.split(" ") ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(

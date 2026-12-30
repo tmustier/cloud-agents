@@ -3,6 +3,16 @@ import styles from "./desktop-keyboard.module.css";
 import type { Point } from "./desktop-two-fingers.ts";
 import type { InputController, InputState } from "./vendor/waymote/waymote.js";
 
+/** Whether a key only adds or removes a character at the end, so that it is still known what the remote field got. */
+function isTyping({ key, ctrlKey, metaKey, altKey }: KeyboardEvent): boolean {
+	return (
+		!ctrlKey &&
+		!metaKey &&
+		!altKey &&
+		(key.length === 1 || ["Backspace", "Shift", "CapsLock", "Unidentified", "Process", "Dead"].includes(key))
+	);
+}
+
 /** A phone keyboard and its native paste target. The desktop's video has no local editable elements. */
 export class DesktopKeyboard {
 	readonly element = document.createElement("input");
@@ -14,6 +24,9 @@ export class DesktopKeyboard {
 	#request = 0;
 	#focusOnClick = false;
 	#pending = "";
+	/** What the desktop got through this field since it was focused. An iPhone fills a password again when the field lacks it. */
+	#held = "";
+	#sticky: InputState["stickyModifiers"] | undefined;
 	#state: InputState["state"] = "idle";
 
 	constructor(canvas: HTMLCanvasElement, input: InputController, hint = "Hold here, then choose Paste") {
@@ -54,7 +67,7 @@ export class DesktopKeyboard {
 			options,
 		);
 		const key = (event: KeyboardEvent) => {
-			if (event.key === "Tab" || event.key === "Enter" || event.key === "Escape") this.cancel();
+			if (!isTyping(event) || this.#sticky?.length) this.cancel();
 			else this.#request++;
 		};
 		canvas.addEventListener("keydown", key, options);
@@ -73,17 +86,11 @@ export class DesktopKeyboard {
 			(event) => {
 				this.#request++;
 				if (event.isComposing) return;
-				if (event.inputType === "insertFromPaste" || event.inputType === "insertReplacementText") {
-					const text = event.dataTransfer?.getData("text/plain") || event.data;
-					if (text && event.cancelable) {
-						event.preventDefault();
-						this.#insert(text);
-					}
-				} else if (event.inputType === "deleteContentBackward") {
+				if (event.inputType === "deleteContentBackward") {
 					event.preventDefault();
-					if (this.#pending) this.#pending = Array.from(this.#pending).slice(0, -1).join("");
-					else this.#input.tapKey(14);
-				}
+					this.#erase(1);
+					this.#hold(Array.from(this.#held).slice(0, -1).join(""));
+				} else if (this.#sticky?.length) this.#hold("");
 			},
 			options,
 		);
@@ -91,12 +98,42 @@ export class DesktopKeyboard {
 			"input",
 			(event) => {
 				if (event instanceof InputEvent && event.isComposing) return;
-				const text = element.value;
-				element.value = "";
+				const had = Array.from(this.#held);
+				const has = Array.from(element.value);
+				const same = had.findIndex((character, index) => character !== has[index]);
+				const kept = same < 0 ? had.length : same;
+				this.#erase(had.length - kept);
+				this.#hold(had.slice(0, kept).join(""));
+				const text = has.slice(kept).join("");
 				if (text) this.#insert(text);
 			},
 			options,
 		);
+	}
+
+	/** Call once Waymote listens to the field. It cancels what it sends to the desktop and empties the field. */
+	attached(): void {
+		if (!this.#touch) return;
+		const { element } = this;
+		const options = { signal: this.#events.signal };
+		element.addEventListener(
+			"keydown",
+			(event) => {
+				if (!event.defaultPrevented || !isTyping(event)) return;
+				if (event.key === "Backspace") this.#hold(Array.from(this.#held).slice(0, -1).join(""));
+				else if (event.key.length === 1) this.#hold(this.#held + event.key);
+			},
+			options,
+		);
+		element.addEventListener(
+			"beforeinput",
+			(event) => {
+				if (event.isComposing || event.inputType !== "insertText") return;
+				this.#hold(event.defaultPrevented ? this.#held + (event.data ?? "") : this.#held);
+			},
+			options,
+		);
+		element.addEventListener("compositionend", () => this.#hold(""), options);
 	}
 
 	watch(socket: WebSocket): void {
@@ -123,8 +160,9 @@ export class DesktopKeyboard {
 		if (!this.#focusOnClick) this.element.focus({ preventScroll: true });
 	}
 
-	state({ state }: InputState): void {
+	state({ state, stickyModifiers }: InputState): void {
 		this.#state = state;
+		this.#sticky = stickyModifiers;
 		if (state === "active") this.#flush();
 		else if (state !== "requesting") this.cancel();
 	}
@@ -140,13 +178,30 @@ export class DesktopKeyboard {
 		}
 		if (request !== this.#request || document.activeElement !== this.element) return;
 		if (text) this.#insert(text);
-		else this.element.dataset.paste = "";
+		else this.#askToPaste();
+	}
+
+	#hold(text: string): void {
+		this.#held = text;
+		if (this.element.value !== text) this.element.value = text;
+	}
+
+	#askToPaste(): void {
+		this.#hold("");
+		this.element.dataset.paste = "";
+	}
+
+	#erase(count: number): void {
+		const waiting = Array.from(this.#pending);
+		const unsent = Math.min(count, waiting.length);
+		this.#pending = waiting.slice(0, waiting.length - unsent).join("");
+		for (let left = count - unsent; left > 0; left--) this.#input.tapKey(14);
 	}
 
 	#insert(text: string): void {
 		this.#request++;
-		this.element.value = "";
 		delete this.element.dataset.paste;
+		this.#hold(this.#held + text);
 		this.#pending += text;
 		this.#flush();
 	}
@@ -155,7 +210,7 @@ export class DesktopKeyboard {
 		if (!this.#pending) return;
 		if (!this.#input.commitText(this.#pending)) {
 			if (this.#state === "requesting") return;
-			this.element.dataset.paste = "";
+			this.#askToPaste();
 		}
 		this.#pending = "";
 	}
@@ -164,7 +219,7 @@ export class DesktopKeyboard {
 		this.#request++;
 		this.#focusOnClick = false;
 		this.#pending = "";
-		this.element.value = "";
+		this.#hold("");
 		delete this.element.dataset.paste;
 	}
 
