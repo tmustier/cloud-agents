@@ -712,11 +712,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return isJsonObject(json) ? json : {};
   };
   const app = { id: "offline-app", secret: "offline-secret" };
-  const signInGmail = async ({ authUrl }: JsonObject, code = "offline") => {
+  const signInGmail = async ({ authUrl }: JsonObject, code = "offline", through = app) => {
     const address = new URL(String(authUrl));
     expect(address.origin).toBe("https://accounts.google.com");
     const asked = address.searchParams;
-    expect(asked.get("client_id")).toBe(app.id);
+    expect(asked.get("client_id")).toBe(through.id);
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("scope")).toContain("gmail.compose");
     const state = encodeURIComponent(asked.get("state") ?? "");
@@ -1167,7 +1167,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("tells agents and their owner when one of two accounts doesn't work, and mends it with one press", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await gmailIs({ sender: null });
-    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", account: "alt" });
+    const alt = { account: "alt" };
+    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", ...alt });
     const altIs = async (row: JsonObject) =>
       vi.waitFor(async () => {
         expect(await rows("/connectors")).toContainEqual(
@@ -1202,8 +1203,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await settingsShow("Sign in", "its sign-in was never finished", "alt-unfinished.png");
 
     const question = "Sign in to your other Gmail?";
+    const signIn = ask({ question, connect: { connector: "gmail-alt", for: "agents" } });
+    // Google refuses the first account's app here, and doesn't come back to say so.
+    await says(await start(signIn), "assistant", "gmail-alt needs an app first");
+    expect(await setUpGmail("gmail-alt", alt, { app: "other" })).toHaveProperty("authUrl");
+    await says(await start(signIn), "assistant", "gmail-alt needs an app first");
+    expect(await setUpGmail("gmail-alt", alt, {})).toMatchObject({ needsApp: { hasOther: true } });
+    const altApp = { ...app, id: "offline-alt" };
+    expect(await setUpGmail("gmail-alt", alt, { app: altApp })).toHaveProperty("authUrl");
     await worker.api("POST", `/agents/${id}/messages`, {
-      text: ask({ question, connect: { connector: "gmail-alt", for: "agents" } }),
+      text: signIn,
     });
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
@@ -1227,7 +1236,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await chat.until(`location.hash === "#to-google"`);
       const { value } = await chat.page.run("window.signIn.authUrl");
-      await signInGmail({ authUrl: String(value) });
+      await signInGmail({ authUrl: String(value) }, "offline", altApp);
     });
     const press = async () => {
       const of = { agent: id, for: "agents" };
@@ -1240,7 +1249,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "tool result", "- gmail-alt__list_labels");
     await vi.waitFor(async () => expect(await lastResult(id)).toContain("list_labels"), WAIT);
 
-    await signInGmail(await press(), "ended");
+    await signInGmail(await press(), "ended", altApp);
     await altIs({ state: "ready" });
     const late = await start(labels);
     await says(late, "tool error", "the service ended the sign-in");
@@ -1248,7 +1257,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
     await says(late, "tool result", "gmail-alt: Not working now: The service ended the sign-in");
     await settingsShow("Sign in again", "The service ended the sign-in", "alt-ended.png");
-    await signInGmail(await press());
+    await signInGmail(await press(), "offline", altApp);
     await altIs({ state: "ready" });
     await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
     await says(late, "tool result", "- gmail-alt__list_labels");
@@ -3859,7 +3868,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const opened = await openPage("/archive", size);
     await opened.press(".place .cloud-button");
     await opened.press('.place-menu a[href="/"]');
-    await opened.until(`location.pathname === "/" && document.querySelector(".place") === null`);
+    await opened.until(
+      `location.pathname === "/" && document.querySelector(".place") === null && document.querySelector("main > .list")?.getBoundingClientRect().left === 0`,
+    );
     return opened;
   };
 
@@ -4186,10 +4197,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await page.touch("touchStart", 20.8, 41);
       await page.touch("touchEnd");
-      await until(
-        `document.elementFromPoint(237.69, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
-      );
-      await page.touch("touchStart", 237.69, 41);
+      await until(`(() => {
+        const button = document.querySelector('${menu}');
+        if (button === null || button.ariaExpanded !== "true") return false;
+        const { left, width } = button.getBoundingClientRect();
+        return left > 60 && left + width < 300;
+      })()`);
+      const { value: midX } = await page.run(`(() => {
+        const { left, width } = document.querySelector('${menu}').getBoundingClientRect();
+        return left + width / 2;
+      })()`);
+      expect(
+        (
+          await page.run(
+            `document.elementFromPoint(${Number(midX)}, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
+          )
+        ).value,
+      ).toBe(true);
+      await page.touch("touchStart", Number(midX), 41);
       await page.touch("touchEnd");
       await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
     });
@@ -4225,6 +4250,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
 
       const scheduledY = await rowY("/scheduled");
+      await until(
+        `(() => { const box = document.querySelector(".list .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
       const { value: btn } = await page.run(`(() => {
         const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -4266,6 +4294,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       // The browser's click of that tap comes once the menu lies under the finger.
       await until("window.clicks === 1");
       expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
+      await until(`document.querySelector("main > .place").getBoundingClientRect().left > 120`);
       await page.touch("touchStart", 120, archiveY);
       for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
         await page.touch("touchMove", 120, y);
@@ -9117,7 +9146,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
     const open = async () => {
       await phone.page.run("history.forward()");
-      await phone.until(`document.querySelector(".chat pre") !== null`);
+      await phone.until(`document.querySelector(".chat pre") !== null &&
+        document.querySelector("main > .agent")?.contains(document.elementFromPoint(4, 400)) === true`);
     };
     const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
     const short: Array<[number, number]> = [
@@ -9151,6 +9181,64 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it.each(["cancelled", "caught"])(
+    "keeps the first frame of a phone slide and follows the animation until it is %s",
+    async (end) => {
+      const id = await start("A long chat");
+      await says(id, "assistant", "You said: A long chat");
+      const { page, during, openRow, until } = await openThreads();
+      await during(async () => {
+        await page.enableTouch();
+        await openRow(id);
+        await until(`document.querySelector(".chat .said") !== null`);
+        await page.run("history.back()");
+        await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+        const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
+        await until(withDoneOpen(`${row} !== null`));
+        const slide = await page.run(`(async () => {
+          const style = document.createElement("style");
+          style.textContent = "html[data-nav] main > :is(.agent, .list) { " +
+            "animation-duration: 10s !important; animation-timing-function: linear !important; }";
+          document.head.append(style);
+          ${row}.click();
+          await new Promise(requestAnimationFrame);
+          const chat = document.querySelector("main > .agent");
+          const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
+          const startsAtEdge = chat.getBoundingClientRect().left === chat.offsetWidth;
+          await new Promise(requestAnimationFrame);
+          await new Promise(resolve => setTimeout(resolve, 300));
+          const state = [startsAtEdge, opening.playState, document.documentElement.dataset.nav];
+          if (${end === "caught"}) {
+            opening.pause();
+            opening.currentTime = opening.effect.getTiming().duration / 2;
+          } else {
+            opening.cancel();
+          }
+          return state;
+        })()`);
+        expect(slide.value).toEqual([true, "running", "forward"]);
+        if (end === "caught") {
+          const began = Date.now();
+          await page.touch("touchStart", 240, 400, began);
+          await page.touch("touchMove", 270, 400, began + 100);
+          await page.touch("touchMove", 290, 400, began + 200);
+          expect(
+            await page.run(`(() => {
+              const chat = document.querySelector("main > .agent");
+              return chat.getBoundingClientRect().left - chat.offsetWidth / 2;
+            })()`),
+          ).toEqual({ value: 50 });
+          await page.touch("touchEnd", undefined, undefined, began + 300);
+        }
+        await until(`location.pathname === "/a/${id}" &&
+          document.querySelector("main").dataset.peek === undefined &&
+          document.documentElement.dataset.nav === undefined &&
+          document.documentElement.dataset.fromList === undefined &&
+          document.querySelector("main > .agent").getBoundingClientRect().left === 0`);
+      });
+    },
+  );
+
   it("goes back with a swipe from a chat that a link in it led to again", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");
@@ -9162,9 +9250,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await phone.during(async () => {
       await phone.openRow(id);
       await phone.until(`document.querySelector(${JSON.stringify(link)}) !== null`);
-      const { value: before } = await phone.page.run("history.length");
+      const { value: before } = await phone.page.run(`(() => {
+        const slide = document.querySelector("main > .agent").getAnimations().find(a => a.animationName === "enter-front");
+        if (slide) {
+          slide.pause();
+          slide.currentTime = 0;
+        }
+        return history.length;
+      })()`);
       await phone.press(link);
       expect(await phone.page.run("history.length")).toEqual({ value: before });
+      expect(
+        await phone.page.run(
+          `document.querySelector("main > .agent").getBoundingClientRect().left`,
+        ),
+      ).toEqual({ value: 0 });
       // An entry of its own for the same chat, as an older page left it.
       await phone.page.run(
         `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,

@@ -16,7 +16,7 @@ import { ticks } from "./haptics.ts";
 import { prefersReducedMotion, usePresence } from "./held.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { MenuContext, PlaceBar } from "./menu.tsx";
+import { MenuMoodContext, PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
 import { amissWords, countdown, lineOf, timelineOf, titleOf, whenOf } from "./scheduled.ts";
 import type { Entry, Part, Slot } from "./scheduled.ts";
@@ -102,7 +102,7 @@ export const ScheduledView = deferCovered(
 
 /** The app's one cloud, which flies here from where it was on the screen before. */
 function DayCloud({ ref, isShown }: { ref: RefObject<HTMLSpanElement | null>; isShown: boolean }) {
-  const { mood } = use(MenuContext);
+  const mood = use(MenuMoodContext);
   useFlight(ref, isShown);
   return (
     <span ref={ref} className="day-cloud" data-cloud-home="" aria-hidden="true">

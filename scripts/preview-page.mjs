@@ -2479,6 +2479,9 @@ const READS = {
 };
 const WRITES = {
   skip: (one, { ids }) => {
+    if (!one.asks?.length) {
+      return;
+    }
     one.asks = one.asks.filter(({ id }) => !ids.includes(id));
     if (one.asks.length === 0) {
       one.needsYou = undefined;

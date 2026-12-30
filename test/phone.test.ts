@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
+import { api } from "../web/api.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
 import {
   claimWarmStream,
@@ -311,5 +312,35 @@ describe("chats that are ready before they are opened", () => {
       { id: "working", updatedAt: undefined, isPersisted: false },
       { id: "quiet", updatedAt: 3, isPersisted: false },
     ]);
+  });
+
+  it("does not re-fetch a working agent among the likeliest six at each tool step", async () => {
+    const id = "working-likely-unique";
+    const snapshot = vi.spyOn(api, "snapshot").mockResolvedValue({
+      type: "snapshot",
+      entries: [],
+      live: IDLE,
+    });
+    try {
+      const fetchAll = async (agents: ReadonlyArray<AgentRow>) => {
+        for (const wanted of chatsAhead(agents, undefined, [id])) {
+          await fetchAhead(wanted.id, wanted.updatedAt, wanted.isPersisted);
+        }
+      };
+
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 101 })]);
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 102 })]);
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 103 })]);
+      expect(snapshot).toHaveBeenCalledTimes(1);
+
+      await fetchAll([agent(id, { status: "running", askedAt: 200, updatedAt: 201 })]);
+      expect(snapshot).toHaveBeenCalledTimes(2);
+
+      await fetchAll([agent(id, { status: "idle", askedAt: 200, updatedAt: 205 })]);
+      expect(snapshot).toHaveBeenCalledTimes(3);
+    } finally {
+      snapshot.mockRestore();
+      forgetAll();
+    }
   });
 });

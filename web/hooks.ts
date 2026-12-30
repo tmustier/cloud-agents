@@ -142,37 +142,68 @@ const told = () => {
 };
 arriveAt(location.pathname);
 
-let slideTimer: ReturnType<typeof setTimeout> | undefined;
-// agent-default (not a user rule): 2026-12-27 — duration of the GPU-only mobile navigation slide.
-const NAV_MS = 180;
+let slideFrame: number | undefined;
 // agent-default (not a user rule): 2026-12-27 — coalesce rapid visibilitychange/pageshow/online bursts on mobile resume.
 const SHOWN_COALESCE_MS = 150;
 // agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
 const REOPEN_GUARD_MS = 500;
 
-/** Has the screen that slides in be in its place now, as for a finger that takes hold of it. */
-export function endSlide(): void {
-  clearTimeout(slideTimer);
+/** Ends the slide, returning the distance still to go if a finger took hold of `screen`. */
+export function endSlide(screen?: HTMLElement): number {
+  if (slideFrame === undefined) {
+    return 0;
+  }
+  const left = screen?.getBoundingClientRect().left ?? 0;
+  cancelAnimationFrame(slideFrame);
+  slideFrame = undefined;
   delete document.documentElement.dataset["nav"];
   delete document.documentElement.dataset["fromList"];
+  return left;
+}
+
+function startSlide(): void {
+  const screens = document.querySelectorAll("main > :is(.list, .place, .agent, .chat)");
+  const moves = [...screens]
+    .flatMap((screen) => screen.getAnimations())
+    .filter((move) => "animationName" in move);
+  const entering = moves.find(
+    (move) => move.animationName === "enter-front" || move.animationName === "enter-back",
+  );
+  if (entering === undefined) {
+    endSlide();
+    return;
+  }
+  entering.play();
+  for (const move of moves) {
+    if (move.animationName === "leave-back") {
+      move.play();
+    }
+  }
+  const frame = slideFrame;
+  const done = () => {
+    if (slideFrame === frame) {
+      endSlide();
+    }
+  };
+  void entering.finished.then(done, done);
 }
 
 /** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
 function tell(towards: "forward" | "back", isShown = false, fromList = false): void {
+  endSlide();
   if (isShown || !NARROW.matches || STILL.matches) {
     told();
     return;
   }
   const root = document.documentElement;
-  clearTimeout(slideTimer);
   root.dataset["nav"] = towards;
   if (fromList) {
     root.dataset["fromList"] = "";
-  } else {
-    delete root.dataset["fromList"];
   }
+  slideFrame = requestAnimationFrame(() => {
+    slideFrame = requestAnimationFrame(startSlide);
+  });
   told();
-  slideTimer = setTimeout(endSlide, NAV_MS);
 }
 
 export function go(path: string, replace = false): void {
@@ -196,6 +227,7 @@ export function go(path: string, replace = false): void {
 
 /** Has the screen that shows go on at `path`, without a slide. */
 export function showInstead(path: string): void {
+  endSlide();
   history.replaceState(history.state, "", path);
   told();
 }

@@ -29,7 +29,7 @@ import {
 } from "./icons.tsx";
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
-import { letCloudOut, takeCloudBack } from "./menu-cloud.ts";
+import { cancelScreenSlide, letCloudOut, slideScreenIn, takeCloudBack } from "./menu-cloud.ts";
 import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
@@ -41,15 +41,16 @@ export type MenuPicker = {
   readonly clear: () => void;
 };
 
-/** Whether the menu is open, for the buttons that open it, how the cloud that does looks, and slide-to-select. */
+/** Whether the menu is open, for the buttons that open it, and slide-to-select. */
 export const MenuContext = createContext<{
   isOpen: boolean;
-  mood: Mood;
   picker?: MenuPicker | undefined;
 }>({
   isOpen: false,
-  mood: "glad",
 });
+
+/** How the cloud that opens the menu looks. Kept separate from open state so hidden lists do not re-render on toggle. */
+export const MenuMoodContext = createContext<Mood>("glad");
 
 /** How much there is in each place. */
 export type MenuCounts = { focus: number; threads: number; scheduled: number };
@@ -274,7 +275,7 @@ export function Menu({
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
   return (
     <button type="button" className="menu-cloud" aria-hidden="true" tabIndex={-1} onClick={onPress}>
-      <Cloud mood={use(MenuContext).mood} />
+      <Cloud mood={use(MenuMoodContext)} />
       {needs > 0 && <i />}
     </button>
   );
@@ -412,7 +413,8 @@ export function CloudButton({
   hops?: boolean;
   onPress: () => void;
 }) {
-  const { isOpen, mood } = use(MenuContext);
+  const { isOpen } = use(MenuContext);
+  const mood = use(MenuMoodContext);
   const { button, onPointerDown, onClick } = useMenuButton(onPress);
   const cloud = useRef<HTMLSpanElement>(null);
   useFlight(cloud, isShown);
@@ -529,7 +531,7 @@ function activateMenuItem(item: HTMLElement, close: (isAtOnce?: boolean) => void
  * the place under that. Once revealed, sliding up or down (or holding briefly) highlights an item to enter on release.
  * `isOn` while a place is on top on a phone.
  */
-export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
+export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, place: Place) {
   const [wants, setWants] = useState({ isOpen: false, isAtOnce: false });
   const isOpen = wants.isOpen && isOn;
   if (wants.isOpen && !isOn) {
@@ -574,16 +576,29 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         : undefined,
     [isOn, main, mark, close],
   );
+  const previous = useRef({ isOpen, place });
   useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { isOpen, place };
     if (main.current === null) {
       return;
     }
     if (isOpen) {
+      cancelScreenSlide(main.current);
       letCloudOut(main.current);
     } else {
+      if (wants.isAtOnce) {
+        cancelScreenSlide(main.current);
+      } else if (
+        before.isOpen &&
+        before.place !== place &&
+        (before.place === "threads" || place === "threads")
+      ) {
+        slideScreenIn(main.current);
+      }
       void takeCloudBack(main.current);
     }
-  }, [main, isOpen]);
+  }, [main, isOpen, place, wants.isAtOnce]);
   useEffect(() => {
     const element = main.current;
     if (element === null || !isOn || picker === undefined) {
@@ -607,6 +622,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       }
       activeHold = undefined;
     };
+    let width = 1;
+    let cloud: HTMLElement | null = null;
     const engagePicking = (swipe: Swipe, y: number) => {
       clearHold(swipe);
       swipe.isPicking = true;
@@ -614,12 +631,12 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       delete element.dataset["menuPeek"];
       swipe.screen.style.removeProperty("transition");
       swipe.screen.style.removeProperty("translate");
-      element.style.removeProperty("--menu-out");
+      cloud?.style.removeProperty("--menu-out");
+      cloud = null;
       if (picker.moveTo(y)) {
         tickDrag(swipe.target);
       }
     };
-    let width = 1;
     const stop = followSwipes<Swipe>(element, {
       start: (target) => {
         const wasOpen = latest.current;
@@ -644,6 +661,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         }
         if (element.dataset["menuPeek"] === undefined) {
           width = element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
+          cloud = element.querySelector<HTMLElement>(":scope > .menu-cloud");
+          cancelScreenSlide(element);
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
           swipe.screen.style.transition = "none";
@@ -651,7 +670,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         const from = swipe.wasOpen ? width : 0;
         const out = Math.min(Math.max(from + by, 0), width);
         swipe.screen.style.translate = `${out}px 0`;
-        element.style.setProperty("--menu-out", String(out / width));
+        cloud?.style.setProperty("--menu-out", String(out / width));
         if (!swipe.wasOpen) {
           if (out >= width * FAR) {
             swipe.revealedAt ??= point;
@@ -695,7 +714,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         delete element.dataset["menuPeek"];
         swipe.screen.style.removeProperty("transition");
         swipe.screen.style.removeProperty("translate");
-        element.style.removeProperty("--menu-out");
+        cloud?.style.removeProperty("--menu-out");
+        cloud = null;
         const opens = swipe.wasOpen ? to > -width * FAR : to > width * FAR;
         setWants({ isOpen: opens, isAtOnce: false });
         if (!opens && !swipe.wasOpen) {
@@ -707,8 +727,11 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
       stop();
       clearHold();
       picker.clear();
+      cancelScreenSlide(element);
       delete element.dataset["menuPeek"];
-      element.style.removeProperty("--menu-out");
+      element
+        .querySelector<HTMLElement>(":scope > .menu-cloud")
+        ?.style.removeProperty("--menu-out");
     };
   }, [main, isOn, picker]);
   const toggle = useCallback(

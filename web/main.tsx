@@ -47,7 +47,7 @@ import type { Item } from "./focus.ts";
 import { useMediaAhead } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
-import { Menu, MenuCloud, MenuContext, PlaceShade, useMenu } from "./menu.tsx";
+import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -423,7 +423,7 @@ function Page() {
         ? PLACE_PATHS[under]
         : undefined,
   );
-  const menu = useMenu(main, narrow && !isOver);
+  const menu = useMenu(main, narrow && !isOver, under);
   const working = useMemo(
     () =>
       sections
@@ -440,8 +440,8 @@ function Page() {
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
   const menuState = useMemo(
-    () => ({ isOpen: menu.isOpen, mood, picker: menu.picker }),
-    [menu.isOpen, mood, menu.picker],
+    () => ({ isOpen: menu.isOpen, picker: menu.picker }),
+    [menu.isOpen, menu.picker],
   );
   const placeShown = () => {
     switch (under) {
@@ -489,101 +489,103 @@ function Page() {
     }
   };
   return (
-    <MenuContext value={menuState}>
-      <main
-        ref={main}
-        data-inside={isInside ? "" : undefined}
-        data-over={isOver ? "" : undefined}
-        data-place={under}
-        data-menu={menu.isOpen ? "open" : undefined}
-        data-menu-cut={menu.isAtOnce ? "" : undefined}
-      >
-        <Palette agents={agents ?? []} selected={route.id} />
-        <LaterDialog refresh={refresh} />
-        {narrow && (
-          <>
-            <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
-            <MenuCloud needs={items.length} onPress={menu.toggle} />
-          </>
-        )}
-        {(keepList || under === "threads") && (
-          <AgentList
-            agents={agents}
-            approvals={approvals}
-            models={models}
-            problem={problem}
-            selected={route.id}
-            isInSight={!narrow || !isInside}
-            counts={counts}
-            current={sections}
-            now={now}
-            onMenu={menu.toggle}
-            refresh={refresh}
-          />
-        )}
-        {under !== "threads" && (
-          <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-            <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
-          </div>
-        )}
-        {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
-        {route.id !== undefined && isStarting(route.id) ? (
-          <StartingView id={route.id} task={name} />
-        ) : route.id !== undefined ? (
-          <Suspense
-            fallback={
-              <LoadingView title={name ?? "Agent"}>
-                <div className="rows">
-                  <ChatCover name={name} />
-                </div>
-              </LoadingView>
-            }
-          >
-            <Chat
-              key={route.id}
-              id={route.id}
-              agents={agents ?? []}
-              listPending={agents === undefined && problem === undefined}
-              rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+    <MenuMoodContext value={mood}>
+      <MenuContext value={menuState}>
+        <main
+          ref={main}
+          data-inside={isInside ? "" : undefined}
+          data-over={isOver ? "" : undefined}
+          data-place={under}
+          data-menu={menu.isOpen ? "open" : undefined}
+          data-menu-cut={menu.isAtOnce ? "" : undefined}
+        >
+          <Palette agents={agents ?? []} selected={route.id} />
+          <LaterDialog refresh={refresh} />
+          {narrow && (
+            <>
+              <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
+              <MenuCloud needs={items.length} onPress={menu.toggle} />
+            </>
+          )}
+          {(keepList || under === "threads") && (
+            <AgentList
+              agents={agents}
               approvals={approvals}
               models={models}
-              showChanges={route.changes}
-              showDesktop={route.desktop}
-              showStarted={route.started}
-              portal={route.portal}
-              file={route.file}
+              problem={problem}
+              selected={route.id}
+              isInSight={!narrow || !isInside}
+              counts={counts}
+              current={sections}
+              now={now}
+              onMenu={menu.toggle}
               refresh={refresh}
-              markRead={markRead}
-              onReply={beginReply}
-              onLiveBusy={onLiveBusy}
             />
-          </Suspense>
-        ) : route.models ? (
-          <Suspense fallback={<LoadingView title="Models" />}>
-            <ModelsPage list={{ value: agents, problem }} />
-          </Suspense>
-        ) : route.cost ? (
-          <Suspense fallback={<LoadingView title="Cost" />}>
-            <Cost list={{ value: agents, problem }} />
-          </Suspense>
-        ) : route.settings ? (
-          <Suspense fallback={<LoadingView title="Settings" />}>
-            <Settings part={route.settingsPart} agents={agents} />
-          </Suspense>
-        ) : route.fresh || (!narrow && under === "threads") ? (
-          <Suspense fallback={<LoadingView title="New agent" />}>
-            <NewAgent
-              key={`${route.fresh} ${route.project ?? ""}`}
-              models={models}
-              agents={agents ?? []}
-              checkedStarts={listVersion > 0 && agents !== undefined}
-              project={route.project}
-              onStarted={refresh}
-            />
-          </Suspense>
-        ) : null}
-      </main>
-    </MenuContext>
+          )}
+          {under !== "threads" && (
+            <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
+              <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+            </div>
+          )}
+          {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
+          {route.id !== undefined && isStarting(route.id) ? (
+            <StartingView id={route.id} task={name} />
+          ) : route.id !== undefined ? (
+            <Suspense
+              fallback={
+                <LoadingView title={name ?? "Agent"}>
+                  <div className="rows">
+                    <ChatCover name={name} />
+                  </div>
+                </LoadingView>
+              }
+            >
+              <Chat
+                key={route.id}
+                id={route.id}
+                agents={agents ?? []}
+                listPending={agents === undefined && problem === undefined}
+                rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+                approvals={approvals}
+                models={models}
+                showChanges={route.changes}
+                showDesktop={route.desktop}
+                showStarted={route.started}
+                portal={route.portal}
+                file={route.file}
+                refresh={refresh}
+                markRead={markRead}
+                onReply={beginReply}
+                onLiveBusy={onLiveBusy}
+              />
+            </Suspense>
+          ) : route.models ? (
+            <Suspense fallback={<LoadingView title="Models" />}>
+              <ModelsPage list={{ value: agents, problem }} />
+            </Suspense>
+          ) : route.cost ? (
+            <Suspense fallback={<LoadingView title="Cost" />}>
+              <Cost list={{ value: agents, problem }} />
+            </Suspense>
+          ) : route.settings ? (
+            <Suspense fallback={<LoadingView title="Settings" />}>
+              <Settings part={route.settingsPart} agents={agents} />
+            </Suspense>
+          ) : route.fresh || (!narrow && under === "threads") ? (
+            <Suspense fallback={<LoadingView title="New agent" />}>
+              <NewAgent
+                key={`${route.fresh} ${route.project ?? ""}`}
+                models={models}
+                agents={agents ?? []}
+                checkedStarts={listVersion > 0 && agents !== undefined}
+                project={route.project}
+                onStarted={refresh}
+              />
+            </Suspense>
+          ) : null}
+        </main>
+      </MenuContext>
+    </MenuMoodContext>
   );
 }
 
