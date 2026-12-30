@@ -13,6 +13,7 @@ import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 import { forgetReplies, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
+import { asksSignIn, ConnectCard } from "./connect-card.tsx";
 import { asksSecret, SecretCard } from "./secret-card.tsx";
 import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./shown.ts";
 
@@ -32,16 +33,21 @@ type OpenQuestions = {
   onWords?: ((about: AboutAsk) => void) | undefined;
 };
 
-/** An agent's open questions: the secrets it asks for, each on a form of its own, and the others together. */
+/** An agent's open questions: the secrets and sign-ins it asks for, each on a card of its own, and the others together. */
 export function Questions(props: OpenQuestions) {
   const { agent, onAnswered, leaves = false } = props;
   const asks = agent.asks ?? [];
+  const own = agent.access === undefined ? asks : [];
+  const choices = asks.filter((ask) => !asksSecret(ask) && !asksSignIn(ask));
   return (
     <>
-      {(agent.access === undefined ? asks.filter(asksSecret) : []).map((ask) => (
+      {own.filter(asksSecret).map((ask) => (
         <SecretCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
       ))}
-      <Choices {...props} agent={{ ...agent, asks: asks.filter((ask) => !asksSecret(ask)) }} />
+      {own.filter(asksSignIn).map((ask) => (
+        <ConnectCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
+      ))}
+      <Choices {...props} agent={{ ...agent, asks: choices }} />
     </>
   );
 }

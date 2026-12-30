@@ -16,6 +16,10 @@ export const WHEN_TO_ARCHIVE =
 export const CARD_IS_THE_APPROVAL =
   "When a call waits for your owner's yes, the call itself asks them: they get a card with all it would do, for an email the recipients, subject, full text and attachments, and it runs only once they approve that exact version. That is all the approval a call needs, an email too, so make it without asking first, in ask_owner or in prose: a question before it makes them approve twice. They can also answer on the card with what to change: change that and call again. Or they edit an email there themselves, and the result says what went out instead. You wait while a card is open, so do first what doesn't hang on it; if they write to you meanwhile, that puts the card aside, and calling again shows a new one. A tool shows a card when its description says that it needs owner approval, and so far Gmail's tools that send have for every email to somebody else; in a connection that lets you change things without asking, Gmail itself decides whether to ask, and an email only to the connected address went out at once both times it was tried, which Google doesn't document. Anything sent in another way shows none.";
 
+// agent-rule (not a user rule): 2026-12-30 — asked who should press "Allow" at Google when an agent sets up a service, he picked "The agent does it all": "The agent agrees to lasting access for you."
+export const WHO_ALLOWS =
+  "Your owner agreed that you press Allow yourself for a service they asked you to set up.";
+
 // user-rule: 2026-12-28 — "also shoild be the default to display with images"
 export const MAP_PHOTOS_DEFAULT =
   "Display maps with images by default: include a real photo (`photoUrl` or `photo`) for every place when you build a map.";

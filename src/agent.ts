@@ -194,7 +194,11 @@ import {
 } from "./images";
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
+import { CONNECT_ASK_PARAMETERS } from "./connect-ask";
+import { isPurpose, KEEP_SECRET_TOOL, parseKeeping, PURPOSES } from "./keep-secret";
+import type { Purpose } from "./keep-secret";
 import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
+import type { SignInNews } from "./sign-in-view";
 import { secretsText } from "./secrets";
 import {
   CARD_IS_THE_APPROVAL,
@@ -202,6 +206,7 @@ import {
   SHOW_IT,
   WHEN_TO_ALERT,
   WHEN_TO_ARCHIVE,
+  WHO_ALLOWS,
 } from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
@@ -606,6 +611,20 @@ const fileIdOf = (
   api: Parameters<ToolRegistration["execute"]>[1],
   context: Parameters<ToolRegistration["execute"]>[2],
 ): Promise<string> => api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+
+/** What an agent does first where a service lets nobody in without an app of their own. */
+const appSteps = (
+  { name, redirectUri, setup }: { name: string; redirectUri: string; setup: string },
+  connector: string,
+  purpose: Purpose,
+): string =>
+  [
+    `It goes through an app of your owner's at ${name}, which there isn't yet. To make it:`,
+    `1. Open ${setup} in Chrome, signed in as your owner.`,
+    `2. ${purpose === "send" ? "Make a client for a web application, with the switch for AI agents off, in a project that has the Gmail API turned on" : "Make a client for a web application"}, with this redirect address: ${redirectUri}`,
+    `3. Leave the button that makes it to keep_secret: press "${purpose === "send" ? "Create" : "Continue"}", label "Client secret", app {"connector":"${connector}","for":"${purpose}","idLabel":"Client ID"}.`,
+    "4. Call connect_account again.",
+  ].join("\n");
 
 const failed = (text: string) => ({
   output: [{ type: "text" as const, text }],
@@ -2331,6 +2350,135 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
+  #keepSecretTool(self: string): ToolRegistration {
+    return {
+      ...KEEP_SECRET_TOOL,
+      execute: async (args) => {
+        const keeping = parseKeeping(args);
+        if (keeping instanceof Error) {
+          return toolSays(`${keeping.message} Nothing was pressed.`, true);
+        }
+        const made = await (await this.#control()).keepTicket(self, keeping.to);
+        if ("error" in made) {
+          return toolSays(`${made.error} Nothing was pressed.`, true);
+        }
+        this.ctx.storage.kv.put(TYPED, true);
+        const { ok, said } = await this.sandbox.keepSecret({
+          ...keeping.from,
+          ticket: made.ticket,
+        });
+        return toolSays(said, !ok);
+      },
+    };
+  }
+
+  #connectAccountTool(self: string): ToolRegistration {
+    return {
+      name: "connect_account",
+      description: `Sign in to a service for your owner, so that agents reach it or the emails they approve go out through it: opens the service's sign-in in a new tab of your sandbox's Chrome, through your owner's own app where the service wants one. Without such an app it says how to make it. You go on in the page: the account, what it asks, Allow. ${WHO_ALLOWS} The access lasts until they remove it in Settings. The sign-in itself stays with the platform, and you never see it. Once it worked a message tells you, and your owner sees the account and what was allowed. When the service wants their password or passkey, they can take over in the desktop, or sign in on their own device from the card that \`connect\` in ask_owner gives them.`,
+      parameters: {
+        type: "object",
+        required: ["connector", "for"],
+        properties: {
+          connector: {
+            type: "string",
+            description:
+              "The connection, such as gmail, or a service that isn't connected yet by its ID, such as google-calendar.",
+          },
+          for: {
+            type: "string",
+            enum: [...PURPOSES],
+            description:
+              "agents: the connection whose tools agents use. send: your owner's own Send button at Gmail, through which the emails they approve go out as written.",
+          },
+          again: {
+            type: "boolean",
+            description:
+              "Sign in anew where agents are connected already, such as when the service ended the sign-in. The connection doesn't work until that is done.",
+          },
+        },
+      },
+      execute: async (raw) => {
+        const args = isJsonObject(raw) ? raw : {};
+        const { connector, for: purpose } = args;
+        if (typeof connector !== "string" || !isPurpose(purpose)) {
+          return toolSays("Give connector, and for: agents or send.", true);
+        }
+        const started = await (
+          await this.#control()
+        ).askToSignIn({ agentId: self, where: "desktop" }, connector.trim(), purpose, {
+          isAgain: args["again"] === true,
+        });
+        if ("error" in started) {
+          return toolSays(started.error, true);
+        }
+        if ("isConnected" in started) {
+          return toolSays(`${started.service} is connected already.`);
+        }
+        if ("needsApp" in started) {
+          return toolSays(appSteps(started.needsApp, connector.trim(), purpose));
+        }
+        const { ok, said } = await this.sandbox.openPage(started.authUrl);
+        return ok
+          ? toolSays(
+              `The sign-in to ${started.service} is open in a new tab of Chrome. Pick your owner's account, tick every box it offers and allow it. If it says that the app isn't verified: it is your owner's own, so go on under Advanced. The last page says whether it worked, and a message follows.`,
+            )
+          : toolSays(`The sign-in could not be opened: ${said}`, true);
+      },
+    };
+  }
+
+  /** Fills in what each sign-in that is asked for is about; an Error when there can't be one yet. */
+  async #withServices(asks: Array<Ask> | Error): Promise<Array<Ask> | Error> {
+    if (asks instanceof Error) {
+      return asks;
+    }
+    const filled: Array<Ask> = [];
+    for (const ask of asks) {
+      if (ask.connect === undefined) {
+        filled.push(ask);
+        continue;
+      }
+      const { connector, purpose } = ask.connect;
+      const about = await (await this.#control()).signInAbout(connector, purpose);
+      if ("error" in about) {
+        return new Error(`"${ask.question}": ${about.error}`);
+      }
+      filled.push({ ...ask, connect: { connector, purpose, ...about } });
+    }
+    return filled;
+  }
+
+  /** How a sign-in went that this agent asked for. Its owner sees what was allowed, and the question for it closes. */
+  async hearSignIn(news: SignInNews): Promise<void> {
+    const id = crypto.randomUUID();
+    const from = { id, author: news.service, source: "webhook" as const };
+    if ("problem" in news) {
+      await this.#hear({ ...from, text: `The sign-in didn't work. ${news.problem}` });
+      return;
+    }
+    const { connector, purpose, service, account } = news;
+    const card = await this.#keepFile(this.#selfId(), id, {
+      bytes: new TextEncoder().encode(JSON.stringify(news)),
+      name: `${connector}-${purpose}.sign-in.json`,
+      contentType: uiViewType("sign-in"),
+    });
+    const { kv } = this.ctx.storage;
+    const left = (kv.get<Array<Ask>>("asks") ?? []).filter(
+      ({ connect }) => connect?.connector !== connector || connect.purpose !== purpose,
+    );
+    kv.put<Array<Ask>>("asks", left);
+    const as = account === undefined ? "" : ` as ${account}`;
+    await this.#hear({
+      ...from,
+      text:
+        purpose === "send"
+          ? `Signed in${as}. What your owner approves goes out through it from now on.`
+          : `Signed in${as}. ${service} is connected.`,
+      files: [card],
+    });
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -3109,6 +3257,7 @@ export class Agent extends DurableObject<Env> {
                     network !== "offline" && {
                       secret: desktop ? SECRET_ASK_PARAMETERS : HEADLESS_SECRET_PARAMETERS,
                     }),
+                  connect: CONNECT_ASK_PARAMETERS,
                 },
               },
             },
@@ -3131,7 +3280,9 @@ export class Agent extends DurableObject<Env> {
               ? checked
               : await this.#shownFiles(self, rawArgs, api, context);
           const asks =
-            files instanceof Error ? files : readAsks(rawArgs, before(), Date.now(), files);
+            files instanceof Error
+              ? files
+              : await this.#withServices(readAsks(rawArgs, before(), Date.now(), files));
           if (asks instanceof Error) {
             return toolSays(`${asks.message}. Nothing was asked.`, true);
           }
@@ -3842,7 +3993,9 @@ export class Agent extends DurableObject<Env> {
       },
       feedbackTool(target),
       readAudio((path, ctx) => this.#fileAt(path, ctx)),
-      ...(inSandbox && desktop ? [this.#typeSecretTool(self)] : []),
+      ...(inSandbox && desktop
+        ? [this.#typeSecretTool(self), this.#keepSecretTool(self), this.#connectAccountTool(self)]
+        : []),
       ...(inSandbox && network === "managed" ? [this.#networkTool(self)] : []),
     ];
   }
@@ -4332,7 +4485,9 @@ export class Agent extends DurableObject<Env> {
     await this.#hear({ id, text, author, source: "webhook" });
   }
 
-  async #hear(news: Pick<MessageEnvelope, "id" | "text" | "author" | "source">): Promise<void> {
+  async #hear(
+    news: Pick<MessageEnvelope, "id" | "text" | "author" | "source" | "files">,
+  ): Promise<void> {
     await this.deliver({
       ...news,
       owner: await this.#owner(),

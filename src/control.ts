@@ -39,8 +39,14 @@ import { readMailEdit } from "./mail-edit";
 import type { MailEdit } from "./mail-edit";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import { APPS } from "./connector-directory";
-import { connectionFailure, isGmail, readOwnApp } from "./connector-policy";
+import { APPS, serviceName } from "./connector-directory";
+import {
+  connectionFailure,
+  describeAccess,
+  isGmail,
+  parseAddedConnector,
+  readOwnApp,
+} from "./connector-policy";
 import type { ConnectResult, ConnectorStatusRow, OwnApp } from "./connector-policy";
 import type { SenderSetup } from "./gmail-sender";
 import { GmailSenders } from "./gmail-senders";
@@ -56,11 +62,23 @@ import { SessionQueries } from "./session-queries";
 import type { KeptSaying } from "./say";
 import { SayingStore } from "./saying-store";
 import { DetailsStore } from "./details-store";
+import type { ConnectAsk } from "./connect-ask";
+import type { Kept, KeepIn, Purpose } from "./keep-secret";
+import { KeepTickets } from "./keep-tickets";
 import { SecretStore } from "./secret-store";
-import { isSameRepo, secretExports, secretHeaders, secretHosts, uniqueRepos } from "./secrets";
+import type { AskedBy, SignInNews, SignInStart } from "./sign-in-view";
+import {
+  describeUse,
+  isSameRepo,
+  isSameUse,
+  secretExports,
+  secretHeaders,
+  secretHosts,
+  uniqueRepos,
+} from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
-import type { CardPart, ToType } from "./typed-secrets";
+import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 import type { PortalRow } from "./portals";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
@@ -358,6 +376,7 @@ export class Control extends DurableObject<Env> {
   readonly #slackCards: SlackCards;
   readonly #imagePacking: ImagePacking;
   readonly #secrets: SecretStore;
+  readonly #keepTickets: KeepTickets;
   readonly #details: DetailsStore;
   readonly #sayings: SayingStore;
   readonly #projectSnapshots: ProjectSnapshots;
@@ -378,6 +397,7 @@ export class Control extends DurableObject<Env> {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
+    this.#keepTickets = new KeepTickets(ctx.storage.sql);
     this.#details = new DetailsStore(ctx.storage.sql);
     this.#sayings = new SayingStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
@@ -427,25 +447,38 @@ export class Control extends DurableObject<Env> {
       write: (connector, key) =>
         this.#write(this.#owner(), senderKey(connector), { type: "api_key", key }),
       forget: (connector) => this.deleteCredential(this.#owner(), senderKey(connector)),
+      apps: {
+        read: (connector) => parseOwnApp(this.secret(this.#owner(), senderAppKey(connector))),
+        forget: (connector) => this.deleteCredential(this.#owner(), senderAppKey(connector)),
+      },
+      accountOf: (connector) => this.#gmailAddress(connector),
+      tell: (by, news) => this.#tellSignIn(by, news),
       callbackUrl: () => this.connectors.callbackUrl(),
       page: (said) => connectedPage(said, env.DOMAIN),
       locked: (key, work) => this.#locked(key, work),
     });
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) => {
-        const settings = this.ctx.storage.kv.get<string>(`connectorReturn:${result.serverId}`);
-        if (result.authSuccess && settings !== undefined) {
+        const { serverId, authSuccess, authError } = result;
+        const by = this.ctx.storage.kv.get<AskedBy>(`connectorAsked:${serverId}`);
+        if (by !== undefined && serverId !== undefined) {
+          this.ctx.waitUntil(
+            this.#tellConnected(serverId, by, authSuccess ? undefined : (authError ?? "")),
+          );
+        }
+        const settings = this.ctx.storage.kv.get<string>(`connectorReturn:${serverId}`);
+        if (authSuccess && settings !== undefined) {
           return new Response(null, { status: 303, headers: { location: settings } });
         }
         return new Response(
           connectedPage(
-            result.authSuccess
-              ? `${result.serverId} is connected.`
-              : `${result.serverId} could not be connected: ${connectionFailure(result.authError, "oauth").error}`,
+            authSuccess
+              ? `${serverId} is connected.`
+              : `${serverId} could not be connected: ${connectionFailure(authError, "oauth").error}`,
             env.DOMAIN,
           ),
           {
-            status: result.authSuccess ? 200 : 400,
+            status: authSuccess ? 200 : 400,
             headers: { "content-type": "text/html; charset=utf-8" },
           },
         );
@@ -1129,10 +1162,275 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.redeemTyped(agentId, ticket, Date.now());
   }
 
-  /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page. */
+  /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page or taken off one. */
   withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
-    const typed = this.#secrets.typedForAgent(agentId);
+    const typed = [...this.#secrets.typedForAgent(agentId), ...this.#keptBy(agentId)];
     return outputs.map((output) => withoutTyped(output, typed));
+  }
+
+  #keptBy(agentId: string): Array<TypedSecret> {
+    const secrets = this.#secrets.valuesForAgent(agentId);
+    return this.#keepTickets.keptBy(agentId).flatMap((place): Array<TypedSecret> => {
+      if (place.kind === "secret") {
+        const found = secrets.find(({ name, use }) => name === place.name && use.kind !== "typed");
+        return found === undefined ? [] : [{ name: found.name, form: "text", value: found.value }];
+      }
+      const connector = this.connector(place.connector);
+      const app =
+        place.purpose === "send"
+          ? this.#senders.appOf(place.connector, true)
+          : connector && this.#ownApp(connector);
+      return app === undefined ? [] : [{ name: "client secret", form: "text", value: app.secret }];
+    });
+  }
+
+  /** For an `Agent` that has its sandbox take a secret off a page: what the sandbox hands it in with. */
+  keepTicket(agentId: string, to: KeepIn): { ticket: string } | { error: string } {
+    const problem = this.#cannotKeep(agentId, to);
+    return problem === undefined
+      ? { ticket: this.#keepTickets.issue(agentId, to, Date.now()) }
+      : { error: problem };
+  }
+
+  #cannotKeep(agentId: string, to: KeepIn): string | undefined {
+    if (to.kind === "app") {
+      const connector = this.connector(to.connector);
+      if (connector === undefined) {
+        return `There is no connection ${to.connector}. connect_account adds one, and says what app it needs.`;
+      }
+      const takesApp = to.purpose === "send" ? isGmail(connector) : connector.client !== undefined;
+      return takesApp ? undefined : `${to.connector} signs in without an app of its owner's.`;
+    }
+    const existing = this.#secrets.forAgent(agentId).find(({ name }) => name === to.name);
+    if (existing === undefined) {
+      return to.use === undefined
+        ? `There is no secret ${to.name} yet, so say how it is used: kind, and hosts for a request.`
+        : undefined;
+    }
+    if (existing.use.kind === "typed" && existing.use.form === "card") {
+      return `${to.name} is a payment card. Pick another name.`;
+    }
+    // agent-rule (not a user rule): 2026-12-30 — sent to another host, a secret an agent can't read would be one it can.
+    // Thomas was told of this limit when he agreed to the tool.
+    return to.use === undefined || isSameUse(to.use, existing.use)
+      ? undefined
+      : `There is a secret ${to.name} already, ${describeUse(existing.use)}. Only its value can change from here: leave out kind and hosts, or pick another name.`;
+  }
+
+  /** For stateless Egress: keeps what a sandbox took off a page, once for each ticket. */
+  async keepTaken(
+    agentId: string,
+    ticket: string,
+    kept: Kept,
+  ): Promise<{ said: string } | { error: string }> {
+    const to = this.#keepTickets.redeem(agentId, ticket, Date.now());
+    if (to === undefined) {
+      return { error: "This took too long, or was done already." };
+    }
+    const problem = this.#cannotKeep(agentId, to);
+    const result =
+      problem === undefined
+        ? to.kind === "secret"
+          ? await this.#keepSecret(agentId, to, kept.secret)
+          : this.#keepApp(to, kept)
+        : { error: problem };
+    if ("said" in result) {
+      this.#keepTickets.note(agentId, to);
+    }
+    return result;
+  }
+
+  async #keepSecret(
+    agentId: string,
+    { name, use }: Extract<KeepIn, { kind: "secret" }>,
+    value: string,
+  ): Promise<{ said: string } | { error: string }> {
+    const existing = this.#secrets.forAgent(agentId).find((one) => one.name === name);
+    const repo = this.#secrets.repoOf(agentId);
+    const mine = repo === undefined ? undefined : [repo];
+    const repos = existing === undefined ? mine : existing.repos;
+    const saved = await this.saveSecret({
+      name,
+      value,
+      ...(repos !== undefined && { repos }),
+      ...(existing === undefined && use !== undefined && { use, createOnly: true }),
+    });
+    if ("error" in saved) {
+      return saved;
+    }
+    const whose = saved.secret.repos?.join(", ") ?? "every repository";
+    return {
+      said: `${existing === undefined ? "Kept as" : "Gave a new value to"} ${name} for the agents of ${whose}: ${describeUse(saved.secret.use)}. You have it from your next step on.`,
+    };
+  }
+
+  #keepApp(
+    { connector: id, purpose }: Extract<KeepIn, { kind: "app" }>,
+    { secret, id: clientId }: Kept,
+  ): { said: string } | { error: string } {
+    const app = readOwnApp({ id: clientId, secret });
+    const connector = this.connector(id);
+    if (app === undefined || connector === undefined) {
+      return { error: "An app has an ID and a secret." };
+    }
+    const before = purpose === "send" ? undefined : this.#ownApp(connector);
+    if (before !== undefined && before.id !== app.id) {
+      return {
+        error: `Your owner's connections to ${serviceName(connector.service ?? id)} already go through another app, ${before.id}, and would all end with a new one. Give that app a new secret instead, or your owner changes it in Settings, under Connections.`,
+      };
+    }
+    this.#write(this.#owner(), purpose === "send" ? senderAppKey(id) : appKey(connector), {
+      type: "api_key",
+      key: JSON.stringify(app),
+    });
+    return {
+      said: `Kept with the app ${app.id} for ${id}. connect_account signs in through it.`,
+    };
+  }
+
+  /** What a sign-in that an agent asks its owner for is about, or why there can't be one yet. */
+  signInAbout(
+    connectorId: string,
+    purpose: Purpose,
+  ): Omit<ConnectAsk, "connector" | "purpose"> | { error: string } {
+    const connector = this.connector(connectorId);
+    if (connector === undefined) {
+      return { error: `There is no connection ${connectorId}. connect_account adds one` };
+    }
+    const service = serviceName(connector.service ?? connectorId);
+    const needsApp = purpose === "send" || connector.client !== undefined;
+    if (purpose === "send" && !isGmail(connector)) {
+      return { error: `Only a connection to Gmail sends, and ${connectorId} is none` };
+    }
+    if (connector.auth === "bearer") {
+      return { error: `${connectorId} takes an API key, which your owner adds in Settings` };
+    }
+    const app =
+      purpose === "send" ? this.#senders.appOf(connectorId, true) : this.#ownApp(connector);
+    if (needsApp && app === undefined) {
+      return { error: `${connectorId} needs an app first. connect_account says how` };
+    }
+    return {
+      service,
+      serviceId: connector.service ?? connectorId,
+      ...(needsApp && app !== undefined && { client: app.id }),
+    };
+  }
+
+  /** Starts a sign-in that an agent asked for, on its desktop or from the card that its owner pressed. */
+  async askToSignIn(
+    by: AskedBy,
+    connectorId: string,
+    purpose: Purpose,
+    { returnsTo, isAgain = false }: { returnsTo?: string; isAgain?: boolean } = {},
+  ): Promise<SignInStart> {
+    const owner = this.#owner();
+    if (this.ctx.storage.kv.get<string>("origin") === undefined) {
+      return { error: "Your owner connects their first service in Settings, under Connections." };
+    }
+    if (this.agent(owner, by.agentId) === undefined) {
+      return { error: "There is no such agent." };
+    }
+    if (this.connector(connectorId) === undefined && purpose === "agents") {
+      try {
+        this.addConnector(parseAddedConnector(connectorId, { service: connectorId }));
+      } catch (error) {
+        return { error: formatError(error) };
+      }
+    }
+    const connector = this.connector(connectorId);
+    if (connector === undefined || (purpose === "send" && !isGmail(connector))) {
+      return { error: `There is no connection to Gmail called ${connectorId}.` };
+    }
+    const service = serviceName(connector.service ?? connectorId);
+    const asked = { by, ...(returnsTo !== undefined && { returnsTo }) };
+    if (purpose === "send") {
+      const started = await this.#senders.connect(connectorId, asked);
+      return "authUrl" in started
+        ? this.#opened(started.authUrl, service)
+        : { needsApp: { ...started.needsApp, name: "Google" } };
+    }
+    if (connector.auth === "bearer") {
+      return { error: `${connectorId} takes an API key, which your owner adds in Settings.` };
+    }
+    await this.lifecycle.start();
+    const now = (await this.connectors.status()).find(({ id }) => id === connectorId);
+    if (now?.state === "ready" && !isAgain) {
+      return { isConnected: true, service };
+    }
+    const started = await this.connectConnector(this.#origin(), connectorId, asked);
+    if (started.needsApp !== undefined) {
+      return { needsApp: started.needsApp };
+    }
+    if (started.authUrl !== undefined) {
+      return this.#opened(started.authUrl, service);
+    }
+    return started.state === "ready"
+      ? { isConnected: true, service }
+      : { error: started.error ?? `${service} couldn't be reached.` };
+  }
+
+  /** `Directory` sends whoever comes back with this state here. */
+  async #opened(authUrl: string, service: string): Promise<SignInStart> {
+    const state = new URL(authUrl).searchParams.get("state") ?? "";
+    await exports.Directory.getByName("directory").registerOAuthState(state, this.#owner());
+    return { authUrl, service };
+  }
+
+  /** The address that a connection to Gmail reaches, when its sign-in can say so. */
+  async #gmailAddress(id: string): Promise<string | undefined> {
+    const owner = this.#owner();
+    try {
+      const token = await this.connectorBearer(owner, id);
+      let answer = await gmailProfile(token);
+      if (answer?.status === 401) {
+        await answer.body?.cancel();
+        answer = await gmailProfile(await this.refreshConnectorBearer(owner, id, token));
+      }
+      const body: unknown = answer?.ok === true ? await answer.json() : undefined;
+      const address = isJsonObject(body) ? body["emailAddress"] : undefined;
+      return typeof address === "string" ? address.toLowerCase() : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #tellConnected(id: string, by: AskedBy, problem: string | undefined): Promise<void> {
+    this.ctx.storage.kv.delete(`connectorAsked:${id}`);
+    const connector = this.connector(id);
+    if (connector === undefined) {
+      return;
+    }
+    const service = serviceName(connector.service ?? id);
+    if (problem !== undefined) {
+      const { error } = connectionFailure(problem, connector.auth);
+      this.#tellSignIn(by, { connector: id, service, problem: error });
+      return;
+    }
+    const account = isGmail(connector) ? await this.#gmailAddress(id) : undefined;
+    this.#tellSignIn(by, {
+      connector: id,
+      service,
+      serviceId: connector.service ?? id,
+      purpose: "agents",
+      ...(account !== undefined && { account }),
+      allows: `Agents: ${describeAccess(connector.access)}`,
+      where: by.where,
+      at: Date.now(),
+    });
+  }
+
+  #tellSignIn({ agentId }: AskedBy, news: SignInNews): void {
+    this.ctx.waitUntil(
+      exports.Agent.getByName(agentId)
+        .hearSignIn(news)
+        .catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.error(
+            JSON.stringify({ event: "sign_in_not_told", agentId, error: formatError(error) }),
+          );
+        }),
+    );
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
@@ -1253,7 +1551,12 @@ export class Control extends DurableObject<Env> {
   async connectConnector(
     origin: string,
     id: string,
-    { key, app, returnsTo }: { key?: string; app?: OwnApp | "other"; returnsTo?: string } = {},
+    {
+      key,
+      app,
+      returnsTo,
+      by,
+    }: { key?: string; app?: OwnApp | "other"; returnsTo?: string; by?: AskedBy } = {},
   ): Promise<ConnectResult> {
     const { kv } = this.ctx.storage;
     kv.put("origin", origin);
@@ -1268,6 +1571,11 @@ export class Control extends DurableObject<Env> {
       kv.delete(`connectorReturn:${id}`);
     } else {
       kv.put(`connectorReturn:${id}`, returnsTo);
+    }
+    if (by === undefined) {
+      kv.delete(`connectorAsked:${id}`);
+    } else {
+      kv.put(`connectorAsked:${id}`, by);
     }
     if (connector.client !== undefined) {
       const given = app === "other" ? this.#otherApp(connector) : app;
@@ -1318,6 +1626,7 @@ export class Control extends DurableObject<Env> {
     const registered = await this.connectors.disconnect(id);
     await forgetDraftFiles(this.env.FILES, owner, id);
     await this.#senders.disconnect(id);
+    this.deleteCredential(owner, senderAppKey(id));
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
     const { rowsWritten } = this.ctx.storage.sql.exec(
@@ -4313,6 +4622,16 @@ const appKey = ({ client, account }: Connector): string =>
   `connector:app:${client?.app}${account === undefined ? "" : `:${account.toLowerCase()}`}`;
 
 const senderKey = (connector: string): string => `connector:sender:${connector}`;
+
+/** Where the app stays that an agent made for the Send button, until a sign-in through it works. */
+const senderAppKey = (connector: string): string => `connector:sender-app:${connector}`;
+
+const gmailProfile = async (token: string | undefined): Promise<Response | undefined> =>
+  token === undefined
+    ? undefined
+    : fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+        headers: { authorization: `Bearer ${token}` },
+      });
 
 const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
   stored === undefined ? undefined : readOwnApp(JSON.parse(stored));

@@ -59,6 +59,7 @@ export function Item({
   icon,
   isAdd = false,
   isOpen,
+  startsOpen = false,
   onToggle,
   below,
   children,
@@ -74,12 +75,14 @@ export function Item({
   isAdd?: boolean;
   /** Set by a parent that opens it itself. */
   isOpen?: boolean;
+  /** Whether it is open when the page is. */
+  startsOpen?: boolean;
   onToggle?: () => void;
   /** Shows whether it is open or not. */
   below?: ReactNode;
   children?: (close: () => void) => ReactNode;
 }) {
-  const [isOpened, setOpened] = useState(false);
+  const [isOpened, setOpened] = useState(startsOpen);
   const shows = isOpen ?? isOpened;
   const toggle = onToggle ?? (() => setOpened(!shows));
   const inside = (

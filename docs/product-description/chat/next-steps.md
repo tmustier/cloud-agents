@@ -41,7 +41,17 @@ A question belongs to the answer that led to it. Once the agent has finished, th
 
 An agent that lacks a key asks for it with `secret` on a question: a name, how it is used, the hosts, and the page where the key is made. Its owner pastes the value; everything else is there and can be changed. The value goes to the secrets store by the same request as from Settings, not in the answer, so neither the agent nor its transcript has it. If only the answer fails, Save sends just that again. The form starts with the repository the agent works in. A secret of that name that the agent has already is replaced where it is, and the form says from when that one is. Each secret has its own form, above any other questions. Slack shows the question with a link to the form, as a reply there would go to the agent.
 
-Source: `src/secret-ask.ts`, `web/secret-card.tsx`, `web/secret-form.tsx`.
+An agent that makes a key itself, on a website open in its Chrome, has the platform take it off the page with `keep_secret`: it isn't in the chat, and nobody has to copy it. A new name goes to the secrets for the agent's repository. A name that is there already gets the new value and is used as before; an agent can't change where it is sent.
+
+Source: `src/secret-ask.ts`, `web/secret-card.tsx`, `web/secret-form.tsx`, `src/keep-secret.ts`, `src/take-secret.mjs`.
+
+## Signing in to a service
+
+An agent that sets up a service signs in on its own desktop with `connect_account` and allows it there. Where the service wants its owner's password or passkey, or ended a sign-in, the agent asks with `connect` on a question: a card with one button, “Sign in to Google”, that leads to the service on any device. The card names the app the sign-in goes through, and that its secret is kept, not in the chat. It closes once the sign-in worked, from the card or from the desktop, and stays after one that didn't.
+
+Either way a card in the chat then says which account, what was allowed, whether the agent or its owner allowed it, and that it lasts until it is removed in Connections. A sign-in for the Send button in another account than the connection's is turned down.
+
+Source: `src/connect-ask.ts`, `src/sign-in-view.ts`, `web/connect-card.tsx`, `web/signed-in.tsx`.
 
 ## The interaction, event by event
 

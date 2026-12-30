@@ -115,6 +115,11 @@ export class SecretStore {
     return byName(rows).map((row) => ({ ...summaryOf(row, placesOf(row, all)), value: row.value }));
   }
 
+  /** The repository whose secrets an agent gets. */
+  repoOf(agentId: string): string | undefined {
+    return this.#agent(agentId)?.repo ?? undefined;
+  }
+
   /** The agent's secrets that are typed into pages, with their values. */
   typedForAgent(agentId: string): Array<TypedSecret> {
     return typedSecrets(this.valuesForAgent(agentId));
