@@ -1,7 +1,7 @@
 /*
  * Room queue adapted from badlogic/pi-roam-voice at 528bc0ed (MIT; see LICENSE).
  */
-import { isJsonObject, parseJsonObject } from "../../src/parse.ts";
+import { parseJsonObject } from "../../src/parse.ts";
 import type { TimelineEntry, TimelineLive, TimelinePart } from "../../src/timeline.ts";
 import { BargeInDetector, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
@@ -92,7 +92,6 @@ export class SpeechSession {
   #connected = false;
   #hearing = false;
   #busy = false;
-  #speaking = false;
   #audioBlocked = false;
   #micBlockedUntil = 0;
   #lastSpokeAt = 0;
@@ -122,7 +121,6 @@ export class SpeechSession {
         this.#micBlockedUntil = time;
       },
       onSpeakingChange: (speaking) => {
-        this.#speaking = speaking;
         this.#micLevel = 0;
         if (!speaking) {
           this.#lastSpokeAt = Date.now();
@@ -145,7 +143,7 @@ export class SpeechSession {
     this.#interruption = new Interruption({
       state: () => ({
         busy: this.#busy,
-        speaking: this.#speaking || this.#waiting,
+        speaking: this.#playback.speaking || this.#waiting,
         echoing: Date.now() - this.#lastSpokeAt < ECHO_TAIL_MS,
         said: () => this.#recentSaid,
       }),
@@ -266,7 +264,6 @@ export class SpeechSession {
     } else {
       this.#playback.cancelSpeech();
     }
-    this.#emit();
   }
 
   /** Feeds timeline updates from the chat so new streaming and committed agent replies are spoken aloud. */
@@ -370,9 +367,8 @@ export class SpeechSession {
       }
       if (typeof event.data === "string") {
         this.#handleEvent(event.data);
-      } else {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- binaryType is "arraybuffer".
-        this.#handleBinary(new Uint8Array(event.data as ArrayBuffer));
+      } else if (event.data instanceof ArrayBuffer) {
+        this.#handleBinary(new Uint8Array(event.data));
       }
     });
     ws.addEventListener("error", () => {
@@ -409,7 +405,7 @@ export class SpeechSession {
       if (pcm.length === 0) {
         return;
       }
-      if (!this.#speaking) {
+      if (!this.#playback.speaking) {
         let energy = 0;
         for (const sample of input) {
           energy += sample * sample;
@@ -422,9 +418,9 @@ export class SpeechSession {
       }
       const phase = bargeInPhase({
         hearing: this.#hearing || this.#interruption.pending,
-        playing: this.#speaking || this.#waiting,
+        playing: this.#playback.speaking || this.#waiting,
       });
-      const result = this.#bargeIn.observeMic(input, rate, pcm, phase, this.#speaking);
+      const result = this.#bargeIn.observeMic(input, rate, pcm, phase, this.#playback.speaking);
       if (result.triggered && result.preroll) {
         this.#interruption.trigger();
         this.#sendAudio(result.preroll);
@@ -509,9 +505,12 @@ export class SpeechSession {
     }
     this.#sendSentences();
     if (!this.#waiting) {
-      this.#playback.finishPcmStream();
+      if (this.#playback.speaking) {
+        this.#playback.finishPcmStream();
+      } else {
+        this.#emit();
+      }
     }
-    this.#emit();
   }
 
   #clearSpeech(): void {
@@ -524,13 +523,10 @@ export class SpeechSession {
   }
 
   #handleEvent(raw: string): void {
-    let event: unknown;
+    let event: ReturnType<typeof parseJsonObject>;
     try {
       event = parseJsonObject(raw);
     } catch {
-      return;
-    }
-    if (!isJsonObject(event)) {
       return;
     }
     const id = event["id"];
@@ -580,8 +576,8 @@ export class SpeechSession {
           return;
         }
         const rate = event["sampleRate"];
-        sentence.rate =
-          typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : 44_100;
+        // Web Audio guarantees AudioBuffer rates from 8 kHz through 96 kHz.
+        sentence.rate = typeof rate === "number" && rate >= 8000 && rate <= 96_000 ? rate : 44_100;
         this.#playback.startPcmStream();
         return;
       }
@@ -704,7 +700,7 @@ export class SpeechSession {
     if (this.#hearing) {
       return "hearing";
     }
-    if (this.#speaking) {
+    if (this.#playback.speaking) {
       return "speaking";
     }
     if (this.#waiting) {
@@ -720,7 +716,7 @@ export class SpeechSession {
     if (this.#stopped) {
       return;
     }
-    if (!this.#speaking || this.#error) {
+    if (!this.#playback.speaking || this.#error) {
       this.#cb.onLevel(this.#muted || this.#error ? 0 : this.#micLevel);
     }
     this.#cb.onState({

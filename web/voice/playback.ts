@@ -29,6 +29,12 @@ type ActivePcmStream = {
   watchdog: ReturnType<typeof setTimeout> | undefined;
 };
 
+function stopSource(source: AudioBufferSourceNode) {
+  source.onended = null;
+  source.stop();
+  source.disconnect();
+}
+
 export class SpeechPlayback {
   readonly #deps: PlaybackDeps;
   #audioContext: AudioContext | undefined;
@@ -123,9 +129,7 @@ export class SpeechPlayback {
     clearTimeout(stream.watchdog);
     stream.stopMeter?.();
     for (const source of stream.sources.keys()) {
-      source.onended = null;
-      source.stop();
-      source.disconnect();
+      stopSource(source);
     }
     for (const node of stream.nodes) {
       node.disconnect();
@@ -152,9 +156,7 @@ export class SpeechPlayback {
     let lastEnd: number | undefined;
     for (const [source, chunk] of stream.sources) {
       if (chunk.id === id) {
-        source.onended = null;
-        source.stop();
-        source.disconnect();
+        stopSource(source);
         stream.sources.delete(source);
       } else {
         lastEnd = chunk.end;
@@ -284,9 +286,7 @@ export class SpeechPlayback {
         this.#deps.onSpeakingChange(false);
         this.#deps.onStalled(context);
       } else if (stream.doneRequested) {
-        this.#clearActivePcmStream();
-        this.#deps.onSpeakingChange(false);
-        this.#deps.setMicInputBlockedUntil(Date.now() + 500);
+        this.cancelSpeech();
       }
     }, remainingMs + WATCHDOG_SLACK_MS);
   }
