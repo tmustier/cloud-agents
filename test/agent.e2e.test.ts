@@ -27,6 +27,7 @@ import {
   FIELD_REQUEST,
 } from "../clients/pi-roam/desktop-fields.ts";
 import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
+import { parityProbe, providers } from "../scripts/sandbox-parity.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { pictureSize } from "../src/picture-size.ts";
@@ -269,7 +270,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
   ): Promise<{ status: number; json: unknown }> {
     const headers = new Headers({ authorization: `Bearer ${apiToken}` });
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(START_MS) };
-    if (body !== undefined) {
+    if (Buffer.isBuffer(body)) {
+      headers.set("content-type", "application/octet-stream");
+      init.body = new Uint8Array(body);
+    } else if (body !== undefined) {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
@@ -985,6 +989,25 @@ describe.concurrent("ephemeral deployment e2e", () => {
       expect(second).toContain("200");
     },
   );
+
+  for (const provider of providers) {
+    it(`checks sandbox parity on ${provider}`, async ({ expect, skip }) => {
+      if (provider !== "cloudflare") {
+        const { status, json } = await api("GET", "/sandbox-provider");
+        expect(status).toBe(200);
+        const key = provider === "e2b" ? "hasKey" : "hasSailboxKey";
+        if (!isJsonObject(json) || json[key] !== true) {
+          const reason = `No ${provider} key on ${workerName}`;
+          if (process.env["E2E_REQUIRE_ALL_PROVIDERS"] === "1") {
+            throw new Error(reason);
+          }
+          phase(`Skipping parity: ${reason}`);
+          skip(reason);
+        }
+      }
+      phase(`${provider}: ${(await parityProbe(api, provider, QUICK.model)).trim()}`);
+    });
+  }
 
   it("runs a real agent that uses bash in its sandbox", smoke, async () => {
     const { agentId, status } = await runAgent(
