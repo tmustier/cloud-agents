@@ -909,6 +909,7 @@ export class Sandbox {
       agentId: this.#agentId,
       target: "sandbox",
       routingOff: !routingEnabled,
+      tunnelViaAgent: true,
       ...(allowedDomains && { allowedDomains }),
     };
     await this.#machine.configure({

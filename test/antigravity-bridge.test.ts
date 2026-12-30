@@ -650,4 +650,46 @@ describe("the Antigravity bridge", () => {
     // Compaction output is not added to the turn event stream.
     expect((await call("GET", "/events?after=0&wait=0")).json["events"]).toHaveLength(4);
   });
+
+  it("turns a lone zero-token location refusal banner into an unheard error and rebuilds the session", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir);
+    await turn("one", [
+      { text: "\n⚠ This feature " },
+      { text: "is not available in your location.\n" },
+    ]);
+    const failed = await untilEnd();
+    expect(without(failed)).toEqual([
+      {
+        type: "end",
+        stop: "error",
+        error: "This feature is not available in your location.",
+        unheard: true,
+      },
+    ]);
+
+    // Retrying the same turn id runs the prompt anew on a fresh session.
+    const retried = await turn("one", [{ text: "Back in London." }]);
+    expect(retried["turn"]).not.toBe("one");
+    expect(without(await untilEnd(Number(retried["from"])))).toEqual([
+      { type: "text", text: "Back in London." },
+      { type: "end", stop: "end" },
+    ]);
+    expect(received(dir, "session/new")).toHaveLength(2);
+
+    // Real model answers quoting the banner or starting with ⚠ pass through untouched.
+    const quoted = await turn("two", [
+      { usage: { inputTokens: 10, outputTokens: 9 } },
+      { text: "⚠ This feature is not available in your location." },
+    ]);
+    expect(without(await untilEnd(Number(quoted["from"])))).toContainEqual({
+      type: "text",
+      text: "⚠ This feature is not available in your location.",
+    });
+    const warning = await turn("three", [{ text: "⚠ Disk almost full." }]);
+    expect(without(await untilEnd(Number(warning["from"])))).toEqual([
+      { type: "text", text: "⚠ Disk almost full." },
+      { type: "end", stop: "end", size: 100 },
+    ]);
+  });
 });

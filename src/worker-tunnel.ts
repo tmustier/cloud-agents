@@ -115,3 +115,33 @@ export function relayTunnel(
     stop: () => stop(false),
   };
 }
+
+/** Upgrades a proxy request to a WebSocket carrying `socket`, keeping the isolate alive until it closes. */
+export function webSocketTunnel(
+  socket: TunnelSocket,
+  done: (status: number, bytes: number) => void,
+  waitUntil: (promise: Promise<void>) => void,
+): Response {
+  const { 0: client, 1: server } = new WebSocketPair();
+  server.accept();
+  server.binaryType = "arraybuffer";
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  const tunnel = relayTunnel(
+    {
+      send: (data) => server.send(data),
+      close: () => server.close(1000),
+    },
+    socket,
+    (status, bytes) => {
+      done(status, bytes);
+      resolve();
+    },
+  );
+  server.addEventListener("message", ({ data }: { data: string | ArrayBuffer }) =>
+    tunnel.received(data),
+  );
+  server.addEventListener("close", () => tunnel.stop());
+  server.addEventListener("error", () => tunnel.stop());
+  waitUntil(closed);
+  return new Response(null, { status: 101, webSocket: client });
+}
