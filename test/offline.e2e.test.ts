@@ -3966,6 +3966,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const Real = window.WebSocket;
         window.clicks = [];
         window.commits = [];
+        window.keys = [];
         window.copies = [];
         window.WebSocket = class extends EventTarget {
           static OPEN = 1;
@@ -3995,6 +3996,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
               const record = new DataView(frame);
               if (record.getUint8(1) === 1) this.at = [4,8].map(offset => record.getUint32(offset,true) / 65535);
               if (record.getUint8(1) === 2 && record.getUint8(2) === 1) clicks.push(this.at);
+              if (record.getUint8(1) === 4 && record.getUint8(2) === 1) keys.push(record.getUint32(4,true));
             } else if (frame.startsWith('{')) {
               const data = JSON.parse(frame);
               if (data.type === 'text' && data.action === 'commit') commits.push(data.text);
@@ -4070,8 +4072,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
         clipboardData.setData('text/plain', 'sample-Ù');
         document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable:true}));
       })()`);
-      expect((await page.run("document.activeElement.value")).value).toBe("");
+      expect((await page.run("document.activeElement.value")).value).toBe("sample-Ù");
       expect((await page.run("commits.at(-1)")).value).toBe("sample-Ù");
+      // What iOS 27 does to fill a password: keys, the whole text if the field lacks it, then the value itself.
+      const filled = await page.run(`(() => {
+        const field = document.activeElement;
+        const before = commits.length;
+        const seen = [];
+        const sent = () => seen.push([field.value, keys.splice(0), commits.splice(before)]);
+        const insert = data => field.dispatchEvent(new InputEvent('beforeinput', {data, inputType:'insertText', cancelable:true}));
+        const put = data => { field.value = data; field.dispatchEvent(new InputEvent('input', {data, inputType:'insertText'})); };
+        const again = () => { field.blur(); field.focus(); grant(); keys.length = 0; };
+        again();
+        for (const key of ['q','w']) for (const type of ['keydown','keyup'])
+          field.dispatchEvent(new KeyboardEvent(type, {key, code:'Key' + key.toUpperCase(), cancelable:true}));
+        sent();
+        put('qw');
+        sent();
+        put('q7-Ù');
+        sent();
+        again();
+        sent();
+        insert('kiwi42');
+        put('kiwi42');
+        sent();
+        return seen;
+      })()`);
+      expect(filled.value).toEqual([
+        ["qw", [16, 17], []],
+        ["qw", [], []],
+        ["q7-Ù", [14], ["7-Ù"]],
+        ["", [], []],
+        ["kiwi42", [], ["kiwi42"]],
+      ]);
       await page.run(
         `navigator.clipboard.readText = () => new Promise(resolve => { window.finishPaste = resolve })`,
       );
