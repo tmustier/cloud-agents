@@ -56,9 +56,9 @@ export class DesktopSession {
 	#shown = false;
 	#stopped = false;
 	#asleep = false;
-	readonly #opened = new Set<DesktopChannel>();
+	#needsWake = true;
 
-	/** `connect` opens each socket with `wake` on an explicit visit, without it for retries and inline previews. */
+	/** `connect` wakes the desktop with the first socket of an explicit visit; the other channel waits for it. */
 	constructor(
 		canvas: HTMLCanvasElement,
 		connect: (channel: DesktopChannel, wake: boolean) => Promise<WebSocket>,
@@ -66,14 +66,29 @@ export class DesktopSession {
 		callbacks: DesktopCallbacks = {},
 	) {
 		let problem: string | undefined;
+		let waking: Promise<WebSocket> | undefined;
+		const open = async (channel: DesktopChannel) => {
+			if (canvas.tabIndex >= 0 && this.#needsWake) {
+				this.#needsWake = false;
+				waking = connect(channel, true);
+				try {
+					return await waking;
+				} finally {
+					waking = undefined;
+				}
+			}
+			if (waking) {
+				await waking;
+				if (this.#stopped || this.#asleep || document.hidden)
+					throw new DOMException("Desktop closed", "AbortError");
+			}
+			return connect(channel, false);
+		};
 		this.#session = new WaymoteSession({
 			audio: false,
 			createWebSocket: async (path) => {
 				try {
-					const channel = path === "/control" ? "control" : "stream";
-					const wake = canvas.tabIndex >= 0 && !this.#opened.has(channel);
-					this.#opened.add(channel);
-					const socket = await connect(channel, wake);
+					const socket = await open(path === "/control" ? "control" : "stream");
 					socket.addEventListener("message", ({ data }) => {
 						if (data !== DESKTOP_ASLEEP || this.#stopped || this.#asleep) return;
 						this.#asleep = true;
@@ -137,7 +152,7 @@ export class DesktopSession {
 	wake(): void {
 		if (!this.#asleep || this.#stopped) return;
 		this.#asleep = false;
-		this.#opened.clear();
+		this.#needsWake = true;
 		this.#session.connect();
 	}
 
