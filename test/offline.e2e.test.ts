@@ -3780,9 +3780,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
-  it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
+  it("names an agent by what it is for while it works on its first message", async () => {
+    await onRunner("names-early", async (cwd) => {
+      const task = 'This is about Biscuits. Go\n/bash {"command":"sleep 600"}';
+      const id = await start(task, { target: "runner:names-early", cwd });
+      await vi.waitFor(
+        async () =>
+          expect(await listing(id)).toMatchObject({ name: "Biscuits", status: "running" }),
+        WAIT,
+      );
+      await worker.api("POST", `/agents/${id}/stop`);
+    });
+    const chosen = await start("This is about Jam. Go", { name: "Mine" });
+    await says(chosen, "assistant", "You said: ");
+    expect(await listing(chosen)).toMatchObject({ name: "Mine" });
+  });
+
+  it("names an agent once its first run ends if its first message did not tell, and leaves the name otherwise", async () => {
     const [named, unnamed] = await Promise.all([
-      start("This is about Tea time. Shall I put the kettle on?"),
+      start("This is about Tea time. Unnamed at first. Shall I put the kettle on?"),
       start("Shall I put the kettle on?"),
     ]);
     const asks = expect.objectContaining({ needsYou: "question" });
@@ -4371,6 +4387,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const boot = document.getElementById("boot");
         if (boot) { boot.remove(); o.disconnect(); }
       }).observe(document, { childList: true, subtree: true });
+      // After six seconds without a list the splash leaves for a word about the connection.
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
       window.releaseList = () => {};
       window.fetch = (url, init) => {
@@ -4392,7 +4411,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const cloud = opening.querySelector("div");
           if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
           for (const layer of cloud?.children ?? []) {
-            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto";
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto;pointer-events:none";
           }
         }
       })()`);
