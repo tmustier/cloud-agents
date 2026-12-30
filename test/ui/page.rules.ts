@@ -516,7 +516,7 @@ const covered = extract(({ document, window }) => {
       y < window.innerHeight &&
       one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
       one.closest("[inert]") === null;
-    const row = one.closest(".filters")?.getBoundingClientRect();
+    const row = one.closest(".filters, .tabs")?.getBoundingClientRect();
     const isPushedOut = row !== undefined && (x < row.left || x > row.right);
     const isBehind = hasChatOver && one.closest(".list") !== null;
     let isMoving = false;

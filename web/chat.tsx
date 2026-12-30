@@ -83,7 +83,7 @@ import {
   useTarget,
   useTimeline,
 } from "./hooks.ts";
-import { BackIcon, DesktopIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, TerminalIcon, FilesIcon, MoreIcon, PinnedIcon } from "./icons.tsx";
 import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
@@ -93,6 +93,9 @@ import { Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
 
+const ShellView = lazy(() =>
+  import("./terminal/shell-view.tsx").then((m) => ({ default: m.ShellView })),
+);
 const Desktop = lazy(() => import("./desktop.tsx").then((m) => ({ default: m.Desktop })));
 const AgentUsageDialog = lazy(() =>
   import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
@@ -196,6 +199,7 @@ type ActivePanel =
   | { kind: "pending" }
   | { kind: "changes" }
   | { kind: "desktop" }
+  | { kind: "terminal" }
   | { kind: "started" }
   | { kind: "file"; file: string }
   | { kind: "portal"; port: number; title: string | undefined };
@@ -215,6 +219,7 @@ export function Chat({
   models,
   showChanges,
   showDesktop,
+  showTerminal,
   showStarted,
   portal,
   file,
@@ -231,6 +236,7 @@ export function Chat({
   models: Models | undefined;
   showChanges: boolean;
   showDesktop: boolean;
+  showTerminal: boolean;
   showStarted: boolean;
   portal: number | undefined;
   file: string | undefined;
@@ -397,7 +403,8 @@ export function Chat({
   const onTheirWay = sending.filter((one) => !received.has(one.key));
   const isRoomy = useRoomy();
   const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
-  const hasPanel = showDesktop || showStarted || portal !== undefined || file !== undefined;
+  const hasPanel =
+    showDesktop || showTerminal || showStarted || portal !== undefined || file !== undefined;
   const changes = useChanges(
     id,
     `${busy}:${agent?.updatedAt ?? 0}`,
@@ -1097,6 +1104,7 @@ export function Chat({
       ? undefined
       : ownItems.find(({ name }) => name === "stop");
   const isRunnerAgent = agent?.target?.startsWith("runner:") === true;
+  /** A sandbox of its own, with a desktop and a shell to open. */
   const hasDesktop = agent !== undefined && isMine && !archived && !isRunnerAgent;
   const commands = items.map((item) => ({
     ...item,
@@ -1131,7 +1139,10 @@ export function Chat({
       ? []
       : [{ name: "reply", label: "Write a message", run: () => composer.current?.focus() }]),
     ...(hasDesktop
-      ? [{ name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) }]
+      ? [
+          { name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) },
+          { name: "terminal", label: "Open a terminal", run: () => go(`/a/${id}/terminal`) },
+        ]
       : []),
     ...(started.length === 0
       ? []
@@ -1314,6 +1325,12 @@ export function Chat({
             isOpen: showDesktop,
             open: () => (isRoomy ? go : showInstead)(`/a/${id}/desktop`),
           },
+          {
+            key: "terminal",
+            label: "Terminal",
+            isOpen: showTerminal,
+            open: () => (isRoomy ? go : showInstead)(`/a/${id}/terminal`),
+          },
         ]
       : []),
     ...(isRoomy && started.length > 0
@@ -1377,16 +1394,19 @@ export function Chat({
           ? { kind: "started" }
           : showDesktop && hasAgent
             ? { kind: "desktop" }
-            : portal !== undefined && hasAgent
-              ? { kind: "portal", port: portal, title: portalTitle }
-              : file !== undefined && hasAgent
-                ? { kind: "file", file }
-                : hasPanel && listPending
-                  ? { kind: "pending" }
-                  : undefined,
+            : showTerminal && hasAgent
+              ? { kind: "terminal" }
+              : portal !== undefined && hasAgent
+                ? { kind: "portal", port: portal, title: portalTitle }
+                : file !== undefined && hasAgent
+                  ? { kind: "file", file }
+                  : hasPanel && listPending
+                    ? { kind: "pending" }
+                    : undefined,
     [
       seesChanges,
       showDesktop,
+      showTerminal,
       showStarted,
       portal,
       file,
@@ -1466,6 +1486,17 @@ export function Chat({
                 onClick={() => (showDesktop ? backTo(`/a/${id}`) : go(`/a/${id}/desktop`))}
               >
                 <DesktopIcon />
+              </button>
+            )}
+            {hasDesktop && !narrow && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={showTerminal ? "Close terminal" : "Terminal"}
+                title={showTerminal ? "Close terminal" : "Terminal"}
+                onClick={() => (showTerminal ? backTo(`/a/${id}`) : go(`/a/${id}/terminal`))}
+              >
+                <TerminalIcon />
               </button>
             )}
             {isMine && !narrow && !archived && agent !== undefined && (
@@ -2177,6 +2208,29 @@ export function Chat({
                     : archived
                       ? "Restore this agent to use its desktop."
                       : "An agent on a runner has no cloud desktop."}
+                </p>
+              </section>
+            ))}
+          {renderedPanel?.kind === "terminal" &&
+            (hasDesktop ? (
+              <Suspense
+                fallback={
+                  <section className="shell-page" aria-label="Terminal">
+                    <PanelHead title="Terminal" />
+                  </section>
+                }
+              >
+                <ShellView key={id} id={id} />
+              </Suspense>
+            ) : (
+              <section className="portal" aria-label="Terminal">
+                <PanelHead title="Terminal" />
+                <p className="quiet pad">
+                  {!isMine
+                    ? "Only the owner can open a terminal here."
+                    : archived
+                      ? "Restore this agent to open a terminal."
+                      : "An agent on a runner has no sandbox. Open a terminal on that machine."}
                 </p>
               </section>
             ))}

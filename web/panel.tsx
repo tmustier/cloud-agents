@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { back } from "./hooks.ts";
 import { BackIcon, CloseIcon } from "./icons.tsx";
@@ -15,10 +15,21 @@ export const PanelContext = createContext<{
 
 /** The ways to see an agent, each one press away; nothing where there is only one. */
 export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
+  const row = useRef<HTMLElement>(null);
+  const open = tabs.find(({ isOpen }) => isOpen)?.key;
+  // The row may have been pushed sideways to reach another.
+  useLayoutEffect(() => {
+    const around = row.current?.getBoundingClientRect();
+    const tab = row.current?.querySelector("[aria-current]")?.getBoundingClientRect();
+    if (around !== undefined && tab !== undefined) {
+      const before = Math.min(0, tab.left - around.left);
+      row.current?.scrollBy({ left: before || Math.max(0, tab.right - around.right) });
+    }
+  }, [open]);
   return tabs.length < 2 ? null : (
-    <nav className="tabs" aria-label="Views">
-      {tabs.map(({ key, label, isOpen, open }) => (
-        <button key={key} type="button" aria-current={isOpen ? "page" : undefined} onClick={open}>
+    <nav ref={row} className="tabs" aria-label="Views">
+      {tabs.map(({ key, label, isOpen, open: show }) => (
+        <button key={key} type="button" aria-current={isOpen ? "page" : undefined} onClick={show}>
           {label}
         </button>
       ))}

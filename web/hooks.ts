@@ -67,6 +67,7 @@ export type Route = {
   id?: string;
   changes: boolean;
   desktop: boolean;
+  terminal: boolean;
   /** The agents it started. */
   started: boolean;
   /** The port of the portal shown. */
@@ -344,6 +345,7 @@ export function useRoute(): Route {
     id: page?.id,
     changes: page?.view === "changes",
     desktop: page?.view === "desktop",
+    terminal: page?.view === "terminal",
     started: page?.view === "agents",
     portal: page?.portal,
     file: page?.file,

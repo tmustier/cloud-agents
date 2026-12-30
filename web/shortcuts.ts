@@ -27,7 +27,7 @@ export type Focus = "desktop" | "dialog" | "message" | "empty message" | "field"
 
 export function focusOf(page: Document): Focus {
   const element = page.activeElement;
-  if (element?.matches(".desktop .screen *") === true) {
+  if (element?.matches(".desktop .screen *, .terminal *") === true) {
     return "desktop";
   }
   if (page.querySelector('dialog[open], [role="dialog"]') !== null) {

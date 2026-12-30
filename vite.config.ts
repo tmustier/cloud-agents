@@ -142,7 +142,7 @@ const namedFiles: Plugin = {
     order: "post",
     handler: (html, { bundle = {} }) => {
       const files = Object.keys(bundle).flatMap((file) =>
-        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") && !file.endsWith(".woff2")
+        /^assets\/[^/]+$/.test(file) && !file.endsWith(".map") && !/\.(?:woff2|wasm)$/.test(file)
           ? [`/${file}`]
           : [],
       );

@@ -26,6 +26,8 @@ Bundled third-party components keep their own licences:
 - pi-roam-voice & pi-roam-computer-use excerpts: MIT License (Copyright (c) 2026 Mario Zechner)
 - howaboua-agent-stuff voice call excerpts: MIT License (Copyright (c) 2026 Igor Warzocha)
 - Waymote client: MIT License (Copyright (c) 2026 Tim Culverhouse)
+- Ghostty (libghostty-vt): MIT License (Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors)
+- tailrex terminal wrapper: MIT License (see its repository, https://github.com/akameco/tailrex)
 - Google Material Symbols: Apache License 2.0 (Copyright Google LLC)
 - LobeHub Lobe Icons: MIT License (Copyright (c) 2023 LobeHub)
 - UsefulSoftwareCo integrations directory: MIT License (Copyright (c) 2026 Rhys Sullivan)

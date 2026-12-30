@@ -37,7 +37,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
     ),
   ],
 ]);
-const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|voice\/room)$/;
+const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|terminal|voice\/room)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
 const FILE_CACHE = "private, max-age=31536000, immutable";
@@ -57,7 +57,7 @@ export const FIRST_SCRIPT = "sha256-ir6CmGNPgz4UIyY4ZdOPK7eWGunekKWydJnOQGrRtBk=
 const PAGE_HEADERS = {
   "content-security-policy": [
     "default-src 'none'",
-    `script-src 'self' '${FIRST_SCRIPT}'`,
+    `script-src 'self' 'wasm-unsafe-eval' '${FIRST_SCRIPT}'`,
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob:",
@@ -117,9 +117,9 @@ function isSameOriginGet(request: Request, inner: URL): boolean {
 /**
  * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
  * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
- * members and its default for sharing. It reaches no tokens, jobs, terminals or logs, and cannot add or revoke runners.
- * The browser sends the login by itself, so a change, a socket, or a container-waking/state-changing GET must also come
- * from the page's own origin.
+ * members and its default for sharing. It reaches a shell in the sandboxes of its person's own agents. It reaches no
+ * tokens, jobs or logs, and cannot add or revoke runners. The browser sends the login by itself, so a change, a socket, or
+ * a container-waking/state-changing GET must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {
   if (request.headers.get("upgrade") !== null) {

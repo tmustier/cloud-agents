@@ -228,7 +228,7 @@ const purelyLocal = [
   "[aria-label='Fit all places']",
 ].join(",");
 const native =
-  /^(?:Desktop$|Use the desktop instead|Open desktop|Wake desktop|Start voice|Dictate|Record voice|Attach files|Read .* aloud|Share or save|Download|Show my location|Play a sample|Turn on$)/;
+  /^(?:Desktop$|Terminal$|Use the desktop instead|Open desktop|Wake desktop|Start voice|Dictate|Record voice|Attach files|Read .* aloud|Share or save|Download|Show my location|Play a sample|Turn on$)/;
 
 export function candidates(unknown: Array<string>) {
   const modal = document.querySelector("dialog[open]");

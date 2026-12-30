@@ -179,6 +179,7 @@ main {
 .chat,
 .changes,
 .desktop,
+.shell-page,
 .file-page,
 .started-page,
 .portal {
@@ -235,7 +236,7 @@ main[data-inside] > .agent {
   min-inline-size: 0;
 }
 
-.beside-slot > :is(.changes, .desktop, .file-page, .started-page, .portal) {
+.beside-slot > :is(.changes, .desktop, .shell-page, .file-page, .started-page, .portal) {
   flex: 1;
   min-inline-size: 0;
 }
@@ -10004,6 +10005,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   .changes,
   .desktop,
+  .shell-page,
   .file-page,
   .started-page,
   .portal {

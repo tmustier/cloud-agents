@@ -6549,7 +6549,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
           view?.click();
           return false;
         })()`);
-      await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
+      await phone.until(
+        `${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop,Terminal"`,
+      );
       await see("Files");
       await phone.until(
         `document.querySelector(".sent a")?.innerText.startsWith("results") === true`,
@@ -6563,17 +6565,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
 
       const release = await phone.page.holdScripts();
-      await phone.press(".chat .tabs button:last-child");
+      await phone.press(".chat .tabs button:nth-child(3)");
       await phone.shows("Loading desktop…");
       expect((await phone.page.run(`${views}.map((one) => one.innerText)`)).value).toEqual([
         "Chat",
         "Files",
         "Desktop",
+        "Terminal",
       ]);
       await see("Chat");
       await release();
       await see("Desktop");
       await phone.until(`document.querySelector(".desktop canvas")?.checkVisibility() === true`);
+
+      await see("Terminal");
+      await phone.shows("This Worker runs without containers");
+      await phone.press(".terminal-note button");
+      await phone.shows("This Worker runs without containers");
+      await see("Chat");
+      await phone.page.run(`document.querySelector(".chat .tabs").scrollLeft = 1000`);
+      await see("Files");
+      await see("Chat");
+      await phone.until(`(() => {
+        const row = document.querySelector(".chat .tabs");
+        const [tab] = row.children;
+        return tab.getBoundingClientRect().left >= row.getBoundingClientRect().left - 1;
+      })()`);
     });
   });
 

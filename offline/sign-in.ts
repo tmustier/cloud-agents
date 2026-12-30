@@ -17,7 +17,11 @@ export async function answerOffline(
     return env.ASSETS.fetch(request);
   }
   const from = request.headers.get("sec-fetch-site");
-  const isPage = webRequest(url) !== undefined && (from === "same-origin" || from === "none");
+  // Chrome says of no WebSocket to http://localhost where it is from but its origin.
+  const isOwnSocket =
+    request.headers.has("upgrade") && request.headers.get("origin") === url.origin;
+  const isPage =
+    webRequest(url) !== undefined && (from === "same-origin" || from === "none" || isOwnSocket);
   if (!isPage || request.headers.has("authorization")) {
     return answer(request);
   }
