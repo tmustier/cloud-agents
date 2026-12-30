@@ -254,6 +254,7 @@ import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
+import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
@@ -396,6 +397,8 @@ const TIMELINE_PAGE = 50;
 // agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
 const MAX_TOOL_CELL = 2000;
 const MAX_TOOL_OUTPUT = 60_000;
+// agent-default (not a user rule): 2026-12-30 — how long building the SQLite file of a sessions export may take.
+const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
 
@@ -1770,6 +1773,66 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  /** Writes the owner's sessions database to `path` on this agent's machine, with compressed text opened. */
+  async #exportSessions(
+    path: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string> {
+    const owner = await this.#owner();
+    const sessions = exports.Sessions.getByName(owner);
+    const notCopied = await sessions.copy(owner);
+    await this.#sandboxReady();
+    const machine = this.#executionEnv();
+    const lines = `${path}.jsonl`;
+    const written = (result: { ok: boolean; error?: { message: string } }) => {
+      if (!result.ok) {
+        throw new Error(`Could not write ${lines}: ${result.error?.message ?? "unknown error"}`);
+      }
+    };
+    written(await machine.writeFile(lines, "", context));
+    let size = 0;
+    const counts = await exportLines(
+      {
+        schema: () => sessions.exportSchema(),
+        page: (table, after) => sessions.exportPage(table, after),
+      },
+      async (line) => {
+        written(await machine.appendFile(lines, line, context));
+        size += line.length;
+      },
+    );
+    written(await machine.writeFile(`${path}.load.py`, LOADER, context));
+    let said = "";
+    const built = await machine.exec(
+      [
+        "sh",
+        "-c",
+        'rm -f "$0" && python3 "$0.load.py" "$0.jsonl" "$0" && rm -f "$0.jsonl" "$0.load.py"',
+        path,
+      ],
+      {
+        timeout: EXPORT_BUILD_SECONDS,
+        onOutput: (text) => {
+          said = `${said}${text}`.slice(-4000);
+        },
+      },
+      context,
+    );
+    if (!built.ok || built.value.exitCode !== 0) {
+      throw new Error(
+        `Wrote ${lines} but could not build ${path} from it with python3 (${path}.load.py): ${built.ok ? said : built.error.message}`,
+      );
+    }
+    const rows = Object.entries(counts)
+      .map(([table, count]) => `${table} ${count}`)
+      .join(", ");
+    const missing =
+      notCopied.length === 0
+        ? ""
+        : ` The newest entries of ${notCopied.length} agents could not be copied first: ${notCopied.join(", ")}.`;
+    return `Wrote ${path}, a SQLite file with every text whole (about ${Math.round(size / 1e6)} MB of rows): ${rows}.${missing}`;
+  }
+
   #executionEnv(): ExecutionEnv {
     return this.#runnerTarget !== undefined ? this.#runnerTarget.env() : this.sandbox.env();
   }
@@ -2858,13 +2921,30 @@ export class Agent extends DurableObject<Env> {
           type: "object",
           properties: {
             query: { type: "string", description: "A SELECT statement, or WITH … SELECT." },
+            export: {
+              type: "string",
+              description:
+                "Instead of a query, a path on your machine: writes the whole database there as one SQLite file with every text whole, for sqlite3, Python or DuckDB. It needs free disk for about twice the text of all transcripts.",
+            },
           },
-          required: ["query"],
         },
         replay: "safe",
-        execute: async (rawArgs) => {
+        execute: async (rawArgs, _api, context) => {
           const query =
             isJsonObject(rawArgs) && typeof rawArgs["query"] === "string" ? rawArgs["query"] : "";
+          const exportTo =
+            isJsonObject(rawArgs) && typeof rawArgs["export"] === "string"
+              ? rawArgs["export"].trim()
+              : "";
+          if (exportTo !== "") {
+            try {
+              return {
+                output: [{ type: "text", text: await this.#exportSessions(exportTo, context) }],
+              };
+            } catch (error) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+          }
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }

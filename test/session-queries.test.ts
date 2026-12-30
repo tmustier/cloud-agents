@@ -140,7 +140,7 @@ it("says how to sort less when a query runs out of memory", async () => {
 it("accepts the RPC sent by an agent still running the pre-queue Worker", async () => {
   const sessions = new Sessions(nodeState("ada"), fake<Env>({}));
   const copy = vi.spyOn(sessions, "copy").mockResolvedValue(["busy"]);
-  const read = vi.spyOn(sessions, "read").mockReturnValue(result);
+  const read = vi.spyOn(sessions, "read").mockResolvedValue(result);
   expect(await sessions.query("ada", "select 1")).toEqual({ ...result, notCopied: ["busy"] });
   expect(copy).toHaveBeenCalledWith("ada");
   expect(read).toHaveBeenCalledWith("select 1");

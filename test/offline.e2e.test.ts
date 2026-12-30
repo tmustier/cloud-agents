@@ -2914,6 +2914,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
 
+  it("writes the whole sessions database as a SQLite file on the agent's machine", async () => {
+    const check = JSON.stringify({
+      command: `python3 -c "import sqlite3; c = sqlite3.connect('sessions.db'); print('rows', c.execute('SELECT COUNT(*) > 0 FROM messages').fetchone()[0], c.execute('SELECT COUNT(*) FROM sqlite_master WHERE name = ?', ('turns',)).fetchone()[0])"`,
+    });
+    await onRunner("exports", async (cwd) => {
+      const id = await start(`/sessions_sql {"export":"sessions.db"}\n/bash ${check}`, {
+        target: "runner:exports",
+        cwd,
+      });
+      await says(id, "tool result", "Wrote sessions.db, a SQLite file with every text whole");
+      await says(id, "tool result", "rows 1 1");
+    });
+  });
+
   it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
     const id = await start('/sessions_sql {"query":"SELECT COUNT(*) AS n FROM turns"}');
     await says(id, "tool result", "n\n");
