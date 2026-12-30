@@ -61,7 +61,7 @@ import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
-import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
+import { formatError, parseCredential, parseJsonObject } from "./parse";
 import { readFleet } from "./fleet";
 import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
@@ -596,7 +596,7 @@ async function answerApi(
       return await tileAnswer(tile);
     }
     if (url.pathname === "/voice/call" && request.method === "POST") {
-      const offer = await readOptionalJsonObject(request);
+      const offer = await readJsonObject(request);
       return await liveCall(offer["sdp"], () => control.renewedSecret(owner, "openai-codex"));
     }
     if (url.pathname === "/voice/voices" && request.method === "GET") {
@@ -735,7 +735,7 @@ async function answerApi(
         if (!isAdmin) {
           return json({ error: "admin role required" }, 403);
         }
-        const sharing = parseSharing((await readJsonObject(request))?.["sharing"]);
+        const sharing = parseSharing((await readJsonObject(request))["sharing"]);
         if (sharing === undefined) {
           return json({ error: "sharing is required: private, view or prompt" }, 400);
         }
@@ -752,7 +752,7 @@ async function answerApi(
     }
     if (parts[0] === "app-events" && parts.length === 1) {
       if (request.method === "PUT") {
-        const isOn = (await readJsonObject(request))?.["on"];
+        const isOn = (await readJsonObject(request))["on"];
         if (typeof isOn !== "boolean") {
           return json({ error: "on is required: true or false" }, 400);
         }
@@ -787,7 +787,7 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
-        if (body === undefined || typeof body["owner"] !== "string") {
+        if (typeof body["owner"] !== "string") {
           return json({ error: "owner is required" }, 400);
         }
         const role =
@@ -831,7 +831,7 @@ async function answerApi(
         return json(await directory.listTokens(isAdmin ? requestedOwner : owner));
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readOptionalJsonObject(request);
+        const body = await readJsonObject(request, "optional");
         const targetOwner =
           typeof body["owner"] === "string" && body["owner"].trim() !== ""
             ? body["owner"].trim().toLowerCase()
@@ -852,7 +852,7 @@ async function answerApi(
         return json(await control.instructions(owner));
       }
       if (request.method === "PUT") {
-        const text = (await readJsonObject(request))?.["text"];
+        const text = (await readJsonObject(request))["text"];
         if (typeof text !== "string") {
           return json({ error: "text is required" }, 400);
         }
@@ -869,7 +869,7 @@ async function answerApi(
       }
       const provider = parts[1];
       if (request.method === "PUT" && parts.length === 2 && provider !== undefined) {
-        const credential = parseCredential(await request.json());
+        const credential = parseCredential(await readJsonObject(request));
         if (credential === undefined) {
           return json({ error: "invalid credential" }, 400);
         }
@@ -884,7 +884,7 @@ async function answerApi(
     if (parts[0] === "providers") {
       const id = parts[1];
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readOptionalJsonObject(request);
+        const body = await readJsonObject(request);
         const provider = readCustomProvider(body);
         if ("error" in provider) {
           return json(provider, 400);
@@ -907,7 +907,7 @@ async function answerApi(
         return json(await control.signIns(owner));
       }
       if (parts.length === 1 && request.method === "POST") {
-        const body = await readOptionalJsonObject(request);
+        const body = await readJsonObject(request);
         if (typeof body["provider"] !== "string") {
           return json({ error: "provider is required" }, 400);
         }
@@ -918,7 +918,7 @@ async function answerApi(
         if (request.method === "DELETE") {
           return json({ cancelled: await control.cancelLogin(owner, loginId) });
         }
-        const { answer } = request.method === "POST" ? await readOptionalJsonObject(request) : {};
+        const { answer } = request.method === "POST" ? await readJsonObject(request) : {};
         if (request.method === "POST" && typeof answer !== "string") {
           return json({ error: "answer is required" }, 400);
         }
@@ -941,7 +941,7 @@ async function answerApi(
       copyName !== undefined &&
       request.method === "POST"
     ) {
-      const copy = parseTestCopy(copyName, await request.json());
+      const copy = parseTestCopy(copyName, await readJsonObject(request));
       if (copy === undefined) {
         return json({ error: "a cloud-agents-test-… Worker and its token are required" }, 400);
       }
@@ -954,9 +954,6 @@ async function answerApi(
       }
       if (request.method === "PUT") {
         const change = await readJsonObject(request);
-        if (change === undefined) {
-          return json({ error: "expected a JSON object" }, 400);
-        }
         const kept = await control.changeDetails(change);
         return "error" in kept ? json(kept, 400) : json(kept.details);
       }
@@ -987,10 +984,10 @@ async function answerApi(
       if (request.method === "PUT" && parts.length === 2 && connectorId !== undefined) {
         let added;
         try {
-          const body = await request.json();
+          const body = await readJsonObject(request);
           const known = await control.connector(connectorId);
           added =
-            known !== undefined && isJsonObject(body) && Object.keys(body).join() === "access"
+            known !== undefined && Object.keys(body).join() === "access"
               ? withAccess(known, body["access"])
               : parseAddedConnector(connectorId, body);
         } catch (error) {
@@ -1000,7 +997,7 @@ async function answerApi(
         return json(added);
       }
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
-        const body = await readOptionalJsonObject(request);
+        const body = await readJsonObject(request, "optional");
         const key = typeof body["key"] === "string" ? body["key"] : undefined;
         const app = body["app"] === "other" ? "other" : readOwnApp(body["app"]);
         if (body["app"] !== undefined && app === undefined) {
@@ -1035,7 +1032,7 @@ async function answerApi(
           return json(await control.disconnectSender(connectorId));
         }
         if (request.method === "POST") {
-          const body = await readOptionalJsonObject(request);
+          const body = await readJsonObject(request, "optional");
           const app = readOwnApp(body["app"]);
           if (body["app"] !== undefined && app === undefined) {
             return json({ error: "app is its id and secret" }, 400);
@@ -1060,7 +1057,7 @@ async function answerApi(
         parts[2] === "sign-in" &&
         request.method === "POST"
       ) {
-        const { agent, for: purpose, returns } = await readOptionalJsonObject(request);
+        const { agent, for: purpose, returns } = await readJsonObject(request);
         if (typeof agent !== "string" || !isPurpose(purpose)) {
           return json({ error: "agent is who asked, and for is agents or send" }, 400);
         }
@@ -1187,7 +1184,7 @@ async function answerApi(
       const keyPrefix = parts[1];
       if (request.method === "POST" && parts.length === 2 && keyPrefix !== undefined) {
         const body = await readJsonObject(request);
-        if (body === undefined || typeof body["allow"] !== "boolean") {
+        if (typeof body["allow"] !== "boolean") {
           return json({ error: "allow is required" }, 400);
         }
         const reason =
@@ -1243,7 +1240,7 @@ async function answerApi(
         : json({ error: "month must be YYYY-MM" }, 400);
     }
     if (parts[0] === "cost-settings" && request.method === "PUT" && parts.length === 1) {
-      const settings = parseCostSettings(await readOptionalJsonObject(request));
+      const settings = parseCostSettings(await readJsonObject(request));
       if (settings === undefined) {
         return json({ error: "alerts or sleep is missing or not as expected" }, 400);
       }
@@ -1251,7 +1248,7 @@ async function answerApi(
       return json({ ok: true });
     }
     if (parts[0] === "cost-projects" && request.method === "PUT" && parts.length === 1) {
-      const { source, project } = await readOptionalJsonObject(request);
+      const { source, project } = await readJsonObject(request);
       if (!isCostSource(source) || (project !== null && typeof project !== "string")) {
         return json({ error: "source must be one of a bill, project an id or null" }, 400);
       }
@@ -1260,7 +1257,7 @@ async function answerApi(
         : json({ error: "no such project" }, 404);
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
-      const monthly = parsePrice((await readOptionalJsonObject(request))["monthly"]);
+      const monthly = parsePrice((await readJsonObject(request))["monthly"]);
       if (monthly === undefined || parts[1] === undefined) {
         return json({ error: "monthly must be dollars, or null" }, 400);
       }
@@ -1297,8 +1294,8 @@ async function answerApi(
       parts.length === 2 &&
       request.method === "POST"
     ) {
-      const body: unknown = await request.json().catch(() => undefined);
-      const query = isJsonObject(body) && typeof body["query"] === "string" ? body["query"] : "";
+      const body = await readJsonObject(request);
+      const query = typeof body["query"] === "string" ? body["query"] : "";
       if (query.trim() === "" || query.length > MAX_QUERY_CHARS) {
         return json({ error: `query must be SQL of at most ${MAX_QUERY_CHARS} characters` }, 400);
       }
@@ -1417,7 +1414,7 @@ async function answerApi(
       return await answerJobs(request, url, owner, control);
     }
     if (url.pathname === "/sandbox-provider/trial" && request.method === "PUT") {
-      const until = (await readJsonObject(request))?.["until"];
+      const until = (await readJsonObject(request))["until"];
       if (
         until !== null &&
         (typeof until !== "number" ||
@@ -1451,7 +1448,7 @@ async function answerApi(
         return json(await control.sandboxProvider());
       }
       if (request.method === "PUT") {
-        const provider = (await readJsonObject(request))?.["provider"];
+        const provider = (await readJsonObject(request))["provider"];
         if (!isSandboxProvider(provider)) {
           return json({ error: "provider must be cloudflare, e2b or sailbox" }, 400);
         }
@@ -1464,7 +1461,7 @@ async function answerApi(
         return json(await control.profiles());
       }
       if (request.method === "POST" && parts.length === 1) {
-        const name = profileName((await readJsonObject(request))?.["name"]);
+        const name = profileName((await readJsonObject(request))["name"]);
         if (!name) {
           return json({ error: "Use 3 to 32 letters, digits or hyphens" }, 400);
         }
@@ -1485,7 +1482,7 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
-        if (body === undefined || typeof body["id"] !== "string" || body["id"].trim() === "") {
+        if (typeof body["id"] !== "string" || body["id"].trim() === "") {
           return json({ error: "id is required" }, 400);
         }
         const name = typeof body["name"] === "string" ? body["name"] : undefined;
@@ -1544,8 +1541,8 @@ async function answerApi(
       const [, key, at] = parts;
       const body = await readJsonObject(request);
       if (key !== undefined && at !== undefined && parts.length === 3) {
-        const goal = parseGoal(body?.["to"]);
-        const from = body?.["from"];
+        const goal = parseGoal(body["to"]);
+        const from = body["from"];
         if (goal === undefined) {
           return json({ error: "to is required: a thread's id, or new, or none" }, 400);
         }
@@ -1562,9 +1559,9 @@ async function answerApi(
           ? json({ error: "That was too long ago to change here." }, 404)
           : json(moved);
       }
-      const text = body?.["text"];
-      const said = body?.["key"];
-      if (body === undefined || typeof text !== "string" || typeof said !== "string") {
+      const text = body["text"];
+      const said = body["key"];
+      if (typeof text !== "string" || typeof said !== "string") {
         return json({ error: "key and text are required" }, 400);
       }
       const files = await filesOf(body, control, owner);
@@ -1617,9 +1614,6 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
-        if (body === undefined) {
-          return json({ error: "task is required" }, 400);
-        }
         const task =
           typeof body["task"] === "string" && body["task"].trim() ? body["task"] : undefined;
         const spawnInput: Parameters<typeof control.spawnAgent>[0] = {
@@ -1787,7 +1781,7 @@ async function answerApi(
       if (request.method === "POST" && action === "given") {
         let given;
         try {
-          given = parseGiven(await readOptionalJsonObject(request));
+          given = parseGiven(await readJsonObject(request));
         } catch (error) {
           return json({ error: formatError(error) }, 400);
         }
@@ -1805,7 +1799,7 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "sharing") {
-        const sharing = parseSharing((await readOptionalJsonObject(request))["sharing"]);
+        const sharing = parseSharing((await readJsonObject(request))["sharing"]);
         if (sharing === undefined) {
           return json({ error: "sharing is required: private, view or prompt" }, 400);
         }
@@ -1815,7 +1809,7 @@ async function answerApi(
         return json({ sharing, agents: await control.shareAgentTree(owner, id, sharing) });
       }
       if (request.method === "POST" && action === "project") {
-        const to = (await readOptionalJsonObject(request))["project"];
+        const to = (await readJsonObject(request))["project"];
         if (typeof to !== "string" && to !== null) {
           return json({ error: "project is a project's id, or null for none" }, 400);
         }
@@ -1854,7 +1848,7 @@ async function answerApi(
               409,
             );
           }
-          const raw = (await readJsonObject(request))?.["profile"];
+          const raw = (await readJsonObject(request))["profile"];
           const name = profileName(raw);
           const selected = name ? await control.profile(name) : null;
           if (raw !== null && !selected) {
@@ -1889,7 +1883,7 @@ async function answerApi(
               409,
             );
           }
-          const route = networkRoute((await readJsonObject(request))?.["route"]);
+          const route = networkRoute((await readJsonObject(request))["route"]);
           return route
             ? json(await agent.setNetwork(route))
             : json({ error: "expected on, off or a runner id" }, 400);
@@ -1937,7 +1931,7 @@ async function answerApi(
       if (action === "voice") {
         if (request.method === "POST" && parts[3] === undefined) {
           const body = await readJsonObject(request);
-          if (body === undefined || typeof body["active"] !== "boolean") {
+          if (typeof body["active"] !== "boolean") {
             return json({ error: "active boolean is required" }, 400);
           }
           const language = parseVoiceLanguage(body["language"]);
@@ -2022,11 +2016,11 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "messages") {
         const body = await readJsonObject(request);
-        const answers = readAnswers(body?.["answers"]);
-        if (body?.["answers"] !== undefined && answers === undefined) {
+        const answers = readAnswers(body["answers"]);
+        if (body["answers"] !== undefined && answers === undefined) {
           return json({ error: "Each answer needs a question and some text." }, 400);
         }
-        const suggestedFor = body?.["suggestedFor"];
+        const suggestedFor = body["suggestedFor"];
         if (
           suggestedFor !== undefined &&
           (typeof suggestedFor !== "number" ||
@@ -2048,8 +2042,8 @@ async function answerApi(
         ) {
           return json({ error: QUESTION_CLOSED }, 409);
         }
-        const text = answers === undefined ? body?.["text"] : "";
-        if (body === undefined || typeof text !== "string") {
+        const text = answers === undefined ? body["text"] : "";
+        if (typeof text !== "string") {
           return json({ error: "text or answers is required" }, 400);
         }
         const isOwner = reached.access === "owner";
@@ -2129,7 +2123,7 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "settings") {
         const change = readSettings(
-          await readOptionalJsonObject(request),
+          await readJsonObject(request),
           agentRecord.model,
           await modelsOf(control, owner),
         );
@@ -2140,7 +2134,7 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "name") {
-        const { name } = await readOptionalJsonObject(request);
+        const { name } = await readJsonObject(request);
         if (typeof name !== "string" || name.trim() === "") {
           return json({ error: "name is required" }, 400);
         }
@@ -2148,7 +2142,7 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "seen") {
-        const { through } = await readOptionalJsonObject(request);
+        const { through } = await readJsonObject(request);
         if (typeof through !== "number" || !Number.isSafeInteger(through) || through < 0) {
           return json(
             { error: "through is required: the newest entry seen, or 0 for unread" },
@@ -2159,7 +2153,7 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "pin") {
-        const { pinned } = await readOptionalJsonObject(request);
+        const { pinned } = await readJsonObject(request);
         if (typeof pinned !== "boolean") {
           return json({ error: "pinned is required: true or false" }, 400);
         }
@@ -2167,7 +2161,7 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "later") {
-        const { until, heldFor = 0 } = await readOptionalJsonObject(request);
+        const { until, heldFor = 0 } = await readJsonObject(request);
         if (typeof heldFor !== "number" || !(heldFor >= 0)) {
           return json({ error: "heldFor is how many milliseconds ago it was asked" }, 400);
         }
@@ -2196,7 +2190,7 @@ async function answerApi(
           return json([...github, ...workers, ...runners]);
         }
         if (request.method === "POST") {
-          const { stop } = await readOptionalJsonObject(request);
+          const { stop } = await readJsonObject(request);
           return typeof stop === "string"
             ? json({ stopped: await control.unwatch(id, stop) })
             : json({ error: "stop is required: the url of a watch" }, 400);
@@ -2207,7 +2201,7 @@ async function answerApi(
           return json(await agent.listSchedules());
         }
         if (request.method === "POST") {
-          const { stop, run, pause, resume } = await readOptionalJsonObject(request);
+          const { stop, run, pause, resume } = await readJsonObject(request);
           if (typeof stop === "string") {
             return json({ stopped: (await agent.unschedule(stop)).length });
           }
@@ -2234,7 +2228,7 @@ async function answerApi(
         action === "portals" &&
         parts.length === 3
       ) {
-        const { open, close } = await readOptionalJsonObject(request);
+        const { open, close } = await readJsonObject(request);
         if (typeof open === "number" && isPort(open)) {
           const record = await control.agent(owner, id);
           const opened = await portalEntrance(record, open, undefined, env);
@@ -2250,7 +2244,7 @@ async function answerApi(
         if (agentRecord.archivedAt !== undefined) {
           return json({ error: QUESTION_CLOSED }, 409);
         }
-        const { ids } = await readOptionalJsonObject(request);
+        const { ids } = await readJsonObject(request);
         if (!Array.isArray(ids) || !ids.every((one) => typeof one === "string")) {
           return json({ error: "ids is required: the questions to close" }, 400);
         }
@@ -2263,7 +2257,7 @@ async function answerApi(
           : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
-        const { onlyPending } = await readOptionalJsonObject(request);
+        const { onlyPending } = await readJsonObject(request, "optional");
         if (
           onlyPending !== undefined &&
           (!Array.isArray(onlyPending) || !onlyPending.every((id) => typeof id === "string"))
@@ -2278,7 +2272,7 @@ async function answerApi(
           : json({ error: "There is nothing to try again." }, 409);
       }
       if (request.method === "POST" && action === "stop") {
-        const body = await readOptionalJsonObject(request);
+        const body = await readJsonObject(request, "optional");
         const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
         const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
@@ -2296,7 +2290,7 @@ async function answerApi(
         });
       }
       if (request.method === "POST" && action === "archive") {
-        const { stops, ends } = await readOptionalJsonObject(request);
+        const { stops, ends } = await readJsonObject(request, "optional");
         if (
           ends !== undefined &&
           (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
@@ -2368,6 +2362,9 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
+    if (error === EXPECTED_OBJECT) {
+      return json({ error: EXPECTED_OBJECT.message }, 400);
+    }
     if (
       [E2B_NO_KEY, E2B_UNSUPPORTED, SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED].includes(
         formatError(error),
@@ -2407,14 +2404,18 @@ async function filesOf(
       );
 }
 
-async function readJsonObject(request: Request): Promise<JsonObject | undefined> {
-  const value: unknown = await request.json();
-  return isJsonObject(value) ? value : undefined;
-}
+const EXPECTED_OBJECT = new Error("Expected a JSON object.");
 
-async function readOptionalJsonObject(request: Request): Promise<JsonObject> {
-  const value: unknown = await request.json().catch(() => ({}));
-  return isJsonObject(value) ? value : {};
+async function readJsonObject(request: Request, body?: "optional"): Promise<JsonObject> {
+  const text = await request.text();
+  if (text === "" && body === "optional") {
+    return {};
+  }
+  try {
+    return parseJsonObject(text);
+  } catch {
+    throw EXPECTED_OBJECT;
+  }
 }
 
 async function authenticate(request: Request, env: Env): Promise<AuthPrincipal | undefined> {
