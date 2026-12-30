@@ -106,7 +106,16 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ---
 
-## 5. Third-Party Trademarks & Service Icons
+## 5. Map Data
+
+When no custom `MAP_TILE_*` provider is configured, interactive maps display tiles from OpenStreetMap
+(`tile.openstreetmap.org`). Map data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+available under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/). Heavy or commercial
+deployments should configure a dedicated tile provider via `MAP_TILE_LIGHT_URL` / `MAP_TILE_DARK_URL`.
+
+---
+
+## 6. Third-Party Trademarks & Service Icons
 
 Service icons under `web/public/connector-icons/` and provider marks in `web/maker-logos.ts` represent third-party
 services supported as connectors or model providers. Those trademarks and logos remain the property of their respective

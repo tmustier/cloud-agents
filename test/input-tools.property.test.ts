@@ -10,10 +10,11 @@ import { compile } from "@earendil-works/pi-schema";
 import { ok } from "@earendil-works/pi-durable/env";
 import { Agent, fake, nodeState, objects } from "./node-worker.ts";
 import { NO_PROVIDERS } from "../src/own-providers.ts";
-import { SERVICE_REPO } from "../src/test-copy.ts";
 import { isJsonObject } from "../src/parse.ts";
 import type { FileRecord } from "../src/protocol.ts";
 import { fc } from "./property.ts";
+
+const SERVICE_REPO = "example/cloud-agents";
 
 const none = async () => [];
 const refusal = async () => ({ error: "Not connected" });
@@ -42,7 +43,13 @@ async function setup() {
   };
   const agent = new Agent(
     state,
-    fake<Env>({ OWNER: "owner", TIME_ZONE: "UTC", PORTAL_DOMAIN: "portal.test", FILES }),
+    fake<Env>({
+      OWNER: "owner",
+      TIME_ZONE: "UTC",
+      PORTAL_DOMAIN: "portal.test",
+      SERVICE_REPO,
+      FILES,
+    }),
   );
   const effects: Array<string> = [];
   const change = (what: string) => async () => {

@@ -106,7 +106,7 @@ import { compactTask } from "../clients/pi-roam/task-preview.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
-import { parseTileRequest, tileAnswer } from "./tiles";
+import { parseTileRequest, tileAnswer, tileAttribution } from "./tiles";
 import { uploadInParts, uploadWhole } from "./uploads";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
@@ -614,10 +614,15 @@ async function answerApi(
       if (tile === undefined) {
         return json({ error: "invalid tile coordinates" }, 400);
       }
-      return await tileAnswer(tile, {
-        lightUrl: env.MAP_TILE_LIGHT_URL,
-        darkUrl: env.MAP_TILE_DARK_URL,
-      });
+      return await tileAnswer(
+        tile,
+        {
+          lightUrl: env.MAP_TILE_LIGHT_URL,
+          darkUrl: env.MAP_TILE_DARK_URL,
+        },
+        undefined,
+        request.headers.get("referer") ?? undefined,
+      );
     }
     if (url.pathname === "/voice/call" && request.method === "POST") {
       const offer = await readJsonObject(request);
@@ -677,13 +682,18 @@ async function answerApi(
     }
     if (parts[0] === "whoami" && request.method === "GET" && parts.length === 1) {
       const user = await directory.user(owner);
+      const mapTileAttribution = tileAttribution({
+        lightUrl: env.MAP_TILE_LIGHT_URL,
+        darkUrl: env.MAP_TILE_DARK_URL,
+        attribution: env.MAP_TILE_ATTRIBUTION,
+      });
       return json({
         owner,
         role: principal.role,
         displayName: user?.displayName ?? owner,
         email: user?.email ?? null,
         slackUserId: user?.slackUserId ?? null,
-        ...(env.MAP_TILE_ATTRIBUTION !== "" && { mapTileAttribution: env.MAP_TILE_ATTRIBUTION }),
+        ...(mapTileAttribution !== "" && { mapTileAttribution }),
       });
     }
     if (

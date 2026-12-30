@@ -16,7 +16,12 @@ import {
   mapAnswerText,
   parseMapView,
 } from "../src/map-view.ts";
-import { parseTileRequest, tileUpstreamUrl } from "../src/tiles.ts";
+import {
+  DEFAULT_TILE_ATTRIBUTION,
+  parseTileRequest,
+  tileAttribution,
+  tileUpstreamUrl,
+} from "../src/tiles.ts";
 import {
   isUiView,
   normalizeViewId,
@@ -427,19 +432,27 @@ describe("map media mirroring and Google Places enrichment", () => {
 });
 
 describe("map tile proxy", () => {
-  it("validates style and z/x/y bounds and expands configured HTTPS tile templates", () => {
+  it("validates style and z/x/y bounds, defaults to OpenStreetMap, and expands configured HTTPS tile templates", () => {
     const config = {
       lightUrl: "https://tiles.example.com/light/{z}/{x}/{y}.png",
       darkUrl: "https://tiles.example.com/dark/{z}/{x}/{y}.png",
     };
     const light = parseTileRequest(["tiles", "light", "15", "30143", "19655"]);
     expect(light).toEqual({ style: "light", z: 15, x: 30_143, y: 19_655 });
-    expect(light && tileUpstreamUrl(light)).toBeUndefined();
+    expect(light && tileUpstreamUrl(light)).toBe(
+      "https://tile.openstreetmap.org/15/30143/19655.png",
+    );
+    expect(
+      light && tileUpstreamUrl(light, { lightUrl: "http://insecure.example/{z}/{x}/{y}.png" }),
+    ).toBeUndefined();
     expect(light && tileUpstreamUrl(light, config)).toBe(
       "https://tiles.example.com/light/15/30143/19655.png",
     );
     const dark = parseTileRequest(["tiles", "dark", "0", "0", "0"]);
     expect(dark && tileUpstreamUrl(dark, config)).toBe("https://tiles.example.com/dark/0/0/0.png");
+    expect(tileAttribution()).toBe(DEFAULT_TILE_ATTRIBUTION);
+    expect(tileAttribution(config)).toBe("");
+    expect(tileAttribution({ ...config, attribution: "© Example Maps" })).toBe("© Example Maps");
     for (const bad of [
       ["tiles", "satellite", "1", "0", "0"],
       ["tiles", "light", "20", "0", "0"],

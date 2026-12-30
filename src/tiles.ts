@@ -1,16 +1,22 @@
 /**
- * Proxies map tiles for native interactive maps (`web/slippy-map.tsx`) from a deployment-configured licensed tile
- * provider so the page keeps `img-src 'self'` and readers' devices never contact third-party tile servers directly.
+ * Proxies map tiles for native interactive maps (`web/slippy-map.tsx`) so the page keeps `img-src 'self'` and
+ * readers' devices never contact third-party tile servers directly. Defaults to OpenStreetMap standard tiles
+ * (with 7-day caching, identifying User-Agent, forwarded Referer, and attribution per OSM's Tile Usage Policy),
+ * and allows any deployment to override via `MAP_TILE_LIGHT_URL` / `MAP_TILE_DARK_URL`.
  */
 
 export type TileStyle = "light" | "dark";
 export type TileRequest = { style: TileStyle; z: number; x: number; y: number };
-export type TileConfig = { lightUrl?: string; darkUrl?: string };
+export type TileConfig = { lightUrl?: string; darkUrl?: string; attribution?: string };
+
+export const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const DEFAULT_TILE_ATTRIBUTION = "© OpenStreetMap contributors";
 
 // agent-default (not a user rule): 2026-12-27 — standard web mercator slippy tile zoom range.
 const MAX_ZOOM = 19;
-// agent-default (not a user rule): 2026-12-27 — map tiles change rarely; cache for a week.
+// agent-default (not a user rule): 2026-12-27 — map tiles change rarely; cache for a week (also satisfies OSM's >=7d policy).
 const TILE_CACHE = "private, max-age=604800, immutable";
+const TILE_USER_AGENT = "cloud-agents/1.0 (+https://github.com/tmustier/cloud-agents-oss)";
 
 /** Parses `/tiles/:style/:z/:x/:y` path parts; returns undefined when any coordinate is out of bounds. */
 export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | undefined {
@@ -47,13 +53,26 @@ export function parseTileRequest(parts: ReadonlyArray<string>): TileRequest | un
   return { style, z, x, y };
 }
 
-/** Expands a configured HTTPS tile URL template (`{z}`, `{x}`, `{y}`); returns undefined when unconfigured or invalid. */
+/** Attribution shown on maps: configured value, or OpenStreetMap attribution when using the built-in default tiles. */
+export function tileAttribution(config: TileConfig = {}): string {
+  const custom = config.attribution?.trim() ?? "";
+  if (custom !== "") {
+    return custom;
+  }
+  const hasCustomUrl =
+    (config.lightUrl?.trim() ?? "") !== "" || (config.darkUrl?.trim() ?? "") !== "";
+  return hasCustomUrl ? "" : DEFAULT_TILE_ATTRIBUTION;
+}
+
+/** Expands the configured HTTPS tile URL template (`{z}`, `{x}`, `{y}`), defaulting to OpenStreetMap when unset. */
 export function tileUpstreamUrl(
   { style, z, x, y }: TileRequest,
   config: TileConfig = {},
 ): string | undefined {
+  const light = config.lightUrl?.trim() ?? "";
+  const dark = config.darkUrl?.trim() ?? "";
   const raw =
-    (style === "dark" ? config.darkUrl || config.lightUrl : config.lightUrl)?.trim() ?? "";
+    light === "" && dark === "" ? DEFAULT_TILE_URL : style === "dark" ? dark || light : light;
   if (raw === "" || !raw.startsWith("https://")) {
     return undefined;
   }
@@ -74,6 +93,7 @@ export async function tileAnswer(
   tile: TileRequest,
   config: TileConfig = {},
   ctx?: Pick<ExecutionContext, "waitUntil">,
+  referer?: string,
 ): Promise<Response> {
   const upstream = tileUpstreamUrl(tile, config);
   if (upstream === undefined) {
@@ -88,9 +108,11 @@ export async function tileAnswer(
   if (cached !== undefined) {
     return cached;
   }
-  const response = await fetch(upstream, {
-    headers: { "user-agent": "cloud-agents/1.0" },
-  });
+  const headers = new Headers({ "user-agent": TILE_USER_AGENT });
+  if (referer !== undefined && referer !== "") {
+    headers.set("referer", referer);
+  }
+  const response = await fetch(upstream, { headers });
   if (!response.ok) {
     return new Response("tile unavailable", {
       status: response.status === 404 ? 404 : 502,

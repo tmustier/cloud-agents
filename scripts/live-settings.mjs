@@ -1,5 +1,7 @@
 // Prints, as shell exports, the settings the live Worker has and this shell lacks, so a deploy without an .env
 // uses the settings already in use. Test copies take them too.
+import { execFileSync } from "node:child_process";
+
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = "cloud-agents";
 const NAMES = {
@@ -40,14 +42,33 @@ if (settings === undefined) {
 const found = settings.bindings.flatMap(({ type, name, text }) =>
   type === "plain_text" && NAMES[name] !== undefined && text !== "" ? [[NAMES[name], text]] : [],
 );
+const seen = new Set(found.map(([name]) => name));
 const visitsBinding = settings.bindings.find(
   ({ type, name }) => type === "d1" && name === "VISITS",
 );
+const visitsId = visitsBinding?.id ?? visitsBinding?.database_id;
+if (!seen.has("VISITS_D1_ID") && typeof visitsId === "string" && visitsId !== "") {
+  found.push(["VISITS_D1_ID", visitsId]);
+}
 if (typeof visitsBinding?.database_name === "string" && visitsBinding.database_name !== "") {
   found.push(["VISITS_D1_NAME", visitsBinding.database_name]);
 }
 if (typeof settings.placement?.region === "string" && settings.placement.region !== "") {
   found.push(["CLOUDFLARE_PLACEMENT", settings.placement.region]);
+}
+if (!seen.has("SERVICE_REPO")) {
+  try {
+    const remote = execFileSync("git", ["remote", "get-url", "origin"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const match = remote.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/i);
+    if (match?.[1]) {
+      found.push(["SERVICE_REPO", match[1]]);
+    }
+  } catch {
+    // Not a git checkout or no origin remote.
+  }
 }
 const [domain] = await read(`workers/domains?service=${worker}`);
 if (domain !== undefined) {
