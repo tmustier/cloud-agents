@@ -375,8 +375,8 @@ describe("the conversation, for the CLI", () => {
     expect(apart).toMatchObject({ input: 60, output: 7, cacheRead: 40, cost: { total: 0 } });
   });
 
-  it("replaces audio attachments with a text note and forwards image tool results", () => {
-    const blocks = promptOf(
+  it("replaces audio attachments with a text note and forwards image tool results", async () => {
+    const blocks = await promptOf(
       {
         role: "user",
         timestamp: 1,
@@ -386,14 +386,14 @@ describe("the conversation, for the CLI", () => {
           { type: "image", mimeType: "image/png", data: "stored:1" },
         ],
       },
-      (img) => `decoded:${img.data}`,
+      async (img) => `decoded:${img.data}`,
     );
     expect(blocks).toEqual([
       { type: "text", text: "Listen" },
       { type: "text", text: "[Audio omitted: this model does not accept inline audio.]" },
       { type: "image", mimeType: "image/png", data: "decoded:stored:1" },
     ]);
-    const toolContent = answerContent(
+    const toolContent = await answerContent(
       {
         role: "toolResult",
         toolCallId: "c1",
@@ -406,7 +406,7 @@ describe("the conversation, for the CLI", () => {
         ],
       },
       [],
-      (img) => `decoded:${img.data}`,
+      async (img) => `decoded:${img.data}`,
     );
     expect(toolContent).toEqual([
       { type: "text", text: "ok" },

@@ -1,3 +1,4 @@
+import { checkOwner, fetchForOwner } from "./owner.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { FILE_VIEW_TYPE, parseFileView } from "../src/work-views.ts";
 import { fileUrl } from "./api.ts";
@@ -52,9 +53,9 @@ function drawnAs(contentType: string): Exclude<OpenedFile["kind"], "text"> | und
 
 async function read(id: string, shared: string | undefined): Promise<OpenedFile> {
   const url = fileUrl(id, shared);
-  const part = await fetch(url, { headers: { range: `bytes=0-${MOST - 1}` } });
+  const part = await fetchForOwner(url, { headers: { range: `bytes=0-${MOST - 1}` } });
   // An empty file has no first byte to ask for.
-  const response = part.status === 416 ? await fetch(url) : part;
+  const response = part.status === 416 ? await fetchForOwner(url) : part;
   if (!response.ok) {
     throw new Error(
       response.status === 404 ? "This file isn’t here anymore." : "This file couldn’t be loaded.",
@@ -114,6 +115,7 @@ export const openedLast = (id: string): OpenedFile | undefined =>
 
 export async function openFile(id: string, shared: string | undefined): Promise<OpenedFile> {
   const file = openedLast(id) ?? (await read(id, shared));
+  checkOwner();
   last = { id, file };
   return file;
 }

@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,6 +25,11 @@ import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { followAppearance } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
+import { awaitingWriter } from "./draft.ts";
+import { api } from "./api.ts";
+import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
+import type { SignedOut } from "./owner.ts";
+import { Notice } from "./notice.tsx";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
@@ -37,6 +43,7 @@ import {
   MODELS_PATH,
   showInstead,
   useAgents,
+  useRead,
   useModels,
   useNarrow,
   useRoute,
@@ -64,7 +71,7 @@ import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
-import { wasBootedFresh } from "./kept.ts";
+import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
@@ -308,7 +315,6 @@ function Page() {
     [route.id],
   );
   const models = useModels();
-  useSignInAgain(problem?.signedOut === true);
   useNewest();
   const { report } = useHeld();
   useEffect(() => hearRefusals(report), [report]);
@@ -575,9 +581,74 @@ function Page() {
   );
 }
 
-tidyDevice();
+function SignedOutPage({ reason }: { reason: SignedOut }) {
+  useSignInAgain(!reason.wasWriting && !reason.elsewhere);
+  useNotificationsWhileSignedIn(true, false);
+  useBadge(0);
+  useLayoutEffect(() => {
+    document.title = "Signed out";
+  }, []);
+  return (
+    <section className="sign-in">
+      <Notice problem={{ text: reason.message, signedOut: true }} />
+    </section>
+  );
+}
+
+function Resume({ ready }: { ready: () => void }) {
+  const { value, problem, refresh } = useRead(api.whoami);
+  useEffect(() => {
+    if (value !== undefined) {
+      noteSignedIn(value.owner);
+      ready();
+    }
+  }, [value, ready]);
+  return (
+    <section className="sign-in">
+      {problem === undefined ? (
+        <Loading what="workspace" />
+      ) : (
+        <Notice problem={problem} retry={() => void refresh()} />
+      )}
+    </section>
+  );
+}
+
+function resumeWork(): void {
+  if (ownerSignal.aborted) {
+    return;
+  }
+  tidyDevice();
+  sendWhatWaits();
+}
+
+storedList();
+const waiting = session?.owner === undefined && awaitingWriter();
+if (!waiting) {
+  resumeWork();
+}
+
+function Account() {
+  const reason = useSyncExternalStore(onDeparture, () => departure);
+  const [waitingForWriter, setWaiting] = useState(waiting);
+  const ready = useCallback(() => {
+    resumeWork();
+    setWaiting(false);
+  }, []);
+  if (reason !== undefined) {
+    return <SignedOutPage reason={reason} />;
+  }
+  if (waitingForWriter) {
+    return <Resume ready={ready} />;
+  }
+  return (
+    <HeldPresses>
+      <Page />
+    </HeldPresses>
+  );
+}
+
 followAppearance();
-sendWhatWaits();
 keepShell();
 ignoreRounds();
 stirClouds();
@@ -599,9 +670,7 @@ if (root !== null) {
     },
   }).render(
     <StrictMode>
-      <HeldPresses>
-        <Page />
-      </HeldPresses>
+      <Account />
     </StrictMode>,
   );
 }

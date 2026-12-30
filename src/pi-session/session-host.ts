@@ -69,7 +69,7 @@ export type SessionSource = {
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
   /** An entry with the image data its transcript only refers to. */
-  readonly withImageData: (entry: EntryRecord) => EntryRecord;
+  readonly withImageData: (entry: EntryRecord) => Promise<EntryRecord>;
   readonly onMessage: (text: string) => void;
   /** The model chosen last for the main conversation, by Pi or by another client. */
   readonly choice: ChoiceKeeper;

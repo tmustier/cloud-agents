@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { ownerSignal } from "./owner.ts";
 import { dropUnsent, putUnsent, unsentOf } from "./unsent.ts";
 
 export type Reply = { text: string; own: boolean };
@@ -19,6 +20,7 @@ const NONE: Replies = { picked: {}, looks: {}, words: {} };
 
 let all: Map<string, Replies> | undefined;
 const listeners = new Set<() => void>();
+ownerSignal.addEventListener("abort", () => all?.clear());
 
 const known = () => (all ??= unsentOf<Replies>(KIND));
 
