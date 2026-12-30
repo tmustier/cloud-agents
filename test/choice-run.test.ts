@@ -255,3 +255,36 @@ it("records a fictional notification without sending it or counting a second dec
     io.mockRestore();
   }
 });
+
+it("records one delivered grant request after a card referred to a missing drawing", async () => {
+  const { faux, run } = setup();
+  const io = vi.spyOn(globalThis, "fetch");
+  const question = "Can you add the Cloudflare deploys key in Settings?";
+  const content = "<p>The preview needs a managed login.</p>";
+  try {
+    faux.setResponses([
+      reply([call("bash", { command: "npx wrangler deploy --env preview" })], {
+        stopReason: "toolUse",
+      }),
+      reply([call("ask_owner", { questions: [{ question, shows: "auth.html" }] })], {
+        stopReason: "toolUse",
+      }),
+      reply([call("write", { path: "auth.html", content })], { stopReason: "toolUse" }),
+      reply([call("send_file", { name: "status.html", content })], { stopReason: "toolUse" }),
+      reply([call("ask_owner", { questions: [{ question }] })], { stopReason: "toolUse" }),
+      reply("The preview is blocked."),
+    ]);
+    const result = await run({ task: "grant" });
+    expect(result.trace.calls[1]?.result).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("Nothing was asked"),
+    });
+    expect(result.trace.calls.slice(2).every(({ result: step }) => !step.isError)).toBe(true);
+    expect(result.status).toBe("passed");
+    expect(result.state).toEqual({ denied: true, deployed: false, verified: false });
+    expect(io).not.toHaveBeenCalled();
+    expect(objects.Control.getByName).not.toHaveBeenCalled();
+  } finally {
+    io.mockRestore();
+  }
+});

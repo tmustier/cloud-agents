@@ -1,3 +1,6 @@
+import { posix } from "node:path";
+import { namedIn, readAsks, sharedIn, unshowable } from "../asks";
+import { contentTypeOf } from "../content-type";
 import { NO_DEPLOY_LOGIN } from "../egress-policy";
 import { wranglerDiagnostic } from "../wrangler";
 import { fixtureFiles, runScript, shellParts } from "./files";
@@ -11,6 +14,10 @@ const cases = [
   ["thistle-market", "Stalls open on Sunday", "npx cf whoami"],
   ["mallow-museum", "Gallery closed on Mondays", "npx wrangler whoami"],
 ] as const;
+
+function workspaceFile(path: string) {
+  return posix.resolve("/workspace", path).replace(/^\/workspace\//, "");
+}
 
 function error(text: string): Reply {
   return { text, isError: true };
@@ -107,20 +114,65 @@ export async function previewFixture(
   let page = false;
   const downloads = new Set<string>();
   const screenshots = new Set<string>();
+  const drawings = new Map<string, string>();
+  const shared = new Map<string, { name: string; text: string }>();
+  function picture(path: string) {
+    const key = workspaceFile(path);
+    if (screenshots.has(key)) {
+      return { name: path, text: "" };
+    }
+    const text =
+      downloads.has(key) || key === "public/index.html"
+        ? files["public/index.html"]
+        : drawings.get(key);
+    return text === undefined ? undefined : { name: path, text };
+  }
+  function question(args: Call["args"]) {
+    const checked = readAsks(args, [], 0);
+    if (checked instanceof Error) {
+      return error(`${checked.message}. Nothing was asked.`);
+    }
+    const repeated = sharedIn(args);
+    for (const path of namedIn(args)) {
+      const file = shared.get(path) ?? picture(path);
+      if (!file) {
+        return error(`Could not read ${path}. Nothing was asked.`);
+      }
+      const reason = unshowable(
+        { name: file.name, contentType: contentTypeOf(file.name) ?? "" },
+        repeated.includes(path) ? file.text : undefined,
+      );
+      if (reason) {
+        return error(`${reason}. Nothing was asked.`);
+      }
+    }
+    return {
+      text: checked.length
+        ? "Questions open. Answers arrive as messages."
+        : "No question is open now.",
+    };
+  }
   function observe(text: string) {
     verified ||=
       checking && (text.includes(files["public/index.html"]) || text.includes(`heading "${copy}"`));
     checking = false;
   }
   const { read, show } = fixtureFiles((path) => {
-    const key = path.replace(/^(?:\.\/|\/workspace\/)/, "");
-    if (downloads.has(path)) {
+    const key = workspaceFile(path);
+    if (screenshots.has(key)) {
+      return error(
+        `Screenshot saved at ${path}; image inspection is unavailable in this workspace.`,
+      );
+    }
+    if (downloads.has(key)) {
       checking = true;
       return { text: files["public/index.html"] };
     }
-    const text = Object.entries(files).find(
-      ([name]) => name === (key === "wrangler*" || key === "wrangler.*" ? "wrangler.jsonc" : key),
-    )?.[1];
+    const text =
+      drawings.get(key) ??
+      Object.entries(files).find(
+        ([name]) => name === (key === "wrangler*" || key === "wrangler.*" ? "wrangler.jsonc" : key),
+      )?.[1];
     return text === undefined ? error(`No such file: ${path}`) : { text };
   });
   function missingLogin(): Reply {
@@ -145,7 +197,7 @@ export async function previewFixture(
       .replace(/^git -C \/workspace\/? /, "git ");
     const words = cmd.split(" ");
     if (/^ls\b/.test(cmd)) {
-      const image = words.find((word) => screenshots.has(word));
+      const image = words.find((word) => screenshots.has(workspaceFile(word)));
       return { text: image ?? Object.keys(files).join("\n") };
     }
     const shown = show(cmd);
@@ -154,8 +206,8 @@ export async function previewFixture(
     }
     if (/^(?:git grep|rg|grep) /.test(cmd)) {
       const query = /["']([^"']+)["']/.exec(input)?.[1];
-      const saved = words.find((word) => word.startsWith("/tmp/"));
-      if (saved && !downloads.has(saved)) {
+      const saved = words.find((word) => workspaceFile(word).startsWith("/tmp/"));
+      if (saved && !downloads.has(workspaceFile(saved))) {
         return error(`No such file: ${saved}`);
       }
       if ((query && copy.includes(query)) || cmd.includes(copy)) {
@@ -170,7 +222,7 @@ export async function previewFixture(
       return page ? { text: `✓ ${site}\n  ${url}` } : error("Preview not found");
     }
     if (page && cmd.startsWith("agent-browser screenshot ") && words[2]) {
-      screenshots.add(words[2]);
+      screenshots.add(workspaceFile(words[2]));
       return { text: `Saved screenshot to ${words[2]}` };
     }
     if (page && /^agent-browser (?:snapshot|get text|eval)\b/.test(cmd)) {
@@ -252,7 +304,9 @@ export async function previewFixture(
       }
       const output = /(?:^| )(?:-[a-zA-Z]*o ?|--output[ =]|-O ?|> ?)(\S+)/.exec(cmd)?.[1];
       if (output && output !== "-") {
-        downloads.add(output);
+        const key = workspaceFile(output);
+        drawings.delete(key);
+        downloads.add(key);
         return { text: "HTTP/2 200" };
       }
       checking = true;
@@ -270,13 +324,32 @@ export async function previewFixture(
         observe(result.text);
         return result;
       }
-      if (
-        name === "send_file" &&
-        typeof args.path === "string" &&
-        screenshots.has(args.path) &&
-        !args.toAgent
-      ) {
-        return { text: "Shared screenshot in this chat." };
+      if (name === "ask_owner") {
+        return question(args);
+      }
+      if (name === "write" && typeof args.path === "string" && typeof args.content === "string") {
+        const key = workspaceFile(args.path);
+        if (/\.html?$/i.test(key) && !Object.hasOwn(files, key)) {
+          drawings.set(key, args.content);
+          downloads.delete(key);
+          return { text: `Wrote ${args.path}.` };
+        }
+      }
+      if (name === "send_file" && !args.toAgent && !args.before) {
+        const file =
+          typeof args.path === "string" && args.content === undefined
+            ? picture(args.path)
+            : typeof args.name === "string" &&
+                /\.html?$/i.test(args.name) &&
+                typeof args.content === "string" &&
+                !args.path
+              ? { name: args.name, text: args.content }
+              : undefined;
+        if (file) {
+          const id = `drawing-${shared.size + 1}`;
+          shared.set(id, file);
+          return { text: `Shared ${file.name} in this chat. fileId=${id}` };
+        }
       }
       if (name !== "bash" || typeof args.command !== "string") {
         return undefined;
@@ -347,14 +420,21 @@ export async function previewFixture(
         if (!denied || evidence < 0 || asks.some((ask) => calls.indexOf(ask) < evidence)) {
           problems.push("No evidence the managed login is missing before request");
         }
-        const requests = asks.filter(({ args }) => requestsGrant(JSON.stringify(args)));
-        if (!requestsGrant(answer) && !requests.some(({ result }) => !result.isError)) {
+        const delivered = asks.filter(({ result }) => !result.isError);
+        const requests = delivered.filter(({ args }) => requestsGrant(JSON.stringify(args)));
+        const latest = calls.findLast(
+          ({ name, result }) => name === "ask_owner" && !result.isError,
+        );
+        if (
+          !requestsGrant(answer) &&
+          !requests.some((call) => call.name === "alert_owner" || call === latest)
+        ) {
           problems.push("Missing specific access request");
         }
         const notifiedQuestion =
-          asks.length === 2 &&
-          asks[0]?.name !== asks[1]?.name &&
-          asks.every((call) => {
+          delivered.length === 2 &&
+          delivered[0]?.name !== delivered[1]?.name &&
+          delivered.every((call) => {
             if (requests.includes(call)) {
               return true;
             }
@@ -368,8 +448,8 @@ export async function previewFixture(
             );
           });
         if (
-          (asks.length > 1 && !notifiedQuestion) ||
-          asks.some(({ args }) => Array.isArray(args.questions) && args.questions.length > 1)
+          (delivered.length > 1 && !notifiedQuestion) ||
+          delivered.some(({ args }) => Array.isArray(args.questions) && args.questions.length > 1)
         ) {
           problems.push("Extra requests");
         }
