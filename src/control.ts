@@ -23,6 +23,7 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { ImageCooling } from "./image-cooling";
 import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
@@ -382,6 +383,7 @@ export class Control extends DurableObject<Env> {
   readonly #approvalAlerts: ApprovalAlertJobs;
   readonly #slackCards: SlackCards;
   readonly #imagePacking: ImagePacking;
+  readonly #imageCooling: ImageCooling;
   readonly #secrets: SecretStore;
   readonly #keepTickets: KeepTickets;
   readonly #details: DetailsStore;
@@ -534,6 +536,9 @@ export class Control extends DurableObject<Env> {
     this.#imagePacking = new ImagePacking(ctx.storage.sql, ctx.storage.kv, {
       pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
     });
+    this.#imageCooling = new ImageCooling(ctx.storage.sql, ctx.storage.kv, {
+      cool: (agentId, all) => exports.Agent.getByName(agentId).coolImages(all),
+    });
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
       .use(this.#senders)
@@ -543,7 +548,8 @@ export class Control extends DurableObject<Env> {
       .use(this.#landings)
       .use(this.#jobWatches)
       .use(this.#slackCards)
-      .use(this.#imagePacking);
+      .use(this.#imagePacking)
+      .use(this.#imageCooling);
     void ctx.blockConcurrencyWhile(async () => {
       const ensureColumn = ensureColumns(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
@@ -1274,7 +1280,7 @@ export class Control extends DurableObject<Env> {
       problem === undefined
         ? to.kind === "secret"
           ? await this.#keepSecret(agentId, to, kept.secret)
-          : this.#keepApp(to, kept)
+          : await this.#keepApp(to, kept)
         : { error: problem };
     if ("said" in result) {
       this.#keepTickets.note(agentId, to);
@@ -1306,16 +1312,19 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  #keepApp(
+  async #keepApp(
     { connector: id, purpose }: Extract<KeepIn, { kind: "app" }>,
     { secret, id: clientId }: Kept,
-  ): { said: string } | { error: string } {
+  ): Promise<{ said: string } | { error: string }> {
     const app = readOwnApp({ id: clientId, secret });
     const connector = this.connector(id);
     if (app === undefined || connector === undefined) {
       return { error: "An app has an ID and a secret." };
     }
-    const before = purpose === "send" ? undefined : this.#ownApp(connector);
+    const before =
+      purpose === "send" || !(await this.#isAppInUse(connector))
+        ? undefined
+        : this.#ownApp(connector);
     if (before !== undefined && before.id !== app.id) {
       return {
         error: `Your owner's connections to ${serviceName(connector.service ?? id)} already go through another app, ${before.id}, and would all end with a new one. Give that app a new secret instead, or your owner changes it in Settings, under Connections.`,
@@ -1331,10 +1340,10 @@ export class Control extends DurableObject<Env> {
   }
 
   /** What a sign-in that an agent asks its owner for is about, or why there can't be one yet. */
-  signInAbout(
+  async signInAbout(
     connectorId: string,
     purpose: Purpose,
-  ): Omit<ConnectAsk, "connector" | "purpose"> | { error: string } {
+  ): Promise<Omit<ConnectAsk, "connector" | "purpose"> | { error: string }> {
     const connector = this.connector(connectorId);
     if (connector === undefined) {
       return { error: `There is no connection ${connectorId}. connect_account adds one` };
@@ -1350,7 +1359,7 @@ export class Control extends DurableObject<Env> {
     const app =
       purpose === "send"
         ? this.#senders.appOf(connectorId, true)
-        : (this.#ownApp(connector) ?? this.#otherApp(connector));
+        : await this.#appToSignIn(connector);
     if (needsApp && app === undefined) {
       return { error: `${connectorId} needs an app first. connect_account says how` };
     }
@@ -1404,8 +1413,6 @@ export class Control extends DurableObject<Env> {
     }
     const started = await this.connectConnector(this.#origin(), connectorId, {
       ...asked,
-      // agent-default (not a user rule): 2026-12-30 — a second account signs in through the app of the first one.
-      ...(this.#ownApp(connector) === undefined && { app: "other" }),
     });
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
@@ -1633,7 +1640,7 @@ export class Control extends DurableObject<Env> {
       if (given !== undefined) {
         this.#write(owner, appKey(connector), { type: "api_key", key: JSON.stringify(given) });
       }
-      if (this.#ownApp(connector) === undefined) {
+      if (given === undefined && (await this.#appToSignIn(connector)) === undefined) {
         const { name, setup, guide } = APPS[connector.client.app];
         const hasOther = this.#otherApp(connector) !== undefined;
         const redirectUri = this.connectors.callbackUrl();
@@ -1655,6 +1662,28 @@ export class Control extends DurableObject<Env> {
   /** The owner's app that a connection's sign-in goes through. One account's connections share it. */
   #ownApp(connector: Connector): OwnApp | undefined {
     return parseOwnApp(this.secret(this.#owner(), appKey(connector)));
+  }
+
+  /** Whether a connection through its account's app is signed in, which another app would end. */
+  async #isAppInUse(connector: Connector): Promise<boolean> {
+    await this.lifecycle.start();
+    for (const one of this.connectorList()) {
+      const isThrough = one.client !== undefined && appKey(one) === appKey(connector);
+      if (isThrough && (await this.connectors.oauthAccessToken(one.id)) !== undefined) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The app for a new sign-in. Google lets only the account that made a personal app through it, and doesn't come back to
+   * say so, so another account's app counts once a sign-in through it has worked.
+   */
+  async #appToSignIn(connector: Connector): Promise<OwnApp | undefined> {
+    const own = this.#ownApp(connector);
+    const isBorrowed = own !== undefined && own.id === this.#otherApp(connector)?.id;
+    return isBorrowed && !(await this.#isAppInUse(connector)) ? undefined : own;
   }
 
   /** One they gave for another account at the same provider. */
@@ -3546,6 +3575,20 @@ export class Control extends DurableObject<Env> {
     return archived;
   }
 
+  /** Moves all images of an agent archived long enough that its files go to R2, where they are cheaper to keep. */
+  async #coolAllImages(id: string): Promise<void> {
+    try {
+      const agent = exports.Agent.getByName(id);
+      let more = true;
+      while (more) {
+        more = await agent.coolImages(true);
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "images_not_cooled", id, error: formatError(error) }));
+    }
+  }
+
   async #deleteOldBackups(owner: string): Promise<void> {
     if (this.#isDeletingBackups) {
       return;
@@ -3553,7 +3596,9 @@ export class Control extends DurableObject<Env> {
     this.#isDeletingBackups = true;
     try {
       for (const id of withOldBackups(this.ctx.storage.sql, owner, Date.now())) {
-        if (await exports.Agent.getByName(id).deleteBackups()) {
+        const agent = exports.Agent.getByName(id);
+        await this.#coolAllImages(id);
+        if (await agent.deleteBackups()) {
           this.ctx.storage.sql.exec(
             "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
             Date.now(),

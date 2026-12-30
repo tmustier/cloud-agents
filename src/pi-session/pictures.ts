@@ -15,7 +15,7 @@ function overriding<T extends object>(target: T, members: Partial<T>): T {
 /** `durable` as Pi reads it: Pi asks for one entry alone to show a picture in it, which then needs its data. */
 export function withPictures(
   durable: Harness,
-  withImageData: (entry: EntryRecord) => EntryRecord,
+  withImageData: (entry: EntryRecord) => Promise<EntryRecord>,
 ): Harness {
   const conversation: Harness["conversation"] = async (id, context) => {
     const found = await durable.conversation(id, context);
@@ -25,7 +25,7 @@ export function withPictures(
     const entries: Conversation["entries"] = async (query, limit, cursor, ctx) => {
       const page = await found.entries(query, limit, cursor, ctx);
       const one = query.minEntryId !== undefined && query.minEntryId === query.maxEntryId;
-      return one ? { ...page, items: page.items.map(withImageData) } : page;
+      return one ? { ...page, items: await Promise.all(page.items.map(withImageData)) } : page;
     };
     return overriding(found, { entries });
   };

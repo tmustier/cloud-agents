@@ -1,3 +1,4 @@
+import { ownerSignal } from "./owner.ts";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
 import { loadChat } from "./chat-screen.tsx";
@@ -193,6 +194,7 @@ class LiveCall {
 }
 
 export const liveCall = new LiveCall();
+ownerSignal.addEventListener("abort", liveCall.hangUp);
 
 export function useLiveCall(box: Box, agent: string | undefined): CallView | undefined {
   useLayoutEffect(() => liveCall.take(box, agent), [box, agent]);

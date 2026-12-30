@@ -6,6 +6,7 @@ import { parseDesktopView, parseFileView } from "../src/work-views.ts";
 import type { FileView } from "../src/work-views.ts";
 import { answerComponents } from "./agent-mentions.tsx";
 import { desktopSocket, fileUrl } from "./api.ts";
+import { fetchForOwner } from "./owner.ts";
 import { Loading } from "./cloud.tsx";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
@@ -28,7 +29,7 @@ export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => Vi
   const { value: view, problem } = useReadFor(
     url,
     async (signal) => {
-      const response = await fetch(url, { signal });
+      const response = await fetchForOwner(url, { signal });
       const read = response.ok ? parse(await response.json()) : undefined;
       if (read === undefined) {
         throw new Error("This couldn’t be loaded.");
