@@ -1,6 +1,6 @@
 # Credentials, Secrets & Egress Isolation
 
-> **Snapshot notice:** Describes `cloud-agents` as of commit `dcf82075`.
+> **Snapshot notice:** Describes `cloud-agents` as of commit `9948ccd2`.
 
 The core security invariant of `cloud-agents` is simple: **keep raw platform credentials out of `Agent` Durable Objects and out of sandboxes whenever possible.**
 
@@ -45,7 +45,10 @@ flowchart LR
   Tunnel -->|"raw TCP/TLS bytes"| Google
 ```
 
-> **[Media placeholder — Dark-mode screenshot of Settings → Secrets and a `type_secret` card approval prompt]**
+<p align="center">
+  <img src="../media/mobile-secrets.png" alt="Settings → Secrets in dark mode" width="240" />
+  <img src="../media/mobile-secret-ask.png" alt="Agent requesting a host-scoped secret in chat" width="240" />
+</p>
 
 ### Browser requests never get platform credentials
 

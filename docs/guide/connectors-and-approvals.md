@@ -1,6 +1,6 @@
 # Connectors, Google Workspace & Approvals
 
-> **Snapshot notice:** Describes `cloud-agents` as of commit `dcf82075`.
+> **Snapshot notice:** Describes `cloud-agents` as of commit `9948ccd2`.
 
 Agents connect to external SaaS tools over remote MCP servers. All OAuth tokens and API keys stay in your `Control` Durable Object, every MCP request goes through stateless `Egress` pinned strictly to the connector's origin, and mutating actions can require explicit human approval before running.
 
@@ -81,7 +81,10 @@ Key properties of approval cards:
 - **Message-to-override:** Writing a message to the agent while a card is open puts the card aside cleanly (`overtaken`) so the agent can revise and ask again.
 - **Crash-safe receipts:** If `Control` records a decision but misses the acknowledgement from `Agent`, `approvalReceipts` and retry logic reconcile delivery without double-executing writes (`test/approval-delivery.test.ts`).
 
-> **[Media placeholder — Dark-mode screenshots of an email approval card (with inline edit) and Settings → Connections directory]**
+<p align="center">
+  <img src="../media/mobile-approval.png" alt="Exact-action email approval card with inline Edit" width="240" />
+  <img src="../media/mobile-connections.png" alt="Settings → Connections in dark mode" width="240" />
+</p>
 
 ## Agent-assisted connection setup
 

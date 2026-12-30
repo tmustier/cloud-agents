@@ -1,6 +1,6 @@
 # cloud-agents Guide
 
-> **Snapshot notice:** This guide describes the architecture and behavior of `cloud-agents` as of commit `dcf82075`. For exhaustive CLI flags, environment variables, and deployment commands, see [docs/reference.md](../reference.md).
+> **Snapshot notice:** This guide describes the architecture and behavior of `cloud-agents` as of commit `9948ccd2`. For exhaustive CLI flags, environment variables, and deployment commands, see [docs/reference.md](../reference.md).
 
 `cloud-agents` is a self-hosted control plane for durable [Pi](https://pi.dev) agents on Cloudflare Workers, Durable Objects, and Containers.
 

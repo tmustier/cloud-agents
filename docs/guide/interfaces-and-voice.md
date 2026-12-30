@@ -1,6 +1,6 @@
 # Interfaces, Visual Views, Portals & Voice
 
-> **Snapshot notice:** Describes `cloud-agents` as of commit `dcf82075`.
+> **Snapshot notice:** Describes `cloud-agents` as of commit `9948ccd2`.
 
 `cloud-agents` is built to be operated comfortably from a phone between other tasks, while still giving you full terminals, diffs, and local editor workflows when you are at a desk.
 
@@ -24,7 +24,11 @@ The Web PWA intentionally exposes a narrower `/api/*` surface (`webRefusal` in `
   - `fill` — password/2FA code card (works with mobile password managers) creating ephemeral `once:<field>` values for `type_secret`.
 - **Live Plan & Topics:** `plan` displays a live progress checklist while an agent works; `where_it_stands` maintains a collapsible status strip at the top of multi-subject conversations (such as planning a trip with flights, hotels, and dinners in one thread).
 
-> **[Media placeholder — Dark-mode mobile screenshots of Focus triage cards, `ask_owner` options with `shows`, and a live `plan` strip]**
+<p align="center">
+  <img src="../media/mobile-focus.png" alt="Focus triage card" width="230" />
+  <img src="../media/mobile-question.png" alt="Structured ask_owner question card" width="230" />
+  <img src="../media/mobile-plan.png" alt="Live ticked-off agent plan" width="230" />
+</p>
 
 ## Visual artifacts & native UI views
 
@@ -36,7 +40,10 @@ Agents render rich views directly inside conversations:
   - `file` — readable workspace file viewer or git diff right in the thread.
 - **Files, live HTML & comparisons (`send_file`):** Images, audio/video recordings, side-by-side **before/after** screenshot or video comparisons (`before` parameter), and self-contained single-file HTML pages rendered inside opaque-origin sandboxed iframes (no network or storage access) that can populate the composer via `pi.answer(...)` after user interaction.
 
-> **[Media placeholder — Dark-mode screenshot of an interactive `ui` map view and a before/after visual comparison]**
+<p align="center">
+  <img src="../media/mobile-map.png" alt="Interactive dark-mode map view inside a chat" width="240" />
+  <img src="../media/mobile-handback.png" alt="Structured hand-back proof strip with Chose for you and Left open" width="240" />
+</p>
 
 ## Portals (live sandbox web previews)
 
@@ -46,7 +53,7 @@ When an agent builds a web app inside a Cloudflare sandbox, the `portal` tool pu
 2. **Worker-managed sign-in:** Leave Cloudflare Access off the portal domain. Opening a portal redirects to `signin.<PORTAL_DOMAIN>`, which trades a 60-second HS256 ticket for a 24-hour `HttpOnly; Secure; SameSite=None; Partitioned` cookie scoped strictly to that `<agent>-<port>` host.
 3. **Header & redirect hygiene:** `src/portals.ts` strips Cloudflare/client identity headers and service bearer tokens before forwarding to the sandbox, rewrites `localhost:<port>` redirects back to the portal origin, sets `frame-ancestors 'self' https://<CLOUD_AGENTS_DOMAIN>` so the app can render beside the chat, and automatically restarts the registered server command if the sandbox slept.
 
-> **[Media placeholder — Dark-mode screenshot or short clip of a live Portal preview running beside a chat]**
+![Live Portal web preview running beside a chat in dark mode](../media/guide-portal.png)
 
 ## Three voice modes & multi-topic routing
 
@@ -88,4 +95,6 @@ flowchart LR
 3. **Codex Live WebRTC (`src/voice.ts`):** Press and hold the phone button in a chat (or tap it on **New agent**) to open a two-way WebRTC call backed by your OpenAI Codex sign-in, which delegates work to the connected cloud agent and relays updates back aloud.
 4. **Multi-topic "Choose for me" routing (`src/say.ts`):** When creating a message under **Choose for me** (or pulling the **+** button aside to speak while viewing all projects), you can rattle off several unrelated tasks or status questions in one go. A sorter splits your message in your own words, routes each piece to the matching open thread (or starts a new one), and answers status questions inline. A **Just sent** strip lets you press **Change** to move a piece to another thread, start a fresh thread, or take it back.
 
-> **[Media placeholder — Dark-mode clip of Live Voice with barge-in or "Choose for me" multi-topic routing]**
+<p align="center">
+  <img src="../media/mobile-new-agent.png" alt="New agent with Choose for me, model/sandbox pickers, and voice controls" width="260" />
+</p>

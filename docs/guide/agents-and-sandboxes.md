@@ -1,6 +1,6 @@
 # Agents, Fleets & Sandboxes
 
-> **Snapshot notice:** Describes `cloud-agents` as of commit `dcf82075`.
+> **Snapshot notice:** Describes `cloud-agents` as of commit `9948ccd2`.
 
 An agent's **brain** (transcript, tool state, signals, schedules) lives inside a Durable Object that never loses state on restart. Its **hands** (shell, files, browser, desktop) live in an interchangeable execution machine that can sleep, resize, or move to another provider without breaking the conversation.
 
@@ -55,7 +55,7 @@ flowchart LR
   Save --> Stopped
 ```
 
-> **[Media placeholder — Dark-mode screenshot of an active sandbox terminal and live Chrome desktop beside a chat]**
+![Live Chrome desktop streamed inside a chat in dark mode](../media/guide-desktop.png)
 
 ### Persistence, backups & Fast Starts
 

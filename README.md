@@ -4,7 +4,19 @@ Durable [Pi](https://pi.dev) agents on Cloudflare Workers, Durable Objects, and 
 
 Built in plain TypeScript on `cf 1.0` and the Cloudflare `agents` SDK.
 
-> **Demo & screenshots coming soon** — once the onboarding flow and light-mode polish settle, we will add a short dark-mode walkthrough video and mobile screenshots here (Focus triage, structured questions, live voice, and a Portal preview).
+<p align="center">
+  <img src="docs/media/mobile-focus.png" alt="Focus triage in dark mode" width="195" />
+  <img src="docs/media/mobile-threads.png" alt="Threads organised by whose move in dark mode" width="195" />
+  <img src="docs/media/mobile-question.png" alt="Structured ask_owner question card in dark mode" width="195" />
+  <img src="docs/media/mobile-approval.png" alt="Exact-action email approval card in dark mode" width="195" />
+</p>
+
+<details>
+<summary><strong>Dark-mode mobile walkthrough</strong> (Focus · Threads · Questions · Live Plan · Email Approval · Map · New Agent)</summary>
+<p align="center">
+  <img src="docs/media/demo-dark.gif" alt="Dark-mode mobile walkthrough of cloud-agents" width="320" />
+</p>
+</details>
 
 > **Note on mobile vs. desktop:** `cloud-agents` has been built and used almost exclusively on mobile (as an installed iPhone Home Screen web app). The desktop browser layout works, though the author hasn't really used it yet — mobile is where the ergonomics and polish have been battle-tested.
 

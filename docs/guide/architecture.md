@@ -1,6 +1,6 @@
 # System Architecture
 
-> **Snapshot notice:** Describes `cloud-agents` as of commit `dcf82075`.
+> **Snapshot notice:** Describes `cloud-agents` as of commit `9948ccd2`.
 
 `cloud-agents` separates **durable agent state**, **credential custody**, and **untrusted code execution** into distinct Cloudflare primitives. Every user gets an isolated control plane, every agent gets its own SQLite-backed Durable Object, and outbound sandbox traffic is mediated by a stateless proxy that injects credentials only outside the container.
 
@@ -80,7 +80,7 @@ flowchart TB
   JobDO --> R2
 ```
 
-> **[Media placeholder — Dark-mode screenshot of the interactive `docs/architecture.html` explorer]**
+![Interactive architecture and linked statechart explorer in dark mode](../media/guide-architecture.png)
 
 ## Durable Objects (all 7)
 
