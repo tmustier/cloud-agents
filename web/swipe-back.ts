@@ -60,7 +60,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       | { screen: HTMLElement; timer: ReturnType<typeof setTimeout>; leaves: boolean }
       | undefined;
     const settle = (screen: HTMLElement, leaves: boolean, ms: number) => {
-      screen.style.transition = `translate ${ms}ms ease-out`;
+      screen.style.transition = `translate ${ms}ms var(--slide-ease)`;
       screen.style.translate = leaves ? "100% 0" : "0 0";
       settling = { screen, timer: setTimeout(finish, ms), leaves };
     };
