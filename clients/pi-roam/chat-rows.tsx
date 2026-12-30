@@ -213,11 +213,13 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 			? t("failed")
 			: call.status === "stopped"
 				? t("stopped")
-				: call.status === "parked"
-					? t("parked")
-					: call.durationMs !== undefined && call.durationMs >= 1000
-						? t("seconds", (call.durationMs / 1000).toFixed(1))
-						: "";
+				: call.status === "declined"
+					? t("declined")
+					: call.status === "parked"
+						? t("parked")
+						: call.durationMs !== undefined && call.durationMs >= 1000
+							? t("seconds", (call.durationMs / 1000).toFixed(1))
+							: "";
 	const path = shown.arguments.path ?? shown.arguments.file_path;
 	const showAll = async () => {
 		if (!shown.clippedIn.length) {

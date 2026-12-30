@@ -133,15 +133,21 @@ function apart(text: string): HandBack["proof"] {
 const NEEDS =
   /\b(?:needs?|needed|questions?|decisions?|decide)\b|^(?:also |only )?(?:for you|yours)$/i;
 
+const UNFINISHED =
+  /^(?:what's |what’s |what is )?(?:still|left|next|remaining|waiting|pending|blocked|outstanding|unfinished|to do)\b/i;
+
 type Asked = { asks: Array<string>; others: Array<Part> };
 
-/** What asks something of the reader is never folded away: a part named so, or a last paragraph that ends in a question. */
+/** What asks something of the reader or is not done yet is never folded away: a part named so, or a last paragraph that ends in a question. */
 function asksIn(parts: ReadonlyArray<Part>): Asked {
   const asks: Array<string> = [];
   const others: Array<Part> = [];
   for (const part of parts) {
     const last = part.blocks.at(-1) ?? "";
-    if (part.name !== undefined && (NEEDS.test(part.name) || last.endsWith("?"))) {
+    if (
+      part.name !== undefined &&
+      (NEEDS.test(part.name) || UNFINISHED.test(part.name) || last.endsWith("?"))
+    ) {
       asks.push(...part.blocks);
     } else if (part.name === undefined && last.endsWith("?")) {
       asks.push(last);

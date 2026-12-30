@@ -340,6 +340,58 @@ it("folds all the work of a silent turn without presenting an interim update as 
 	assert.deepEqual(kinds(withTurns(rowsOf(silent, IDLE), false)), ["message", "turn"]);
 });
 
+const DRAFT = "Here is the draft:\n\nDear library,\n\nMay I see the book?";
+
+it("keeps what was said at length out of the fold, between the work before and after it", () => {
+	const entries = [
+		at(said(1, "user", "go"), 0),
+		said(2, "assistant", "Looking."),
+		...used(3, "bash", "a.txt"),
+		at(said(5, "assistant", DRAFT), 60_000),
+		...used(6, "ask_owner", "Asked: 1 open now."),
+		at(said(8, "assistant", "One question is below."), 90_000),
+	];
+	const rows = withTurns(rowsOf(entries, IDLE), false);
+	assert.deepEqual(kinds(rows), ["message", "turn", "answer", "turn", "answer"]);
+	const [, before, draft, after] = rows;
+	assert.equal(draft?.kind === "answer" && draft.text, DRAFT);
+	assert.deepEqual(before?.kind === "turn" && [before.ms, kinds(before.rows)], [60_000, ["answer", "steps"]]);
+	assert.deepEqual(after?.kind === "turn" && [after.ms, kinds(after.rows)], [30_000, ["steps"]]);
+	assert.equal(new Set(rows.map(({ key }) => key)).size, rows.length);
+});
+
+it("keeps a draft in sight when the next message comes before a last answer", () => {
+	const entries = [
+		said(1, "user", "what does this mean?"),
+		said(2, "assistant", DRAFT),
+		...used(3, "gmail__search_threads", "{}"),
+		said(5, "user", "and?"),
+	];
+	assert.deepEqual(kinds(withTurns(rowsOf(entries, IDLE), true)), ["message", "answer", "turn", "message"]);
+});
+
+it("shows what the owner said on a card as their message, and the call as not approved", () => {
+	const declined = (id: number, text: string) =>
+		used(id, "gmail__send_message", text).map((entry) => ({
+			...entry,
+			parts: entry.parts.map((part) => (part.type === "tool_result" ? { ...part, isError: true } : part)),
+		}));
+	const entries = [
+		said(1, "user", "write to them"),
+		...declined(2, "Your owner did not approve this, so it was not run. They said: less formal\n\nand shorter"),
+		said(4, "assistant", "Shorter now."),
+		...declined(5, "Your owner refused this, so it was not run."),
+		said(7, "assistant", "Left it."),
+	];
+	const rows = rowsOf(entries, IDLE, new Map([["o-1", "Ada"]]), "o-2", "o-1");
+	const [call, card] = rows.slice(1);
+	assert.equal(call?.kind === "call" && call.status, "declined");
+	assert.deepEqual(card?.kind === "message" && [card.text, card.from], ["less formal\n\nand shorter", "Ada"]);
+	assert.deepEqual(kinds(withTurns(rows, false)), ["message", "turn", "message", "turn", "answer"]);
+	const own = rowsOf(entries, IDLE, new Map(), "o-1", "o-1").find((row) => row.kind === "message" && row.entry === 3);
+	assert.equal(own?.kind === "message" && own.from, undefined);
+});
+
 it("keeps files, pictures and started agents out of the fold", () => {
 	const read: TimelineEntry[] = used(7, "read", "Read image").map((entry) => ({
 		...entry,

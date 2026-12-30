@@ -76,6 +76,14 @@ describe("an answer that hands back work", () => {
     expect(loose?.rest?.text).toBe("The log is long.");
   });
 
+  it("keeps in sight what is not done yet, and folds the rest", () => {
+    const handed = handBackOf(
+      "Released.\n\n**Checked:** the tests\n\n**Still to do:** the phone\n\n**How it works**\n- one",
+    );
+    expect(handed?.result).toBe("Released.\n\n**Still to do:** the phone");
+    expect(handed?.rest).toEqual({ text: "**How it works**\n- one", names: ["How it works"] });
+  });
+
   it.each([
     ["What I chose for you", "chose"],
     ["Checked", "checked"],
