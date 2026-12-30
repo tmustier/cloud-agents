@@ -1,0 +1,162 @@
+import { e2bExec } from "./e2b-process";
+import type { E2bCall } from "./e2b-api";
+import { parseJsonObject } from "./parse";
+import { IMAGE, READY } from "./sandbox-machine";
+import type { MachineNetwork, ProcessOptions, SandboxMachine } from "./sandbox-machine";
+import { E2B_UNSUPPORTED } from "./sandbox-provider";
+import zstd from "./e2b-zstd.py?raw";
+
+export type E2bLease = { id: string; until: number; cpu: number; memory: number };
+type E2bOptions = {
+  load: () => E2bLease | undefined;
+  save: (lease: E2bLease | undefined) => void;
+  call: (call: E2bCall) => Promise<Response>;
+  daemon: () => Promise<Response>;
+};
+
+// agent-default (not a user rule): 2026-12-30 — renew the crash backstop from the durable idle check, not every command.
+const LEASE_SECONDS = 300;
+const RENEW_BEFORE_MS = (LEASE_SECONDS * 1000) / 2;
+
+export class E2bMachine implements SandboxMachine {
+  readonly instance = "e2b";
+  readonly image = "e2b/base";
+  readonly network = "offline";
+  readonly desktop = false;
+  readonly shellEnv = { HOME: "/root", LANG: "C.UTF-8" };
+  readonly #options: E2bOptions;
+  #lease: E2bLease | undefined;
+  #rate = 0;
+  constructor(options: E2bOptions) {
+    this.#options = options;
+    this.#lease = options.load();
+    if (this.#lease) {
+      this.#rate = hourly(this.#lease);
+    }
+  }
+  get running() {
+    return this.#lease !== undefined && this.#lease.until > Date.now();
+  }
+  get renewAt() {
+    return this.running && this.#lease ? this.#lease.until - RENEW_BEFORE_MS : undefined;
+  }
+  get paused() {
+    return this.#lease !== undefined && !this.running;
+  }
+  #keep(lease: E2bLease | undefined) {
+    this.#lease = lease;
+    if (lease) {
+      this.#rate = hourly(lease);
+    }
+    this.#options.save(lease);
+  }
+  async configure({ routed, allowedDomains }: MachineNetwork) {
+    if (routed || allowedDomains !== undefined) {
+      throw new Error(E2B_UNSUPPORTED);
+    }
+  }
+  async start(): Promise<"fresh" | "resumed"> {
+    const prior = this.#lease;
+    const timeout = LEASE_SECONDS;
+    const until = Date.now() + 1000 * timeout;
+    const resumed =
+      prior && (await this.#options.call({ action: "connect", id: prior.id, timeout }));
+    const response =
+      resumed && resumed.status !== 404
+        ? resumed
+        : await this.#options.call({ action: "create", attempt: crypto.randomUUID(), timeout });
+    const { id, cpu, memory } = parseJsonObject(await response.text());
+    if (typeof id !== "string" || typeof cpu !== "number" || typeof memory !== "number") {
+      throw new Error("E2B did not report its machine size");
+    }
+    this.#keep({ id, cpu, memory, until });
+    if (resumed?.ok) {
+      return "resumed";
+    }
+    try {
+      const daemon = await this.#options.daemon();
+      if (!daemon.ok || !daemon.body) {
+        throw new Error("Missing Linux pi-env daemon");
+      }
+      const install = await this.exec(
+        [
+          "sh",
+          "-ec",
+          `mkdir -p /workspace /usr/local/bin
+gzip -dc > /usr/local/bin/pi-env
+chmod +x /usr/local/bin/pi-env
+if ! command -v zstd >/dev/null; then
+cat > /usr/local/bin/zstd <<'PY'
+${zstd}
+PY
+chmod +x /usr/local/bin/zstd
+fi
+printf '%s' '${this.image}' > ${IMAGE}
+touch ${READY}`,
+        ],
+        { stdin: daemon.body },
+      );
+      const { exitCode, stderr } = await install.output();
+      if (exitCode !== 0) {
+        throw new Error(`E2B setup failed: ${new TextDecoder().decode(stderr)}`);
+      }
+      return "fresh";
+    } catch (error) {
+      await this.destroy();
+      throw error;
+    }
+  }
+  async exec(argv: Array<string>, options?: ProcessOptions) {
+    const lease = this.#lease;
+    if (!lease || !this.running) {
+      throw new Error("The E2B sandbox is asleep");
+    }
+    return e2bExec(
+      // Worker RPC cannot serialize an AbortSignal. Cancellation reaches envd as SendSignal.
+      (path, { signal: _, ...init }) =>
+        this.#options.call({
+          action: "process",
+          id: lease.id,
+          request: new Request(`https://envd.internal${path}`, init),
+        }),
+      argv,
+      options,
+    );
+  }
+  async setInactivityTimeout() {
+    const lease = this.#lease;
+    if (!lease || !this.running || lease.until - Date.now() > RENEW_BEFORE_MS) {
+      return;
+    }
+    const until = Date.now() + LEASE_SECONDS * 1000;
+    const response = await this.#options.call({
+      action: "renew",
+      id: lease.id,
+      timeout: LEASE_SECONDS,
+    });
+    if (this.#lease === lease) {
+      this.#keep({ ...lease, until: response.ok ? until : 0 });
+    }
+  }
+  async pause() {
+    const lease = this.#lease;
+    if (lease) {
+      const response = await this.#options.call({ action: "pause", id: lease.id });
+      this.#keep(response.status === 404 ? undefined : { ...lease, until: 0 });
+    }
+  }
+  async destroy() {
+    if (this.#lease) {
+      await this.#options.call({ action: "remove", id: this.#lease.id });
+      this.#keep(undefined);
+    }
+  }
+  allocation(_instance: string, ms: number) {
+    return (ms * this.#rate) / 3_600_000;
+  }
+}
+
+// https://e2b.dev/docs/pricing
+function hourly({ cpu, memory }: E2bLease) {
+  return cpu * 0.0504 + (memory / 1024) * 0.0162;
+}

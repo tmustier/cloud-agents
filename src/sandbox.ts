@@ -173,14 +173,14 @@ function inPattern(path: string): string {
 }
 
 /** Writes the shell terminals start. Its prompt leaves out the hostname, which is 64 characters long. */
-function writeShell(folder: string): string {
+function writeShell(folder: string, managed: boolean): string {
   const directory = `$\{PWD/#${inPattern(folder)}/${inPattern(SANDBOX_CWD)}}`;
   return [
     "cat > /run/terminal.bashrc <<'EOF'",
     ". /etc/bash.bashrc",
     String.raw`PS1='\[\e[1;34m\]${directory}\[\e[0m\]\$ '`,
     "[ ! -f ~/.bashrc ] || . ~/.bashrc",
-    TERMINAL_SECRETS,
+    managed ? TERMINAL_SECRETS : "",
     "EOF",
     `printf '#!/bin/sh\\nexec bash --rcfile /run/terminal.bashrc\\n' > ${SHELL_PATH} && chmod +x ${SHELL_PATH}`,
   ].join("\n");
@@ -510,7 +510,7 @@ export class Sandbox {
           argv: [
             "sh",
             "-c",
-            `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`,
+            `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder(), this.managedNetwork)}; exec ${SHELL_PATH}`,
           ],
           env: { ...this.#machine.shellEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
         });
@@ -544,7 +544,9 @@ export class Sandbox {
   /** A container outlives its object's restart, for example after a deploy, but the timeout it was given does not. */
   async keepAfterRestart(): Promise<void> {
     if (this.#machine.running) {
-      await this.#machine.setInactivityTimeout(this.#inactivityMs);
+      if (this.#machine.renewAt === undefined) {
+        await this.#machine.setInactivityTimeout(this.#inactivityMs);
+      }
       this.#watch();
       if (!this.#restoring.get()) {
         this.terminal.recover(this.#shellUntil);
@@ -561,8 +563,12 @@ export class Sandbox {
     return this.#machine.running;
   }
 
+  get managedNetwork(): boolean {
+    return this.#machine.network === "managed";
+  }
+
   get canChooseProfile(): boolean {
-    return !this.#machine.running && this.#transition === undefined;
+    return this.#machine.desktop && !this.#machine.running && this.#transition === undefined;
   }
 
   async checkpoint() {
@@ -618,7 +624,7 @@ export class Sandbox {
       [
         "sh",
         "-c",
-        `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${PI_ENV} serve --token ${token}`,
+        `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder(), this.managedNetwork)}; exec ${PI_ENV} serve --token ${token}`,
       ],
       {
         stdin: "pipe",
@@ -639,6 +645,11 @@ export class Sandbox {
 
   /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
   async startDesktop(): Promise<string> {
+    if (!this.#machine.desktop) {
+      throw new Error(
+        "This sandbox has no desktop. Choose Cloudflare when starting a new agent to use Chrome.",
+      );
+    }
     await this.#enter("desktop");
     this.#untouched = undefined;
     this.#markUnsaved();
@@ -685,6 +696,9 @@ export class Sandbox {
     wholeCard,
     ticket,
   }: TypingRequest): Promise<{ ok: boolean; said: string }> {
+    if (!this.#machine.desktop) {
+      return { ok: false, said: "This sandbox has no Chrome." };
+    }
     await this.ready();
     const request =
       ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket };
@@ -1063,7 +1077,7 @@ export class Sandbox {
   /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
   async listFiles(): Promise<Array<string>> {
     await this.#start(this.#epoch, "files");
-    const list = `${AWAIT_READY}; ${AWAIT_CODE}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
+    const list = `${AWAIT_READY}; ${AWAIT_CODE}; if command -v rg >/dev/null; then rg --files --hidden --glob '!.git' --sort path; else find . -name .git -prune -o -type f -printf '%P\\n' | sort; fi | head -n ${MAX_LISTED}`;
     const proc = await this.#machine.exec(["sh", "-c", list], { cwd: this.#folder() });
     if (proc.stdout === null) {
       throw new Error("Container exec did not expose stdout");
@@ -1109,6 +1123,9 @@ export class Sandbox {
   }
 
   async stop(options?: { force: boolean }): Promise<string | undefined> {
+    if (this.#machine.paused && this.dirty && !options?.force) {
+      await this.ready();
+    }
     let warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
     try {
       await this.saveWorkspace();
@@ -1294,6 +1311,9 @@ export class Sandbox {
     if (this.#machine.running || this.#transition !== undefined) {
       return false;
     }
+    if (this.#machine.paused) {
+      await this.#machine.destroy("its files were deleted");
+    }
     const saved = await this.#loadWorkspace();
     const owner = await this.#loadOwner();
     await this.#saveWorkspaceRecord(undefined);
@@ -1318,6 +1338,9 @@ export class Sandbox {
     const saved = await this.#loadWorkspace();
     if (saved?.previous === undefined) {
       throw new Error("There is no earlier backup");
+    }
+    if (this.#machine.paused) {
+      await this.#machine.destroy("using an earlier backup");
     }
     const record: WorkspaceSnapshotRecord = { image: saved.image, ...saved.previous };
     if (saved.r2Key !== undefined) {
@@ -1381,7 +1404,7 @@ export class Sandbox {
         const machine = Symbol("machine");
         // Before anyone waiting for this start can use the machine; each of them takes the name off just before.
         this.#untouched = machine;
-        if (this.#machine.running) {
+        if (this.#machine.running || (this.#restoring.get() && this.#machine.paused)) {
           await this.#machine.destroy("its files were not restored");
         }
         const settings =
@@ -1389,6 +1412,12 @@ export class Sandbox {
         const owner = await this.#loadOwner();
         if (settings) {
           this.#profile.select(settings.profile);
+        }
+        if (
+          (!this.#machine.desktop && this.#profile.selected) ||
+          (!this.managedNetwork && this.#project.get())
+        ) {
+          throw new Error("This machine cannot load a repository or Chrome profile");
         }
         const allowedDomains = await this.#loadAllowedDomains();
         this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
@@ -1469,10 +1498,11 @@ export class Sandbox {
           await this.#machine.destroy("its setup was forgotten while it was restored");
           snapshot = undefined;
         }
-        if (!restoredFromSnapshot) {
-          if (snapshot === undefined) {
-            await this.#machine.start(this.#running);
-          }
+        const resumed =
+          !restoredFromSnapshot &&
+          snapshot === undefined &&
+          (await this.#machine.start(this.#running)) === "resumed";
+        if (!restoredFromSnapshot && !resumed) {
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
           }
@@ -1497,7 +1527,7 @@ export class Sandbox {
           // The last machine may not have had it; only this one's clone knows about this one.
           await this.#project.checkedOut(true);
         }
-        if (hasLostWork) {
+        if (hasLostWork && !resumed) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
         // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
@@ -1509,7 +1539,13 @@ export class Sandbox {
           startedAt: this.#startedAt,
           instance: this.#running,
           reason,
-          from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
+          from: resumed
+            ? "memory"
+            : restoredFromSnapshot
+              ? "snapshot"
+              : snapshot !== undefined
+                ? "setup"
+                : "image",
           hasBackup: saved?.r2Key !== undefined,
           totalMs: Date.now() - begun,
           restoreMs,
@@ -1646,6 +1682,13 @@ export class Sandbox {
   async rest(): Promise<number | undefined> {
     this.#heldBy = undefined;
     const again = await this.#restOnce();
+    if (
+      again !== undefined &&
+      this.#machine.renewAt !== undefined &&
+      this.#machine.renewAt <= Date.now()
+    ) {
+      await this.#machine.setInactivityTimeout(this.#inactivityMs);
+    }
     // agent-default (not a user rule): 2026-12-29 — say what holds a machine up, at most every 10 minutes, once it has
     // been up 30 minutes past the agent's last work.
     if (
@@ -1665,7 +1708,7 @@ export class Sandbox {
         }),
       );
     }
-    return again;
+    return again === undefined ? undefined : Math.min(again, this.#machine.renewAt ?? again);
   }
 
   async #restOnce(): Promise<number | undefined> {
@@ -1731,14 +1774,20 @@ export class Sandbox {
     const worked = this.#workedAt;
     const seen = this.#seenAt;
     const marks = this.#marks;
-    const due = left?.includes("programs")
-      ? Math.max(this.#workedAt + this.#sleep().programs * MINUTE_MS, this.restsAt)
-      : this.restsAt;
+    const due =
+      left?.includes("programs") && !this.#machine.pause
+        ? Math.max(this.#workedAt + this.#sleep().programs * MINUTE_MS, this.restsAt)
+        : this.restsAt;
     if (Date.now() < due) {
       this.#heldBy = "programs";
       return due;
     }
-    if (left?.includes("programs") && used !== undefined && before === undefined) {
+    if (
+      !this.#machine.pause &&
+      left?.includes("programs") &&
+      used !== undefined &&
+      before === undefined
+    ) {
       return Date.now() + BUSY_LOOK_MS;
     }
     await this.#profile.saveWithWarning(true);
@@ -1772,7 +1821,11 @@ export class Sandbox {
       }
       if (this.#machine.running) {
         this.#watched = undefined;
-        await this.#machine.destroy(reason);
+        if (why !== "asked" && !this.#restoring.get() && this.#machine.pause) {
+          await this.#machine.pause();
+        } else {
+          await this.#machine.destroy(reason);
+        }
         this.#record({
           event: "sandbox_stopped",
           instance: this.#running,
@@ -1780,6 +1833,8 @@ export class Sandbox {
           why,
         });
         this.#cpu = undefined;
+      } else if (why === "asked" && this.#machine.paused) {
+        await this.#machine.destroy(reason);
       }
     })();
     this.#transition = going;
@@ -1828,6 +1883,9 @@ export class Sandbox {
   }
 
   async #loadSecrets(): Promise<void> {
+    if (!this.managedNetwork) {
+      return;
+    }
     // Without an answer the machine asks for itself, and has none if it gets none either.
     const version = await this.#secrets().catch(() => undefined);
     if (version !== undefined && version === this.#loadedSecrets) {
@@ -2017,6 +2075,9 @@ export class Sandbox {
 
   /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
   async #loadKb(): Promise<number | undefined> {
+    if (!this.managedNetwork) {
+      return;
+    }
     const published = (await this.#kb.head(KB_OBJECT)) ?? (await this.#kb.head(KB_TARBALL));
     if (published === null) {
       await this.#failKb("no snapshot published");

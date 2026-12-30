@@ -1,3 +1,4 @@
+import type { E2bAccess } from "./e2b-api";
 import { E2B_NO_KEY, E2B_UNSUPPORTED } from "./sandbox-provider";
 import type { SandboxProvider, SandboxProviderSettings } from "./sandbox-provider";
 import type { ChromeProfile } from "./chrome-profile";
@@ -2326,6 +2327,20 @@ export class Control extends DurableObject<Env> {
       Date.now(),
       agentId,
     );
+  }
+
+  /** The agent's current envd login, for Egress. Cleared when the machine is paused or removed. */
+  e2bAccess(agentId: string, change?: E2bAccess | null): E2bAccess | undefined {
+    const key = `e2b:${agentId}`;
+    if (change === undefined) {
+      return this.ctx.storage.kv.get<E2bAccess>(key);
+    }
+    if (change === null) {
+      this.ctx.storage.kv.delete(key);
+    } else {
+      this.ctx.storage.kv.put(key, change);
+    }
+    return undefined;
   }
 
   /** For the stateless Worker making requests to api.e2b.dev. */

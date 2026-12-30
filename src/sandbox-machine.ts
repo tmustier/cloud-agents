@@ -28,6 +28,9 @@ export type MachineNetwork = {
 /** A managed Linux guest. A fresh start provides /workspace and pi-env; READY marks the end of network setup. */
 export interface SandboxMachine {
   readonly running: boolean;
+  readonly paused?: boolean;
+  readonly renewAt?: number;
+  pause?(): Promise<void>;
   readonly image: string;
   readonly instance: string;
   readonly network: "managed" | "offline";

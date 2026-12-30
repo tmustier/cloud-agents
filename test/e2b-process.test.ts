@@ -131,7 +131,9 @@ describe("E2B envd processes", () => {
     const pending = e2bExec(request, ["cat"], {
       stdin: new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(bytes);
+          controller.enqueue(bytes.subarray(0, 5));
+          controller.enqueue(bytes.subarray(5, 27));
+          controller.enqueue(bytes.subarray(27));
           controller.close();
         },
       }),

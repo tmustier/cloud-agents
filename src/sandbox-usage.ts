@@ -99,7 +99,7 @@ export type SandboxStart = {
   instance: string;
   reason: WakeReason;
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
-  from: "snapshot" | "setup" | "image";
+  from: "snapshot" | "setup" | "image" | "memory";
   hasBackup: boolean;
   totalMs: number;
   restoreMs: number;

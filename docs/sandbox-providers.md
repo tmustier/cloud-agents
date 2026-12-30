@@ -1,0 +1,25 @@
+# Choosing a sandbox
+
+A target answers **whose machine**. `runner:<id>` is still the owner's own machine: the runner supplies Pi's execution environment and owns its files, sign-ins and lifetime. `sandbox` means a managed Linux machine. A provider answers **who runs it**. Changing provider doesn't change what a bash call, a file edit or a terminal means.
+
+## The seam
+
+`Agent` uses `Sandbox` as before. `Sandbox` owns the first-use lock, active calls and idle alarm, owner and busy-program holds, lasting commands, terminal sessions, project setup, and rotating `/workspace` archives in R2. Its Pi client talks to `pi-env serve` over byte streams. A new provider implements a machine, not a new set of tools:
+
+- Start or reconnect, report whether the machine is up, bound its lifetime even if the Worker disappears, and stop it. An idle stop can pause instead of destroy; an explicit stop discards the machine. A resumed machine keeps its processes and skips cold restore. A missing machine gets the same replacement notice and R2 recovery as today.
+- Run an argument vector in a directory with an environment, streaming stdin, stdout, stderr, exit and cancellation. This carries Pi, scripts and backups. Optional port forwarding carries desktop and preview traffic.
+- Describe its image, sizes, network and idle behaviour. Cloudflare maps sizes to container instances, binds Egress before boot, installs its CA, watches container exit and can cache snapshots. Snapshots are optional, tied to the provider and image; R2 remains the portable backup. A provider prices its own usage; the shared event log records starts, samples and stops. External estimates belong alongside, not inside, the Cloudflare bill.
+
+## How to switch
+
+**Settings → Sandbox** sets the default for new agents. To override it, use **Sandbox** when creating an agent. `cloud-agents sandbox-provider [cloudflare|e2b]` reads or sets the default; `cloud-agents start --sandbox-provider e2b "..."` picks one for a task. The HTTP equivalents are `GET /sandbox-provider`, `PUT /sandbox-provider` with `{"provider":"e2b"}` and `POST /agents` with `sandboxProvider` alongside `task`. Child agents can choose in `agent_start` too.
+
+The owner default starts at Cloudflare. Registration stores the resolved choice; old records still mean Cloudflare. A retry, a deploy or a settings change doesn't move existing work. Runners don't use a sandbox provider. If E2B is the default but a setup needs Cloudflare (repository, Chrome profile, allowlist, routed network or Antigravity), or there's no E2B key, that new agent gets Cloudflare. An explicit incompatible choice gives an error. A startup failure doesn't move the agent elsewhere.
+
+**Cloudflare** keeps the full managed image, outbound policy, delegated credentials, knowledge base, desktop, browser profiles and ports. **E2B · offline** supports files, bash, Pi, terminals, R2 and memory-preserving idle pause. No guest internet, secret injection, repository setup, knowledge base, built-in skills, desktop or previews yet. Worker-side tools and the model still run outside the guest. The picker shows these limits before starting. A fresh E2B base image gets pi-env and zstd over stdin. A lease bounds running time if the Worker disappears. Explicit stop discards the VM; the next command restores the workspace, not RAM. Cost shows an estimate for active CPU and memory allocation, not the provider invoice.
+
+Add an E2B API key in **Settings → Platform keys** or with `cloud-agents creds key e2b`. Control can also use an existing global request secret `E2B_API_KEY` scoped to `api.e2b.dev`, header `X-API-Key: {secret}`. The dedicated platform key takes precedence and isn't a guest request secret. Only Control and the stateless Egress Worker handle the account key and envd access token. The Agent stores a machine ID and lease, not either credential. The opt-in `SUITE=e2b-live node_modules/.bin/vp test run --test-timeout=180000` uses a real, billable E2B machine and the request secret.
+
+## The next step: portable networking
+
+Network-off is the first step, not the network contract. `MachineNetwork` supplies the same agent-scoped Egress binding, route and domain policy to every machine. Cloudflare intercepts at the host. For an external guest the proposed equivalent is a local HTTP(S) proxy with a guest CA, reached through standard proxy variables and git configuration. Carry framed requests and replies over a private, bidirectional process stream like pi-env's, not a public port. Bind identity at the Worker end, not from guest headers. Egress checks the destination and route, handles the private environment and KB endpoints, and adds credentials only on the upstream hop. Keep direct internet disabled at the provider boundary so bypassing the proxy cannot bypass policy. Test redirects, private destinations, streamed bodies, GitHub checkout and KB restore before declaring the network managed. Ports can use a separate stream or authenticated provider forwarding. Desktop and browser profiles also need a compatible image.

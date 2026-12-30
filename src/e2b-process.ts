@@ -99,6 +99,32 @@ function outputPipe() {
 // agent-default (not a user rule): 2026-12-30 — bound the base64 working set per unary SendInput request.
 const INPUT_BYTES = 1024 * 1024;
 
+/** Coalesce small R2 and asset chunks: each write is a separate HTTP request to envd. */
+function batches() {
+  let pending = new Uint8Array(INPUT_BYTES);
+  let size = 0;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(bytes, controller) {
+      for (let offset = 0; offset < bytes.byteLength;) {
+        const n = Math.min(bytes.byteLength - offset, INPUT_BYTES - size);
+        pending.set(bytes.subarray(offset, offset + n), size);
+        size += n;
+        offset += n;
+        if (size === INPUT_BYTES) {
+          controller.enqueue(pending);
+          pending = new Uint8Array(INPUT_BYTES);
+          size = 0;
+        }
+      }
+    },
+    flush(controller) {
+      if (size) {
+        controller.enqueue(pending.subarray(0, size));
+      }
+    },
+  });
+}
+
 export async function e2bExec(
   request: RequestEnvd,
   argv: Array<string>,
@@ -249,7 +275,7 @@ export async function e2bExec(
   }
   const exitCode = readOutput();
   if (stdin && stdin !== "pipe" && input) {
-    void stdin.pipeTo(input, { signal: abort.signal }).catch(fail);
+    void stdin.pipeThrough(batches()).pipeTo(input, { signal: abort.signal }).catch(fail);
   }
   return {
     stdin: stdin === "pipe" ? input : null,
