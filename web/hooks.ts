@@ -11,12 +11,7 @@ import {
 } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import {
-  joinKnown,
-  withBeforePrompt,
-  withPage,
-  withStepPage,
-} from "../clients/pi-roam/chat-model.ts";
+import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { TimelineGap } from "../src/timeline.ts";
 import { api } from "./api.ts";
@@ -32,6 +27,7 @@ import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
   beginListRead,
+  chatFrom,
   claimWarmStream,
   fetchAhead,
   forgetAll,
@@ -650,29 +646,13 @@ export function useTimeline(id: string) {
     let current = currentTimeline();
     let due: ReturnType<typeof setTimeout> | undefined;
     let wake = () => {};
-    let warm = claimWarmStream(id);
+    let warm = claimWarmStream(id, current);
     const draw = () => {
       clearTimeout(due);
       due = undefined;
       if (current !== undefined && !ended.signal.aborted) {
         const timeline = current;
-        const { entries, earlier, opening, prompt, beforePrompt } = timeline;
-        setChat((before) => ({
-          timeline,
-          known:
-            before?.timeline.entries === entries &&
-            before.timeline.opening === opening &&
-            before.timeline.prompt === prompt &&
-            before.timeline.beforePrompt === beforePrompt
-              ? before.known
-              : joinKnown(before?.known, {
-                  entries,
-                  ...(earlier !== undefined && { earlier }),
-                  ...(opening !== undefined && { opening }),
-                  ...(prompt !== undefined && { prompt }),
-                  ...(beforePrompt !== undefined && { beforePrompt }),
-                }),
-        }));
+        setChat((before) => chatFrom(timeline, before));
       }
     };
     const state = {
@@ -708,7 +688,8 @@ export function useTimeline(id: string) {
         }
       }, LIST_MS);
       try {
-        const body = claimed === undefined ? await api.stream(id, signal) : await claimed.body;
+        const body =
+          claimed === undefined ? await api.stream(id, signal, current) : await claimed.body;
         const heard = body.pipeThrough(
           new TransformStream<Uint8Array, Uint8Array>({
             transform(chunk, controller) {
@@ -717,8 +698,16 @@ export function useTimeline(id: string) {
             },
           }),
         );
+        let first = true;
         for await (const event of readTimelineEvents(heard)) {
+          if (first && event.type !== "snapshot") {
+            throw new Error("Missing the opening chat snapshot");
+          }
+          first = false;
           current = applyTimelineEvent(current, event);
+          if (!current) {
+            throw new Error("The chat resumed from a different entry");
+          }
           if (event.type === "snapshot") {
             setProblem(undefined);
             draw();

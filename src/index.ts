@@ -98,6 +98,7 @@ import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
+import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -1724,12 +1725,16 @@ async function answerApi(
         return json(await agent.transcript());
       }
       if (request.method === "GET" && action === "stream") {
-        return new Response(await agent.timelineStream(url.searchParams.get("deltas") === "1"), {
-          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-        });
+        const cursor = readTimelineCursor(url.searchParams);
+        return new Response(
+          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor),
+          {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          },
+        );
       }
       if (request.method === "GET" && action === "snapshot") {
-        return json(await agent.timelineSnapshot());
+        return json(await agent.timelineSnapshot(readTimelineCursor(url.searchParams)));
       }
       if (request.method === "GET" && action === "since-asked") {
         return json(await agent.sinceAsked());
