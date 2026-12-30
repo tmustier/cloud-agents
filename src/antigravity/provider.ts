@@ -70,6 +70,8 @@ export type AntigravityHost = {
   refusal: () => Promise<"signed-out" | "runner" | undefined>;
   /** What the agent has to be told of its machine. */
   notice: () => string | undefined;
+  /** Brings the attached files that a message names to the machine. */
+  bring?: (text: string) => Promise<void>;
   /** An image's base64 data, which the conversation may only refer to. */
   dataOf: (image: ImageContent) => Promise<string>;
   /** The CLI has finished a turn, and its machine is still awake. */
@@ -385,6 +387,7 @@ async function post(
   const goOn = (after: string, why: string) =>
     send(`on-${bridge.epoch}-${after}`, [{ type: "text", text: `${why} Go on from there.` }]);
 
+  await host.bring?.(asked.map(wordsOf).join("\n"));
   let first = here?.seq;
   let last: { turn: string; from: number } | undefined;
   for (const message of asked) {

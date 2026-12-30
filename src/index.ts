@@ -59,7 +59,7 @@ import type { AgentFiles, SentFile } from "./changes";
 import { isPurpose } from "./keep-secret";
 import { answerSecrets } from "./secrets-api";
 import { parseGiven } from "./fill-ask";
-import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
+import type { AgentRecord, FileRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
   answerPortal,
   isPort,
@@ -98,7 +98,7 @@ import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
-import { MOST_UPLOADED, tooLargeToSend } from "./upload-limit";
+import { uploadInParts, uploadWhole } from "./uploads";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
@@ -1293,11 +1293,23 @@ async function answerApi(
       if (ofAgent !== null && reached === undefined) {
         return json({ error: "no such agent" }, 404);
       }
-      if (request.method === "POST" && parts.length === 1) {
+      if (request.method === "POST" || parts.length > 2) {
         if (reached !== undefined && !mayCall(reached.access, "POST", "messages")) {
           return json({ error: "its owner shared this agent to read only" }, 403);
         }
-        return await uploadFile(request, url, { owner, to: reached?.record }, env);
+        const by = { owner, to: reached?.record };
+        const host = {
+          files: env.FILES,
+          register: (keeper: string, record: FileRecord) =>
+            exports.Control.getByName(controlNameForOwner(keeper, env.OWNER)).registerFile(record),
+        };
+        const answer =
+          parts.length === 1
+            ? await uploadWhole(request, url, by, host)
+            : await uploadInParts(request, url, parts.slice(1), by, host);
+        if (answer !== undefined) {
+          return answer;
+        }
       }
       if (request.method === "GET" && parts.length === 1) {
         const agentId = url.searchParams.get("agentId") ?? undefined;
@@ -2290,50 +2302,6 @@ async function answerApi(
 const MAX_QUERY_CHARS = 20_000;
 
 /** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
-async function uploadFile(
-  request: Request,
-  url: URL,
-  by: { owner: string; to: Pick<AgentRecord, "id" | "owner"> | undefined },
-  env: Env,
-): Promise<Response> {
-  const owner = by.to?.owner ?? by.owner;
-  const name = (url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_").slice(0, 200);
-  if (name === "") {
-    return json({ error: "name is required" }, 400);
-  }
-  const length = request.headers.get("content-length");
-  const size = Number(length);
-  if (length === null || !Number.isSafeInteger(size)) {
-    return json({ error: "content-length is required" }, 411);
-  }
-  if (size > MOST_UPLOADED) {
-    return json({ error: tooLargeToSend(name) }, 413);
-  }
-  const id = crypto.randomUUID();
-  const file = {
-    id,
-    name,
-    contentType: request.headers.get("content-type") ?? "application/octet-stream",
-    size,
-  };
-  const r2Key = `files/${owner}/${id}`;
-  const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
-  await env.FILES.put(r2Key, body, {
-    httpMetadata: { contentType: file.contentType },
-    customMetadata: { owner, name },
-  });
-  await exports.Control.getByName(controlNameForOwner(owner, env.OWNER)).registerFile({
-    ...file,
-    owner,
-    requester: by.owner,
-    agentId: "",
-    ...(by.to !== undefined && { targetAgentId: by.to.id }),
-    r2Key,
-    createdAt: Date.now(),
-  });
-  return json(file, 201);
-}
-
 /** The files `body` names in `files`; undefined when one is not there. */
 async function filesOf(
   body: JsonObject,

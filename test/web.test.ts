@@ -173,6 +173,13 @@ describe("what the page may ask for", () => {
     ]) {
       expect(ask("POST", `/api${path}`, own)).toBeUndefined();
     }
+    const id = "61e739e5-4e41-44ba-9163-39fac91bbd4b";
+    expect(ask("POST", "/api/files/parts?name=film.mp4&size=9", own)).toBeUndefined();
+    expect(ask("PUT", `/api/files/${id}/parts/12?upload=u`, own)).toBeUndefined();
+    expect(ask("POST", `/api/files/${id}/whole?upload=u`, own)).toBeUndefined();
+    expect(ask("DELETE", `/api/files/${id}/parts?upload=u`, own)).toBeUndefined();
+    expect(ask("PUT", `/api/files/${id}/parts/12?upload=u`)).toBe("sent from another site");
+    expect(ask("DELETE", `/api/files/${id}`, own)).toBe("not available here");
     expect(ask("GET", "/api/files")).toBe("not available here");
     expect(ask("DELETE", "/api/files/f1", own)).toBe("not available here");
   });

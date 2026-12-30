@@ -226,6 +226,7 @@ import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
+import { Attachments, attachmentsIn, saveFile } from "./attachments";
 import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
@@ -382,10 +383,10 @@ const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
-// agent-default (not a user rule): 2026-12-30 — how much of a file goes to an agent's machine at a time, in bytes.
-const FILE_PART = 16_000_000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
+/** The most bytes that many characters take in UTF-8. */
+const MAX_INLINE_FILE_BYTES = 3 * MAX_INLINE_FILE_CHARS;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
 const STREAM_PING_MS = 15_000;
 // agent-default (not a user rule): 2026-12-22 — finding nothing to compact takes no model, so a longer one is at work.
@@ -705,6 +706,7 @@ export class Agent extends DurableObject<Env> {
   /** What the run does now, for a report that reaches the list after the step itself did. */
   #step: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
+  readonly #attachments = new Attachments();
   readonly #plans: { [provider: string]: PlanLimits } = {};
   #askedAgyAt = 0;
   readonly #retries: ModelRetries;
@@ -946,7 +948,10 @@ export class Agent extends DurableObject<Env> {
         this.registry.install(
           withSteps(
             startingAfter(
-              () => this.#sandboxReady(),
+              async (args, context) => {
+                await this.#sandboxReady();
+                await this.#bringAttachments(JSON.stringify(args), context);
+              },
               () => this.#takeSandboxNotice(),
               target.kind === "sandbox"
                 ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
@@ -1563,6 +1568,7 @@ export class Agent extends DurableObject<Env> {
         return plan === undefined ? "signed-out" : undefined;
       },
       notice: () => this.#takeSandboxNotice(),
+      bring: (text) => this.#bringAttachments(text, BACKGROUND_CONTEXT),
       turnEnded: () => this.ctx.waitUntil(this.#askAgyLimits()),
       dataOf: (image) => imageData(image, images),
     });
@@ -1664,6 +1670,27 @@ export class Agent extends DurableObject<Env> {
   async #sandboxReady(): Promise<void> {
     if (this.#runnerTarget === undefined) {
       await this.sandbox.ready();
+    }
+  }
+
+  /** Copies the attached files whose paths `text` names to the sandbox, before something there looks for them. */
+  async #bringAttachments(
+    text: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<void> {
+    const ids = this.#runnerTarget === undefined ? attachmentsIn(text) : [];
+    if (ids.length === 0) {
+      return;
+    }
+    const owner = await this.#owner();
+    for (const id of ids) {
+      const file = await this.#controlFor(owner).getFile(owner, id);
+      const problem =
+        file &&
+        (await this.#attachments.bring(this.env.FILES, file, this.#executionEnv(), context));
+      if (problem !== undefined) {
+        throw new Error(problem);
+      }
     }
   }
 
@@ -1791,6 +1818,7 @@ export class Agent extends DurableObject<Env> {
     api?: Parameters<ToolRegistration["execute"]>[1],
   ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
     await this.#sandboxReady();
+    await this.#bringAttachments(path, context);
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
@@ -4107,20 +4135,6 @@ export class Agent extends DurableObject<Env> {
           if (meta === undefined) {
             return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
           }
-          /** The `length` bytes at `offset`: a large file at once is more than this object can hold. */
-          const read = async (offset: number, length: number) => {
-            const object = await this.env.FILES.get(meta.r2Key, { range: { offset, length } });
-            return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
-          };
-          const bytes =
-            meta.size === 0 ? new Uint8Array() : await read(0, Math.min(meta.size, FILE_PART));
-          const missing = {
-            output: [{ type: "text" as const, text: `File ${fileId} is missing from R2 storage.` }],
-            isError: true,
-          };
-          if (bytes === undefined) {
-            return missing;
-          }
           const saveTo =
             typeof args["saveTo"] === "string" && args["saveTo"].trim() !== ""
               ? args["saveTo"].trim()
@@ -4128,35 +4142,35 @@ export class Agent extends DurableObject<Env> {
           if (saveTo !== undefined) {
             await this.#sandboxReady();
             const machine = this.#executionEnv();
-            let written = await machine.writeFile(saveTo, bytes, context);
-            for (let at = bytes.length; written.ok && at < meta.size; at += FILE_PART) {
-              const part = await read(at, Math.min(meta.size - at, FILE_PART));
-              if (part === undefined) {
-                return missing;
-              }
-              written = await machine.appendFile(saveTo, part, context);
-            }
-            if (!written.ok) {
-              return {
-                output: [
-                  { type: "text", text: `Could not save to ${saveTo}: ${written.error.message}` },
-                ],
-                isError: true,
-              };
-            }
+            const problem = await saveFile(this.env.FILES, meta, saveTo, machine, context);
+            return problem === undefined
+              ? {
+                  output: [
+                    {
+                      type: "text",
+                      text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
+                    },
+                  ],
+                }
+              : { output: [{ type: "text", text: problem }], isError: true };
+          }
+          const object = await this.env.FILES.get(
+            meta.r2Key,
+            meta.size > MAX_INLINE_FILE_BYTES
+              ? { range: { offset: 0, length: MAX_INLINE_FILE_BYTES } }
+              : {},
+          );
+          if (object === null) {
             return {
-              output: [
-                {
-                  type: "text",
-                  text: `Saved file ${fileId} ("${meta.name}", ${meta.size} bytes) to ${saveTo}.`,
-                },
-              ],
+              output: [{ type: "text", text: `File ${fileId} is missing from R2 storage.` }],
+              isError: true,
             };
           }
+          const bytes = new Uint8Array(await object.arrayBuffer());
           const decoded = new TextDecoder().decode(bytes);
           const preview =
-            decoded.length > MAX_INLINE_FILE_CHARS
-              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${decoded.length} chars total; pass saveTo to read the full file on this machine)`
+            decoded.length > MAX_INLINE_FILE_CHARS || meta.size > MAX_INLINE_FILE_BYTES
+              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
               : decoded;
           return {
             output: [
@@ -4526,7 +4540,8 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {
-    let text = formatDeliveredMessage(envelope);
+    const target = parseAgentTarget(this.ctx.storage.kv.get<AgentRecord>("record")?.target);
+    let text = formatDeliveredMessage(envelope, target.kind === "sandbox" ? "sandbox" : "other");
     if (envelope.source !== "user" || envelope.files === undefined) {
       return text;
     }
@@ -6845,14 +6860,17 @@ const MODE_PARAMETERS = {
 };
 
 function startingAfter<Tool extends ToolRegistration>(
-  ready: () => Promise<void>,
+  ready: (
+    args: Parameters<Tool["execute"]>[0],
+    context: Parameters<Tool["execute"]>[2],
+  ) => Promise<void>,
   takeNotice: () => string | undefined,
   extension: Extension<Tool>,
 ): Extension<Tool> {
   const tools = extension.tools?.map((tool): Tool => {
     const execute: Tool["execute"] = async (args, api, context) => {
       try {
-        await ready();
+        await ready(args, context);
         return await tool.execute(args, api, context);
       } finally {
         const message = takeNotice();

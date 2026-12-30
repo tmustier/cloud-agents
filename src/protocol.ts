@@ -4,6 +4,7 @@ import type { Ask, AskAnswer } from "./asks.ts";
 import type { Plan } from "./plan.ts";
 import type { Topics } from "./topics.ts";
 import type { PortalRow } from "./portals";
+import { attachmentPath } from "./attachments.ts";
 import { contentTypeOf } from "./content-type.ts";
 import type { Landing } from "./landing";
 import type { Project } from "./project";
@@ -293,12 +294,16 @@ export function deriveAgentRunState(input: {
 
 const FILE_LIST =
   "Attached files (use read_file_ref with the fileId to inspect or save to this machine):";
+const SANDBOX_FILE_LIST =
+  "Attached files, at these paths on your machine (copied there when a command or tool names one, beside your folder and its backups; read_file_ref takes the folder's name as the fileId):";
 const LEGACY_FILE_LIST =
   "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
 
 /** `text` as its author wrote it, without the list of files `formatDeliveredMessage` put after it. */
 export function withoutFileList(text: string): string {
-  const at = Math.max(text.lastIndexOf(FILE_LIST), text.lastIndexOf(LEGACY_FILE_LIST));
+  const at = Math.max(
+    ...[SANDBOX_FILE_LIST, FILE_LIST, LEGACY_FILE_LIST].map((list) => text.lastIndexOf(list)),
+  );
   return at === -1 ? text : text.slice(0, at).trimEnd();
 }
 
@@ -311,7 +316,11 @@ function peerText(text: string): string {
 
 const oneLine = (name: string): string => name.replaceAll(/[\r\n\u2028\u2029]/g, " ");
 
-export function formatDeliveredMessage(envelope: MessageEnvelope): string {
+/** What an agent reads of a message. One in a sandbox finds the attached files at their paths there. */
+export function formatDeliveredMessage(
+  envelope: MessageEnvelope,
+  machine: "sandbox" | "other" = "other",
+): string {
   const parts: Array<string> = [];
   if (envelope.source !== "user" || envelope.requester !== envelope.owner) {
     parts.push(
@@ -323,9 +332,12 @@ export function formatDeliveredMessage(envelope: MessageEnvelope): string {
     // `withoutFileList` takes this block off again for display.
     const fileLines = envelope.files.map((file) => {
       const note = file.note ? ` — ${file.note}` : "";
-      return `- fileId=${file.id} name=${file.name} (${file.contentType}, ${file.size} bytes)${note}`;
+      const about = `(${file.contentType}, ${file.size} bytes)${note}`;
+      return machine === "sandbox"
+        ? `- ${attachmentPath(file)} ${about}`
+        : `- fileId=${file.id} name=${file.name} ${about}`;
     });
-    parts.push(`${FILE_LIST}\n${fileLines.join("\n")}`);
+    parts.push(`${machine === "sandbox" ? SANDBOX_FILE_LIST : FILE_LIST}\n${fileLines.join("\n")}`);
   }
   return parts.join("\n\n");
 }

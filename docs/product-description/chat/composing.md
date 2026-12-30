@@ -139,7 +139,7 @@ Before upload, a picture is made acceptable to a model in the browser: any pictu
 
 Limits and failures:
 
-- Larger than 100 MB (after any shrinking), the most that Cloudflare takes in one request: refused before anything is sent. A red notice above the box reads "*name* is larger than 100 MB, the most that can be sent." (once).
+- Larger than 16 MB (after any shrinking): goes up in parts of that size, three at a time. A part whose connection went is sent again by itself, for a minute; **Retry** after that sends only what is missing. There is no limit on its size.
 - Network lost: "*name*: Can't reach the server."
 - Signed out: "*name*: You're signed out." with a "Sign in" button.
 - The chip of a file that failed turns red and offers "Retry". It stays, and holds Send back, until the file is uploaded or the chip removed. The notice is one line for the box, about the first such file.

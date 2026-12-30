@@ -10428,18 +10428,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  const sendToFiles = async (method: string, path: string, body: BodyInit, type = "video/mp4") => {
+    const answer = await fetch(`${worker.url}/files/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": type },
+      body,
+    });
+    const value: unknown = await answer.json();
+    expect([path, answer.ok]).toEqual([path, true]);
+    return isJsonObject(value) ? value : {};
+  };
+
   it("brings a large file to an agent's machine whole", async () => {
     await onRunner("large", async (cwd) => {
       const large = new Uint8Array(40_000_001).map((_, at) => at % 251);
-      const upload = await fetch(`${worker.url}/files?name=film.mp4`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${worker.token}`, "content-type": "video/mp4" },
-        body: large,
+      const begun = await sendToFiles("POST", `parts?name=film.mp4&size=${large.length}`, "");
+      const size = Number(begun["partSize"]);
+      const rest = `upload=${encodeURIComponent(String(begun["upload"]))}`;
+      const count = Math.ceil(large.length / size);
+      expect(count).toBeGreaterThan(1);
+      const parts = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          sendToFiles(
+            "PUT",
+            `${String(begun["id"])}/parts/${at + 1}?${rest}`,
+            large.slice(at * size, (at + 1) * size),
+          ),
+        ),
+      );
+      const putTogether = () =>
+        sendToFiles("POST", `${String(begun["id"])}/whole?${rest}`, JSON.stringify({ parts }));
+      const file = await putTogether();
+      expect(file).toEqual({
+        id: begun["id"],
+        name: "film.mp4",
+        contentType: "video/mp4",
+        size: large.length,
       });
-      const file: unknown = await upload.json();
-      if (!isJsonObject(file) || typeof file["id"] !== "string") {
-        throw new Error("Upload failed");
-      }
+      // Its answer may get lost on the way, and be asked for again.
+      expect(await putTogether()).toEqual(file);
       const saveTo = join(cwd, "film.mp4");
       const id = await start(`/read_file_ref ${JSON.stringify({ fileId: file["id"], saveTo })}`, {
         target: "runner:large",

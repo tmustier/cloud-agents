@@ -373,7 +373,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   async function runAgent(
     task: string,
-    options: { model: string; thinking?: string; repo?: string } = QUICK,
+    options: { model: string; thinking?: string; repo?: string; files?: Array<string> } = QUICK,
   ): Promise<{ agentId: string; status: string | undefined }> {
     const started = await api("POST", "/agents", { task, ...options });
     expect(started.status).toBe(201);
@@ -780,6 +780,38 @@ describe.concurrent("ephemeral deployment e2e", () => {
       }
     },
   );
+
+  it("has a large attached file on the agent's machine once a command names it", async () => {
+    const large = Buffer.alloc(40_000_001, "a film, more or less. ");
+    const ask = async (method: string, path: string, body: BodyInit) => {
+      const answer = await fetch(`${workerUrl}/files/${path}`, {
+        method,
+        headers: { authorization: `Bearer ${apiToken}`, "content-type": "video/mp4" },
+        body,
+      });
+      const value: unknown = await answer.json();
+      expect([path, answer.ok]).toEqual([path, true]);
+      return isJsonObject(value) ? value : {};
+    };
+    const begun = await ask("POST", `parts?name=film%20one.mp4&size=${large.length}`, "");
+    const id = String(begun["id"]);
+    const size = Number(begun["partSize"]);
+    const rest = `upload=${encodeURIComponent(String(begun["upload"]))}`;
+    const parts = await Promise.all(
+      Array.from({ length: Math.ceil(large.length / size) }, (_, at) =>
+        ask("PUT", `${id}/parts/${at + 1}?${rest}`, large.subarray(at * size, (at + 1) * size)),
+      ),
+    );
+    await ask("POST", `${id}/whole?${rest}`, JSON.stringify({ parts }));
+    const { agentId, status } = await runAgent(
+      "Run `sha256sum` in bash on the attached file, at the path given for it, as your only command. Then reply with DONE.",
+      { ...QUICK, files: [id] },
+    );
+    expect(status).toBe("done");
+    const said = JSON.stringify(await transcript(agentId));
+    expect(said).toContain(`/cloud/attachments/${id}/film one.mp4`);
+    expect(said).toContain(createHash("sha256").update(large).digest("hex"));
+  });
 
   it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
