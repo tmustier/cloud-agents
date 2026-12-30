@@ -9627,7 +9627,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   margin-block-start: 6px;
 }
 
-.how-to li > a {
+.how-to li > :is(a, button) {
   display: flex;
   inline-size: fit-content;
 }
