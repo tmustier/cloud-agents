@@ -58,7 +58,7 @@ Every agent of the owner that is **not archived** and **not on a runner** gets o
 
 1. **Started in Pi on the Cloud machine.** The session exists first; the agent is made when the session first starts, with the session’s own id, in the folder `/cloud/scratch/<session id>`. It starts idle with the name and task “Pi session”; the first message becomes its task and its name (the first 60 characters).
 2. **Started in Pi in a repository** (“Choose a repository…”, then a folder `/cloud/<owner>/<name>`). When the session first starts, the plugin asks the Worker for a new agent in that repository (no task), gets back an id different from the session’s, and moves the session’s folder to `/cloud/agents/<agent id>`.
-3. **Started anywhere else** (the page, Slack, the CLI, another agent, a schedule’s parent). The plugin’s server looks at the Worker’s list of agents every 60 seconds and makes a session for each agent it has none for: named with the agent’s name at that moment (cut at 200 characters), on the Cloud machine, in `/cloud/agents/<agent id>`, with Pi’s name for the agent’s model if Pi offers that model and otherwise the first model Pi offers, thinking “medium”.
+3. **Started anywhere else** (the page, Slack, the CLI, another agent, a schedule’s parent). The plugin’s server makes a session for each agent it has none for whenever it reads the Worker’s list (every 60 seconds, and every 5 while a page shows a cloud session): named with the agent’s name at that moment (cut at 200 characters), on the Cloud machine, in `/cloud/agents/<agent id>`, with Pi’s name for the agent’s model if Pi offers that model and otherwise the first model Pi offers, thinking “medium”.
 
 Pi stays connected to a cloud agent **only while its session is open, the agent works or waits for a yes, and for five minutes after**, matching Pi’s own session lifecycle rather than holding a socket open to every listed agent (which would keep each Durable Object awake and billed). An agent that worked elsewhere is looked at once on the next refresh so Pi’s list shows when it last worked.
 
@@ -68,10 +68,10 @@ Agents that do not become sessions:
 | --- | --- |
 | Archived | No session. Listed under “Archive” with a cloud; pressing it restores and opens it. An archived agent cannot be read in Pi without restoring it. |
 | On a runner (`runner:<id>`) | Nowhere: no session, not under “Archive”. |
-| Under 2 minutes old and unknown to Pi | Not yet. The look skips it; it appears at the first look after it is 2 minutes old, so between 2 and 3 minutes after it started. |
+| One that Pi is having made for a session of its own (way 2) | No second session: while that runs, the look and the list’s read leave unknown agents alone, and the session it was made for is recorded as its own. |
 | Another member’s, shared with the owner | Not shown. The plugin asks the Worker for the owner’s own agents only. |
 
-> Technical note: the 2-minute rule exists for way 2. The new agent is on the Worker before Pi has recorded which session it belongs to; a look in that gap would make a second session for it. The rule applies to every unknown agent, which is why an agent started on the page takes minutes to show in Pi. An agent started through the plugin’s own `start` (by one of Pi’s agents or another plugin) gets its session at once.
+> Technical note: in way 2 the new agent is on the Worker before Pi has recorded which session it belongs to. Pi counts the makings it has under way (`settling.ts`): a read of the Worker’s list that overlaps one makes no session for an agent it doesn’t know, and the next read does. An agent started on the page, in Slack or by another agent gets its session with the next read of the list: within 5 seconds while a page shows a cloud session, within a minute otherwise. An agent started through the plugin’s own `start` (by one of Pi’s agents or another plugin) gets its session at once.
 
 Each child agent becomes a session of its own, at the top level of Pi’s list, beside its parent. Nothing in Pi says which session started which, except the parent’s conversation (“*Name* finished”).
 
@@ -382,7 +382,7 @@ Source: `src/agent.ts` (`#connectPi`, `#runAsked`, `#nameFromMessage`, `#piSessi
 - **A session started on Cloud and never sent to.** The agent is made when the session first starts, not at the first message: opening the start screen’s session creates an idle “Pi session” agent, which the page lists under that name.
 - **Delete followed by rediscovery.** The new session shows the existing Worker conversation. Pi’s deleted local session settings are not restored by matching.
 - **A long family.** An agent that starts twenty children gives twenty sessions in Pi’s list, each named by its task, with no grouping.
-- **Names drift.** The session’s name is the agent’s name at the moment the session was made, usually 2 to 3 minutes after the agent started. If the first run is longer than that, the *judge*’s title comes later and Pi keeps the first 60 characters of the task for good.
+- **Names follow, once a minute.** The session is made with the agent’s name at that moment, usually the first 60 characters of its task. When the *judge*’s title comes, the next look gives it to the session, unless someone has renamed the session in Pi: then Pi’s name stays. A rename made while Pi was stopped is not caught up.
 - **Approve with stale lists.** The card is drawn from a list up to 5 s old. Deciding a call that was already decided elsewhere gives the Worker’s refusal as a red line under the cards.
 - **A viewer of the Pi.** Sees cloud sessions in the list and, where Pi shares the session, the chat, but none of the plugin’s block.
 - **The model Pi lacks.** An agent on a provider Pi is not signed in to is opened with Pi’s first model shown.

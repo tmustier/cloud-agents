@@ -15,6 +15,7 @@ import {
 import { serveRequestTypes, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { machineGone, machineStatus } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { isSession } from "../shared/agent-tree.ts";
 import { serveCloudRepositories } from "./cloud-repositories.ts";
 import { followWaits } from "./cloud-requests.ts";
 import { SessionPlacement, serveCloudSessions } from "./cloud-sessions.ts";
@@ -25,6 +26,7 @@ import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { ApprovalRequest, QuestionRequest } from "./requests.ts";
 import { SessionList, serveSessionList } from "./session-list.ts";
+import { maySettle, settlingMark } from "./settling.ts";
 import { desktopPath, serveSockets } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi, type WorkerList } from "./worker-api.ts";
@@ -89,9 +91,26 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					withApi,
 				});
 
+				const askedFor = new Set<string>();
+				/**
+				 * Has a session made at once for an agent started outside Pi, which the next look would make a minute on.
+				 * `settling` is from before the list was read.
+				 */
+				const showNew = async ({ agents }: WorkerList, settling: ReturnType<typeof settlingMark>, ctx: Context) => {
+					const shown = new Set((placements.inCloud.value ?? []).map(({ agent }) => agent));
+					const unseen = agents.filter(
+						(agent) => isSession(agent) && !shown.has(agent.id) && !askedFor.has(agent.id),
+					);
+					if (unseen.length === 0 || maySettle(settling)) return;
+					for (const { id } of unseen) askedFor.add(id);
+					const list = await ctx.get(SessionList, { connection: thing });
+					await list.show({ agents: unseen.map(({ id, name, model }) => ({ id, name, model })) }, ctx);
+				};
+
 				const read = async (ctx: Context, keepError = false, afterTelling = false): Promise<AgentRow[]> => {
 					const request = ++latest;
 					const before = known;
+					const settling = settlingMark();
 					try {
 						const next = await withApi(ctx, (api) => api.readList(before));
 						if (request === latest) {
@@ -109,6 +128,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 							if (request === latest) {
 								known = next;
 								refreshedAt.set(at);
+								await showNew(next, settling, ctx);
 								const { told } = await waits.sync(next, ctx);
 								// What Pi's people answered is no longer open at the Worker: its lists are read once more.
 								if (told && !afterTelling) return await read(ctx, keepError, true);

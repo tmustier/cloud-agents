@@ -5,8 +5,8 @@ import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { QuestionForm } from "../cloud/request-forms.tsx";
 import type { QuestionInput } from "../cloud/requests.ts";
+import { useSeen } from "../cloud/session-shown.tsx";
 import { ReplyChips } from "../cloud-coding/reply-chips.tsx";
-import { useSeen } from "../cloud-coding/watch-chips.tsx";
 
 const input: QuestionInput = {
 	agent: "a1",

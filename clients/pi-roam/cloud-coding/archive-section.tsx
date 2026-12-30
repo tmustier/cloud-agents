@@ -21,10 +21,9 @@ import {
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ReactNode, useEffect, useState } from "react";
 import { type ConnectionId, ConnectionKind } from "../cloud/contract.ts";
-import type { Cloud } from "../cloud/contract.web.ts";
+import { type Cloud, useFreshList } from "../cloud/contract.web.ts";
 import { archiveOf, type CloudArchived, type LocalArchived } from "./archive-rows.ts";
 import styles from "./archive-section.module.css";
-import { useFreshList } from "./fresh-list.ts";
 import { messages } from "./messages.ts";
 import { addStyle } from "./page-style.ts";
 

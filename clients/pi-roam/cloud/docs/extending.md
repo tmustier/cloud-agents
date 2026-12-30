@@ -103,6 +103,9 @@ box (`../cloud-coding/reply-chips.tsx`), and the cloud before a session's name, 
 - `Connection` holds this Pi's one connection with its lists, and `OfSession` the agent a session shows with its row;
   both take a function as children and `otherwise` for while there is none. `InCloud` finds a session's agent without
   holding the lists, for a part that only calls (`use.send`, `use.decide`).
+- `useSeen(use, agent, row)` tells the Worker its owner has read an agent, and `useFreshList(read, true)` reads the
+  lists every 5 seconds while your part shows. Pi's own message box does both under a cloud session; call them in a
+  screen that shows sessions without it, such as a board of cards.
 - `useWaiting()` is what waits for the reader now: each request of a cloud agent in their Inbox, with its session.
 - `Approvals` is a component token: `<Approvals use={held.can.use} approvals={held.data.approvals} url={held.data.url} />`
   draws the calls that wait for a yes with their buttons, as this plugin's request form does. Replace it with
@@ -148,7 +151,7 @@ held?.can.use?.send; // undefined without Run agents
 ```
 
 - **Keep the list fresh while your part shows.** The lists are read from the Worker only when someone asks:
-  call `refresh` on a timer, as this plugin's own parts do every 5 seconds. Each call asks the Worker.
+  call `refresh` on a timer, or `useFreshList`, which this plugin runs every 5 seconds while a cloud session shows. Each call asks the Worker.
 - **Open an agent** through its session: find it in `sessions`, then
   `useLinks().open({ kind: "workspace", workspace: session })`.
 - **In server code**, the thing's id is `OneThing { kind: ConnectionKind.name }` and its reference

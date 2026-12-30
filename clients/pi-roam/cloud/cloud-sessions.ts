@@ -29,6 +29,7 @@ import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { agentOf, HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { type Connect, Sandboxes } from "./sandboxes.ts";
+import { whileSettling } from "./settling.ts";
 import { WorkerAddress } from "./worker-address.ts";
 import type { FetchLike } from "./worker-api.ts";
 
@@ -188,9 +189,13 @@ async function settled(
 		return placement;
 	}
 	const repo = repoIn(location.folder);
-	const agent = repo === "" ? "" : await (await placementApi(placement, fetchImpl, ctx)).startIn(repo);
-	const own = { ...placement, agent };
-	await kept.settle(own, ctx);
+	const own = await whileSettling(async () => {
+		const agent = repo === "" ? "" : await (await placementApi(placement, fetchImpl, ctx)).startIn(repo);
+		const made = { ...placement, agent };
+		await kept.settle(made, ctx);
+		return made;
+	});
+	const { agent } = own;
 	const folder = agent === "" ? `${HOME}/scratch/${session}` : folderOfAgent(agent);
 	await agentThing.moveLocation?.({ conversation: ROOT_MAIN, location: { machine: location.machine, folder } }, ctx);
 	return own;

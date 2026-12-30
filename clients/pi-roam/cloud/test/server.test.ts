@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until, Workspace } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ArchiveSync } from "../cloud-archive.ts";
@@ -366,6 +366,36 @@ it("archives and restores a session whose agent was archived or restored elsewhe
 		assert.deepEqual(await list.restore({ agent: "a1" }, ctx), { session });
 		assert.equal(await archived(), false);
 		assert.deepEqual(posts(), ["POST /agents/a1/restore"]);
+	}, context);
+});
+
+it("gives a session its agent's later name, and leaves a name a person gave in Pi", async () => {
+	const { connection } = await as("admin");
+	const workspace = await k.workspace("01a29e82-ee51-77d1-a846-da127078d74d" as SessionId);
+	const session = sessionOf(workspace);
+	const ann = await k.person("Ann");
+	await k.role(k.pi, connection, { kind: "person", person: ann.person }, "admin");
+	await k.holding(ann, k.pi, connection, (ref, ctx) =>
+		ref.configure!({ url: "https://worker.example", token: "secret-token" }, ctx),
+	);
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PlacementStore, {});
+		await store.set({ session, placement: { at: "cloud", connection, agent: "a1", archived: false } }, ctx);
+		const list = await ctx.get(SessionList, { connection });
+		const own = await ctx.get(Workspace, { workspace });
+		const named = (name: string) => until(own.info, (info) => info?.name === name, within(`the name ${name}`, ctx));
+		const call = async (name: string) => {
+			worker.agents = [{ ...agent("a1", 1), name }];
+			await list.look(ctx);
+		};
+		await own.setName!({ name: "Fix the rain rule so that" }, ctx);
+		await call("Fix the rain rule so that");
+		await call("Rain rule fixed");
+		await named("Rain rule fixed");
+		await own.setName!({ name: "Mine" }, ctx);
+		await call("Rain rule, again");
+		await call("Rain rule, a third time");
+		assert.equal((await named("Mine"))?.name, "Mine");
 	}, context);
 });
 

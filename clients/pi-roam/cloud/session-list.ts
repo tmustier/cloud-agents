@@ -30,14 +30,13 @@ import { type AgentRow, CloudMachine, ConnectionId, ConnectionKind } from "./con
 import { pause } from "./pause.ts";
 import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { maySettle, settlingMark } from "./settling.ts";
 import { WorkerAddress } from "./worker-address.ts";
 import { type FetchLike, type WorkerList, workerApi } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 
 const LOOK_MS = 60_000; // agent-default (not a user rule): 2026-12-23
-/** An agent started for a session, in a repository, is not that session's until it is settled. */
-const NEW_MS = 120_000; // agent-default (not a user rule): 2026-12-23
 
 /** Keeps Pi's own session list equal to the agents in use, wherever they were started, archived or restored. */
 export const SessionList = cloudPlugin.local("session-list", {
@@ -46,6 +45,8 @@ export const SessionList = cloudPlugin.local("session-list", {
 	members: {
 		/** Matches the sessions to the agents. Answers the sessions whose agents work, which Pi keeps connected. */
 		look: method(undefined, obj({ working: arr(SessionId) })),
+		/** Makes a session for each of these agents that has none. */
+		show: method(obj({ agents: arr(obj({ id: str(), name: str(), model: str() })) })),
 		/** Restores an agent. Answers the session showing it, made if there is none. */
 		restore: method(obj({ agent: str() }), obj({ session: SessionId })),
 		/** Starts an agent on a task, with a session that shows it. */
@@ -64,6 +65,8 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		const runtime = self.registry(ServerRuntime);
 		const address = self.get(WorkerAddress, { connection });
 		let knownList: WorkerList | undefined;
+		/** The name each agent had when Pi last gave it to its session. */
+		const names = new Map<string, string>();
 		let turn: Promise<unknown> = Promise.resolve();
 		const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
 			const run = turn.then(fn);
@@ -109,6 +112,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			);
 			const session = sessionOf(workspace);
 			await store.set({ session, placement: { at: "cloud", connection, agent, archived: false } }, ctx);
+			names.set(agent, name);
 			return session;
 		};
 
@@ -122,6 +126,15 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			runtime.value.host.root(async (root) => {
 				const pi = await root.get(Workspace, { workspace: await things.pi({}, root) });
 				await withTicks(pi, "move")?.archiveWorkspace({ workspace: session, archived }, root);
+			}, ctx);
+
+		/** Gives a session its agent's new name, unless someone has named the session otherwise in Pi. */
+		const rename = (session: SessionId, from: string, to: string, ctx: Context) =>
+			runtime.value.host.root(async (root) => {
+				const own = await root.get(Workspace, { workspace: session });
+				const info = await until(own.info, (value) => value !== undefined, root);
+				if (info.name === from.slice(0, 200))
+					await withTicks(own, "rename")?.setName({ name: to.slice(0, 200) }, root);
 			}, ctx);
 
 		/** What Pi last knew of the agents its sessions show, by the agent's id. */
@@ -174,10 +187,25 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			return { agent, session, operation };
 		};
 
+		const show = async (agents: readonly Pick<AgentRow, "id" | "name" | "model">[], ctx: Context) => {
+			const known = await placed(ctx);
+			for (const agent of agents) {
+				if (known.has(agent.id)) continue;
+				try {
+					void wake(await open(agent.id, agent.name, agent.model, ctx), BACKGROUND_CONTEXT);
+				} catch (error) {
+					if (ctx.abortSignal?.aborted) throw error;
+					reportError(`cloud-agents: could not show ${agent.id}`, error, ctx);
+				}
+			}
+			return null;
+		};
+
 		const look = async (ctx: Context) => {
+			const settling = settlingMark();
 			const before = await placed(ctx);
 			const { url, token } = await address.read({}, ctx);
-			const earlier = new Map(knownList?.agents.map((agent) => [agent.id, agent.updatedAt]));
+			const earlier = new Map(knownList?.agents.map((agent) => [agent.id, agent]));
 			knownList = await workerApi(fetchImpl, url, token).readList(knownList);
 			const { agents } = knownList;
 			const now = await placed(ctx);
@@ -187,7 +215,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 					const known = now.get(agent.id);
 					const archived = agent.archivedAt !== undefined;
 					if (known === undefined) {
-						if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
+						if (!isSession(agent) || maySettle(settling)) continue;
 						await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
 						continue;
 					}
@@ -195,8 +223,12 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 						await follow(known.session, archived, ctx);
 					}
 					if (archived) continue;
+					const was = earlier.get(agent.id);
+					const named = names.get(agent.id) ?? was?.name;
+					names.set(agent.id, agent.name);
+					if (named !== undefined && named !== agent.name) await rename(known.session, named, agent.name, ctx);
 					if (isWorking(agent)) working.push(known.session);
-					else if ((earlier.get(agent.id) ?? agent.updatedAt) < agent.updatedAt) {
+					else if ((was?.updatedAt ?? agent.updatedAt) < agent.updatedAt) {
 						void wake(known.session, BACKGROUND_CONTEXT);
 					}
 				} catch (error) {
@@ -209,6 +241,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 
 		return {
 			look: (ctx) => inTurn(() => look(ctx)),
+			show: ({ agents }, ctx) => inTurn(() => show(agents, ctx)),
 			restore: ({ agent }, ctx) => inTurn(async () => ({ session: await restore(agent, ctx) })),
 			start: (of, ctx) => inTurn(() => start(of, ctx)),
 		};

@@ -10,11 +10,10 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
-import { type AgentRow, ConnectionKind } from "../cloud/contract.ts";
+import { ConnectionKind } from "../cloud/contract.ts";
 import { Approvals, type Cloud, InCloud } from "../cloud/contract.web.ts";
 import type { ScheduleRow } from "../shared/schedule-label.ts";
 import { isRunnerWatch, watchLabel } from "../shared/watch-label.ts";
-import { useFreshList } from "./fresh-list.ts";
 import { messages } from "./messages.ts";
 import { ReplyChips } from "./reply-chips.tsx";
 import styles from "./watch-chips.module.css";
@@ -34,9 +33,7 @@ export function WaitsBelow({ where, insert, focus }: ComposerButtonProps) {
 function OfAgent({ agent, pi, thing, use, insert, focus }: Cloud & Pick<ComposerButtonProps, "insert" | "focus">) {
 	const hold = useThing(ConnectionKind, pi, thing, READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
-	useFreshList(held?.can.read, true);
 	const row = held?.data.agents.find((one) => one.id === agent);
-	useSeen(use, agent, row);
 	const approvals = held?.data.approvals.filter((one) => one.agentId === agent) ?? [];
 	return (
 		<>
@@ -45,28 +42,6 @@ function OfAgent({ agent, pi, thing, use, insert, focus }: Cloud & Pick<Composer
 			<WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />
 		</>
 	);
-}
-
-/**
- * Tells the Worker that its owner has read what the agent said last, once a page they look at shows the session: the
- * Worker then stops calling them to it elsewhere.
- */
-export function useSeen(
-	use: Pick<Cloud["use"], "seen">,
-	agent: string,
-	row: Pick<AgentRow, "unread" | "saidThrough"> | undefined,
-) {
-	const { overlap } = useAction();
-	const through = row?.unread === true ? row.saidThrough : undefined;
-	useEffect(() => {
-		if (through === undefined) return;
-		const tell = () => {
-			if (document.visibilityState === "visible") void overlap((ctx) => use.seen({ agent, through }, ctx));
-		};
-		tell();
-		document.addEventListener("visibilitychange", tell);
-		return () => document.removeEventListener("visibilitychange", tell);
-	}, [use, agent, through, overlap]);
 }
 
 export function WatchChips({

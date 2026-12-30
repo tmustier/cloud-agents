@@ -148,22 +148,33 @@ async function run(code: string): Promise<unknown> {
 }
 
 it("lists the cloud agents with what each needs, leaving the archived out unless asked", async () => {
-	const rows = await run("return await tools.tmustier__cloud__connection__agents({ connection });");
-	assert.deepEqual(rows, [
-		{
-			agent: A1,
-			name: "agent 1",
-			status: "idle",
-			needsYou: "question",
-			replies: ["Yes", "No"],
-			unread: true,
-			repo: "ann/site",
-			approvals: 0,
-			cost: 0.5,
-			updatedAt: 1,
-			archived: false,
-		},
-	]);
+	const rows = (await run("return await tools.tmustier__cloud__connection__agents({ connection });")) as {
+		session?: string;
+	}[];
+	const [{ session, ...first } = {}] = rows;
+	assert.match(
+		session ?? "",
+		/^[0-9a-f-]{36}$/,
+		"an agent started outside Pi has its session as soon as it is listed",
+	);
+	assert.deepEqual(
+		[first],
+		[
+			{
+				agent: A1,
+				name: "agent 1",
+				status: "idle",
+				needsYou: "question",
+				replies: ["Yes", "No"],
+				unread: true,
+				repo: "ann/site",
+				approvals: 0,
+				cost: 0.5,
+				updatedAt: 1,
+				archived: false,
+			},
+		],
+	);
 	const all = (await run(
 		"return await tools.tmustier__cloud__connection__agents({ connection, archived: true });",
 	)) as { agent: string; parent?: string; archived: boolean }[];

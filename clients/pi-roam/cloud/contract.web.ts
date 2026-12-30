@@ -3,7 +3,9 @@ import type { ApprovalRow } from "./contract.ts";
 import type { Cloud } from "./in-cloud.tsx";
 
 export { Connection, type Lists, OfSession, type SessionAgent } from "./connection-held.tsx";
+export { useFreshList } from "./fresh-list.ts";
 export { type Cloud, InCloud } from "./in-cloud.tsx";
+export { useSeen } from "./session-shown.tsx";
 export { useWaiting, type Waiting } from "./waiting-requests.tsx";
 
 const cloudWeb = plugin("tmustier.cloud");

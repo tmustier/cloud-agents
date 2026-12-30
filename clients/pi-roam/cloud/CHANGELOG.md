@@ -9,9 +9,16 @@
   answer them, the files they send, and the tools for Pi's agents. How cloud agents look in Pi's coding app moved to
   `tmustier.cloudcoding` (`../cloud-coding`), which is on unless you switch it off. Installed from this repository,
   both come together.
+- **An agent started outside Pi has its session at once**, as soon as Pi next reads the Worker's list: within 5
+  seconds while a page shows a cloud session, within a minute otherwise. It used to wait until the agent was two
+  minutes old, so that an agent Pi was having made for a session of its own got no second session; Pi now knows which
+  those are.
+- **Reading a cloud session tells the Worker so in every screen** that draws Pi's message box under it, and keeps the
+  lists fresh while it shows. Both were the look's.
 - For other plugins: `tmustier-cloud/contract.web` now has what a page needs to draw cloud agents its own way:
   `Connection`, `OfSession` and `InCloud` find the connection and a session's agent, `useWaiting` reads what waits for
-  the reader, and the `Approvals` token draws the calls that wait for a yes, which a plugin can also replace. The
+  the reader, `useSeen` and `useFreshList` are for a screen that shows sessions without Pi's message box, and the
+  `Approvals` token draws the calls that wait for a yes, which a plugin can also replace. The
   look uses nothing else of this plugin. `tmustier-cloud/shared/*` has what the Worker's own page is made of, without
   Pi: an agent's row, its tree, the chat's model.
 
