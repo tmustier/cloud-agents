@@ -8,6 +8,7 @@ import {
   draftToSend,
   draftUpdate,
   isEdited,
+  splitPeople,
   editableMail,
   editedCall,
   mailChanges,
@@ -212,5 +213,41 @@ it("puts the files back on a Gmail draft and detects any drift behind the edited
       }
       expect(editableMail(args, { ...draft, keptFiles: false })).toBeUndefined();
     }),
+  );
+});
+
+const addressee = fc.constantFrom(
+  '"Lake, Ada" <ada@example.com>',
+  '"Lee; Jo" <jo@example.org>',
+  String.raw`"Dee \"Tea\", Li" <li@example.com>`,
+  "باسم <basim@example.com>",
+  "name+tag@example.net",
+);
+it("keeps quoted names together and Superhuman's account and recipients intact when only the subject changes", async () => {
+  await fc.assert(
+    fc.property(
+      fc.uniqueArray(addressee, { minLength: 1 }),
+      fc.boolean(),
+      text,
+      (list, asString, next) => {
+        const to = asString ? list.join(", ") : list;
+        const args = { draft_id: "d1" };
+        const draft = {
+          mail: "superhuman",
+          acting_email: "host@example.org",
+          to,
+          subject,
+          body: "<b>Yes</b>",
+        };
+        const shown = editableMail(args, draft);
+        expect(shown?.to).toEqual(list);
+        const edit = approve(args, draft, { to: splitPeople(list.join(", ")), subject: next });
+        expect(edit).toEqual({ subject: next });
+        expect(draftUpdate(args, draft, edit)).toEqual({
+          name: "create_or_update_draft",
+          args: { ...args, acting_email: draft.acting_email, to, subject: next, body: draft.body },
+        });
+      },
+    ),
   );
 });

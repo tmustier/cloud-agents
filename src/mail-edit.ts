@@ -29,11 +29,18 @@ function addressOf(text: string): string | undefined {
 
 const address = (text: string) => addressOf(text) ?? text;
 
-export const splitPeople = (text: string): Array<string> =>
-  text
-    .split(/[,;\n]/)
-    .map((one) => one.trim())
-    .filter((one) => one !== "");
+export function splitPeople(text: string): Array<string> {
+  const people: Array<string> = [];
+  let start = 0;
+  for (const match of text.matchAll(/"(?:[^"\\\n]|\\.)*"|[,;\n]/g)) {
+    if (!match[0].startsWith('"')) {
+      people.push(text.slice(start, match.index).trim());
+      start = match.index + 1;
+    }
+  }
+  people.push(text.slice(start).trim());
+  return people.filter((one) => one !== "");
+}
 
 const peopleIn = (value: JsonValue | undefined): Array<string> => {
   if (value === undefined || value === null) {
