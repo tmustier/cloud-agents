@@ -10,7 +10,7 @@ import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, PlanBarCover, usePlansLeft } from "./plan-limits.tsx";
+import { leftText, PlanBar, PlanBarCover, PlanUnread, usePlansLeft } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
@@ -137,7 +137,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
-  const { planOf, isUnread } = usePlansLeft();
+  const { planOf, isLoading, isUnread } = usePlansLeft();
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
     const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
     const plan = hasPlan ? planOf(row.provider) : undefined;
@@ -151,7 +151,20 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
-        below={plan === undefined ? hasPlan && isUnread && <PlanBarCover /> : <PlanBar {...plan} />}
+        below={
+          hasPlan &&
+          (plan !== undefined ? (
+            <PlanBar {...plan} isUnread={isUnread(row.provider)} />
+          ) : isLoading ? (
+            <PlanBarCover />
+          ) : (
+            isUnread(row.provider) && (
+              <div className="plan-bar">
+                <PlanUnread />
+              </div>
+            )
+          ))
+        }
         isToDo={row.signedIn === undefined}
       >
         {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
