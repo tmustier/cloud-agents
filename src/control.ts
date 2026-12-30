@@ -346,6 +346,13 @@ export class Control extends DurableObject<Env> {
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
   readonly #listChanges = new ListChanges();
+  readonly #detailsChanged = new Set<string>();
+  #listed: { owner: string; cursor: string; rows: Map<string, AgentRecord> } | undefined;
+  #pending: Array<ApprovalRecord> | undefined;
+  #pendingRevision = 0;
+  readonly #sharedChanges = new ListChanges();
+  #sharedCursor: string | undefined;
+  readonly #sharedRows = new Map<string, AgentRecord>();
   readonly #sessionQueries = new SessionQueries();
   #quietCheckedAt = 0;
   #isDeletingBackups = false;
@@ -396,12 +403,17 @@ export class Control extends DurableObject<Env> {
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#github = new GitHubLedger(ctx.storage.sql);
+    const detailsChanged = (id: string) => {
+      this.#detailsChanged.add(id);
+      this.#listChanges.change(id);
+    };
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
       (repo, number, closure) => this.#landings.closed(repo, number, closure),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
+      detailsChanged,
     );
     this.#landings = new Landings(
       new LandingBook(
@@ -414,15 +426,19 @@ export class Control extends DurableObject<Env> {
           ctx.storage.sql
             .exec("SELECT 1 FROM agents WHERE id = ? AND archived_at IS NOT NULL", agentId)
             .toArray().length > 0,
+        detailsChanged,
       ),
     );
     this.#runnerWatches = new RunnerWatches(
       ctx.storage.sql,
       (runner) => exports.Runner.getByName(runnerDoName(this.#owner(), runner)).isOnline(),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("Runner", id, text),
+      detailsChanged,
     );
-    this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
-      exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
+    this.#workerWatches = new WorkerWatches(
+      ctx.storage.sql,
+      (agentId, id, text) => exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
+      detailsChanged,
     );
     this.#senders = new GmailSenders({
       kv: ctx.storage.kv,
@@ -557,6 +573,8 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
+      this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_backups_due ON agents(archived_at)
+        WHERE archived_at IS NOT NULL AND (backups_deleted_at IS NULL OR backups_deleted_at < archived_at)`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS approvals (
 				key TEXT NOT NULL, agent_id TEXT NOT NULL, task_id TEXT NOT NULL, tool TEXT NOT NULL, arguments TEXT NOT NULL,
 				until INTEGER NOT NULL, created_at INTEGER NOT NULL, decision TEXT, delivered_at INTEGER,
@@ -574,6 +592,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql
         .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
         WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
+      this.ctx.storage.sql
+        .exec(`CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(until)
+        WHERE decision IS NULL AND withdrawn_at IS NULL`);
       ensureColumn(this.ctx.storage.sql, "approvals", "slack_actor", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "sent_at", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
@@ -2010,7 +2031,7 @@ export class Control extends DurableObject<Env> {
 
   /** The number that the app's icon shows. */
   #needing(): number {
-    return countNeeding(this.listAgents(this.#owner()), Date.now());
+    return countNeeding(this.#activeAgents(this.#owner()), Date.now());
   }
 
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
@@ -2306,12 +2327,14 @@ export class Control extends DurableObject<Env> {
         key,
       ).rowsWritten === 0;
     if (!delivered) {
+      this.#pending = undefined;
       this.#slackCards.changed();
     }
     return delivered;
   }
 
   #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
+    this.#pending = undefined;
     const row = this.ctx.storage.sql
       .exec<{ count: number }>(
         "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
@@ -3056,30 +3079,63 @@ export class Control extends DurableObject<Env> {
     return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
-  /** Newest first; archived agents only when asked for. */
-  listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
-    const watched = this.#watches.addresses();
-    for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
-      watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
-    }
-    const landed = this.#landings.book.all();
-    return this.ctx.storage.sql
-      .exec<AgentSqlRow>(
-        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC`,
-        owner,
-        includeArchived ? 1 : 0,
-      )
-      .toArray()
-      .map((row) => {
-        const record = this.#agentRecord(row);
-        const watches = watched.get(record.id);
-        const landings = landed.get(record.id);
-        return {
-          ...record,
+  #rowsById(owner: string): Map<string, AgentRecord> {
+    const { cursor, ids } = this.#listChanges.since(
+      this.#listed?.owner === owner ? this.#listed.cursor : undefined,
+    );
+    if (ids === undefined || this.#listed === undefined) {
+      const watched = this.#watches.addresses();
+      for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
+        watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
+      }
+      const landed = this.#landings.book.all();
+      const rows = new Map<string, AgentRecord>();
+      for (const row of this.#listRows(owner, undefined)) {
+        const watches = watched.get(row.id);
+        const landings = landed.get(row.id);
+        rows.set(row.id, {
+          ...this.#agentRecord(row),
           ...(watches !== undefined && { watches }),
           ...(landings !== undefined && { landings }),
-        };
-      });
+        });
+      }
+      this.#listed = { owner, cursor, rows };
+    } else if (ids.length > 0) {
+      const { rows } = this.#listed;
+      for (const row of this.#listRows(owner, ids)) {
+        const fresh = this.#detailsChanged.has(row.id);
+        const prior = rows.get(row.id);
+        const watches = fresh
+          ? [
+              ...this.#watches.list(row.id),
+              ...this.#workerWatches.all(row.id),
+              ...this.#runnerWatches.all(row.id),
+            ].map(({ url }) => url)
+          : prior?.watches;
+        const landings = fresh ? this.#landings.book.all(row.id).get(row.id) : prior?.landings;
+        rows.set(row.id, {
+          ...this.#agentRecord(row),
+          ...(watches !== undefined && watches.length > 0 && { watches }),
+          ...(landings !== undefined && { landings }),
+        });
+      }
+      this.#listed.cursor = cursor;
+    }
+    this.#detailsChanged.clear();
+    return this.#listed.rows;
+  }
+
+  #activeAgents(owner: string): Array<AgentRecord> {
+    return Array.from(this.#rowsById(owner).values()).filter(
+      (agent) => agent.archivedAt === undefined,
+    );
+  }
+
+  /** Newest first; archived agents only when asked for. */
+  listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
+    return (
+      includeArchived ? Array.from(this.#rowsById(owner).values()) : this.#activeAgents(owner)
+    ).sort((a, b) => b.createdAt - a.createdAt);
   }
 
   /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */
@@ -3090,7 +3146,7 @@ export class Control extends DurableObject<Env> {
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
-    const archived = quietFamilies(this.listAgents(owner), this.#quietCheckedAt).flatMap(
+    const archived = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt).flatMap(
       (root) => this.archiveAgentTree(owner, root).archived,
     );
     for (const id of archived) {
@@ -3126,28 +3182,44 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
-  async pageList(
-    owner: string,
-    includeArchived = true,
-  ): Promise<{ agents: Array<AgentRecord>; approvals: Array<ApprovalRecord> }> {
+  async pageList(owner: string, includeArchived = true, since?: string) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner);
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
-    const agents = this.listAgents(owner, includeArchived);
-    const approvals = agents.some((agent) => agent.pendingApprovals > 0)
-      ? this.approvals(true)
-      : [];
-    return { agents, approvals };
+    const [from, approvalsAt] = since?.split("/") ?? [];
+    const { cursor, ids } = this.#listChanges.since(includeArchived ? from : undefined);
+    const rows = this.#rowsById(owner);
+    const agents =
+      ids === undefined
+        ? this.listAgents(owner, includeArchived)
+        : ids.flatMap((id) => rows.get(id) ?? []);
+    const now = Date.now();
+    if (this.#pending === undefined) {
+      this.#pending = this.approvals(true);
+      this.#pendingRevision++;
+    } else if (this.#pending.some(({ until }) => until <= now)) {
+      this.#pending = this.#pending.filter(({ until }) => until > now);
+      this.#pendingRevision++;
+    }
+    const sameApprovals = ids !== undefined && String(this.#pendingRevision) === approvalsAt;
+    return {
+      agents,
+      approvals: sameApprovals ? [] : this.#pending,
+      cursor: `${cursor}/${this.#pendingRevision}`,
+      delta: ids !== undefined,
+      sameApprovals,
+    };
   }
 
   /** Everything the web page needs from Control on first paint, in one call. */
   async pageBoot(owner: string): Promise<{
+    cursor: string;
     agents: Array<AgentRecord>;
     approvals: Array<ApprovalRecord>;
     models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
   }> {
-    const { agents, approvals } = await this.pageList(owner, true);
+    const { agents, approvals, cursor } = await this.pageList(owner, true);
     const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
     const models = {
       default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
@@ -3157,7 +3229,7 @@ export class Control extends DurableObject<Env> {
         await withOwn(modelProviders(), this.ownProviders(owner)),
       ),
     };
-    return { agents, approvals, models };
+    return { agents, approvals, models, cursor };
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
@@ -3169,6 +3241,36 @@ export class Control extends DurableObject<Env> {
       )
       .toArray()
       .map(toAgentRecord);
+  }
+
+  /** Only ids that were visible to members enter this separate change history. */
+  sharedChanges(owner: string, since?: string) {
+    const { cursor, ids } = this.#listChanges.since(this.#sharedCursor);
+    if (ids === undefined) {
+      for (const row of this.sharedAgents(owner)) {
+        this.#sharedRows.set(row.id, row);
+      }
+    } else {
+      for (const row of this.#listRows(owner, ids)) {
+        if (row.archived_at === null && (row.sharing === "view" || row.sharing === "prompt")) {
+          this.#sharedRows.set(row.id, toAgentRecord(row));
+          this.#sharedChanges.change(row.id);
+        } else if (this.#sharedRows.delete(row.id)) {
+          this.#sharedChanges.change(row.id);
+        }
+      }
+    }
+    this.#sharedCursor = cursor;
+    const changes = this.#sharedChanges.since(since);
+    return {
+      cursor: changes.cursor,
+      delta: changes.ids !== undefined,
+      removed: changes.ids?.filter((id) => !this.#sharedRows.has(id)) ?? [],
+      agents:
+        changes.ids === undefined
+          ? Array.from(this.#sharedRows.values()).sort((a, b) => b.createdAt - a.createdAt)
+          : changes.ids.flatMap((id) => this.#sharedRows.get(id) ?? []),
+    };
   }
 
   /** This owner's projects by name, each with how many agents no other agent started are in it. */

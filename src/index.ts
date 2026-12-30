@@ -378,19 +378,47 @@ async function sharedWith(
   owner: string,
   sharers: ReadonlyArray<string>,
   defaultOwner: string,
-): Promise<Array<AgentRecord>> {
-  if (sharers.length === 0) {
-    return [];
-  }
+  since?: ReadonlyArray<string>,
+): Promise<{
+  agents: Array<AgentRecord>;
+  cursors: Array<string>;
+  removed: Array<string>;
+  replace: boolean;
+}> {
+  const keep = since?.length === sharers.length;
   const batches = await Promise.all(
-    sharers.map(async (sharer) =>
-      (await controlForOwner(sharer, defaultOwner).sharedAgents(sharer)).flatMap((record) => {
+    sharers.map(async (sharer, index) => {
+      const control = controlForOwner(sharer, defaultOwner);
+      try {
+        return await control.sharedChanges(sharer, keep ? since[index] : undefined);
+      } catch (error) {
+        if (!missingMethod(error, "sharedChanges")) {
+          throw error;
+        }
+        return {
+          agents: await control.sharedAgents(sharer),
+          delta: false,
+          cursor: "",
+          removed: [],
+        };
+      }
+    }),
+  );
+  const replace = !keep || batches.some((batch) => !batch.delta);
+  if (replace && batches.some((batch) => batch.delta)) {
+    return sharedWith(owner, sharers, defaultOwner);
+  }
+  return {
+    agents: batches.flatMap((batch) =>
+      batch.agents.flatMap((record) => {
         const access = accessTo(record, owner);
         return access === undefined || access === "owner" ? [] : [forMember(record, access)];
       }),
     ),
-  );
-  return batches.flat();
+    cursors: batches.map((batch) => batch.cursor),
+    removed: batches.flatMap((batch) => batch.removed),
+    replace,
+  };
 }
 
 /** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
@@ -407,7 +435,7 @@ async function bootFor(
       getDirectory().pageInfo(owner),
     ]);
     const shared = await sharedWith(owner, info.sharers, env.OWNER);
-    const agents = [...boot.agents, ...shared];
+    const agents = [...boot.agents, ...shared.agents];
     const snapshot =
       chatId !== undefined && agents.some((agent) => agent.id === chatId)
         ? await exports.Agent.getByName(chatId)
@@ -416,6 +444,7 @@ async function bootFor(
         : undefined;
     return JSON.stringify({
       agents,
+      ...(boot.cursor !== undefined && { cursor: [boot.cursor, ...shared.cursors].join(",") }),
       approvals: formatApprovals(boot.approvals),
       models: boot.models,
       workspace: {
@@ -986,14 +1015,18 @@ async function answerApi(
       }
     }
     if (parts[0] === "list" && request.method === "GET" && parts.length === 1) {
-      const [{ agents: own, approvals }, sharers] = await Promise.all([
-        control.pageList(owner, true),
+      const [from, ...others] = url.searchParams.get("since")?.split(",") ?? [];
+      const [own, sharers] = await Promise.all([
+        control.pageList(owner, true, from),
         directory.sharers(owner),
       ]);
-      const shared = await sharedWith(owner, sharers, env.OWNER);
+      const shared = await sharedWith(owner, sharers, env.OWNER, own.delta ? others : undefined);
       return json({
-        agents: [...own, ...shared],
-        approvals: formatApprovals(approvals),
+        ...(own.cursor !== undefined && { cursor: [own.cursor, ...shared.cursors].join(",") }),
+        ...(own.delta && { delta: true, ...(shared.replace && { replaceShared: true }) }),
+        ...(shared.removed.length > 0 && { removed: shared.removed }),
+        agents: [...own.agents, ...shared.agents],
+        ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
       });
     }
     if (parts[0] === "approvals") {
@@ -1338,14 +1371,28 @@ async function answerApi(
       if (request.method === "GET" && parts.length === 1) {
         const includeArchived = url.searchParams.get("all") === "1";
         if (url.searchParams.get("shared") !== "1") {
-          const { agents: own } = await control.pageList(owner, includeArchived);
-          return json(own);
+          const changes = includeArchived && url.searchParams.get("changes") === "1";
+          const own = await control.pageList(
+            owner,
+            includeArchived,
+            changes ? (url.searchParams.get("since") ?? undefined) : undefined,
+          );
+          return json(
+            changes
+              ? {
+                  cursor: own.cursor,
+                  delta: own.delta,
+                  agents: own.agents,
+                  ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
+                }
+              : own.agents,
+          );
         }
         const [{ agents: own }, sharers] = await Promise.all([
           control.pageList(owner, includeArchived),
           directory.sharers(owner),
         ]);
-        return json([...own, ...(await sharedWith(owner, sharers, env.OWNER))]);
+        return json([...own, ...(await sharedWith(owner, sharers, env.OWNER)).agents]);
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);

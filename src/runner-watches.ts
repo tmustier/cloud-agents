@@ -9,6 +9,7 @@ const RETRY_MS = 5000;
 type Row = { id: string; agent_id: string; runner: string; message: string };
 
 export class RunnerWatches extends LifecycleCapability {
+  readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
   readonly #online: (runner: string) => Promise<boolean>;
   readonly #hear: (agent: string, id: string, text: string) => Promise<void>;
@@ -17,8 +18,10 @@ export class RunnerWatches extends LifecycleCapability {
     sql: Sql,
     online: (runner: string) => Promise<boolean>,
     hear: (agent: string, id: string, text: string) => Promise<void>,
+    changed?: (id: string) => void,
   ) {
     super("runner-watches");
+    this.#changed = changed;
     this.#sql = sql;
     this.#online = online;
     this.#hear = hear;
@@ -51,18 +54,20 @@ export class RunnerWatches extends LifecycleCapability {
       runner,
       message,
     );
+    this.#changed?.(agent);
     await this.check(runner, agent);
   }
 
   remove(agent: string, url?: string) {
     const ended = this.all(agent).filter((watch) => url === undefined || url === watch.url);
     for (const { id } of ended) {
-      this.#forget(id);
+      this.#forget(id, agent);
     }
     return ended;
   }
 
-  #forget(id: string): void {
+  #forget(id: string, agent: string): void {
+    this.#changed?.(agent);
     this.#sql.exec("DELETE FROM runner_watches WHERE id = ?", id);
   }
 
@@ -95,7 +100,7 @@ export class RunnerWatches extends LifecycleCapability {
         job.id,
         `Runner ${current.runner} is online.\n${current.message}`.trimEnd(),
       );
-      this.#forget(job.id);
+      this.#forget(job.id, current.agent_id);
     }
     return undefined;
   }

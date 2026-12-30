@@ -334,6 +334,7 @@ const UNPUSHED: Stage = "unpushed";
 
 /** The branches agents committed to, and how far GitHub last said each has got. */
 export class LandingBook {
+  readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: Sql;
   readonly #ask: () => AskGitHub | undefined;
   readonly #isArchived: (agentId: string) => boolean;
@@ -343,7 +344,9 @@ export class LandingBook {
     sql: Sql,
     ask: () => AskGitHub | undefined,
     isArchived: (agentId: string) => boolean,
+    changed?: (id: string) => void,
   ) {
+    this.#changed = changed;
     this.#sql = sql;
     this.#ask = ask;
     this.#isArchived = isArchived;
@@ -373,23 +376,29 @@ export class LandingBook {
           row.repo,
           row.branch,
         );
+        this.#changed?.(agentId);
       }
     }
     for (const { repo, branch, head, pushed } of heads) {
-      this.#sql.exec(
-        `INSERT INTO landings (agent_id, repo, branch, head, pushed, stage, reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      const written = this.#sql
+        .exec(
+          `INSERT INTO landings (agent_id, repo, branch, head, pushed, stage, reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id, repo, branch) DO UPDATE SET
            head = excluded.head, pushed = excluded.pushed, reported_at = excluded.reported_at,
            stage = excluded.stage, pull = NULL, over = 0, checked_at = NULL
-         WHERE head <> excluded.head OR pushed < excluded.pushed`,
-        agentId,
-        repo,
-        branch,
-        head,
-        pushed ? 1 : 0,
-        pushed ? null : UNPUSHED,
-        now,
-      );
+         WHERE head <> excluded.head OR pushed < excluded.pushed RETURNING agent_id`,
+          agentId,
+          repo,
+          branch,
+          head,
+          pushed ? 1 : 0,
+          pushed ? null : UNPUSHED,
+          now,
+        )
+        .toArray();
+      if (written.length > 0) {
+        this.#changed?.(agentId);
+      }
       this.#sql.exec(
         "UPDATE landings SET checked_at = NULL WHERE agent_id = ? AND repo = ? AND branch = ? AND pushed = 0",
         agentId,
@@ -433,13 +442,16 @@ export class LandingBook {
       return false;
     }
     const changed = this.#sql
-      .exec(
+      .exec<{ agent_id: string }>(
         `UPDATE landings SET stage = NULL, checked_at = NULL, over = 0
        WHERE repo = ? COLLATE NOCASE AND pull = ? AND stage IN ('open', 'pushed', 'closed') RETURNING agent_id`,
         repo,
         pull,
       )
       .toArray();
+    for (const row of changed) {
+      this.#changed?.(row.agent_id);
+    }
     return changed.length > 0;
   }
 
@@ -518,7 +530,17 @@ export class LandingBook {
           row.pushed === 1 || found.stage !== UNPUSHED ? 1 : 0,
           ...at,
         );
+        if (
+          row.stage !== found.stage ||
+          row.pull !== (found.pull ?? null) ||
+          Boolean(row.over) !== found.over
+        ) {
+          this.#changed?.(row.agent_id);
+        }
       } catch {
+        if (row.pushed === 0 && row.stage !== null) {
+          this.#changed?.(row.agent_id);
+        }
         this.#sql.exec(
           `UPDATE landings SET checked_at = ?, stage = CASE pushed WHEN 0 THEN NULL ELSE stage END WHERE ${unchanged}`,
           now,

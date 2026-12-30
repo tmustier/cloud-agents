@@ -55,6 +55,7 @@ type WatchRow = {
  * repeat a delivery that failed, so it also looks for itself from time to time.
  */
 export class GitHubWatches extends LifecycleCapability {
+  readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: SqlStorage;
   readonly #token: () => string | undefined;
   /** Where GitHub sends deliveries. */
@@ -70,8 +71,10 @@ export class GitHubWatches extends LifecycleCapability {
     address: () => string,
     closed: (repo: string, number: number, closure: PullClosure) => Promise<void>,
     hear: (agentId: string, id: string, text: string) => Promise<void>,
+    changed?: (id: string) => void,
   ) {
     super("github-watches");
+    this.#changed = changed;
     this.#sql = sql;
     this.#token = token;
     this.#address = address;
@@ -171,6 +174,9 @@ export class GitHubWatches extends LifecycleCapability {
       for (const table of ["github_watches", "github_heard"]) {
         this.#sql.exec(`DELETE FROM ${table} WHERE agent_id = ? AND url = ?`, agentId, watch.url);
       }
+    }
+    if (ended.length > 0) {
+      this.#changed?.(agentId);
     }
     for (const repo of new Set(ended.map((watch) => watch.repo))) {
       await this.#inTurn(repo, () => this.#dropUnusedHook(repo));
@@ -464,6 +470,7 @@ export class GitHubWatches extends LifecycleCapability {
         watch.sha ?? null,
         watch.createdAt,
       );
+      this.#changed?.(watch.agentId);
     });
     await this.#planLook();
   }

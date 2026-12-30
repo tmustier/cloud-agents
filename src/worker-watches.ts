@@ -3,10 +3,16 @@ import type { WorkerIssue } from "./worker-watch";
 
 /** Who is woken when a Worker of the owner's Cloudflare account fails. */
 export class WorkerWatches {
+  readonly #changed: ((id: string) => void) | undefined;
   readonly #sql: SqlStorage;
   readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
 
-  constructor(sql: SqlStorage, hear: (agentId: string, id: string, text: string) => Promise<void>) {
+  constructor(
+    sql: SqlStorage,
+    hear: (agentId: string, id: string, text: string) => Promise<void>,
+    changed?: (id: string) => void,
+  ) {
+    this.#changed = changed;
     this.#sql = sql;
     this.#hear = hear;
     sql.exec(`CREATE TABLE IF NOT EXISTS worker_watches (
@@ -19,6 +25,7 @@ export class WorkerWatches {
       agentId,
       worker,
     );
+    this.#changed?.(agentId);
   }
 
   all(agentId?: string): Array<{ agentId: string; worker: string; url: string }> {
@@ -40,6 +47,9 @@ export class WorkerWatches {
         agentId,
         worker,
       );
+    }
+    if (ended.length > 0) {
+      this.#changed?.(agentId);
     }
     return ended;
   }
