@@ -7,6 +7,7 @@ import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
 import { mayHavePlan } from "../src/plan-limits.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { signInsChanged, useAction } from "./hooks.ts";
 
@@ -123,6 +124,30 @@ export function SignInsCover() {
   );
 }
 
+function changedSignIn(provider: string, row: SignInRow | undefined) {
+  answers.signIns.change((rows) => {
+    const rest = rows.filter((one) => one.provider !== provider);
+    return row === undefined ? rest : [...rest, row];
+  });
+  if (row?.signedIn === undefined) {
+    answers.credentials.change((stored) => stored.filter((one) => one.provider !== provider));
+  }
+  answers.limits.change((limits) => {
+    const { [provider]: _previous, ...plans } = limits.plans;
+    return { ...limits, plans };
+  });
+  signInsChanged();
+}
+
+function savedSignIn(row: SignInRow | undefined) {
+  if (row === undefined) {
+    void answers.signIns.refresh();
+    signInsChanged();
+  } else {
+    changedSignIn(row.provider, row);
+  }
+}
+
 /** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
 export function ModelSignIns({
   signIns,
@@ -131,12 +156,8 @@ export function ModelSignIns({
   signIns: Answered<Array<SignInRow>>;
   plans: Pick<ReturnType<typeof usePlansLeft>, "planOf" | "isUnread">;
 }) {
-  const { value: rows, refresh: read } = signIns;
+  const { value: rows } = signIns;
   const [adding, setAdding] = useState<"known" | "custom">();
-  const refresh = useCallback(async () => {
-    await read();
-    signInsChanged();
-  }, [read]);
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
@@ -169,7 +190,7 @@ export function ModelSignIns({
         }
         isToDo={row.signedIn === undefined}
       >
-        {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+        {(close) => <Provider row={row} onClose={close} />}
       </Item>
     );
   };
@@ -192,11 +213,7 @@ export function ModelSignIns({
           <Group label="New provider">
             <Item name="Add provider" isAdd isOpen={adding === "known"} onToggle={toggle("known")}>
               {(close) => (
-                <OtherProviders
-                  rows={rows.filter((row) => !isListed(row))}
-                  refresh={refresh}
-                  onAdded={close}
-                />
+                <OtherProviders rows={rows.filter((row) => !isListed(row))} onAdded={close} />
               )}
             </Item>
             <Item
@@ -205,7 +222,7 @@ export function ModelSignIns({
               isOpen={adding === "custom"}
               onToggle={toggle("custom")}
             >
-              {(close) => <NewProvider refresh={refresh} onAdded={close} />}
+              {(close) => <NewProvider onAdded={close} />}
             </Item>
           </Group>
         </>
@@ -217,11 +234,9 @@ export function ModelSignIns({
 /** The providers Pi knows that you don't use yet, to look through or search. */
 function OtherProviders({
   rows,
-  refresh,
   onAdded,
 }: {
   rows: ReadonlyArray<SignInRow>;
-  refresh: () => Promise<void>;
   onAdded: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -260,7 +275,7 @@ function OtherProviders({
                 {firstStep(row)}
               </Button>
             </div>
-            {picked === row.provider && <Provider row={row} refresh={refresh} onClose={onAdded} />}
+            {picked === row.provider && <Provider row={row} onClose={onAdded} />}
           </li>
         ))}
       </ul>
@@ -288,7 +303,7 @@ const PLAIN = {
 } as const;
 
 /** A provider that Pi doesn't know, reached by an API it does. */
-function NewProvider({ refresh, onAdded }: { refresh: () => Promise<void>; onAdded: () => void }) {
+function NewProvider({ onAdded }: { onAdded: () => void }) {
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [kind, setKind] = useState(APIS[0]);
@@ -302,14 +317,14 @@ function NewProvider({ refresh, onAdded }: { refresh: () => Promise<void>; onAdd
         name.trim() !== "" && /^https:\/\/\S+\.\S+/.test(baseUrl.trim()) && key.trim() !== ""
       }
       save={async () => {
-        await api.addProvider({
+        const { row } = await api.addProvider({
           name: name.trim(),
           baseUrl: baseUrl.trim(),
           api: kind?.api ?? "openai-completions",
           key: key.trim(),
           ...(named.length > 0 && { models: named }),
         });
-        await refresh();
+        savedSignIn(row);
       }}
       onSaved={onAdded}
     >
@@ -369,15 +384,7 @@ function NewProvider({ refresh, onAdded }: { refresh: () => Promise<void>; onAdd
 }
 
 /** One provider: at once its sign-in when there is none yet, else the ways to change it. */
-function Provider({
-  row,
-  refresh,
-  onClose,
-}: {
-  row: SignInRow;
-  refresh: () => Promise<void>;
-  onClose: () => void;
-}) {
+function Provider({ row, onClose }: { row: SignInRow; onClose: () => void }) {
   const { provider, subscription, signsIn, takesKey, signedIn, isCustom } = row;
   const [form, setForm] = useState<"sign-in" | "key" | undefined>(() =>
     signedIn !== undefined ? undefined : signsIn ? "sign-in" : "key",
@@ -404,10 +411,7 @@ function Provider({
           provider={provider}
           {...(isKey && { by: BY_KEY })}
           beside={isKey ? toSignIn : toKey}
-          onDone={() => {
-            onClose();
-            void refresh();
-          }}
+          onDone={onClose}
         />
       </>
     );
@@ -429,7 +433,8 @@ function Provider({
           isRisky
           run={async () => {
             await (isCustom ? api.removeProvider(provider) : api.removeCredential(provider));
-            await refresh();
+            const { signedIn: _old, ...unsigned } = row;
+            changedSignIn(provider, isCustom ? undefined : unsigned);
             onClose();
           }}
         />
@@ -454,6 +459,7 @@ function SignIn({
 }) {
   const [method, setMethod] = useState(by);
   const [attempt, setAttempt] = useState(0);
+  const [retryKey, setRetryKey] = useState<{ message: string; text: string }>();
   const [{ step, problem }, setShown] = useState<{ step?: LoginStep; problem?: Problem }>({});
   useEffect(() => {
     let isShown = true;
@@ -511,16 +517,16 @@ function SignIn({
     return () => clearInterval(timer);
   }, [step, goOn]);
 
-  const isDone = step?.state === "done";
   const told = useRef(onDone);
   useEffect(() => {
     told.current = onDone;
   }, [onDone]);
   useEffect(() => {
-    if (isDone) {
+    if (step?.state === "done") {
+      savedSignIn(step.row);
       told.current();
     }
-  }, [isDone]);
+  }, [step]);
 
   const again = (next: string | undefined) => {
     setMethod(next);
@@ -568,7 +574,15 @@ function SignIn({
           key={step.ask.message}
           id={step.id}
           ask={step.ask}
-          onStep={(next) => goOn(step, { step: next })}
+          initial={step.ask.secret && step.ask.message === retryKey?.message ? retryKey.text : ""}
+          onStep={(next, text) => {
+            setRetryKey(
+              method === BY_KEY && next.state === "failed" && step.ask?.secret
+                ? { message: step.ask.message, text }
+                : undefined,
+            );
+            goOn(step, { step: next });
+          }}
         />
       )}
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
@@ -621,17 +635,19 @@ function OtherWay({
 function Answer({
   id,
   ask,
+  initial,
   onStep,
 }: {
   id: string;
   ask: NonNullable<LoginStep["ask"]>;
-  onStep: (step: LoginStep) => void;
+  initial: string;
+  onStep: (step: LoginStep, answer: string) => void;
 }) {
   const action = useAction();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initial);
   const send = (answer: string) =>
     void action.run(async () => {
-      onStep(await api.answerLogin(id, answer));
+      onStep(await api.answerLogin(id, answer), answer);
     });
   if (ask.options !== undefined) {
     return (
