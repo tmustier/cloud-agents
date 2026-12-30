@@ -7375,11 +7375,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     navigator.mediaDevices.getUserMedia = async () => microphone.stream;
     const peer = new RTCPeerConnection();
     window.answers = [];
+    window.receipts = [];
+    window.spokenPosts = [];
     peer.ondatachannel = ({ channel }) => {
       channel.onmessage = ({ data }) => {
         const frame = JSON.parse(data);
         if (frame.delegation_item_id) {
           window.answers.push([frame.delegation_item_id, frame.content[0].text]);
+        } else {
+          window.receipts.push(frame.content[0].text);
         }
       };
       window.speak = (id) => {
@@ -7389,6 +7393,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const request = window.fetch;
     window.fetch = async (url, init) => {
+      if (String(url).endsWith("/messages") && init?.method === "POST") {
+        const { text, sendsDraft } = JSON.parse(init.body);
+        window.spokenPosts.push({ url, text, sendsDraft: sendsDraft === true });
+      }
       if (url !== "/api/voice/call") return request(url, init);
       await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
       await peer.setLocalDescription(await peer.createAnswer());
@@ -7402,6 +7410,111 @@ describe("the Worker and its page, without containers and with a stand-in model"
   })()`;
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
   const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
+
+  const openVoiceCard = async () => {
+    const agent = await start("Count the pears");
+    await says(agent, "assistant", "You said: Count the pears");
+    const other = await start(ask({ question: "Prune the vine?" }));
+    await says(other, "assistant", "It returned: Asked");
+    const opened = await openPage("/focus", { width: 390, height: 844 });
+    const reply = async () => {
+      await opened.press('.pager [aria-label="Next card"]');
+      await opened.press(".focus-card .reply-line");
+      await opened.until(`document.querySelector(".focus-card[inert]") === null`);
+      await opened.page.run(LIVE_VOICE);
+    };
+    const call = async () => {
+      await opened.press(`.reply-box ${CALL_BUTTON}`);
+      await opened.until(
+        `window.speak !== undefined && window.microphone.enabled && window.receipts.length > 0`,
+      );
+    };
+    return { ...opened, agent, other, reply, call };
+  };
+
+  it("ends a Focus voice call when its card is flipped away", async () => {
+    const { page, during, reply, call, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await call();
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await press('.pager [aria-label="Previous card"]');
+      await until(
+        `document.querySelector(".focus-card:not([inert])")?.innerText.includes("Prune the vine?")`,
+      );
+      await until(`document.querySelector(".focus-card[inert]") === null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+    });
+  });
+
+  it("ends Focus voice recording when New agent covers its card", async () => {
+    const { page, during, reply, press, until } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await page.pressAt('.reply-box [aria-label="Dictate message"]', 12);
+      await until(`document.querySelector(".reply-box .voice")?.innerText.includes("Finish")`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await page.run("document.activeElement.blur()");
+      await until(
+        `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "visible"`,
+      );
+      await press(".focus .hold-new .new");
+      await until(`document.querySelector('.chat[aria-label="New agent"] .box') !== null`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("ended");
+      await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
+      await until(`location.pathname === "/focus"`);
+      expect((await page.run(`document.querySelector(".focus-card .voice") === null`)).value).toBe(
+        true,
+      );
+    });
+  });
+
+  it("delivers a Focus voice task to its card's agent and carries the call and typed draft into chat", async () => {
+    const { page, during, reply, write, call, agent, other, until, press } = await openVoiceCard();
+    await during(async () => {
+      await reply();
+      await write("Half written");
+      await call();
+      await page.run('speak("And the plums")');
+      await until(
+        `window.receipts.length > 1 || window.answers.length > 0 || window.microphone.readyState === "ended"`,
+      );
+      expect((await page.run("window.spokenPosts")).value).toEqual([
+        { url: `/api/agents/${agent}/messages`, text: "And the plums", sendsDraft: false },
+      ]);
+      expect((await page.run("location.pathname")).value).toBe(`/a/${agent}`);
+      await until(`window.answers.length > 0 || window.microphone.readyState === "ended"`);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["And the plums", "You said: And the plums"],
+      ]);
+      expect(
+        (
+          await page.run(
+            `[...document.querySelectorAll(".voice button")].filter((button) => button.textContent === "Hang up").map(button => button.checkVisibility({ visibilityProperty: true }))`,
+          )
+        ).value,
+      ).toEqual([true]);
+      await until(
+        `document.querySelector('.chat:not(.focus) .box [role=textbox]')?.textContent === "Half written"`,
+      );
+      await page.run('speak("And the figs")');
+      await until("window.answers.length >= 2");
+      expect((await page.run("window.answers[1]")).value).toEqual([
+        "And the figs",
+        "You said: And the figs",
+      ]);
+      const sent = await rows(`/agents/${agent}/transcript`);
+      expect(
+        sent.filter((entry) => entry["role"] === "user").map((entry) => entry["text"]),
+      ).toEqual(["Count the pears", "And the plums", "And the figs"]);
+      const untouched = await rows(`/agents/${other}/transcript`);
+      expect(untouched.filter((entry) => entry["role"] === "user")).toHaveLength(1);
+      await press(".chat:not(.focus) .bar .only-narrow");
+      await until('window.microphone.readyState === "ended"');
+    });
+  });
 
   it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns their joint answer once", async () => {
     const id = await start(mail("voice@example.com"));
