@@ -9,7 +9,6 @@ import type {
 } from "@earendil-works/pi-durable/env";
 import { RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
-import cleanCommands from "./clean-commands.py?raw";
 
 const COMMANDS = "/run/commands";
 // agent-default (not a user rule): 2026-12-24 — how long a finished command's output is kept, in minutes.
@@ -39,7 +38,17 @@ echo "$code" > "$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"
 `;
 
 const CLEAN = String.raw`
-if [ -d "$6" ]; then python3 -IS -c "$7" "$6" ${KEPT_MINUTES * 60}; fi
+if [ -d "$6" ]; then
+  find "$6" -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -exec sh -c '
+    for pid do
+      old=${"${pid%/pid}"}
+      {
+        flock -n 8 || continue
+        if [ ! -e "$old/exit" ] || [ -n "$(find "$old/exit" -mmin +${KEPT_MINUTES} -print -quit)" ]; then rm -rf -- "$old"; fi
+      } 8<"$old/lock"
+    done
+  ' sh {} +
+fi
 `;
 
 export class CommandHistory {
@@ -141,7 +150,7 @@ export class LastingEnv extends RemoteExecutionEnv {
         seconds,
         milliseconds,
         RUN,
-        ...(sweep ? [this.#history.root, cleanCommands] : []),
+        ...(sweep ? [this.#history.root] : []),
       ],
       rest,
       context,
