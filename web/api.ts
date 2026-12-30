@@ -749,11 +749,6 @@ export const api = {
       if (reason === "ended" || reason === "running") {
         return reason;
       }
-      const error =
-        body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
-      if (error === "That schedule has ended, or is running already.") {
-        return "running";
-      }
     }
     await accepted(response);
     return "ok";

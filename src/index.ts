@@ -2425,23 +2425,19 @@ async function answerApi(
             return json({ stopped: (await agent.unschedule(stop)).length });
           }
           if (typeof run === "string") {
-            // An Agent DO from the previous release still returns boolean while draining.
-            const status: unknown = await agent.runSchedule(run);
-            if (status === true || status === "started" || status === "restarted") {
-              return json({ ok: true, status: status === true ? "started" : status });
-            }
-            return json(
-              {
-                error:
-                  status === false
-                    ? "That schedule has ended, or is running already."
-                    : status === "ended"
-                      ? "That schedule has ended."
-                      : "That schedule is already running.",
-                reason: status === "ended" ? "ended" : "running",
-              },
-              409,
-            );
+            const status = await agent.runSchedule(run);
+            return status === "started" || status === "restarted"
+              ? json({ ok: true, status })
+              : json(
+                  {
+                    error:
+                      status === "ended"
+                        ? "That schedule has ended."
+                        : "That schedule is already running.",
+                    reason: status,
+                  },
+                  409,
+                );
           }
           const isDone =
             typeof pause === "string"
