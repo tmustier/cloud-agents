@@ -90,4 +90,6 @@ const ends = await Promise.all(
 );
 const passed = ends.reduce((sum, end) => sum + end.passed, 0);
 console.log(`${passed} offline tests passed in ${seconds()} s`);
-process.exit(ends.every(({ code }) => code === 0) ? 0 : 1);
+const status = ends.every(({ code }) => code === 0) ? 0 : 1;
+// What is written to a pipe goes out later, and `process.exit` drops the rest of it: https://nodejs.org/api/process.html#a-note-on-process-io
+process.stdout.write("", () => process.exit(status));
