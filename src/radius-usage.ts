@@ -1,4 +1,5 @@
 import { isJsonObject, parseJsonObject } from "./parse.ts";
+import { planReading } from "./plan-limits.ts";
 import type { PlanLimits } from "./plan-limits.ts";
 
 // Described in https://radius.pi.dev/v1/openapi.json as context.read and billing.membership.read.
@@ -45,17 +46,21 @@ export function membershipIn(
     return { at: now, windows: [] };
   }
   const { allowance: of, used } = seat;
-  const startsAt = Date.parse(String(membership["current_period_start"]));
-  const resetsAt = Date.parse(String(membership["current_period_end"]));
+  const { current_period_start: start, current_period_end: end } = membership;
+  if (typeof start !== "string" || typeof end !== "string") {
+    return undefined;
+  }
+  const startsAt = Date.parse(start);
+  const resetsAt = Date.parse(end);
   if (typeof of !== "number" || of <= 0 || typeof used !== "number" || !(resetsAt > startsAt)) {
     return undefined;
   }
   const hours = (resetsAt - startsAt) / 3_600_000;
   const tiers = Array.isArray(answer["tiers"]) ? answer["tiers"].filter(isJsonObject) : [];
   const plan = tiers.find((tier) => tier["id"] === seat["tier"])?.["label"];
-  return {
+  return planReading({
     at: now,
     windows: [{ hours, used: used / of, resetsAt, dollars: { used, of } }],
     ...(typeof plan === "string" && { plan }),
-  };
+  });
 }

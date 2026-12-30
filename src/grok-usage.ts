@@ -1,4 +1,5 @@
 import { isJsonObject } from "./parse.ts";
+import { planReading } from "./plan-limits.ts";
 import type { PlanLimits } from "./plan-limits.ts";
 
 // What xAI's own Grok CLI reads its limits from: xai-grok-shell/src/extensions/billing.rs in github.com/xai-org/grok-build.
@@ -41,8 +42,11 @@ export function creditsIn(answer: unknown, now: number): PlanLimits | undefined 
   const { start, end } = isJsonObject(period)
     ? period
     : { start: billingPeriodStart, end: billingPeriodEnd };
-  const startsAt = Date.parse(String(start));
-  const resetsAt = Date.parse(String(end));
+  if (typeof start !== "string" || typeof end !== "string") {
+    return undefined;
+  }
+  const startsAt = Date.parse(start);
+  const resetsAt = Date.parse(end);
   if (!(resetsAt > startsAt)) {
     return undefined;
   }
@@ -50,5 +54,5 @@ export function creditsIn(answer: unknown, now: number): PlanLimits | undefined 
   // xAI leaves a zero out of its answers; its CLI takes a missing percentage for one too.
   const share = typeof percent === "number" ? percent / 100 : limit > 0 ? centsIn(used) / limit : 0;
   const hours = Math.round((resetsAt - startsAt) / 3_600_000);
-  return { at: now, windows: [{ hours, used: share, resetsAt }] };
+  return planReading({ at: now, windows: [{ hours, used: share, resetsAt }] });
 }

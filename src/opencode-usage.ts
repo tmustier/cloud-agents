@@ -1,4 +1,5 @@
 import { isJsonObject } from "./parse.ts";
+import { planReading } from "./plan-limits.ts";
 import type { PlanLimits } from "./plan-limits.ts";
 
 // What OpenCode itself reads its limits from: packages/core/src/usage-limits.ts in github.com/anomalyco/opencode.
@@ -34,8 +35,9 @@ export function goUsageIn(answer: unknown, now: number): PlanLimits | undefined 
     if (!isJsonObject(meter) || typeof meter["percent"] !== "number") {
       return [];
     }
-    const resetsAt = Date.parse(String(meter["resetsAt"]));
+    const reset = meter["resetsAt"];
+    const resetsAt = typeof reset === "string" ? Date.parse(reset) : Number.NaN;
     return Number.isNaN(resetsAt) ? [] : [{ hours, used: meter["percent"] / 100, resetsAt }];
   });
-  return windows.length === 0 ? undefined : { at: now, windows };
+  return planReading({ at: now, windows });
 }
