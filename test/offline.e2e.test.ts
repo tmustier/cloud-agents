@@ -7555,7 +7555,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(atStart);
 
       await flick(150, 330, y);
-      await flick(60, 330, y);
+      await flick(150, 330, y);
+      expect((await page.run("window.landings")).value).toHaveLength(4);
       await until(
         `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--room-start") === "0px"`,
       );
