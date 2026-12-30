@@ -5741,6 +5741,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const second = await openPage(`/a/${other}`);
       await second.during(async () => {
         await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
+        await second.press(".questions .skip");
+        await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
+        await second.press('[aria-label="Question before"]');
+        await second.until(`document.querySelector(".place-of")?.textContent === "1 of 3"`);
         await second.press(".option");
         await second.until(`document.querySelector(".place-of")?.textContent === "2 of 3"`);
         await second.press('[aria-label="Question before"]');
