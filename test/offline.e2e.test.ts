@@ -3781,9 +3781,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
         window.starts = 0;
+        window.opened = [];
         window.fetch = (url, init) => {
           if (!String(url).endsWith('/desktop')) return request(url, init);
           window.starts++;
+          if (window.starts === 1) return new Promise(resolve => { window.release = () => resolve(Response.json({ok:true})); });
           return Promise.resolve(Response.json({ok:true}));
         };
         const Real = window.WebSocket;
@@ -3795,6 +3797,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           constructor(url, ...rest) {
             super();
             if (!String(url).includes('/desktop/')) return new Real(url, ...rest);
+            window.opened.push(new URL(url).pathname.split("/").at(-1) + new URL(url).search);
             this.readyState = 0;
             setTimeout(() => {
               if (this.readyState === 3) return;
@@ -3829,6 +3832,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await page.enableTouch();
+      const finishStart = async () => {
+        await until(`typeof window.release === "function"`);
+        expect((await page.run("starts")).value).toBe(1);
+        expect((await page.run("opened")).value).toEqual([]);
+        await page.run("release()");
+        await until(`opened.length >= 2`);
+        expect((await page.run("opened.toSorted()")).value).toEqual([
+          "control?resume=1",
+          "stream?resume=1",
+        ]);
+      };
+      await finishStart();
       await until(
         'window.offered === true && document.querySelector(".desktop .screen:not([data-dim])") !== null',
       );
@@ -3899,7 +3914,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("clicks.length")).value).toBe(4);
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
-      await until(`!window.wasOpen && window.offered === true`);
+      await until(`!window.wasOpen && typeof window.release === "function"`);
+      await finishStart();
+      await until(`window.offered === true`);
       await page.run("window.initial = starts; window.offered = false; drop(1012)");
       await until("window.offered === true");
       expect((await page.run("starts === initial")).value).toBe(true);
@@ -3910,6 +3927,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("starts === initial")).value).toBe(true);
       await press(".desktop .note button");
       await until("window.offered === true && starts > initial");
+      expect((await page.run("starts")).value).toBe(2);
       expect(
         (
           await page.run(
@@ -4957,17 +4975,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
       writeFileSync(join(cwd, "log.txt"), lines.join("\n"));
       const id = await start(showLog({ lines: "3-5" }), { target: "runner:reads", cwd });
       await says(id, "assistant", "can read it in the conversation");
-      const page = await openPage(`/a/${id}`);
-      await page.during(async () => {
-        await page.until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
-        await page.until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
+      const { page, during, press, until, shows } = await openPage(
+        `/a/${id}`,
+        undefined,
+        `(() => {
+          const request = window.fetch;
+          window.reads = [];
+          window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/files/")) {
+              window.reads.push(url);
+              if (window.reads.length === 1) return new Promise(resolve => {
+                window.failRead = () => resolve(new Response(null, { status: 503 }));
+              });
+            }
+            return request(url, init);
+          };
+        })()`,
+      );
+      await during(async () => {
+        await until(`typeof window.failRead === "function"`);
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        expect((await page.run("reads.length")).value).toBe(1);
+        await page.run("failRead()");
+        await shows("This couldn’t be loaded.");
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        await until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await page.until(`document.querySelector(".view-earlier") !== null`);
-        await page.until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
-        await page.press(".view-more");
-        await page.until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        await until(`document.querySelector(".view-earlier") !== null`);
+        await until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await press(".view-more");
+        await until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        const before = await page.run("reads");
+        expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        expect((await page.run("reads")).value).toEqual(before.value);
+        expect((await page.run("reads.length")).value).toBe(3);
       });
       const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
       await says(refused, "assistant", "Could not read none.txt");

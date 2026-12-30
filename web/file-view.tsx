@@ -84,11 +84,10 @@ export function FileView({
   /** Undefined for a reader who can't write to the agent. */
   comments: FileComments | undefined;
 }) {
-  const { value: file, problem } = useReadFor(
-    id,
-    () => openFile(id, shared),
-    () => openedLast(id),
-  );
+  const { value: file, problem } = useReadFor(id, () => openFile(id, shared), {
+    stored: () => openedLast(id),
+    immutable: true,
+  });
   const saving = useSaving(async () => {
     if (file?.kind === "text" && file.isExcerpt) {
       return new File([file.text], shortName(file.name), { type: "text/plain" });
