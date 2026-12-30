@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { crc32 } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import {
@@ -1689,8 +1689,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     ["startup", "desktop startup and crash recovery"],
     ["routes", "a change of route"],
     ["shutdown", "profile shutdown, keeping its last tab and cookie"],
-  ]) {
-    it(`keeps another Chrome alive through ${what}`, async ({ expect }) => {
+    ["sessions", "concurrent browser sessions and daemon cleanup"],
+  ] as const) {
+    const name = part === "sessions" ? what : `keeps another Chrome alive through ${what}`;
+    it(name, async ({ expect }) => {
       const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
       if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
         throw new Error(`Could not start sandbox: ${started.status}`);
@@ -1699,8 +1701,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       const shell = terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
-        const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
-        shell.type(`echo ${script} | base64 -d | bash -e -s ${part} && echo isolated-''ok; exit\r`);
+        const [file, run] =
+          part === "sessions"
+            ? ["desktop-sessions.py", "python3 -I"]
+            : ["desktop-isolation.sh", `bash -e -s ${part}`];
+        const script = gzipSync(readFileSync(join(ROOT, "test", file))).toString("base64");
+        shell.type(`echo ${script} | base64 -d | gunzip | ${run} && echo isolated-''ok; exit\r`);
         // It ends by itself, also when a check fails.
         await shell.ended(START_MS);
         expect(shell.output()).toContain("isolated-ok");
