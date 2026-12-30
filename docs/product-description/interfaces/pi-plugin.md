@@ -276,7 +276,7 @@ Words that differ:
 
 | Thing | The page | Pi |
 | --- | --- | --- |
-| An agent | “agent” | “session” (the plugin’s own text says “agent” in “What should the agent do?”, “Stops … the agent”, “Wakes the agent only if…”) |
+| An agent | “agent” | “session” (the plugin’s own text says “agent” in “Stops … the agent”, “Wakes the agent only if…”) |
 | The sandbox as a place | “sandbox” (Settings, Desktop) | the machine “Cloud”; “Where it runs” on the start screen and “Where it works” in a session |
 | An agent with no repository | “No project” / no repository | “Scratch folder” |
 | The connection | sign-in | “Cloud agents” (the thing), “Configured for *url*” |
