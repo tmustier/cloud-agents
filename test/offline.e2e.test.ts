@@ -6184,6 +6184,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows a retry in progress even when the projects fail to load twice", async () => {
+    const { page, until, press, during } = await openPage(
+      "/new",
+      { width: 402, height: 780 },
+      `(() => {
+        const ask = window.fetch;
+        let reads = 0;
+        window.fetch = async (path, init) => {
+          if (path === "/api/repositories") return Response.json([]);
+          if (path === "/api/projects" && ++reads <= 2) {
+            if (reads === 2) await new Promise(resolve => { window.release = resolve; });
+            return Response.json({ error: "Unavailable" }, { status: 503 });
+          }
+          return ask(path, init);
+        };
+      })()`,
+    );
+    const retry = ".start .notice button";
+    await during(async () => {
+      await press(retry);
+      await until(
+        `typeof window.release === "function" && document.querySelector("${retry}:disabled")?.innerText === "Trying…"`,
+      );
+      await page.run("release()");
+      await until(`document.querySelector("${retry}:enabled")?.innerText === "Try again"`);
+      await press(retry);
+      await until(`document.querySelector(".start .notice") === null`);
+    });
+  });
+
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
     // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
     const { page, until, press, write, send, shows, during } = await openPage(

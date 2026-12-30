@@ -14,12 +14,7 @@ export function ReadAgain({
 }) {
   return (
     <>
-      <Notice problem={problem} />
-      {problem !== undefined && (
-        <button type="button" className="plain" onClick={() => void refresh()}>
-          Try again
-        </button>
-      )}
+      <Notice problem={problem} retry={() => void refresh()} />
       {value === undefined && problem === undefined && cover}
     </>
   );
