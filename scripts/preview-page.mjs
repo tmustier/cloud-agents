@@ -2163,6 +2163,18 @@ const LIMITS = {
         { hours: 168, used: 0.29, resetsAt: Date.now() + 4 * DAY_MS },
       ],
     },
+    xai: {
+      at: Date.now(),
+      windows: [{ hours: 168, used: 0.36, resetsAt: Date.now() + 5 * DAY_MS }],
+    },
+    "opencode-go": {
+      at: Date.now(),
+      windows: [
+        { hours: 5, used: 0.08, resetsAt: Date.now() + 3 * 3_600_000 },
+        { hours: 168, used: 0.27, resetsAt: Date.now() + 4 * DAY_MS },
+        { hours: 720, used: 0.41, resetsAt: Date.now() + 17 * DAY_MS },
+      ],
+    },
     antigravity: {
       at: Date.now(),
       windows: [
@@ -2348,11 +2360,12 @@ const WRITES = {
     }
   },
   messages: (one, { text, answers, steer, id }) => {
-    const said = (answers ?? []).map(({ id, text: answer }) => {
-      const ask = one.asks.find((other) => other.id === id);
-      return `${ask.question}\n→ ${answer}`;
+    // An answer sent twice finds its question gone.
+    const said = (answers ?? []).flatMap(({ id, text: answer }) => {
+      const ask = one.asks?.find((other) => other.id === id);
+      return ask === undefined ? [] : [`${ask.question}\n→ ${answer}`];
     });
-    one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
+    one.asks = answers && one.asks?.filter(({ id }) => answers.every((other) => other.id !== id));
     const spoken = answers ? said.join("\n\n") : text;
     if (live(one.id).busy) {
       const list = queuedByAgent.get(one.id) ?? [];
@@ -2544,6 +2557,7 @@ const settings = {
       subscription: "xAI (Grok/X subscription)",
       signsIn: true,
       takesKey: true,
+      signedIn: stored("xai", "oauth", 1),
     },
     {
       provider: "radius",

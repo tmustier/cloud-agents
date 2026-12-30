@@ -46,7 +46,7 @@ function SmallEyes() {
   );
 }
 
-/** A layer of a small cloud. Browsers move an element without drawing the page again, but neither a picture nor a shape in it. */
+/** A layer of a cloud. WebKit can move the wrapper without redrawing the shapes inside. */
 function Layer({ of, children }: { of?: string; children: ReactNode }) {
   return (
     <span className={of}>
@@ -160,31 +160,41 @@ export function Loading({
 }
 
 /** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
-export function Cloud({ mood }: { mood: Mood }) {
+export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
+  const face =
+    mood === "open" ? (
+      <g className={watches ? undefined : "blink"} fill="var(--cloud-eyes)">
+        <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
+        <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
+        <g fill="var(--cloud)">
+          <circle cx="41.8" cy="45.5" r="2" />
+          <circle cx="61.8" cy="45.5" r="2" />
+        </g>
+      </g>
+    ) : (
+      <path
+        d={LIDS[mood]}
+        fill="none"
+        stroke="var(--cloud-eyes)"
+        strokeWidth="4.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    );
+  if (watches) {
+    return (
+      <>
+        <Layer>
+          <Fluff />
+        </Layer>
+        <Layer of={mood === "open" ? "look blink" : "look"}>{face}</Layer>
+      </>
+    );
+  }
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <Fluff />
-      <g className="look">
-        {mood === "open" ? (
-          <g className="blink" fill="var(--cloud-eyes)">
-            <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
-            <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
-            <g fill="var(--cloud)">
-              <circle cx="41.8" cy="45.5" r="2" />
-              <circle cx="61.8" cy="45.5" r="2" />
-            </g>
-          </g>
-        ) : (
-          <path
-            d={LIDS[mood]}
-            fill="none"
-            stroke="var(--cloud-eyes)"
-            strokeWidth="4.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-      </g>
+      <g className="look">{face}</g>
     </svg>
   );
 }

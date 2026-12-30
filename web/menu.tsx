@@ -4,13 +4,17 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import type { ReactNode, RefObject } from "react";
+import type { MouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import { flushSync } from "react-dom";
 import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useFlight } from "./flight.ts";
+import { tickDrag, ticksWhileHeld } from "./haptics.ts";
+import type { HeldTicks } from "./haptics.ts";
 import { AddToHomeScreen } from "./home-screen.tsx";
 import { go, MODELS_PATH, showInstead } from "./hooks.ts";
 import {
@@ -23,13 +27,26 @@ import {
   ModelsIcon,
   SettingsIcon,
 } from "./icons.tsx";
-import { PLACE_PATHS } from "./places.ts";
+import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import { letCloudOut, takeCloudBack } from "./menu-cloud.ts";
-import { followSwipes, rowClosed, scrollsBack } from "./swipe.ts";
+import { followSwipes, rowClosed, scrollsBack, SLOP } from "./swipe.ts";
+import type { SwipePoint } from "./swipe.ts";
 
-/** Whether the menu is open, for the buttons that open it, and how the cloud that does looks. */
-export const MenuContext = createContext<{ isOpen: boolean; mood: Mood }>({
+/** Slide-to-select control for the phone menu, shared with the menu buttons and the menu itself. */
+export type MenuPicker = {
+  readonly openForPick: () => void;
+  readonly moveTo: (y: number) => boolean;
+  readonly finishAt: (y: number) => boolean;
+  readonly clear: () => void;
+};
+
+/** Whether the menu is open, for the buttons that open it, how the cloud that does looks, and slide-to-select. */
+export const MenuContext = createContext<{
+  isOpen: boolean;
+  mood: Mood;
+  picker?: MenuPicker | undefined;
+}>({
   isOpen: false,
   mood: "glad",
 });
@@ -142,8 +159,84 @@ export function Menu({
   isOpen: boolean;
   onClose: (isAtOnce?: boolean) => void;
 }) {
+  const { picker } = use(MenuContext);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = nav.current;
+    if (element === null || !isOpen || picker === undefined) {
+      return undefined;
+    }
+    let from: SwipePoint | undefined;
+    let isSliding = false;
+    const ended = new AbortController();
+    const { signal } = ended;
+    element.addEventListener(
+      "touchstart",
+      (event) => {
+        const touch = event.touches[0];
+        if (isSliding) {
+          picker.clear();
+        }
+        isSliding = false;
+        from =
+          event.touches.length === 1 && touch !== undefined
+            ? { x: touch.clientX, y: touch.clientY }
+            : undefined;
+      },
+      { passive: true, signal },
+    );
+    element.addEventListener(
+      "touchmove",
+      (event) => {
+        const touch = event.touches[0];
+        if (from === undefined || touch === undefined) {
+          return;
+        }
+        if (!isSliding) {
+          const dx = Math.abs(touch.clientX - from.x);
+          const dy = Math.abs(touch.clientY - from.y);
+          if (dx < SLOP && dy < SLOP) {
+            return;
+          }
+          if (dx >= dy || element.scrollHeight > element.clientHeight + 1) {
+            from = undefined;
+            return;
+          }
+          isSliding = true;
+        }
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        picker.moveTo(touch.clientY);
+      },
+      { passive: false, signal },
+    );
+    const finish = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (isSliding) {
+        if (event.type === "touchend" && touch !== undefined) {
+          if (event.cancelable) {
+            event.preventDefault();
+          }
+          picker.finishAt(touch.clientY);
+        } else {
+          picker.clear();
+        }
+      }
+      from = undefined;
+      isSliding = false;
+    };
+    element.addEventListener("touchend", finish, { passive: false, signal });
+    element.addEventListener("touchcancel", finish, { passive: true, signal });
+    return () => {
+      ended.abort();
+      if (isSliding) {
+        picker.clear();
+      }
+    };
+  }, [isOpen, picker]);
   return (
-    <nav className="place-menu" aria-label="Menu" inert={!isOpen}>
+    <nav ref={nav} className="place-menu" aria-label="Menu" inert={!isOpen}>
       {LINKS.map(({ place: to, ...link }) => (
         <PlaceLink
           key={to}
@@ -187,6 +280,130 @@ export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => vo
   );
 }
 
+// agent-default (not a user rule): 2026-12-30 — how long the menu button or an open swipe is held before picking starts.
+const HOLD_MS = 260;
+// agent-default (not a user rule): 2026-12-30 — how far a mouse or finger slides from the menu button before picking starts.
+const BUTTON_SLIDE_PX = 8;
+const BUTTON_SLIDE_TOUCH_PX = 20;
+// agent-default (not a user rule): 2026-12-30 — how far beside the menu button a finger may lift and still have pressed it.
+const NEAR_PX = 16;
+// agent-default (not a user rule): 2026-12-30 — how soon after a press the browser's click of it may come.
+const CLICK_MS = 500;
+
+const isNear = (box: DOMRect, x: number, y: number): boolean =>
+  x > box.left - NEAR_PX &&
+  x < box.right + NEAR_PX &&
+  y > box.top - NEAR_PX &&
+  y < box.bottom + NEAR_PX;
+
+/** Lets a phone's menu button toggle on a tap, or open and pick a destination in one slide. */
+function useMenuButton(onPress: () => void) {
+  const { isOpen, picker } = use(MenuContext);
+  const button = useRef<HTMLButtonElement>(null);
+  const pressing = useRef<AbortController>(undefined);
+  const haptics = useRef<HeldTicks>(undefined);
+  const settledAt = useRef(-Infinity);
+
+  useEffect(() => () => pressing.current?.abort(), []);
+  useEffect(() => {
+    if (button.current === null) {
+      return undefined;
+    }
+    haptics.current = ticksWhileHeld(button.current);
+    return haptics.current.stop;
+  }, []);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || !event.isPrimary || picker === undefined) {
+      return;
+    }
+    const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
+    const box = event.currentTarget.getBoundingClientRect();
+    const wasOpen = isOpen;
+    const slidesFrom = pointerType === "mouse" ? BUTTON_SLIDE_PX : BUTTON_SLIDE_TOUCH_PX;
+    let isPicking = false;
+    let lastY = fromY;
+    pressing.current?.abort();
+    const ended = new AbortController();
+    pressing.current = ended;
+    const { signal } = ended;
+    const open = (y: number) => {
+      if (isPicking) {
+        return;
+      }
+      isPicking = true;
+      haptics.current?.tick();
+      picker.openForPick();
+      if (picker.moveTo(y)) {
+        haptics.current?.tick();
+      }
+    };
+    const timer = wasOpen ? undefined : setTimeout(() => open(lastY), HOLD_MS);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      if (isPicking) {
+        picker.clear();
+      }
+    });
+    const hear = (
+      type: "pointermove" | "pointerup" | "pointercancel",
+      heard: (one: PointerEvent) => void,
+    ) =>
+      window.addEventListener(
+        type,
+        (one) => {
+          if (one.pointerId === pointerId) {
+            heard(one);
+          }
+        },
+        { signal },
+      );
+    hear("pointermove", ({ clientX, clientY }) => {
+      lastY = clientY;
+      if (wasOpen) {
+        return;
+      }
+      if (!isPicking && Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
+        clearTimeout(timer);
+        open(clientY);
+        return;
+      }
+      if (isPicking && picker.moveTo(clientY)) {
+        haptics.current?.tick();
+      }
+    });
+    hear("pointerup", ({ clientX, clientY }) => {
+      const picked = isPicking;
+      isPicking = false;
+      ended.abort();
+      settledAt.current = performance.now();
+      if (picked) {
+        if (picker.finishAt(clientY)) {
+          haptics.current?.tick();
+        }
+        return;
+      }
+      if (isNear(box, clientX, clientY) || pointerType === "mouse") {
+        haptics.current?.tick();
+        onPress();
+      }
+    });
+    hear("pointercancel", () => {
+      ended.abort();
+    });
+  };
+
+  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (performance.now() - settledAt.current < CLICK_MS) {
+      event.preventDefault();
+    } else {
+      onPress();
+    }
+  };
+
+  return { button, onPointerDown, onClick };
+}
+
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
   needs,
@@ -200,15 +417,19 @@ export function CloudButton({
   onPress: () => void;
 }) {
   const { isOpen, mood } = use(MenuContext);
+  const { button, onPointerDown, onClick } = useMenuButton(onPress);
   const cloud = useRef<HTMLSpanElement>(null);
   useFlight(cloud, isShown);
   return (
     <button
+      ref={button}
       type="button"
       className="cloud-button only-narrow"
+      data-menu-button=""
       aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
       aria-expanded={isOpen}
-      onClick={onPress}
+      onPointerDown={onPointerDown}
+      onClick={onClick}
     >
       <span ref={cloud} data-cloud-home="" data-hop={hops ? "" : undefined}>
         <Cloud mood={hops ? "glad" : mood} />
@@ -240,13 +461,17 @@ export function PlaceBar({
 
 /** The same button where the cloud is elsewhere on screen. */
 export function PlainMenuButton({ onPress }: { onPress: () => void }) {
+  const { button, onPointerDown, onClick } = useMenuButton(onPress);
   return (
     <button
+      ref={button}
       type="button"
       className="icon only-narrow"
+      data-menu-button=""
       aria-label="Menu"
       aria-expanded={use(MenuContext).isOpen}
-      onClick={onPress}
+      onPointerDown={onPointerDown}
+      onClick={onClick}
     >
       <MenuIcon />
     </button>
@@ -257,13 +482,48 @@ export function PlainMenuButton({ onPress }: { onPress: () => void }) {
 const FAR = 0.35;
 // agent-default (not a user rule): 2026-12-29 — how much further a finger's speed carries the screen it lets go of.
 const CARRY_MS = 200;
+// agent-default (not a user rule): 2026-12-30 — how far vertically a finger moves once the menu is revealed before picking starts.
+const PICK_SLIDE_PX = 18;
+// agent-default (not a user rule): 2026-12-30 — how still a finger stays while holding on a revealed menu to start picking.
+const STILL_PX = 12;
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, .flyer, .hero, .focus[data-flips-back], dialog, [role='dialog']";
+  "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, .flyer, .hero, .focus[data-flips-back], [data-menu-button], dialog, [role='dialog']";
+
+/** Which item of the phone menu is level with a finger, however far beside it. */
+function menuItemAt(main: HTMLElement | null, y: number): HTMLElement | undefined {
+  if (main === null) {
+    return undefined;
+  }
+  return [...main.querySelectorAll<HTMLElement>(":scope > .place-menu .place-link")].find(
+    (item) => {
+      const { top, bottom } = item.getBoundingClientRect();
+      return bottom > top && y >= top && y < bottom;
+    },
+  );
+}
+
+function activateMenuItem(item: HTMLElement, close: (isAtOnce?: boolean) => void): void {
+  const path = item.getAttribute("href");
+  if (path === null) {
+    item.click();
+    return;
+  }
+  if (placeAt(path) !== undefined) {
+    if (item.getAttribute("aria-current") !== "page") {
+      showInstead(path);
+    }
+    close();
+  } else {
+    close(true);
+    go(path);
+  }
+}
 
 /**
  * Lets a swipe to the right push the place on screen aside, which shows the menu under it, as a chat pushed aside shows
- * the place under that. `isOn` while a place is on top on a phone.
+ * the place under that. Once revealed, sliding up or down (or holding briefly) highlights an item to enter on release.
+ * `isOn` while a place is on top on a phone.
  */
 export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
   const [wants, setWants] = useState({ isOpen: false, isAtOnce: false });
@@ -272,9 +532,44 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
     setWants({ isOpen: false, isAtOnce: true });
   }
   const latest = useRef(isOpen);
+  const over = useRef<HTMLElement>(undefined);
   useEffect(() => {
     latest.current = isOpen;
   }, [isOpen]);
+  const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);
+  const mark = useCallback((next: HTMLElement | undefined): boolean => {
+    if (next === over.current) {
+      return false;
+    }
+    delete over.current?.dataset["over"];
+    if (next !== undefined) {
+      next.dataset["over"] = "";
+    }
+    over.current = next;
+    return next !== undefined;
+  }, []);
+  const picker = useMemo<MenuPicker | undefined>(
+    () =>
+      isOn
+        ? {
+            openForPick: () => flushSync(() => setWants({ isOpen: true, isAtOnce: false })),
+            moveTo: (y) => mark(menuItemAt(main.current, y)),
+            finishAt: (y) => {
+              const item = menuItemAt(main.current, y);
+              mark(undefined);
+              if (item === undefined) {
+                return false;
+              }
+              activateMenuItem(item, close);
+              return true;
+            },
+            clear: () => {
+              mark(undefined);
+            },
+          }
+        : undefined,
+    [isOn, main, mark, close],
+  );
   useLayoutEffect(() => {
     if (main.current === null) {
       return;
@@ -287,58 +582,135 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
   }, [main, isOpen]);
   useEffect(() => {
     const element = main.current;
-    if (element === null || !isOn) {
+    if (element === null || !isOn || picker === undefined) {
       return undefined;
     }
+    type Swipe = {
+      screen: HTMLElement;
+      target: Element;
+      wasOpen: boolean;
+      isPicking: boolean;
+      revealedAt?: SwipePoint;
+      holdFrom?: SwipePoint;
+      lastPoint?: SwipePoint;
+      holdTimer?: ReturnType<typeof setTimeout>;
+    };
+    let activeHold: ReturnType<typeof setTimeout> | undefined;
+    const clearHold = (swipe?: Swipe) => {
+      clearTimeout(swipe?.holdTimer ?? activeHold);
+      if (swipe !== undefined) {
+        delete swipe.holdTimer;
+      }
+      activeHold = undefined;
+    };
+    const engagePicking = (swipe: Swipe, y: number) => {
+      clearHold(swipe);
+      swipe.isPicking = true;
+      picker.openForPick();
+      delete element.dataset["menuPeek"];
+      swipe.screen.style.removeProperty("transition");
+      swipe.screen.style.removeProperty("translate");
+      element.style.removeProperty("--menu-out");
+      if (picker.moveTo(y)) {
+        tickDrag(swipe.target);
+      }
+    };
     let width = 1;
-    const stop = followSwipes<{ screen: HTMLElement; target: Element }>(element, {
+    const stop = followSwipes<Swipe>(element, {
       start: (target) => {
+        const wasOpen = latest.current;
         const screen = element.querySelector<HTMLElement>(
           ":scope > .place, :scope:not([data-inside]) > .list",
         );
         const isIn =
-          latest.current ||
-          (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
-        return screen !== null && isIn && !rowClosed.byPress ? { screen, target } : undefined;
+          wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
+        return screen !== null && isIn && !rowClosed.byPress
+          ? { screen, target, wasOpen, isPicking: false }
+          : undefined;
       },
-      goes: ({ screen, target }, by) =>
-        latest.current ? by < 0 : by > 0 && !scrollsBack(target, screen),
-      move: ({ screen }, by) => {
+      goes: ({ screen, target, wasOpen }, by) =>
+        wasOpen ? by < 0 : by > 0 && !scrollsBack(target, screen),
+      move: (swipe, by, point) => {
+        swipe.lastPoint = point;
+        if (swipe.isPicking) {
+          if (picker.moveTo(point.y)) {
+            tickDrag(swipe.target);
+          }
+          return;
+        }
         if (element.dataset["menuPeek"] === undefined) {
           width = element.querySelector<HTMLElement>(":scope > .place-menu")?.offsetWidth ?? 1;
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
-          screen.style.transition = "none";
+          swipe.screen.style.transition = "none";
         }
-        const from = latest.current ? width : 0;
+        const from = swipe.wasOpen ? width : 0;
         const out = Math.min(Math.max(from + by, 0), width);
-        screen.style.translate = `${out}px 0`;
+        swipe.screen.style.translate = `${out}px 0`;
         element.style.setProperty("--menu-out", String(out / width));
+        if (!swipe.wasOpen) {
+          if (out >= width * FAR) {
+            swipe.revealedAt ??= point;
+            if (Math.abs(point.y - swipe.revealedAt.y) >= PICK_SLIDE_PX) {
+              engagePicking(swipe, point.y);
+              return;
+            }
+            if (
+              swipe.holdFrom === undefined ||
+              Math.hypot(point.x - swipe.holdFrom.x, point.y - swipe.holdFrom.y) > STILL_PX
+            ) {
+              swipe.holdFrom = point;
+              clearHold(swipe);
+              swipe.holdTimer = setTimeout(() => {
+                if (!swipe.isPicking) {
+                  engagePicking(swipe, swipe.lastPoint?.y ?? point.y);
+                }
+              }, HOLD_MS);
+              activeHold = swipe.holdTimer;
+            }
+          } else {
+            delete swipe.revealedAt;
+            delete swipe.holdFrom;
+            clearHold(swipe);
+          }
+        }
       },
-      end: ({ screen }, by, speed) => {
+      end: (swipe, by, speed, point) => {
+        clearHold(swipe);
+        if (swipe.isPicking) {
+          if (point !== undefined) {
+            if (picker.finishAt(point.y)) {
+              tickDrag(swipe.target);
+            }
+          } else {
+            picker.clear();
+          }
+          return;
+        }
         const to = by + speed * CARRY_MS;
         delete element.dataset["menuPeek"];
-        screen.style.removeProperty("transition");
-        screen.style.removeProperty("translate");
+        swipe.screen.style.removeProperty("transition");
+        swipe.screen.style.removeProperty("translate");
         element.style.removeProperty("--menu-out");
-        const opens = latest.current ? to > -width * FAR : to > width * FAR;
+        const opens = swipe.wasOpen ? to > -width * FAR : to > width * FAR;
         setWants({ isOpen: opens, isAtOnce: false });
-        if (!opens && !latest.current) {
+        if (!opens && !swipe.wasOpen) {
           void takeCloudBack(element);
         }
       },
     });
     return () => {
       stop();
+      clearHold();
+      picker.clear();
       delete element.dataset["menuPeek"];
       element.style.removeProperty("--menu-out");
     };
-  }, [main, isOn]);
+  }, [main, isOn, picker]);
   const toggle = useCallback(
     () => setWants(({ isOpen }) => ({ isOpen: !isOpen, isAtOnce: false })),
     [],
   );
-  const close = useCallback((isAtOnce = false) => setWants({ isOpen: false, isAtOnce }), []);
   useEffect(() => {
     if (!isOpen) {
       return undefined;
@@ -351,5 +723,5 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, close]);
-  return { isOpen, isAtOnce: wants.isAtOnce, toggle, close };
+  return { isOpen, isAtOnce: wants.isAtOnce, toggle, close, picker };
 }

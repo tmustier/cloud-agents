@@ -3549,6 +3549,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await offered("xai")).toContain("xai/grok-4.7");
     await says(await start("Hello", { model: "xai/grok-4.7" }), "assistant", "Grok says hello");
 
+    const { json: asked } = await worker.api("POST", "/logins", {
+      provider: "opencode-go",
+      method: "api_key",
+    });
+    const login = isJsonObject(asked) ? String(asked["id"]) : "";
+    await worker.api("POST", `/logins/${login}`, { answer: "offline-key" });
+    await vi.waitFor(async () => {
+      expect((await worker.api("GET", "/limits")).json).toMatchObject({
+        plans: {
+          xai: { windows: [{ hours: 168, used: 0.36 }] },
+          "opencode-go": { windows: [{ used: 0.08 }, { used: 0.27 }, { used: 0.41 }] },
+        },
+      });
+    }, WAIT);
+
     await signsIn("radius");
     expect(await offered("radius")).toEqual(["radius/only-on-the-list"]);
     await vi.waitFor(async () => {
@@ -3582,6 +3597,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/credentials")).not.toContainEqual(
       expect.objectContaining({ provider: "custom-house" }),
     );
+    await worker.api("DELETE", "/credentials/opencode-go");
     await worker.api("DELETE", "/credentials/xai");
     await worker.api("DELETE", "/credentials/radius");
   });
@@ -3914,6 +3930,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { value } = await page.run(`(() => {
         const canvas = document.querySelector('.desktop canvas');
+        window.touchEnds = [];
+        canvas.addEventListener('touchend', event => touchEnds.push(event.defaultPrevented));
         canvas.width = 1600;
         canvas.height = 900;
         const { left, top, width, height } = canvas.getBoundingClientRect();
@@ -3943,6 +3961,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits")).value).toEqual([]);
       await page.run("grant()");
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲");
+      await tap(value["x"], value["y"]);
+      expect((await page.run(focused)).value).toBe(true);
+      await page.run(`document.hasFocus = () => false`);
+      await tap(value["x"], value["y"]);
+      await page.run(`delete document.hasFocus`);
+      expect((await page.run("touchEnds")).value).toEqual([true, true, false]);
+      await until(focused);
       await page.run(`navigator.clipboard.readText = async () => { throw new Error('denied') }`);
       await press(".desktop-keys button:first-child");
       await until(`document.activeElement.matches('input[data-paste]')`);
@@ -3967,7 +3992,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲sample-Ù");
       expect((await page.run("copies")).value).toEqual([]);
       await tap(value["x"], 100);
-      expect((await page.run("clicks.length")).value).toBe(2);
+      expect((await page.run("clicks.length")).value).toBe(4);
       const mode = '.desktop-keys [aria-label="Switch to trackpad mode"]';
       const padding = await page.run(`(() => {
         const button = document.querySelector('${mode}');
@@ -4032,9 +4057,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.touch("touchMove", x + step * 25, y + step * 20);
       }
       await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      const gaze = `document.querySelector(".hero .look").style.getPropertyValue("--look-x")`;
+      await until(`${gaze} !== ""`);
       await page.touch("touchEnd");
       await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
       await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect((await page.run(gaze)).value).toBe("");
       expect(
         (
           await page.run(
@@ -4071,9 +4099,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const [x, y] = [Number(from["x"]), Number(from["y"])];
       await page.touch("touchStart", x, y);
       await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      const button = `${hero}.querySelector("button")`;
+      const shivering = `${button}.getAnimations().some(a => a.effect.getTiming().iterations === Infinity)`;
+      await until(shivering);
       await page.touch("touchMove", x + 36, y + 6);
+      await until(`new DOMMatrixReadOnly(${button}.style.transform).m12 > 0`);
       await page.touch("touchEnd");
       await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      expect((await page.run(shivering)).value).toBe(false);
       await until(
         `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
       );
@@ -4112,6 +4145,83 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchStart", 237.69, 41);
       await page.touch("touchEnd");
       await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
+    });
+  });
+
+  it("lets a finger slide to pick a destination in the phone side menu without lifting and tapping", async () => {
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    const rowY = async (href: string): Promise<number> => {
+      const { value } = await page.run(`(() => {
+        const box = document.querySelector('.place-menu a[href="${href}"]')?.getBoundingClientRect();
+        return box ? box.top + box.height / 2 : -1;
+      })()`);
+      return Number(value);
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector('.focus button[aria-label="Menu"]') !== null`);
+
+      const threadsY = await rowY("/");
+      await page.touch("touchStart", 40, 400);
+      for (const x of [90, 150, 220]) {
+        await page.touch("touchMove", x, 400);
+      }
+      for (const y of [360, 310, threadsY]) {
+        await page.touch("touchMove", 210, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/"]')?.dataset.over === "" && document.querySelector("main").dataset.menu === "open"`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const scheduledY = await rowY("/scheduled");
+      const { value: btn } = await page.run(`(() => {
+        const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(btn)) {
+        throw new Error("No menu button on Threads");
+      }
+      const [bx, by] = [Number(btn["x"]), Number(btn["y"])];
+      await page.touch("touchStart", bx, by);
+      for (const y of [by + 30, (by + scheduledY) / 2, scheduledY]) {
+        await page.touch("touchMove", bx, y);
+      }
+      await until(
+        `document.querySelector('.place-menu a[href="/scheduled"]')?.dataset.over === ""`,
+      );
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/scheduled" && document.querySelector("main").dataset.menu === undefined`,
+      );
+
+      const settingsY = await rowY("/settings");
+      const archiveY = await rowY("/archive");
+      await until(
+        `(() => { const box = document.querySelector(".place .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
+      const { value: scheduledBtn } = await page.run(`(() => {
+        const box = document.querySelector(".place .cloud-button").getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`);
+      if (!isJsonObject(scheduledBtn)) {
+        throw new Error("No menu button on Scheduled");
+      }
+      await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.touch("touchStart", 120, archiveY);
+      for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
+        await page.touch("touchMove", 120, y);
+      }
+      await until(`document.querySelector('.place-menu a[href="/settings"]')?.dataset.over === ""`);
+      await page.touch("touchEnd");
+      await until(
+        `location.pathname === "/settings" && document.querySelector("main").dataset.menu === undefined`,
+      );
     });
   });
 
@@ -6586,7 +6696,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const { until, press, during } = await openPage(`/a/${id}`);
+      const lateStills = `document.addEventListener("error", (event) => {
+        const image = event.target;
+        if (event.isTrusted && image.matches?.(".change .recording img")) {
+          event.stopImmediatePropagation();
+          image.dataset.missing = "";
+          document.addEventListener("play", () => image.dispatchEvent(new Event("error")), { capture: true, once: true });
+        }
+      }, true);`;
+      const { page, until, press, during } = await openPage(`/a/${id}`, undefined, lateStills);
       await during(async () => {
         await until(
           `(() => {
@@ -6601,11 +6719,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           })()`,
         );
         await until(
-          `[...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
+          `document.querySelectorAll(".change img[data-missing]").length === 2 &&
+            [...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
         );
+        const played = `document.querySelector(".change .side:last-child video").src`;
+        const source = (await page.run(played)).value;
         await press(".change .side:last-child .plays");
+        await until(`document.querySelector(".change .recording img") === null`);
+        expect((await page.run(played)).value).toBe(source);
         await until(
-          `[...document.querySelectorAll(".change .recording")].every(({ dataset }) => dataset.state === "playing")`,
+          `[...document.querySelectorAll(".change video")].every((video) =>
+            video.closest(".recording").dataset.state === "playing" && !video.paused && video.currentTime > 0)`,
         );
         await press(".change .side:first-child .plays");
         await until(
@@ -6852,7 +6976,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
-    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    const { page, until, send, shows, during } = await openPage(
+      "/new?project=none",
+      undefined,
+      `(() => {
+        if (!sessionStorage.getItem("slowNextList")) return;
+        const ask = window.fetch;
+        const held = new Promise(resolve => { window.releaseList = resolve; });
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/list")) await held;
+          return ask(input, init);
+        };
+      })()`,
+    );
     await during(async () => {
       await shows("Claude Opus");
       await page.run(`(() => {
@@ -6868,12 +7004,75 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Accepted during a reload");
       await until("window.hasTask === true");
-      await page.run("location.reload()");
+      await page.run('sessionStorage.setItem("slowNextList", "1"); location.reload()');
+      await shows("Slow connection");
+      const whileSlow = (await page.run(`${BOX}?.textContent`)).value;
+      await page.run("releaseList()");
       await until(
-        `!window.hasTask && document.querySelector('.start [aria-label="Model"]') !== null`,
+        `${rowNamed("Accepted during a reload")}?.querySelector("a[data-agent]") != null`,
       );
-      await shows("Accepted during a reload");
-      expect((await page.run(`${BOX}?.textContent`)).value).toBe("");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "accepted-reload.png"), await page.picture());
+      }
+      expect([whileSlow, (await page.run(`${BOX}?.textContent`)).value]).toEqual(["", ""]);
+    });
+  });
+
+  it("withdraws an untouched retry when the list confirms a start whose reply was lost", async () => {
+    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        const held = new Promise(resolve => { window.releaseList = resolve; });
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/list")) await held;
+          const response = await ask(input, init);
+          if (String(input) === "/api/agents" && init?.method === "POST" && response.ok) {
+            throw new TypeError("lost");
+          }
+          return response;
+        };
+      })()`);
+      await send("A late receipt");
+      await shows("Can’t reach the server.");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("A late receipt");
+      await page.run('releaseList(); window.dispatchEvent(new Event("online"))');
+      await until(`${rowNamed("A late receipt")}?.querySelector("a[data-agent]") != null`);
+      await until(`${BOX}.textContent === "" && !document.querySelector(".box .notice")`);
+    });
+  });
+
+  it("waits for the chat before recovering an interrupted send, keeping new words typed offline", async () => {
+    const id = await start("A chat without a connection");
+    await says(id, "assistant", "You said: A chat without a connection");
+    const key = crypto.randomUUID();
+    const { page, until, openRow, shows, write, during } = await openPage(
+      "/new?project=none",
+      undefined,
+      `(() => {
+        const ask = window.fetch;
+        window.fetch = async (input, init) => {
+          if (String(input).startsWith("/api/agents/${id}/") && !window.connected) {
+            throw new TypeError("offline");
+          }
+          return ask(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await page.run(`sessionStorage.setItem("draft/${id}", JSON.stringify({
+        message: [], pending: [{ key: "${key}", message: ["On its way"] }], isSaved: false,
+      }))`);
+      await openRow(id);
+      await shows("Can’t reach the server.");
+      await until(`${BOX} !== null`);
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("");
+      await write("Something else");
+      await worker.api("POST", `/agents/${id}/messages`, { id: key, text: "On its way" });
+      await page.run("window.connected = true");
+      await shows("You said: On its way");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Something else");
     });
   });
 
@@ -7838,6 +8037,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
         rows: [],
       });
+      // A phone opens the page it kept, which knows only what the last visit did: here that there is no such switch.
+      await until(`(async () => (await (await caches.open("page")).match("/")) !== undefined &&
+        navigator.serviceWorker.controller !== null)()`);
+      await page.run(`(() => {
+        const name = Object.keys(localStorage).find((one) => one.includes("workspace"));
+        const kept = JSON.parse(localStorage.getItem(name));
+        delete kept.me.recordsUse;
+        localStorage.setItem(name, JSON.stringify(kept));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(`window.isOld === undefined && document.querySelector("#boot") === null &&
+        performance.getEntriesByType("navigation")[0].workerStart > 0 &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
       await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
@@ -8154,7 +8367,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`(() => {
         sessionStorage.setItem("signed-in-at", String(Date.now()));
         const ask = window.fetch;
-        window.fetch = (url, init) => String(url).startsWith("/api/list") ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+        window.fetch = (url, init) => String(url).split("?")[0] === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
       })()`);
       await page.run(visibility(false));
       await until(`window.microphone.readyState === "ended"`);

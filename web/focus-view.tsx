@@ -252,7 +252,7 @@ function FocusViewScreen({
                   }
                 }}
               >
-                <Cloud mood={mood} />
+                <Cloud mood={mood} watches />
               </button>
             </div>
           </div>

@@ -469,10 +469,12 @@ export function NewAgent({
             }
           } catch (error) {
             if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
-              const { text, signedOut } = problemOf(error);
+              const failure = problemOf(error);
               report({
-                text: `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${text} What you wrote is back in New agent.`,
-                signedOut,
+                ...failure,
+                text: failure.isConnection
+                  ? `${failure.text} Couldn’t confirm whether your task arrived.`
+                  : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${failure.text} What you wrote is back in New agent.`,
               });
             }
             throw error;

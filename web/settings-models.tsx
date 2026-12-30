@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type { CustomApi } from "../src/own-providers.ts";
+import { mayHavePlan } from "../src/plan-limits.ts";
 import { api } from "./api.ts";
 import { signInsChanged, useAction } from "./hooks.ts";
 
@@ -140,7 +141,8 @@ export function ModelSignIns({
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
-    const plan = row.signedIn?.type === "oauth" ? planOf(row.provider) : undefined;
+    const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
+    const plan = hasPlan ? planOf(row.provider) : undefined;
     return (
       <Item
         key={row.provider}
