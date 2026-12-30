@@ -16,6 +16,7 @@ import { Notice } from "./notice.tsx";
 import { BackIcon, ModelsIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
+import { loadChat } from "./chat-screen.tsx";
 import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
@@ -498,6 +499,9 @@ export function NewAgent({
           const follow = liveCall.handoff();
           setSending(!leaves);
           try {
+            if (inCall) {
+              await loadChat();
+            }
             const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
             if (!leaves && id !== undefined) {
               show(id, from, follow);
