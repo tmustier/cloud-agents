@@ -27,6 +27,7 @@ export function sandboxChoice(
   profile: string | undefined,
   model: string | undefined,
   hasRepo = false,
+  now = Date.now(),
 ) {
   const isAntigravity = providerIn(model ?? "") === "antigravity";
   const requires =
@@ -47,9 +48,15 @@ export function sandboxChoice(
   };
   const provider = settings?.provider;
   const automatic =
-    provider !== undefined && provider !== "cloudflare" && unavailable[provider] !== undefined
-      ? "cloudflare"
-      : provider;
+    settings?.trialUntil !== undefined &&
+    settings.trialUntil > now &&
+    settings.hasKey &&
+    settings.hasSailboxKey &&
+    requires === undefined
+      ? ("random" as const)
+      : provider !== undefined && provider !== "cloudflare" && unavailable[provider] !== undefined
+        ? "cloudflare"
+        : provider;
   const reason = picked === "e2b" || picked === "sailbox" ? unavailable[picked] : undefined;
   const conflict =
     reason !== undefined

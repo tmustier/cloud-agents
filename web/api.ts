@@ -306,6 +306,8 @@ function resumeQuery(timeline: Timeline | undefined, separator: "?" | "&") {
 
 export const api = {
   sandboxProvider: () => read<SandboxProviderSettings>("/sandbox-provider"),
+  setSandboxTrial: (until: number | null) =>
+    write<SandboxProviderSettings>("/sandbox-provider/trial", { until }, TIMEOUT_MS, "PUT"),
   setSandboxProvider: (provider: SandboxProvider) =>
     write<SandboxProviderSettings>("/sandbox-provider", { provider }, TIMEOUT_MS, "PUT"),
   transcribe: async (file: File, signal: AbortSignal): Promise<string> => {

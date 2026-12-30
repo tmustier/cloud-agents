@@ -2984,10 +2984,15 @@ function settingsAnswer(method, kind, id, body, query) {
   }
   if (kind === "sandbox-provider") {
     if (method === "PUT") {
-      settings.sandboxProvider = body.provider;
+      if (id === "trial") {
+        settings.trialUntil = body.until ?? undefined;
+      } else {
+        settings.sandboxProvider = body.provider;
+      }
     }
     return {
       provider: settings.sandboxProvider,
+      trialUntil: settings.trialUntil,
       hasKey: settings.keys.some((key) => key.provider === "e2b"),
       hasSailboxKey: settings.keys.some((key) => key.provider === "sailbox"),
     };

@@ -61,3 +61,24 @@ test.each([
   });
   expect(sandboxChoice(sailbox, "sailbox", profile, model).conflict).toContain("Cloudflare");
 });
+
+test("the trial describes server assignment only with both keys, before expiry and for eligible setups", () => {
+  const trial = { ...configured, hasSailboxKey: true, trialUntil: 100 };
+  expect(sandboxChoice(trial, undefined, undefined, undefined, false, 99).automatic).toBe("random");
+  expect(sandboxChoice(trial, "sailbox", undefined, undefined, false, 99).conflict).toBeUndefined();
+  expect(sandboxChoice(trial, undefined, undefined, undefined, false, 100).automatic).toBe("e2b");
+  expect(
+    sandboxChoice({ ...trial, hasSailboxKey: false }, undefined, undefined, undefined, false, 99)
+      .automatic,
+  ).toBe("e2b");
+  expect(
+    sandboxChoice({ ...trial, hasKey: false }, undefined, undefined, undefined, false, 99)
+      .automatic,
+  ).toBe("cloudflare");
+  expect(sandboxChoice(trial, undefined, "work", undefined, false, 99).automatic).toBe(
+    "cloudflare",
+  );
+  expect(sandboxChoice(trial, undefined, undefined, "antigravity/pro", false, 99).automatic).toBe(
+    "cloudflare",
+  );
+});
