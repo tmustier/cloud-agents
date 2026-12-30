@@ -5220,6 +5220,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const request = window.fetch;
           window.reads = [];
           window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/agents/${id}/stream")) {
+              const source = new ReadableStream({start(controller){
+                window.showLatest = async busy => {
+                  const snap = await (await request("/api/agents/${id}/snapshot")).json();
+                  snap.live.busy = busy;
+                  controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(snap) + "\\n\\n"));
+                };
+                return window.showLatest(false);
+              }});
+              return Promise.resolve(new Response(source));
+            }
             if (String(url).startsWith("/api/files/")) {
               window.reads.push(url);
               if (window.reads.length === 1) return new Promise(resolve => {
@@ -5242,10 +5253,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await until(`document.querySelector(".view-earlier") !== null`);
+        await vi.waitFor(async () => {
+          const transcript = await rows(`/agents/${id}/transcript`);
+          expect(
+            transcript.filter(
+              (line) =>
+                line["role"] === "assistant" &&
+                String(line["text"]).includes("can read it in the conversation"),
+            ),
+          ).toHaveLength(2);
+        }, WAIT);
+        await page.run(`window.showLatest(true)`);
+        await until(
+          `document.querySelector(".view-earlier") !== null && document.querySelector(".box .stop") !== null`,
+        );
         await until(`document.querySelector("figure figcaption")?.innerText === "All of it."`);
         await press(".view-more");
         await until(`document.querySelector(".view-text .diff").innerText.includes("line 40")`);
+        await page.run(
+          `window.expanded = document.querySelector(".view-more"); window.showLatest(false)`,
+        );
+        await until(`document.querySelector(".box .stop") === null`);
+        expect(
+          (await page.run(`expanded.isConnected && expanded.innerText === "Show less"`)).value,
+        ).toBe(true);
         const before = await page.run("reads");
         expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
         await page.run(`window.dispatchEvent(new Event("online"))`);

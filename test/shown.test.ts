@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import type { Made } from "../clients/pi-roam/chat-model.ts";
 import type { AgentAsk } from "../clients/pi-roam/agent-row.ts";
 import { formatShown } from "../src/asks.ts";
 import type { Ask } from "../src/asks.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
-import { askedNow, firstOf, leavesOf, shownFor, withWords } from "../web/shown.ts";
+import { askedNow, firstOf, leavesOf, previewRows, shownFor, withWords } from "../web/shown.ts";
 
 const file = (id: string, contentType = "image/png") => ({
   id,
@@ -97,4 +98,36 @@ describe("what a question shows", () => {
     expect([...open.elsewhere]).toEqual(["Which?"]);
     expect([...open.files]).toEqual(["tabs", "small"]);
   });
+});
+
+it("leaves each open view and live page in place when results from different steps fold together", () => {
+  const native = file("map", "application/vnd.cloud-agents.map+json");
+  const text = file("text", "application/vnd.cloud-agents.file+json");
+  const page = file("page", "text/html");
+  const other = file("ordinary");
+  const made: Made = {
+    kind: "made",
+    key: "made-after-1",
+    files: [native],
+    pictures: [],
+    changes: [],
+    agents: [],
+    asked: [],
+  };
+  const another = {
+    ...made,
+    key: "made-after-3",
+    files: [page, other, text],
+    agents: [{ name: "Look", callId: "second" }],
+  };
+  const open = [...previewRows(made), ...previewRows(another)];
+  const closed = previewRows({ ...another, key: "made-turn-1", files: [native, ...another.files] });
+  expect(closed.flatMap((row) => row.files)).toEqual([other, native, text, page]);
+  expect(closed.flatMap((row) => row.agents)).toEqual(another.agents);
+  expect(new Set(closed.map((row) => row.key)).size).toBe(closed.length);
+  for (const view of [native, text, page]) {
+    const previous = open.find((row) => row.files.includes(view));
+    expect(previous?.files).toEqual([view]);
+    expect(closed.find((row) => row.files.includes(view))?.key).toBe(previous?.key);
+  }
 });

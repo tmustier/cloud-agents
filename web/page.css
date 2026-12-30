@@ -2262,6 +2262,10 @@ p.under {
   overflow-wrap: anywhere;
 }
 
+.rows > .made + .made {
+  margin-block-start: -12px;
+}
+
 .made {
   display: flex;
   flex-direction: column;
