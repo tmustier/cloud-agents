@@ -40,3 +40,46 @@ it("leaves out package downloads that went through, and logs failed or denied on
     "evil.registry.npmjs.org.example.com 200",
   ]);
 });
+
+it("leaves out test copies, Chrome's own calls and static files that went through, and keeps the rest", async () => {
+  const logged: Array<string> = [];
+  const control = {
+    recordEgress: async (one: EgressLogEntry) => {
+      logged.push(`${one.method} ${one.host}${one.path} ${one.status}`);
+    },
+  };
+  const copy = "cloud-agents-test-e2e-my8z.example.workers.dev";
+  for (const one of [
+    { ...entry, host: copy, path: "/agents" },
+    { ...entry, host: copy, path: "/ws", status: 101 },
+    { ...entry, host: copy, path: "/agents", method: "POST", status: 201 },
+    { ...entry, host: "content-autofill.googleapis.com", path: "/v1/pages", method: "POST" },
+    { ...entry, host: "tile.openstreetmap.org", path: "/14/15000/9000.png" },
+    { ...entry, host: "example.com", path: "/static/app.JS" },
+    { ...entry, host: "example.com", path: "/fonts/a.woff2?v=3" },
+    { ...entry, host: copy, path: "/agents", status: 500 },
+    {
+      ...entry,
+      host: "content-autofill.googleapis.com",
+      path: "/v1/pages",
+      status: 403,
+      allowed: false,
+    },
+    { ...entry, host: "tile.openstreetmap.org", path: "/14/1/1.png", status: 404 },
+    { ...entry, host: "example.com", path: "/upload.png", method: "PUT" },
+    { ...entry, host: "example.com", path: "/" },
+    { ...entry, host: "example.com", path: "/article.html" },
+    { ...entry, host: "my-worker.example.workers.dev", path: "/" },
+  ]) {
+    await logEgress(control, one);
+  }
+  expect(logged).toEqual([
+    `GET ${copy}/agents 500`,
+    "GET content-autofill.googleapis.com/v1/pages 403",
+    "GET tile.openstreetmap.org/14/1/1.png 404",
+    "PUT example.com/upload.png 200",
+    "GET example.com/ 200",
+    "GET example.com/article.html 200",
+    "GET my-worker.example.workers.dev/ 200",
+  ]);
+});
