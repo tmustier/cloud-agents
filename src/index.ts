@@ -1987,7 +1987,7 @@ async function answerApi(
                 upgrade: "websocket",
                 "x-room": roomName(owner, id),
                 "x-participant-id": owner,
-                "x-participant-name": displayName,
+                "x-participant-name-encoded": encodeURIComponent(displayName.toWellFormed()),
               },
             }),
           );

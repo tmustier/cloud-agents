@@ -1,5 +1,7 @@
 /** How the Worker sends what agents and people made. It is served beside the page, so none of it may run there. */
 
+import { isHeaderValue } from "./content-type";
+
 /** Pictures a browser only draws. SVG is not one: opened by itself, it can run scripts. */
 const DRAWN = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -29,7 +31,7 @@ export type Part = { offset: number; length: number };
  * when it lies outside them, undefined when the header asks for everything or for several parts.
  */
 export function partOf(range: string | null, size: number): Part | "none" | undefined {
-  const [, first = "", last = ""] = /^bytes=(\d*)-(\d*)$/.exec(range?.trim() ?? "") ?? [];
+  const [, first = "", last = ""] = /^bytes=(\d*)-(\d*)$/i.exec(range?.trim() ?? "") ?? [];
   if (first === "" && last === "") {
     return undefined;
   }
@@ -51,14 +53,20 @@ export function fileAnswer(
   file: { id: string; name: string; contentType: string; size: number },
   part?: Part,
 ): Response {
-  const name = encodeURIComponent(file.name).replaceAll("'", "%27");
+  const name = encodeURIComponent(file.name.toWellFormed()).replaceAll(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
   const end = part === undefined ? 0 : part.offset + part.length - 1;
   return new Response(body, {
     status: part === undefined ? 200 : 206,
     headers: {
       ...HEADERS,
       "accept-ranges": "bytes",
-      "content-type": file.contentType,
+      "content-type":
+        file.contentType.trim() !== "" && isHeaderValue(file.contentType)
+          ? file.contentType
+          : "application/octet-stream",
       "content-disposition": `attachment; filename*=UTF-8''${name}`,
       ...(part !== undefined && { "content-range": `bytes ${part.offset}-${end}/${file.size}` }),
     },

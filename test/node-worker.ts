@@ -2,11 +2,13 @@ import type { Sessions } from "../src/sessions-db.ts";
 import type { PiHarnessOptions } from "agents/harness/pi";
 import { vi } from "vite-plus/test";
 import { nodeSql } from "./node-sql.ts";
-import worker, { Agent, Control, Directory, Egress } from "../src/index.ts";
+import worker, { Agent, Control, Directory, Egress, Speech, Runner } from "../src/index.ts";
 
-export { worker, Agent, Control, Directory, Egress };
+export { worker, Agent, Control, Directory, Egress, Speech, Runner };
 
 const objects = vi.hoisted(() => ({
+  Speech: { getByName: vi.fn<(name: string) => Speech>() },
+  Runner: { getByName: vi.fn<(name: string) => Runner>() },
   Agent: { getByName: vi.fn<(name: string) => Agent>() },
   Control: { getByName: vi.fn<(name: string) => Control>() },
   Sessions: { getByName: vi.fn<(name: string) => Sessions>() },
@@ -29,6 +31,7 @@ vi.mock("cloudflare:workers", () => ({
   DurableObject: Entry,
   WorkerEntrypoint: Entry,
   exports: objects,
+  waitUntil() {},
 }));
 vi.mock("cloudflare:sockets", () => ({ connect: () => undefined }));
 vi.mock("agents", () => ({ DurableObjectOAuthClientProvider: class {} }));

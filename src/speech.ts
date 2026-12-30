@@ -131,6 +131,13 @@ export class Speech extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const isSample = url.pathname === "/sample" && request.method === "POST";
+    const sample = isSample
+      ? parseSampleRequest(await request.json().catch(() => undefined))
+      : undefined;
+    if (isSample && sample === undefined) {
+      return Response.json({ error: "Invalid voice sample request." }, { status: 400 });
+    }
     if (this.ctx.container === undefined) {
       return Response.json(
         { error: "Voice requires the speech container, unavailable offline." },
@@ -159,12 +166,7 @@ export class Speech extends DurableObject<Env> {
         },
       });
     }
-    if (url.pathname === "/sample" && request.method === "POST") {
-      const body = await request.json().catch(() => undefined);
-      const sample = parseSampleRequest(body);
-      if (sample === undefined) {
-        return Response.json({ error: "Invalid voice sample request." }, { status: 400 });
-      }
+    if (sample !== undefined) {
       const response = await port.fetch(`http://127.0.0.1:${PORT}/speak`, {
         method: "POST",
         headers: {
@@ -184,7 +186,9 @@ export class Speech extends DurableObject<Env> {
     if (url.pathname === "/room" && request.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const room = request.headers.get("x-room") ?? "";
       const participantId = request.headers.get("x-participant-id") ?? "";
-      const participantName = request.headers.get("x-participant-name") ?? participantId;
+      const participantName =
+        request.headers.get("x-participant-name-encoded") ??
+        encodeURIComponent(request.headers.get("x-participant-name") ?? participantId);
       if (!/^p2-[A-Za-z0-9_-]{3,160}$/.test(room) || participantId === "") {
         return Response.json({ error: "Invalid voice room parameters." }, { status: 400 });
       }
@@ -199,7 +203,7 @@ export class Speech extends DurableObject<Env> {
           authorization: `Bearer ${token}`,
           "x-room": room,
           "x-participant-id": participantId,
-          "x-participant-name": encodeURIComponent(participantName),
+          "x-participant-name": participantName,
           "x-participant-role": "owner",
         },
       });
