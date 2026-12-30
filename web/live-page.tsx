@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { heightFor, rememberHeight, useUnmeasured } from "./view-cover.tsx";
 import { CHANNEL } from "../src/live-page.ts";
 import { useColorScheme } from "./color-scheme.ts";
 import type { ColorScheme } from "./color-scheme.ts";
@@ -25,7 +26,13 @@ export function LivePage({
   const answers = useContext(LiveAnswersContext);
   const frame = useRef<HTMLIFrameElement>(null);
   const scheme = useColorScheme();
+  const [held] = useState(() =>
+    option === undefined ? heightFor(src, window.innerWidth) : undefined,
+  );
   const [height, setHeight] = useState<number>();
+  const ready = useRef(false);
+  const [failed, setFailed] = useState(false);
+  useUnmeasured(option === undefined && !failed && height === undefined && held === undefined);
   const latest = useRef({ option, onHeight });
   const [tell] = useState(
     () =>
@@ -49,12 +56,17 @@ export function LivePage({
         return;
       }
       const message = said(event.data);
-      if (message?.kind === "height") {
+      if (message?.kind === "height" && ready.current) {
+        // DOMContentLoaded can still measure a frame at zero width. Its ResizeObserver speaks after ready.
         setHeight(message.height);
+        if (latest.current.option === undefined && frame.current?.clientWidth) {
+          rememberHeight(src, window.innerWidth, message.height);
+        }
         latest.current.onHeight?.(message.height);
       } else if (message?.kind === "answer") {
         answers?.offer(id, message.answer);
       } else if (message?.kind === "ready") {
+        ready.current = true;
         if (latest.current.option !== undefined) {
           tell({ kind: "show", option: latest.current.option });
         }
@@ -67,7 +79,7 @@ export function LivePage({
       window.removeEventListener("message", hear);
       leave?.();
     };
-  }, [answers, id, tell]);
+  }, [answers, id, src, tell]);
   return (
     <iframe
       ref={frame}
@@ -78,7 +90,14 @@ export function LivePage({
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       data-drawn={height !== undefined}
-      style={{ blockSize: height }}
+      onLoad={() =>
+        requestAnimationFrame(() => {
+          if (!ready.current) {
+            setFailed(true);
+          }
+        })
+      }
+      style={{ blockSize: height ?? held }}
     />
   );
 }

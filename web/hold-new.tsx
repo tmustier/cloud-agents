@@ -5,10 +5,11 @@ import { ticks, ticksWhileHeld } from "./haptics.ts";
 import type { HeldTicks } from "./haptics.ts";
 import { go, newIn } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
-import { storedPlaces } from "./kept.ts";
+import { answers } from "./answers.ts";
 import type { Models } from "./api.ts";
 import { usePullToTalk } from "./pull-to-talk.tsx";
 import type { Pull } from "./pull-to-talk.tsx";
+import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-28 — how long the + is held before the projects show.
 const HOLD_MS = 260;
@@ -17,8 +18,6 @@ const SLIDE_PX = 8;
 const SLIDE_TOUCH_PX = 28;
 // agent-default (not a user rule): 2026-12-28 — how far beside the + a finger may lift and still have pressed it.
 const NEAR_PX = 16;
-// agent-default (not a user rule): 2026-12-28 — how soon after a press the click that a browser makes of it may come.
-const CLICK_MS = 500;
 // agent-default (not a user rule): 2026-12-29 — how much further to the left than up a pull goes.
 const SIDEWAYS = 1.2;
 // agent-default (not a user rule): 2026-12-29 — the same once the projects show, when a slide to one of them also goes left.
@@ -33,7 +32,7 @@ const ANY_PROJECT = { id: undefined, name: "Choose for me", isAny: true };
 /** Where a new agent can start, from the thumb up: `recent`, the other projects this device knows, then none. */
 function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   const listed = recent.filter(({ id }) => id !== undefined);
-  const others = (storedPlaces()?.projects ?? []).filter(
+  const others = (answers.projects.known().value ?? []).filter(
     (project) => !listed.some(({ id }) => id === project.id),
   );
   const projects = [...listed, ...others];
@@ -84,7 +83,6 @@ export function HoldNew({
   const plus = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const pressing = useRef<AbortController>(undefined);
-  const settledAt = useRef(-Infinity);
   const isOpen = places !== undefined;
 
   const haptics = useRef<HeldTicks>(undefined);
@@ -207,7 +205,7 @@ export function HoldNew({
     };
     const up = ({ clientX, clientY }: PointerEvent) => {
       ended.abort();
-      settledAt.current = performance.now();
+      spendClick();
       if (pull !== undefined) {
         pull.release();
         return;
@@ -233,7 +231,7 @@ export function HoldNew({
   };
 
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (performance.now() - settledAt.current < CLICK_MS) {
+    if (event.detail !== 0) {
       event.preventDefault();
     } else if (isOpen) {
       close();

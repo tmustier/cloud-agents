@@ -38,6 +38,7 @@ npm run test:state  # both models plus fast race, replay and recovery checks aga
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
+npm run test:loads  # opens every screen while answers come late, and says what moved or loaded twice; no sign-in
 npm run page:cost   # what each screen costs while nobody touches it: how often it wakes, why, and what it asks for
 npm run speed:page  # how long the page keeps a slowed-down phone busy, with 900 agents and a long chat
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
@@ -52,7 +53,7 @@ In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`
 
 A test that fails without your change being the cause gets one issue and one thread, not a feedback report, which is read once a day: `npm run failing -- "<case, or a part of it>"` says who is on it, or what to start. Such failures have often been real faults of the product.
 
-Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` and `npm run test:loads` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 On a phone's width `npm run test:ui` puts `test/ui/iphone.js` in the page, a stand-in for an iPhone's keyboard and for how its page follows a finger. One of its rules, `nothingShakes`, follows where things stand in every frame. What iOS turns out to do besides belongs in that stand-in, so that the explorer finds it from then on.
 

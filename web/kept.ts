@@ -1,15 +1,11 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
-import type { Bills } from "../src/bills.ts";
-import type { SignInRow } from "../src/models.ts";
-import type { Limits } from "../src/plan-limits.ts";
 import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
-import type { UsageReport } from "../src/usage.ts";
 import { api } from "./api.ts";
-import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
+import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
 import {
   canPersist,
@@ -27,13 +23,17 @@ import { compactTask } from "../clients/pi-roam/task-preview.ts";
 import { note } from "./note.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";
-import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
-export type KeptChat = { timeline: Timeline; known: Known };
+type Place = { row: string | undefined; top: number; through?: number | undefined };
+export type KeptChat = { timeline: Timeline; known: Known; place?: Place | undefined };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
 export type Wanted = { id: string; updatedAt: number | undefined; isPersisted: boolean };
-type DeviceChat = Known & { live: TimelineLive; updatedAt?: number; revision?: string };
-export type Places = { projects: Array<ProjectRow>; repositories: Array<string> };
+type DeviceChat = Known & {
+  live: TimelineLive;
+  updatedAt?: number;
+  place?: Place;
+  revision?: string;
+};
 
 // agent-default (not a user rule): 2026-12-26 — chats kept in memory, so that one seen before opens at once.
 const MOST_CHATS = 40;
@@ -66,11 +66,7 @@ const AGENTS = `${PREFIX}agents/2`;
 const APPROVALS = `${PREFIX}approvals/1`;
 const MODELS = `${PREFIX}models/1`;
 const WORKSPACE = `${PREFIX}workspace/2`;
-const PLACES = `${PREFIX}places/1`;
-const BILLS = `${PREFIX}bills/1`;
-const SIGN_INS = `${PREFIX}sign-ins/1`;
-const LIMITS = `${PREFIX}limits/1`;
-const USAGE = `${PREFIX}usage/1`;
+const ANSWER_PREFIX = `${PREFIX}answer/`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
@@ -198,12 +194,12 @@ export function chatFrom(timeline: Timeline, before?: KeptChat): KeptChat {
 }
 
 /** The end of a chat that fits on the device, from where earlier messages can be read. */
-export function endOf(known: Known): Known {
+export function endOf(known: Known, reserved = 0): Known {
   const { entries, earlier, opening, prompt, beforePrompt, gaps } = known;
-  let room = DEVICE_CHAT_CHARS;
+  let room = DEVICE_CHAT_CHARS - reserved;
   let from = entries.length;
   while (from > 0) {
-    room -= JSON.stringify(entries[from - 1]).length;
+    room -= JSON.stringify(entries[from - 1]).length + (from === entries.length ? 0 : 1);
     if (room < 0) {
       const keptEntries = entries.slice(from);
       const nextEarlier = entries[from - 1]?.id;
@@ -247,18 +243,32 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const end = endOf(chat.known);
-    if (end.entries.length === 0 && chat.known.entries.length > 0) {
+    const { live, revision } = chat.timeline;
+    const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
+    const envelope = JSON.stringify({
+      ...knownOf(chat.known),
+      ...metadata,
+      revision,
+      entries: [],
+      earlier: chat.known.entries.at(-1)?.id,
+    }).length;
+    const shortened = (reserved: number) => {
+      const end = endOf(chat.known, reserved);
+      const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
+      const text = JSON.stringify({
+        ...end,
+        ...metadata,
+        revision: isWhole ? revision : undefined,
+      });
+      return { text, over: text.length - DEVICE_CHAT_CHARS, isEmpty: end.entries.length === 0 };
+    };
+    // The message a shorter end follows is kept with it, and takes room of its own.
+    const first = shortened(envelope);
+    const { text, over, isEmpty } = first.over > 0 ? shortened(envelope + first.over) : first;
+    if (over > 0 || (isEmpty && chat.known.entries.length > 0)) {
       return;
     }
-    const complete = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
-    const kept = {
-      ...end,
-      live: chat.timeline.live,
-      updatedAt: chatVersions.get(id),
-      revision: complete ? chat.timeline.revision : undefined,
-    };
-    localStorage.setItem(CHAT_PREFIX + id, JSON.stringify(kept));
+    localStorage.setItem(CHAT_PREFIX + id, text);
     const index = (readJson<Array<string>>(CHAT_INDEX) ?? []).filter((one) => one !== id);
     index.push(id);
     while (index.length > DEVICE_CHATS) {
@@ -347,7 +357,7 @@ function ensureBoot(): void {
       storeWorkspace(boot.workspace);
     }
     if (boot.chat !== undefined) {
-      const timeline = applyTimelineEvent(undefined, boot.chat.snapshot);
+      const timeline = applyTimelineEvent(kept(boot.chat.id)?.timeline, boot.chat.snapshot);
       if (timeline !== undefined) {
         const row = savedList?.agents.find((one) => one.id === boot.chat?.id);
         keep(boot.chat.id, { timeline, known: knownOf(timeline) }, row?.updatedAt, "now");
@@ -371,15 +381,6 @@ export function isBootedChat(id: string): boolean {
   return bootedChatId === id && wasBootedFresh();
 }
 
-function stripLive(chat: KeptChat): KeptChat {
-  const live = {
-    ...chat.timeline.live,
-    partial: [],
-    tools: chat.timeline.live.tools.map((tool) => ({ ...tool, output: "" })),
-  };
-  return { timeline: { ...chat.timeline, live }, known: chat.known };
-}
-
 /** A chat as it last showed on this device, or as `fetchAhead` found it. */
 export function kept(id: string): KeptChat | undefined {
   ensureBoot();
@@ -396,17 +397,26 @@ export function kept(id: string): KeptChat | undefined {
       live: found.live,
       ...(found.revision !== undefined && { revision: found.revision }),
     };
-    const clean = stripLive({ timeline, known });
-    chats.set(id, clean);
+    const chat = { timeline, known, place: found.place };
+    chats.set(id, chat);
     if (found.updatedAt !== undefined) {
       chatVersions.set(id, found.updatedAt);
     }
-    return clean;
+    return chat;
   }
   return undefined;
 }
 
-/** Last known state, without partial text or tool output. */
+/** Where the person left the chat, against its last entry: newer work opens at its own place. */
+export function setPlace(id: string, place: Omit<Place, "through"> | undefined): void {
+  const chat = chats.get(id);
+  if (chat !== undefined && (place !== undefined || chat.place !== undefined)) {
+    chat.place = place && { ...place, through: chat.known.entries.at(-1)?.id };
+    persistChatNow(id);
+  }
+}
+
+/** Keeps what was on screen, including work in progress, until the live feed takes over. */
 export function keep(
   id: string,
   chat: KeptChat,
@@ -416,9 +426,14 @@ export function keep(
   if (ownerSignal.aborted) {
     return;
   }
-  const clean = stripLive(chat);
+  const place = chats.get(id)?.place;
   chats.delete(id);
-  chats.set(id, clean);
+  chats.set(
+    id,
+    place?.through !== undefined && place.through === chat.known.entries.at(-1)?.id
+      ? { ...chat, place }
+      : chat,
+  );
   if (updatedAt !== undefined) {
     chatVersions.set(id, updatedAt);
   }
@@ -435,6 +450,10 @@ export function keep(
     schedulePersistChat(id);
   }
 }
+
+/** Whether what `kept` has of a chat is as new as its agent's `updatedAt`. */
+export const isKeptCurrent = (id: string, updatedAt: number): boolean =>
+  kept(id) !== undefined && (chatVersions.get(id) ?? 0) >= updatedAt;
 
 /** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
 export async function fetchAhead(
@@ -803,94 +822,66 @@ export function storeWorkspace(workspace: Workspace): void {
   writeJson(WORKSPACE, workspace);
 }
 
-export function storedPlaces(): Places | undefined {
-  const found = readJson<Places>(PLACES);
-  return found !== undefined && Array.isArray(found.projects) && Array.isArray(found.repositories)
-    ? found
-    : undefined;
-}
+// agent-default (not a user rule): 2026-12-30 — an answer longer than this is not kept on the device, whose room chats need more.
+const DEVICE_ANSWER_CHARS = 300_000;
 
-export function storePlaces(places: Places): void {
-  writeJson(PLACES, places);
-}
+/** Whether something on screen was drawn from an answer that only the device had. */
+let isFromDevice = false;
 
-/** A month's bills as last read; without the agents behind them unless they are `isWhole`. */
-export type KnownBills = { bills: Bills; isWhole: boolean };
-
-let knownBills: ReadonlyMap<string, KnownBills> | undefined;
-
-/** The bills this page has read, by month, and the last the device keeps of the latest month. */
-export function storedBills(): ReadonlyMap<string, KnownBills> {
-  if (knownBills === undefined) {
-    ensureBoot();
-    const found = readJson<Bills>(BILLS);
-    knownBills = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.keys)
-        ? [[found.month, { bills: found, isWhole: false }]]
-        : [],
-    );
-  }
-  return knownBills;
-}
-
-export function storeBills(bills: Bills): void {
-  knownBills = new Map(storedBills()).set(bills.month, { bills, isWhole: true });
-  if (bills.month === bills.months.at(-1)) {
-    writeJson(BILLS, withoutAgents(bills));
-  }
-}
-
-export function storedSignIns(): Array<SignInRow> | undefined {
+/** What the device kept of the answer to the question of this name. */
+export function answerOnDevice<T>(name: string): T | undefined {
   ensureBoot();
-  const found = readJson<Array<SignInRow>>(SIGN_INS);
-  return Array.isArray(found) ? found : undefined;
+  const found = readJson<T>(ANSWER_PREFIX + name);
+  isFromDevice ||= found !== undefined;
+  return found;
 }
 
-export async function readSignIns(): Promise<Array<SignInRow>> {
-  const signIns = await api.signIns();
-  writeJson(SIGN_INS, signIns);
-  return signIns;
-}
-
-export function storedLimits(): Limits | undefined {
-  ensureBoot();
-  const found = readJson<Limits>(LIMITS);
-  return typeof found?.plans === "object" ? found : undefined;
-}
-
-export async function readLimits(): Promise<Limits> {
-  const limits = await api.limits();
-  writeJson(LIMITS, limits);
-  return limits;
-}
-
-/** What the agents used, as last read; without which agent used it unless it is `isWhole`. */
-export type KnownUsage = { report: UsageReport; isWhole: boolean };
-
-// agent-default (not a user rule): 2026-12-30 — the days the Models page opens on, which the device keeps.
-export const FIRST_DAYS = 7;
-
-let knownUsage: ReadonlyMap<number, KnownUsage> | undefined;
-
-/** What this page has read of the agents' use, by how many days it covers, and the last the device keeps. */
-export function storedUsage(): ReadonlyMap<number, KnownUsage> {
-  if (knownUsage === undefined) {
-    ensureBoot();
-    const found = readJson<UsageReport>(USAGE);
-    knownUsage = new Map(
-      found !== undefined && Array.isArray(found.days) && Array.isArray(found.rows)
-        ? [[FIRST_DAYS, { report: found, isWhole: false }]]
-        : [],
-    );
+export function storeOnDevice(name: string, value: unknown): void {
+  if (!hasDevice()) {
+    return;
   }
-  return knownUsage;
+  const { length } = JSON.stringify(value);
+  const isTooLong = length > DEVICE_ANSWER_CHARS;
+  if (isTooLong) {
+    localStorage.removeItem(ANSWER_PREFIX + name);
+  } else {
+    writeJson(ANSWER_PREFIX + name, value);
+  }
+  if (name.includes("/")) {
+    makeRoom(name, isTooLong ? undefined : length);
+  }
 }
 
-export function storeUsage(days: number, report: UsageReport): void {
-  knownUsage = new Map(storedUsage()).set(days, { report, isWhole: true });
-  if (days === FIRST_DAYS) {
-    writeJson(USAGE, usageWithoutAgents(report));
+// agent-default (not a user rule): 2026-12-30 — what the device keeps in all of answers about one agent, file or page each; there is no end to those.
+const DEVICE_EACH_CHARS = 600_000;
+const DEVICE_EACH = `${PREFIX}each/1`;
+
+/** Drops the answers about single things that were stored longest ago, once `name` leaves them too little room. */
+function makeRoom(name: string, length: number | undefined): void {
+  const others = (readJson<Array<[string, number]>>(DEVICE_EACH) ?? []).filter(
+    ([one]) => one !== name,
+  );
+  const held: Array<[string, number]> = length === undefined ? others : [...others, [name, length]];
+  let taken = held.reduce((sum, [, one]) => sum + one, 0);
+  while (taken > DEVICE_EACH_CHARS) {
+    const [oldest, size] = held.shift() ?? ["", taken];
+    localStorage.removeItem(ANSWER_PREFIX + oldest);
+    taken -= size;
   }
+  writeJson(DEVICE_EACH, held);
+}
+
+/**
+ * Drops the answers on the device, and says whether any was in use: an earlier release may have kept one in a shape
+ * that this one can't draw.
+ */
+export function dropDeviceAnswers(): boolean {
+  const wasUsed = isFromDevice;
+  isFromDevice = false;
+  for (const name of namesIn(localStorage).filter((one) => one.startsWith(ANSWER_PREFIX))) {
+    localStorage.removeItem(name);
+  }
+  return wasUsed;
 }
 
 ownerSignal.addEventListener("abort", () => {
@@ -907,8 +898,6 @@ ownerSignal.addEventListener("abort", () => {
   listMiss = undefined;
   changedListAt = undefined;
   readDeviceList = true;
-  knownBills = undefined;
-  knownUsage = undefined;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();

@@ -1,22 +1,14 @@
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Loading } from "./cloud.tsx";
 import { useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { ChevronIcon, NewIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 
 export const dayOf = (at: number): string => day.format(at);
-
-/** Something of the settings that was read, and the way to read it again. */
-export type Read<T> = {
-  value: T | undefined;
-  problem: Problem | undefined;
-  refresh: () => Promise<void>;
-};
 
 /** Rows that belong together, on one card. */
 export function Group({
@@ -40,21 +32,12 @@ export function Group({
   );
 }
 
-/** What stands in place of rows until they are read, or when they can't be. */
-export function Unread({ of }: { of: Read<unknown> }) {
-  return (
-    <>
-      <Notice problem={of.problem} />
-      {of.value === undefined && of.problem === undefined && <Loading />}
-    </>
-  );
-}
-
 /** One row. Pressed, it shows below it what can be changed. */
 export function Item({
   name,
   detail,
   value,
+  since,
   isToDo = false,
   icon,
   isAdd = false,
@@ -68,6 +51,8 @@ export function Item({
   detail?: ReactNode;
   /** How it stands, in a word or two at the end of the row. */
   value?: string | undefined;
+  /** Below `value`, in small: how old it is. */
+  since?: string | undefined;
   /** Whether `value` is something to do yet, such as to sign in. */
   isToDo?: boolean;
   icon?: ReactNode;
@@ -92,7 +77,12 @@ export function Item({
         <span>{name}</span>
         {detail !== undefined && <span className="quiet">{detail}</span>}
       </span>
-      {value !== undefined && <span className={isToDo ? "value" : "value quiet"}>{value}</span>}
+      {value !== undefined && (
+        <span className={isToDo ? "value" : "value quiet"}>
+          {value}
+          {since !== undefined && <small>{since}</small>}
+        </span>
+      )}
     </>
   );
   return (
@@ -131,9 +121,9 @@ export function Act({
 }) {
   const action = useAction();
   const [isAsking, setAsking] = useState(false);
-  const buttons = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
-    if (!isAsking) {
+    if (!isAsking || action.pending) {
       return undefined;
     }
     const leave = (event: PointerEvent) => {
@@ -152,10 +142,10 @@ export function Act({
       document.removeEventListener("pointerdown", leave);
       document.removeEventListener("keydown", escape);
     };
-  }, [isAsking]);
+  }, [isAsking, action.pending]);
   if (isAsking) {
     return (
-      <div ref={buttons} className="does">
+      <fieldset ref={buttons} className="does" disabled={action.pending}>
         {warning !== undefined && <div className="quiet">{warning}</div>}
         <Button
           hierarchy="secondary"
@@ -168,7 +158,7 @@ export function Act({
           Keep
         </button>
         <Notice problem={action.problem} />
-      </div>
+      </fieldset>
     );
   }
   return (
@@ -199,7 +189,7 @@ export function SaveForm({
   label?: string;
   isReady: boolean;
   save: () => Promise<void>;
-  onSaved: () => void;
+  onSaved?: () => void;
   beside?: ReactNode;
   children: ReactNode;
 }) {
@@ -209,17 +199,17 @@ export function SaveForm({
       className="fields"
       onSubmit={(event) => {
         event.preventDefault();
-        void action.run(save).then((isSaved) => isSaved && onSaved());
+        void action.run(save).then((isSaved) => isSaved && onSaved?.());
       }}
     >
       {children}
       <Notice problem={action.problem} />
-      <div className="does">
+      <fieldset className="does" disabled={action.pending}>
         <Button type="submit" disabled={action.pending || !isReady}>
           {label}
         </Button>
         {beside}
-      </div>
+      </fieldset>
     </form>
   );
 }

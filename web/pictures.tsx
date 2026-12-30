@@ -5,7 +5,9 @@ import type { ComponentProps, CSSProperties, MouseEvent } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { ShareIcon } from "./icons.tsx";
+import { glideRow } from "./row-glide.ts";
 import { mediaNow, useMedia, useVisible } from "./media.ts";
+import type { Media } from "./media.ts";
 import { fetchFile, useSaving } from "./save-file.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
@@ -93,6 +95,14 @@ export function open(event: MouseEvent<HTMLButtonElement>): void {
   viewer.open({ pictures, index: images.findIndex((image) => pressed.contains(image)) }, pressed);
 }
 
+function useMissing(media: Media | null | undefined, onMissing: (() => void) | undefined): void {
+  useEffect(() => {
+    if (media === null) {
+      onMissing?.();
+    }
+  }, [media, onMissing]);
+}
+
 /** Shares one original between thumbnails, the chat and a larger view. */
 export function VisibleImage({
   src,
@@ -106,11 +116,7 @@ export function VisibleImage({
 }) {
   const box = useRef<HTMLImageElement>(null);
   const media = useMedia(src, useVisible(box));
-  useEffect(() => {
-    if (media === null) {
-      onMissing?.();
-    }
-  }, [media, onMissing]);
+  useMissing(media, onMissing);
   return (
     <img
       ref={box}
@@ -129,6 +135,7 @@ export function Picture({
   alt,
   size: told,
   onSize,
+  onMissing,
   style,
   ...rest
 }: Omit<ComponentProps<"img">, "src" | "width" | "height" | "onLoad" | "onError"> & {
@@ -136,9 +143,11 @@ export function Picture({
   alt: string;
   size?: PictureSize | undefined;
   onSize?: ((size: PictureSize) => void) | undefined;
+  onMissing?: () => void;
 }) {
   const box = useRef<HTMLImageElement>(null);
   const media = useMedia(src, useVisible(box));
+  useMissing(media, onMissing);
   const [drawn, setDrawn] = useState<string>();
   const size = told ?? media?.size;
   const room: (CSSProperties & { "--ratio": number; "--wide": string }) | undefined = size && {
@@ -250,7 +259,7 @@ export function PictureStrip({
   tall?: boolean;
 }) {
   return shots.length === 0 ? null : (
-    <div className="strip" data-tall={tall ? "" : undefined}>
+    <div ref={glideRow} className="strip" data-tall={tall ? "" : undefined}>
       {shots.map(({ src, alt, size }) => (
         <button key={src} type="button" aria-haspopup="dialog" onClick={open}>
           <Picture src={src} alt={alt} size={size} loading="lazy" />

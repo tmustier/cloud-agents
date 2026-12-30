@@ -1,7 +1,9 @@
 import { KeyboardArrowDownIcon } from "@earendil-works/elanor-icons-react/keyboard-arrow-down";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full";
 import { Button } from "@earendil-works/elanor-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 import { elementOf, SLOP } from "./swipe.ts";
@@ -17,8 +19,8 @@ import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
-import { problemOf, useNarrow } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+import { useNarrow } from "./hooks.ts";
+
 import { KeyHint } from "./keys.tsx";
 import { editOf, LetterEditor, letterOf, LetterPreview } from "./letter-editor.tsx";
 import type { Letter } from "./letter-editor.tsx";
@@ -129,12 +131,10 @@ async function keyboardGone(): Promise<void> {
 
 const gap = (by: number) => `${Math.max(0, by)}px`;
 
-type Move = { parts: ReadonlyArray<Animation>; done: Promise<void> };
-
 /** Moves a card between its place among the others, `small`, and the whole screen, in which it lies already. */
-function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Move {
+function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
   if (prefersReducedMotion()) {
-    return { parts: [], done: Promise.resolve() };
+    return;
   }
   const whole = card.getBoundingClientRect();
   const window = [
@@ -168,10 +168,10 @@ function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Move {
     card.animate([{ backgroundColor: "var(--small-card)" }, {}], timing),
     card.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, pseudoElement: "::backdrop" }),
   ];
-  const done = Promise.allSettled(moves.map(({ finished }) => finished)).then(() =>
-    moves.forEach((move) => move.cancel()),
-  );
-  return { parts: moves, done };
+  const finished = Promise.allSettled(moves.map((move) => move.finished)).then(() => {
+    moves.forEach((move) => move.cancel());
+  });
+  return { finished, reverse: () => moves.forEach((move) => move.reverse()) };
 }
 
 // agent-default (not a user rule): 2026-12-30 — within how long a second press belongs to the one before.
@@ -248,12 +248,11 @@ function pressWhileGoing(): () => void {
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
-  const opening = useRef<Move>(undefined);
-  const isLeaving = useRef(false);
+  const opening = useRef<ReturnType<typeof grow>>(undefined);
   const [isFull, setFull] = useState(false);
   const fill = () => {
     const { current } = card;
-    if (current === null || isFull || isLeaving.current) {
+    if (current === null || isFull) {
       return;
     }
     const small = current.getBoundingClientRect();
@@ -267,8 +266,10 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     }
     const move = grow(current, small, true);
     opening.current = move;
-    void move.done.then(() => {
-      opening.current = undefined;
+    void move?.finished.then(() => {
+      if (opening.current === move) {
+        opening.current = undefined;
+      }
     });
     requestAnimationFrame(() => {
       const chosen = document.getSelection()?.anchorNode ?? null;
@@ -280,28 +281,32 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
       }
     });
   };
-  const shrink = async () => {
+  const shrink = async (then?: () => void) => {
     const { current } = card;
-    if (current === null || !isFull || isLeaving.current) {
+    if (current === null || current.inert) {
       return;
     }
-    isLeaving.current = true;
-    const { current: move } = opening;
-    // One that is still opening turns round where it is.
-    move?.parts.forEach((part) => part.reverse());
+    if (!isFull) {
+      then?.();
+      return;
+    }
     beforeSmall();
     current.querySelector<HTMLElement>(":focus")?.blur();
     current.inert = true;
     const isGone = pressWhileGoing();
+    document.documentElement.removeAttribute("data-covered");
     await keyboardGone();
     const small = shell.current?.getBoundingClientRect();
-    if (move !== undefined) {
-      await move.done;
+    if (opening.current !== undefined) {
+      opening.current.reverse();
+      await opening.current.finished;
     } else if (small !== undefined) {
-      await grow(current, small, false).done;
+      await grow(current, small, false)?.finished;
     }
-    isLeaving.current = false;
     isGone();
+    if (card.current !== current) {
+      return;
+    }
     current.inert = false;
     current.hidePopover();
     current.removeAttribute("popover");
@@ -314,8 +319,9 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
       current.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing);
       current.querySelector(".approval-rest")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
     }
+    then?.();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isFull) {
       return undefined;
     }
@@ -401,7 +407,7 @@ export function ApprovalCard({
       }
     }
     setRefused(undefined);
-    void shrink().then(() =>
+    void shrink(() =>
       press(key, {
         said: !allow
           ? "Refused"

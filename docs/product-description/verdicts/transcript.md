@@ -7,7 +7,7 @@ Compared [December 26](../raw/transcript.md) with `8fc68b4` and the changes in `
 | TR-1 | fixed | `Agent.#abortRun` writes a passive, timestamped stop event; `rowsOf` shows “Run: Stopped”. Saw the event in the offline Worker, including after reload. It marks interruption, not which person pressed Stop. |
 | TR-2 | fixed | `folded` puts an interim sentence followed by a call inside the work fold when a section ends, instead of presenting it as a final answer. A new wake still starts a visible section. Pi chat-model tests check the interim answer is retained inside. |
 | TR-3 | fixed | A quiet section now includes the final call or thought, not a slice ending at minus one. `test/whose-move.test.ts` covers both a human prompt and a webhook. |
-| TR-4 | fixed | `stripLive` preserves last known tool statuses, queue and failure, stripping unfinished text and output. `test/phone.test.ts` checks the saved queue. See TR-17 for stale labelling. |
+| TR-4 | fixed | `keep` preserves the partial answer, live output, queue and failure in the chat, including on the device when they fit. `test/phone.test.ts` covers the retained live state. See TR-17 for stale labelling. |
 | TR-5 | gone | At the base compaction already took precedence. `Chat` now also shows work between tools when the last committed row is steps and no live tool or partial remains. |
 | TR-6 | fixed | `StepsRow` prefers an executing call to pending work, shows “waiting” for a parked call and does not present the last finished tool as current. |
 | TR-7 | kept | Returning to the end still permits folding. The existing answer anchor in `Chat` reduces jumps. Deferring until another gesture would alter when the work closes. |

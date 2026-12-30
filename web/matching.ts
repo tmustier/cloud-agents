@@ -3,7 +3,7 @@ import { matching, searchText } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { api } from "./api.ts";
-import { problemOf } from "./hooks.ts";
+import { problemOf } from "./problem.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how long typing rests before what was said is searched.
 const REST_MS = 150;

@@ -1,6 +1,8 @@
 import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -15,14 +17,14 @@ import type { Approval, Models } from "./api.ts";
 import { ApprovalCard } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
-import { ReplyBox, ReplyLine } from "./card-reply.tsx";
+import { hasBegunReply, ReplyBox, ReplyLine } from "./card-reply.tsx";
 import type { BeginReply } from "./card-reply.tsx";
 import { ChatRow, HandBackAnswer, MadeRow } from "./chat-rows.tsx";
 import { Clipped } from "./clipped.tsx";
 import { Cloud, Loading } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { Views } from "./decision.tsx";
-import { storedDraft, storeDraft } from "./draft.ts";
+import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { fly, spotOf, useFlight } from "./flight.ts";
 import type { Item } from "./focus.ts";
 import { leadOf } from "./hand-back.ts";
@@ -32,14 +34,13 @@ import { prefersReducedMotion, useHeld } from "./held.tsx";
 import { HoldNew } from "./hold-new.tsx";
 import {
   go,
-  problemOf,
   showInstead,
   useAction,
   useJustCounted,
+  useLasting,
   useNarrow,
   useReducedMotion,
 } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
@@ -55,7 +56,7 @@ import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { poke, Sky } from "./sky.tsx";
 import type { SkyHandle } from "./sky.tsx";
-import { useBrief } from "./since-asked.ts";
+import { BRIEF_MS, useBrief, useFirstBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
 
@@ -86,7 +87,7 @@ type Flips = {
 /** The message box of the card that a part of it is on. */
 const CardReplyContext = createContext({
   answers: new LiveAnswers(),
-  isReplying: false,
+  hasBox: false,
   reply: () => {},
 });
 
@@ -144,6 +145,7 @@ function FocusViewScreen({
     setChosen(item?.key);
   }
   const at = items.findIndex(({ key }) => key === item?.key);
+  const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
   const going = useRef<Way>(undefined);
   const hasBefore = at > 0;
   const flips: Flips = {
@@ -238,7 +240,7 @@ function FocusViewScreen({
       <NotificationsOffer />
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
-        {isReady ? (
+        {isOpen ? (
           <div
             ref={hero}
             className="hero"
@@ -265,7 +267,7 @@ function FocusViewScreen({
         ) : (
           <Loading />
         )}
-        {item !== undefined ? (
+        {item !== undefined && isOpen ? (
           <OffersContext value={isShown}>
             <AgentsContext value={agents}>
               <Card
@@ -283,7 +285,7 @@ function FocusViewScreen({
             </AgentsContext>
           </OffersContext>
         ) : (
-          isReady && (
+          isOpen && (
             <div className="all-clear">
               <h2>All clear</h2>
               <p className="quiet">
@@ -296,7 +298,7 @@ function FocusViewScreen({
           )
         )}
       </div>
-      {items.length > 1 && <Pager items={items} at={at} flips={flips} />}
+      {items.length > 1 && isOpen && <Pager items={items} at={at} flips={flips} />}
       {isShown && <PictureViewer />}
       {isNarrow && (
         <HoldNew
@@ -515,12 +517,45 @@ function Card({
   useArriving(card, came);
   useHeroOn(card, hero);
   const [isReplying, setReplying] = useState(false);
+  const [hasBegun, setBegun] = useState(() => hasBegunReply(agent.id));
   const [answers] = useState(() => new LiveAnswers());
   const open = () => go(`/a/${agent.id}`);
   const later = () => askLater(head);
   const isTold = item.kind === "result" || item.kind === "said";
   const hasReply = item.kind !== "approval";
+  const hasBox = hasReply && (isReplying || hasBegun);
+  const isShown = useContext(OffersContext);
+  const [coveredWith, setCoveredWith] = useState<string>();
+  const [boxKey, setBoxKey] = useState(0);
+  if (!isShown && coveredWith === undefined) {
+    setCoveredWith(JSON.stringify(storedDraft(agent.id)));
+  } else if (isShown && coveredWith !== undefined) {
+    setCoveredWith(undefined);
+    if (JSON.stringify(storedDraft(agent.id)) !== coveredWith) {
+      setBoxKey(boxKey + 1);
+      setBegun(hasBegunReply(agent.id));
+      setReplying(false);
+    }
+  }
   const reply = () => setReplying(true);
+  const mayHaveDraft = hasReply && !hasBox && isShown;
+  useEffect(() => {
+    if (!mayHaveDraft) {
+      return undefined;
+    }
+    let isCurrent = true;
+    newerDraft(agent.id, () => isCurrent).then(
+      (newer) => {
+        if (isCurrent && newer !== undefined) {
+          setBegun(hasBegunReply(agent.id));
+        }
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [agent.id, mayHaveDraft]);
   const { report } = useHeld();
   const gotIt = () => {
     const { key } = item;
@@ -557,17 +592,23 @@ function Card({
         <time>{ago(agent.needsAt ?? agent.updatedAt)}</time>
       </p>
       <div className="what">
-        <CardReplyContext value={{ answers, isReplying, reply }}>
+        <CardReplyContext value={{ answers, hasBox, reply }}>
           <What item={item} dismiss={dismiss} refresh={refresh} />
         </CardReplyContext>
       </div>
-      {isReplying ? (
+      {hasBox ? (
         <ReplyBox
+          key={boxKey}
           agent={agent}
           answers={answers}
           beginReply={beginReply}
           dismiss={(isGone) => dismiss(item.key, isGone)}
-          onShut={() => setReplying(false)}
+          isReplying={isReplying}
+          onReply={reply}
+          onRest={() => {
+            setBegun(hasBegunReply(agent.id));
+            setReplying(false);
+          }}
         />
       ) : (
         hasReply && <ReplyLine agent={agent} onOpen={reply} />
@@ -631,23 +672,43 @@ function What({
   refresh: Refresh;
 }): ReactNode {
   const { agent, key } = item;
+  const { brief, isRead } = useBrief(agent);
+  const isLate = useLasting(!isRead, BRIEF_MS);
+  const isTold = item.kind === "said" || item.kind === "result";
+  if (item.kind === "missed") {
+    return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
+  }
+  if (!isRead && (isTold || !isLate)) {
+    return <WhatCover />;
+  }
   switch (item.kind) {
     case "approval":
-      return <Approving agent={agent} approval={item.approval} />;
+      return <Approving agent={agent} brief={brief} approval={item.approval} />;
     case "questions":
-      return <Asking agent={agent} refresh={refresh} />;
+      return <Asking agent={agent} brief={brief} refresh={refresh} />;
     case "failure":
-      return <Failure agent={agent} done={() => dismiss(key)} refresh={refresh} />;
-    case "missed":
-      return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
+      return <Failure agent={agent} brief={brief} done={() => dismiss(key)} refresh={refresh} />;
     case "said":
     case "result":
-      return <Told agent={agent} />;
+      return <Told agent={agent} brief={brief} />;
   }
 }
 
-function Approving({ agent, approval }: { agent: AgentRow; approval: Approval }) {
-  const { brief } = useBrief(agent);
+/** With what the agent was last asked and what came of it, once that is read. */
+type Briefed = { agent: AgentRow; brief: Brief | undefined };
+
+/** Stands in for a card's contents until they are read. */
+function WhatCover() {
+  return (
+    <div className="what-cover" role="status" aria-label="Loading…">
+      <span className="ghost" />
+      <span className="ghost" />
+      <span className="ghost" />
+    </div>
+  );
+}
+
+function Approving({ agent, approval, brief }: Briefed & { approval: Approval }) {
   return (
     <>
       <Asked agent={agent} asked={brief?.asked} />
@@ -657,8 +718,7 @@ function Approving({ agent, approval }: { agent: AgentRow; approval: Approval })
 }
 
 /** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
-function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
-  const { brief } = useBrief(agent);
+function Asking({ agent, refresh, brief }: Briefed & { refresh: Refresh }) {
   const { before, asked, made, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
   const { lead, rest } =
@@ -680,11 +740,8 @@ function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
 }
 
 /** What an agent said, which reading settles. */
-function Told({ agent }: { agent: AgentRow }) {
-  const { brief, isRead } = useBrief(agent);
-  return brief === undefined && !isRead ? (
-    <Loading />
-  ) : (
+function Told({ agent, brief }: Briefed) {
+  return (
     <>
       <Sent agent={agent} made={brief?.before} />
       <Asked agent={agent} asked={brief?.asked} />
@@ -696,15 +753,14 @@ function Told({ agent }: { agent: AgentRow }) {
 
 function Failure({
   agent,
+  brief,
   done,
   refresh,
-}: {
-  agent: AgentRow;
+}: Briefed & {
   done: () => void;
   refresh: Refresh;
 }) {
   const { pending, problem, run } = useAction();
-  const { brief } = useBrief(agent);
   return (
     <>
       <Asked agent={agent} asked={brief?.asked} />
@@ -828,10 +884,10 @@ function Sent({ agent, made }: { agent: AgentRow; made: Made | undefined }) {
 
 /** Has what is picked in a page wait in the message box, as it does in the chat. */
 function Answering({ id, children }: { id: string; children: ReactNode }) {
-  const { answers, isReplying, reply } = useContext(CardReplyContext);
+  const { answers, hasBox, reply } = useContext(CardReplyContext);
   const [hasPicked, setPicked] = useState(false);
   useEffect(() => {
-    if (isReplying) {
+    if (hasBox) {
       return undefined;
     }
     let message = storedDraft(id);
@@ -842,11 +898,11 @@ function Answering({ id, children }: { id: string; children: ReactNode }) {
       answers.update(message);
       setPicked(message.some((part) => typeof part !== "string" && part.kind === "answer"));
     });
-  }, [answers, id, isReplying]);
+  }, [answers, id, hasBox]);
   return (
     <LiveAnswersContext value={answers}>
       {children}
-      {hasPicked && !isReplying && (
+      {hasPicked && !hasBox && (
         <Button ref={ticks} onClick={reply}>
           Reply with your pick
         </Button>

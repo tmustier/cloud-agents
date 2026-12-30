@@ -623,6 +623,9 @@ export function record(): () => void {
       lookSoon();
     }
   };
+  if (document.activeElement?.matches(WRITTEN) === true) {
+    add("focused", { on: describe(document.activeElement), ...measured() });
+  }
   document.addEventListener("focusin", focus, heard);
   document.addEventListener("focusout", focus, heard);
   let isDrawing = false;

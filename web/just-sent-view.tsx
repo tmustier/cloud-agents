@@ -139,6 +139,7 @@ function Change({
 }) {
   const [picked, setPicked] = useState<Placed | undefined>(sent.length === 1 ? sent[0] : undefined);
   const [query, setQuery] = useState("");
+  const [target, setTarget] = useState<GoalRow>();
   const action = useAction();
   const close = useClosePicker();
   if (picked === undefined) {
@@ -157,6 +158,8 @@ function Change({
     );
   }
   const { part, at } = picked;
+  const current = part.isNew ? NEW.key : part.agent?.id;
+  const moving = action.pending ? target : undefined;
   const threads = agents
     .filter(
       ({ id, archivedAt, parentId, access }) =>
@@ -177,7 +180,8 @@ function Change({
       search="Search threads"
       query={query}
       onQuery={setQuery}
-      value={part.isNew ? NEW.key : part.agent?.id}
+      value={moving?.key ?? current}
+      disabled={action.pending}
       groups={[
         { rows: [NEW, NONE].filter(({ label }) => matches(query, label)) },
         {
@@ -187,17 +191,27 @@ function Change({
       ]}
       above={
         <>
-          <p className="said-part">{part.words}</p>
+          <p className="said-part" role="status">
+            {moving === undefined
+              ? part.words
+              : moving.to === "none"
+                ? "Taking it back…"
+                : `Moving to ${moving.label}…`}
+          </p>
           <Notice problem={action.problem} />
         </>
       }
-      onPick={({ key, to }) => {
-        if (key === (part.isNew ? NEW.key : part.agent?.id)) {
+      onPick={(row) => {
+        if (action.pending) {
+          return;
+        }
+        if (row.key === current) {
           close();
-        } else if (!action.pending) {
+        } else {
           void action
             .run(async () => {
-              await sendPartElsewhere(saying, at, part.agent?.id, to);
+              setTarget(row);
+              await sendPartElsewhere(saying, at, part.agent?.id, row.to);
               void refresh();
             })
             .then((done) => done && close());

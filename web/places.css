@@ -89,6 +89,12 @@ main > .place {
   font-size: var(--text-dense);
 }
 
+/* Bold is wider, and would push the others aside. */
+.app-links .place-link[aria-current] {
+  color: var(--semantic-color-text-primary);
+  font-weight: inherit;
+}
+
 .list .place-link {
   display: flex;
   min-block-size: 40px;
@@ -1126,10 +1132,6 @@ main > .place {
   text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.reply-line[data-begun] {
-  color: var(--semantic-color-text-primary);
 }
 
 .reply-box {

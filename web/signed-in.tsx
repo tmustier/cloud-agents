@@ -1,16 +1,16 @@
-import { parseSignedIn } from "../src/sign-in-view.ts";
+import { answers } from "./answers.ts";
+import { fileUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
 import { ServiceIcon } from "./connector-directory.tsx";
 import { timeOf } from "./days.ts";
-import { go } from "./hooks.ts";
+import { go, useAnswer } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
-import { useKept } from "./work-views.tsx";
 import type { Shown } from "./work-views.tsx";
 
 /** What a sign-in that an agent asked for allowed, and to whom. */
 export function SignedInShown(shown: Shown) {
-  const { view, problem } = useKept(shown, parseSignedIn);
+  const { value: view, problem } = useAnswer(answers.signedInView(fileUrl(shown.id, shown.shared)));
   if (view === undefined) {
     return problem === undefined ? <Loading what="sign-in" /> : <Notice problem={problem} />;
   }

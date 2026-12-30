@@ -6,13 +6,14 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
 import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
-import { useReadFor } from "./hooks.ts";
+import { useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { RepositoryPicker } from "./repository-picker.tsx";
-import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
+import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 import { Choices } from "./sharing.tsx";
 import { hasOthers, PROMPT_WARNING, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
 
@@ -32,7 +33,7 @@ export function Projects({
   projects: read,
   agents,
 }: {
-  projects: Read<Array<ProjectRow>>;
+  projects: Answered<Array<ProjectRow>>;
   agents: ReadonlyArray<AgentRow> | undefined;
 }) {
   const { sections } = useSections(agents);
@@ -41,7 +42,7 @@ export function Projects({
   const shares = hasOthers(useWorkspace());
   return (
     <>
-      <Unread of={read} />
+      <Notice problem={read.problem} />
       {projects !== undefined && (
         <Group
           label="Projects"
@@ -98,7 +99,7 @@ export function Projects({
 }
 
 function Affected({ project, removing = false }: { project: ProjectRow; removing?: boolean }) {
-  const { value, problem, refresh } = useReadFor(project.id, () => api.affectedAgents(project.id));
+  const { value, problem, refresh } = useAnswer(answers.agentsOf(project.id));
   const names = value?.slice(0, 10) ?? [];
   return (
     <div className="quiet">

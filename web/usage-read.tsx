@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import type { Problem } from "./problem.ts";
 import { Loading } from "./cloud.tsx";
-import type { Problem } from "./hooks.ts";
+
 import { Notice } from "./notice.tsx";
 
 /** What stands above a report until it is read, or when it can't be. */

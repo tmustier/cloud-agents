@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { canComeBack } from "./home-screen.tsx";
 import type { Directory } from "./api.ts";
@@ -16,12 +17,12 @@ import {
   ServerForm,
 } from "./connector-forms.tsx";
 import { isListed } from "./connector-rows.ts";
-import { go, useAction, useReadFor } from "./hooks.ts";
+import { go, useAction, useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { GitHub } from "./settings-keys.tsx";
+import { Act, Group, Item, ValueForm } from "./settings-part.tsx";
+import type { Answered } from "./question.ts";
 import { keepUnsentApp, unsentApp } from "./unsent-app.ts";
-import { Act, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
-import type { Read } from "./settings-part.tsx";
 
 // agent-default (not a user rule): 2026-12-27 — how soon a connection that is being made is looked at again.
 const AGAIN_MS = 2000;
@@ -77,9 +78,9 @@ export function Connections({
   directory: services,
   credentials,
 }: {
-  connectors: Read<Array<ConnectorStatusRow>>;
-  directory: Read<Directory>;
-  credentials: Read<Array<CredentialSummary>>;
+  connectors: Answered<Array<ConnectorStatusRow>>;
+  directory: Answered<Directory>;
+  credentials: Answered<Array<CredentialSummary>>;
 }) {
   const { value: rows, refresh } = connectors;
   const { value: directory = NO_SERVICES, problem: noDirectory } = services;
@@ -188,8 +189,7 @@ export function Connections({
 
   return (
     <>
-      <Unread of={connectors} />
-      <Notice problem={noDirectory ?? credentials.problem} />
+      <Notice problem={connectors.problem ?? noDirectory ?? credentials.problem} />
       {arrived !== null && rows?.some((row) => row.id === arrived && isConnected(row)) === true && (
         <p role="status">{names.get(arrived) ?? arrived} is connected. New agents can use it.</p>
       )}
@@ -352,6 +352,7 @@ function Manage({
   onClose: () => void;
 }) {
   const access = useAction();
+  const [requested, setRequested] = useState<ConnectorStatusRow["access"]>();
   const [isNaming, setNaming] = useState(false);
   const isBuiltIn = row.added === undefined;
   return (
@@ -359,8 +360,10 @@ function Manage({
       {!isBuiltIn && (
         <AccessPicker
           value={row.access}
+          saving={access.pending ? requested : undefined}
           onPick={(picked) =>
             void access.run(async () => {
+              setRequested(picked);
               await api.addConnector(row.id, { access: picked });
               await refresh();
             })
@@ -477,7 +480,7 @@ function Sender({
 
 /** The accounts one connection reaches, and signing in to one more. */
 function Accounts({ id, title }: { id: string; title: string }) {
-  const { value: accounts, problem, refresh } = useReadFor(id, () => api.accounts(id));
+  const { value: accounts, problem, refresh } = useAnswer(answers.accounts(id));
   const [added, setAdded] = useState<{ link: string; beside: number }>();
   const link = added !== undefined && accounts?.length === added.beside ? added.link : undefined;
   return (

@@ -1,8 +1,9 @@
 import { Button } from "@earendil-works/elanor-react";
+import { problemOf } from "./problem.ts";
+import type { Problem } from "./problem.ts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
-import { problemOf } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
+
 import { Notice } from "./notice.tsx";
 import { ownerSignal } from "./owner.ts";
 import { Group } from "./settings-part.tsx";

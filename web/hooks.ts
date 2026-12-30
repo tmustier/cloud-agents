@@ -24,6 +24,9 @@ import { isReading, whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { problemOf, stillShowing } from "./problem.ts";
+import type { Problem } from "./problem.ts";
+import type { Answered, Question } from "./question.ts";
 import { pageAt } from "../src/page-route.ts";
 import { arriveAt, placeAt, placePath } from "./places.ts";
 import type { Place } from "./places.ts";
@@ -383,40 +386,19 @@ export function useShown(onShown: (() => void) | undefined): void {
   }, [listening]);
 }
 
-export type Problem = {
-  text: string;
-  signedOut: boolean;
-  /** The way to the server failed or is slow, rather than what was asked of it. */
-  isConnection?: true;
-  /** What the page still shows in spite of it. */
-  showing?: string;
-};
-
-/** A problem with reading again what the page already shows. */
-export function stillShowing(problem: Problem, showing: string): Problem {
-  return { ...problem, text: problem.text.replace(/\.$/, ""), showing };
-}
-
-export function problemOf(error: unknown): Problem {
-  if (error instanceof Error && error.name === "SignedOut") {
-    return { text: error.message, signedOut: true };
-  }
-  if (error instanceof Error && error.name === "TimeoutError") {
-    return { text: "The server didn’t answer in time.", signedOut: false, isConnection: true };
-  }
-  if (error instanceof TypeError) {
-    return {
-      text: navigator.onLine === false ? "You’re offline." : "Can’t reach the server.",
-      signedOut: false,
-      isConnection: true,
-    };
-  }
-  return { text: error instanceof Error ? error.message : String(error), signedOut: false };
-}
-
-/** Reads once and when the page shows again, keeping the last answer or what was stored until then. */
-export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
-  return useReadFor(undefined, read, stored === undefined ? undefined : { stored });
+/** What the Worker answers to `question`: what is known already at once, and what is so now as soon as it says. */
+export function useAnswer<T>(question: Question<T>): Answered<T> {
+  const known = useSyncExternalStore(question.listen, question.known);
+  useShown(question.isFinal && known.problem === undefined ? undefined : question.again);
+  useEffect(() => {
+    const first = setTimeout(() => {
+      if (question.isFinal || isReading()) {
+        void question.look();
+      }
+    });
+    return () => clearTimeout(first);
+  }, [question]);
+  return { ...known, refresh: question.refresh };
 }
 
 /** Reads again when the resource `key` changes. An immutable resource only needs a retry after a failed read. */
