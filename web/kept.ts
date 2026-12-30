@@ -85,6 +85,7 @@ const hasDevice = (): boolean => typeof document !== "undefined";
 let notedAt = 0;
 type ListSession = { id: string; owner?: string };
 let session: ListSession | undefined;
+let onDevice = false;
 
 function sessionHere(): boolean {
   return session !== undefined && readJson<ListSession>(SESSION)?.id === session.id;
@@ -101,6 +102,7 @@ function startSession(owner: string | undefined): void {
   if (session === undefined || owner === undefined || session.owner !== owner) {
     session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
     writeJson(SESSION, session);
+    onDevice = sessionHere();
   }
 }
 
@@ -108,10 +110,20 @@ function startSession(owner: string | undefined): void {
 export function beginListRead(): void {
   if (session === undefined && hasDevice()) {
     session = readJson<ListSession>(SESSION);
+    onDevice = session !== undefined;
     if (session === undefined) {
       startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
     }
   }
+}
+
+/** A sign-out in another tab invalidates both a read in flight and the list already on screen. */
+export function stillSignedInHere(): boolean {
+  if (onDevice && !sessionHere()) {
+    forgetLocally();
+    return false;
+  }
+  return true;
 }
 
 /** Notes that the Worker just answered whoever is signed in, which is what the device may keep something for. */
@@ -227,6 +239,11 @@ if (typeof document !== "undefined") {
     }
   });
   window.addEventListener("pagehide", flushChats);
+  window.addEventListener("storage", ({ key }) => {
+    if (key === SESSION || key === null) {
+      stillSignedInHere();
+    }
+  });
 }
 
 function ensureBoot(): void {
@@ -238,6 +255,7 @@ function ensureBoot(): void {
     clearDevice();
   }
   session = readJson<ListSession>(SESSION);
+  onDevice = session !== undefined;
   const element = document.querySelector("#boot");
   if (element === null) {
     return;
@@ -655,6 +673,14 @@ export const onForget = (forget: () => void): Set<() => void> => forgets.add(for
 
 /** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
+  forgetLocally();
+  if (hasDevice()) {
+    clearDevice();
+  }
+  forgetSavedDrafts();
+}
+
+function forgetLocally(): void {
   dropWarm();
   for (const forget of forgets) {
     forget();
@@ -666,6 +692,7 @@ export function forgetAll(): void {
   wanted = [];
   savedList = undefined;
   session = undefined;
+  onDevice = false;
   changedListAt = undefined;
   readDeviceList = true;
   knownBills = undefined;
@@ -675,10 +702,6 @@ export function forgetAll(): void {
   chats.clear();
   chatVersions.clear();
   notedAt = 0;
-  if (hasDevice()) {
-    clearDevice();
-  }
-  forgetSavedDrafts();
 }
 
 /** Clears cached chats after reading a timeline event when another tab or action needs it. */
