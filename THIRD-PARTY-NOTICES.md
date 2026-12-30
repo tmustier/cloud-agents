@@ -19,7 +19,7 @@ Anthropic, OpenAI, Google, xAI, or any third-party service shown in the connecto
 
 ### pi-roam-computer-use (MIT)
 
-- **Where:** `clients/pi-roam/desktop-{zoom,two-fingers,trackpad}.ts`
+- **Where:** `clients/pi-roam/shared/desktop-{zoom,two-fingers,trackpad}.ts`
 - **Source:** https://github.com/badlogic/pi-roam-computer-use
 - **Copyright:** Copyright (c) 2026 Mario Zechner — MIT License.
 
@@ -46,7 +46,7 @@ Anthropic, OpenAI, Google, xAI, or any third-party service shown in the connecto
 
 ### Google Material Symbols (Apache 2.0)
 
-- **Where:** `clients/pi-roam/cloud-mark.ts` (and transitively via `@earendil-works/elanor-icons-react`)
+- **Where:** `clients/pi-roam/cloud-coding/cloud-mark.ts` (and transitively via `@earendil-works/elanor-icons-react`)
 - **Source:** https://github.com/google/material-design-icons
 - **Licence:** Apache License 2.0 (Copyright Google LLC).
 

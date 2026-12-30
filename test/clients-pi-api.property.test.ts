@@ -1,7 +1,7 @@
 import { rejects } from "node:assert/strict";
 import { expect, it } from "vite-plus/test";
-import { workerApi } from "../clients/pi-roam/worker-api.ts";
-import type { WorkerList } from "../clients/pi-roam/worker-api.ts";
+import { workerApi } from "../clients/pi-roam/cloud/worker-api.ts";
+import type { WorkerList } from "../clients/pi-roam/cloud/worker-api.ts";
 import { readAskingCall } from "../src/approvals.ts";
 import { parseJsonObject } from "../src/parse.ts";
 import { fc } from "./property.ts";

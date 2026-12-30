@@ -3,10 +3,10 @@ import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { ReplyChips } from "../reply-chips.tsx";
-import { QuestionForm } from "../request-forms.tsx";
-import type { QuestionInput } from "../requests.ts";
-import { useSeen } from "../watch-chips.tsx";
+import { QuestionForm } from "../cloud/request-forms.tsx";
+import type { QuestionInput } from "../cloud/requests.ts";
+import { ReplyChips } from "../cloud-coding/reply-chips.tsx";
+import { useSeen } from "../cloud-coding/watch-chips.tsx";
 
 const input: QuestionInput = {
 	agent: "a1",

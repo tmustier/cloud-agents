@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
-import { Approvals } from "../approvals.tsx";
+import { Approvals } from "../cloud/approvals.tsx";
+import { Approvals as ApprovalsOfAnyPlugin } from "../cloud/contract.web.ts";
+import cloudPage from "../cloud/web.tsx";
+import { WatchChips } from "../cloud-coding/watch-chips.tsx";
 import { moment } from "../shared/schedule-label.ts";
-import { WatchChips } from "../watch-chips.tsx";
 
 const approval = {
 	agentId: "a",
@@ -155,4 +157,18 @@ it("offers the chat and refusal, never approval, for an id alone or a partial dr
 	assert.ok(no);
 	await page.user.click(no);
 	assert.deepEqual(calls, [{ key: "k", agentId: "a", taskId: "0", allow: false }]);
+});
+
+it("draws the calls that wait for a plugin that knows only the contract's token", async () => {
+	const page = await componentPage({ facets: [{ name: "tmustier.cloud", facet: cloudPage }] });
+	const decided: object[] = [];
+	const use = {
+		decide: async (input: object) => {
+			decided.push(input);
+			return null;
+		},
+	};
+	page.render(<ApprovalsOfAnyPlugin use={use} approvals={[approval]} />);
+	await page.user.click(await page.screen.findByRole("button", { name: "Approve: send_email" }));
+	await waitFor(() => assert.equal(decided.length, 1));
 });

@@ -1,12 +1,23 @@
 {
 	"name": "tmustier-cloud",
-	"version": "0.22.0",
+	"version": "0.23.0",
+	"description": "Cloud agents in Pi Roam: a core plugin without a screen of its own, a look for Pi's coding app, and what both share with the cloud-agents Worker and page.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
 	"license": "MIT",
 	"type": "module",
+	"chord": {
+		"plugins": [
+			"cloud",
+			"cloud-coding"
+		]
+	},
 	"exports": {
-		"./contract": "./contract.ts",
-		"./contract.web": "./contract.web.ts",
-		"./requests": "./requests.ts"
+		"./contract": "./cloud/contract.ts",
+		"./contract.web": "./cloud/contract.web.ts",
+		"./requests": "./cloud/requests.ts",
+		"./shared/*": "./shared/*.ts"
 	},
 	"engines": {
 		"node": ">=26.15.1"
@@ -26,7 +37,7 @@
 	"scripts": {
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\" \"shared/test/*.test.ts\" \"cloud/test/*.test.ts\" \"cloud-coding/test/*.test.ts\"",
 		"test:page": "node test/page.ts"
 	},
 	"dependencies": {

@@ -423,7 +423,7 @@ const PI_SESSION_CHECK_MS = 15_000;
 const PI_IDLE_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
 const NEW_CALL_CHAIN_MS = 10_000;
-// Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
+// Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.

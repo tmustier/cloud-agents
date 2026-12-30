@@ -6,12 +6,12 @@ import {
   piHost,
   sessionOf,
   Things,
-} from "../clients/pi-roam/test/property-host.ts";
-import { archiveOf } from "../clients/pi-roam/archive-rows.ts";
-import { ArchiveSync } from "../clients/pi-roam/cloud-archive.ts";
-import { SessionList } from "../clients/pi-roam/session-list.ts";
-import { HERE, PlacementStore } from "../clients/pi-roam/placements.ts";
-import type { Placement } from "../clients/pi-roam/placements.ts";
+} from "../clients/pi-roam/cloud/test/property-host.ts";
+import { archiveOf } from "../clients/pi-roam/cloud-coding/archive-rows.ts";
+import { ArchiveSync } from "../clients/pi-roam/cloud/cloud-archive.ts";
+import { SessionList } from "../clients/pi-roam/cloud/session-list.ts";
+import { HERE, PlacementStore } from "../clients/pi-roam/cloud/placements.ts";
+import type { Placement } from "../clients/pi-roam/cloud/placements.ts";
 import { fc } from "./property.ts";
 
 const sessions = ["a", "b", "c"].map((n) => ids.session(`01a29e82-ee51-77d1-a846-da127078d74${n}`));

@@ -1,7 +1,7 @@
-import { relayEnds } from "../clients/pi-roam/test/relay-ends.ts";
+import { relayEnds } from "../clients/pi-roam/cloud/test/relay-ends.ts";
 import { expect, it } from "vite-plus/test";
-import { configurePi, context, piHost } from "../clients/pi-roam/test/property-host.ts";
-import { relay } from "../clients/pi-roam/socket-relay.ts";
+import { configurePi, context, piHost } from "../clients/pi-roam/cloud/test/property-host.ts";
+import { relay } from "../clients/pi-roam/cloud/socket-relay.ts";
 import { fc } from "./property.ts";
 
 const packet = fc.record({

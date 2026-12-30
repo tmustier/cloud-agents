@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "tmustier.cloudcoding",
+	"version": "0.23.0",
+	"title": "Cloud agents in Coding",
+	"description": "How cloud agents look in Pi's coding app: cards for their tools, likely replies, what they watch, a desktop pane, the archive and a mark on their rows.",
+	"icon": "cloud",
+	"requires": ["tmustier.cloud"]
+}

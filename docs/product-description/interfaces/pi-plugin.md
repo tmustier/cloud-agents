@@ -12,7 +12,7 @@ Three differences matter. “Archive” follows the agent’s family; if the Wor
 
 `agent-groups.ts`, `agent-tree.ts`, `agent-landing.ts` and most of `chat-model.ts` live in the plugin’s folder, shared with the web page; the plugin itself has no separate list or chat screen.
 
-Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/CHANGELOG.md`, `clients/pi-roam/README.md`.
+Source: `clients/pi-roam/cloud-coding/web.tsx`, `clients/pi-roam/cloud/CHANGELOG.md`, `clients/pi-roam/cloud/README.md`.
 
 ## The simple case
 
@@ -46,7 +46,7 @@ Who may do what is Pi’s role on the connection: a Viewer gets “Read”, a Pa
 
 There is no Disconnect. In the start screen’s “Where it runs” dropdown, “Cloud” is disabled until the connection has a URL and token. This isn’t a live check: a token may have been revoked, or the Worker may be down.
 
-Source: `clients/pi-roam/connection-settings.tsx`, `clients/pi-roam/server.ts`, `clients/pi-roam/connection.ts`, `clients/pi-roam/worker-api.ts`, `clients/pi-roam/contract.ts`.
+Source: `clients/pi-roam/cloud/connection-settings.tsx`, `clients/pi-roam/cloud/server.ts`, `clients/pi-roam/cloud/connection.ts`, `clients/pi-roam/cloud/worker-api.ts`, `clients/pi-roam/cloud/contract.ts`.
 
 ### How agents become Pi sessions
 
@@ -87,7 +87,7 @@ stateDiagram-v2
 
 Where a session runs is settled once. Choosing another machine later does not move it.
 
-Source: `clients/pi-roam/session-list.ts`, `clients/pi-roam/shared/agent-tree.ts`, `clients/pi-roam/cloud-sessions.ts`, `clients/pi-roam/placements.ts`, `clients/pi-roam/cloud-paths.ts`, `clients/pi-roam/worker-api.ts`, `src/index.ts`, `src/agent.ts`.
+Source: `clients/pi-roam/cloud/session-list.ts`, `clients/pi-roam/shared/agent-tree.ts`, `clients/pi-roam/cloud/cloud-sessions.ts`, `clients/pi-roam/cloud/placements.ts`, `clients/pi-roam/cloud/cloud-paths.ts`, `clients/pi-roam/cloud/worker-api.ts`, `src/index.ts`, `src/agent.ts`.
 
 ### The 60-second look
 
@@ -99,7 +99,7 @@ The look never renames a session, never removes one whose agent has gone, and ne
 
 > Technical note: the Worker checks for quiet families periodically when serving lists (`Control.pageList`, 60 s). A running Pi can keep that check active without a browser open.
 
-Source: `clients/pi-roam/session-list.ts`, `clients/pi-roam/pause.ts`, `src/control.ts`.
+Source: `clients/pi-roam/cloud/session-list.ts`, `clients/pi-roam/cloud/pause.ts`, `src/control.ts`.
 
 ### Archive and restore, both ways
 
@@ -146,7 +146,7 @@ stateDiagram-v2
     F --> A : the next look restores the session
 ```
 
-Source: `clients/pi-roam/cloud-archive.ts`, `clients/pi-roam/session-list.ts`, `clients/pi-roam/cloud-sessions.ts`, `clients/pi-roam/archive-section.tsx`, `clients/pi-roam/archive-rows.ts`.
+Source: `clients/pi-roam/cloud/cloud-archive.ts`, `clients/pi-roam/cloud/session-list.ts`, `clients/pi-roam/cloud/cloud-sessions.ts`, `clients/pi-roam/cloud-coding/archive-section.tsx`, `clients/pi-roam/cloud-coding/archive-rows.ts`.
 
 ### Starting an agent from Pi
 
@@ -163,7 +163,7 @@ Pi’s agents and other plugins start agents through the plugin instead (`start(
 
 > Technical note: the “Where it runs” control has no API of Pi’s to stand on. It finds Pi’s own “Change location…” command in the page, runs it to get Pi’s location page, and re-reads it whenever the sentence above the message box changes. If Pi changes that command the control renders nothing.
 
-Source: `clients/pi-roam/start-where.tsx`, `clients/pi-roam/cloud-machine.ts`, `clients/pi-roam/cloud-sessions.ts`, `clients/pi-roam/cloud-paths.ts`, `clients/pi-roam/server.ts`, `clients/pi-roam/worker.ts`, `src/pi-session/session-host.ts`.
+Source: `clients/pi-roam/cloud-coding/start-where.tsx`, `clients/pi-roam/cloud/cloud-machine.ts`, `clients/pi-roam/cloud/cloud-sessions.ts`, `clients/pi-roam/cloud/cloud-paths.ts`, `clients/pi-roam/cloud/server.ts`, `clients/pi-roam/cloud/worker.ts`, `src/pi-session/session-host.ts`.
 
 ### What a cloud session shows
 
@@ -207,7 +207,7 @@ What Pi shows and the page does not: “Stopped” with a stop icon under a stop
 
 **The model shown.** Pi’s pickers show Pi’s setting for the session. For a session made for an agent started elsewhere, the plugin picks Pi’s name for the agent’s model if Pi offers it and otherwise the first model Pi offers; the agent keeps its own model either way. Changing the model or thinking in Pi changes the agent’s. A change made elsewhere is shown in Pi if Pi offers that model through the same provider; “whoever chose last wins”. Context, cache and cost under the box are Pi’s own, for this conversation.
 
-Source: `clients/pi-roam/cloud-message.tsx`, `clients/pi-roam/chat-rows.tsx`, `clients/pi-roam/shared/chat-model.ts`, `clients/pi-roam/shared/reaction.ts`, `clients/pi-roam/pictures.tsx`, `clients/pi-roam/approvals.tsx`, `clients/pi-roam/shared/letter.ts`, `clients/pi-roam/watch-chips.tsx`, `clients/pi-roam/shared/watch-label.ts`, `clients/pi-roam/shared/schedule-label.ts`, `clients/pi-roam/fresh-list.ts`, `clients/pi-roam/in-cloud.tsx`, `clients/pi-roam/tool-cards.tsx`, `clients/pi-roam/request-forms.tsx`, `clients/pi-roam/requests.ts`, `clients/pi-roam/cloud-requests.ts`, `clients/pi-roam/waiting-requests.tsx`, `clients/pi-roam/reply-chips.tsx`, `clients/pi-roam/sent-view.tsx`, `clients/pi-roam/file-route.ts`, `src/pi-session/session-host.ts`, `src/pi-session/input.ts`, `src/agent.ts`.
+Source: `clients/pi-roam/cloud-coding/cloud-message.tsx`, `clients/pi-roam/cloud-coding/chat-rows.tsx`, `clients/pi-roam/shared/chat-model.ts`, `clients/pi-roam/shared/reaction.ts`, `clients/pi-roam/cloud-coding/pictures.tsx`, `clients/pi-roam/cloud/approvals.tsx`, `clients/pi-roam/shared/letter.ts`, `clients/pi-roam/cloud-coding/watch-chips.tsx`, `clients/pi-roam/shared/watch-label.ts`, `clients/pi-roam/shared/schedule-label.ts`, `clients/pi-roam/cloud-coding/fresh-list.ts`, `clients/pi-roam/cloud/in-cloud.tsx`, `clients/pi-roam/cloud-coding/tool-cards.tsx`, `clients/pi-roam/cloud/request-forms.tsx`, `clients/pi-roam/cloud/requests.ts`, `clients/pi-roam/cloud/cloud-requests.ts`, `clients/pi-roam/cloud/waiting-requests.tsx`, `clients/pi-roam/cloud-coding/reply-chips.tsx`, `clients/pi-roam/cloud-coding/sent-view.tsx`, `clients/pi-roam/cloud/file-route.ts`, `src/pi-session/session-host.ts`, `src/pi-session/input.ts`, `src/agent.ts`.
 
 ### The agents list inside Pi
 
@@ -219,9 +219,9 @@ There is none of the plugin’s. Pi’s own session list shows cloud sessions am
 - **Tree:** none. Children are rows like any other.
 - **Search:** Pi’s “Search” over Pi’s sessions.
 
-The plugin’s contract (`tmustier-cloud/contract`) exposes every agent’s row (`status`, `activity`, `needsYou`, `replies`, `unread`, `saidThrough`, `pendingApprovals`, `repo`, `parentId`, `watches`, `schedules`, `usageCost`, `pinned`, `target`, times, sharing) and `send`, `seen`, `stop` and the rest so another Pi plugin can build custom list views on top of it (`clients/pi-roam/docs/extending.md`). The contract’s row has no project, portals, landings, `askedAt` or `seenAt`.
+The plugin’s contract (`tmustier-cloud/contract`) exposes every agent’s row (`status`, `activity`, `needsYou`, `replies`, `unread`, `saidThrough`, `pendingApprovals`, `repo`, `parentId`, `watches`, `schedules`, `usageCost`, `pinned`, `target`, times, sharing) and `send`, `seen`, `stop` and the rest so another Pi plugin can build custom list views on top of it (`clients/pi-roam/cloud/docs/extending.md`). The contract’s row has no project, portals, landings, `askedAt` or `seenAt`.
 
-Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/cloud-mark.ts`, `clients/pi-roam/contract.ts`, `clients/pi-roam/shared/agent-row.ts`, `clients/pi-roam/messages.ts`.
+Source: `clients/pi-roam/cloud-coding/web.tsx`, `clients/pi-roam/cloud-coding/cloud-mark.ts`, `clients/pi-roam/cloud/contract.ts`, `clients/pi-roam/shared/agent-row.ts`, `clients/pi-roam/cloud-coding/messages.ts`.
 
 ### Sandboxes, machines, the desktop, terminals
 
@@ -230,7 +230,7 @@ Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/cloud-mark.ts`, `clients/pi-
 - **Desktop.** “Desktop” in the window’s bar while a cloud session shows opens a pane beside the chat: a canvas, a status line (“Starting the desktop…”, “Connecting again…”, “Trying again: *why*”, “This browser can’t show it. Use a current Chrome, Edge or Safari.”), and a “Keyboard” button, disabled until live. Opening it starts the sandbox’s desktop (up to 90 s). The picture goes from the Worker through Pi’s server to the page so the token stays on Pi’s machine; a viewer more than 4 MiB behind is dropped and reconnects. On a phone, a tap clicks where you tap and asks for the keyboard on recognised Chrome text fields, one finger scrolls, two zoom, and paste sends text directly without putting it on the sandbox clipboard. On a session that is not in the cloud the pane says “This session has no cloud desktop.”
 - **The agent’s own tools.** A cloud session’s own agent gets the cloud agent’s tools (`bash`, `agent_start`, `schedule`, …), not Pi’s widgets, documents or canvas.
 
-Source: `clients/pi-roam/cloud-machine.ts`, `clients/pi-roam/sandboxes.ts`, `clients/pi-roam/cloud-repositories.ts`, `clients/pi-roam/desktop-pane.tsx`, `clients/pi-roam/shared/desktop-session.ts`, `clients/pi-roam/shared/desktop-keyboard.ts`, `clients/pi-roam/shared/desktop-fields.ts`, `clients/pi-roam/socket-relay.ts`.
+Source: `clients/pi-roam/cloud/cloud-machine.ts`, `clients/pi-roam/cloud/sandboxes.ts`, `clients/pi-roam/cloud/cloud-repositories.ts`, `clients/pi-roam/cloud-coding/desktop-pane.tsx`, `clients/pi-roam/shared/desktop-session.ts`, `clients/pi-roam/shared/desktop-keyboard.ts`, `clients/pi-roam/shared/desktop-fields.ts`, `clients/pi-roam/cloud/socket-relay.ts`.
 
 ### What Pi can do that the page cannot, and the reverse
 
@@ -320,7 +320,7 @@ Steps and the answer stream into Pi’s transcript. The row shows the working ma
 
 The answer is there; the row shows the time again, and a blue dot if the session was not open. Nothing in Pi says whether the answer asks something. On the Worker the run is judged and may alert Slack and push as for any owed run; Pi takes no part. The Worker’s *seen through* is not moved by reading in Pi, so the page still shows it unread and needing you.
 
-Source: `src/agent.ts` (`#connectPi`, `#runAsked`, `#nameFromMessage`, `#piSessionWorks`), `src/pi-session/session-host.ts` (`submit`), `clients/pi-roam/cloud-sessions.ts`.
+Source: `src/agent.ts` (`#connectPi`, `#runAsked`, `#nameFromMessage`, `#piSessionWorks`), `src/pi-session/session-host.ts` (`submit`), `clients/pi-roam/cloud/cloud-sessions.ts`.
 
 ## Variants
 
