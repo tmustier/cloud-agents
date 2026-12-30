@@ -27,6 +27,7 @@ import {
 import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
+import { pictureSize } from "../src/picture-size.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -709,6 +710,43 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("GET", "/api/logins")).status).toBe(200);
     expect((await api("GET", "/api/tokens")).status).toBe(403);
   });
+
+  it(
+    "cuts a still from a recording, and has none for a file that Cloudflare can't read",
+    smoke,
+    async ({ expect }) => {
+      const sent = async (name: string, type: string, body: Uint8Array<ArrayBuffer>) => {
+        const answer = await fetch(`${workerUrl}/files?name=${name}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${apiToken}`, "content-type": type },
+          body,
+        });
+        expect(answer.status).toBe(201);
+        const file: unknown = await answer.json();
+        return fetch(
+          `${workerUrl}/files/${isJsonObject(file) ? String(file["id"]) : ""}?as=still`,
+          {
+            headers: { authorization: `Bearer ${apiToken}` },
+          },
+        );
+      };
+      const film = new Uint8Array(readFileSync(join(ROOT, "scripts/preview-films/after.mp4")));
+      const still = await sent("film.mp4", "video/mp4", film);
+      expect([still.status, still.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+      expect(pictureSize(new Uint8Array(await still.arrayBuffer()), "image/jpeg")).toEqual({
+        width: 402,
+        height: 874,
+      });
+      const text = new TextEncoder().encode("not a film");
+      for (const [name, type] of [
+        ["film.webm", "video/webm"],
+        ["broken.mp4", "video/mp4"],
+        ["notes.txt", "text/plain"],
+      ] as const) {
+        expect([name, (await sent(name, type, text)).status]).toEqual([name, 404]);
+      }
+    },
+  );
 
   it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
