@@ -10,6 +10,7 @@ import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
 import { testWorkers } from "./scripts/test-workers.ts";
 import { runtimeAssets } from "./scripts/guest-packages.ts";
+import { guestSkills } from "./scripts/guest-skills.ts";
 import { sailboxPackages } from "./scripts/sailbox-packages.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
@@ -189,6 +190,20 @@ export default defineConfig((run) => ({
   plugins: [
     narrowUpsert,
     reader,
+    {
+      name: "guest-skills",
+      apply: (_config, { command, mode }) => command === "build" && mode !== "offline",
+      configEnvironment(name) {
+        if (name === "client") {
+          return;
+        }
+        return {
+          define: {
+            GUEST_SKILLS: JSON.stringify(guestSkills(join(import.meta.dirname, "container"))),
+          },
+        };
+      },
+    },
     {
       name: "linux-daemon",
       apply: "build",
