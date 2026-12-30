@@ -1,4 +1,4 @@
-import { EDGE, fluffOf } from "./cloud-shape";
+import { EDGE, fluffOf } from "./cloud-shape.ts";
 
 export type SignInEnd = {
   worked: boolean;
