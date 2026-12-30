@@ -35,6 +35,7 @@ export function guestSkills(context: string, browser = false) {
             "scripts/guest-browser/agent-browser",
             "scripts/guest-browser/ensure-guest-browser",
             "scripts/install-browser.sh",
+            "scripts/install-guest-runtime.sh",
             "src/browser-parts.json",
           ]
         : []),

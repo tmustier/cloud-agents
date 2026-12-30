@@ -79,8 +79,9 @@ if (seed !== undefined) {
 }
 
 // Bombadil starts its DevTools deadline at spawn, before a first-use Chrome download can finish.
-if (process.env.CHROME_PATH) {
-  execFileSync(process.env.CHROME_PATH, ["--version"], { stdio: "inherit" });
+const chrome = process.env.CHROME_PATH ?? "/usr/bin/google-chrome";
+if (existsSync(chrome)) {
+  execFileSync(chrome, ["--version"], { stdio: "inherit" });
 }
 const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");

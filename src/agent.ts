@@ -3,7 +3,6 @@ import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
 import { prepareStop, recordStop } from "./agent-stop.ts";
 import { finishRetry, prepareRetry } from "./agent-retry-now.ts";
-import { SKILLS_SHA256, skillsArchive } from "./remote-skills";
 import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
@@ -826,7 +825,6 @@ export class Agent extends DurableObject<Env> {
             ctx.storage.kv.delete(key);
           }
         },
-        skills: { digest: SKILLS_SHA256, archive: skillsArchive },
         daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
       };
       return provider === "sailbox"

@@ -5,6 +5,7 @@ import guestProxy from "./guest-proxy.py?raw";
 import { serveGuestNetwork } from "./guest-network";
 import type { GuestAddress } from "./sandbox-machine";
 import { GuestBudget } from "./guest-budget";
+import { ensureGuestRuntime } from "./remote-skills";
 
 type Scope = { owner: string; agentId: string; allowedDomains?: ReadonlyArray<string> };
 
@@ -45,6 +46,8 @@ export class GuestRelay extends DurableObject<Env> {
         id,
         request: new Request(`https://guest.internal${path}`, init),
       });
+    const run = provider === "sailbox" ? sailboxExec : e2bExec;
+    await ensureGuestRuntime((argv, options) => run(request, argv, options));
     const argv = ["python3", "-I", "-c", guestProxy];
     const options = { cwd: "/", stdin: "pipe", stderr: "ignore" } as const;
     const process =
