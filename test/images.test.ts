@@ -666,6 +666,11 @@ describe("readImagesSafely", () => {
       ),
       fauxToolCall(
         "read",
+        { path, region: { x: 2000, y: 500, width: 27, height: 2 } },
+        { id: "edge" },
+      ),
+      fauxToolCall(
+        "read",
         { path, region: { x: 2002, y: 500, width: 1, height: 1 } },
         { id: "outside" },
       ),
@@ -694,7 +699,15 @@ describe("readImagesSafely", () => {
     expect(crop.readUInt32BE(16)).toBe(1);
     const start = crop.indexOf("IDAT") + 4;
     expect([...inflateSync(crop.subarray(start))]).toEqual([0, 255, 0, 0]);
+    const edge = bytes("edge");
+    expect(JSON.stringify(result("edge"))).toMatch(/Clipped.*2x1.*2002x501.*2000,500/);
+    expect(edge.readUInt32BE(16)).toBe(2);
+    expect(edge.readUInt32BE(20)).toBe(1);
+    expect([...inflateSync(edge.subarray(edge.indexOf("IDAT") + 4))]).toEqual([
+      0, 255, 0, 0, 0, 0, 0,
+    ]);
     expect(result("outside")?.isError).toBe(true);
+    expect(JSON.stringify(result("too-wide"))).toMatch(/overlap.*region=/i);
     expect(result("too-wide")?.isError).toBe(true);
   });
 
