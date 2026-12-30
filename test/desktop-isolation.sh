@@ -28,7 +28,17 @@ startup)
   wait "$first"
   check
   old=$pid
-  desktop >/dev/null
+  mkdir "$other/bin"
+  cat >"$other/bin/python3" <<'SH'
+#!/bin/sh
+echo "$*" >> "$checks"
+exec /usr/bin/python3 "$@"
+SH
+  printf '#!/bin/sh\nexit 1\n' >"$other/bin/npm"
+  chmod +x "$other/bin/"*
+  BASH_ENV= checks="$other/checks" PATH="$other/bin:$PATH" agent-browser get url >/dev/null
+  [[ $(wc -l < "$other/checks") == 1 ]]
+  grep -q 'desktop-chrome.py ready ' "$other/checks"
   check
   [[ "$pid" == "$old" ]]
   mkdir "$other/stale"

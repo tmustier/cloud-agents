@@ -1701,7 +1701,7 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
-              received={fresh || problem !== undefined ? received : undefined}
+              received={fresh ? received : undefined}
               model={picked === undefined ? model : undefined}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
@@ -1822,33 +1822,33 @@ export function Chat({
             />
           </Suspense>
         )}
-        {sharing && agent !== undefined && (
-          <ShareDialog
-            sharing={agent.sharing ?? "private"}
-            onClose={() => setSharing(false)}
-            onShare={(next) => act(() => api.share(id, next))}
-          />
-        )}
-        {moving && agent !== undefined && (
-          <MoveDialog
-            agent={id}
-            current={agent.project?.id}
-            workspace={workspace}
-            onMoved={refresh}
-            onClose={() => setMoving(false)}
-          />
-        )}
-        {renaming && agent !== undefined && (
-          <Rename
-            name={agent.name}
-            onClose={() => setRenaming(false)}
-            onRename={async (name) => {
-              await api.rename(id, name);
-              await refresh();
-            }}
-          />
-        )}
       </section>
+      {sharing && agent !== undefined && (
+        <ShareDialog
+          sharing={agent.sharing ?? "private"}
+          onClose={() => setSharing(false)}
+          onShare={(next) => act(() => api.share(id, next))}
+        />
+      )}
+      {moving && agent !== undefined && (
+        <MoveDialog
+          agent={id}
+          current={agent.project?.id}
+          workspace={workspace}
+          onMoved={refresh}
+          onClose={() => setMoving(false)}
+        />
+      )}
+      {renaming && agent !== undefined && (
+        <Rename
+          name={agent.name}
+          onClose={() => setRenaming(false)}
+          onRename={async (name) => {
+            await api.rename(id, name);
+            await refresh();
+          }}
+        />
+      )}
       {choosingProfile && (
         <ProfileDialog
           agent={id}

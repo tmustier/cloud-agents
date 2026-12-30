@@ -18,6 +18,7 @@ const TAP_MS = 190;
 const CHARGE_PER_S = 1.25;
 const SQUISH_AT = 0.18;
 const TREMBLE_AT = 0.72;
+const TREMBLE_RAD_PER_MS = 0.085;
 const RING_AT = 0.15;
 
 // agent-default (not a user rule): 2026-12-30 — how much the cloud flattens and widens under a full press, and how springy the pop back is.
@@ -143,6 +144,7 @@ export class HeroPuff {
       return;
     }
     press.last = { x: event.clientX, y: event.clientY };
+    this.#run();
     if (
       !press.moved &&
       Math.hypot(press.last.x - press.start.x, press.last.y - press.start.y) >= SLOP
@@ -219,25 +221,48 @@ export class HeroPuff {
     if (press !== undefined) {
       const dx = press.last.x - press.start.x;
       const dy = press.last.y - press.start.y;
+      const wasFull = this.#charge === 1;
       this.#charge = Math.min(1, this.#charge + dt * CHARGE_PER_S);
+      const isFull = this.#charge === 1;
+      if (isFull && !wasFull) {
+        const shiver = this.#button()?.animate([{ translate: "-0.5px" }, { translate: "0.5px" }], {
+          duration: Math.PI / TREMBLE_RAD_PER_MS,
+          direction: "alternate",
+          easing: "ease-in-out",
+          iterations: Infinity,
+        });
+        press.over.signal.addEventListener("abort", () => shiver?.cancel());
+      }
       const damp = 1 - Math.exp(-dt * 18);
+      let settled = isFull;
+      // agent-default (not a user rule): 2026-12-30 — settle within half the last decimal place drawn for that transform.
+      const follow = (value: number, target: number, precision = 0.005) => {
+        const next = value + (target - value) * damp;
+        if (Math.abs(target - next) < precision) {
+          return target;
+        }
+        settled = false;
+        return next;
+      };
       const tremble =
-        this.#charge > TREMBLE_AT
-          ? Math.sin(now * 0.085) * 2.2 * ((this.#charge - TREMBLE_AT) / (1 - TREMBLE_AT))
+        this.#charge > TREMBLE_AT && !isFull
+          ? Math.sin(now * TREMBLE_RAD_PER_MS) *
+            2.2 *
+            ((this.#charge - TREMBLE_AT) / (1 - TREMBLE_AT))
           : 0;
       const targetX = clamp(dx * 0.22, -ROLL_PX, ROLL_PX) + tremble;
       const sink = this.#isBehindCard() ? SINK_CARD_PX : SINK_CLEAR_PX;
       const targetY = sink * this.#charge + clamp(dy * 0.14, -8, 14);
-      this.#x += (targetX - this.#x) * damp;
-      this.#y += (targetY - this.#y) * damp;
+      this.#x = follow(this.#x, targetX);
+      this.#y = follow(this.#y, targetY);
       this.#vx = 0;
       this.#vy = 0;
-      this.#sx += (1 + SQUISH_X * this.#charge - this.#sx) * damp;
-      this.#sy += (1 - SQUISH_Y * this.#charge - this.#sy) * damp;
+      this.#sx = follow(this.#sx, 1 + SQUISH_X * this.#charge, 0.0005);
+      this.#sy = follow(this.#sy, 1 - SQUISH_Y * this.#charge, 0.0005);
       this.#vsx = 0;
       this.#vsy = 0;
-      this.#skew += (clamp(dx * 0.08, -SKEW_DEG, SKEW_DEG) - this.#skew) * damp;
-      this.#rot += (clamp(dx * 0.06, -ROT_DEG, ROT_DEG) - this.#rot) * damp;
+      this.#skew = follow(this.#skew, clamp(dx * 0.08, -SKEW_DEG, SKEW_DEG));
+      this.#rot = follow(this.#rot, clamp(dx * 0.06, -ROT_DEG, ROT_DEG));
       this.#vrot = 0;
       this.#hero.style.setProperty("--look-x", clamp(dx / 80, -0.8, 0.8).toFixed(2));
       this.#hero.style.setProperty("--look-y", (0.28 * this.#charge).toFixed(2));
@@ -245,7 +270,7 @@ export class HeroPuff {
         this.#setPhase("squish");
       }
       this.#draw();
-      this.#frame = requestAnimationFrame(this.#step);
+      this.#frame = settled ? undefined : requestAnimationFrame(this.#step);
       return;
     }
 

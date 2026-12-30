@@ -31,7 +31,23 @@ const LOGOS = {
 type Logo = keyof typeof LOGOS;
 /** Those that offer the models of others. */
 type Shop = "opencode" | "openrouter";
-type Maker = Exclude<Logo, Shop>;
+export type Maker = Exclude<Logo, Shop>;
+
+export const MAKER_LABELS: Readonly<Record<Maker, string>> = {
+  claude: "Claude",
+  openai: "GPT",
+  antigravity: "Gemini",
+  google: "Google",
+  grok: "Grok",
+  deepseek: "DeepSeek",
+  mistral: "Mistral",
+  qwen: "Qwen",
+  kimi: "Kimi",
+  zai: "GLM",
+  minimax: "MiniMax",
+  meta: "Meta",
+  nvidia: "NVIDIA",
+};
 
 /** In this order, as a model made from another's has both names: DeepSeek R1 Distill Llama, Llama Nemotron. */
 const NAMES: ReadonlyArray<readonly [RegExp, Maker]> = [

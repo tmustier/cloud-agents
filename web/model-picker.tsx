@@ -4,11 +4,11 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
 import { MakerLogo } from "./maker-logo.tsx";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
-import { byUsageThenName, mainPicks, orderOlder, usageFrom } from "./model-order.ts";
+import { byUsageThenName, groupByMaker, mainPicks, orderOlder, usageFrom } from "./model-order.ts";
 import type { Choice, UsedAgent } from "./model-order.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { Picker, PickList, useClosePicker } from "./picker.tsx";
@@ -36,8 +36,6 @@ const modeOf = ({ thinking, speed }: Choice) =>
     .join(" · ");
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const NO_AGENTS: ReadonlyArray<UsedAgent> = [];
-// agent-default (not a user rule): 2026-12-30 — how many models of a large provider show in the all-providers view before a link opens that provider.
-const SHOW_IN_ALL = 6;
 
 /** `level`, or the nearest one below it that `model` takes. */
 export function fittingLevel(model: ModelOption | undefined, level: string): string {
@@ -105,11 +103,12 @@ export function ModelPicker({
 
 type Listed = PickRow & { choice: Choice };
 
-/** The user's main picks up top and providers ordered by use, then alphabetically; all of one provider's once its pill is pressed. */
+/** Your main picks up top and a provider directory below; tapping a provider drills into its models with Older folded. */
 function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
   const close = useClosePicker();
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<string>();
+  const [olderOpenFor, setOlderOpenFor] = useState<string>();
   const usage = useMemo(() => usageFrom(agents), [agents]);
   const byId = useMemo(() => new Map(models.map((one) => [one.id, one])), [models]);
   const providers = useMemo(() => {
@@ -143,6 +142,7 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
     () => new Set(providers.flatMap(({ newest }) => newest.map(({ info }) => info.model))),
     [providers],
   );
+  const hasDirectory = providers.length > 1;
   const top = useMemo(
     () =>
       mainPicks({
@@ -152,8 +152,9 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
         recent,
         usage,
         fitChoice: (model, id) => fitToValue(model, id, value),
+        includeSingle: hasDirectory,
       }),
-    [models, newestIds, value, recent, usage],
+    [models, newestIds, value, recent, usage, hasDirectory],
   );
   const rowOf = ({ info }: ListedModel, from?: string): Listed => {
     const model = byId.get(info.model);
@@ -166,75 +167,154 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
       choice: saved ?? fitToValue(model, info.model, value),
     };
   };
-  const groups = (): Array<PickGroup<Listed>> => {
-    const ranked = rankedModels(providers, query);
-    if (ranked !== undefined) {
-      return [{ rows: ranked.map((model) => rowOf(model, model.providerLabel)) }];
-    }
-    const shown = providers.find(({ provider }) => provider === only);
-    if (shown !== undefined) {
-      const { provider, family, newest, older } = shown;
-      return [
-        {
-          label: family,
-          icon: <MakerLogo provider={provider} />,
-          aside: <PlanLeft provider={provider} />,
-          indented: true,
-          rows: newest.map((model) => rowOf(model)),
-        },
-        ...(older.length === 0
-          ? []
-          : [{ label: "Older", indented: true, rows: older.map((one) => rowOf(one)) }]),
-      ];
-    }
-    const topIds = new Set(top.map(({ choice }) => choice.model));
-    return [
-      ...(top.length > 0
+  const openProvider = (provider: string | undefined) => {
+    setOnly(provider);
+    setOlderOpenFor(undefined);
+  };
+  const shown = hasDirectory ? providers.find(({ provider }) => provider === only) : providers[0];
+  const isShowingOlder =
+    shown !== undefined &&
+    shown.older.length > 0 &&
+    (olderOpenFor === shown.provider || shown.older.some(({ info }) => info.model === value.model));
+  const providerGroups = (
+    target: (typeof providers)[number],
+    exclude?: ReadonlySet<string>,
+  ): Array<PickGroup<Listed>> => {
+    const visibleNewest =
+      exclude === undefined
+        ? target.newest
+        : target.newest.filter(({ info }) => !exclude.has(info.model));
+    const makers = groupByMaker(visibleNewest, ({ info }) => info.model, usage.models);
+    const head: PickGroup<Listed> = {
+      key: target.provider,
+      label: target.family,
+      icon: <MakerLogo provider={target.provider} />,
+      aside: <PlanLeft provider={target.provider} />,
+      indented: true,
+      rows: makers === undefined ? visibleNewest.map((model) => rowOf(model)) : [],
+    };
+    const makerSections: Array<PickGroup<Listed>> =
+      makers === undefined
+        ? []
+        : makers.map(({ label, items }) => ({
+            key: `${target.provider}:${label}`,
+            label,
+            subheading: true,
+            indented: true,
+            rows: items.map((model) => rowOf(model)),
+          }));
+    const olderGroup: Array<PickGroup<Listed>> =
+      isShowingOlder && target.older.length > 0
         ? [
             {
-              label: "Your picks",
-              rows: top.map(({ model, choice, hasSavedMode }) => ({
-                key: choice.model,
-                label: model?.name ?? modelName(choice.model),
-                from: model?.provider,
-                icon: <MakerLogo provider={providerIn(choice.model)} />,
-                ...(hasSavedMode && hasModes(model) && { note: modeOf(choice) }),
-                choice,
-              })),
+              key: `${target.provider}:older`,
+              label: "Older",
+              aside:
+                olderOpenFor === target.provider ? (
+                  <button
+                    type="button"
+                    className="picker-fold"
+                    onClick={() => setOlderOpenFor(undefined)}
+                  >
+                    Hide
+                  </button>
+                ) : undefined,
+              indented: true,
+              rows: target.older.map((one) => rowOf(one)),
             },
           ]
-        : []),
-      ...providers.map(({ provider, family, newest }) => {
-        const remaining = newest.filter(({ info }) => !topIds.has(info.model));
-        const isTrimmed = remaining.length > SHOW_IN_ALL;
-        const visible = isTrimmed ? remaining.slice(0, SHOW_IN_ALL) : remaining;
-        return {
-          label: family,
-          icon: <MakerLogo provider={provider} />,
-          aside: <PlanLeft provider={provider} />,
-          indented: true,
-          rows: visible.map((model) => rowOf(model)),
-          ...(isTrimmed && {
-            footer: (
-              <button type="button" className="picker-more" onClick={() => setOnly(provider)}>
-                <span>
-                  All {newest.length} in {family}
-                </span>
-                <ChevronIcon />
-              </button>
-            ),
-          }),
-        };
-      }),
-    ].filter(({ rows }) => rows.length > 0);
+        : [];
+    return [...(visibleNewest.length > 0 ? [head, ...makerSections] : []), ...olderGroup];
   };
+  const topGroup: Array<PickGroup<Listed>> =
+    top.length > 0
+      ? [
+          {
+            label: "Your picks",
+            rows: top.map(({ model, choice, hasSavedMode }) => ({
+              key: choice.model,
+              label: model?.name ?? modelName(choice.model),
+              from: model?.provider,
+              icon: <MakerLogo provider={providerIn(choice.model)} />,
+              ...(hasSavedMode && hasModes(model) && { note: modeOf(choice) }),
+              choice,
+            })),
+          },
+        ]
+      : [];
+  const groups = (): Array<PickGroup<Listed>> => {
+    const scope = shown !== undefined && hasDirectory ? [shown] : providers;
+    const ranked = rankedModels(scope, query);
+    if (ranked !== undefined) {
+      return [
+        {
+          rows: ranked.map((model) =>
+            rowOf(model, shown !== undefined && hasDirectory ? undefined : model.providerLabel),
+          ),
+        },
+      ];
+    }
+    if (!hasDirectory) {
+      if (shown === undefined) {
+        return [];
+      }
+      const topIds = new Set(top.map(({ choice }) => choice.model));
+      return [...topGroup, ...providerGroups(shown, topIds)];
+    }
+    if (shown !== undefined) {
+      return providerGroups(shown);
+    }
+    return topGroup;
+  };
+  const below = (() => {
+    if (query !== "") {
+      return undefined;
+    }
+    if (hasDirectory && shown === undefined) {
+      return (
+        <div className="picker-section" role="group" aria-label="Providers">
+          <div className="picker-section-head">Providers</div>
+          {providers.map(({ provider, family, newest }) => (
+            <button
+              key={provider}
+              type="button"
+              className="pick-row provider-row"
+              onClick={() => openProvider(provider)}
+            >
+              <MakerLogo provider={provider} />
+              <span className="gist">{family}</span>
+              <span className="from">{newest.length}</span>
+              <PlanLeft provider={provider} />
+              <ChevronIcon />
+            </button>
+          ))}
+        </div>
+      );
+    }
+    if (shown !== undefined && shown.older.length > 0 && !isShowingOlder) {
+      return (
+        <div className="picker-section">
+          <button
+            type="button"
+            className="picker-more"
+            aria-expanded="false"
+            onClick={() => setOlderOpenFor(shown.provider)}
+          >
+            <span>Older models ({shown.older.length})</span>
+            <ChevronIcon />
+          </button>
+        </div>
+      );
+    }
+    return undefined;
+  })();
   return (
     <PickList
-      search="Search models"
+      search={shown !== undefined && hasDirectory ? `Search ${shown.family}` : "Search models"}
       query={query}
       onQuery={setQuery}
       groups={groups()}
-      scrollKey={query === "" ? (only ?? "all") : "search"}
+      scrollKey={query === "" ? (only ?? "all") : `search:${only ?? "all"}`}
       value={value.model}
       onPick={({ choice }) => {
         if (choice.model !== value.model) {
@@ -243,15 +323,13 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
         close();
       }}
       above={
-        providers.length > 1 &&
+        hasDirectory &&
+        shown !== undefined &&
         query === "" && (
           <div className="picker-tabs" role="group" aria-label="Whose models">
-            <button
-              type="button"
-              aria-pressed={only === undefined}
-              onClick={() => setOnly(undefined)}
-            >
-              All
+            <button type="button" className="picker-back" onClick={() => openProvider(undefined)}>
+              <BackIcon />
+              <span>All</span>
             </button>
             {providers.map(({ provider, family }) => (
               <button
@@ -263,7 +341,7 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
                 }}
                 type="button"
                 aria-pressed={provider === only}
-                onClick={() => setOnly(provider === only ? undefined : provider)}
+                onClick={() => openProvider(provider === only ? undefined : provider)}
               >
                 <MakerLogo provider={provider} />
                 <span>{family}</span>
@@ -272,7 +350,19 @@ function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
           </div>
         )
       }
-      empty="No model matches."
+      below={below}
+      empty={
+        shown !== undefined && hasDirectory && query !== "" ? (
+          <div className="picker-empty">
+            <span>No match in {shown.family}.</span>
+            <button type="button" className="plain" onClick={() => openProvider(undefined)}>
+              Search all providers
+            </button>
+          </div>
+        ) : (
+          "No model matches."
+        )
+      }
     />
   );
 }

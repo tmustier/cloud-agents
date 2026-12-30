@@ -283,6 +283,7 @@ it("tunnels curl and gh over an isolated machine stream, including after memory 
         "sh",
         "-ec",
         `test -x /usr/local/bin/kb
+test -e /run/kb-on-demand
 curl --max-time 10 -fsS --data 'from-guest' https://example.org/
 gh api user --jq .login
 curl --max-time 10 -sS https://denied.example.test/`,

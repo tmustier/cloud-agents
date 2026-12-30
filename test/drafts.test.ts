@@ -156,6 +156,33 @@ describe("a draft on the page", () => {
     expect(drafts.storedDraft("a")).toEqual(["Yes"]);
   });
 
+  it("retracts only the interrupted sends that later receipts account for, even after a save", async () => {
+    const pending = [
+      { message: ["Yes"], key: "one" },
+      { message: ["Yes"], key: "two" },
+    ];
+    kept.set("draft/a", JSON.stringify({ message: ["Next"], pending, isSaved: false }));
+    drafts.recoverDraft("a", new Set());
+    expect(drafts.storedDraft("a")).toEqual(["Yes", "\n\n", "Yes", "\n\n", "Next"]);
+    drafts.storeDraft("a", drafts.storedDraft("a"));
+    await vi.runAllTimersAsync();
+    expect(drafts.recoverDraft("a", new Set(["two"]))?.message).toEqual(["Yes", "\n\n", "Next"]);
+    expect(drafts.recoverDraft("a", new Set(["one"]))?.message).toEqual(["Next"]);
+    await vi.runAllTimersAsync();
+    expect(saved.at(-1)).toEqual({ key: "a", text: "Next" });
+  });
+
+  it("leaves a retry that someone edited alone when the original receipt arrives", () => {
+    const sent = { message: ["Yes"], key: "first" };
+    kept.set("draft/a", JSON.stringify({ message: [], pending: [sent], isSaved: false }));
+    drafts.recoverDraft("a", new Set());
+    expect(drafts.retryDraft("a")).toEqual(sent);
+    drafts.storeDraft("a", ["Yes, if possible"]);
+    expect(drafts.retryDraft("a")).toBeUndefined();
+    expect(drafts.recoverDraft("a", new Set(["first"]))).toBeUndefined();
+    expect(drafts.storedDraft("a")).toEqual(["Yes, if possible"]);
+  });
+
   it("reconciles sends from before a reload even when a new send beats the first receipts", () => {
     for (const accepted of [false, true]) {
       for (const stillSending of [false, true]) {
