@@ -3,7 +3,7 @@ import { fc } from "./property";
 import { FIRST, FOLDER, setUp } from "./sandbox-fixture";
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -78,6 +78,7 @@ it("can restore either recorded generation through resets before and after publi
         await machine.ready();
         expect(state.files).toBe(saved[0]);
       }
+      vi.clearAllTimers();
     }),
   );
 });
@@ -102,6 +103,7 @@ it("retains the last whole backup until a newer one is whole", async () => {
         expect(sandbox.dirty).toBe(changed);
         expect(r2.size).toBe(2);
       }
+      vi.clearAllTimers();
     }),
   );
 });
@@ -127,6 +129,7 @@ it("starts from the chosen generation when maintenance and a start overlap", asy
           operation === "delete" ? "" : operation === "undo" ? "first" : "second",
         );
         expect(state.files).toBe(r2.get(state.record?.r2Key ?? "") ?? "");
+        vi.clearAllTimers();
       },
     ),
   );
