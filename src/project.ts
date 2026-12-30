@@ -244,7 +244,20 @@ mv ${FOLDER}/cloned.tmp ${FOLDER}/cloned
 problem=\${problem:-$stale}
 if [ -z "$problem" ]; then
   commit=$(git rev-parse "origin/$PROJECT_BRANCH")
-  if [ -e .agents/setup ] && { [ ! -e ${SET_UP} ] || { [ -e ${FROM} ] && [ "$(cat ${SET_UP})" != "$commit" ]; }; }; then
+  needs_setup() {
+    [ -e ${SET_UP} ] || return 0
+    [ -e ${FROM} ] || return 1
+    local previous paths
+    local -a inputs
+    previous=$(cat ${SET_UP}) || return 0
+    [ "$previous" != "$commit" ] || return 1
+    [ -f .agents/setup-inputs ] && [ ! -L .agents/setup-inputs ] || return 0
+    paths=$(git cat-file blob "$commit:.agents/setup-inputs") || return 0
+    [ -n "$paths" ] || return 0
+    mapfile -t inputs <<< "\${paths//$'\\r'/}"
+    ! git --literal-pathspecs diff --quiet --no-ext-diff --no-textconv --no-renames "$previous" "$commit" -- .agents/setup .agents/setup-inputs "\${inputs[@]}"
+  }
+  if [ -e .agents/setup ] && needs_setup; then
     run .agents/setup
     if [ -z "$problem" ]; then
       echo "$commit" > ${SET_UP}

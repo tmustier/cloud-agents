@@ -274,6 +274,52 @@ describe.runIf(isLinux)("setting up a machine", () => {
     );
   });
 
+  it("reuses only the declared inputs of a clean shared setup, without holding it again", () => {
+    const { run, commit, start } = machine();
+    const setup = "echo install >> installs";
+    run(`cd hub/me/shop.git
+      printf '%s\\n' 'client lock' 'deps' '.npmrc' > .agents/setup-inputs
+      echo 'echo resume >> resumes' > .agents/resume
+      touch 'client lock'`);
+    commit(setup);
+    start({});
+    expect(run(AWAIT_PROJECT)).toBe("");
+    run("touch hub/me/shop.git/source");
+    commit(setup);
+    start({ FROM: "a snapshot", PROJECT_HOLD: "1" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installs workspace/resumes")).toBe("install\nresume\nresume\n");
+    expect(run("test -e workspace/source && test ! -e run/project/expired")).toBe("");
+    for (const change of [
+      "echo lock >> 'client lock'",
+      "mkdir deps && touch deps/lock",
+      "touch .npmrc",
+      "echo source >> .agents/setup-inputs",
+    ]) {
+      run(`cd hub/me/shop.git && ${change}`);
+      commit(setup);
+      start({ FROM: "a snapshot" });
+      expect(run(AWAIT_PROJECT)).toBe("");
+    }
+    commit("echo changed >> installs");
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installs")).toBe("install\n".repeat(5) + "changed\n");
+  });
+
+  it("runs arbitrary setup on source changes without a declared input list", () => {
+    const { run, commit, start } = machine();
+    const setup = "echo install >> installed";
+    commit(setup);
+    start({});
+    expect(run(AWAIT_PROJECT)).toBe("");
+    run("touch hub/me/shop.git/source");
+    commit(setup);
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(run("cat workspace/installed")).toBe("install\ninstall\n");
+  });
+
   it("leaves what a setup changed in the code, until there is a new commit", () => {
     const { root, run, commit, start } = machine();
     const setup = () => readFileSync(join(root, "workspace/.agents/setup"), "utf8");
