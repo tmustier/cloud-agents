@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { updateRows } from "../clients/pi-roam/list-update.ts";
+import { IDLE } from "../src/timeline.ts";
 
 const first: AgentRow = {
   id: "first",
@@ -184,4 +185,85 @@ it("invalidates in-memory rows and pending reads without clearing the new tab's 
     expect(a.storedList()).toBeUndefined();
     expect((await page()).storedList()?.cursor).toBe("bob");
   }
+});
+
+it("resumes from the complete committed tail, not from a trimmed phone copy or an old warmed request", async () => {
+  const one = { id: 1, role: "user" as const, parts: [] };
+  const two = { ...one, id: 2 };
+  const active = {
+    entries: [one, two],
+    revision: "r+2",
+    live: { ...IDLE, busy: true, partial: [{ type: "text" as const, text: "Not committed" }] },
+  };
+  const tab = await page(fresh);
+  tab.storedList();
+  tab.keep("all", tab.chatFrom(active), 1, "now");
+  tab.keep(
+    "trimmed",
+    tab.chatFrom({
+      ...active,
+      entries: [
+        { ...one, role: "assistant", parts: [{ type: "text", text: "x".repeat(100_000) }] },
+        two,
+      ],
+    }),
+    1,
+    "now",
+  );
+  const next = await page();
+  const saved = next.kept("all")?.timeline;
+  expect(saved?.revision).toBe("r+2");
+  expect(saved?.live.partial).toEqual([]);
+  expect(next.kept("trimmed")?.timeline).toEqual({ entries: [two], earlier: 1, live: saved?.live });
+  const calls: Array<string> = [];
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", (url: string) => {
+    calls.push(url);
+    return pending.promise;
+  });
+  next.warmStream("all");
+  const warm = next.claimWarmStream("all", saved);
+  expect(warm).toBeDefined();
+  warm?.controller.abort();
+  next.warmStream("all");
+  expect(
+    next.claimWarmStream("all", { ...active, entries: [...active.entries, { ...two, id: 3 }] }),
+  ).toBeUndefined();
+  expect(calls[0]).toBe("/api/agents/all/stream?deltas=1&after=2&revision=r%2B2");
+  const refreshing = next.fetchAhead("all", 2);
+  expect(calls.at(-1)).toBe("/api/agents/all/snapshot?after=2&revision=r%2B2");
+  next.keep(
+    "all",
+    next.chatFrom({ ...active, entries: [...active.entries, { ...two, id: 3 }] }),
+    3,
+    "now",
+  );
+  pending.resolve(
+    Response.json({ type: "snapshot", after: 2, revision: "r+2", entries: [], live: IDLE }),
+  );
+  await refreshing;
+  expect(next.kept("all")?.timeline.entries.at(-1)?.id).toBe(3);
+});
+
+it("does not write a chat that first arrives after sign-out, even if the response is already in flight", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const pending = Promise.withResolvers<Response>();
+  const called = vi.fn((_url: string, _init: RequestInit) => pending.promise);
+  vi.stubGlobal("fetch", called);
+  const reading = tab.fetchAhead("new");
+  const request = called.mock.calls.at(0)?.[1];
+  tab.forgetAll();
+  pending.resolve(
+    Response.json({
+      type: "snapshot",
+      revision: "r",
+      entries: [{ id: 1, role: "user", parts: [] }],
+      live: IDLE,
+    }),
+  );
+  await reading;
+  expect(tab.kept("new")).toBeUndefined();
+  expect(device.size).toBe(0);
+  expect(request?.signal?.aborted).toBe(true);
 });

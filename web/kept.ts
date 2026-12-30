@@ -64,6 +64,7 @@ export const isKept = (name: string): boolean => name.startsWith(PREFIX);
 const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
 const ahead = new Map<string, Promise<void>>();
+let prefetch = new AbortController();
 let wanted: Array<Wanted> = [];
 let fetching = 0;
 const pendingPersist = new Map<string, ReturnType<typeof setTimeout>>();
@@ -444,9 +445,17 @@ export async function fetchAhead(
   if (existing !== undefined && (isCurrent || warm?.id === id)) {
     return undefined;
   }
+  const { signal } = prefetch;
   const read = (async () => {
     try {
-      const snapshot = await api.snapshot(id, AbortSignal.timeout(AHEAD_MS), existing?.timeline);
+      const snapshot = await api.snapshot(
+        id,
+        AbortSignal.any([signal, AbortSignal.timeout(AHEAD_MS)]),
+        existing?.timeline,
+      );
+      if (signal.aborted || chats.get(id) !== existing || !stillSignedInHere()) {
+        return;
+      }
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
         keep(id, chatFrom(timeline, existing), updatedAt, isPersisted ? "now" : "never");
@@ -454,7 +463,9 @@ export async function fetchAhead(
     } catch {
       // Opening the chat reads it again and shows what is wrong.
     } finally {
-      ahead.delete(id);
+      if (!signal.aborted) {
+        ahead.delete(id);
+      }
     }
   })();
   ahead.set(id, read);
@@ -745,6 +756,9 @@ export function forgetAll(): void {
 }
 
 function forgetLocally(): void {
+  prefetch.abort();
+  prefetch = new AbortController();
+  ahead.clear();
   dropWarm();
   for (const forget of forgets) {
     forget();
