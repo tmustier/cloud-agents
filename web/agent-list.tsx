@@ -76,6 +76,7 @@ import type { RowGlide } from "./row-glide.ts";
 import {
   inProject,
   isInMiddle,
+  isRowUnread,
   keep,
   keepsSection,
   lastNews,
@@ -1345,7 +1346,7 @@ function Row({
     .join(" · ");
   return (
     <>
-      <span className="name" data-unread={comesBack || agent.unread} title={title}>
+      <span className="name" data-unread={isRowUnread(node, now) || undefined} title={title}>
         {agent.name}
       </span>
       {whose !== undefined && (

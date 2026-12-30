@@ -47,6 +47,16 @@ export const isInMiddle = (agent: AgentRow): boolean =>
   awaitedBy(agent).watches.length > 0 ||
   (agent.schedules ?? []).some((row) => isOwnWork(agent, row));
 
+/** Whether `node`'s own name stands out as unread; a working family waits until its work settles. */
+export function isRowUnread(node: AgentNode, now: number): boolean {
+  const sign = signOf(node);
+  if (sign === "working" || sign === "retrying") {
+    return false;
+  }
+  const { agent } = node;
+  return agent.unread === true || (agent.later !== undefined && isBack(agent, familyOf(node), now));
+}
+
 function sectionOf(
   node: AgentNode,
   now: number,

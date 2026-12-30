@@ -1,0 +1,918 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import type { AppEvent } from "../src/app-events.ts";
+import { onMoved } from "./hooks.ts";
+import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { keptHeight, WRITTEN } from "./keyboard.ts";
+import { hearNotes } from "./note.ts";
+import { scriptIn } from "./page-script.ts";
+import { elementOf } from "./swipe.ts";
+
+// What happens in the page, for whoever looks into something that went wrong in it: agents read it as `app_events`
+// (`src/session-query.ts`). It must never hold what someone wrote, nor slow the page down: while a finger or a key is
+// at work it only adds to a list, and measures and sends later.
+
+// agent-default (not a user rule): 2026-12-30 — how long what happens waits to be sent, and what is odd.
+const SEND_MS = 30_000;
+const SEND_ODD_MS = 3000;
+// agent-default (not a user rule): 2026-12-30 — how long after a finger or a key the page counts as still.
+const STILL_MS = 1000;
+// agent-default (not a user rule): 2026-12-30 — how long things settle before they are looked at.
+const SETTLED_MS = 700;
+// agent-default (not a user rule): 2026-12-30 — what a page without a connection holds at most, the oldest go first.
+const MOST_EVENTS = 4000;
+const MOST_KEPT_CHARS = 200_000;
+const MOST_BATCHES = 20;
+// Browsers refuse requests that outlive their page when they hold more than 64 KiB together.
+const LEAVING_CHARS = 15_000;
+const LEAVING_BATCHES = 4;
+const BATCH_CHARS = 200_000;
+// agent-default (not a user rule): 2026-12-30 — a frame, a press and an answer that take longer are noted one by one.
+const SLOW_FRAME_MS = 50;
+const SLOW_PRESS_MS = 100;
+const SLOW_ANSWER_MS = 2000;
+// agent-default (not a user rule): 2026-12-30 — a finger that moves less, for less long, taps.
+const TAP_PX = 10;
+const TAP_MS = 500;
+// agent-default (not a user rule): 2026-12-30 — how often the same odd thing and the same error are noted.
+const ODD_AGAIN_MS = 10_000;
+const ERRORS_ALIKE = 5;
+
+const { documentElement: root } = document;
+
+const UNSENT = "kept/recorded/1";
+const OPEN = "kept/recording/1";
+const DEVICE = "kept/recorder/1";
+
+const PRESSED =
+  "a, button, summary, label, input, textarea, select, [role='button'], [role='option'], [role='tab'], [role='menuitem'], [contenteditable]";
+const LOADING = "main .loading, main .cover";
+const STREAM = /\/(?:stream|room|control)$/;
+
+type Batch = { n: number; body: string; isGoing: boolean };
+
+const whole = (value: number) => Math.round(value);
+const shortId = () => crypto.randomUUID().slice(0, 8);
+
+function keep(name: string, value: string | undefined): void {
+  try {
+    if (value === undefined) {
+      localStorage.removeItem(name);
+    } else {
+      localStorage.setItem(name, value);
+    }
+  } catch {
+    // A full store only costs what this page could not send.
+  }
+}
+
+const named = (element: Element): string => {
+  const [first] = (element.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
+  return first === undefined ? element.localName : `${element.localName}.${first}`;
+};
+
+/** Where an element is, never what it holds or is called, which may be what someone wrote. */
+export function describe(element: Element | null): string | null {
+  if (element === null) {
+    return null;
+  }
+  const parts = [named(element)];
+  const { parentElement } = element;
+  if (parentElement !== null && parentElement.childElementCount > 1) {
+    parts[0] += `:${[...parentElement.children].indexOf(element) + 1}`;
+  }
+  for (
+    let above = parentElement;
+    above !== null && above !== document.body && parts.length < 4;
+    above = above.parentElement
+  ) {
+    // The component library's own wrappers say little of where something is.
+    if (above.hasAttribute("class") && !above.className.toString().includes("-module_")) {
+      parts.unshift(named(above));
+    }
+  }
+  return parts.join(" > ");
+}
+
+/** What an error says, without what it quotes, which may be from a conversation. */
+export const unquoted = (message: string): string =>
+  message.replaceAll(/"[^"]*"|“[^”]*”|`[^`]*`/g, '"…"').slice(0, 500);
+
+const place = (element: Element | null): Array<number> | null => {
+  if (element === null) {
+    return null;
+  }
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return [left, top, right, bottom].map(whole);
+};
+
+/** An address without the ids and names in it, so that alike requests count together. */
+export const alike = (path: string): string =>
+  path
+    .replaceAll(/[\da-f]{8}-[\da-f-]{27}|(?<=\/)\d+(?=\/|$)/g, ":id")
+    .replace(/(?<=\/(?:secrets|projects|profiles|connectors|files|drafts)\/)[^/]+/, ":name");
+
+const isResource = (entry: PerformanceEntry): entry is PerformanceResourceTiming =>
+  entry.entryType === "resource";
+const isNavigation = (entry: PerformanceEntry): entry is PerformanceNavigationTiming =>
+  entry.entryType === "navigation";
+const isPress = (entry: PerformanceEntry): entry is PerformanceEventTiming =>
+  entry.entryType === "event";
+const isDrawn = (entry: PerformanceEntry): entry is LargestContentfulPaint =>
+  entry.entryType === "largest-contentful-paint";
+const isShift = (
+  entry: PerformanceEntry,
+): entry is PerformanceEntry & { value: number; hadRecentInput: boolean } =>
+  entry.entryType === "layout-shift";
+
+const writes = () => document.activeElement?.matches(WRITTEN) === true;
+const touchAt = ({ touches, changedTouches }: TouchEvent) => ({
+  touch: changedTouches[0],
+  fingers: touches.length,
+});
+const isError = (value: unknown): value is Error =>
+  Object.prototype.toString.call(value) === "[object Error]";
+const stackOf = (error: unknown): JsonObject =>
+  isError(error) && error.stack !== undefined
+    ? { stack: unquoted(error.stack.slice(0, 1500)) }
+    : {};
+
+/** Records what happens from now on; returns the way to stop. */
+export function record(): () => void {
+  const over = new AbortController();
+  const { signal } = over;
+  const visit = shortId();
+  const heldDevice = localStorage.getItem(DEVICE);
+  const device =
+    heldDevice ?? `${isIPhoneOrIPad ? "ios" : navigator.platform.split(" ")[0]}-${shortId()}`;
+  if (heldDevice === null) {
+    keep(DEVICE, device);
+  }
+  const build = scriptIn(root.outerHTML)?.split("/").at(-1) ?? "";
+  const stops: Array<() => void> = [() => over.abort()];
+
+  let events: Array<AppEvent> = [];
+  let batches: Array<Batch> = [];
+  let sent = 0;
+  let dropped = 0;
+  let shownAt = performance.now();
+  let busyUntil = 0;
+
+  const add = (kind: string, details?: JsonObject) => {
+    const event: AppEvent = [Date.now(), kind, location.pathname];
+    if (details !== undefined) {
+      event.push(details);
+    }
+    events.push(event);
+    if (events.length > MOST_EVENTS) {
+      dropped += events.splice(0, MOST_EVENTS / 4).length;
+    }
+    sendIn(SEND_MS);
+  };
+
+  // Sending
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let dueAt = Number.POSITIVE_INFINITY;
+  const sendIn = (ms: number) => {
+    const at = performance.now() + ms;
+    if (at < dueAt) {
+      dueAt = at;
+      clearTimeout(timer);
+      timer = setTimeout(sendWhenStill, ms);
+    }
+  };
+  const sendWhenStill = () => {
+    dueAt = Number.POSITIVE_INFINITY;
+    const wait = busyUntil - performance.now();
+    if (wait > 0) {
+      sendIn(wait);
+    } else {
+      seal(BATCH_CHARS);
+      void sendAll(false);
+    }
+  };
+  const answers = new Map<string, { n: number; ms: number; most: number }>();
+  const seal = (most: number) => {
+    if (events.length === 0) {
+      return;
+    }
+    if (answers.size > 0) {
+      add(
+        "answers",
+        Object.fromEntries(
+          [...answers].map(([path, { n, ms, most: longest }]) => [
+            path,
+            [n, whole(ms / n), longest],
+          ]),
+        ),
+      );
+      answers.clear();
+    }
+    if (dropped > 0) {
+      add("lost", { events: dropped });
+      dropped = 0;
+    }
+    let part: Array<string> = [];
+    let length = 0;
+    const close = () => {
+      const head = JSON.stringify({ visit, n: sent, device, build });
+      batches.push({
+        n: sent,
+        body: `${head.slice(0, -1)},"events":[${part.join(",")}]}`,
+        isGoing: false,
+      });
+      sent += 1;
+      part = [];
+      length = 0;
+    };
+    for (const event of events) {
+      const text = JSON.stringify(event);
+      if (length > 0 && length + text.length > most) {
+        close();
+      }
+      part.push(text);
+      length += text.length + 1;
+    }
+    close();
+    events = [];
+  };
+  let hasKept = localStorage.getItem(UNSENT) !== null;
+  const keepUnsent = () => {
+    if (batches.length > 0 || hasKept) {
+      const bodies = batches.map(({ body }) => body);
+      while (
+        bodies.length > 0 &&
+        bodies.reduce((sum, body) => sum + body.length, 0) > MOST_KEPT_CHARS
+      ) {
+        bodies.shift();
+      }
+      hasKept = bodies.length > 0;
+      keep(UNSENT, hasKept ? JSON.stringify(bodies) : undefined);
+    }
+  };
+  /** Not through `api.ts`: it would note its own requests, and hold back a newer page while one is under way. */
+  const send = async (batch: Batch, isLeaving: boolean) => {
+    batch.isGoing = true;
+    try {
+      const { status } = await fetch("/api/app-events", {
+        method: "POST",
+        body: batch.body,
+        redirect: "manual",
+        keepalive: isLeaving,
+      });
+      if (status === 410) {
+        stop();
+      }
+      // One that is refused will be so again.
+      if (status === 204 || status === 400 || status === 410) {
+        batches = batches.filter((one) => one !== batch);
+      }
+    } catch {
+      // Sent again with the next.
+    } finally {
+      batch.isGoing = false;
+    }
+  };
+  const sendAll = async (isLeaving: boolean) => {
+    if (navigator.onLine) {
+      const waiting = batches.filter(({ isGoing }) => !isGoing);
+      await Promise.all(waiting.slice(0, LEAVING_BATCHES).map((batch) => send(batch, isLeaving)));
+    }
+    if (batches.length > MOST_BATCHES) {
+      batches = batches.slice(-MOST_BATCHES);
+    }
+    if (hasKept) {
+      keepUnsent();
+    }
+  };
+
+  // What is odd
+
+  const viewport = window.visualViewport;
+  const measured = () => ({
+    left: viewport === null ? null : whole(viewport.height),
+    moved: viewport === null ? null : whole(viewport.offsetTop),
+    scale: viewport?.scale ?? null,
+    pageHeight: root.style.getPropertyValue("--page-height"),
+  });
+  /** All that tells where things are. It lays the page out, so only once things have settled. */
+  const layout = () => ({
+    ...measured(),
+    window: [window.innerWidth, window.innerHeight],
+    page: [root.clientWidth, root.clientHeight],
+    scrolled: whole(window.scrollY),
+    kept: keptHeight() ?? null,
+    focused: describe(document.activeElement),
+    focusedAt: place(document.activeElement),
+    boxAt: place(document.querySelector(".field")),
+    mainAt: place(document.querySelector("main")),
+    inMiddle: describe(document.elementFromPoint(root.clientWidth / 2, root.clientHeight / 2)),
+    state: [root, document.querySelector("main")].flatMap((element) =>
+      [...(element?.attributes ?? [])].flatMap(({ name, value }) =>
+        name.startsWith("data-") ? [`${name}=${value}`] : [],
+      ),
+    ),
+    hasFocus: document.hasFocus(),
+    shownFor: whole(performance.now() - shownAt),
+  });
+  const oddAt = new Map<string, number>();
+  const odd = (what: string, more: JsonObject = {}) => {
+    const now = performance.now();
+    if (now - (oddAt.get(what) ?? Number.NEGATIVE_INFINITY) > ODD_AGAIN_MS) {
+      oddAt.set(what, now);
+      add("odd", { what, ...more, ...layout() });
+      sendIn(SEND_ODD_MS);
+    }
+  };
+  let lastRoom = viewport?.height;
+  /** iOS at times changes the room a keyboard leaves without an event. */
+  const lookAtRoom = (isTold: boolean) => {
+    if (viewport !== null && (isTold || viewport.height !== lastRoom)) {
+      lastRoom = viewport.height;
+      add("room", { ...measured(), isWriting: writes(), ...(!isTold && { isUntold: true }) });
+    }
+  };
+  const look = () => {
+    lookAtRoom(false);
+    if (document.visibilityState !== "visible" || viewport === null || viewport.scale !== 1) {
+      return;
+    }
+    const isWriting = writes();
+    const left = viewport.height;
+    if (left <= 0) {
+      odd("keyboard as high as the screen");
+    } else if (!isWriting && document.activeElement?.localName !== "iframe") {
+      if (left < root.clientHeight - 50) {
+        odd("keyboard that is not there");
+      }
+    } else if (isWriting) {
+      const [, top = 0, , bottom = 0] = place(document.activeElement) ?? [];
+      if (top > viewport.offsetTop + left || bottom < viewport.offsetTop) {
+        odd("box out of sight");
+      }
+    }
+    if ((place(document.querySelector("main"))?.[3] ?? 0) < 100) {
+      odd("page without height");
+    }
+  };
+  let looking: ReturnType<typeof setTimeout> | undefined;
+  const lookSoon = () => {
+    clearTimeout(looking);
+    looking = setTimeout(look, SETTLED_MS);
+  };
+
+  // Frames, only while something moves
+
+  let framesUntil = 0;
+  let isWatching = false;
+  const watchFrames = (ms: number, why: string) => {
+    framesUntil = Math.max(framesUntil, performance.now() + ms);
+    if (isWatching) {
+      return;
+    }
+    isWatching = true;
+    let last = 0;
+    let from = 0;
+    let frames = 0;
+    let slow = 0;
+    let most = 0;
+    const step = (now: number) => {
+      if (last === 0) {
+        from = now;
+      } else {
+        const took = now - last;
+        frames += 1;
+        slow += took > SLOW_FRAME_MS ? 1 : 0;
+        most = Math.max(most, took);
+      }
+      last = now;
+      if (now < framesUntil && document.visibilityState === "visible" && !signal.aborted) {
+        requestAnimationFrame(step);
+        return;
+      }
+      isWatching = false;
+      if (slow > 0) {
+        add("slow frames", { why, ms: whole(now - from), frames, slow, most: whole(most) });
+      }
+    };
+    requestAnimationFrame(step);
+  };
+
+  // Visits
+
+  const lastVisit = localStorage.getItem(OPEN);
+  const isApp = window.matchMedia("(display-mode: standalone)").matches;
+  // Several tabs of a browser would take each other's visits for cut off.
+  if (isApp && lastVisit !== null) {
+    add("last visit was cut off", { last: lastVisit });
+  }
+  const markOpen = () =>
+    keep(OPEN, document.visibilityState === "visible" ? `${visit} ${Date.now()}` : undefined);
+  markOpen();
+  const navigation = performance.getEntriesByType("navigation").find(isNavigation);
+  add("opened", {
+    agent: navigator.userAgent,
+    screen: [screen.width, screen.height, devicePixelRatio],
+    isApp,
+    isTouch: window.matchMedia("(pointer: coarse)").matches,
+    isStill: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    language: navigator.language,
+    online: navigator.onLine,
+    cores: navigator.hardwareConcurrency,
+    keptThings: localStorage.length,
+    hasWorker: "serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
+    recordedFrom: whole(performance.now()),
+    ...(navigation !== undefined && {
+      how: navigation.type,
+      firstByte: whole(navigation.responseStart),
+      ready: whole(navigation.domInteractive),
+      loaded: whole(navigation.loadEventEnd),
+    }),
+    ...layout(),
+  });
+
+  const heard = { capture: true, passive: true, signal };
+  const leave = () => {
+    keep(OPEN, undefined);
+    finishWriting();
+    seal(LEAVING_CHARS);
+    keepUnsent();
+    void sendAll(true);
+  };
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "visible") {
+        shownAt = performance.now();
+        add("brought back", measured());
+        markOpen();
+        watchFrames(1000, "brought back");
+        startWriting(document.activeElement);
+        lookSoon();
+      } else {
+        add("put away");
+        leave();
+      }
+    },
+    heard,
+  );
+  for (const type of ["pageshow", "pagehide"] as const) {
+    window.addEventListener(
+      type,
+      ({ persisted }) => {
+        add(type, { isKept: persisted });
+        if (type === "pagehide") {
+          leave();
+        }
+      },
+      heard,
+    );
+  }
+  for (const type of ["online", "offline"] as const) {
+    window.addEventListener(
+      type,
+      () => {
+        add(type);
+        if (type === "online") {
+          sendIn(SEND_ODD_MS);
+        }
+      },
+      heard,
+    );
+  }
+  for (const type of ["focus", "blur"] as const) {
+    window.addEventListener(
+      type,
+      ({ target }) => {
+        if (target === window) {
+          add(`window ${type}`);
+        }
+      },
+      heard,
+    );
+  }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener(
+      "controllerchange",
+      () => add("new service worker"),
+      heard,
+    );
+  }
+
+  // Where the reader goes
+
+  let path = location.pathname;
+  let loading: ReturnType<typeof setTimeout> | undefined;
+  stops.push(
+    onMoved(() => {
+      const from = path;
+      path = location.pathname;
+      if (from === path) {
+        return;
+      }
+      add("went", { from });
+      watchFrames(1000, "went");
+      const at = performance.now();
+      clearTimeout(loading);
+      const isThere = () => {
+        const ms = whole(performance.now() - at);
+        if (document.querySelector(LOADING) === null || ms > 20_000) {
+          add("arrived", { ms });
+        } else {
+          loading = setTimeout(isThere, 100);
+        }
+      };
+      loading = setTimeout(isThere, 50);
+      lookSoon();
+    }),
+  );
+
+  // The keyboard and what it does to the page
+
+  let pans = 0;
+  let farthest = 0;
+  let panned: ReturnType<typeof setTimeout> | undefined;
+  const endPan = () => {
+    const isWriting = writes();
+    if (pans > 0) {
+      add("page moved", { times: pans, most: farthest, isWriting });
+      if (pans > 2 && isWriting) {
+        odd("page jumps while writing", { times: pans, most: farthest });
+      }
+    }
+    pans = 0;
+    farthest = 0;
+  };
+  if (viewport !== null) {
+    viewport.addEventListener(
+      "resize",
+      () => {
+        lookAtRoom(true);
+        lookSoon();
+      },
+      heard,
+    );
+    viewport.addEventListener(
+      "scroll",
+      () => {
+        if (viewport.offsetTop > 0) {
+          pans += 1;
+          farthest = Math.max(farthest, whole(viewport.offsetTop));
+          clearTimeout(panned);
+          panned = setTimeout(endPan, SETTLED_MS);
+        }
+      },
+      heard,
+    );
+  }
+
+  // Writing: that, how much and how smoothly, never what
+
+  let writing:
+    | { on: string | null; from: number; keys: number; deleted: number; slow: number; most: number }
+    | undefined;
+  const startWriting = (element: Element | null) => {
+    if (writing === undefined && element?.matches(WRITTEN) === true) {
+      writing = {
+        on: describe(element),
+        from: performance.now(),
+        keys: 0,
+        deleted: 0,
+        slow: 0,
+        most: 0,
+      };
+    }
+  };
+  const finishWriting = () => {
+    if (writing !== undefined) {
+      const { from, most, ...rest } = writing;
+      writing = undefined;
+      add("wrote", { ...rest, most: whole(most), ms: whole(performance.now() - from) });
+    }
+  };
+  const focus = ({ type, target }: FocusEvent) => {
+    const element = elementOf(target);
+    finishWriting();
+    if (type === "focusin") {
+      startWriting(element);
+    }
+    if (element?.matches(WRITTEN) === true) {
+      add(type === "focusin" ? "focused" : "left", { on: describe(element), ...measured() });
+      lookSoon();
+    }
+  };
+  document.addEventListener("focusin", focus, heard);
+  document.addEventListener("focusout", focus, heard);
+  let isDrawing = false;
+  document.addEventListener(
+    "beforeinput",
+    ({ inputType, timeStamp }) => {
+      const now = performance.now();
+      busyUntil = now + STILL_MS;
+      const current = writing;
+      if (current === undefined) {
+        return;
+      }
+      current.keys += 1;
+      lookSoon();
+      if (inputType.startsWith("delete")) {
+        current.deleted += 1;
+      }
+      if (!isDrawing) {
+        isDrawing = true;
+        requestAnimationFrame((drawn) => {
+          isDrawing = false;
+          const took = drawn - timeStamp;
+          current.most = Math.max(current.most, took);
+          current.slow += took > SLOW_PRESS_MS ? 1 : 0;
+        });
+      }
+    },
+    heard,
+  );
+
+  // Fingers and presses
+
+  let finger:
+    | {
+        x: number;
+        y: number;
+        toX: number;
+        toY: number;
+        at: number;
+        late: number;
+        fingers: number;
+        on: Element | null;
+      }
+    | undefined;
+  let clickedAt = Number.NEGATIVE_INFINITY;
+  let touchedAt = Number.NEGATIVE_INFINITY;
+  let unheard: Array<number> = [];
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      const { touch, fingers } = touchAt(event);
+      const now = performance.now();
+      busyUntil = now + STILL_MS;
+      if (touch === undefined || (finger !== undefined && fingers > 1)) {
+        if (finger !== undefined) {
+          finger.fingers = Math.max(finger.fingers, fingers);
+        }
+        return;
+      }
+      const { clientX: x, clientY: y } = touch;
+      finger = {
+        x,
+        y,
+        toX: x,
+        toY: y,
+        at: now,
+        late: now - event.timeStamp,
+        fingers,
+        on: elementOf(event.target),
+      };
+    },
+    heard,
+  );
+  document.addEventListener(
+    "touchmove",
+    (event) => {
+      const { touch } = touchAt(event);
+      if (finger !== undefined && touch !== undefined) {
+        finger.toX = touch.clientX;
+        finger.toY = touch.clientY;
+        busyUntil = performance.now() + STILL_MS;
+        watchFrames(300, "finger");
+      }
+    },
+    heard,
+  );
+  const lifted = (event: TouchEvent) => {
+    if (finger === undefined || touchAt(event).fingers > 0) {
+      return;
+    }
+    const { x, y, toX, toY, at, late, fingers, on } = finger;
+    finger = undefined;
+    const now = performance.now();
+    busyUntil = now + STILL_MS;
+    touchedAt = now;
+    const pressed = on?.closest(PRESSED) ?? null;
+    const said: JsonObject = {
+      at: [whole(x), whole(y)],
+      on: describe(pressed ?? on),
+      ms: whole(now - at),
+      ...(late > SLOW_PRESS_MS && { late: whole(late) }),
+      ...(fingers > 1 && { fingers }),
+    };
+    if (event.type === "touchcancel" || Math.hypot(toX - x, toY - y) > TAP_PX) {
+      watchFrames(600, "finger");
+      add("swiped", {
+        ...said,
+        by: [whole(toX - x), whole(toY - y)],
+        ...(event.type === "touchcancel" && { isTaken: true }),
+      });
+      return;
+    }
+    if (now - at > TAP_MS) {
+      add("held", said);
+      return;
+    }
+    // The press itself comes a moment after the finger has left, or never.
+    setTimeout(() => {
+      const isHeard = clickedAt >= at;
+      add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) });
+      unheard = isHeard ? [] : [...unheard.filter((one) => now - one < 4000), now];
+      if (pressed !== null && !isHeard && pressed.isConnected) {
+        odd("press without effect", { on: describe(pressed), at: [whole(x), whole(y)] });
+      } else if (unheard.length > 3) {
+        odd("nothing hears the taps", { at: [whole(x), whole(y)] });
+      }
+    }, 400);
+  };
+  document.addEventListener("touchend", lifted, heard);
+  document.addEventListener("touchcancel", lifted, heard);
+  // Listened to on the window, which hears of a press before what stops it further down.
+  window.addEventListener(
+    "click",
+    (event) => {
+      clickedAt = performance.now();
+      // iOS says "mouse" of a tap too.
+      if (
+        "pointerType" in event &&
+        event.pointerType === "mouse" &&
+        clickedAt - touchedAt > STILL_MS
+      ) {
+        const element = elementOf(event.target);
+        add("clicked", {
+          at: [whole(event.clientX), whole(event.clientY)],
+          on: describe(element?.closest(PRESSED) ?? element),
+        });
+      }
+    },
+    heard,
+  );
+  document.addEventListener(
+    "contextmenu",
+    ({ target }) => add("menu asked", { on: describe(elementOf(target)) }),
+    heard,
+  );
+
+  // What goes wrong
+
+  const errors = new Map<string, number>();
+  const wrong = (kind: string, message: string, more: JsonObject = {}) => {
+    const times = (errors.get(message) ?? 0) + 1;
+    errors.set(message, times);
+    if (times <= ERRORS_ALIKE) {
+      add(kind, { message: unquoted(message), times, ...more });
+      sendIn(SEND_ODD_MS);
+    }
+  };
+  window.addEventListener(
+    "error",
+    (event) => {
+      const element = event.target === window ? null : elementOf(event.target);
+      if (element === null) {
+        wrong("error", event.message, stackOf(event.error));
+      } else {
+        wrong("not loaded", describe(element) ?? "");
+      }
+    },
+    heard,
+  );
+  window.addEventListener(
+    "unhandledrejection",
+    ({ reason }) => wrong("unhandled", String(reason), stackOf(reason)),
+    heard,
+  );
+  document.addEventListener(
+    "securitypolicyviolation",
+    ({ violatedDirective, blockedURI }) => wrong("blocked", `${violatedDirective} ${blockedURI}`),
+    heard,
+  );
+  hearNotes(add);
+  stops.push(() => hearNotes(undefined));
+
+  // What the browser measures by itself
+
+  const answered = ({
+    name,
+    startTime,
+    duration,
+    ...timing
+  }: Pick<
+    PerformanceResourceTiming,
+    "name" | "startTime" | "duration" | "requestStart" | "responseStart" | "transferSize"
+  >) => {
+    const { origin, pathname } = new URL(name, location.href);
+    if (
+      origin !== location.origin ||
+      !pathname.startsWith("/api/") ||
+      pathname === "/api/app-events"
+    ) {
+      return;
+    }
+    const about = alike(pathname);
+    const ms = whole(duration);
+    if (STREAM.test(pathname)) {
+      add("stream ended", { path: pathname, ms });
+      return;
+    }
+    const before = answers.get(about) ?? { n: 0, ms: 0, most: 0 };
+    answers.set(about, { n: before.n + 1, ms: before.ms + ms, most: Math.max(before.most, ms) });
+    if (ms > SLOW_ANSWER_MS) {
+      const { requestStart, responseStart, transferSize } = timing;
+      add("slow answer", {
+        path: about,
+        ms,
+        ...(requestStart > 0 && {
+          queued: whole(requestStart - startTime),
+          waited: whole(responseStart - requestStart),
+        }),
+        bytes: transferSize,
+      });
+    }
+  };
+  const measuredByBrowser = (entry: PerformanceEntry) => {
+    const { name, startTime, duration } = entry;
+    if (isResource(entry)) {
+      const { requestStart, responseStart, transferSize } = entry;
+      answered({ name, startTime, duration, requestStart, responseStart, transferSize });
+    } else if (isPress(entry)) {
+      if (entry.interactionId > 0) {
+        add("slow press", {
+          name,
+          ms: whole(duration),
+          waited: whole(entry.processingStart - startTime),
+          worked: whole(entry.processingEnd - entry.processingStart),
+          on: describe(elementOf(entry.target)),
+        });
+      }
+    } else if (isDrawn(entry)) {
+      add("drawn", { ms: whole(startTime), on: describe(entry.element) });
+    } else if (isShift(entry)) {
+      if (entry.value > 0.05 && !entry.hadRecentInput) {
+        add("shifted", { by: Math.round(entry.value * 1000) / 1000 });
+      }
+    } else if (entry.entryType === "longtask") {
+      add("busy", { ms: whole(duration) });
+    } else {
+      add("painted", { name, ms: whole(startTime) });
+    }
+  };
+  for (const type of [
+    "resource",
+    "longtask",
+    "paint",
+    "largest-contentful-paint",
+    "layout-shift",
+    "event",
+  ]) {
+    if (PerformanceObserver.supportedEntryTypes.includes(type)) {
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          measuredByBrowser(entry);
+        }
+      });
+      observer.observe({
+        type,
+        buffered: true,
+        ...(type === "event" && { durationThreshold: SLOW_PRESS_MS }),
+      });
+      stops.push(() => observer.disconnect());
+    }
+  }
+
+  // What the last page could not send
+
+  if (hasKept) {
+    const kept = localStorage.getItem(UNSENT) ?? "[]";
+    try {
+      const bodies: unknown = JSON.parse(kept);
+      batches = Array.isArray(bodies)
+        ? bodies.map((body) => ({ n: -1, body: String(body), isGoing: false }))
+        : [];
+    } catch {
+      batches = [];
+    }
+  }
+  startWriting(document.activeElement);
+  lookSoon();
+  let isOver = false;
+  const stop = () => {
+    if (!isOver) {
+      isOver = true;
+      clearTimeout(timer);
+      clearTimeout(looking);
+      clearTimeout(loading);
+      clearTimeout(panned);
+      keep(OPEN, undefined);
+      keep(UNSENT, undefined);
+      for (const end of stops) {
+        end();
+      }
+    }
+  };
+  return stop;
+}
