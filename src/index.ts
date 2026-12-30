@@ -13,6 +13,7 @@ import { repoRefusal } from "./project";
 import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { parseAppBatch } from "./app-events";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelsOf, parseModes, readSettings } from "./models";
 import {
@@ -419,7 +420,7 @@ async function bootFor(
       approvals: formatApprovals(boot.approvals),
       models: boot.models,
       workspace: {
-        me: { owner, role },
+        me: { owner, role, recordsUse: info.recordsUse },
         sharing: info.sharing,
         members: visibleMembers(info.members, role, env.OWNER),
       },
@@ -613,12 +614,40 @@ async function answerApi(
         await directory.setDefaultSharing(sharing);
       }
       if (request.method === "GET" || request.method === "PUT") {
-        const members = await directory.listUsers();
+        const { members, sharing, recordsUse } = await directory.pageInfo(owner);
         return json({
-          me: { owner, role: principal.role },
-          sharing: await directory.defaultSharing(),
+          me: { owner, role: principal.role, recordsUse },
+          sharing,
           members: visibleMembers(members, principal.role, env.OWNER),
         });
+      }
+    }
+    if (parts[0] === "app-events" && parts.length === 1) {
+      if (request.method === "PUT") {
+        const isOn = (await readJsonObject(request))?.["on"];
+        if (typeof isOn !== "boolean") {
+          return json({ error: "on is required: true or false" }, 400);
+        }
+        await directory.setRecordsUse(owner, isOn);
+        return json({ on: isOn });
+      }
+      if (request.method === "POST") {
+        if (!(await directory.recordsUse(owner))) {
+          return json({ error: "recording is off" }, 410);
+        }
+        const batch = parseAppBatch(await request.text());
+        if (batch === undefined) {
+          return json({ error: "expected visit, device, build and events" }, 400);
+        }
+        try {
+          await exports.Sessions.getByName(owner).keepAppBatch(batch);
+        } catch (error) {
+          if (missingMethod(error, "keepAppBatch")) {
+            return json({ error: "not ready yet: send it again later" }, 503);
+          }
+          throw error;
+        }
+        return new Response(null, { status: 204 });
       }
     }
     if (parts[0] === "users") {

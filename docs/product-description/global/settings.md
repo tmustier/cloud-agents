@@ -2,7 +2,7 @@
 
 ## Summary
 
-Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Record how the app runs” and “Signed in as” with the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
 The nine parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
@@ -54,6 +54,14 @@ The saving button is disabled, not the whole screen. Errors appear with the stil
 A successful save normally closes that row and refreshes its data and count. A replaced value is not revealed. Replacing a key twice in one day may leave the same date. A completed model sign-in closes its row automatically.
 
 Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
+
+## Record how the app runs
+
+A switch below the parts, for the reader’s account on all their devices. On, the page records what happens in it: each visit and device, places opened and how long they took, taps and swipes, the keyboard and the space it leaves, slow frames and answers, failed requests and errors. What looks wrong is recorded with the whole layout: a keyboard reported as high as the screen, a page that jumps while writing, a box out of sight, a press without effect. It holds no text, no label and no name, only that someone wrote, how many keys and how smoothly. Elements are named by tag, class and position.
+
+The page only adds to a list while a finger or a key is at work, and sends it half a minute later, three seconds after something odd, or as the app is put away. Without a connection it keeps the newest and sends them on the next visit. The reader’s agents find it for 30 days as `app_events` with `sessions_sql`. It is on for the deployment’s owner and off for other members until they turn it on. Off, the recorder’s code is not even loaded.
+
+Source: `web/recorder.ts`, `web/recording.ts`, `web/settings-recording.tsx`, `src/app-events.ts`, `src/sessions.ts`.
 
 ## The parts
 

@@ -1,4 +1,5 @@
 import { DurableObject, exports } from "cloudflare:workers";
+import type { AppBatch } from "./app-events";
 import { controlNameForOwner } from "./auth";
 import { formatError } from "./parse";
 import { MAX_ROWS } from "./session-query";
@@ -41,6 +42,10 @@ export class Sessions extends DurableObject<Env> {
 
   e2bCosts(month: string) {
     return this.#store.e2bCosts(month);
+  }
+
+  keepAppBatch(batch: AppBatch): void {
+    this.#store.addAppBatch(batch, REVISION, Date.now());
   }
 
   // Busy agents running the pre-queue Worker still call query directly during a rolling deployment.
