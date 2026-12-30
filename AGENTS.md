@@ -39,6 +39,7 @@ npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
 npm run page:cost   # what each screen costs while nobody touches it: how often it wakes, why, and what it asks for
+npm run speed:page  # how long the page keeps a slowed-down phone busy, with 900 agents and a long chat
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
 npm run phone       # an iPhone simulator to try the page on: tap, drag, type, record
 npm run test:e2e    # deploys to a test Worker it keeps for the next run, and runs real agents
