@@ -283,11 +283,11 @@ export function useMediaAhead(
       }
     };
     look();
-    const forgets = onForget(stop);
+    const unsubscribe = onForget(stop);
     document.addEventListener("visibilitychange", look);
     return () => {
       stop();
-      forgets.delete(stop);
+      unsubscribe();
       document.removeEventListener("visibilitychange", look);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` changes with what the cards show, and the list is new at each reading of it.
