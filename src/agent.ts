@@ -193,7 +193,7 @@ import {
 } from "./images";
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
-import { SECRET_ASK_PARAMETERS } from "./secret-ask";
+import { HEADLESS_SECRET_PARAMETERS, SECRET_ASK_PARAMETERS } from "./secret-ask";
 import { secretsText } from "./secrets";
 import {
   CARD_IS_THE_APPROVAL,
@@ -438,8 +438,7 @@ function buildPreamble(
   cwd?: string,
   parentId?: string,
   sleep = USUAL_SLEEP,
-  managed = true,
-  desktop = true,
+  network: Sandbox["capabilities"]["network"] = "managed",
 ): string {
   const parent =
     parentId === undefined
@@ -448,9 +447,9 @@ function buildPreamble(
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
-      : !managed
+      : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
-        : !desktop
+        : network === "proxy"
           ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The knowledge base loads in the background: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
@@ -734,20 +733,7 @@ export class Agent extends DurableObject<Env> {
                 },
                 call: async (call) =>
                   ctx.exports.Egress({ props: { owner: of.owner, agentId: of.id } }).e2b(call),
-                ...(of.sandboxEgress === "proxy" && {
-                  tunnel: async (id: string) =>
-                    ctx.exports
-                      .Egress({
-                        props: {
-                          owner: of.owner,
-                          agentId: of.id,
-                          target: "sandbox",
-                          routingOff: true,
-                          allowedDomains: of.allowedDomains,
-                        },
-                      })
-                      .e2bTunnel(id),
-                }),
+                proxy: of.sandboxEgress === "proxy",
                 daemon: async () => env.ASSETS.fetch("https://assets.internal/machine/pi-env.gz"),
               })
             : new CloudflareMachine(container, sandboxInstance(env.SANDBOX_INSTANCE)),
@@ -1022,8 +1008,7 @@ export class Agent extends DurableObject<Env> {
                     record?.cwd,
                     record?.parentId,
                     target.kind === "sandbox" ? await this.#readSandboxSleep() : undefined,
-                    this.sandbox.managedNetwork,
-                    this.sandbox.desktop,
+                    this.sandbox.capabilities.network,
                   ),
                 {
                   tag: false,
@@ -1042,7 +1027,9 @@ export class Agent extends DurableObject<Env> {
               }),
               section("added-connectors", () => addedConnectorsText(connectors)),
               section("skills", () =>
-                target.kind === "sandbox" && this.sandbox.desktop ? skillsText(skills) : undefined,
+                target.kind === "sandbox" && this.sandbox.capabilities.skills
+                  ? skillsText(skills)
+                  : undefined,
               ),
               section("project", () => {
                 const project = this.ctx.storage.kv.get<Project>("project");
@@ -1055,7 +1042,12 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 }
                 const secrets = await control.agentSecrets(agentId);
-                return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
+                return secretsText(
+                  this.sandbox.capabilities.desktop
+                    ? secrets
+                    : secrets.filter(({ use }) => use.kind !== "typed"),
+                  this.ctx.storage.kv.get<Project>("project")?.repo,
+                );
               }),
               section("owner-instructions", () =>
                 instructionsText(this.ctx.storage.kv.get<string>("instructions")),
@@ -1134,14 +1126,10 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
-              ...this.#agentTools(
-                agentId,
-                target.kind,
-                env.TIME_ZONE,
-                this.sandbox.managedNetwork,
-                this.sandbox.desktop,
-              ),
-              ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox" && this.sandbox.desktop
+              ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
+              ...(env.PORTAL_DOMAIN !== "" &&
+              target.kind === "sandbox" &&
+              this.sandbox.capabilities.previews
                 ? [portalTool(this.portals)]
                 : []),
             ],
@@ -1549,7 +1537,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #setNetwork(route: NetworkRoute) {
-    if (!this.sandbox.desktop) {
+    if (this.sandbox.capabilities.network !== "managed") {
       throw new Error(E2B_UNSUPPORTED);
     }
     if (route !== "off") {
@@ -2322,8 +2310,10 @@ export class Agent extends DurableObject<Env> {
     self: string,
     target: AgentTarget["kind"],
     timeZone: string,
-    managed = true,
-    desktop = true,
+    { network, desktop }: Pick<Sandbox["capabilities"], "network" | "desktop"> = {
+      network: "managed",
+      desktop: true,
+    },
   ): Array<ToolRegistration> {
     const inSandbox = target === "sandbox";
     return [
@@ -3046,7 +3036,10 @@ export class Agent extends DurableObject<Env> {
                     type: "string",
                     description: "The label of the option you recommend.",
                   },
-                  ...(inSandbox && managed && { secret: SECRET_ASK_PARAMETERS }),
+                  ...(inSandbox &&
+                    network !== "offline" && {
+                      secret: desktop ? SECRET_ASK_PARAMETERS : HEADLESS_SECRET_PARAMETERS,
+                    }),
                 },
               },
             },
@@ -3780,7 +3773,8 @@ export class Agent extends DurableObject<Env> {
       },
       feedbackTool(target),
       readAudio((path, ctx) => this.#fileAt(path, ctx)),
-      ...(inSandbox && desktop ? [this.#typeSecretTool(self), this.#networkTool(self)] : []),
+      ...(inSandbox && desktop ? [this.#typeSecretTool(self)] : []),
+      ...(inSandbox && network === "managed" ? [this.#networkTool(self)] : []),
     ];
   }
 
@@ -4170,7 +4164,7 @@ export class Agent extends DurableObject<Env> {
   /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
     if (change.model !== undefined && parseModel(change.model).provider === ANTIGRAVITY) {
-      if (!this.sandbox.desktop) {
+      if (!this.sandbox.capabilities.antigravity) {
         throw new Error(E2B_UNSUPPORTED);
       }
       const plan = await (await this.#control()).antigravityPlan(await this.#owner());

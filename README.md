@@ -129,6 +129,8 @@ For large pictures, `read` prepares a preview on the machine holding the file. A
 
 ### Saved Chrome sign-ins
 
+**Settings → Sandbox** chooses the default provider for new agents. Override it in New agent or with `cloud-agents start --sandbox-provider e2b "..."`. Cloudflare is the initial default. [Sandbox providers](docs/sandbox-providers.md) covers the E2B key, network and image differences, and the machine contract.
+
 Manage profiles under Settings → Chrome profiles or with `cloud-agents profiles create Travel`, then pick one in New agent, an agent's menu, `agent_start`, or `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.
 
 ### Scheduled jobs

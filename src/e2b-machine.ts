@@ -14,7 +14,7 @@ type E2bOptions = {
   save: (lease: E2bLease | undefined) => void;
   call: (call: E2bCall) => Promise<Response>;
   daemon: () => Promise<Response>;
-  tunnel?: (id: string) => Promise<Response>;
+  proxy?: boolean;
 };
 
 // agent-default (not a user rule): 2026-12-30 — renew the crash backstop from the durable idle check, not every command.
@@ -24,14 +24,14 @@ const RENEW_BEFORE_MS = (LEASE_SECONDS * 1000) / 2;
 export class E2bMachine implements SandboxMachine {
   readonly instance = "e2b";
   readonly image = "e2b/base";
-  readonly #proxy?: GuestNetwork;
-  get network() {
-    return this.#proxy ? ("managed" as const) : ("offline" as const);
-  }
+  #proxy?: GuestNetwork;
+  readonly network: "proxy" | "offline";
+  readonly builtInSkills = false;
+  readonly antigravity = false;
   readonly desktop = false;
   get shellEnv(): SandboxMachine["shellEnv"] {
     const root = { HOME: "/root", LANG: "C.UTF-8" };
-    if (!this.#proxy) {
+    if (this.network === "offline") {
       return root;
     }
     return {
@@ -47,9 +47,7 @@ export class E2bMachine implements SandboxMachine {
   #rate = 0;
   constructor(options: E2bOptions) {
     this.#options = options;
-    if (options.tunnel) {
-      this.#proxy = new GuestNetwork(options.tunnel);
-    }
+    this.network = options.proxy ? "proxy" : "offline";
     this.#lease = options.load();
     if (this.#lease) {
       this.#rate = hourly(this.#lease);
@@ -71,14 +69,26 @@ export class E2bMachine implements SandboxMachine {
     }
     this.#options.save(lease);
   }
-  async configure({ routed, allowedDomains }: MachineNetwork) {
-    if (routed || (!this.#proxy && allowedDomains !== undefined)) {
+  async configure({ egress, routed, allowedDomains }: MachineNetwork) {
+    if (routed || (this.network === "offline" && allowedDomains !== undefined)) {
       throw new Error(E2B_UNSUPPORTED);
+    }
+    if (this.network === "proxy") {
+      this.#proxy ??= new GuestNetwork(async (id) => {
+        const binding = egress();
+        if (!binding.guestTunnel) {
+          throw new Error("This Worker cannot tunnel a guest network");
+        }
+        return binding.guestTunnel({ provider: "e2b", id });
+      });
     }
   }
   async ensureNetwork() {
-    if (this.#lease && this.running) {
-      await this.#proxy?.ensure(this.#lease.id);
+    if (this.#lease && this.running && this.network === "proxy") {
+      if (!this.#proxy) {
+        throw new Error("Guest network not configured");
+      }
+      await this.#proxy.ensure(this.#lease.id);
     }
   }
   async start(): Promise<"fresh" | "resumed"> {
@@ -117,7 +127,7 @@ ${zstd}
 PY
 chmod +x /usr/local/bin/zstd
 fi
-${this.#proxy ? E2B_BOOTSTRAP : ""}
+${this.network === "proxy" ? E2B_BOOTSTRAP : ""}
 printf '%s' '${this.image}' > ${IMAGE}
 touch ${READY}`,
         ],
@@ -134,10 +144,9 @@ touch ${READY}`,
     }
   }
   async exec(argv: Array<string>, options?: ProcessOptions) {
-    await this.ensureNetwork();
     return this.#process(
       argv,
-      this.#proxy ? { ...options, env: { ...proxyEnv, ...options?.env } } : options,
+      this.network === "proxy" ? { ...options, env: { ...proxyEnv, ...options?.env } } : options,
     );
   }
   async #process(argv: Array<string>, options?: ProcessOptions) {

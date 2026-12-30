@@ -1,3 +1,4 @@
+import type { GuestAddress } from "./sandbox-machine";
 import { serveGuestNetwork } from "./guest-network";
 import { e2bExec } from "./e2b-process";
 import guestProxy from "./guest-proxy.py?raw";
@@ -72,7 +73,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return e2bRequest(agent, call, this.#control());
   }
 
-  async e2bTunnel(id: string): Promise<Response> {
+  async guestTunnel({ id }: GuestAddress): Promise<Response> {
     const process = await e2bExec(
       (path, init) =>
         this.e2b({

@@ -1,3 +1,4 @@
+import type { MachineNetwork } from "../src/sandbox-machine";
 import { serveGuestNetwork } from "../src/guest-network";
 import { e2bExec } from "../src/e2b-process";
 import type { E2bCall } from "../src/e2b-api";
@@ -186,27 +187,34 @@ it("tunnels curl and gh over an isolated machine stream, including after memory 
       new Response(
         gzipSync(readFileSync("node_modules/@earendil-works/pi-env/bin/pi-env-linux-x64/pi-env")),
       ),
-    tunnel: async (id) => {
-      const process = await e2bExec(
-        (path, init) =>
-          call({
-            action: "process",
-            id,
-            request: new Request(`https://envd.internal${path}`, init),
-          }),
-        ["python3", "-I", "-c", proxy],
-        { cwd: "/", stdin: "pipe", stderr: "ignore" },
-      );
-      return serveGuestNetwork(process, async (request) => {
-        if (request.url === "https://api.github.com/user") {
-          return Response.json({ login: "stub-user" });
-        }
-        if (request.url === "https://example.org/" && request.method === "POST") {
-          return new Response(await request.text());
-        }
-        return new Response("blocked", { status: 403 });
-      });
-    },
+    proxy: true,
+  });
+  await machine.configure({
+    routed: false,
+    egress: () =>
+      fake<ReturnType<MachineNetwork["egress"]>>({
+        guestTunnel: async ({ id }: { id: string }) => {
+          const process = await e2bExec(
+            (path, init) =>
+              call({
+                action: "process",
+                id,
+                request: new Request(`https://envd.internal${path}`, init),
+              }),
+            ["python3", "-I", "-c", proxy],
+            { cwd: "/", stdin: "pipe", stderr: "ignore" },
+          );
+          return serveGuestNetwork(process, async (request) => {
+            if (request.url === "https://api.github.com/user") {
+              return Response.json({ login: "stub-user" });
+            }
+            if (request.url === "https://example.org/" && request.method === "POST") {
+              return new Response(await request.text());
+            }
+            return new Response("blocked", { status: 403 });
+          });
+        },
+      }),
   });
   const check = async () => {
     await machine.ensureNetwork();

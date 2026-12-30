@@ -18,9 +18,11 @@ export type MachineProcess = {
 export const READY = "/run/sandbox-ready";
 export const IMAGE = "/run/sandbox-image";
 
+export type GuestAddress = { provider: "e2b"; id: string };
+
 /** A private route to the same policy and credentials, whether intercepted by the host or tunneled from the guest. */
 export type MachineNetwork = {
-  egress: () => Fetcher;
+  egress: () => Fetcher & { guestTunnel?: (address: GuestAddress) => Promise<Response> };
   routed: boolean;
   allowedDomains?: ReadonlyArray<string>;
 };
@@ -33,7 +35,9 @@ export interface SandboxMachine {
   pause?(): Promise<void>;
   readonly image: string;
   readonly instance: string;
-  readonly network: "managed" | "offline";
+  readonly network: "managed" | "proxy" | "offline";
+  readonly builtInSkills: boolean;
+  readonly antigravity: boolean;
   readonly desktop: boolean;
   readonly networkProbe?: string;
   ensureNetwork?(): Promise<void>;
