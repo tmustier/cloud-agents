@@ -2608,7 +2608,7 @@ img[data-awaited] {
 }
 
 /* What the agent shows of its machine: its desktop, or a file. */
-.view {
+.work-view {
   max-inline-size: 720px;
   margin: 0;
   overflow: hidden;
@@ -2738,7 +2738,7 @@ img[data-awaited] {
   block-size: 24px;
 }
 
-.view > figcaption {
+.work-view > figcaption {
   padding: 10px 14px 12px;
   border-block-start: var(--line);
   font-size: var(--text-dense);
