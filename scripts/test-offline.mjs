@@ -21,7 +21,7 @@ const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? testWor
 // A new order each time, so that a test which only passes after another one shows. The same for all runs, which take
 // the next test from it.
 const seed = process.env["OFFLINE_SEED"] ?? String(randomInt(1_000_000));
-console.log(`Order ${seed}: OFFLINE_SEED=${seed} runs the tests in it again (${runs} workers)`);
+console.log(`Order ${seed}: OFFLINE_SEED=${seed} runs the tests in it again (workers: ${runs})`);
 const from = performance.now();
 const seconds = () => Math.round((performance.now() - from) / 1000);
 const taken = mkdtempSync(join(tmpdir(), "offline-taken-"));
