@@ -109,9 +109,10 @@ export type TimelineLive = {
   failure?: { reason: string; detail?: string };
 };
 
-/** Text added to the end of a streamed part or a running tool's output. */
+/** Text added to the end of a streamed part, argument (`/stream?deltas=1`) or running tool output. */
 export type TimelineAppend =
   | { to: "partial"; index: number; text: string }
+  | { to: "argument"; index: number; key: string; text: string }
   | { to: "tool"; callId: string; text: string };
 
 export type TimelineEvent =
@@ -206,11 +207,21 @@ function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive 
   }
   return {
     ...live,
-    partial: live.partial.map((part, index) =>
-      index === append.index && (part.type === "text" || part.type === "thinking")
+    partial: live.partial.map((part, index) => {
+      if (index !== append.index) {
+        return part;
+      }
+      if (append.to === "argument") {
+        if (part.type !== "tool_call" || !Object.hasOwn(part.arguments, append.key)) {
+          return part;
+        }
+        const value = part.arguments[append.key] ?? "";
+        return { ...part, arguments: { ...part.arguments, [append.key]: value + append.text } };
+      }
+      return part.type === "text" || part.type === "thinking"
         ? { ...part, text: part.text + append.text }
-        : part,
-    ),
+        : part;
+    }),
   };
 }
 

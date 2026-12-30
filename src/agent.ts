@@ -5059,12 +5059,12 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
-  async timelineStream(): Promise<ReadableStream<Uint8Array>> {
+  async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
     const watch = await this.harness.session().watch();
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
-    const feed = new TimelineFeed();
+    const feed = new TimelineFeed(argumentDeltas);
     let sent = Promise.resolve();
     /** Keeps the order of events, some of which wait for the times of their calls. */
     const send = (event: TimelineEvent): Promise<void> => {

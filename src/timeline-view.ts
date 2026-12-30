@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   AgentState,
   ConversationView,
@@ -185,9 +186,9 @@ export function toTimelinePage(entries: ReadonlyArray<SourceEntry>, size: number
   return page;
 }
 
-export function toTimelineLive(
+function toTimelineLive(
   live: LiveState | undefined,
-  inbox: InboxState | undefined,
+  queued: TimelineLive["queued"],
   agent?: AgentState,
 ): TimelineLive {
   const result: TimelineLive = {
@@ -195,7 +196,7 @@ export function toTimelineLive(
     busy: live?.run !== undefined,
     partial: contentParts(live?.generation?.message?.content ?? [], shorten),
     tools: (live?.tools ?? []).map(toLiveTool),
-    queued: (inbox?.items ?? []).flatMap((item) => (item.mode === "write" ? [] : toQueued(item))),
+    queued,
     compacting: (live?.compactions ?? []).length > 0,
   };
   const model: SelectedModel | undefined = agent?.model;
@@ -308,20 +309,33 @@ function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
   };
 }
 
-function readView(view: SourceView) {
-  const { "pi.live": live, "pi.inbox": inbox, "pi.agent": agent } = view.docs;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable types a view's documents as JSON objects; this one is its InboxDoc.
-  return toTimelineLive(live, inbox as InboxState | undefined, agent);
-}
-
 /** Turns successive views of one conversation into the events a client needs to follow it. */
 export class TimelineFeed {
   #newest = -1;
   #live: TimelineLive = IDLE;
+  #inbox: InboxState | undefined;
+  readonly #argumentDeltas: boolean;
+
+  constructor(argumentDeltas = false) {
+    this.#argumentDeltas = argumentDeltas;
+  }
+
+  #readLive(view: SourceView): TimelineLive {
+    const { "pi.live": live, "pi.inbox": raw, "pi.agent": agent } = view.docs;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable types a view's documents as JSON objects; this one is its InboxDoc.
+    const inbox = raw as InboxState | undefined;
+    // pi-durable's successive immutable views share the documents a commit left alone.
+    const queued =
+      inbox === this.#inbox
+        ? this.#live.queued
+        : (inbox?.items ?? []).flatMap((item) => (item.mode === "write" ? [] : toQueued(item)));
+    this.#inbox = inbox;
+    return toTimelineLive(live, queued, agent);
+  }
 
   snapshot(view: SourceView): Extract<TimelineEvent, { type: "snapshot" }> {
     this.#newest = newestId(view);
-    this.#live = readView(view);
+    this.#live = this.#readLive(view);
     const event: Extract<TimelineEvent, { type: "snapshot" }> = {
       type: "snapshot",
       entries: toTimelineEntries(view.entries),
@@ -337,10 +351,14 @@ export class TimelineFeed {
     if (view.before !== undefined && view.before > this.#newest) {
       return this.snapshot(view);
     }
-    const entries = toTimelineEntries(view.entries.filter((entry) => entry.id > this.#newest));
-    this.#newest = newestId(view);
-    const live = readView(view);
-    const appends = liveAppends(this.#live, live);
+    const newest = newestId(view);
+    const entries =
+      newest > this.#newest
+        ? toTimelineEntries(view.entries.filter((entry) => entry.id > this.#newest))
+        : [];
+    this.#newest = newest;
+    const live = this.#readLive(view);
+    const appends = liveAppends(this.#live, live, this.#argumentDeltas);
     this.#live = live;
     const event: Extract<TimelineEvent, { type: "update" }> = { type: "update" };
     if (entries.length > 0) {
@@ -365,18 +383,20 @@ function newestId(view: SourceView): number {
 export function liveAppends(
   before: TimelineLive,
   after: TimelineLive,
+  argumentDeltas = false,
 ): Array<TimelineAppend> | undefined {
+  const { partial, tools, ...metadata } = after;
+  const { partial: oldPartial, tools: oldTools, ...previous } = before;
   if (
-    before.partial.length !== after.partial.length ||
-    before.tools.length !== after.tools.length ||
-    JSON.stringify({ ...before, partial: [], tools: [] }) !==
-      JSON.stringify({ ...after, partial: [], tools: [] })
+    oldPartial.length !== partial.length ||
+    oldTools.length !== tools.length ||
+    !isDeepStrictEqual(previous, metadata)
   ) {
     return undefined;
   }
   const appends: Array<TimelineAppend> = [];
-  for (const [index, part] of after.partial.entries()) {
-    const old = before.partial[index];
+  for (const [index, part] of partial.entries()) {
+    const old = oldPartial[index];
     if (part.type === "text" || part.type === "thinking") {
       if (old?.type !== part.type || !part.text.startsWith(old.text)) {
         return undefined;
@@ -384,12 +404,30 @@ export function liveAppends(
       if (part.text.length > old.text.length) {
         appends.push({ to: "partial", index, text: part.text.slice(old.text.length) });
       }
-    } else if (JSON.stringify(old) !== JSON.stringify(part)) {
+    } else if (argumentDeltas && part.type === "tool_call" && old?.type === "tool_call") {
+      if (old.callId !== part.callId || old.name !== part.name || old.clipped !== part.clipped) {
+        return undefined;
+      }
+      const keys = Object.keys(part.arguments);
+      if (!isDeepStrictEqual(keys, Object.keys(old.arguments))) {
+        return undefined;
+      }
+      for (const key of keys) {
+        const was = old.arguments[key];
+        const now = part.arguments[key];
+        if (was === undefined || now === undefined || !now.startsWith(was)) {
+          return undefined;
+        }
+        if (now.length > was.length) {
+          appends.push({ to: "argument", index, key, text: now.slice(was.length) });
+        }
+      }
+    } else if (!isDeepStrictEqual(old, part)) {
       return undefined;
     }
   }
-  for (const [index, tool] of after.tools.entries()) {
-    const old = before.tools[index];
+  for (const [index, tool] of tools.entries()) {
+    const old = oldTools[index];
     if (
       old?.callId !== tool.callId ||
       old.name !== tool.name ||

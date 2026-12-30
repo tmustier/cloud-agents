@@ -1606,7 +1606,7 @@ async function answerApi(
         return json(await agent.transcript());
       }
       if (request.method === "GET" && action === "stream") {
-        return new Response(await agent.timelineStream(), {
+        return new Response(await agent.timelineStream(url.searchParams.get("deltas") === "1"), {
           headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
         });
       }

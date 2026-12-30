@@ -312,6 +312,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
+  it("streams tool arguments incrementally for a new reader alongside one with the previous page", async () => {
+    const content = longWord(7900);
+    const id = await start("First task");
+    await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+    const streams = await Promise.all(
+      ["", "?deltas=1"].map(async (query) => {
+        const response = await fetch(`${worker.url}/agents/${id}/stream${query}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        });
+        if (!response.body) {
+          throw new Error("The stream has no body");
+        }
+        return response.body;
+      }),
+    );
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: `Slowly\n/write ${JSON.stringify({ path: "out.txt", content })}`,
+    });
+    const [legacy, updated] = await Promise.all(
+      streams.map(async (stream) => {
+        let timeline: Timeline | undefined;
+        let bytes = 0;
+        let appends = 0;
+        for await (const event of readTimelineEvents(stream)) {
+          timeline = applyTimelineEvent(timeline, event);
+          if (event.type === "update") {
+            bytes += JSON.stringify(event).length;
+            appends += (event.append ?? []).filter(({ to }) => to === "argument").length;
+          }
+          if (timeline?.entries.some(({ role }) => role === "tool")) {
+            break;
+          }
+        }
+        return { bytes, appends };
+      }),
+    );
+    expect(legacy?.appends).toBe(0);
+    expect(updated?.appends).toBeGreaterThan(0);
+    expect(updated?.bytes).toBeLessThan(legacy?.bytes ?? 0);
+  });
+
   it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
     const allowed = await start(mail("yes@example.com"));
     const refused = await start(mail("no@example.com"));

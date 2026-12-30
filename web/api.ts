@@ -320,7 +320,7 @@ export const api = {
   },
   sinceAsked: (id: string) => read<SinceAsked>(`/agents/${id}/since-asked`),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
-    const { body } = await call(`/agents/${id}/stream`, { signal });
+    const { body } = await call(`/agents/${id}/stream?deltas=1`, { signal });
     if (body === null) {
       throw new Error("The server sent an empty stream");
     }
