@@ -9453,7 +9453,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
         return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
-          Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
+          Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left &&
+          [...head.querySelectorAll(".marks svg")].every((svg) => getComputedStyle(svg).opacity === "1");
       })()`);
       await press('[aria-label="Change where it went"]');
       await pressed(".said-parts button", "Mend the kite");

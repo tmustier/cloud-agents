@@ -19,7 +19,7 @@
     color var(--semantic-transition-feedback);
 }
 
-.list .group h2 svg,
+.list .group h2 button > svg,
 .list .started svg,
 .list .resting svg {
   transition: rotate var(--semantic-transition-movement-indicator);
