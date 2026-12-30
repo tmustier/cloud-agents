@@ -14,17 +14,11 @@ from urllib.parse import urlsplit
 
 repo = Path(__file__).resolve().parents[1]
 source = (repo / 'src/guest-proxy.py').read_text()
-with socket.socket() as sock, socket.socket() as browser_sock:
-    sock.bind(('127.0.0.1', 0))
-    port = sock.getsockname()[1]
-    browser_sock.bind(('127.0.0.1', 0))
-    browser_port = browser_sock.getsockname()[1]
-proxy = f'http://127.0.0.1:{port}'
 
 
 def start():
     process = subprocess.Popen([sys.executable, '-I', '-c', source], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, cwd=root)
+                               stdout=subprocess.PIPE, cwd=root, pass_fds=(sock.fileno(), browser_sock.fileno()))
     assert process.stdout.read(9) == struct.pack('!IIc', 5, 0, b'Y')
     return process
 
@@ -126,16 +120,23 @@ def browser_smoke(runtime):
 running_browser = False
 with tempfile.TemporaryDirectory() as root:
     ca = Path(root) / 'certs/ca.crt'
-    for old, new in [('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)),
-                     ('/var/lib/guest-proxy', root + '/private'), ('18443', str(port)),
-                     ('18444', str(browser_port))]:
-        assert source.count(old) == 1
-        source = source.replace(old, new)
+    with socket.socket() as sock, socket.socket() as browser_sock:
+        sock.bind(('127.0.0.1', 0))
+        browser_sock.bind(('127.0.0.1', 0))
+        proxy = f'http://127.0.0.1:{sock.getsockname()[1]}'
+        browser_port = browser_sock.getsockname()[1]
+        source = 'import socket\n' + source
+        for old, new in [('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)),
+                         ('/var/lib/guest-proxy', root + '/private'),
+                         ("'127.0.0.1', 18443", f'sock=socket.socket(fileno={sock.fileno()})'),
+                         ("'127.0.0.1', 18444", f'sock=socket.socket(fileno={browser_sock.fileno()})')]:
+            assert source.count(old) == 1
+            source = source.replace(old, new)
+        stale = start()
+        original = ca.read_bytes()
+        process = start()
     client = dict(PATH=os.environ['PATH'], HOME=root, CURL_CA_BUNDLE=str(ca), GIT_SSL_CAINFO=str(ca),
                   http_proxy=proxy, https_proxy=proxy, GIT_CONFIG_NOSYSTEM='1')
-    stale = start()
-    original = ca.read_bytes()
-    process = start()
     assert stale.wait(timeout=5) < 0 and ca.read_bytes() == original
     assert (Path(root) / 'private/ca.key').stat().st_mode & 0o077 == 0
     with concurrent.futures.ThreadPoolExecutor() as pool:
