@@ -55,7 +55,7 @@ export class GivenOnce extends LifecycleCapability {
     if (row === undefined) {
       return `${name} was typed already, or its 15 minutes are over. Ask for it again with ask_owner's fill.${rows.length === 0 ? "" : ` There still is ${rows.map((one) => one.name).join(", ")}.`}`;
     }
-    return site === row.site || site.endsWith(`.${row.site}`)
+    return site === row.site
       ? undefined
       : `Your owner gave ${name} for ${row.site}, so it isn't typed on ${site}.`;
   }

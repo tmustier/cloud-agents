@@ -487,6 +487,9 @@ describe("a sandbox's requests", () => {
     const { request, response } = await send("https://api.e2b.dev/v2/sandboxes");
     expect(response.status).toBe(200);
     expect(request?.headers.get("x-api-key")).toBeNull();
+    const dotted = await send("https://api.e2b.dev./v2/sandboxes");
+    expect(dotted.response.status).toBe(200);
+    expect(dotted.request?.headers.get("x-api-key")).toBeNull();
   });
 
   it("blocks unrelated sandboxes from pushing to the live service repository with the general GitHub login", async () => {
@@ -506,6 +509,21 @@ describe("a sandbox's requests", () => {
     );
     expect(refPatch.response.status).toBe(403);
     expect(refPatch.request).toBeUndefined();
+    const encodedPatch = await send(
+      new Request("https://api.github.com/repos/tmustier/%63loud-agents/git/refs/heads/release", {
+        method: "PATCH",
+        body: "{}",
+      }),
+    );
+    expect(encodedPatch.response.status).toBe(403);
+    expect(encodedPatch.request).toBeUndefined();
+    const encodedPush = await send(
+      new Request("https://github.com/tmustier/%63loud-agents.git/git-receive-pack", {
+        method: "POST",
+      }),
+    );
+    expect(encodedPush.response.status).toBe(403);
+    expect(encodedPush.request).toBeUndefined();
     const read = await send("https://api.github.com/repos/tmustier/cloud-agents");
     expect(read.response.status).toBe(200);
     control.agentRepo.mockResolvedValue("tmustier/cloud-agents");

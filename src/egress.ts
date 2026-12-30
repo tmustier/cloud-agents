@@ -11,6 +11,7 @@ import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { choiceRequest } from "./choices/route";
 import { controlNameForOwner } from "./auth";
+import { missingMethod } from "./session-queries";
 import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
 import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
@@ -315,7 +316,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           testCopyOwner: (worker) =>
             this.#control()
               .testCopyOwner(worker)
-              .catch(() => undefined),
+              .catch((error: unknown) => {
+                if (missingMethod(error, "testCopyOwner")) {
+                  return undefined;
+                }
+                throw error;
+              }),
           deletes: (worker) => {
             deletedCopy = worker;
           },
@@ -618,7 +624,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     agentId: string,
   ): Promise<string | Response | undefined> {
     const parsedUrl = new URL(request.url);
-    const { hostname: host, pathname: path } = parsedUrl;
+    const host = parsedUrl.hostname.toLowerCase().replace(/\.+$/, "");
+    const { pathname: path } = parsedUrl;
     const hosts = await this.#secretHosts(agentId);
     const rawSecrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
       ? await this.#control().agentSecretHeaders(agentId, host, path)
