@@ -41,8 +41,8 @@ async function listen(): Promise<string> {
 }
 const origin = await listen();
 
-const seen = async (page: ChromePage): Promise<Seen> => {
-  const { value } = await page.run("window.watching.settled()");
+const seen = async (page: ChromePage, expected?: string): Promise<Seen> => {
+  const { value } = await page.run(`window.watching.settled(${JSON.stringify(expected)})`);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The page answers with what `WATCH` made.
   return value as Seen;
 };
@@ -70,11 +70,7 @@ async function visits(
       await seen(page);
       await page.run(`window.watching.begin(); ${open}`);
     }
-    const result = await seen(page);
-    if (expected !== undefined) {
-      await page.run(`window.watching.check(${JSON.stringify(expected)})`);
-    }
-    return result;
+    return seen(page, expected);
   };
   try {
     const first = await shows();

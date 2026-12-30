@@ -94,17 +94,20 @@ export const WATCH = `(() => {
   requestAnimationFrame(look);
   window.watching = {
     begin: () => { moved = []; loaders = 0; texts = []; lastAt = performance.now(); },
-    check: (selector) => {
-      const seen = [...document.querySelectorAll(selector)].some(isSeen);
-      if (!seen) throw new Error("Not visible on " + location.pathname + location.hash + ": " + selector);
-    },
-    settled: async () => {
-      const from = performance.now();
+    settled: async (expected) => {
+      const shown = () => expected === undefined || [...document.querySelectorAll(expected)].some(isSeen);
       const sizing = () => document.querySelector(".chat .rows[data-sizing]") !== null;
-      while ((!mounted || sizing() || pending > 0 || performance.now() - lastAt < ${QUIET_MS}) && performance.now() - from < 6000) {
+      // A long synchronous render can use the entire wait before the browser gets a chance to paint.
+      for (let waited = 0; waited < 6000; waited += 50) {
+        if (!mounted || pending > 0 || sizing() || !shown()) {
+          lastAt = performance.now();
+        } else if (performance.now() - lastAt >= ${QUIET_MS}) {
+          break;
+        }
         await new Promise((done) => setTimeout(done, 50));
       }
       if (!mounted) throw new Error("The app has not started");
+      if (!shown()) throw new Error("Not visible on " + location.pathname + location.hash + ": " + expected);
       return { moved, loaders, texts };
     },
   };
