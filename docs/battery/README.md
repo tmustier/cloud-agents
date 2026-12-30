@@ -17,6 +17,10 @@ empirically and decide what to do?" This is what was measured that day and the n
 - **What the graphics chip and the screen add was not measured**, as only the phone itself can. An animation keeps both
   from resting. If they cost three times what the processor does, all of it is about 100 mW: two battery points over
   three hours.
+- **Since 31 December the clouds rest between their acts** (`web/cloud-acts.ts`): a cloud at work holds its three
+  balls, and every 11 s or so juggles them for 4, as all other clouds blink, wave, breathe and drift in those same
+  seconds. Nothing of theirs is animated in between, so that the compositor rests. See "The clouds' acts" below for what
+  that saved.
 - **What drains his battery is mostly the time**: on 30 December the app was in front for 2 h 49 min within four hours.
 
 ## What was measured, and where
@@ -74,6 +78,25 @@ What follows from it:
   halves WindowServer's work on the Mac. Not to be counted on either way.
 - **Between two bouts the compositor rests at once**: readings of 5 s alternate between about 40 and 3 to 6 mW. The bouts
   tried there replayed every animation of the page at each start, so what well-made bouts cost is not measured.
+
+### The clouds' acts: the same simulator, 60 s windows, three rounds, median [lowest–highest]
+
+Chrome draws 25 pictures a second in Focus and in a chat at work where it drew 60, and 16 at the top of Threads where it
+drew 34.
+
+| Screen | Juggling without end (`9948ccd2`) | Acts, as first built (`92c245d9`) | The same without any blink | No animation at all |
+|---|---|---|---|---|
+| Chat of an agent at work | 29.4 [28.7–33.4] | 18.9 [18.1–27.5] | 17.2 [16.7–21.5] | 8.7 [7.8–11.1] |
+| Focus | 27.8 [27.6–30.2] | 23.4 [21.8–28.3] | 17.8 [15.4–24.0] | 3.9 [3.6–4.5] |
+| Threads, working rows | 32.8 [24.7–35.4] | 28.7 [28.4–28.8] | 21.4 [19.8–24.9] | 6.4 [6.1–7.5] |
+
+- **The compositor rests within about a second of an act ending.** Read every 1.1 s, `backboardd` is at about 20 mW for
+  four readings, at 8 to 12 for one, and at 0 to 3 until the next act. Over a minute it halves on every screen (18–21 mW
+  to 8–11).
+- **The blink half way through a rest does not keep it awake**: it shows as one reading of 4 to 8 mW.
+- **What an act starts and ends costs the browser more than a loop that never ends**: WebContent, WebKit's GPU process and
+  Safari together rose from about 12 to 17.5 mW on Threads and from 6 to 11.6 on Focus, with readings of 26 to 40 mW of
+  WebContent where each act ends. With one cloud, in a chat, they stayed level.
 
 ### The Mac's own WebKit: CPU energy of the browser, mW, and WindowServer's share of a core
 
