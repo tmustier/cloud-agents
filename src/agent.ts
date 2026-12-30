@@ -229,7 +229,7 @@ import {
   selectModel,
 } from "./models";
 import { slackEscape } from "./slack";
-import { replyQueue } from "./replies";
+import { INDEX_OUTSTANDING, OUTSTANDING, replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
@@ -1291,6 +1291,7 @@ export class Agent extends DurableObject<Env> {
 				slack_thread_ts TEXT,
 				created_at INTEGER NOT NULL,
 				delivered_at INTEGER)`);
+      this.ctx.storage.sql.exec(INDEX_OUTSTANDING);
       const columns = new Set(
         this.ctx.storage.sql
           .exec<{ name: string }>("PRAGMA table_info(pending_replies)")
@@ -6113,13 +6114,7 @@ export class Agent extends DurableObject<Env> {
       );
     let needsRetry = await this.#flushReplies(
       {
-        outstanding: () =>
-          sql
-            .exec<PendingReplyRow>(
-              `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
-         FROM pending_replies WHERE delivered_at IS NULL ORDER BY rowid`,
-            )
-            .toArray(),
+        outstanding: () => sql.exec<PendingReplyRow>(OUTSTANDING).toArray(),
         wait: async (operationId) => {
           const result = await this.harness.wait(answeredBy(operationId), {
             signal: AbortSignal.timeout(5000),
