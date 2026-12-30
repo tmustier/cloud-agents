@@ -76,8 +76,16 @@ class Sends {
 /** The entry among `entries` that holds the last answer to a person. */
 function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefined {
   const answers = rowsOf(entries, IDLE).flatMap((row) => (row.kind === "answer" ? [row] : []));
-  const found = answers.findLast(({ to }) => to === undefined) ?? answers.at(-1);
-  return entries.find(({ id }) => found?.key.startsWith(`${id}-`) === true);
+  let person: number | undefined;
+  let last: number | undefined;
+  for (const { key, to } of answers) {
+    const id = Number(key.split("-")[0]);
+    if (id !== last && to === undefined) {
+      person = id;
+    }
+    last = id;
+  }
+  return entries.find(({ id }) => id === (person ?? last));
 }
 
 /**
