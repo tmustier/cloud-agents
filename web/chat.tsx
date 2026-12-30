@@ -27,6 +27,7 @@ import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
 import { Clipped } from "./clipped.tsx";
 import { ChatCover, Loading, BusyCloud, PosingCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
+import { useListWrites } from "./list-writes.ts";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
 import { kept, setPlace } from "./kept.ts";
@@ -237,6 +238,7 @@ export function Chat({
     useTimeline(id);
   const { report, presses, sendNow } = useHeld();
   const action = useAction(report);
+  const writes = useListWrites();
   const narrow = useNarrow();
   const waitingForApproval = agent?.status === "waiting_approval";
   const busy =
@@ -842,11 +844,7 @@ export function Chat({
     atEnd.current = false;
     atAsk.current = false;
   };
-  const act = (work: () => Promise<void>) =>
-    void action.run(async () => {
-      await work();
-      await refresh();
-    });
+  const act = (work: () => Promise<void>) => void action.run(work);
 
   /** Ends the run. What the agent had not read comes back to the box. */
   const abort = async (keys?: ReadonlyArray<string>) => {
@@ -981,6 +979,7 @@ export function Chat({
     setCompacting(true);
     try {
       await api.compact(id);
+      void refresh();
     } finally {
       setCompacting(false);
     }
@@ -1002,8 +1001,8 @@ export function Chat({
       ? []
       : [
           agent?.pinned === true
-            ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
-            : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
+            ? { name: "unpin", label: "Unpin", run: () => writes.pin(id, false) }
+            : { name: "pin", label: "Pin", run: () => writes.pin(id, true) },
         ]),
     ...(archived || busy || agent?.saidThrough === undefined
       ? []
@@ -1014,7 +1013,7 @@ export function Chat({
             run: async () => {
               const next = pathAfter();
               const from = location.href;
-              await api.seen(id, 0);
+              await writes.seen(id, 0);
               if (location.href === from) {
                 leaveTo(next);
               }
@@ -1032,6 +1031,7 @@ export function Chat({
             label: stopLabel(plan.below),
             run: async () => {
               const { stopped, ends, warnings } = await stopNow(id, () => api.stopTree(id), abort);
+              void refresh();
               const count = stopped?.length ?? plan.below + 1;
               const loss = lossOf(ends ?? plan.ends);
               const text = `${count === 1 ? "Stopped" : `Stopped ${count} agents`}${loss ? ` · Ended ${loss}` : ""}`;
@@ -1805,7 +1805,7 @@ export function Chat({
                     disabled={action.pending}
                     onStop={endWatch}
                     onOpen={(port) => go(`/a/${id}/portal/${port}`)}
-                    onClose={(port) => act(() => api.closePortal(id, port))}
+                    onClose={(port) => act(() => writes.closePortal(id, port))}
                     onEnd={endSchedule}
                   />
                   <Standing
@@ -2017,7 +2017,7 @@ export function Chat({
         <ShareDialog
           sharing={agent.sharing ?? "private"}
           onClose={() => setSharing(false)}
-          onShare={(next) => act(() => api.share(id, next))}
+          onShare={(next) => writes.share(id, next)}
         />
       )}
       {moving && agent !== undefined && (
@@ -2025,7 +2025,6 @@ export function Chat({
           agent={id}
           current={agent.project?.id}
           workspace={workspace}
-          onMoved={refresh}
           onClose={() => setMoving(false)}
         />
       )}
@@ -2033,10 +2032,7 @@ export function Chat({
         <Rename
           name={agent.name}
           onClose={() => setRenaming(false)}
-          onRename={async (name) => {
-            await api.rename(id, name);
-            await refresh();
-          }}
+          onRename={(name) => writes.rename(id, name)}
         />
       )}
       {choosingProfile && (

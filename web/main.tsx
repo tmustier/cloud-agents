@@ -32,6 +32,7 @@ import { Notice } from "./notice.tsx";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
+import { ListWrites } from "./list-writes.ts";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyDecisions, applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
@@ -232,6 +233,7 @@ function Page() {
     approvals: rawApprovals,
     problem,
     refresh,
+    writes,
     markRead,
     beginReply,
     listVersion,
@@ -496,7 +498,7 @@ function Page() {
         );
     }
   };
-  return (
+  const page = (
     <MenuMoodContext value={mood}>
       <MenuContext value={menuState}>
         <main
@@ -597,6 +599,7 @@ function Page() {
       </MenuContext>
     </MenuMoodContext>
   );
+  return <ListWrites value={writes}>{page}</ListWrites>;
 }
 
 function SignedOutPage({ reason }: { reason: SignedOut }) {

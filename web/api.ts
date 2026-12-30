@@ -702,7 +702,7 @@ export const api = {
     change(`/agents/${id}/later`, { until, heldFor }),
   /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
   archive: (id: string, ends: ReadonlyArray<string>, stops: boolean) =>
-    write<{ warnings?: Array<string> }>(
+    write<{ archived: Array<string>; warnings?: Array<string> }>(
       `/agents/${id}/archive`,
       { ends, stops },
       TIMEOUT_MS,
@@ -716,7 +716,7 @@ export const api = {
   openPortal: (id: string, port: number) =>
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
   closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
-  restore: (id: string) => change(`/agents/${id}/restore`),
+  restore: (id: string) => write<{ restored: Array<string> }>(`/agents/${id}/restore`),
   whoami: async (signal?: AbortSignal) => {
     const me = await read<Person>("/whoami", signal);
     confirmOwner(me?.owner);
@@ -744,9 +744,11 @@ export const api = {
     write<{ profile: string | null }>(`/agents/${id}/profile`, { profile }, TIMEOUT_MS, "PUT"),
   stopSandbox: (id: string) => write<{ ok: true; warning?: string }>(`/agents/${id}/stop-sandbox`),
   /** Puts an agent and the agents it started in a project, or in none with null. */
-  move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
+  move: (id: string, project: string | null) =>
+    write<{ agents: Array<string>; sharing: Sharing }>(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */
-  share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
+  share: (id: string, sharing: Sharing) =>
+    write<{ agents: Array<string> }>(`/agents/${id}/sharing`, { sharing }),
   /** Adds a member, or changes the one with this id and lets them in again unless keepDisabled. What is left out stays. */
   setMember: (of: {
     owner: string;

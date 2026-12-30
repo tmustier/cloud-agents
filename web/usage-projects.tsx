@@ -175,7 +175,7 @@ function ChooseProject({
           act="Save"
           current={current}
           save={async (project) => {
-            await api.setCostProject(source, project);
+            await api.setCostProject(source, project?.id ?? null);
             await refresh();
           }}
           onClose={() => setOpen(false)}

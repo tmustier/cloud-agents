@@ -2,6 +2,8 @@ import "./workspace.css";
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { Sharing } from "../src/sharing.ts";
+import { useAction } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
 import { PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
 
 /** How an agent of the reader's own is shared, in the words of the menu that changes it. */
@@ -100,9 +102,10 @@ export function ShareDialog({
   onClose,
 }: {
   sharing: Sharing;
-  onShare: (sharing: Sharing) => void;
+  onShare: (sharing: Sharing) => Promise<void>;
   onClose: () => void;
 }) {
+  const action = useAction();
   const [chosen, setChosen] = useState(sharing);
   return (
     <dialog
@@ -116,23 +119,29 @@ export function ShareDialog({
       onClose={onClose}
     >
       <form
-        method="dialog"
-        onSubmit={() => {
+        onSubmit={(event) => {
+          event.preventDefault();
           if (chosen !== sharing) {
-            onShare(chosen);
+            void action.run(() => onShare(chosen)).then((saved) => saved && onClose());
           }
         }}
       >
         <h2>Who can open this agent</h2>
-        <SharingChoice name="Who can open this agent" value={chosen} onChange={setChosen} />
+        <SharingChoice
+          name="Who can open this agent"
+          value={chosen}
+          onChange={setChosen}
+          disabled={action.pending}
+        />
         <p className="quiet">The agents it started are shared the same way.</p>
         {chosen === "prompt" && sharing !== "prompt" && (
           <p className="warning" role="alert">
             {PROMPT_WARNING}
           </p>
         )}
+        <Notice problem={action.problem} />
         <div className="share-acts">
-          <Button type="submit" disabled={chosen === sharing}>
+          <Button type="submit" disabled={action.pending || chosen === sharing}>
             {chosen === "prompt" && sharing !== "prompt" ? "Let the workspace prompt" : "Save"}
           </Button>
           <button type="button" className="plain" onClick={onClose}>

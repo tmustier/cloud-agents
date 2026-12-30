@@ -31,6 +31,8 @@ import { pageAt } from "../src/page-route.ts";
 import { arriveAt, placeAt, placePath } from "./places.ts";
 import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
+import type { ListChange } from "./list-writes.ts";
+import { useWritesOnChange } from "./list-writes.ts";
 import { asWorking } from "./list-motion.ts";
 import {
   chatFrom,
@@ -602,6 +604,17 @@ export function useAgents() {
     [withAge],
   );
   const refresh = useCallback(() => read(true), [read]);
+  const changed = useCallback(
+    (apply?: ListChange) => {
+      if (apply !== undefined) {
+        optimistic.current = true;
+        setAgents((previous) => previous && apply(previous));
+      }
+      void refresh();
+    },
+    [refresh],
+  );
+  const writes = useWritesOnChange(changed);
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
       const at = Date.now();
@@ -690,6 +703,7 @@ export function useAgents() {
     approvals,
     problem,
     refresh,
+    writes,
     markRead,
     beginReply,
     listVersion,
