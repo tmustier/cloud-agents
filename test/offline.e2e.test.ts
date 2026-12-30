@@ -8465,16 +8465,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const port = Number(new URL(worker.url).port);
     /** As a phone does with an app it has ended: only what is on the device is still there. */
     const openAgain = async () => {
-      await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
-      await until("window.isOld === undefined && document.readyState === 'complete'");
-      // Other tests' agents may need their owner, which opens it on Focus until something is pressed.
-      await page.run('window.dispatchEvent(new PointerEvent("pointerdown"))');
+      await page.run("sessionStorage.clear()");
+      await page.reload();
+      await shows("Showing the saved list");
       if ((await page.run("location.pathname")).value === "/focus") {
-        await shows("Showing the saved list");
         await press('.place [aria-label="Menu"]');
         await press('.place-menu a[href="/"]');
       }
-      await until('document.querySelector(".place") === null');
+      await until(`document.querySelector('main[data-place="threads"] > .list') !== null`);
     };
     await during(async () => {
       await shows("You said: Remember the milk");
