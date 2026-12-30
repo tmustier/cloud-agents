@@ -1638,21 +1638,20 @@ const withEnd = (one) => ({
   ...one,
   ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
 });
-const live = (id) => ({
-  busy: agents.some(
-    (one) => one.id === id && (one.status === "running" || one.status === "waiting_approval"),
-  ),
-  partial: [],
-  tools:
-    id === "works" && agents.some((one) => one.id === id && one.status === "running")
-      ? [LONG_TEST]
-      : [],
-  queued: queuedByAgent.get(id) ?? [],
-  compacting: false,
-  model: agents.find((one) => one.id === id)?.model ?? "anthropic/claude-opus-5-5",
-  thinking: agents.find((one) => one.id === id)?.thinking ?? "medium",
-  speed: agents.find((one) => one.id === id)?.speed,
-});
+const live = (id) => {
+  const one = agents.find((agent) => agent.id === id);
+  return {
+    busy: one?.status === "running" || one?.status === "waiting_approval",
+    ...(one?.status === "failed" && { failure: { reason: "error", detail: one.activity } }),
+    partial: [],
+    tools: id === "works" && one?.status === "running" ? [LONG_TEST] : [],
+    queued: queuedByAgent.get(id) ?? [],
+    compacting: false,
+    model: one?.model ?? "anthropic/claude-opus-5-5",
+    thinking: one?.thinking ?? "medium",
+    speed: one?.speed,
+  };
+};
 const entriesOf = (one) => {
   if (!chats.has(one.id)) {
     chats.set(one.id, one.id === "long" ? longChat(one.updatedAt) : chatOf(one));
@@ -2195,7 +2194,10 @@ const WRITES = {
   },
   seen: (one, { through }) =>
     Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
-  retry: (one) => Object.assign(one, { status: "running", needsYou: undefined }),
+  retry: (one) => {
+    Object.assign(one, { status: "running", needsYou: undefined, activity: undefined });
+    tell(one.id, { type: "update", entries: [], live: live(one.id) });
+  },
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   later: (one, { until }) =>
     Object.assign(one, {
