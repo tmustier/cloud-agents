@@ -3,7 +3,7 @@ import type { AgentAsk, AskedSignIn } from "../clients/pi-roam/agent-row.ts";
 import { api } from "./api.ts";
 import { AskCard } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";
-import { isOnHomeScreen } from "./home-screen.tsx";
+import { canComeBack } from "./home-screen.tsx";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
@@ -46,7 +46,7 @@ export function ConnectCard(props: AskCardOf<SignInAsk>) {
                   const { authUrl } = await api.signInFor(connector, {
                     agent: agent.id,
                     for: purpose,
-                    returns: !isOnHomeScreen,
+                    returns: canComeBack,
                   });
                   if (authUrl === undefined) {
                     throw new Error(`${service} gave no page to sign in on.`);

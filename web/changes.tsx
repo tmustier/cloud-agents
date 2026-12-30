@@ -11,7 +11,7 @@ import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
 import { EXTENSION, kindText, sizeText } from "./file-text.ts";
-import { useShown } from "./hooks.ts";
+import { whileReading } from "./reading.ts";
 import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
@@ -37,15 +37,8 @@ export function useChanges(id: string, when: string, isWanted: boolean) {
     problem,
   } = useSyncExternalStore(question.listen, question.known);
   const [drafts] = useState(() => new Map<string, CommentDraft>());
-  useShown(() => {
-    if (isWanted) {
-      question.again();
-    }
-  });
   useEffect(() => {
-    if (isWanted) {
-      void question.refresh();
-    }
+    return isWanted ? whileReading(() => void question.refresh()) : undefined;
   }, [question, when, isWanted]);
   return { changes, problem, pending: isAsked, refresh: question.refresh, drafts };
 }
@@ -173,7 +166,7 @@ function SentFiles({
         shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
       />
       {others.map(({ id, name, size, createdAt }) => (
-        <FileLink key={id} agent={agent} file={id}>
+        <FileLink key={id} agent={agent} file={id} name={name}>
           <FilesIcon />
           <span className="name">{name.replace(EXTENSION, "")}</span>
           <span className="quiet">

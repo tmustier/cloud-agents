@@ -378,8 +378,8 @@ export function Chat({
   const received = useMemo(
     () =>
       new Set(
-        [...(known?.entries ?? []), ...(live?.queued ?? [])].flatMap((one) =>
-          one.messageId === undefined ? [] : [one.messageId],
+        [known?.opening, known?.prompt, ...(known?.entries ?? []), ...(live?.queued ?? [])].flatMap(
+          (one) => (one?.messageId === undefined ? [] : [one.messageId]),
         ),
       ),
     [known, live?.queued],
@@ -1842,6 +1842,7 @@ export function Chat({
               about={offered}
               reserved={opened === undefined}
               ready={read !== undefined}
+              catchingUp={stale && problem === undefined}
               busy={busy || onTheirWay.length > 0}
               onArchive={
                 isLanded &&
@@ -1868,7 +1869,7 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
-              received={fresh ? received : undefined}
+              received={fresh ? received : null}
               model={picked === undefined ? model : undefined}
               onTask={async (text, hear) => {
                 const key = crypto.randomUUID();

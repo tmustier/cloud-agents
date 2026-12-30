@@ -1118,6 +1118,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
             )
         : undefined;
     };
+    await signedIn;
     await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
       timeout: 240_000,
       interval: POLL_MS,
@@ -1187,6 +1188,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
             )
         : undefined;
     };
+    await signedIn;
     await vi.waitFor(async () => expect(await waiting()).toBeDefined(), {
       timeout: 240_000,
       interval: POLL_MS,

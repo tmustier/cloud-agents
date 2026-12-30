@@ -39,7 +39,6 @@ import { liveCall } from "./live-call.ts";
 import {
   back,
   go,
-  MODELS_PATH,
   showInstead,
   useAgents,
   useAnswer,
@@ -70,6 +69,7 @@ import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
+import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { dropDeviceAnswers, noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { answers, askAhead } from "./answers.ts";
@@ -91,31 +91,17 @@ const [ScheduledView, loadScheduled] = screen(
 );
 
 /** The code of the screen the page is opened on, which is drawn once that is there. */
-function loadFirst(path: string): Promise<object> {
-  if (path.startsWith("/a/")) {
-    return loadChat();
-  }
-  if (path === MODELS_PATH) {
-    return loadModels();
-  }
-  if (path.startsWith("/settings")) {
-    return loadSettings();
-  }
-  switch (path) {
-    case "/new":
-      return loadNewAgent();
-    case "/scheduled":
-      return loadScheduled();
-    case "/archive":
-      return loadArchive();
-    case "/cost":
-    case "/usage":
-      return loadCost();
-    default:
-      return loadFocus();
-  }
-}
-const first = loadFirst(location.pathname);
+const first = {
+  chat: loadChat,
+  new: loadNewAgent,
+  threads: loadFocus,
+  focus: loadFocus,
+  scheduled: loadScheduled,
+  archive: loadArchive,
+  models: loadModels,
+  settings: loadSettings,
+  cost: loadCost,
+}[pageAt(location.pathname)?.screen ?? "threads"]();
 
 function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -358,7 +344,7 @@ function Page() {
     () => (agents === undefined ? undefined : countNeeding(agents, now)),
     [agents, now],
   );
-  useBadge(problem?.signedOut === true ? 0 : needing);
+  useBadge(problem?.signedOut === true ? 0 : needing, listVersion);
   const [focusAt, setFocusAt] = useState<string>();
   const [dismissed, setDismissed] = useState(NOTHING);
   const dismiss = useCallback(

@@ -109,7 +109,12 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
           return;
         }
-        if (Math.abs(by) < Math.abs(down) * sideways || !swipes.goes(from.what, by)) {
+        if (
+          Math.abs(by) < Math.abs(down) * sideways ||
+          // A finger that held a word is selecting text, and goes on to the words beside it.
+          getSelection()?.isCollapsed === false ||
+          !swipes.goes(from.what, by)
+        ) {
           from = undefined;
           return;
         }

@@ -8,6 +8,7 @@ import { answerComponents } from "./agent-mentions.tsx";
 import { answers } from "./answers.ts";
 import { desktopSocket, fileUrl } from "./api.ts";
 import { measureView, ViewCover } from "./view-cover.tsx";
+import { whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
 import { FileLink } from "./file-link.tsx";
@@ -81,7 +82,7 @@ function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
           <ChevronIcon />
           <span className="view-screen">
             {picture}
-            {isLatest && <LiveScreen agent={agent} />}
+            {isLatest && <LiveScreen key={agent} agent={agent} />}
           </span>
         </button>
       ) : (
@@ -101,7 +102,7 @@ function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
 function LiveScreen({ agent }: { agent: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [isInSight, setInSight] = useState(false);
-  const [isLive, setLive] = useState(false);
+  const [hasFrame, setFrame] = useState(false);
   useEffect(() => {
     if (canvas.current === null) {
       return undefined;
@@ -117,15 +118,17 @@ function LiveScreen({ agent }: { agent: string }) {
     }
     const session = new DesktopSession(
       element,
-      (channel) => desktopSocket(agent, channel, false),
-      ({ kind }) => setLive(kind === "live"),
+      (channel, _wake, signal) => desktopSocket(agent, channel, false, signal),
+      ({ kind }) => {
+        if (kind === "live" || kind === "asleep") {
+          setFrame(kind === "live");
+        }
+      },
+      { whileReading },
     );
-    return () => {
-      setLive(false);
-      session.stop();
-    };
+    return () => session.stop();
   }, [agent, isInSight]);
-  return <canvas ref={canvas} data-live={isLive ? "" : undefined} aria-hidden="true" />;
+  return <canvas ref={canvas} data-live={hasFrame ? "" : undefined} aria-hidden="true" />;
 }
 
 // agent-default (not a user rule): 2026-12-29 — how many lines of a file show before a press shows the rest.

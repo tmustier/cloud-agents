@@ -60,8 +60,9 @@ export function DesktopView({ session }: SidePartProps<undefined>) {
 			{({ agent, pi, use }) => (
 				<Desktop
 					key={agent}
-					connect={async (channel, wake) => {
+					connect={async (channel, wake, signal) => {
 						const result = await overlap((ctx) => use.desktop({ workspace: pi, agent, channel, wake }, ctx));
+						signal.throwIfAborted();
 						if (result.kind === "failed") throw new Error(result.error);
 						if (result.kind !== "done") throw new Error(t("terminalNoAddress"));
 						const url = new URL(result.value.url, location.href);
@@ -74,7 +75,11 @@ export function DesktopView({ session }: SidePartProps<undefined>) {
 	);
 }
 
-function Desktop({ connect }: { readonly connect: (channel: DesktopChannel, wake: boolean) => Promise<WebSocket> }) {
+function Desktop({
+	connect,
+}: {
+	readonly connect: (channel: DesktopChannel, wake: boolean, signal: AbortSignal) => Promise<WebSocket>;
+}) {
 	const { t } = useMessages(messages);
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const session = useRef<DesktopSession | undefined>(undefined);
@@ -86,9 +91,14 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel, wake
 	});
 	useEffect(() => {
 		if (canvas.current === null) return;
-		const started = new DesktopSession(canvas.current, (channel, wake) => latest.current(channel, wake), setState, {
-			pasteHint,
-		});
+		const started = new DesktopSession(
+			canvas.current,
+			(channel, wake, signal) => latest.current(channel, wake, signal),
+			setState,
+			{
+				pasteHint,
+			},
+		);
 		session.current = started;
 		return () => {
 			started.stop();

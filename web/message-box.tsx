@@ -37,6 +37,7 @@ import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
 import { wasTakenBack } from "./outbox.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
@@ -112,7 +113,8 @@ export function MessageBox({
   answers,
 }: {
   draft: string;
-  received?: ReadonlySet<string> | undefined;
+  /** The Worker’s receipts, null while a chat waits for an up-to-date timeline. */
+  received?: ReadonlySet<string> | null | undefined;
   model: string | undefined;
   onTask: SpokenTask;
   speech?: SpeechChat;
@@ -161,7 +163,7 @@ export function MessageBox({
     }
     let current = true;
     queueMicrotask(() => {
-      if (!current) {
+      if (!current || !isReading(true)) {
         return;
       }
       const recovered = recoverDraft(draft, received);
@@ -174,10 +176,7 @@ export function MessageBox({
       current = false;
     };
   }, [draft, received]);
-  const newestReceipt = useMemo(
-    () => (received === undefined ? undefined : Array.from(received).at(-1)),
-    [received],
-  );
+  const newestReceipt = useMemo(() => received && Array.from(received).at(-1), [received]);
   const isOpen = useRef(false);
   useEffect(() => {
     isOpen.current = true;
@@ -200,22 +199,29 @@ export function MessageBox({
   );
   useEffect(() => answers?.update(message), [answers, message]);
   useEffect(() => {
-    let isCurrent = true;
-    const refresh = () =>
-      void newerDraft(draft, () => isCurrent && !isTouched.current).then(
-        (newer) => {
-          if (isCurrent && newer !== undefined && !isTouched.current) {
-            setMessage(newer);
-          }
-        },
-        () => {},
-      );
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      isCurrent = false;
-      window.removeEventListener("focus", refresh);
-    };
+    if (newestReceipt === null) {
+      return undefined;
+    }
+    return whileReading((signal) => {
+      let asking = false;
+      const untouched = () => !signal.aborted && !isTouched.current;
+      const refresh = () => {
+        if (asking) {
+          return;
+        }
+        asking = true;
+        void newerDraft(draft, untouched, false, signal)
+          .catch(() => undefined)
+          .then((newer) => {
+            asking = false;
+            if (newer !== undefined && untouched()) {
+              setMessage(newer);
+            }
+          });
+      };
+      refresh();
+      window.addEventListener("focus", refresh, { signal });
+    });
   }, [draft, newestReceipt]);
   useEffect(() => {
     if (focused) {

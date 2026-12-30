@@ -8,6 +8,7 @@ import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
+import { installedPage } from "./scripts/page-worker.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -68,6 +69,8 @@ const pageChunks: Array<CodeSplittingGroup> = [
   { name: "copy", test: "/elanor-react/dist/copy-button/" },
   { name: "editor", test: /\/elanor-react\/dist\/(?:composer|image-viewer|image-grid)\// },
   { name: "markdown", test: "/elanor-markdown/dist/core/" },
+  { name: "waymote", test: "/vendor/waymote/" },
+  { name: "sheets", test: /\/node_modules\/(?:fflate|ssf)\// },
   {
     name: "shared",
     // Vite's helper for dynamic imports would otherwise make lazy screens import the entry, which names every screen.
@@ -195,6 +198,7 @@ export default defineConfig((run) => ({
     },
     fileReaders,
     namedFiles,
+    installedPage,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {

@@ -851,7 +851,9 @@ function MarkedWords({
         key={index}
         className="file-chip"
         variant="soft"
-        {...(agent !== undefined && { render: <FileLink agent={agent} file={piece.id} /> })}
+        {...(agent !== undefined && {
+          render: <FileLink agent={agent} file={piece.id} name={piece.name} />,
+        })}
       >
         <Chip.Icon>
           <DraftIcon />
@@ -924,7 +926,7 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
             <FileCard.Icon>
               <DraftIcon />
             </FileCard.Icon>
-            <FileCard.Title render={<FileLink agent={agent} file={file.id} />}>
+            <FileCard.Title render={<FileLink agent={agent} file={file.id} name={file.name} />}>
               {file.name}
             </FileCard.Title>
             <FileCard.Description>{sizeText(file.size)}</FileCard.Description>

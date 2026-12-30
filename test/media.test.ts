@@ -4,7 +4,13 @@ import { api } from "../web/api.ts";
 import type { Item } from "../web/focus.ts";
 import { openFile } from "../web/open-file.ts";
 import { cardsAhead, handOver, picturesOn, readAhead, readCards } from "../web/cards-ahead.ts";
+import { fetchAhead } from "../web/kept.ts";
 import { readMedia, stillUrl } from "../web/media.ts";
+
+vi.mock("../web/kept.ts", async (original) => ({
+  ...(await original<object>()),
+  fetchAhead: vi.fn(async () => {}),
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -56,7 +62,7 @@ it("keeps the first card ready from Threads, the current and next ones in Focus,
 });
 
 it("reads summaries in order, warming one chat but no pictures or recordings", async () => {
-  const chat = vi.spyOn(api, "snapshot").mockRejectedValue(new Error("offline"));
+  const chat = vi.mocked(fetchAhead);
   const first = Promise.withResolvers<{ before: []; sent: [] }>();
   const brief = vi
     .spyOn(api, "sinceAsked")
