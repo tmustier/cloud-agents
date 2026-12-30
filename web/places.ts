@@ -1,23 +1,7 @@
-/** What the menu leads to. Each fills the screen of a phone, and chats, Settings and the like open over it. */
-export type Place = "focus" | "threads" | "scheduled" | "archive";
-
-export const PLACE_PATHS: Readonly<Record<Place, string>> = {
-  focus: "/focus",
-  threads: "/",
-  scheduled: "/scheduled",
-  archive: "/archive",
-};
-
-const PLACES: ReadonlyMap<string, Place> = new Map([
-  ["/", "threads"],
-  ["/focus", "focus"],
-  ["/scheduled", "scheduled"],
-  // The page was called Standing until 28 December 2026.
-  ["/standing", "scheduled"],
-  ["/archive", "archive"],
-]);
-
-export const placeAt = (path: string): Place | undefined => PLACES.get(path);
+import { PLACE_PATHS, placeAt } from "../src/page-route.ts";
+import type { Place } from "../src/page-route.ts";
+export { PLACE_PATHS, placeAt };
+export type { Place };
 
 let last: Place = "threads";
 

@@ -1,6 +1,7 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "./api.ts";
+import { ownerSignal } from "./owner.ts";
 import { AddToHomeScreen, isIPhoneOrIPad, isOnHomeScreen } from "./home-screen.tsx";
 import { go, useAction } from "./hooks.ts";
 import { BellIcon, CloseIcon } from "./icons.tsx";
@@ -192,16 +193,24 @@ export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: 
 }
 
 /** Keeps on the app's icon how many agents need its person; undefined while that is not known. */
-export function useBadge(needing: number | undefined): void {
+export function useBadge(needing: number | undefined, listVersion?: number): void {
+  const dirty = useRef(true);
   useEffect(() => {
-    needingNow = needing;
-    showBadge();
-  }, [needing]);
+    if (needingNow !== needing) {
+      needingNow = needing;
+      dirty.current = true;
+    }
+    if (dirty.current && (document.visibilityState === "visible" || ownerSignal.aborted)) {
+      showBadge();
+      dirty.current = false;
+    }
+  }, [needing, listVersion]);
   useEffect(() => {
-    // A notification may have put another number there while the page was away, and the page's own was the same before and after.
+    // A push may change the installed app's badge while away, even if our count is the same on the next read.
     const leaving = () => {
       if (document.visibilityState === "hidden") {
         showBadge();
+        dirty.current = true;
       }
     };
     document.addEventListener("visibilitychange", leaving);

@@ -121,6 +121,10 @@ export type TimelineGap = { after: number; through: number };
 export type TimelineEvent =
   | {
       type: "snapshot";
+      /** Build that projected the committed entries. A new build can interpret old records differently. */
+      revision?: string;
+      /** A resume contains just the entries after this one, and a complete replacement for live state. */
+      after?: number;
       entries: Array<TimelineEntry>;
       /** Newest entry older than `entries`; pass it as `through` to `GET /agents/:id/entries`. */
       earlier?: number;
@@ -148,6 +152,7 @@ export type TimelinePage = {
 };
 
 export type Timeline = {
+  revision?: string;
   entries: ReadonlyArray<TimelineEntry>;
   earlier?: number;
   opening?: TimelineEntry;
@@ -201,31 +206,42 @@ export function applyTimelineEvent(
   event: TimelineEvent,
 ): Timeline | undefined {
   if (event.type === "snapshot") {
-    return withEarlier(joinKnown(current, event), event.live);
+    if (event.after !== undefined) {
+      if (
+        current === undefined ||
+        event.revision === undefined ||
+        current.revision !== event.revision ||
+        current.entries.at(-1)?.id !== event.after
+      ) {
+        return undefined;
+      }
+      return {
+        ...current,
+        entries:
+          event.entries.length === 0 ? current.entries : [...current.entries, ...event.entries],
+        live: event.live,
+      };
+    }
+    const known = joinKnown(current?.revision === event.revision ? current : undefined, event);
+    return {
+      entries: known.entries,
+      ...(known.earlier !== undefined && { earlier: known.earlier }),
+      ...(known.opening !== undefined && { opening: known.opening }),
+      ...(known.prompt !== undefined && { prompt: known.prompt }),
+      ...(known.beforePrompt !== undefined && { beforePrompt: known.beforePrompt }),
+      ...(event.revision !== undefined && { revision: event.revision }),
+      live: event.live,
+    };
   }
   if (current === undefined) {
     return undefined;
   }
   const newest = current.entries.at(-1)?.id ?? -1;
   const added = (event.entries ?? []).filter((entry) => entry.id > newest);
-  const live = (event.append ?? []).reduce(appendToLive, event.live ?? current.live);
-  return withEarlier(
-    {
-      ...current,
-      entries: added.length === 0 ? current.entries : [...current.entries, ...added],
-    },
-    live,
-  );
-}
-
-function withEarlier(known: Known, live: TimelineLive): Timeline {
   return {
-    entries: known.entries,
-    ...(known.earlier !== undefined && { earlier: known.earlier }),
-    ...(known.opening !== undefined && { opening: known.opening }),
-    ...(known.prompt !== undefined && { prompt: known.prompt }),
-    ...(known.beforePrompt !== undefined && { beforePrompt: known.beforePrompt }),
-    live,
+    ...current,
+    entries: added.length === 0 ? current.entries : [...current.entries, ...added],
+    live: (event.append ?? []).reduce(appendToLive, event.live ?? current.live),
   };
 }
 
