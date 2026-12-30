@@ -6,7 +6,7 @@ The bar on a phone floats over the conversation. Back is at the left, then the v
 
 ## The simple case
 
-Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It is about what the agent runs on and what it used, in the look of the card on [New agent](../start/new-agent.md). Press the name to rename the agent. The first card has its project, sharing where there are others to share with, the model, and every thinking level and speed one press away. The second says how full the context is, with “Compact” beside it at rest; the cost, which opens “Tokens and cost”; and what is left of the subscription. A third has “Topics” and a Stop for the family, when there are any. Pin, Later and unread are swipes on the agent’s row in the list; the Chrome profile is on the Desktop. On a wide screen More is a menu anchored to the button.
+Open a chat, then press the three dots. On a phone the [sheet](../pictures/current/phone-menu.png) opens over the chat. It is about what the agent runs on and what it used, in the look of the card on [New agent](../start/new-agent.md). Press the name to rename the agent. The first card has its project, sharing where there are others to share with, the model, and every thinking level and speed one press away. The second says how full the context is, with “Compact” beside it at rest; the cost, which opens “Tokens and cost”; and what is left of the subscription. A third has “Topics”, the agents it started and a Stop for the family, when there are any. Pin, Later and unread are swipes on the agent’s row in the list; the Chrome profile is on the Desktop. On a wide screen More is a menu anchored to the button.
 
 ## The interaction, event by event
 

@@ -7028,6 +7028,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 
+  it("leads to a page of many agents, which keeps its search on the way back from one of them", async () => {
+    // Each waits for its owner: the report of one that ends would take the place of the calls still to come.
+    const parent = await start(
+      Array.from(
+        { length: 9 },
+        (_, at) =>
+          `/agent_start ${JSON.stringify({ name: `Reader ${at + 1}`, task: mail("ada@example.com") })}`,
+      ).join("\n"),
+    );
+    const readers = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).filter((row) => row["parentId"] === parent);
+      expect(found).toHaveLength(9);
+      expect(found.every((row) => row["status"] === "waiting_approval")).toBe(true);
+      return found;
+    }, WAIT);
+    const seventh = readers.find((row) => row["name"] === "Reader 7")?.["id"];
+    const { page, until, press, during } = await openPage(`/a/${parent}`, {
+      width: 390,
+      height: 844,
+    });
+    await during(async () => {
+      await press(".around .opens");
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelectorAll(".started-row").length === 9`);
+      await page.run(`(() => {
+        const input = document.querySelector(".started-find input");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await until(`document.querySelectorAll(".started-row").length === 1`);
+      await press(".started-row");
+      await until(`location.pathname === "/a/${String(seventh)}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelector(".started-find input")?.value === "reader 7"`);
+      await press('.started-page [aria-label="Back"]');
+      await until(`location.pathname === "/a/${parent}"`);
+    });
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
+  });
+
   it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");

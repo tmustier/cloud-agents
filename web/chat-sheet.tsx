@@ -1,3 +1,4 @@
+import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { EditIcon } from "@earendil-works/elanor-icons-react/edit";
 import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
@@ -35,6 +36,7 @@ export function ChatSheet({
   plan,
   topics,
   onTopic,
+  started,
   stop,
 }: {
   isOpen: boolean;
@@ -57,6 +59,8 @@ export function ChatSheet({
   topics: AgentRow["topics"];
   /** Undefined for a reader who can't write here. */
   onTopic: ((topic: AgentTopic) => void) | undefined;
+  /** The agents it started. */
+  started: SheetLine | undefined;
   /** Ends the work of this agent and those below it. */
   stop: { label: string; run: () => void } | undefined;
 }) {
@@ -123,7 +127,7 @@ export function ChatSheet({
             {plan}
           </div>
         )}
-        {(hasTopics(topics) || stop !== undefined) && (
+        {(hasTopics(topics) || started !== undefined || stop !== undefined) && (
           <div className="setup">
             {hasTopics(topics) && (
               <Drawer.Root>
@@ -146,6 +150,14 @@ export function ChatSheet({
                   />
                 </Sheet>
               </Drawer.Root>
+            )}
+            {started !== undefined && (
+              <button type="button" className="setup-line" onClick={leaveFor(started.run)}>
+                <AccountTreeIcon />
+                <span className="gist">{started.value}</span>
+                {started.about !== undefined && <span className="from">{started.about}</span>}
+                <ChevronIcon />
+              </button>
             )}
             {stop !== undefined && (
               <button

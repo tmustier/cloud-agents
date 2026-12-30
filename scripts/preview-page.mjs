@@ -94,6 +94,34 @@ const FORECAST = {
 };
 const drawn = (id, name) => ({ id, name, contentType: "image/svg+xml", size: 900 });
 
+const TOWNS =
+  "Lisbon Porto Bergen Oslo Kraków Trieste Marseille Galway Cardiff Leiden Ghent Tartu Split Cádiz".split(
+    " ",
+  );
+const LOOKED_FOR = ["Harbour logs", "Storms of 1941", "Rain gauges", "Parish diaries"];
+const FOUND = [
+  "Pushed the note; two readings disagree by a day",
+  "Added 41 readings, none of them doubtful",
+  "Nothing before 1890: the archive burned down",
+  "Checked against the ship’s log, which agrees",
+];
+/** What an agent started that hands out work for days: 337 of them, some by those it started. */
+const READERS = Array.from({ length: 337 }, (_, at) => {
+  const isAtWork = at < 5;
+  const lead = at % 6 === 5 ? `century-${at - (at % 6)}` : "century";
+  const place = `${TOWNS[at % TOWNS.length]} · ${LOOKED_FOR[at % LOOKED_FOR.length]}`;
+  return agent(`century-${at}`, `${place} ${1890 + (at % 97)}`, at * 13 * MINUTE + MINUTE, {
+    parentId: lead,
+    requestId: `start:${lead}:c${at}`,
+    activity: isAtWork ? `Reading page ${at * 7 + 3} of the scans` : FOUND[at % FOUND.length],
+    ...(isAtWork && { status: "running" }),
+    ...(at === 9 && { needsYou: "question", activity: "Asks which of two spellings to keep" }),
+    ...(at % 40 === 30 && {
+      landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
+    }),
+  });
+});
+
 const only = process.env.PREVIEW_ONLY?.split(",");
 const agents = [
   agent("3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f", "Mobile UI design critique", 40 * MINUTE, {
@@ -456,6 +484,10 @@ const agents = [
         activity: "Done, nothing left open",
       }),
   ),
+  agent("century", "A century of weather, town by town", 4 * MINUTE, {
+    activity: "Handed out the next five towns",
+  }),
+  ...READERS,
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -1316,6 +1348,20 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         .slice(1, 3)
         .map((entry, index) => ({ ...entry, id: 4 + index })),
       { ...answered(6, REPORT, updatedAt), context: 477_300 },
+    ];
+  }
+  if (id === "century") {
+    const started = READERS.filter((one) => one.parentId === id).slice(0, 14);
+    return [
+      said(1, task, start),
+      ...started.flatMap(({ name, requestId }, at) => {
+        const callId = requestId.split(":").at(-1);
+        return [
+          calls(2 + at * 2, callId, "agent_start", { name, task: name }, start + MINUTE),
+          results(3 + at * 2, callId, "agent_start", "Started child agent", start + MINUTE),
+        ];
+      }),
+      answered(40, "I handed out the next towns. Each reads its scans by itself.", updatedAt),
     ];
   }
   if (id === "works") {
