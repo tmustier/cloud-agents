@@ -2,7 +2,14 @@
 // deploy a Worker nobody can sign in to.
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
 const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
-const COMPUTED = new Set(["ACCOUNT_ID", "WORKER_ORIGIN", "SANDBOX_INSTANCE", "KNOWLEDGE_BASE"]);
+/** Those that cloudflare.config.ts gives a value when none is set. */
+const COMPUTED = new Set([
+  "ACCOUNT_ID",
+  "WORKER_ORIGIN",
+  "SANDBOX_INSTANCE",
+  "KNOWLEDGE_BASE",
+  "ANSWER_CHECK_REPOS",
+]);
 
 async function read(path) {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/${path}`, {
