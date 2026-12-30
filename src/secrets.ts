@@ -59,6 +59,56 @@ type SecretSetting = { use: SecretUse; value: string };
 export type RequestHeader = { name: string; value: string; secret: string };
 
 export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const BLOCKED_ENV_EXACT = new Set([
+  "PATH",
+  "HOME",
+  "SHELL",
+  "IFS",
+  "ENV",
+  "BASH_ENV",
+  "CDPATH",
+  "PROMPT_COMMAND",
+  "ZDOTDIR",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_EXTRA_CA_CERTS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "PYTHONUSERBASE",
+  "CLOUDFLARE_API_TOKEN",
+  "E2B_API_KEY",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "CURL_HOME",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "PERL5OPT",
+  "PERL5LIB",
+  "RUBYOPT",
+  "RUBYLIB",
+  "EDITOR",
+  "VISUAL",
+  "PAGER",
+  "BROWSER",
+]);
+
+const BLOCKED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "BRIDGE_", "BASH_FUNC_"];
+
+// agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block runtime-hijacking env variable names in keep_secret.
+/** Whether `name` alters runtime/shell/proxy execution and must not be written by an agent via `keep_secret`. */
+export function isBlockedEnvSecretName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return (
+    BLOCKED_ENV_EXACT.has(upper) || BLOCKED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
 const SLOT = "{secret}";
 const BEARER = `Authorization: Bearer ${SLOT}`;
 

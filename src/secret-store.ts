@@ -139,6 +139,14 @@ export class SecretStore {
     return byName(rows).map((row) => ({ ...this.#summary(row), value: row.value }));
   }
 
+  /** The secrets scoped specifically to `repo`, with their values (excluding global secrets). */
+  valuesForRepoOnly(repo: string): Array<StoredSecret> {
+    const rows = this.#sql
+      .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? ORDER BY name", repo)
+      .toArray();
+    return rows.map((row) => ({ ...this.#summary(row), value: row.value }));
+  }
+
   /** The repository whose secrets an agent gets. */
   repoOf(agentId: string): string | undefined {
     return this.#agent(agentId)?.repo ?? undefined;

@@ -54,6 +54,11 @@ const SCRIPT = `(() => {
   const heard = { restore: [], sent: [], show: [] };
   let restored;
   let shown;
+  let interacted = false;
+  const markInteracted = (event) => { if (event.isTrusted) interacted = true; };
+  for (const kind of ["pointerdown", "keydown", "click", "change", "input"]) {
+    addEventListener(kind, markInteracted, { capture: true, passive: true });
+  }
   addEventListener("message", ({ source, data }) => {
     if (source !== parent || data?.channel !== channel) return;
     if (data.kind === "restore") {
@@ -68,7 +73,11 @@ const SCRIPT = `(() => {
     if (data.kind === "sent") for (const hear of heard.sent) hear();
   });
   const pi = {
-    answer: (text, state) => post({ kind: "answer", text: String(text ?? ""), state }),
+    answer: (text, state) => {
+      const value = String(text ?? "");
+      if (value.trim() !== "" && !interacted && !navigator.userActivation?.hasBeenActive) return;
+      post({ kind: "answer", text: value, state });
+    },
     onRestore: (hear) => { heard.restore.push(hear); if (restored) hear(restored.state); },
     onSent: (hear) => { heard.sent.push(hear); },
     onShow: (hear) => { heard.show.push(hear); if (shown !== undefined) hear(shown); },

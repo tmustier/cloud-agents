@@ -65,16 +65,33 @@ const bare = (link: string) =>
 /** A tag, but not an address in angle brackets. */
 const TAG = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?\/?>/i;
 
-/** The text of an HTML letter, with where its links lead. Text that holds no HTML stays as it is. */
+/** The text of an HTML letter, with where its links lead and any embedded image URLs. Text that holds no HTML stays as it is. */
 export function plain(html: string): string {
 	if (!TAG.test(html)) {
 		return html;
 	}
 	return html
+		.replaceAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
 		.replaceAll(
-			/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi,
-			(_link, url: string, text: string) => (bare(text) === bare(url) ? text : `${text} (${url})`),
+			/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi,
+			(
+				_link,
+				quoted: string | undefined,
+				single: string | undefined,
+				unquoted: string | undefined,
+				text: string,
+			) => {
+				const url = quoted ?? single ?? unquoted ?? "";
+				return bare(text) === bare(url) ? text : `${text} (${url})`;
+			},
 		)
+		.replaceAll(/<img\b[^>]*>/gi, (tag) => {
+			const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+			const url = src?.[1] ?? src?.[2] ?? src?.[3] ?? "";
+			const alt = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+			const label = (alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? "").trim() || "Image";
+			return url === "" ? `[${label}]` : `[${label}: ${url}]`;
+		})
 		.replaceAll(/<li\b[^>]*>/gi, "• ")
 		.replaceAll(/<br\s*\/?>\s*(?=<\/(?:p|div|li)>)/gi, "")
 		.replaceAll(/<\/p>/gi, "\n\n")

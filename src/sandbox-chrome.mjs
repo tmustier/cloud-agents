@@ -59,9 +59,20 @@ async function connect() {
   };
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+const isLoopback = (host) => LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost");
+
 export const hostOf = (url) => {
   try {
-    return new URL(url).hostname;
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:") {
+      return parsed.hostname;
+    }
+    if (parsed.protocol === "http:" && isLoopback(parsed.hostname)) {
+      return parsed.hostname;
+    }
+    return "";
   } catch {
     return "";
   }
@@ -72,12 +83,12 @@ export async function pageOf(chrome, site) {
   const pages = targetInfos.filter(({ type }) => type === "page");
   const there = pages.filter(({ url }) => {
     const host = hostOf(url);
-    return host === site || host.endsWith(`.${site}`);
+    return host !== "" && host === site;
   });
   if (there.length === 0) {
     const open = [...new Set(pages.map(({ url }) => hostOf(url)).filter((host) => host !== ""))];
     throw new Refusal(
-      `No page of ${site} is open in Chrome${open.length === 0 ? "." : `; it has ${open.join(", ")}.`} Give the site of the page, as its address bar shows it.`,
+      `No HTTPS page of ${site} is open in Chrome${open.length === 0 ? "." : `; it has ${open.join(", ")}.`} Give the site of the page, as its address bar shows it.`,
     );
   }
   const sessions = [];
