@@ -149,7 +149,8 @@ it("reads what ChatGPT says of its plan when asked", () => {
     at: 5,
     windows: [{ hours: 168, used: 0.38, resetsAt: 1_798_700_000_000 }],
   });
-  expect(usageIn({ plan_type: "free", rate_limit: null }, 5)).toBeUndefined();
+  expect(usageIn({ plan_type: "free", rate_limit: null }, 5)).toEqual({ at: 5, windows: [] });
+  expect(usageIn({ plan_type: "pro" }, 5)).toBeUndefined();
   expect(usageIn("no", 5)).toBeUndefined();
 });
 

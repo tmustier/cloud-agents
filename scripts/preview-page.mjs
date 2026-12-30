@@ -1,6 +1,7 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
 // PREVIEW_READABLE=1 keeps the names of functions, for a profile.
+// PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
@@ -1480,8 +1481,26 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       ...showed(4, FILE_VIEW_TYPE, "shown-changes"),
       ...showed(6, FILE_VIEW_TYPE, "shown-code"),
       ...showed(8, DESKTOP_VIEW_TYPE, "shown-desktop"),
+      ...[
+        [10, "What we know so far.md", "text/markdown", "sent-notes"],
+        [12, "Harris family tree.pdf", "application/pdf", "sent-tree"],
+      ].map(([at, name, type, file]) => ({
+        id: at,
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: `v${at}`,
+            name: "send_file",
+            text: `Uploaded file "${name}" (${PREVIEW_FILES.get(file).body.length} bytes, ${type}). fileId=${file}`,
+            isError: false,
+            durationMs: 90,
+          },
+        ],
+        at: start + at * 10_000,
+      })),
       answered(
-        10,
+        14,
         "Two baptisms fit, and the third needs the county archive. **Sign in to it on my desktop** and I go on from there.",
         updatedAt,
       ),
@@ -1997,6 +2016,44 @@ const CHANGES = {
     },
   ],
 };
+const FOUND_CSV = [
+  "name,born,parish,source",
+  ...Array.from(
+    { length: 41 },
+    (_, at) => `James Harris,${1781 + at},Wells St Cuthbert,register p. ${at + 3}`,
+  ),
+].join("\n");
+const HARRISES = `---
+title: What we know so far
+---
+
+# The Harrises of Wells
+
+James Harris, a **cordwainer**, is in the 1841 census with his wife Ann and four children. The parish has him in \`St Cuthbert\` from 1833.
+
+## His parents
+
+- *Likely:* William Harris and Mary Look, married 1798 at St Cuthbert
+- *Less likely:* John Harris of Wookey, whose James was buried in 1809
+
+| Year | Who | Where |
+| --- | --- | --- |
+| 1798 | William and Mary marry | St Cuthbert |
+| 1806 | A son, not named | Wookey |
+| 1841 | James, 34, cordwainer | Wells |
+
+## What is missing
+
+1. The baptism itself, between 1806 and 1811
+2. Whether the Marys of 1798 and 1814 are the same
+
+> The settlement papers name his father once more, but not his trade.
+
+${"The burial registers were kept by two clerks, and the second one left out ages. That makes the entries after 1819 harder to tell apart, so each is marked with how sure it is.\n\n".repeat(6)}`;
+const TREE_PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n\u00ff",
+  "latin1",
+);
 const shownFile = (path, view) => ({
   type: FILE_VIEW_TYPE,
   body: JSON.stringify({ path, at: now - 6 * MINUTE, ...view }),
@@ -2020,18 +2077,25 @@ for (const [id, file] of [
       `# The Harrises of Wells\n\nJames Harris, a **cordwainer**, is in the 1841 census with his wife Ann and four children.\n\n## His parents\n\n- *Likely:* William Harris and Mary Look, married 1798 at St Cuthbert\n- *Less likely:* John Harris of Wookey, whose James was buried in 1809\n\n## What is missing\n\n1. The baptism itself, between 1806 and 1811\n2. Whether the Marys of 1798 and 1814 are the same\n\n${"The settlement papers name his father once more, but not his trade.\n\n".repeat(6)}`,
     ),
   ],
+  ["shown-code", textShown("families/found.csv", FOUND_CSV)],
+  ["sent-notes", { type: "text/markdown", name: "What we know so far.md", body: HARRISES }],
+  ["sent-tree", { type: "application/pdf", name: "Harris family tree.pdf", body: TREE_PDF }],
+  ["sent-found", { type: "text/csv", name: "Everyone found so far.csv", body: FOUND_CSV }],
   [
-    "shown-code",
-    textShown(
-      "families/found.csv",
-      [
-        "name,born,parish,source",
-        ...Array.from(
-          { length: 41 },
-          (_, at) => `James Harris,${1781 + at},Wells St Cuthbert,register p. ${at + 3}`,
-        ),
-      ].join("\n"),
-    ),
+    "sent-readings",
+    {
+      type: "application/json",
+      name: "readings.json",
+      body: '{"town":"Wells","readings":[{"year":1806,"page":12},{"year":1811,"page":14}],"ticket":12345678901234567890}',
+    },
+  ],
+  [
+    "sent-script",
+    {
+      type: "text/plain",
+      name: "count.py",
+      body: "import csv\n\n# Everyone found, by parish\nwith open('found.csv') as file:\n    for row in csv.DictReader(file):\n        print(row['parish'], row['born'])\n",
+    },
   ],
   [
     "shown-changes",
@@ -2068,8 +2132,11 @@ for (const [id, file] of [
 const SENT = [
   ["shown-page", "The register, page 12.svg", "image/svg+xml", 41_000, 5],
   ["photo-apollo", "St Cuthbert's.svg", "image/svg+xml", 39_000, 7],
-  ["shown-notes", "Harris family tree.pdf", "application/pdf", 240_000, 12],
-  ["shown-code", "Everyone found so far.csv", "text/csv", 9000, 90],
+  ["sent-notes", "What we know so far.md", "text/markdown", 2100, 9],
+  ["sent-tree", "Harris family tree.pdf", "application/pdf", 240_000, 12],
+  ["sent-readings", "readings.json", "application/json", 300, 60],
+  ["sent-script", "count.py", "text/plain", 300, 70],
+  ["sent-found", "Everyone found so far.csv", "text/csv", 9000, 90],
 ].map(([id, name, contentType, size, ago]) => ({
   id,
   name,
@@ -2193,6 +2260,7 @@ const DAY_MS = 86_400_000;
 const LIMITS = {
   at: 0,
   windows: [],
+  unread: (process.env.PREVIEW_UNREAD ?? "").split(","),
   plans: {
     radius: {
       at: Date.now(),
@@ -3262,7 +3330,8 @@ const serve = async (request, response) => {
     const previewFileId = /^\/files\/([\w-]+)$/.exec(path)?.[1];
     const previewFile = previewFileId === undefined ? undefined : PREVIEW_FILES.get(previewFileId);
     if (previewFile !== undefined && request.method === "GET") {
-      const { type, body: whole, still } = previewFile;
+      const { type, name, body, still } = previewFile;
+      const whole = Buffer.from(body);
       if (searchParams.get("as") === "still") {
         response.writeHead(still === undefined ? 404 : 200, { "content-type": "image/jpeg" });
         response.end(still);
@@ -3273,6 +3342,9 @@ const serve = async (request, response) => {
       response.writeHead(isPart ? 206 : 200, {
         "content-type": type,
         "cache-control": "no-store",
+        ...(name !== undefined && {
+          "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+        }),
         ...(isPart && {
           "accept-ranges": "bytes",
           "content-range": `bytes ${part.offset}-${part.offset + part.length - 1}/${whole.length}`,

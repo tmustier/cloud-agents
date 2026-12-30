@@ -134,7 +134,8 @@ export function usePlansLeft() {
       const limits = limitsLeft(value?.plans[provider], now);
       return limits === undefined ? undefined : { limits, now };
     },
-    isUnread: value === undefined && problem === undefined,
+    isLoading: value === undefined && problem === undefined,
+    isUnread: (provider: string) => value?.unread?.includes(provider) === true,
   };
 }
 
@@ -145,7 +146,16 @@ export const leastLeft = (limits: PlanLimits): string =>
 export const leftText = (limits: PlanLimits): string => `${leastLeft(limits)} left`;
 
 /** The scarcest window of a subscription as a bar, and the others in words. */
-export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
+export function PlanBar({
+  limits,
+  now,
+  isUnread,
+}: {
+  limits: PlanLimits;
+  now: number;
+  /** Its provider didn't say when last asked. */
+  isUnread: boolean;
+}) {
   const [first, ...others] = byLeft(limits);
   if (first === undefined) {
     return null;
@@ -166,9 +176,12 @@ export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
         <span style={{ inlineSize: `${left * 100}%` }} />
       </span>
       <span className="quiet">{more.join(". ")}</span>
+      {isUnread && <PlanUnread />}
     </div>
   );
 }
+
+export const PlanUnread = () => <span className="quiet">Couldn’t read usage</span>;
 
 /** Stands in for a `PlanBar` until what is left is read. */
 export function PlanBarCover() {
