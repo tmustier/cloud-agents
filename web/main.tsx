@@ -16,11 +16,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList, useSections } from "./agent-list.tsx";
 import { callOf } from "./call-key.ts";
-import type { Chat as ChatView } from "./chat.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { followAppearance } from "./color-scheme.ts";
@@ -66,33 +65,33 @@ import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
-let loadedChat: typeof ChatView | undefined;
-const loadChat = async () => {
-  const module = await import("./chat.tsx");
-  loadedChat = module.Chat;
-  return module;
-};
+/** A screen whose code comes by itself, drawn at once when that is there: a lazy component shows its fallback first even then. */
+function screen<Props extends object>(read: () => Promise<ComponentType<Props>>) {
+  let loaded: ComponentType<Props> | undefined;
+  const load = async () => {
+    loaded = await read();
+    return { default: loaded };
+  };
+  const Lazy: ComponentType<Props> = lazy(load);
+  function Screen(props: Props) {
+    const [View] = useState(() => loaded ?? Lazy);
+    return <View {...props} />;
+  }
+  return [Screen, load] as const;
+}
+
+const [Chat, loadChat] = screen(async () => (await import("./chat.tsx")).Chat);
+const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
+const [ModelsPage, loadModels] = screen(async () => (await import("./models-page.tsx")).ModelsPage);
+const [Cost, loadCost] = screen(async () => (await import("./cost.tsx")).Cost);
 const loadNewAgent = () => import("./new-agent.tsx");
 const loadFocus = () => import("./focus-view.tsx");
 const loadArchive = () => import("./archive-view.tsx");
 const loadScheduled = () => import("./scheduled-view.tsx");
-const loadSettings = () => import("./settings.tsx");
-const loadModels = () => import("./models-page.tsx");
-const loadCost = () => import("./cost.tsx");
-const LazyChat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
 const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
 const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
 const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
 const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
-const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
-const ModelsPage = lazy(() => loadModels().then((m) => ({ default: m.ModelsPage })));
-const Cost = lazy(() => loadCost().then((m) => ({ default: m.Cost })));
-
-/** A chat, drawn at once when its code is there: a lazy component shows its fallback first even then. */
-function Chat(props: ComponentProps<typeof LazyChat>) {
-  const [View] = useState(() => loadedChat ?? LazyChat);
-  return <View {...props} />;
-}
 
 if (location.pathname.startsWith("/a/")) {
   void loadChat();
@@ -325,6 +324,9 @@ function Page() {
       void loadFocus();
       void loadScheduled();
       void loadArchive();
+      void loadModels();
+      void loadCost();
+      void loadSettings();
     });
     return () => cancelAnimationFrame(frame);
   }, []);

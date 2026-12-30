@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import { limitsLeft } from "../src/plan-limits.ts";
 import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
-import { api } from "./api.ts";
 import { costText, percentText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
+import { readLimits, storedLimits } from "./kept.ts";
 import { FAMILIES } from "./model-families.ts";
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -88,7 +88,7 @@ const PlansContext = createContext<Limits["plans"]>({});
 
 /** Reads what is left once, for the `PlanLeft`s inside. */
 export function PlansRead({ children }: { children: ReactNode }) {
-  const { value } = useRead(api.limits);
+  const { value } = useRead(readLimits, storedLimits);
   return <PlansContext value={value?.plans ?? NO_PLANS}>{children}</PlansContext>;
 }
 
@@ -104,15 +104,16 @@ const LOW = 0.25;
 const NEARLY_OUT = 0.05;
 
 /** What is left of each subscription by its provider, without those whose windows have ended. */
-export function usePlansLeft(): (
-  provider: string,
-) => { limits: PlanLimits; now: number } | undefined {
-  const { value, refresh } = useRead(api.limits);
+export function usePlansLeft() {
+  const { value, problem, refresh } = useRead(readLimits, storedLimits);
   const now = useMinute();
   useEffect(() => void refresh(), [now, refresh]);
-  return (provider) => {
-    const limits = limitsLeft(value?.plans[provider], now);
-    return limits === undefined ? undefined : { limits, now };
+  return {
+    planOf: (provider: string) => {
+      const limits = limitsLeft(value?.plans[provider], now);
+      return limits === undefined ? undefined : { limits, now };
+    },
+    isUnread: value === undefined && problem === undefined,
   };
 }
 
@@ -148,17 +149,21 @@ export function PlanBar({ limits, now }: { limits: PlanLimits; now: number }) {
   );
 }
 
-/** What was read last, so that the next chat has its ring at once. */
-let latest: Limits | undefined;
-
-const readLimits = async (): Promise<Limits> => {
-  latest = await api.limits();
-  return latest;
-};
+/** Stands in for a `PlanBar` until what is left is read. */
+export function PlanBarCover() {
+  return (
+    <div className="plan-bar" aria-hidden="true">
+      <span className="bar-left" />
+      <span className="quiet">
+        <span className="ghost" style={{ inlineSize: "60%" }} />
+      </span>
+    </div>
+  );
+}
 
 /** What is left of a model provider's subscription by its scarcest window, once it is known; read again whenever `readAgain` changes. */
 export function usePlan(provider: string, readAgain: unknown) {
-  const { value = latest, refresh } = useRead(readLimits);
+  const { value, refresh } = useRead(readLimits, storedLimits);
   const now = useMinute();
   useEffect(() => void refresh(), [readAgain, now, refresh]);
   const limits = limitsLeft(value?.plans[provider], now);

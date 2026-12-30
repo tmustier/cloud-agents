@@ -769,7 +769,7 @@ p.under {
   vertical-align: middle;
 }
 
-.bills-cover {
+.report-cover {
   display: grid;
   gap: inherit;
 
@@ -793,6 +793,29 @@ p.under {
 
   .total > .ghost {
     inline-size: 72%;
+  }
+}
+
+/* As tall as the screen, so that the page stays where it is scrolled to while other days are read. */
+.usage-cover {
+  align-content: start;
+  min-block-size: 100dvh;
+
+  .total {
+    min-block-size: 79px;
+  }
+}
+
+.sign-ins-cover {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+
+  .mark {
+    flex: none;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--round-small);
   }
 }
 
@@ -820,8 +843,8 @@ p.under {
     animation: ghostly 1.6s ease-in-out infinite;
   }
 
-  /* agent-default (not a user rule): 2026-12-29 — bills that are there within this delay show no cover. */
-  .bills-cover {
+  /* agent-default (not a user rule): 2026-12-29 — what is there within this delay shows no cover. */
+  :is(.report-cover, .sign-ins-cover) {
     animation: fade-in 220ms 140ms ease-out backwards;
   }
 

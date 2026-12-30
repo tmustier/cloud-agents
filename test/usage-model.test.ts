@@ -13,6 +13,7 @@ import {
   sharesOf,
   tokensOf,
   totalOf,
+  usageWithoutAgents,
   withoutAgents,
 } from "../web/usage-model.ts";
 
@@ -220,6 +221,27 @@ it("keeps every total of the bills without the agents behind them", () => {
     chargedBy(chargesOf(of), ({ day, service, part }) => `${day} ${service} ${part}`);
   expect(totals(kept)).toEqual(totals(bills));
   expect(kept).toMatchObject({ month: "2026-12", plans: bills.plans, cloudflare: { plan: 5 } });
+});
+
+it("keeps what was used by day and model, without which agent used it", () => {
+  const day = "2026-12-30";
+  const report = {
+    since: 1,
+    days: [day],
+    rows: [
+      { day, model: "anthropic/opus", agentId: "secret-a", ...usage(1, 100, 5) },
+      { day, model: "anthropic/opus", agentId: "secret-b", ...usage(2, 10) },
+      { day, model: "openai-codex/astra", agentId: "secret-a", ...usage(4, 1) },
+    ],
+    byKey: ["openai-codex"],
+    projects: [{ id: "p", name: "secret" }],
+  };
+  const kept = usageWithoutAgents(report);
+  expect(kept.rows).toHaveLength(2);
+  expect(JSON.stringify(kept)).not.toContain("secret");
+  const byModel = ({ rows }: typeof kept) => sharesOf(rows, ({ model }) => model);
+  expect(byModel(kept)).toEqual(byModel(report));
+  expect(kept).toMatchObject({ since: 1, days: [day], byKey: ["openai-codex"] });
 });
 
 it("tells bills that no service was read for yet from those that are only old", () => {

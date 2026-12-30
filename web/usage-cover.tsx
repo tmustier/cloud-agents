@@ -7,14 +7,24 @@ import { dayText } from "./figure-text.ts";
 const NAMES = [38, 56, 44, 50, 32];
 const COLUMNS = [34, 46, 30, 58, 42, 66, 38];
 
-/** Stands in for a table of what was billed until it is read. */
-export function TableCover({ title }: { title: string }) {
+/** Stands in for a table of what was billed or used until it is read. */
+export function TableCover({
+  title,
+  columns = ["Billed"],
+}: {
+  title: string;
+  columns?: ReadonlyArray<string>;
+}) {
   return (
     <table className="used" aria-hidden="true">
       <thead>
         <tr>
           <th scope="col">{title}</th>
-          <th scope="col">Billed</th>
+          {columns.map((name) => (
+            <th key={name} scope="col">
+              {name}
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody>
@@ -23,9 +33,11 @@ export function TableCover({ title }: { title: string }) {
             <th scope="row">
               <span className="ghost" style={{ inlineSize: `${width}%` }} />
             </th>
-            <td>
-              <span className="ghost" />
-            </td>
+            {columns.map((name) => (
+              <td key={name}>
+                <span className="ghost" />
+              </td>
+            ))}
           </tr>
         ))}
       </tbody>
@@ -33,24 +45,20 @@ export function TableCover({ title }: { title: string }) {
   );
 }
 
-/** Stands in for the bills of `month` until they are read, laid out as they will be. */
-export function BillsCover({
-  month,
-  name,
-  hasMonths,
+/** Stands in for a total and the columns of its days. */
+function DaysCover({
+  says,
+  days,
+  hasLegend = false,
 }: {
-  month: string;
-  name: string;
-  /** Whether the months to choose from already stand above. */
-  hasMonths: boolean;
+  says: string;
+  days: ReadonlyArray<string>;
+  hasLegend?: boolean;
 }) {
-  const [today] = useState(() => new Date().toISOString().slice(0, 10));
-  const days = daysOf(month, today);
   return (
-    <div className="bills-cover">
-      {!hasMonths && <span className="ghost months" aria-hidden="true" />}
+    <>
       <div className="total" role="status">
-        <Loading says={`Adding up ${name}…`} />
+        <Loading says={says} />
         <span className="ghost" aria-hidden="true" />
       </div>
       <div className="daily" aria-hidden="true">
@@ -68,8 +76,49 @@ export function BillsCover({
           <span>{dayText(days[0] ?? "")}</span>
           <span>{dayText(days.at(-1) ?? "")}</span>
         </div>
+        {hasLegend && (
+          <p className="legend">
+            <span>
+              <span className="ghost" />
+            </span>
+          </p>
+        )}
       </div>
+    </>
+  );
+}
+
+/** Stands in for the bills of `month` until they are read, laid out as they will be. */
+export function BillsCover({
+  month,
+  name,
+  hasMonths,
+}: {
+  month: string;
+  name: string;
+  /** Whether the months to choose from already stand above. */
+  hasMonths: boolean;
+}) {
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  return (
+    <div className="report-cover">
+      {!hasMonths && <span className="ghost months" aria-hidden="true" />}
+      <DaysCover says={`Adding up ${name}…`} days={daysOf(month, today)} />
       <TableCover title="Project" />
+    </div>
+  );
+}
+
+/** Stands in for what the agents used in the last `count` days until it is read, laid out as it will be. */
+export function UsageCover({ count }: { count: number }) {
+  const [now] = useState(Date.now);
+  const days = Array.from({ length: count }, (_, index) =>
+    new Date(now - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+  );
+  return (
+    <div className="report-cover usage-cover">
+      <DaysCover says={`Adding up ${count} days…`} days={days} hasLegend />
+      <TableCover title="Model" columns={["Share", "API price"]} />
     </div>
   );
 }

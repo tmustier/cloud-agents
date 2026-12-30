@@ -342,9 +342,15 @@ export function problemOf(error: unknown): Problem {
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
 }
 
-/** What `read` answers, read again when it changes and when the page shows again; the last answer stays until then. */
-export function useRead<T>(read: () => Promise<T>) {
-  const [found, setFound] = useState<{ value: T }>();
+/**
+ * What `read` answers, read again when it changes and when the page shows again; the last answer stays until then, and
+ * what is `stored` from an earlier visit until the first.
+ */
+export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
+  const [found, setFound] = useState<{ value: T } | undefined>(() => {
+    const value = stored?.();
+    return value === undefined ? undefined : { value };
+  });
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(read);
   const refresh = useCallback(async () => {

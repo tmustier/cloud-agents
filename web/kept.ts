@@ -1,13 +1,16 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import type { Bills } from "../src/bills.ts";
+import type { SignInRow } from "../src/models.ts";
+import type { Limits } from "../src/plan-limits.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
+import type { UsageReport } from "../src/usage.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
 import { forgetSavedDrafts } from "./draft.ts";
 import { namesIn } from "./unsent.ts";
-import { withoutAgents } from "./usage-model.ts";
+import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
 /** A chat to fetch ahead: read again when older than `updatedAt`, and `isPersisted` when the device is to keep it. */
@@ -45,6 +48,9 @@ const MODELS = `${PREFIX}models/1`;
 const WORKSPACE = `${PREFIX}workspace/2`;
 const PLACES = `${PREFIX}places/1`;
 const BILLS = `${PREFIX}bills/1`;
+const SIGN_INS = `${PREFIX}sign-ins/1`;
+const LIMITS = `${PREFIX}limits/1`;
+const USAGE = `${PREFIX}usage/1`;
 const CHAT_INDEX = `${PREFIX}chats/1`;
 const CHAT_PREFIX = `${PREFIX}chat/`;
 
@@ -531,6 +537,59 @@ export function storeBills(bills: Bills): void {
   }
 }
 
+export function storedSignIns(): Array<SignInRow> | undefined {
+  ensureBoot();
+  const found = readJson<Array<SignInRow>>(SIGN_INS);
+  return Array.isArray(found) ? found : undefined;
+}
+
+export async function readSignIns(): Promise<Array<SignInRow>> {
+  const signIns = await api.signIns();
+  writeJson(SIGN_INS, signIns);
+  return signIns;
+}
+
+export function storedLimits(): Limits | undefined {
+  ensureBoot();
+  const found = readJson<Limits>(LIMITS);
+  return typeof found?.plans === "object" ? found : undefined;
+}
+
+export async function readLimits(): Promise<Limits> {
+  const limits = await api.limits();
+  writeJson(LIMITS, limits);
+  return limits;
+}
+
+/** What the agents used, as last read; without which agent used it unless it is `isWhole`. */
+export type KnownUsage = { report: UsageReport; isWhole: boolean };
+
+// agent-default (not a user rule): 2026-12-30 — the days the Models page opens on, which the device keeps.
+export const FIRST_DAYS = 7;
+
+let knownUsage: ReadonlyMap<number, KnownUsage> | undefined;
+
+/** What this page has read of the agents' use, by how many days it covers, and the last the device keeps. */
+export function storedUsage(): ReadonlyMap<number, KnownUsage> {
+  if (knownUsage === undefined) {
+    ensureBoot();
+    const found = readJson<UsageReport>(USAGE);
+    knownUsage = new Map(
+      found !== undefined && Array.isArray(found.days) && Array.isArray(found.rows)
+        ? [[FIRST_DAYS, { report: found, isWhole: false }]]
+        : [],
+    );
+  }
+  return knownUsage;
+}
+
+export function storeUsage(days: number, report: UsageReport): void {
+  knownUsage = new Map(storedUsage()).set(days, { report, isWhole: true });
+  if (days === FIRST_DAYS) {
+    writeJson(USAGE, usageWithoutAgents(report));
+  }
+}
+
 /** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
   dropWarm();
@@ -542,6 +601,7 @@ export function forgetAll(): void {
   storedAgentsJson = undefined;
   storedApprovalsJson = undefined;
   knownBills = undefined;
+  knownUsage = undefined;
   bootedAt = 0;
   bootedChatId = undefined;
   chats.clear();
