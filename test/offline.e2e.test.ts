@@ -11288,12 +11288,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await phone.page.type("sundew");
       await phone.until(
-        `document.querySelector('.palette [aria-label="Agents"] a[href="/a/${id}"]') !== null && document.querySelector('.palette [aria-label="Said in"] a') !== null`,
+        `document.querySelector('.palette [aria-label="Said in"] a[href^="/a/${id}#m"]') !== null`,
       );
       expect((await phone.page.run("window.searches")).value).toEqual([
         "/api/search?q=sundew&tasks=include",
       ]);
+      expect(
+        (await phone.page.run(`document.querySelectorAll('.palette a[href^="/a/${id}"]').length`))
+          .value,
+      ).toBe(1);
+      expect(
+        (
+          await phone.page.run(`(() => {
+            const { bottom, height } = document.querySelector(".palette").getBoundingClientRect();
+            const inside = document.elementFromPoint(200, innerHeight - 20)?.closest(".palette");
+            return [height === innerHeight, bottom === innerHeight, inside !== null];
+          })()`)
+        ).value,
+      ).toEqual([true, true, true]);
     });
+  });
+
+  it("corrects a typo in a search", async () => {
+    const ids: Array<string> = [];
+    for (const task of ["A gentian", "Two gentians", "Water the gentian"]) {
+      const id = await start(task);
+      await says(id, "assistant", "You said:");
+      ids.push(id);
+    }
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", "/search?q=genitan&tasks=include");
+      expect(json).toMatchObject({
+        corrected: "gentian",
+        found: expect.objectContaining({ length: ids.length }),
+      });
+    }, WAIT);
   });
 
   it("keeps a chat straight that search opens at a message while it slides in", async () => {

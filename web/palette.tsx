@@ -2,10 +2,11 @@ import { reveal } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, TouchEvent } from "react";
 import { flushSync } from "react-dom";
 import { useMatching } from "./matching.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { hasWords, plain } from "../src/search-words.ts";
 import { ago } from "./agent-list.tsx";
 import { go, MODELS_PATH, newIn, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
@@ -273,8 +274,14 @@ function Results({
   query: string;
 }) {
   const offers = useOffers();
-  const { matches, pending: isSearching, problem, found } = useMatching(agents, query, true);
-  const words = query.toLowerCase().split(/\s+/);
+  const {
+    matches,
+    pending: isSearching,
+    problem,
+    found,
+    corrected,
+  } = useMatching(agents, query, true);
+  const words = corrected ?? query;
   const narrow = useNarrow();
   const each = useMemo(() => newInEach(agents), [agents]);
   const offered = new Set(offers.map(({ label }) => label));
@@ -285,28 +292,52 @@ function Results({
   ].filter(
     ({ label, name }) =>
       !(narrow && REPEATED.has(name)) &&
-      words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),
+      (query === "" || hasWords(plain(`${label} ${name}`), words)),
   );
   const named = useMemo(
     () =>
       query === ""
         ? agents
-            .filter((agent) => agent.archivedAt === undefined && agent.id !== selected)
+            .filter(
+              (agent) =>
+                agent.archivedAt === undefined &&
+                agent.parentId === undefined &&
+                agent.id !== selected,
+            )
             .toSorted((a, b) => b.updatedAt - a.updatedAt)
             .slice(0, RECENT)
-        : matches,
-    [agents, selected, query, matches],
+        : agents
+            .filter((agent) => hasWords(plainName(agent), words))
+            .toSorted(
+              (a, b) => Number(isHelper(a)) - Number(isHelper(b)) || b.updatedAt - a.updatedAt,
+            ),
+    [agents, selected, query, words],
   );
   const known = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
-  const said = useMemo(
-    () =>
-      found.flatMap((one) => {
-        const agent = known.get(one.agentId);
-        return agent === undefined ? [] : [{ agent, ...one }];
-      }),
-    [known, found],
-  );
-  const count = named.length + actions.length + said.length;
+  const [said, helpers] = useMemo(() => {
+    const shown = new Set(named);
+    const others: Array<Other> = found.flatMap((one) => {
+      const agent = known.get(one.agentId);
+      if (agent === undefined || shown.has(agent)) {
+        return [];
+      }
+      shown.add(agent);
+      return [{ agent, ...one }];
+    });
+    // The answer puts them in another order, which would move what a finger is on its way to.
+    if (!isSearching) {
+      for (const agent of matches) {
+        if (!shown.has(agent)) {
+          others.push({ agent, at: agent.updatedAt });
+        }
+      }
+    }
+    return [
+      others.filter(({ agent }) => !isHelper(agent)),
+      others.filter(({ agent }) => isHelper(agent)),
+    ];
+  }, [known, named, found, matches, isSearching]);
+  const count = named.length + actions.length + said.length + helpers.length;
   const list = useRef<HTMLDivElement>(null);
   const [shown, show] = useState({ query, rows: BATCH });
   if (shown.query !== query) {
@@ -341,37 +372,49 @@ function Results({
       next.disconnect();
       window.removeEventListener("keydown", jump, { capture: true });
     };
-  }, [query, shown.rows, count, named, actions.length, said]);
+  }, [query, shown.rows, count, named, actions.length, said, helpers]);
+  /** The first `shown.rows` of all sections, of which `before` stand above. */
+  const drawn = <T,>(rows: ReadonlyArray<T>, before: number) =>
+    rows.slice(0, Math.max(0, shown.rows - before));
+  const result = ({ agent, row, at, excerpt }: Other) => (
+    <AgentResult
+      key={agent.id}
+      agent={agent}
+      row={row}
+      at={at}
+      starter={agent.parentId === undefined ? undefined : known.get(agent.parentId)?.name}
+    >
+      {excerpt !== undefined && (
+        <SearchDialog.ResultExcerpt>
+          {excerpt
+            .map(withoutMarks)
+            .map((piece, index) => (index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece))}
+        </SearchDialog.ResultExcerpt>
+      )}
+    </AgentResult>
+  );
   return (
-    <SearchDialog.Results>
+    <SearchDialog.Results {...hidesKeyboard}>
       <SearchDialog.Status>
         {isSearching ? "Searching" : `${count} ${count === 1 ? "result" : "results"}`}
       </SearchDialog.Status>
+      {corrected !== undefined && count > 0 && (
+        <p className="corrected">
+          Nothing has “{query}”. These have “{corrected}”.
+        </p>
+      )}
       <SearchDialog.List ref={list} aria-label="Results">
-        <Section title={query === "" ? "Recent agents" : "Agents"}>
-          {named.slice(0, shown.rows).map((agent) => (
-            <AgentResult key={agent.id} agent={agent} at={agent.updatedAt} />
-          ))}
+        <Section title={query === "" ? "Recent" : "Threads"}>
+          {drawn(named, 0).map((agent) => result({ agent, at: agent.updatedAt }))}
         </Section>
         <Section title="Actions">
-          {actions.slice(0, Math.max(0, shown.rows - named.length)).map((action) => (
+          {drawn(actions, named.length).map((action) => (
             <ActionResult key={action.name} action={action} />
           ))}
         </Section>
-        <Section title="Said in">
-          {said
-            .slice(0, Math.max(0, shown.rows - named.length - actions.length))
-            .map(({ agent, row, at, excerpt }) => (
-              <AgentResult key={agent.id} agent={agent} row={row} at={at}>
-                <SearchDialog.ResultExcerpt>
-                  {excerpt
-                    .map(withoutMarks)
-                    .map((piece, index) =>
-                      index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
-                    )}
-                </SearchDialog.ResultExcerpt>
-              </AgentResult>
-            ))}
+        <Section title="Said in">{drawn(said, named.length + actions.length).map(result)}</Section>
+        <Section title="Started by agents">
+          {drawn(helpers, named.length + actions.length + said.length).map(result)}
         </Section>
       </SearchDialog.List>
       {problem !== undefined && <SearchDialog.Message>{problem}</SearchDialog.Message>}
@@ -384,6 +427,45 @@ function Results({
 
 // agent-default (not a user rule): 2026-12-30 — about two screens of matches before drawing the next screens as the list scrolls.
 const BATCH = 20;
+
+type Other = {
+  agent: AgentRow;
+  row?: string;
+  at: number;
+  excerpt?: Array<string>;
+};
+
+const isHelper = (agent: AgentRow): boolean => agent.parentId !== undefined;
+
+const plainNames = new WeakMap<AgentRow, string>();
+
+function plainName(agent: AgentRow): string {
+  const known = plainNames.get(agent);
+  if (known !== undefined) {
+    return known;
+  }
+  const name = plain(agent.name);
+  plainNames.set(agent, name);
+  return name;
+}
+
+// agent-default (not a user rule): 2026-12-30 — how far a finger goes before it is no press but a swipe, as on iOS.
+const SWIPED = 10;
+
+let landedAt: number | undefined;
+
+/** As in iOS's own searches, a finger that swipes the results has the keyboard make room for them. */
+const hidesKeyboard = {
+  onTouchStart: ({ touches }: TouchEvent) => {
+    landedAt = touches[0]?.clientY;
+  },
+  onTouchMove: ({ touches }: TouchEvent) => {
+    const y = touches[0]?.clientY;
+    if (landedAt !== undefined && y !== undefined && Math.abs(y - landedAt) > SWIPED) {
+      document.querySelector<HTMLElement>(".palette input:focus")?.blur();
+    }
+  },
+};
 
 function Section({ title, children }: { title: string; children: ReadonlyArray<ReactNode> }) {
   return children.length === 0 ? null : (
@@ -400,12 +482,15 @@ const AgentResult = memo(function AgentResult({
   agent,
   row,
   at,
+  starter,
   children,
 }: {
   agent: AgentRow;
   /** The row of its chat to show. */
-  row?: string;
+  row: string | undefined;
   at: number;
+  /** The name of the agent that started it. */
+  starter: string | undefined;
   children?: ReactNode;
 }) {
   const now = useMinute();
@@ -428,6 +513,7 @@ const AgentResult = memo(function AgentResult({
           {ago(at, now)}
         </span>
       </span>
+      {starter !== undefined && <span className="quiet starter">Started by {starter}</span>}
       {children}
     </SearchDialog.Result>
   );

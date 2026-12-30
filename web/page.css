@@ -648,6 +648,17 @@ p.under {
   }
 }
 
+.starter {
+  font-size: var(--text-dense);
+}
+
+.corrected {
+  margin: 0;
+  padding: 12px 20px 0;
+  color: var(--semantic-color-text-secondary);
+  font-size: var(--text-dense);
+}
+
 .found mark {
   background: none;
   color: var(--semantic-color-text-primary);
@@ -8869,9 +8880,24 @@ button.number {
   }
 
   .palette {
-    inset-block-start: calc(8px + env(safe-area-inset-top));
-    max-block-size: calc(var(--page-height, 100dvh) - 16px - env(safe-area-inset-top));
-    border-radius: var(--round-card);
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: var(--page-height, 100dvh);
+    max-block-size: none;
+    max-inline-size: none;
+    padding-block-start: env(safe-area-inset-top);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* What shows around the keyboard is no list that a finger could move. */
+  [role="presentation"]:has(~ .palette) {
+    background: var(--semantic-color-background-canvas);
+  }
+
+  .palette [role="listbox"] {
+    padding-block-end: calc(8px + env(safe-area-inset-bottom));
   }
 
   .palette [data-icon-button]::after {

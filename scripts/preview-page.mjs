@@ -18,6 +18,8 @@ import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
+import { nodeSql } from "../test/node-sql.ts";
+import { SaidIndex, saidIn } from "../src/said.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
@@ -2493,28 +2495,13 @@ function bills(asked) {
   };
 }
 
-function search(query) {
-  const word = query.toLowerCase();
-  return [...chats].flatMap(([agentId, entries]) => {
-    for (const { id, role, at, parts } of entries.toReversed()) {
-      const part = parts.findIndex(({ text }) => text?.toLowerCase().includes(word));
-      if (word !== "" && part !== -1 && role !== "tool") {
-        const { text } = parts[part];
-        const from = text.toLowerCase().indexOf(word);
-        const to = from + word.length;
-        const row = role === "assistant" ? `${id}-${part}` : `${id}`;
-        return [
-          {
-            agentId,
-            row,
-            at,
-            excerpt: [text.slice(0, from), text.slice(from, to), text.slice(to)],
-          },
-        ];
-      }
-    }
-    return [];
-  });
+function search(query, mayCorrect) {
+  const index = new SaidIndex(nodeSql());
+  for (const [id, entries] of chats) {
+    index.add(id, saidIn(entries));
+  }
+  const own = agents.flatMap(({ id, parentId }) => (parentId === undefined ? [id] : []));
+  return index.search(query, own, mayCorrect);
 }
 
 const READS = {
@@ -3175,10 +3162,15 @@ async function answer(method, path, body, query) {
   if (kind === "search") {
     const text = query.get("q") ?? "";
     const tasks = query.get("tasks");
-    const found = tasks === "only" ? [] : search(text);
-    return tasks === null
-      ? found
-      : { found, ids: matching(agents.map(withEnd), text).map(({ id }) => id) };
+    const inTasks = (words) => matching(agents.map(withEnd), words).map(({ id }) => id);
+    if (tasks !== "include") {
+      return tasks === null ? search(text, false).found : { found: [], ids: inTasks(text) };
+    }
+    const ids = inTasks(text);
+    const said = search(text, ids.length === 0);
+    return said.corrected === undefined
+      ? { ...said, ids }
+      : { ...said, ids: inTasks(said.corrected) };
   }
   if (kind === "repositories") {
     return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));
