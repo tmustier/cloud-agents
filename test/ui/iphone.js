@@ -143,6 +143,9 @@
     finger.y = touch.clientY;
     finger.trail = [...finger.trail, { by, at: performance.now() }];
   });
+  addEventListener("touchcancel", () => {
+    finger = undefined;
+  });
   addEventListener("touchend", () => {
     const { what, isSideways, trail = [] } = finger ?? {};
     finger = undefined;

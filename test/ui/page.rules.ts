@@ -3,6 +3,7 @@ import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { back, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames } from "./frames.ts";
 import { resultOf } from "./press.ts";
 import type { Press } from "./press.ts";
@@ -242,51 +243,27 @@ const presses: ActionGenerator<ActionTemplate> = actions(() =>
   ),
 );
 
-/** Swipes as a finger does, on whatever is there, and lets go while it still moves. */
-const fingerSwipe = registerCustomAction(
+const lift = registerCustomAction(
   "FingerSwipe",
-  async (document, window, x: number, y: number, dx: number, dy: number, ms: number) => {
-    delete window.lastPress;
-    const { visualViewport } = window;
-    const height = visualViewport?.height ?? window.innerHeight;
-    const at = { x: x * window.innerWidth, y: y * height };
-    const target = document.elementFromPoint(at.x, at.y);
-    if (target === null) {
-      return;
-    }
-    const touch = (kind: string, part: number) => {
-      const one = new Touch({
-        identifier: 1,
-        target,
-        clientX: at.x + dx * part,
-        clientY: at.y + dy * part,
-      });
-      target.dispatchEvent(
-        new TouchEvent(kind, {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          touches: kind === "touchend" ? [] : [one],
-          changedTouches: [one],
-        }),
-      );
-    };
-    const from = performance.now();
-    touch("touchstart", 0);
-    for (let part = 0; part < 1;) {
-      await new Promise((resolve) => {
-        requestAnimationFrame(resolve);
-      });
-      part = Math.min((performance.now() - from) / ms, 1);
-      touch("touchmove", part);
-    }
-    touch("touchend", 1);
-    // agent-default (not a user rule): 2026-12-30 — what a swipe sets off is seen well within this.
-    await new Promise((resolve) => {
-      setTimeout(resolve, 500);
-    });
-  },
+  (document, window, x: number, y: number, dx: number, dy: number, ms: number) =>
+    swipe(document, window, x, y, dx, dy, ms, "lift"),
 );
+const interrupt = registerCustomAction("InterruptSwipe", swipe);
+
+const interrupted = extract(({ document, lastAction }) => {
+  if (
+    lastAction === null ||
+    typeof lastAction !== "object" ||
+    !("Custom" in lastAction) ||
+    !["FingerSwipe", "InterruptSwipe"].includes(lastAction.Custom.name)
+  ) {
+    return [];
+  }
+  return leftMoving(document);
+});
+
+/** A notification can take the page away before its swipe hears touchcancel. */
+export const aSwipeLetsGo = always(() => interrupted.current.length === 0);
 
 const isReachable = (one: Element) => {
   const { left, top, width, height } = one.getBoundingClientRect();
@@ -314,14 +291,20 @@ const SWIPED = [
   { dx: 0, dy: -60, ms: 400 },
   { dx: 60, dy: -80, ms: 100 },
   { dx: -140, dy: 0, ms: 120 },
+  { dx: 140, dy: 0, ms: 120 },
 ];
 const swipes: ActionGenerator<ActionTemplate> = actions(() =>
   [0.08, 0.35, 0.6, 0.9].flatMap((down) =>
-    [0.25, 0.7].flatMap((across) =>
-      SWIPED.map(({ dx, dy, ms }) => fingerSwipe(across, down, dx, dy, ms)),
-    ),
+    [0.25, 0.7].flatMap((across) => SWIPED.map(({ dx, dy, ms }) => lift(across, down, dx, dy, ms))),
   ),
 );
+
+const interruptions: ActionGenerator<ActionTemplate> = actions(() => [
+  interrupt(0.25, 0.35, 120, 0, 120, "notification"),
+  interrupt(0.25, 0.35, 120, 0, 120, "cancel"),
+  interrupt(0.7, 0.6, -140, 0, 120, "cancel"),
+  interrupt(0.25, 0.6, 140, 0, 120, "return"),
+]);
 
 /** Leaves the page alone, so that what the last action set off can be seen through. */
 const rest = registerCustomAction("Rest", async () => {
@@ -364,6 +347,7 @@ export const useThePage = weighted([
   [8, presses],
   [2, scroll],
   [2, swipes],
+  [1, interruptions],
   [1, writing],
   [1, actions(() => [rest()])],
   [1, back],
