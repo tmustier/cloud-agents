@@ -16,6 +16,7 @@ import { askSorter } from "./ask-sorter";
 import { say, sendElsewhere } from "./say";
 import type { Goal, Threads } from "./say";
 import { PI_SESSION_NAME } from "./agent";
+import { isDaemonToken } from "./machine";
 import { repoRefusal } from "./project";
 import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
@@ -835,30 +836,40 @@ async function answerApi(
         return json(await directory.listUsers());
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readJsonObject(request);
-        if (typeof body["owner"] !== "string") {
+        const {
+          owner: user,
+          role,
+          keepDisabled,
+          displayName,
+          email,
+          slackUserId,
+        } = await readJsonObject(request);
+        if (typeof user !== "string") {
           return json({ error: "owner is required" }, 400);
         }
-        const role =
-          body["role"] === "admin" ? "admin" : body["role"] === "member" ? "member" : undefined;
-        const input: Parameters<typeof directory.upsertUser>[0] = { owner: body["owner"] };
-        if (body["keepDisabled"] === true) {
-          input.keepDisabled = true;
+        if (role !== undefined && role !== "member" && role !== "admin") {
+          return json({ error: "role must be member or admin" }, 400);
         }
-        if (typeof body["displayName"] === "string") {
-          input.displayName = body["displayName"];
+        if (keepDisabled !== undefined && typeof keepDisabled !== "boolean") {
+          return json({ error: "keepDisabled must be true or false" }, 400);
         }
-        if (typeof body["email"] === "string") {
-          input.email = body["email"];
-        }
-        if (typeof body["slackUserId"] === "string") {
-          input.slackUserId = body["slackUserId"];
-        }
-        if (role !== undefined) {
-          input.role = role;
+        if (
+          (displayName !== undefined && typeof displayName !== "string") ||
+          (email !== undefined && typeof email !== "string") ||
+          (slackUserId !== undefined && typeof slackUserId !== "string")
+        ) {
+          return json({ error: "displayName, email and slackUserId must be text" }, 400);
         }
         try {
-          return json(await directory.upsertUser(input), 201);
+          const saved = await directory.upsertUser({
+            owner: user,
+            role,
+            displayName,
+            email,
+            slackUserId,
+            ...(keepDisabled && { keepDisabled }),
+          });
+          return json(saved, 201);
         } catch (error) {
           return json({ error: formatError(error) }, 400);
         }
@@ -1591,6 +1602,9 @@ async function answerApi(
       const idle = url.searchParams.get("idle");
       if (idle !== null && !/^\d{1,15}$/.test(idle)) {
         return json({ error: "idle is a number of milliseconds" }, 400);
+      }
+      if (parts[2] === "machine" && !isDaemonToken(url.searchParams.get("token") ?? "")) {
+        return json({ error: "a daemon token is required" }, 400);
       }
       const agent = exports.Agent.getByName(adopted ?? sessionId);
       const opened =

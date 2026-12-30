@@ -124,3 +124,34 @@ it("a job with broken JSON returns a diagnostic without quoting its command or e
     }),
   );
 });
+
+it("a malformed member edit cannot silently re-enable a disabled account", async () => {
+  const directory = new Directory(nodeState("directory"), env);
+  directory.upsertUser({
+    owner: "bob",
+    role: "member",
+    displayName: "Bob",
+    email: "bob@example.test",
+  });
+  const original = directory.disableUser("bob");
+  objects.Directory.getByName.mockReturnValue(directory);
+  const bad = fc.oneof(
+    fc.constant(null),
+    fc.integer(),
+    fc.array(fc.jsonValue({ maxDepth: 2 })),
+    fc.record({ unexpected: fc.string() }),
+  );
+  const edit = fc.oneof(
+    fc.tuple(fc.constantFrom("displayName", "email", "slackUserId"), fc.oneof(bad, fc.boolean())),
+    fc.tuple(fc.constant("role"), fc.oneof(bad, fc.constantFrom("", "owner", "administrator"))),
+    fc.tuple(fc.constant("keepDisabled"), fc.oneof(bad, fc.constantFrom("true", "false"))),
+  );
+  await fc.assert(
+    fc.asyncProperty(edit, async ([key, value]) => {
+      const body = JSON.stringify({ owner: "bob", role: "admin", [key]: value });
+      const response = await api("POST", "/api/users", body);
+      expect(response.status).toBe(400);
+      expect(directory.user("bob")).toEqual(original);
+    }),
+  );
+});
