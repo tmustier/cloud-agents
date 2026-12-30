@@ -82,6 +82,8 @@ function mail(to: string): string {
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
+const search = (words: string) => `/tool_search {"query":"${words}"}`;
+
 const askSignIn = (purpose: string) =>
   ask({
     question: "Sign in for the Send button?",
@@ -641,7 +643,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return isJsonObject(json) ? json : {};
   };
   const app = { id: "offline-app", secret: "offline-secret" };
-  const signInGmail = async ({ authUrl }: JsonObject) => {
+  const signInGmail = async ({ authUrl }: JsonObject, code = "offline") => {
     const address = new URL(String(authUrl));
     expect(address.origin).toBe("https://accounts.google.com");
     const asked = address.searchParams;
@@ -649,7 +651,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("scope")).toContain("gmail.compose");
     const state = encodeURIComponent(asked.get("state") ?? "");
-    return fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`, {
+    return fetch(`${worker.url}/connectors/callback?code=${code}&state=${state}`, {
       redirect: "manual",
     });
   };
@@ -1079,6 +1081,91 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/connectors/gmail");
   });
 
+  const lastResult = async (id: string) => {
+    const results = (await rows(`/agents/${id}/transcript`)).filter(
+      ({ role }) => role === "tool result",
+    );
+    return String(results.at(-1)?.["text"]);
+  };
+  it("tells agents and their owner when one of two accounts doesn't work, and mends it with one press", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    await gmailIs({ sender: null });
+    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", account: "alt" });
+    const altIs = async (row: JsonObject) =>
+      vi.waitFor(async () => {
+        expect(await rows("/connectors")).toContainEqual(
+          expect.objectContaining({ id: "gmail-alt", ...row }),
+        );
+      }, WAIT);
+    await altIs({ state: "not connected" });
+    const labels = `${search("gmail-alt list_labels")}\n/gmail-alt__list_labels {}`;
+
+    const id = await start(search("gmail alt search_threads"));
+    await says(id, "tool result", "gmail-alt: Not working now: Your owner hasn't finished signing");
+    expect(await lastResult(id)).toContain("Tools of gmail are left out");
+    expect(await lastResult(id)).not.toMatch(/Loaded|gmail__/);
+    const one = await start(search("gmail list_labels"));
+    await says(one, "tool result", "- gmail__list_labels");
+    expect(await lastResult(one)).not.toContain("gmail-alt");
+    const said = await start("/told Not working now");
+    await says(said, "assistant", "Not working now: Your owner hasn't finished signing in to it.");
+
+    const settingsShow = async (label: string, why: string, name: string) => {
+      const settings = await openPage("/settings/connections", { width: 402, height: 874 });
+      await settings.during(async () => {
+        const row = `[...document.querySelectorAll(".settings .item")].find((item) => item.innerText.includes("alt"))`;
+        await settings.until(`(${row})?.innerText.includes("${label}")`);
+        await settings.page.run(`(${row}).querySelector(".item-head").click()`);
+        await settings.until(`document.body.innerText.includes("${why}")`);
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, name), await settings.page.picture());
+        }
+      });
+    };
+    await settingsShow("Sign in", "its sign-in was never finished", "alt-unfinished.png");
+
+    const question = "Sign in to your other Gmail?";
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: ask({ question, connect: { connector: "gmail-alt", for: "agents" } }),
+    });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const chat = await openPage(`/a/${id}`, { width: 402, height: 874 });
+    await chat.during(async () => {
+      await chat.until(`document.body.innerText.includes("Sign in to Google")`);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "alt-card.png"), await chat.page.picture());
+      }
+    });
+    const press = async () => {
+      const of = { agent: id, for: "agents" };
+      const { json } = await worker.api("POST", "/connectors/gmail-alt/sign-in", of);
+      return isJsonObject(json) ? json : {};
+    };
+    await signInGmail(await press());
+    await says(id, "assistant", "Gmail (alt) is connected.");
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${id}/messages`, { text: labels });
+    await says(id, "tool result", "- gmail-alt__list_labels");
+    await vi.waitFor(async () => expect(await lastResult(id)).toContain("list_labels"), WAIT);
+
+    await signInGmail(await press(), "ended");
+    await altIs({ state: "ready" });
+    const late = await start(labels);
+    await says(late, "tool error", "the service ended the sign-in");
+    await altIs({ state: "failed", recovery: "sign-in" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "gmail-alt: Not working now: The service ended the sign-in");
+    await settingsShow("Sign in again", "The service ended the sign-in", "alt-ended.png");
+    await signInGmail(await press());
+    await altIs({ state: "ready" });
+    await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
+    await says(late, "tool result", "- gmail-alt__list_labels");
+    await worker.api("DELETE", "/connectors/gmail-alt");
+    await worker.api("DELETE", "/connectors/gmail");
+  });
+
   it("keeps what was typed into the form for an app while its owner is elsewhere on the page", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await gmailIs({ sender: null });
@@ -1226,6 +1313,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await chat.during(async () => {
       await chat.until(`document.querySelector(".chat .approval") !== null`);
       await picture("edit-card.png");
+      // Back again while it still grows.
+      await chat.page.run(`(async () => {
+        document.querySelector(".letter-preview").click();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        document.querySelector('.approval button[aria-label="Back to the small card"]').click();
+      })()`);
+      await chat.until(
+        `document.querySelector(".approval:popover-open") === null && document.querySelector(".letter-preview") !== null`,
+      );
       await chat.press(".letter-preview");
       await chat.press('.approval button[aria-label="Add Cc or Bcc"]');
       await field("Cc", "masha@example.com, nobody");
