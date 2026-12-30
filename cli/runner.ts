@@ -78,11 +78,13 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
   }
   const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
   let stopping = false;
+  let cancelBackoff: (() => void) | undefined;
   let activeWs: WebSocket | undefined;
   let backoffMs = INITIAL_BACKOFF_MS;
 
   const stop = () => {
     stopping = true;
+    cancelBackoff?.();
     activeWs?.close(1000, "runner shutting down");
   };
   process.on("SIGINT", stop);
@@ -92,26 +94,38 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
     `[runner:${options.runnerId}] starting (cwd=${options.cwd}, capabilities=${capabilities.join(",")})`,
   );
 
-  while (!stopping) {
-    const connected = await connectOnce({
-      wsUrl,
-      piEnvBin,
-      capabilities,
-      options,
-      onSocket: (ws) => {
-        activeWs = ws;
-      },
-    });
-    activeWs = undefined;
-    if (stopping) {
-      return;
+  try {
+    while (!stopping) {
+      const connected = await connectOnce({
+        wsUrl,
+        piEnvBin,
+        capabilities,
+        options,
+        onSocket: (ws) => {
+          activeWs = ws;
+        },
+      });
+      activeWs = undefined;
+      if (stopping) {
+        return;
+      }
+      if (connected) {
+        backoffMs = INITIAL_BACKOFF_MS;
+      }
+      console.log(`[runner:${options.runnerId}] reconnecting in ${backoffMs}ms...`);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, backoffMs);
+        cancelBackoff = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      cancelBackoff = undefined;
+      backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
     }
-    if (connected) {
-      backoffMs = INITIAL_BACKOFF_MS;
-    }
-    console.log(`[runner:${options.runnerId}] reconnecting in ${backoffMs}ms...`);
-    await sleep(backoffMs);
-    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
   }
 }
 
@@ -294,10 +308,4 @@ function toUint8Array(value: unknown): Uint8Array | undefined {
     return new Uint8Array(value as ArrayBuffer);
   }
   return undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }
