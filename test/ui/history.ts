@@ -1,3 +1,4 @@
+import type { ChromePage } from "../chrome.ts";
 import { openInChrome } from "../chrome.ts";
 import { fc } from "../property.ts";
 import { SCREENS } from "./screens.ts";
@@ -21,20 +22,7 @@ export async function backToSchedule(url: string, seed: number): Promise<string>
   }
   const { from, height, wide, order } = sample;
   const page = await openInChrome(`${url}/scheduled`, { width: 402, height }, "", false);
-  const until = async (what: string) => {
-    // agent-default (not a user rule): 2026-12-30 — allow for lazy modules and the slide into the new screen.
-    const { value } = await page.run(`(async () => {
-      const end = performance.now() + 5000;
-      while (document.documentElement?.hasAttribute('data-nav') || !(${what})) {
-        if (performance.now() >= end) return location.pathname + ': ' + document.title;
-        await new Promise(requestAnimationFrame);
-      }
-      return true;
-    })()`);
-    if (value !== true) {
-      throw new Error(`Still waiting for ${what} on ${String(value)}`);
-    }
-  };
+  const until = waitFor(page);
   const schedule = `document.querySelector('.place .scheduled')?.parentElement`;
   const chat = `location.pathname === '/a/merged' && document.querySelector('.agent .chat')`;
   try {
@@ -92,3 +80,47 @@ export async function backToSchedule(url: string, seed: number): Promise<string>
 
 const pageReady = (schedule: string) =>
   `location.pathname === '/scheduled' && ${schedule}?.checkVisibility()`;
+
+function waitFor(page: ChromePage) {
+  return async (what: string) => {
+    // agent-default (not a user rule): 2026-12-30 — allow for lazy modules and the slide into the new screen.
+    const { value } = await page.run(`(async () => {
+      const end = performance.now() + 5000;
+      while (document.documentElement?.hasAttribute('data-nav') || !(${what})) {
+        if (performance.now() >= end) return location.pathname + ': ' + document.title;
+        await new Promise(requestAnimationFrame);
+      }
+      return true;
+    })()`);
+    if (value !== true) {
+      throw new Error(`Still waiting for ${what} on ${String(value)}`);
+    }
+  };
+}
+
+export async function swipeWhileLoading(url: string): Promise<string> {
+  const page = await openInChrome(
+    `${url}/archive`,
+    { width: 402, height: 812 },
+    `Object.defineProperty(navigator.serviceWorker, "controller", {value: null})`,
+    false,
+  );
+  const until = waitFor(page);
+  try {
+    await until(`document.querySelector('.archived-link')`);
+    const release = await page.holdScripts();
+    await page.run(`document.querySelector('.archived-link').click()`);
+    await until(`document.querySelector('main > .chat .cover')`);
+    await page.enableTouch();
+    await page.touch("touchStart", 210, 30);
+    await page.touch("touchMove", 260, 30);
+    await until(`document.querySelector('main[data-peek="place"]')`);
+    await release();
+    await until(`document.querySelector('main > .agent')`);
+    await page.touch("touchEnd");
+    await until(`document.querySelector('main:not([data-peek]) > .agent')`);
+    return "Archive lets go when the chat replaces its loading screen under the finger";
+  } finally {
+    await page.close();
+  }
+}
