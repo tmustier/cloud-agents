@@ -4,6 +4,7 @@ import { startAgent } from "./start-agent";
 import { needsFullImage, trialArm } from "./sandbox-trial";
 import { trialMeters } from "./trial-meters";
 import type { TrialMeterRequest } from "./trial-meters";
+import { ensureE2bTemplate } from "./e2b-templates";
 import type { E2bAccess } from "./e2b-api";
 import {
   E2B_NO_KEY,
@@ -2946,6 +2947,29 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.kv.put(key, change);
     }
     return undefined;
+  }
+
+  #e2bBuilds = new Map<number, { key: string; ready: Promise<string> }>();
+
+  async ensureE2bTemplate(memoryMib: number): Promise<void> {
+    const key = this.e2bKey();
+    if (!key) {
+      throw new Error(E2B_NO_KEY);
+    }
+    const prior = this.#e2bBuilds.get(memoryMib);
+    if (prior?.key === key) {
+      await prior.ready;
+      return;
+    }
+    const ready = ensureE2bTemplate(key, memoryMib);
+    this.#e2bBuilds.set(memoryMib, { key, ready });
+    try {
+      await ready;
+    } finally {
+      if (this.#e2bBuilds.get(memoryMib)?.ready === ready) {
+        this.#e2bBuilds.delete(memoryMib);
+      }
+    }
   }
 
   /** For the stateless Worker making requests to api.e2b.dev. Migrates any legacy global request secret to the platform key. */
