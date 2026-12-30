@@ -26,7 +26,7 @@ export class DesktopKeyboard {
 	#pending = "";
 	/** What the desktop got through this field since it was focused. An iPhone fills a password again when the field lacks it. */
 	#held = "";
-	#sticky: InputState["stickyModifiers"];
+	#sticky: InputState["stickyModifiers"] | undefined;
 	#state: InputState["state"] = "idle";
 
 	constructor(canvas: HTMLCanvasElement, input: InputController, hint = "Hold here, then choose Paste") {

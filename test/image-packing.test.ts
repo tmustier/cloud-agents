@@ -233,21 +233,32 @@ describe("images no request will send again", () => {
     }
   });
 
-  it("go once there are enough of them for a batch, a batch at a time", async () => {
+  it("go once a request has left out 16 MB of them, a batch at a time, and all when asked", async () => {
     const { database, storage } = chunkStorage();
     const { cold, objects } = coldBucket();
-    const store = new SqlImageStore(storage, cold);
-    for (let n = 0; n < 30; n++) {
-      store.save(`i${String(n).padStart(2, "0")}`, base64Of(1_500_000, n));
+    const work: Array<Promise<unknown>> = [];
+    const store = new SqlImageStore(storage, cold, (done) => work.push(done));
+    const ids = Array.from({ length: 30 }, (_, n) => `i${String(n).padStart(2, "0")}`);
+    for (const [n, id] of ids.entries()) {
+      store.save(id, base64Of(1_500_000, n));
     }
-    const calls = [];
-    for (let more = true; more;) {
-      more = await store.cool(keepTwo, false);
-      calls.push(more);
-    }
-    expect(calls).toEqual([true, true, true, false]);
+    await Promise.all(work);
+    expect(objects.size).toBe(0);
+
+    store.carried(ids.slice(-2));
+    store.save("after", base64Of(10, 99));
+    await Promise.all(work);
+    expect([...objects.values()].map(({ length }) => length / 1_500_000)).toEqual([8, 8, 8]);
+    expect(hot(database)).toEqual(["after", "i24", "i25", "i26", "i27", "i28", "i29"]);
+
+    store.carried(["after"]);
+    await Promise.all(work);
     expect(objects.size).toBe(3);
-    expect(hot(database)).toHaveLength(2 + 28 - 3 * 8);
+    expect(await store.cool({ count: 600, size: 90_000_000 }, true)).toBe(false);
+    expect(hot(database)).toEqual(["after"]);
+    expect([...objects.values()].map(({ length }) => length / 1_500_000)).toEqual([8, 8, 8, 6]);
+    expect(await whole(store, "i00")).toBe(base64Of(1_500_000, 0));
+    expect(await whole(store, "i29")).toBe(base64Of(1_500_000, 29));
   });
 
   it("come back for a request, and stay while it is among the newest", async () => {

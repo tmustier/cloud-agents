@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
+  cpSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -54,6 +55,28 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+const EXPIRES_AS_REPLACED = `
+  const { setTimeout: later, clearTimeout: forget } = window;
+  const notice = () => document.querySelector(".toasts")?.textContent ?? "";
+  const waiting = new Map();
+  let held = 0;
+  window.replaced = 0;
+  window.setTimeout = (run, ms, ...rest) => {
+    if (ms !== 5000 || notice() === "") return later(run, ms, ...rest);
+    waiting.set(--held, { run, of: notice() });
+    return held;
+  };
+  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
+  new MutationObserver(() => {
+    for (const [timer, { run, of }] of waiting) {
+      if (notice() === "" || notice() === of) continue;
+      waiting.delete(timer);
+      window.replaced++;
+      run();
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+`;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
   Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
@@ -726,7 +749,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       needsApp: { hasOther: true },
     });
     const page = await signInGmail(await setUpGmail("gmail-work", work, { app: "other" }));
-    expect(await page.text()).toContain("gmail-work is connected");
+    expect(await page.text()).toContain("Gmail (Work) is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toEqual(
         expect.arrayContaining([
@@ -1360,6 +1383,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     service.close();
   });
 
+  it("takes a tap on what shows as an email's card closes, and none for a second one on what closed it", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    const id = await gmailCall("send_message", {
+      to: ["info@example.com"],
+      subject: "Dinner",
+      body: "See the menu",
+      htmlBody: '<p>See the <a href="https://example.com/menu">menu</a></p>',
+    });
+    await asked(id);
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const preview = `document.querySelector(".letter-preview")`;
+    await during(async () => {
+      await until(`${preview} !== null`);
+      // A second tap on what closed the card presses nothing. One a moment later presses what shows by then.
+      await page.enableTouch();
+      const close = `document.querySelector('[aria-label="Back to the small card"]')`;
+      const tapAgainAfter = async (ms: number) => {
+        await press(".letter-preview");
+        await until(`document.querySelector(".approval[data-full]")?.getAnimations().length === 0`);
+        const { value } = await page.run(`(async () => {
+          const { x, y, width, height } =
+            document.querySelector(".chat .bar button.only-narrow").getBoundingClientRect();
+          const at = { clientX: x + width / 2, clientY: y + height / 2 };
+          ${close}.click();
+          await new Promise((resolve) => setTimeout(resolve, ${ms}));
+          const target = document.elementFromPoint(at.clientX, at.clientY);
+          const touch = new Touch({ identifier: 1, target, ...at });
+          const of = { bubbles: true, cancelable: true, composed: true, changedTouches: [touch] };
+          target.dispatchEvent(new TouchEvent("touchstart", { ...of, touches: [touch] }));
+          return target.dispatchEvent(new TouchEvent("touchend", { ...of, touches: [] }));
+        })()`);
+        // The browser makes no press of its own out of either.
+        expect(value).toBe(false);
+      };
+      await tapAgainAfter(100);
+      await until(`${preview} !== null`);
+      expect((await page.run("location.pathname")).value).toMatch(/^\/a\//);
+      await tapAgainAfter(330);
+      await until(`location.pathname === "/"`);
+    });
+  });
+
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await vi.waitFor(async () => {
@@ -1779,7 +1844,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("needs one approval for Gmail's own prompt on a plain send, reply, reply-all and draft, including signed mail", async () => {
     const connected = await signInGmail(await setUpGmail("gmail", {}, { app }));
-    expect(await connected.text()).toContain("gmail is connected");
+    expect(await connected.text()).toContain("Gmail is connected");
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toContainEqual(
         expect.objectContaining({ id: "gmail", state: "ready", approval: 3 }),
@@ -4266,6 +4331,107 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets the opening splash cloud and chat loading cloud be pressed to squish without breaking navigation", async () => {
+    const id = await start(ask({ question: "Proceed?" }));
+    await vi.waitFor(async () => expect((await agent(id))?.["needsYou"]).toBe("question"), WAIT);
+    const holdList = `(() => {
+      try { localStorage.clear(); } catch {}
+      new MutationObserver((_, o) => {
+        const boot = document.getElementById("boot");
+        if (boot) { boot.remove(); o.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      const original = window.fetch.bind(window);
+      window.releaseList = () => {};
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/api/list")) {
+          return new Promise((resolve) => {
+            window.releaseList = () => resolve(original(url, init));
+          });
+        }
+        return original(url, init);
+      };
+    })()`;
+    const { page, until, during } = await openPage("/", { width: 402, height: 780 }, holdList);
+    await during(async () => {
+      await page.enableTouch();
+      await page.run(`(() => {
+        const opening = document.getElementById("opening");
+        if (opening) {
+          opening.style.cssText = "position:fixed;inset:0;z-index:10;display:grid;place-items:center";
+          const svg = opening.querySelector("svg");
+          if (svg) svg.style.cssText = "inline-size:132px;pointer-events:auto";
+        }
+      })()`);
+      const { value: spot } = await page.run(`(() => {
+        const { left, top, width, height } = document.querySelector("#opening svg").getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(spot)) {
+        throw new Error("No opening cloud");
+      }
+      const [x, y] = [Number(spot["x"]), Number(spot["y"])];
+      await page.touch("touchStart", x, y);
+      await until(
+        `document.getElementById("opening")?.dataset.squish === "" && document.querySelector("#opening .lids-squish")?.style.display !== "none"`,
+      );
+      await page.touch("touchEnd");
+      await until(`document.querySelector("#opening .lids-glad")?.style.display !== "none"`);
+      await until(
+        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening svg")?.style.transform === ""`,
+      );
+      await page.run(`window.releaseList()`);
+      await until(`document.getElementById("opening") === null`);
+      await until(`location.pathname === "/focus"`);
+    });
+
+    const holdSnapshot = `(() => {
+      try { localStorage.clear(); } catch {}
+      new MutationObserver((_, o) => {
+        const boot = document.getElementById("boot");
+        if (boot) { boot.remove(); o.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      const original = window.fetch.bind(window);
+      const waiting = [];
+      window.releaseSnap = () => waiting.splice(0).forEach((go) => go());
+      window.fetch = (url, init) => {
+        const path = String(url);
+        if (path.includes("/snapshot") || path.includes("/stream")) {
+          return new Promise((resolve) => {
+            waiting.push(() => resolve(original(url, init)));
+          });
+        }
+        return original(url, init);
+      };
+    })()`;
+    const chat = await openPage(`/a/${id}`, { width: 402, height: 780 }, holdSnapshot);
+    await chat.during(async () => {
+      await chat.page.enableTouch();
+      const poked = `document.querySelector(".rows .poked")`;
+      await chat.until(
+        `${poked}?.checkVisibility() && getComputedStyle(document.querySelector(".rows .cover")).opacity === "1"`,
+      );
+      const { value: spot } = await chat.page.run(`(() => {
+        const { left, top, width, height } = ${poked}.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(spot)) {
+        throw new Error("No chat loading cloud");
+      }
+      const [x, y] = [Number(spot["x"]), Number(spot["y"])];
+      await chat.page.touch("touchStart", x, y);
+      await chat.until(`${poked}.dataset.squish === "" && ${poked}.dataset.mood === "squish"`);
+      await chat.page.touch("touchMove", x + 36, y + 4);
+      await chat.page.touch("touchEnd");
+      await chat.until(`${poked}.dataset.mood === "glad"`);
+      await chat.until(
+        `${poked}.dataset.squish === undefined && ${poked}.querySelector(":scope > span").style.transform === ""`,
+      );
+      expect((await chat.page.run(`location.pathname`)).value).toBe(`/a/${id}`);
+      await chat.page.run(`window.releaseSnap()`);
+      await chat.until(`document.querySelector(".cover") === null`);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {
@@ -5219,7 +5385,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has a way back from a file that isn't text", async () => {
+  it("reads a PDF, a Word file, a spreadsheet and a zip in the page", async () => {
+    await onRunner("papers", async (cwd) => {
+      const open = async (name: string) => {
+        cpSync(join(import.meta.dirname, "../scripts/preview-files", name), join(cwd, name));
+        const id = await start(`/send_file ${JSON.stringify({ path: join(cwd, name) })}`, {
+          target: "runner:papers",
+          cwd,
+        });
+        await says(id, "assistant", "Uploaded file");
+        const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+        await phone.press(".made a");
+        return { id, phone };
+      };
+      const pdf = await open("family.pdf");
+      await pdf.phone.during(async () => {
+        const { until, press, page } = pdf.phone;
+        await until(`document.querySelector(".pdf-page canvas") !== null`);
+        await until(`document.querySelector(".file-about").innerText.includes("3 pages")`);
+        await until(`(() => {
+          if (document.querySelector(".file-dock q") !== null) return true;
+          const line = [...document.querySelectorAll(".textLayer span")].find((one) =>
+            one.textContent.includes("settlement papers"));
+          const box = line?.getBoundingClientRect();
+          line?.dispatchEvent(new MouseEvent("click", {
+            bubbles: true, clientX: box.left + 5, clientY: box.top + 2,
+          }));
+          return false;
+        })()`);
+        await press(".file-dock button");
+        await until('document.activeElement?.matches(".file-dock textarea") === true');
+        await page.type("Which year?");
+        await press(".file-dock button");
+        await until(`document.querySelector(".file-dock")?.innerText.startsWith("1 comment")`);
+        await press('.file-page button[aria-label="Back"]');
+        await press('button[aria-label="Send"]');
+        await says(
+          pdf.id,
+          "user",
+          "On `family.pdf` page 1:\n> The settlement papers name his father once more, but not his trade. The county archive holds the originals, which nobody has read since they were filmed.\n\nWhich year?",
+        );
+      });
+      const word = await open("family.docx");
+      await word.phone.during(async () => {
+        await word.phone.until(
+          `document.querySelector(".file-document td p")?.innerText === "Year" && document.querySelector(".file-document a")?.href === "https://archive.example.org/wells"`,
+        );
+      });
+      const costs = await open("costs.xlsx");
+      await costs.phone.during(async () => {
+        await costs.phone.until(
+          `document.querySelector('[data-row="4"]')?.innerText.replaceAll(/\\s+/g, " ") === "Films, by post 17 Dec 2026 £1,250.25 2 £2,500.50 97.9%"`,
+        );
+        expect(
+          (
+            await costs.phone.page.run(
+              `[...document.querySelectorAll(".file-text h2")].map((one) => one.innerText).join()`,
+            )
+          ).value,
+        ).toBe("Costs,Letters");
+      });
+      const zip = await open("records.zip");
+      await zip.phone.during(async () => {
+        await zip.phone.until(
+          `document.querySelector(".file-table")?.innerText.includes("registers/1841.csv")`,
+        );
+      });
+    });
+  });
+
+  it("has a way back from a file that can't be read", async () => {
     const id = await start(`/send_file ${JSON.stringify({ name: "tree.pdf", content: "a\0b" })}`);
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
@@ -7755,6 +7990,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.mics.push(...stream.getTracks());
           return stream;
         };
+        ${EXPIRES_AS_REPLACED}
       })()`);
 
       await pull();
@@ -7795,6 +8031,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
+      await until("window.replaced === 1");
       await shows("I didn’t hear anything, so no agent started.");
       await isGone();
 
@@ -7950,6 +8187,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
+    const id = await start(
+      ask({
+        question: "Add a key for the test?",
+        secret: { name: "FOCUS_REPLY_KEY", kind: "env" },
+      }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    const { until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const nextAsk = ask({
+      question: "Try another route?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    });
+    await during(async () => {
+      await shows("Add a key for the test?");
+      await press(".focus-card .reply-line");
+      await write(nextAsk);
+      await press('.reply-box button[aria-label="Send"]');
+      await says(id, "user", nextAsk);
+      await shows("Try another route?");
+      await until(`document.querySelector(".focus-card .reply-line") !== null`);
+    });
   });
 
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
@@ -8266,6 +8530,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await leaves(488);
       await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
       await endsBy(741, 874);
+      // It closes the keyboard of an app that is put away, and opens it again a moment after the app is back.
+      const isShown = (state: string) =>
+        page.run(`(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "${state}" });
+          document.dispatchEvent(new Event("visibilitychange"));
+          return document.documentElement.style.getPropertyValue("--page-height");
+        })()`);
+      await page.run(`${BOX}.focus()`);
+      await endsBy(400, 488);
+      await isShown("hidden");
+      await leaves(874);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      expect(await isShown("visible")).toEqual({ value: "488px" });
+      // One that stays away gives the page its height back.
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8364,6 +8643,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${BOX}.contains(document.activeElement)`);
       await page.type("X");
       await until(`${BOX}.textContent.startsWith("wide Xwords")`);
+      expect(await page.run("window.asked")).toEqual({ value: [true, true] });
+      // A plain text field takes the focus the same way.
+      await page.run(`(() => {
+        const field = document.createElement("textarea");
+        field.id = "plain";
+        field.value = "wide words";
+        field.style.cssText = "position: fixed; z-index: 99; top: 0; left: 0; width: 300px; height: 60px";
+        document.body.append(field);
+        window.asked = [];
+      })()`);
+      await page.touch("touchStart", 40, 15);
+      await page.touch("touchEnd");
+      await until(`document.activeElement?.id === "plain"`);
+      const { value: caret } = await page.run(`document.querySelector("#plain").selectionStart`);
+      expect(caret).toBeGreaterThan(0);
+      expect(caret).toBeLessThan("wide words".length);
       expect(await page.run("window.asked")).toEqual({ value: [true, true] });
     });
   });

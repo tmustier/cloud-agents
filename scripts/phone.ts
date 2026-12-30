@@ -148,7 +148,9 @@ async function start(port: string, isBrowser: boolean, isLight: boolean): Promis
   mkdirSync(".wrangler", { recursive: true });
   writeFileSync(STATE, JSON.stringify({ id, at: Date.now() }));
   lim("simctl", "--", "ui", "booted", "appearance", isLight ? "light" : "dark");
-  lim("tunnel", "--selector", `localhost:${port}`, "--detach");
+  // The preview has a service to sign in to at the next port.
+  const ports = [Number(port), Number(port) + 1];
+  lim("tunnel", ...ports.flatMap((one) => ["--selector", `localhost:${one}`]), "--detach");
   lim("open-url", address);
   await mustShow("Menu");
   if (!isBrowser) {
