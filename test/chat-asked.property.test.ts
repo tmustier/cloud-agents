@@ -32,7 +32,7 @@ function transcript() {
 
 const run = fc.record({
   from: fc.constantFrom("user", "agent", "schedule", "webhook"),
-  answer: fc.constantFrom("NO_REPLY", "one", "several"),
+  answer: fc.constantFrom("NO_REPLY", "one", "several", "sent back"),
 });
 
 it("Focus prefers the last answer to a person, however many text parts each answer has", async () => {
@@ -55,7 +55,9 @@ it("Focus prefers the last answer to a person, however many text parts each answ
               ]
             : [{ type: "text", text: answer }],
         );
-        if (answer !== "NO_REPLY") {
+        if (answer === "sent back") {
+          ask("check");
+        } else if (answer !== "NO_REPLY") {
           fallback = id;
           if (from !== "agent") {
             person = id;

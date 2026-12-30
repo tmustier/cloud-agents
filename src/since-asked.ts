@@ -75,7 +75,9 @@ class Sends {
 
 /** The entry among `entries` that holds the last answer to a person. */
 function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefined {
-  const answers = rowsOf(entries, IDLE).flatMap((row) => (row.kind === "answer" ? [row] : []));
+  const answers = rowsOf(entries, IDLE).flatMap((row) =>
+    row.kind === "answer" && !row.sentBack ? [row] : [],
+  );
   let person: number | undefined;
   let last: number | undefined;
   for (const { key, to } of answers) {
