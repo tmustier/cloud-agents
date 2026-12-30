@@ -3,13 +3,22 @@ import { FormatBoldIcon } from "@earendil-works/elanor-icons-react/format-bold";
 import { FormatItalicIcon } from "@earendil-works/elanor-icons-react/format-italic";
 import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/format-list-bulleted";
 import { FormatUnderlinedIcon } from "@earendil-works/elanor-icons-react/format-underlined";
+import { CloseIcon } from "@earendil-works/elanor-icons-react/close";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, KeyboardEvent, MouseEvent, PointerEvent } from "react";
+import { Button } from "@earendil-works/elanor-react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { ClipboardEvent, KeyboardEvent, MouseEvent, PointerEvent, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { splitPeople } from "../src/mail-edit.ts";
 import type { EditableMail, MailEdit } from "../src/mail-edit.ts";
-import { LetterHtml, pasted, tellLinks, wholeLink } from "./letter-html.ts";
+import { LetterHtml, linkOf, pasted, tellLinks, wholeLink, wordAt } from "./letter-html.ts";
 import type { LetterText } from "./letter-html.ts";
 
 /** An email as it stands in the fields of its card. */
@@ -101,6 +110,7 @@ export function LetterEditor({
   attached,
   isCut,
   tools,
+  settle,
   onOpen,
   onChange,
 }: {
@@ -113,6 +123,8 @@ export function LetterEditor({
   isCut: boolean;
   /** Where the formatting buttons go; without it they stay at the end of the text. */
   tools: Element | null;
+  /** Tells at once what was written last, which else waits for a pause. */
+  settle: RefObject<(() => void) | null>;
   onOpen: () => void;
   onChange: (letter: Letter) => void;
 }) {
@@ -175,6 +187,7 @@ export function LetterEditor({
         <LetterBody
           text={letter.text}
           tools={tools}
+          settle={settle}
           onChange={(text) => onChange({ ...latest.current, text })}
         />
       )}
@@ -223,20 +236,23 @@ const showChosen = (range?: Range) => {
   }
 };
 
-const showCursor = (scroller: Element | null | undefined) => {
-  const selection = document.getSelection();
-  if (!scroller || selection === null || selection.rangeCount === 0) {
+/** Brings the line that is written in, or that gets a link, between the head of the card and what is below the text. */
+const showLine = (scroller: Element | null | undefined, range: Range | undefined) => {
+  if (!scroller || range === undefined || !scroller.contains(range.startContainer)) {
     return;
   }
-  const { anchorNode } = selection;
-  const line = selection.getRangeAt(0).getBoundingClientRect();
+  const line = range.getBoundingClientRect();
   // An empty line has no box of its own.
-  const at = line.height > 0 ? line : anchorNode?.parentElement?.getBoundingClientRect();
-  const hidden = (at?.bottom ?? 0) - scroller.getBoundingClientRect().bottom;
-  if (scroller.contains(anchorNode) && hidden > -SPARE_BELOW) {
-    scroller.scrollBy({ top: hidden + SPARE_BELOW, behavior: "smooth" });
+  const at = line.height > 0 ? line : range.startContainer.parentElement?.getBoundingClientRect();
+  const seen = scroller.getBoundingClientRect();
+  const below = (at?.bottom ?? 0) + SPARE_BELOW - seen.bottom;
+  const above = (at?.top ?? 0) - seen.top;
+  if (below > 0 || above < 0) {
+    scroller.scrollBy({ top: below > 0 ? Math.min(below, above) : above, behavior: "smooth" });
   }
 };
+// agent-default (not a user rule): 2026-12-30 — longer than between two letters of a word.
+const PAUSE_MS = 400;
 // agent-default (not a user rule): 2026-12-30 — leaves about a line to see below the one that is written in.
 const SPARE_BELOW = 28;
 
@@ -249,14 +265,13 @@ const linkAt = (node: Node | null, offset: number): HTMLAnchorElement | null => 
 const linkIn = (range: Range): HTMLAnchorElement | null =>
   linkAt(range.startContainer, range.startOffset) ?? linkAt(range.endContainer, range.endOffset);
 
-/** `example.com` as the address it stands for. */
-const addressOf = (text: string): string => {
-  const typed = text.trim();
-  return /^[a-z][a-z+.-]*:/i.test(typed)
-    ? typed
-    : /^[^\s@/]+@[^\s@/]+$/.test(typed)
-      ? `mailto:${typed}`
-      : `https://${typed}`;
+/** A link while it is made. */
+type Linking = {
+  address: string;
+  /** The words of the email that get it; undefined where `words` are to be put in. */
+  over: string | undefined;
+  words: string;
+  isNew: boolean;
 };
 
 const paste = (event: ClipboardEvent) => {
@@ -290,22 +305,27 @@ function LetterBody({
   text,
   isCut = false,
   tools = null,
+  settle,
   onChange,
 }: {
   text: LetterText;
   isCut?: boolean;
   tools?: Element | null;
+  settle?: RefObject<(() => void) | null>;
   onChange?: (text: LetterText) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   // What is written stays in the page's own nodes; it is only read from there.
   const [source] = useState(() => new LetterHtml(text));
   const untouched = useRef<string>(undefined);
+  const hasChanged = useRef(false);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const range = useRef<Range>(undefined);
+  /** Where the cursor was before a word or a link around it was chosen. */
+  const cursor = useRef<Range>(undefined);
   const [isWriting, setWriting] = useState(false);
   const [on, setOn] = useState<ReadonlySet<string>>(new Set());
-  /** The address as it is typed. */
-  const [link, setLink] = useState<string>();
+  const [link, setLink] = useState<Linking>();
   /** Where the link leads that the cursor is in. */
   const [address, setAddress] = useState<string>();
   useLayoutEffect(() => {
@@ -349,13 +369,17 @@ function LetterBody({
         const names = COMMANDS.flatMap(([name]) =>
           isOn(name) && !(isLink && name === "underline") ? [name] : [],
         );
-        setOn(new Set(names));
+        setOn((before) =>
+          names.length === before.size && names.every((name) => before.has(name))
+            ? before
+            : new Set(names),
+        );
       }
     };
     document.addEventListener("selectionchange", follow);
     // A phone's keyboard comes up over the line that was pressed.
     const scroller = root.current?.closest(".approval-rest");
-    const resized = new ResizeObserver(() => showCursor(scroller));
+    const resized = new ResizeObserver(() => showLine(scroller, range.current));
     if (scroller) {
       resized.observe(scroller);
     }
@@ -365,14 +389,32 @@ function LetterBody({
     };
   }, [isWriting, remember]);
   const read = () => {
+    clearTimeout(pause.current);
+    pause.current = undefined;
     if (root.current !== null) {
       tellLinks(root.current);
       const now = source.read(root.current);
-      onChange?.(JSON.stringify(now) === untouched.current ? source.text : now);
+      hasChanged.current = JSON.stringify(now) !== untouched.current;
+      onChange?.(hasChanged.current ? now : source.text);
     }
   };
+  /** To read all of the email for each letter would hold up the next one. */
+  const readSoon = () => {
+    if (hasChanged.current) {
+      clearTimeout(pause.current);
+      pause.current = setTimeout(read, PAUSE_MS);
+    } else {
+      read();
+    }
+  };
+  const readNow = () => {
+    if (pause.current !== undefined) {
+      read();
+    }
+  };
+  useImperativeHandle(settle, () => readNow);
   const goBack = () => {
-    root.current?.focus();
+    root.current?.focus({ preventScroll: true });
     const selection = document.getSelection();
     if (range.current !== undefined && selection !== null) {
       selection.removeAllRanges();
@@ -389,13 +431,27 @@ function LetterBody({
   };
   const startLink = () => {
     remember();
+    cursor.current = range.current;
     const present = chooseLink();
+    if (range.current?.collapsed === true) {
+      range.current = wordAt(range.current) ?? range.current;
+    }
     showChosen(range.current);
-    setLink(present?.getAttribute("href") ?? "");
+    setLink({
+      address: present?.getAttribute("href") ?? "",
+      over: range.current?.toString() || undefined,
+      words: "",
+      isNew: present === null,
+    });
   };
   const stopLink = () => {
     showChosen();
     setLink(undefined);
+  };
+  const leaveLink = () => {
+    range.current = cursor.current;
+    goBack();
+    stopLink();
   };
   const unlink = () => {
     remember();
@@ -405,24 +461,34 @@ function LetterBody({
     setAddress(undefined);
     read();
   };
-  const makeLink = () => {
-    goBack();
-    const wanted = (link ?? "").trim();
-    if (wanted === "") {
-      stopLink();
+  const makeLink = (typed: string, words = "") => {
+    const to = linkOf(typed);
+    if (to === undefined) {
       return;
     }
+    goBack();
     if (range.current?.collapsed === false) {
-      command("createLink", addressOf(wanted));
+      command("createLink", to);
+      document.getSelection()?.collapseToEnd();
     } else {
       const made = document.createElement("a");
-      made.href = addressOf(wanted);
-      made.textContent = wanted;
+      made.href = to;
+      made.textContent = words.trim() || typed.trim();
       command("insertHTML", made.outerHTML);
     }
     stopLink();
-    setAddress(addressOf(wanted));
+    setAddress(to);
     read();
+  };
+  /** Takes the address that was copied elsewhere, and where the words are chosen already, that is all there is to do. */
+  const pasteLink = async ({ over }: Linking) => {
+    // Someone who doesn't let the page read it still has the keyboard's own paste.
+    const copied = (await navigator.clipboard.readText().catch(() => "")).trim();
+    if (over !== undefined && linkOf(copied) !== undefined) {
+      makeLink(copied);
+    } else if (copied !== "") {
+      setLink((before) => before && { ...before, address: copied });
+    }
   };
   const press = (event: KeyboardEvent) => {
     if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
@@ -480,37 +546,13 @@ function LetterBody({
         </div>
       )}
       {link !== undefined && (
-        <form
-          className="letter-tools"
-          onSubmit={(event) => {
-            event.preventDefault();
-            makeLink();
-          }}
-        >
-          <input
-            type="text"
-            inputMode="url"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            autoFocus
-            aria-label="Link address"
-            placeholder="Paste or type an address"
-            value={link}
-            onChange={(event) => setLink(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                stopLink();
-                goBack();
-              }
-            }}
-          />
-          <button type="submit" className="plain" {...KEEPS_FOCUS}>
-            {link.trim() === "" ? "Cancel" : "Set link"}
-          </button>
-        </form>
+        <LinkForm
+          link={link}
+          onChange={setLink}
+          onPaste={() => void pasteLink(link)}
+          onDone={() => makeLink(link.address, link.words)}
+          onCancel={leaveLink}
+        />
       )}
     </>
   );
@@ -523,6 +565,7 @@ function LetterBody({
         command("defaultParagraphSeparator", "div");
       }}
       onBlur={(event) => {
+        readNow();
         // On an iPhone a press on a button takes the focus from the address and gives it to nothing.
         if (link === undefined && !event.currentTarget.contains(event.relatedTarget)) {
           setWriting(false);
@@ -539,11 +582,107 @@ function LetterBody({
         tabIndex={0}
         aria-multiline="true"
         aria-label="Text"
-        onInput={read}
+        onInput={readSoon}
         onPaste={paste}
         onKeyDown={press}
       />
       {tools === null ? bar : createPortal(bar, tools)}
     </div>
+  );
+}
+
+/** Asks where a link leads, in place of the formatting buttons, so that its words stay in sight above. */
+function LinkForm({
+  link,
+  onChange,
+  onPaste,
+  onDone,
+  onCancel,
+}: {
+  link: Linking;
+  onChange: (link: Linking) => void;
+  onPaste: () => void;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const { address, over, words, isNew } = link;
+  const field = useRef<HTMLInputElement>(null);
+  const [initial] = useState(address);
+  useLayoutEffect(() => field.current?.focus({ preventScroll: true }), []);
+  const isUntouched = address === "" || address === initial;
+  return (
+    <form
+      className="letter-tools letter-link"
+      aria-label="Link"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onDone();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div>
+        {over === undefined ? (
+          <input
+            type="text"
+            aria-label="Words to show"
+            placeholder="Words to show, if not the link itself"
+            enterKeyHint="next"
+            value={words}
+            onChange={(event) => onChange({ ...link, words: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                field.current?.focus({ preventScroll: true });
+              }
+            }}
+          />
+        ) : (
+          <p>
+            <span className="quiet">{isNew ? "Link" : "Change the link of"}</span> “{over}”
+          </p>
+        )}
+        <button
+          type="button"
+          className="icon"
+          aria-label="Cancel link"
+          {...KEEPS_FOCUS}
+          onClick={onCancel}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      <div>
+        <span className="letter-link-field">
+          <input
+            ref={field}
+            type="text"
+            inputMode="url"
+            enterKeyHint="done"
+            // An iPhone offers the owner's home for what is called an address.
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-label="Where it leads"
+            placeholder="Paste or type a link"
+            value={address}
+            onChange={(event) => onChange({ ...link, address: event.target.value })}
+          />
+          {isUntouched && "clipboard" in navigator && (
+            <button type="button" className="plain" {...KEEPS_FOCUS} onClick={onPaste}>
+              Paste
+            </button>
+          )}
+        </span>
+        <Button type="submit" disabled={linkOf(address) === undefined} {...KEEPS_FOCUS}>
+          {isNew ? "Add" : "Change"}
+        </Button>
+      </div>
+    </form>
   );
 }

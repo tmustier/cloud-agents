@@ -1107,9 +1107,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await format("Bold");
         await select("Thomas");
         await format("Link");
-        await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+        await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
         await type("example.com");
-        await chat.until(`(document.querySelector("form.letter-tools").requestSubmit(), true)`);
+        await chat.until(`(document.querySelector("form.letter-link").requestSubmit(), true)`);
       },
       "edit-bold.png",
     );
@@ -1231,11 +1231,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
       await select("Two");
       await format("Link");
-      await chat.until(`document.activeElement?.ariaLabel === "Link address"`);
+      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
       await type("example.com");
       // As on an iPhone, where the press takes the focus from the field.
       await chat.until(`(document.activeElement.blur(), true)`);
-      await chat.until(`(document.querySelector("form.letter-tools button").click(), true)`);
+      await chat.until(
+        `(document.querySelector('form.letter-link [type="submit"]').click(), true)`,
+      );
     });
     expect(list).toMatchObject({
       args: {
@@ -1246,6 +1248,38 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(
       beforeList + 1,
     );
+    // With nothing chosen, a link goes to the word at the cursor, or brings words of its own.
+    const link = async (address: string) => {
+      await chat.until(`document.activeElement?.ariaLabel === "Where it leads"`);
+      await type(address);
+      await chat.until(
+        `(() => { const add = document.querySelector('form.letter-link [type="submit"]'); add.click(); return !add.disabled; })()`,
+      );
+      await chat.until(`document.querySelector("form.letter-link") === null`);
+    };
+    const linking = await rewrite("send_message", { ...html, htmlBody: listed }, async () => {
+      await select("wo");
+      await chat.until(`(document.getSelection().collapseToEnd(), true)`);
+      await format("Link");
+      await chat.until(`document.querySelector("form.letter-link").innerText.includes("“Two”")`);
+      await type("two");
+      await chat.until(`document.querySelector('form.letter-link [type="submit"]').disabled`);
+      await link(".example.com:81/a");
+      await select("Hi");
+      await chat.until(`(document.getSelection().collapseToEnd(), true)`);
+      await type(", see ");
+      await format("Link");
+      await chat.until(`(document.querySelector('[aria-label="Words to show"]').focus(), true)`);
+      await type("our menu");
+      await chat.page.enter();
+      await link("example.com");
+    });
+    expect(linking).toMatchObject({
+      args: {
+        htmlBody:
+          '<p>Hi, see&nbsp;<a href="https://example.com">our menu</a></p><ul><li>One</li><li><a href="https://two.example.com:81/a">Two</a></li></ul><p>Thomas</p>',
+      },
+    });
     // A link over words of two styles is two in the HTML, and one to its reader.
     const split = `<p>Hi</p><p><b>See <a href="https://example.com/a-long-way?to=the-menu&amp;for=two">our</a></b><a href="https://example.com/a-long-way?to=the-menu&amp;for=two"> menu</a></p>${"<p>More</p>".repeat(12)}`;
     const one = await rewrite("send_message", { ...html, htmlBody: split }, async () => {
@@ -2990,6 +3024,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(stripe, "Remove?");
       await until(`${stripe} === undefined || ${stripe} === null`);
       expect(await rows("/secrets")).toEqual([]);
+
+      const pick = async (...labels: Array<string>) => {
+        await until(
+          `(() => { const button = document.querySelector('.item-body [aria-label="Repositories"]'); if (document.querySelector('.picker') === null) button?.click(); return document.querySelector('.pick-row') !== null; })()`,
+        );
+        for (const label of labels) {
+          const row = `[...document.querySelectorAll('.pick-row')].find((one) => one.textContent === ${JSON.stringify(label)})`;
+          const was = await page.run(`${row}?.ariaSelected`);
+          await until(
+            `(() => { const row = ${row}; if (row?.ariaSelected === ${JSON.stringify(was.value)}) row.click(); return row !== undefined && row.ariaSelected !== ${JSON.stringify(was.value)}; })()`,
+          );
+        }
+        await press("document.querySelector('.picker')", "Done");
+        await until(`document.querySelector('.picker') === null`);
+      };
+      await open(within("New secret", "Add secret"));
+      await fill("Name", "SHARED_KEY");
+      await fill("Value", "sk_shared");
+      await fill("Hosts", "api.example.com");
+      await pick("offline/shop", "offline/site");
+      await press("document", "Save");
+      const shared = within("offline/shop, offline/site", "SHARED_KEY");
+      await open(shared);
+      await pick("offline/site", "offline/docs");
+      await until(`${within("offline/docs, offline/shop", "SHARED_KEY")} != null`);
+      expect(await rows("/secrets")).toMatchObject([
+        { name: "SHARED_KEY", repos: ["offline/docs", "offline/shop"] },
+      ]);
+      expect(await rows("/secrets?repo=offline/site")).toEqual([]);
+      expect(await rows("/secrets?repo=offline/docs")).toHaveLength(1);
+      await expect(
+        worker.api("PUT", "/secrets/SHARED_KEY?repo=Offline/Shop", {
+          moveTo: ["Offline/Shop", "offline/gone"],
+        }),
+      ).rejects.toThrow("can't see a repository offline/gone");
+      await worker.api("DELETE", "/secrets/SHARED_KEY?repo=offline/docs&repo=offline/shop");
+      expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
       }
@@ -3399,6 +3470,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("lets a cloud on Focus be thrown, which neither opens the menu nor turns the card, and lands it where it was", async () => {
+    await start(`Slowly, ${Array.from({ length: 1500 }, (_, at) => `word ${at}`).join(" ")}`);
+    const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
+    await during(async () => {
+      await page.enableTouch();
+      const flyer = `document.querySelector(".flyer")`;
+      await until(`${flyer}?.checkVisibility()`);
+      const { value: key } = await page.run(
+        `document.querySelector(".focus-card .who")?.textContent ?? ""`,
+      );
+      const { value: from } = await page.run(`(() => {
+        const { left, top, width, height } = ${flyer}.querySelector(".busy").getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(from)) {
+        throw new Error("No cloud drifts by");
+      }
+      const [x, y] = [Number(from["x"]), Number(from["y"])];
+      await page.touch("touchStart", x, y);
+      for (const step of [1, 2, 3, 4, 5, 6]) {
+        await page.touch("touchMove", x + step * 25, y + step * 20);
+      }
+      await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      await page.touch("touchEnd");
+      await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
+      await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect(
+        (
+          await page.run(
+            `[location.pathname, document.querySelector("main").dataset.menu ?? "", document.querySelector(".focus-card .who")?.textContent ?? ""]`,
+          )
+        ).value,
+      ).toEqual(["/focus", "", key]);
+
+      await page.touch("touchStart", x, y);
+      await page.touch("touchEnd");
+      await until(`${flyer}.querySelector(".busy").dataset.face === "glad"`);
+      await until(`${flyer}.querySelector(".busy").dataset.face === "busy"`);
+    });
+  });
+
   it("closes the Focus menu on a second tap while its button slides across a phone", async () => {
     const { page, until, during } = await openPage("/focus", { width: 402, height: 780 });
     await during(async () => {
@@ -3593,8 +3705,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `[...document.querySelectorAll('.usage button')].find((one) => one.textContent === "Jan").click()`,
       );
       await until(
-        `document.querySelector('.bills-cover [role=status]')?.textContent === "Adding up January…" && ${total} === undefined`,
+        `document.querySelector('.report-cover [role=status]')?.textContent === "Adding up January…" && ${total} === undefined`,
       );
+    });
+  });
+
+  it("opens Models with what it showed last, and an outline until something was read", async () => {
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        const waiting = [];
+        window.letThrough = () => waiting.splice(0).forEach((send) => send());
+        window.fetch = (input, init) => /^\\/api\\/(logins|limits|usage-report)/.test(String(input))
+          ? new Promise((resolve) => waiting.push(() => resolve(real(input, init))))
+          : real(input, init);
+      })()`);
+      const goTo = (path: string) =>
+        page.run(
+          `history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+      const total = `document.querySelector('.models-page .total strong')`;
+      const provider = `document.querySelector('.models-page [aria-label="Anthropic"]')`;
+      const covers = `document.querySelectorAll('.models-page :is(.sign-ins-cover, .usage-cover)').length`;
+      await goTo("/settings/models");
+      await until(`${covers} === 2 && ${total} === null && ${provider} === null`);
+      await until(`(letThrough(), ${covers} === 0 && ${total} !== null && ${provider} !== null)`);
+      await goTo("/");
+      await until(`document.querySelector('.models-page') === null`);
+      await goTo("/settings/models");
+      await until(`document.querySelector('.models-page') !== null`);
+      const { value } = await page.run(
+        `${covers} === 0 && ${total} !== null && ${provider} !== null`,
+      );
+      expect(value).toBe(true);
+      await until(`document.querySelector('.updating') !== null`);
+      await until(`(letThrough(), document.querySelector('.updating') === null)`);
     });
   });
 
@@ -4262,6 +4408,81 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool error", "They said: Say 50 of us");
       await until(`document.querySelector(".chat .approval") === null`);
     });
+  });
+
+  it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
+    const value = `limrun-${crypto.randomUUID()}`;
+    const id = await start(
+      ask(
+        {
+          question: "Add a Limrun key?",
+          secret: {
+            name: "LIMRUN_API_KEY",
+            kind: "request",
+            hosts: ["api.limrun.com"],
+            link: "https://console.limrun.com/keys",
+          },
+        },
+        { question: "Which phone?", options: [{ label: "Large" }, { label: "Small" }] },
+      ),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`);
+    const form = question("Add a Limrun key?");
+    await until(`(${form})?.innerText.includes("Sent only to api.limrun.com")`);
+    expect((await page.run(`(${form}).querySelector("a").href`)).value).toBe(
+      "https://console.limrun.com/keys",
+    );
+    await page.run(`(${form}).querySelector("input").focus()`);
+    await page.type(` ${value} `);
+    await until(`(() => {
+      const save = (${form}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(id, "user", "Add a Limrun key?\n→ Saved as LIMRUN_API_KEY");
+    await until(`${form} === undefined && ${question("Which phone?")} !== undefined`);
+    expect(await rows("/secrets")).toContainEqual(
+      expect.objectContaining({
+        name: "LIMRUN_API_KEY",
+        use: {
+          kind: "proxy",
+          hosts: ["api.limrun.com"],
+          header: "Authorization: Bearer {secret}",
+        },
+      }),
+    );
+    const { json } = await worker.api("GET", `/agents/${id}/transcript`);
+    expect(JSON.stringify(json)).not.toContain(value);
+
+    const again = await start(
+      ask({
+        question: "The Limrun key ran out. Add a new one?",
+        secret: { name: "LIMRUN_API_KEY", kind: "request", hosts: ["api.limrun.com"] },
+      }),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(again)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const next = await openPage(`/a/${again}`);
+    const second = question("The Limrun key ran out. Add a new one?");
+    await next.until(`(${second})?.innerText.includes("Replaces the one from")`);
+    await next.page.run(`(${second}).querySelector("input").focus()`);
+    await next.page.type(`${value}-2`);
+    await next.until(`(() => {
+      const save = (${second}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(again, "user", "→ Saved as LIMRUN_API_KEY");
+    expect((await rows("/secrets")).filter((one) => one["name"] === "LIMRUN_API_KEY")).toHaveLength(
+      1,
+    );
+    await worker.api("DELETE", "/secrets/LIMRUN_API_KEY");
   });
 
   it("answers an agent's questions one by one or together, each tied to what it asked", async () => {
@@ -6211,6 +6432,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(
       `/ask_owner ${JSON.stringify({ questions: [{ question: "Water the garden?" }] })}`,
     );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
     const { page, until, press, send, shows, during } = await openPage("/", {
       width: 390,
       height: 844,
@@ -6613,12 +6835,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${BOX}.blur()`);
       await leaves(874);
       await endsBy(741, 874);
-      // As an iPhone had it, which took a keyboard that was gone for one as high as the screen.
-      await leaves(488);
+      // As an iPhone had it with its keyboard open, which it took to be as high as the screen.
       await page.run(`${BOX}.focus()`);
-      await endsBy(400, 488);
       await leaves(-62);
+      await endsBy(400, 488);
+      await page.run(`localStorage.removeItem("keyboard/402x874")`);
+      await endsBy(350, 437);
+      // And with one that was gone, or that another app had opened.
+      await page.run(`${BOX}.blur()`);
       await endsBy(741, 874);
+      await leaves(488);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(741, 874);
+      // It moves the whole page to the caret at each key, unless something fixed holds it.
+      expect(
+        await page.run(`(() => {
+          let at = ${BOX};
+          while (at !== null && getComputedStyle(at).position !== "fixed") {
+            at = at.parentElement;
+          }
+          return at !== null;
+        })()`),
+      ).toEqual({ value: true });
+    });
+  });
+
+  it("has an iPhone leave the page in place when the message box is pressed, with the caret at the press", async () => {
+    const { page, until, during } = await openPage(
+      "/new",
+      { width: 402, height: 874 },
+      `Object.defineProperty(navigator, "userAgent", { value: "iPhone" })`,
+    );
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.run(`${BOX}.focus()`);
+      await page.type("wide words");
+      await page.run(`(() => {
+        ${BOX}.blur();
+        getSelection().removeAllRanges();
+        window.asked = [];
+        const { focus } = HTMLElement.prototype;
+        HTMLElement.prototype.focus = function (options) {
+          window.asked.push(options?.preventScroll === true);
+          return focus.call(this, options);
+        };
+      })()`);
+      const { value: at } = await page.run(`(() => {
+        const words = document.createTreeWalker(${BOX}, NodeFilter.SHOW_TEXT).nextNode();
+        const second = document.createRange();
+        second.setStart(words, "wide ".length);
+        second.setEnd(words, "wide w".length);
+        const { left, top, height } = second.getBoundingClientRect();
+        return { x: left + 1, y: top + height / 2 };
+      })()`);
+      if (!isJsonObject(at)) {
+        throw new Error("The words have no place.");
+      }
+      await page.enableTouch();
+      await page.touch("touchStart", Number(at["x"]), Number(at["y"]));
+      await page.touch("touchEnd");
+      await until(`${BOX}.contains(document.activeElement)`);
+      await page.type("X");
+      await until(`${BOX}.textContent.startsWith("wide Xwords")`);
+      expect(await page.run("window.asked")).toEqual({ value: [true, true] });
     });
   });
 
@@ -7025,6 +7304,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('${row}') !== null`);
     });
     await pin(false);
+    await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
+  });
+
+  it("leads to a page of many agents, which keeps its search on the way back from one of them", async () => {
+    // Each waits for its owner: the report of one that ends would take the place of the calls still to come.
+    const parent = await start(
+      Array.from(
+        { length: 9 },
+        (_, at) =>
+          `/agent_start ${JSON.stringify({ name: `Reader ${at + 1}`, task: mail("ada@example.com") })}`,
+      ).join("\n"),
+    );
+    const readers = await vi.waitFor(async () => {
+      const found = (await rows("/agents")).filter((row) => row["parentId"] === parent);
+      expect(found).toHaveLength(9);
+      expect(found.every((row) => row["status"] === "waiting_approval")).toBe(true);
+      return found;
+    }, WAIT);
+    const seventh = readers.find((row) => row["name"] === "Reader 7")?.["id"];
+    const { page, until, press, during } = await openPage(`/a/${parent}`, {
+      width: 390,
+      height: 844,
+    });
+    await during(async () => {
+      await press(".around .opens");
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelectorAll(".started-row").length === 9`);
+      await page.run(`(() => {
+        const input = document.querySelector(".started-find input");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await until(`document.querySelectorAll(".started-row").length === 1`);
+      await press(".started-row");
+      await until(`location.pathname === "/a/${String(seventh)}"`);
+      await press('.chat .bar [aria-label^="All agents"]');
+      await until(`location.pathname === "/a/${parent}/agents"`);
+      await until(`document.querySelector(".started-find input")?.value === "reader 7"`);
+      await press('.started-page [aria-label="Back"]');
+      await until(`location.pathname === "/a/${parent}"`);
+    });
     await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 

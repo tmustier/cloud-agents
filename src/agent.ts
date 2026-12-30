@@ -185,6 +185,7 @@ import {
 } from "./images";
 import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
+import { SECRET_ASK_PARAMETERS } from "./secret-ask";
 import { secretsText } from "./secrets";
 import {
   CARD_IS_THE_APPROVAL,
@@ -298,7 +299,7 @@ import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
-import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
+import { isDaemonToken, isDesktopBookkeeping, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
 import { larger, rememberedSize, rememberSize } from "./sandbox-size";
@@ -2929,6 +2930,7 @@ export class Agent extends DurableObject<Env> {
                     type: "string",
                     description: "The label of the option you recommend.",
                   },
+                  ...(inSandbox && { secret: SECRET_ASK_PARAMETERS }),
                 },
               },
             },
@@ -4714,7 +4716,9 @@ export class Agent extends DurableObject<Env> {
     let watching = false;
     server.addEventListener("message", (event) => {
       if (event.data !== FIELD_REQUEST) {
-        this.sandbox.noteInteraction();
+        if (!isDesktopBookkeeping(event.data)) {
+          this.sandbox.noteInteraction();
+        }
         return;
       }
       // Waymote closes a control socket on any command it doesn't recognise.

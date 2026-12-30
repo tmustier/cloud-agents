@@ -170,7 +170,7 @@ async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Prom
 }
 
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
-function useFullScreen(shell: RefObject<HTMLElement | null>) {
+function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
   const isMoving = useRef(false);
   const [isFull, setFull] = useState(false);
@@ -208,6 +208,7 @@ function useFullScreen(shell: RefObject<HTMLElement | null>) {
       return;
     }
     isMoving.current = true;
+    beforeSmall();
     current.querySelector<HTMLElement>(":focus")?.blur();
     await keyboardGone();
     const small = shell.current?.getBoundingClientRect();
@@ -227,6 +228,13 @@ function useFullScreen(shell: RefObject<HTMLElement | null>) {
       current.querySelector(".approval-rest")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
     }
   };
+  useEffect(() => {
+    if (!isFull) {
+      return undefined;
+    }
+    document.documentElement.toggleAttribute("data-covered", true);
+    return () => document.documentElement.removeAttribute("data-covered");
+  }, [isFull]);
   return { card, isFull, fill, shrink };
 }
 
@@ -267,10 +275,17 @@ export function ApprovalCard({
   const editable = editableMail(approval.arguments, approval.draft);
   /** The email as its owner made it, once they changed something. */
   const [written, setWritten] = useState<Letter>();
+  const latest = useRef<Letter>(undefined);
+  const write = (letter: Letter | undefined) => {
+    latest.current = letter;
+    setWritten(letter);
+    setRefused(undefined);
+  };
+  const settle = useRef<() => void>(null);
   const [discards, setDiscards] = useState(0);
   const [refused, setRefused] = useState<Problem>();
   const narrow = useNarrow();
-  const { card, isFull, fill, shrink } = useFullScreen(shell);
+  const { card, isFull, fill, shrink } = useFullScreen(shell, () => settle.current?.());
   const [tools, setTools] = useState<HTMLElement | null>(null);
   const isPreview = editable !== undefined && narrow && !isFull;
   const isCut = isLong && !isFull && (narrow || !isOpen);
@@ -289,9 +304,10 @@ export function ApprovalCard({
   const isFixed = losesFiles(approval.arguments, approval.draft);
   const decide = (allow: boolean) => {
     let edit: MailEdit | undefined;
-    if (allow && written !== undefined) {
+    settle.current?.();
+    if (allow && latest.current !== undefined) {
       try {
-        edit = mailChanges(approval.arguments, approval.draft, editOf(written));
+        edit = mailChanges(approval.arguments, approval.draft, editOf(latest.current));
       } catch (error) {
         setRefused(problemOf(error));
         return;
@@ -434,10 +450,10 @@ export function ApprovalCard({
                 isCut={isCut}
                 tools={tools}
                 onOpen={() => setOpen(true)}
+                settle={settle}
                 onChange={(next) => {
                   const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
-                  setWritten(isAsBefore ? undefined : next);
-                  setRefused(undefined);
+                  write(isAsBefore ? undefined : next);
                 }}
               />
             )}
@@ -514,8 +530,7 @@ export function ApprovalCard({
                     <Button
                       hierarchy="secondary"
                       onClick={() => {
-                        setWritten(undefined);
-                        setRefused(undefined);
+                        write(undefined);
                         setDiscards(discards + 1);
                       }}
                     >

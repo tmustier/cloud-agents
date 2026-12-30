@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { readTopics } from "../src/topics.ts";
-import { answeredIn } from "../web/answered.ts";
+import { answeredIn, isSavedSecret, savedAs } from "../web/answered.ts";
 import { topicsLine } from "../web/topics-line.ts";
 
 const topic = (state: "yours" | "open" | "later" | "done") => ({ title: state, state });
@@ -56,4 +56,6 @@ it("finds the answers in a message, and what else it says", () => {
     rest: "Thanks",
   });
   expect(answeredIn("a\n→b")).toEqual({ answered: [], rest: "a\n→b" });
+  expect(isSavedSecret(savedAs("LIMRUN_API_KEY"))).toBe(true);
+  expect(isSavedSecret("Saved as a draft")).toBe(false);
 });

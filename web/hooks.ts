@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
@@ -48,6 +56,8 @@ export type Route = {
   id?: string;
   changes: boolean;
   desktop: boolean;
+  /** The agents it started. */
+  started: boolean;
   /** The port of the portal shown. */
   portal?: number;
   fresh: boolean;
@@ -227,7 +237,7 @@ export const MODELS_PATH = "/settings/models";
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop)|portal\/(\d+)))?$/.exec(path);
+  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop|agents)|portal\/(\d+)))?$/.exec(path);
   const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
@@ -236,6 +246,7 @@ export function useRoute(): Route {
     path,
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
+    started: found?.[2] === "agents",
     fresh,
     models: path === MODELS_PATH,
     cost: path === "/cost" || path === "/usage",
@@ -339,9 +350,15 @@ export function problemOf(error: unknown): Problem {
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
 }
 
-/** What `read` answers, read again when it changes and when the page shows again; the last answer stays until then. */
-export function useRead<T>(read: () => Promise<T>) {
-  const [found, setFound] = useState<{ value: T }>();
+/**
+ * What `read` answers, read again when it changes and when the page shows again; the last answer stays until then, and
+ * what is `stored` from an earlier visit until the first.
+ */
+export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
+  const [found, setFound] = useState<{ value: T } | undefined>(() => {
+    const value = stored?.();
+    return value === undefined ? undefined : { value };
+  });
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(read);
   const refresh = useCallback(async () => {
@@ -405,7 +422,8 @@ export function useAgents() {
       return next;
     });
   }, []);
-  const refresh = useCallback(async () => {
+  /** Unless it `isAwaited`, what someone types meanwhile goes before drawing the list, which takes a phone a while. */
+  const read = useCallback(async (isAwaited: boolean) => {
     const request = ++latest.current;
     const withAge = (problem: Problem): Problem => {
       if (problem.signedOut || agentsJson.current === undefined) {
@@ -439,25 +457,36 @@ export function useAgents() {
         saveDrafts();
       }
       const nextAgentsJson = JSON.stringify(found);
-      if (nextAgentsJson !== agentsJson.current) {
-        agentsJson.current = nextAgentsJson;
-        setAgents(found);
+      const hasNewAgents = nextAgentsJson !== agentsJson.current;
+      agentsJson.current = nextAgentsJson;
+      const nextApprovalsJson = JSON.stringify(waiting);
+      const hasNewApprovals = nextApprovalsJson !== approvalsJson.current;
+      approvalsJson.current = nextApprovalsJson;
+      const show = () => {
+        if (hasNewAgents) {
+          setAgents(found);
+        }
+        setApprovals((previous) =>
+          hasNewApprovals
+            ? { waiting, problem: undefined }
+            : previous.problem === undefined
+              ? previous
+              : { waiting: previous.waiting, problem: undefined },
+        );
+        setListVersion((version) => version + 1);
+        setProblem((previous) => (previous === undefined ? previous : undefined));
+      };
+      if (isAwaited) {
+        show();
+      } else {
+        startTransition(show);
+      }
+      if (hasNewAgents) {
         storeAgents(found);
       }
-      const nextApprovalsJson = JSON.stringify(waiting);
-      if (nextApprovalsJson !== approvalsJson.current) {
-        approvalsJson.current = nextApprovalsJson;
-        setApprovals({ waiting, problem: undefined });
+      if (hasNewApprovals) {
         storeApprovals(waiting);
-      } else {
-        setApprovals((previous) =>
-          previous.problem === undefined
-            ? previous
-            : { waiting: previous.waiting, problem: undefined },
-        );
       }
-      setListVersion((version) => version + 1);
-      setProblem((previous) => (previous === undefined ? previous : undefined));
     } catch (error) {
       if (request !== latest.current) {
         return;
@@ -477,6 +506,7 @@ export function useAgents() {
       }
     }
   }, []);
+  const refresh = useCallback(() => read(true), [read]);
   const beginReply = useCallback(
     (id: string): ReplyHandle => {
       const at = Date.now();
@@ -537,14 +567,14 @@ export function useAgents() {
     const timer = setInterval(() => {
       // On a slow connection the next answer would otherwise always be asked for before the last one came.
       if (document.visibilityState === "visible" && !isAsking.current) {
-        void refresh();
+        void read(false);
       }
     }, LIST_MS);
     return () => {
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [refresh]);
+  }, [read, refresh]);
   return {
     agents: visibleAgents,
     approvals,

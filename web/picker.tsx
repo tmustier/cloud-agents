@@ -32,6 +32,7 @@ export function Picker({
   className = "pick opener",
   opener,
   aside,
+  onClose,
   children,
 }: {
   label: string;
@@ -41,6 +42,7 @@ export function Picker({
   opener: ReactNode;
   /** Stands beside the title. */
   aside?: ReactNode;
+  onClose?: (() => void) | undefined;
   /** Mounted anew each time it opens. */
   children: ReactNode;
 }) {
@@ -53,6 +55,9 @@ export function Picker({
       holdKeyboard();
     }
     setOpen(next);
+    if (!next) {
+      onClose?.();
+    }
   };
   const button = {
     "aria-label": label,
@@ -130,14 +135,18 @@ export function PickList<Row extends PickRow>({
   query: string;
   onQuery: (query: string) => void;
   groups: ReadonlyArray<PickGroup<Row>>;
-  /** The key of what is picked. */
-  value: string | undefined;
+  /** The key of what is picked, or a list of them when several can be. */
+  value: string | ReadonlyArray<string> | undefined;
   onPick: (row: Row) => void;
   above?: ReactNode;
   /** Shown when nothing matches. */
   empty: ReactNode;
 }) {
   const rows = groups.flatMap((group) => group.rows);
+  const picked =
+    typeof value === "object"
+      ? { multiple: true, value: rows.filter((row) => value.includes(row.key)) }
+      : { multiple: false, value: rows.find((row) => row.key === value) ?? null };
   const line = (row: Row) => (
     <SearchableDropdown.Item
       key={row.key}
@@ -158,7 +167,7 @@ export function PickList<Row extends PickRow>({
       open
       items={rows}
       filteredItems={rows}
-      value={rows.find((row) => row.key === value) ?? null}
+      {...picked}
       inputValue={query}
       onInputValueChange={(next, { reason }) => {
         if (reason === "input-change" || reason === "input-clear") {

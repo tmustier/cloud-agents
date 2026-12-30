@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
@@ -34,35 +34,59 @@ function Fluff() {
 /** Eyes for a cloud as small as a letter: larger, to be seen at that size. */
 function SmallEyes() {
   return (
-    <g className="look">
-      <g className="blink" fill="var(--cloud-eyes)">
-        <ellipse cx="39" cy="49" rx="7" ry="8.6" />
-        <ellipse cx="61" cy="49" rx="7" ry="8.6" />
-        <g fill="var(--cloud)">
-          <circle cx="41.4" cy="45.8" r="2.7" />
-          <circle cx="63.4" cy="45.8" r="2.7" />
-        </g>
+    <g fill="var(--cloud-eyes)">
+      <ellipse cx="39" cy="49" rx="7" ry="8.6" />
+      <ellipse cx="61" cy="49" rx="7" ry="8.6" />
+      <g fill="var(--cloud)">
+        <circle cx="41.4" cy="45.8" r="2.7" />
+        <circle cx="63.4" cy="45.8" r="2.7" />
       </g>
     </g>
   );
 }
 
-/** The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls over its head. */
-export function BusyCloud() {
+/** A layer of a small cloud. Browsers move an element without drawing the page again, but neither a picture nor a shape in it. */
+function Layer({ of, children }: { of?: string; children: ReactNode }) {
   return (
-    <svg className="small-cloud busy" viewBox="15 19 71 60" aria-hidden="true">
-      <Fluff />
-      <SmallEyes />
-      <g className="paws">
-        <circle cx="20" cy="38" r="8" />
-        <circle cx="80" cy="38" r="8" />
-      </g>
-      <g className="balls">
-        <circle cx="50" cy="22" r="6.5" />
-        <circle cx="50" cy="22" r="6.5" />
-        <circle cx="50" cy="22" r="6.5" />
-      </g>
-    </svg>
+    <span className={of}>
+      <svg viewBox="15 19 71 60">{children}</svg>
+    </span>
+  );
+}
+
+/** How a cloud at work looks: at its balls, happy to be played with, or after those it dropped. */
+export type BusyFace = "busy" | "glad" | "startled";
+
+/**
+ * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls
+ * over its head.
+ */
+export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
+  return (
+    <span className="small-cloud busy" data-face={face} aria-hidden="true">
+      <Layer>
+        <Fluff />
+      </Layer>
+      <Layer of={face === "glad" ? "eyes" : "eyes blink"}>
+        {face === "glad" ? <path className="face" d={FACES.news} /> : <SmallEyes />}
+        {face === "startled" && <circle cx="50" cy="63" r="4" fill="var(--cloud-eyes)" />}
+      </Layer>
+      <Paws />
+      <span className="balls">
+        <i />
+        <i />
+        <i />
+      </span>
+    </span>
+  );
+}
+
+function Paws() {
+  return (
+    <span className="paws">
+      <i />
+      <i />
+    </span>
   );
 }
 
@@ -83,24 +107,32 @@ const OUTLINE =
 export function PosingCloud({ pose }: { pose: Pose }) {
   if (pose === "compacting") {
     return (
-      <svg className="small-cloud" data-pose={pose} viewBox="15 19 71 60" aria-hidden="true">
-        <g className="squeezed">
+      <span className="small-cloud" data-pose={pose} aria-hidden="true">
+        <Layer of="squeezed">
           <Fluff />
           <path className="face" d={FACES[pose]} />
-        </g>
-        <g className="paws">
-          <circle cx="14" cy="52" r="9" />
-          <circle cx="87" cy="52" r="9" />
-        </g>
-      </svg>
+        </Layer>
+        <Paws />
+      </span>
     );
   }
   return (
-    <svg className="small-cloud" data-pose={pose} viewBox="15 19 71 60" aria-hidden="true">
-      {pose === "asks" && <path className="arm" d="M74 46L84 24" />}
-      {pose === "retrying" ? <path className="outline" d={OUTLINE} /> : <Fluff />}
-      {pose === "asks" ? <SmallEyes /> : <path className="face" d={FACES[pose]} />}
-    </svg>
+    <span className="small-cloud" data-pose={pose} aria-hidden="true">
+      {pose === "asks" && (
+        <Layer of="arm">
+          <path d="M74 46L84 24" />
+        </Layer>
+      )}
+      <Layer>
+        {pose === "retrying" ? <path className="outline" d={OUTLINE} /> : <Fluff />}
+        {pose !== "asks" && <path className="face" d={FACES[pose]} />}
+      </Layer>
+      {pose === "asks" && (
+        <Layer of="eyes blink">
+          <SmallEyes />
+        </Layer>
+      )}
+    </span>
   );
 }
 
@@ -113,10 +145,14 @@ export function Loading({
 }) {
   return (
     <p className="quiet loading">
-      <svg className="small-cloud" viewBox="15 19 71 60" aria-hidden="true">
-        <Fluff />
-        <SmallEyes />
-      </svg>
+      <span className="small-cloud" aria-hidden="true">
+        <Layer>
+          <Fluff />
+        </Layer>
+        <Layer of="eyes blink">
+          <SmallEyes />
+        </Layer>
+      </span>
       {says}
     </p>
   );
@@ -314,7 +350,9 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   const mood = isAsleep ? "asleep" : justWoke ? "glad" : "open";
   return (
     <div className="napping" data-mood={mood} aria-hidden="true">
-      <Cloud mood={mood} />
+      <div>
+        <Cloud mood={mood} />
+      </div>
       {isAsleep && (
         <>
           <span>z</span>

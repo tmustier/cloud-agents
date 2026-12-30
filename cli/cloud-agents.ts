@@ -93,24 +93,25 @@ const USAGE = `cloud-agents <command>
   creds github                  Upload the GitHub token from \`gh auth token\`
   creds rm <provider>           Delete a stored provider credential
   secrets [--repo owner/name]   List your secrets, never their values (--repo: those its agents get)
-  secrets set <NAME> [--repo owner/name] --host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>]
+  secrets set <NAME> [--repo owner/name]... --host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>]
                                 Agents can use it but not read it: it is added to their HTTPS requests to these
                                 hosts, outside the sandbox (default header "Authorization: Bearer {secret}")
-  secrets set <NAME> [--repo owner/name] --env
+  secrets set <NAME> [--repo owner/name]... --env
                                 WARNING: agents get the value itself, in the sandbox's environment. They, and all
                                 they run, can read it and leak it. Prefer --host; use this only for a tool that
                                 must hold the value
-  secrets set <NAME> [--repo owner/name] (--card [--billing <address name>] | --typed) [--approve | --no-approve]
+  secrets set <NAME> [--repo owner/name]... (--card [--billing <address name>] | --typed) [--approve | --no-approve]
                                 For web forms. Agents can't read it: when typed into a page it is shown as dots and
                                 kept out of what the agent reads. Pass --approve to require your approval before each
                                 typing (off by default; --no-approve turns it off again). --card asks for number,
                                 expiry, security code and name, or takes them as JSON; leave the number empty to keep
                                 the card. --billing is one of your addresses (details), if not the default. --typed is
                                 one line of text, such as a passport number
-                                All: without --repo it is for every agent. The value is asked for, piped in
+                                All: without --repo it is for every agent. With several, or another one later, those
+                                repositories share it: a change to it is for all of them. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
-  secrets rm <NAME> [--repo owner/name]
-                                Delete a secret
+  secrets rm <NAME> [--repo owner/name]...
+                                Delete a secret. Other repositories that share it keep it
   details                       Show your addresses, phone number and email address, which agents read for forms
   details phone <+44...>        Set your phone number, with its country code
   details email <address>       Set your email address
@@ -1156,7 +1157,7 @@ async function detailsCommand(args: Array<string>): Promise<void> {
 }
 
 async function secretsCommand(args: Array<string>): Promise<void> {
-  const repo = option(args, "--repo");
+  const repos = repeatedOption(args, "--repo");
   const command = option(args, "--value-cmd");
   const hosts = repeatedOption(args, "--host");
   const header = option(args, "--header");
@@ -1167,11 +1168,14 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const isApprove = flag(args, "--approve");
   const isNoApprove = flag(args, "--no-approve");
   const billing = option(args, "--billing");
-  if (repo?.trim() === "") {
+  if (repos.some((repo) => repo.trim() === "")) {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
   }
   const [action, name] = args;
-  const query = repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
+  const query =
+    repos.length === 0
+      ? ""
+      : `?${new URLSearchParams(repos.map((repo) => ["repo", repo])).toString()}`;
   if (action === undefined) {
     const secrets = await apiArray("GET", `/secrets${query}`);
     if (secrets.length === 0) {
@@ -1184,7 +1188,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   }
   if (action === "rm") {
     if (args.length > 2) {
-      throw new Error("usage: cloud-agents secrets rm <NAME> [--repo owner/name]");
+      throw new Error("usage: cloud-agents secrets rm <NAME> [--repo owner/name]...");
     }
     await api("DELETE", `/secrets/${encodeURIComponent(need(name))}${query}`);
     console.log(`Deleted ${name}`);
@@ -1203,7 +1207,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     (!isTyped && (isApprove || isNoApprove))
   ) {
     throw new Error(
-      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--approve | --no-approve] [--value-cmd "<command>"]',
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name]... (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--approve | --no-approve] [--value-cmd "<command>"]',
     );
   }
   const approve = isApprove ? true : isNoApprove ? false : undefined;
@@ -1228,9 +1232,10 @@ async function secretsCommand(args: Array<string>): Promise<void> {
 }
 
 function describeSecret(secret: JsonObject): string {
+  const { repos } = secret;
   return [
     String(secret["name"]),
-    String(secret["repo"] ?? "every agent"),
+    Array.isArray(repos) ? repos.join(", ") : "every agent",
     String(secret["how"]),
     minuteOf(secret["updatedAt"]),
   ].join("\t");

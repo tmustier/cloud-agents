@@ -85,7 +85,7 @@ Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-
 
 ### Secrets
 
-`/settings/secrets` groups names under “All repositories” and individual repositories. A repository-specific entry overrides the same name for all repositories. “Add secret” asks for a type, name, value or card details and “For agents in”. The repository picker starts on “All repositories”. An add cannot replace an existing secret in that scope. Open the existing row for “New value” or “Replace card”, or to remove it.
+`/settings/secrets` groups names under “All repositories” and the repositories they are for. A secret for several repositories is listed once, under all their names. A repository-specific entry overrides the same name for all repositories. “Add secret” asks for a type, name, value or card details and “For agents in”. The repository picker starts on “All repositories”, takes several and closes with “Done”. An add cannot replace an existing secret in that scope. Open the existing row for “New value” or “Replace card”, to change which repositories it is for, or to remove it. A change of repositories is saved when the picker closes, and refused where another secret has the same name.
 
 - “API key”: enter trusted hosts, optionally with paths. A blank header uses Authorization: Bearer. The agent uses the key without reading it.
 - “Environment variable”: agents and the programs they run can read, print and send the value.

@@ -6,7 +6,7 @@ import { storeBills, storedBills } from "./kept.ts";
 import { isReadOnce } from "./usage-model.ts";
 
 // agent-default (not a user rule): 2026-12-29 — a read that ends within this delay does not say that it is under way.
-const SOON_MS = 500;
+export const SOON_MS = 500;
 
 /** A month's bills: as last seen here, then as the Worker has them, then with what Cloudflare and GitHub add by now. */
 export function useBills() {

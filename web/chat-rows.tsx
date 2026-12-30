@@ -35,7 +35,7 @@ import type {
 import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
-import { answeredIn } from "./answered.ts";
+import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
@@ -47,7 +47,8 @@ import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence } from "./held.tsx";
 import { useRetained } from "./retained.ts";
-import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
+import { ChevronIcon } from "./icons.tsx";
+import { go, useAction, useCoarsePointer, useNow } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
 import { Fold } from "./fold.tsx";
@@ -73,7 +74,7 @@ import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
 import type { Sending } from "./sending.ts";
 import { localUrl, useUploads } from "./uploads.ts";
-import { childOrder, startedWords } from "./started.ts";
+import { childOrder, FEW, startedPath, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
 const NO_REACTIONS: ReadonlyArray<string> = [];
@@ -143,7 +144,11 @@ export const ChatRow = memo(function ChatRow({
                   aria-label={`Change the answer to: ${one.question}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onChange(one);
+                    if (isSavedSecret(one.answer)) {
+                      go("/settings/secrets");
+                    } else {
+                      onChange(one);
+                    }
                   }}
                 >
                   Change
@@ -550,20 +555,27 @@ function StartedAgents({
   );
 }
 
-/** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
-export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
+/** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each, or to their page. */
+export function Below({ agent, started }: { agent: string; started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
   if (started.length === 0) {
     return null;
   }
   // As in the list: those that need their owner first, then those at work.
   const children = started.toSorted(childOrder);
-  return (
+  const all = children.flatMap(familyOf);
+  const sign = <StartedSigns nodes={children} now={now} />;
+  return all.length > FEW ? (
     <li>
-      <Fold
-        sign={<StartedSigns nodes={children} now={now} />}
-        title={startedWords(children.flatMap(familyOf))}
-      >
+      <button type="button" className="aside opens" onClick={() => go(startedPath(agent))}>
+        <span className="sign">{sign}</span>
+        <span className="gist">{startedWords(all)}</span>
+        <ChevronIcon />
+      </button>
+    </li>
+  ) : (
+    <li>
+      <Fold sign={sign} title={startedWords(all)}>
         <AgentLines
           lines={children.map((node) => ({ key: node.agent.id, name: node.agent.name, node }))}
         />
@@ -581,10 +593,12 @@ function AgentLines({
   isAlone?: boolean;
 }) {
   const now = useNow();
+  const [showsAll, setShowsAll] = useState(false);
   const Sign = isAlone ? StartedSign : NodeSign;
+  const shown = showsAll ? lines : lines.slice(0, FEW);
   return (
     <ul className="subs">
-      {lines.map(({ key, name, node }) => (
+      {shown.map(({ key, name, node }) => (
         <li key={key}>
           {node === undefined ? (
             <span className="sub">
@@ -603,6 +617,13 @@ function AgentLines({
           )}
         </li>
       ))}
+      {shown.length < lines.length && (
+        <li>
+          <button type="button" className="sub more-subs" onClick={() => setShowsAll(true)}>
+            Show {lines.length - shown.length} more
+          </button>
+        </li>
+      )}
     </ul>
   );
 }

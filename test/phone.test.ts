@@ -4,7 +4,7 @@ import { figureLine } from "../web/figure-text.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
 import { claimWarmStream, endOf, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
-import { startedWords } from "../web/started.ts";
+import { byKind, childOrder, startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
 import { IDLE } from "../src/timeline.ts";
 
@@ -199,6 +199,39 @@ describe("the line for the agents one started", () => {
         agent("c"),
       ]),
     ).toBe("3 agents · 1 working · 1 asks you");
+  });
+
+  const landed = [{ repo: "ada/site", branch: "main", stage: "merged" as const, over: true }];
+  const all = [
+    agent("oldest", { updatedAt: 1 }),
+    agent("landed", { updatedAt: 2, landings: landed }),
+    agent("newest", { updatedAt: 9 }),
+    agent("busy", { status: "running", createdAt: 1, updatedAt: 8 }),
+    agent("just started", { status: "running", createdAt: 3, updatedAt: 3 }),
+    agent("asks", { needsYou: "question", updatedAt: 1 }),
+  ];
+
+  it("lists what is over the newest first, landed or not, and those at work by their start", () => {
+    const nodes = all.map((one) => ({ agent: one, children: [] }));
+    expect(nodes.toSorted(childOrder).map((node) => node.agent.id)).toEqual([
+      "asks",
+      "just started",
+      "busy",
+      "newest",
+      "landed",
+      "oldest",
+    ]);
+  });
+
+  it("puts each agent under what it is up to itself, not those it started", () => {
+    const kinds = byKind([...all, agent("child", { parentId: "asks", status: "running" })], 10);
+    expect(
+      Object.fromEntries([...kinds].map(([kind, nodes]) => [kind, nodes.map((n) => n.agent.id)])),
+    ).toEqual({
+      needsYou: ["asks"],
+      working: ["just started", "busy", "child"],
+      finished: ["newest", "landed", "oldest"],
+    });
   });
 });
 

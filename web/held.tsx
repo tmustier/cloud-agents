@@ -52,6 +52,9 @@ type Held = {
   report: (result: string | Problem) => void;
 };
 
+// agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
+export const HOLD_MS = 5000;
+
 /** What the keys of presses that archive begin with, before the ids of the agents. */
 export const ARCHIVE = "archive ";
 /** The same for one that puts an agent off, before its id and until when. */

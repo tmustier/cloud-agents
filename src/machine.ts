@@ -101,6 +101,28 @@ export function isDaemonToken(token: string): boolean {
 
 const PING_FRAME = 6;
 
+/** What a desktop viewer sends by itself, every second while it is open, which is nobody using the machine. */
+const DESKTOP_BOOKKEEPING = new Set(["ping", "feedback", "display-presented"]);
+
+/** Whether a desktop viewer's control message is its own bookkeeping rather than someone's input. */
+export function isDesktopBookkeeping(data: unknown): boolean {
+  if (typeof data !== "string" || !data.startsWith("{")) {
+    return false;
+  }
+  try {
+    const message: unknown = JSON.parse(data);
+    return (
+      typeof message === "object" &&
+      message !== null &&
+      "type" in message &&
+      typeof message.type === "string" &&
+      DESKTOP_BOOKKEEPING.has(message.type)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a client's bytes for the daemon are nothing but its keepalive, which is no work. */
 export function isOnlyPings(data: ArrayBuffer): boolean {
   const view = new DataView(data);

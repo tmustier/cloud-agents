@@ -36,7 +36,7 @@ function store(agents: Record<string, string | null>): SecretStore {
   const sql = {
     exec: (query: string, ...bindings: Array<string | number | null>) => {
       const statement = database.prepare(query);
-      const isRead = query.startsWith("SELECT") || query.includes("RETURNING");
+      const isRead = /^(?:SELECT|PRAGMA)/.test(query) || query.includes("RETURNING");
       const rows = isRead ? statement.all(...bindings) : [];
       const rowsWritten = isRead ? 0 : Number(statement.run(...bindings).changes);
       return { toArray: () => rows, rowsWritten };
@@ -48,7 +48,7 @@ function store(agents: Record<string, string | null>): SecretStore {
 function withCard(): SecretStore {
   const secrets = store({ trip: "me/trip", other: null });
   secrets.set(
-    parseSecretChange("CARD", "me/trip", { value: card(), use: { kind: "typed", form: "card" } }),
+    parseSecretChange("CARD", ["me/trip"], { value: card(), use: { kind: "typed", form: "card" } }),
   );
   secrets.set(
     parseSecretChange("PASSPORT", undefined, {
@@ -99,10 +99,10 @@ describe("a secret that is typed into pages", () => {
       use: { kind: "typed", form: "card", card: "Visa ending 4242" },
     });
     secrets.set(
-      parseSecretChange("CARD", "me/trip", { value: card({ number: "5555555555554444" }) }),
+      parseSecretChange("CARD", ["me/trip"], { value: card({ number: "5555555555554444" }) }),
     );
     expect(secrets.forAgent("trip")[0]?.use).toMatchObject({ card: "Mastercard ending 4444" });
-    expect(() => secrets.set(parseSecretChange("CARD", "me/trip", { value: "4242" }))).toThrow(
+    expect(() => secrets.set(parseSecretChange("CARD", ["me/trip"], { value: "4242" }))).toThrow(
       "CARD: a card is JSON",
     );
     expect(() =>
@@ -120,7 +120,7 @@ describe("a secret that is typed into pages", () => {
     const billing = () => secrets.forAgent("trip")[0]?.use;
     const use = { kind: "typed", form: "card" };
     const set = (change: Parameters<typeof parseSecretChange>[2]) =>
-      secrets.set(parseSecretChange("CARD", "me/trip", change));
+      secrets.set(parseSecretChange("CARD", ["me/trip"], change));
     set({ use: { ...use, billing: "office" } });
     set({ value: card({ number: "5555555555554444" }), use });
     expect(billing()).toMatchObject({ card: "Mastercard ending 4444", billing: "office" });
@@ -145,7 +145,7 @@ describe("a secret that is typed into pages", () => {
     expect(secretsText(secrets.forAgent("trip"), "me/trip")).not.toContain("asks your owner first");
 
     secrets.set(
-      parseSecretChange("CARD", "me/trip", {
+      parseSecretChange("CARD", ["me/trip"], {
         use: { kind: "typed", form: "card", approve: true },
       }),
     );
@@ -158,7 +158,7 @@ describe("a secret that is typed into pages", () => {
     );
 
     secrets.set(
-      parseSecretChange("CARD", "me/trip", {
+      parseSecretChange("CARD", ["me/trip"], {
         value: card({ number: "5555555555554444" }),
         use: { kind: "typed", form: "card", billing: "office" },
       }),
@@ -170,7 +170,7 @@ describe("a secret that is typed into pages", () => {
     });
 
     secrets.set(
-      parseSecretChange("CARD", "me/trip", {
+      parseSecretChange("CARD", ["me/trip"], {
         use: { kind: "typed", form: "card", approve: false },
       }),
     );
@@ -250,7 +250,7 @@ describe("a secret that is typed into pages", () => {
     secrets.set(parseSecretChange("PLAIN", undefined, { value: "v", use: { kind: "env" } }));
     expect(() => secrets.typedTicket("trip", "PLAIN", undefined, 1)).toThrow("no secret PLAIN");
     const ticket = secrets.typedTicket("trip", "CARD", undefined, 1);
-    secrets.remove("CARD", "me/trip");
+    secrets.remove("CARD", ["me/trip"]);
     expect(secrets.redeemTyped("trip", ticket, 2)).toBeUndefined();
   });
 

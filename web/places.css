@@ -211,25 +211,27 @@ main > .place {
 
 /* Focus */
 
-.focus {
+.chat.focus {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-}
-
-.sky {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  overflow: hidden;
   background: linear-gradient(
     var(--semantic-color-background-canvas) 20%,
     light-dark(#fbdcc9, #3a3560) 105%
   );
 }
 
-.sky > span {
+.sky {
   position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Behind the card, but in front of all while it is played with. */
+.flyer {
+  position: absolute;
+  z-index: -1;
   display: grid;
   justify-items: center;
   gap: 3px;
@@ -237,25 +239,50 @@ main > .place {
   color: var(--quiet);
   font-size: var(--text-label);
   text-align: center;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.sky > span > span {
+.flyer[data-flying] {
+  z-index: 2;
+}
+
+/* To be told from the big one that it passes. */
+.flyer[data-flying] > .busy {
+  --cloud: light-dark(#e8b399, #fff1e8);
+}
+
+.flyer[data-flying] > .flyer-name {
+  opacity: 0;
+}
+
+.flyer[data-held] {
+  cursor: grabbing;
+}
+
+.flyer:is([data-held], [data-flying], :active) > .busy,
+.flyer > .busy:not([data-face="busy"]) {
+  opacity: 1;
+}
+
+.flyer-name {
   overflow: hidden;
   max-inline-size: 100%;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: opacity 200ms;
 }
 
 /* A card covers half of them. */
-.focus:not([data-clear]) .sky > span > span {
+.focus:not([data-clear]) .flyer-name {
   display: none;
 }
 
-.sky svg {
+.flyer > .busy {
   inline-size: 46px;
-  block-size: auto;
   margin: 0;
-  overflow: visible;
+  transition: opacity 200ms;
   opacity: 0.5;
 }
 
@@ -271,11 +298,11 @@ main > .place {
   inset: calc(66px + env(safe-area-inset-top)) auto auto 62%;
 }
 
-.sky > :nth-child(2) svg {
+.flyer:nth-child(2) > .busy {
   inline-size: 36px;
 }
 
-.sky > :nth-child(3) svg {
+.flyer:nth-child(3) > .busy {
   inline-size: 40px;
 }
 
@@ -361,6 +388,15 @@ main > .place {
   margin: auto;
 }
 
+/* The sky behind it can be played with. */
+.deck {
+  pointer-events: none;
+}
+
+.deck > * {
+  pointer-events: auto;
+}
+
 .hero {
   z-index: 0;
   flex: none;
@@ -368,7 +404,18 @@ main > .place {
   inline-size: 104px;
   margin-block-end: -28px;
   margin-inline-end: 34px;
-  pointer-events: none;
+}
+
+.hero button {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hero .look {
+  translate: calc(var(--look-x, 0) * 8px) calc(var(--look-y, 0) * 5px);
+  transition: translate 160ms ease-out;
 }
 
 .hero svg {
@@ -377,7 +424,7 @@ main > .place {
 }
 
 .focus:not([data-clear]) .hero[data-mood="open"] .look {
-  translate: -4px 4px;
+  translate: calc(var(--look-x, -0.5) * 8px) calc(var(--look-y, 0.8) * 5px);
 }
 
 .focus[data-clear] .deck {
@@ -433,8 +480,8 @@ main > .place {
     animation: bar-hop 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 2;
   }
 
-  .sky > span {
-    animation: drift 14s ease-in-out infinite alternate;
+  .flyer {
+    animation: drift 14s ease-in-out infinite alternate var(--loops, running);
   }
 
   /* agent-default (not a user rule): 2026-12-30 — how long a round of the balls takes here: slower than in a list, and no two alike. */
@@ -457,12 +504,6 @@ main > .place {
 
   .sky > :nth-child(3) {
     animation-duration: 21s;
-  }
-
-  .hero .blink {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: blink 5s infinite;
   }
 }
 
@@ -551,7 +592,7 @@ main > .place {
   background: none;
 }
 
-.focus-card :is(.question h3, .question p, .questions .buttons) {
+.focus-card :is(.question h3, .question p, .question .fields, .questions .buttons) {
   padding-inline: 0;
 }
 
@@ -965,6 +1006,8 @@ main > .place {
   }
 
   main > .place[data-under] {
+    --loops: paused;
+
     position: absolute;
     inset: 0;
     visibility: hidden;
@@ -1004,6 +1047,8 @@ main > .place {
 
   main[data-peek="place"] > .place,
   html[data-nav="forward"][data-from-list] main[data-over] > .place {
+    --loops: running;
+
     visibility: visible;
   }
 

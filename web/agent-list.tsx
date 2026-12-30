@@ -84,7 +84,7 @@ import {
   sectionsOf,
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
-import { childOrder, startedWords } from "./started.ts";
+import { childOrder, FEW, startedPath, startedWords } from "./started.ts";
 import { isSpoken, isStarting, rowIdOf, useStartWaits } from "./starting.ts";
 import { followSwipes, rowClosed } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
@@ -1235,7 +1235,7 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
   );
 }
 
-/** The agents of a family that are over, behind one line. */
+/** The agents of a family that are over, behind one line, which leads to their page when they are many. */
 function Finished({
   nodes,
   parent,
@@ -1243,6 +1243,20 @@ function Finished({
 }: RowsOf & { nodes: ReadonlyArray<AgentNode>; parent: string }) {
   const all = nodes.flatMap(familyOf);
   const { shows, toggle } = useExpansion(`finished/${markOf(parent)}`, of.selected, all);
+  if (all.length > FEW) {
+    const open = nodes.filter((node) => familyOf(node).some(({ id }) => id === of.selected));
+    return (
+      <>
+        <div className="resting below">
+          <button type="button" onClick={() => go(startedPath(parent))}>
+            {all.length} finished
+            <ChevronIcon />
+          </button>
+        </div>
+        {open.length > 0 && <Rows {...of} nodes={open} isBelow />}
+      </>
+    );
+  }
   return (
     <>
       <div className="resting below">
@@ -1258,7 +1272,7 @@ function Finished({
           <ChevronIcon />
         </button>
       </div>
-      {shows && <Rows {...of} nodes={nodes} isBelow />}
+      {shows && <Rows {...of} nodes={nodes.toSorted(childOrder)} isBelow />}
     </>
   );
 }

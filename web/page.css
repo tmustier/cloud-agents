@@ -139,8 +139,14 @@ body {
   }
 }
 
-/* Elanor/Base UI portals mount in <body> with z-index: auto, so #root must isolate internal z-indices. */
+/*
+ * Elanor/Base UI portals mount in <body> with z-index: auto, so #root must isolate internal z-indices. It is fixed
+ * because iOS moves the whole page to the caret at each key, wherever it takes that to be under its keyboard, unless
+ * the caret is in something fixed.
+ */
 #root {
+  position: fixed;
+  inset: 0;
   isolation: isolate;
 }
 
@@ -154,6 +160,7 @@ main {
 .chat,
 .changes,
 .desktop,
+.started-page,
 .portal {
   display: flex;
   flex-direction: column;
@@ -166,6 +173,8 @@ main > :not(.list) {
 }
 
 main[data-inside] > .list {
+  --loops: paused;
+
   position: absolute;
   inset: 0;
   visibility: hidden;
@@ -206,7 +215,7 @@ main[data-inside] > .agent {
   min-inline-size: 0;
 }
 
-.beside-slot > :is(.changes, .desktop, .portal) {
+.beside-slot > :is(.changes, .desktop, .started-page, .portal) {
   flex: 1;
   min-inline-size: 0;
 }
@@ -768,7 +777,7 @@ p.under {
   vertical-align: middle;
 }
 
-.bills-cover {
+.report-cover {
   display: grid;
   gap: inherit;
 
@@ -795,6 +804,29 @@ p.under {
   }
 }
 
+/* As tall as the screen, so that the page stays where it is scrolled to while other days are read. */
+.usage-cover {
+  align-content: start;
+  min-block-size: 100dvh;
+
+  .total {
+    min-block-size: 79px;
+  }
+}
+
+.sign-ins-cover {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+
+  .mark {
+    flex: none;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--round-small);
+  }
+}
+
 .days > span {
   display: flex;
   align-items: end;
@@ -816,11 +848,11 @@ p.under {
 
 @media (prefers-reduced-motion: no-preference) {
   .ghost {
-    animation: ghostly 1.6s ease-in-out infinite;
+    animation: ghostly 1.6s ease-in-out infinite var(--loops, running);
   }
 
-  /* agent-default (not a user rule): 2026-12-29 — bills that are there within this delay show no cover. */
-  .bills-cover {
+  /* agent-default (not a user rule): 2026-12-29 — what is there within this delay shows no cover. */
+  :is(.report-cover, .sign-ins-cover) {
     animation: fade-in 220ms 140ms ease-out backwards;
   }
 
@@ -1282,8 +1314,9 @@ p.under {
 .small-cloud {
   flex: none;
   inline-size: 18px;
-  block-size: 16px;
-  overflow: visible;
+  position: relative;
+  display: inline-block;
+  aspect-ratio: 71 / 60;
   margin-inline-end: 3px;
   vertical-align: -3px;
 }
@@ -1296,11 +1329,30 @@ p.under {
   inline-size: 18px;
 }
 
+/* Its parts are placed in shares of the 71 by 60 that the cloud is drawn in. */
+.small-cloud > span {
+  position: absolute;
+  inset: 0;
+}
+
+.small-cloud > span > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.small-cloud i {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: var(--round-full);
+}
+
 .small-cloud[data-pose="asks"] {
   --cloud: var(--cloud-asks);
 }
 
-.small-cloud[data-pose="asks"] .blink > g {
+.small-cloud[data-pose="asks"] .blink g > g {
   fill: #fff;
 }
 
@@ -1316,7 +1368,7 @@ p.under {
   --cloud: var(--cloud-asleep);
 }
 
-.small-cloud :is(.arm, .face, .outline) {
+.small-cloud :is(.arm path, .face, .outline) {
   fill: none;
   stroke: var(--cloud-eyes);
   stroke-width: 5;
@@ -1324,69 +1376,84 @@ p.under {
 }
 
 .small-cloud .arm {
-  stroke: var(--cloud);
-  stroke-width: 13;
-  transform-origin: 74px 46px;
+  transform-origin: 83.1% 45%;
 }
 
-.small-cloud[data-pose="retrying"] path {
+.small-cloud .arm path {
+  stroke: var(--cloud);
+  stroke-width: 13;
+}
+
+.small-cloud[data-pose="retrying"] :is(.face, .outline) {
   stroke: var(--cloud-asks);
 }
 
-.paws {
-  fill: var(--cloud-paws);
+/* Whole pixels, as browsers draw a box between two of them longer one way than the other. */
+.paws > i {
+  inset: 18.33% auto auto -4.23%;
+  inline-size: round(22.54%, 1px);
+  background: var(--cloud-paws);
 }
 
-.balls {
-  fill: var(--cloud-toys);
+.paws > :last-child {
+  inset-inline-start: 80.28%;
+}
+
+.balls > i {
+  inset: -5.83% auto auto 40.14%;
+  inline-size: round(18.31%, 1px);
+  background: var(--cloud-toys);
 }
 
 /* As far in as this while nothing moves. */
 .squeezed {
-  transform-origin: 50.5px 51px;
-  scale: 0.72 0.94;
+  transform-origin: 50% 53.3%;
+  transform: scale(0.72, 0.94);
 }
 
-.squeezed + .paws > :first-child {
-  translate: 10px;
+.squeezed + .paws > i {
+  inset: 40% auto auto -14.1%;
+  inline-size: round(25.35%, 1px);
+  translate: 55%;
 }
 
 .squeezed + .paws > :last-child {
-  translate: -10px;
+  inset-inline-start: 88.73%;
+  translate: -55%;
 }
 
 /* Where the balls are while nothing moves. */
 .balls > :nth-child(1) {
-  translate: -15px -21px;
+  translate: -115% -162%;
 }
 
 .balls > :nth-child(2) {
-  translate: 15px -21px;
+  translate: 115% -162%;
 }
 
 .balls > :nth-child(3) {
-  translate: 0 -8px;
+  translate: 0 -62%;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .loading > .small-cloud {
-    animation: bob 1.6s ease-in-out infinite;
+    animation: bob 1.6s ease-in-out infinite var(--loops, running);
   }
 
-  .loading > .small-cloud > .look {
-    animation: look-about 4s step-end infinite;
+  .loading > .small-cloud > .eyes {
+    animation: look-about 4s step-end infinite var(--loops, running);
   }
 
   .busy {
     --round: 1.2s;
   }
 
-  .busy > .look {
-    animation: look-round var(--round) linear infinite;
+  .busy:not([data-face="glad"]) > .eyes {
+    animation: look-round var(--round) linear infinite var(--loops, running);
   }
 
   .busy > .paws > * {
-    animation: toss calc(var(--round) / 2) ease-in-out infinite;
+    animation: toss calc(var(--round) / 2) ease-in-out infinite var(--loops, running);
   }
 
   .busy > .paws > :last-child {
@@ -1394,11 +1461,11 @@ p.under {
   }
 
   .squeezed {
-    animation: squeeze 2s ease-in-out infinite;
+    animation: squeeze 2s ease-in-out infinite var(--loops, running);
   }
 
   .squeezed + .paws > * {
-    animation: press 2s ease-in-out infinite;
+    animation: press 2s ease-in-out infinite var(--loops, running);
   }
 
   .squeezed + .paws > :last-child {
@@ -1406,7 +1473,7 @@ p.under {
   }
 
   .balls > * {
-    animation: juggle var(--round) linear infinite;
+    animation: juggle var(--round) linear infinite var(--loops, running);
   }
 
   .balls > :nth-child(2) {
@@ -1417,13 +1484,9 @@ p.under {
     animation-delay: calc(var(--round) / -1.5);
   }
 
-  .small-cloud .arm {
-    animation: wave 3.6s ease-in-out infinite;
-  }
-
   .small-cloud:is([data-pose="retrying"], [data-pose="waiting"]) {
     transform-origin: 50% 100%;
-    animation: breathe 3.8s ease-in-out infinite;
+    animation: breathe 3.8s ease-in-out infinite var(--loops, running);
   }
 
   .small-cloud[data-pose="retrying"] {
@@ -1433,55 +1496,55 @@ p.under {
 
 @keyframes juggle {
   0% {
-    translate: -30px 8px;
+    translate: -230.8% 61.5%;
   }
 
   8.33% {
-    translate: -22px -9px;
+    translate: -169.2% -69.2%;
   }
 
   16.67% {
-    translate: -15px -20px;
+    translate: -115.4% -153.8%;
   }
 
   25% {
-    translate: -8px -28px;
+    translate: -61.5% -215.4%;
   }
 
   33.33% {
-    translate: 0px -30px;
+    translate: 0 -230.8%;
   }
 
   41.67% {
-    translate: 8px -28px;
+    translate: 61.5% -215.4%;
   }
 
   50% {
-    translate: 15px -20px;
+    translate: 115.4% -153.8%;
   }
 
   58.33% {
-    translate: 22px -9px;
+    translate: 169.2% -69.2%;
   }
 
   66.67% {
-    translate: 30px 8px;
+    translate: 230.8% 61.5%;
   }
 
   75% {
-    translate: 15px -4px;
+    translate: 115.4% -30.8%;
   }
 
   83.33% {
-    translate: -0px -8px;
+    translate: 0 -61.5%;
   }
 
   91.67% {
-    translate: -15px -4px;
+    translate: -115.4% -30.8%;
   }
 
   100% {
-    translate: -30px 8px;
+    translate: -230.8% 61.5%;
   }
 }
 
@@ -1489,27 +1552,27 @@ p.under {
 @keyframes squeeze {
   0%,
   100% {
-    scale: 1 1;
+    transform: scale(1, 1);
   }
 
   25% {
-    scale: 0.82 1;
+    transform: scale(0.82, 1);
   }
 
   35% {
-    scale: 0.87 0.99;
+    transform: scale(0.87, 0.99);
   }
 
   60% {
-    scale: 0.64 0.92;
+    transform: scale(0.64, 0.92);
   }
 
   76% {
-    scale: 0.64 0.92;
+    transform: scale(0.64, 0.92);
   }
 
   88% {
-    scale: 1.07 1.05;
+    transform: scale(1.07, 1.05);
   }
 }
 
@@ -1521,23 +1584,23 @@ p.under {
   }
 
   25% {
-    translate: 6.4px;
+    translate: 35.6%;
   }
 
   35% {
-    translate: 4.6px;
+    translate: 25.6%;
   }
 
   60% {
-    translate: 12.8px;
+    translate: 71.1%;
   }
 
   76% {
-    translate: 12.8px;
+    translate: 71.1%;
   }
 
   88% {
-    translate: -2.5px;
+    translate: -13.9%;
   }
 }
 
@@ -1548,99 +1611,80 @@ p.under {
   }
 
   25% {
-    translate: -6.4px;
+    translate: -35.6%;
   }
 
   35% {
-    translate: -4.6px;
+    translate: -25.6%;
   }
 
   60% {
-    translate: -12.8px;
+    translate: -71.1%;
   }
 
   76% {
-    translate: -12.8px;
+    translate: -71.1%;
   }
 
   88% {
-    translate: 2.5px;
+    translate: 13.9%;
   }
 }
 
 @keyframes toss {
   50% {
-    translate: 0 -6px;
+    translate: 0 -37.5%;
   }
 }
 
 @keyframes look-round {
   0%,
   100% {
-    translate: 1px -5px;
+    transform: translate(1.4%, -8.3%);
   }
 
   17% {
-    translate: 6px -2px;
+    transform: translate(8.5%, -3.3%);
   }
 
   33% {
-    translate: 5px 3px;
+    transform: translate(7%, 5%);
   }
 
   50% {
-    translate: -1px 5px;
+    transform: translate(-1.4%, 8.3%);
   }
 
   67% {
-    translate: -6px 2px;
+    transform: translate(-8.5%, 3.3%);
   }
 
   83% {
-    translate: -4px -3px;
-  }
-}
-
-/* Two waves, then a rest. */
-@keyframes wave {
-  0%,
-  50%,
-  100% {
-    rotate: 0deg;
-  }
-
-  8%,
-  33% {
-    rotate: -16deg;
-  }
-
-  21%,
-  43% {
-    rotate: 16deg;
+    transform: translate(-5.6%, -5%);
   }
 }
 
 @keyframes bob {
   50% {
-    translate: 0 -1.5px;
+    transform: translate(0, -1.5px);
   }
 }
 
 @keyframes look-about {
   0% {
-    translate: -4px 0;
+    transform: translateX(-5.6%);
   }
 
   40% {
-    translate: 1px 0;
+    transform: translateX(1.4%);
   }
 
   50% {
-    translate: 5px 0;
+    transform: translateX(7%);
   }
 
   90% {
-    translate: 1px 0;
+    transform: translateX(1.4%);
   }
 }
 
@@ -1826,9 +1870,13 @@ p.under {
     animation: fade-in 180ms ease-out;
   }
 
+  .poked {
+    transform-origin: 50% 85%;
+    animation: breathe 2.4s ease-in-out infinite var(--loops, running);
+  }
+
   .poked svg {
     rotate: calc(var(--look-x, 0) * 9deg);
-    animation: breathe 2.4s ease-in-out infinite;
     transform-origin: 50% 100%;
     transition: rotate 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
@@ -1895,7 +1943,7 @@ p.under {
   block-size: 20px;
 }
 
-.aside > .sign > svg:not(.small-cloud) {
+.aside > .sign > svg {
   inline-size: 18px;
   block-size: 18px;
 }
@@ -2075,7 +2123,7 @@ a.sub:active {
   color: var(--quiet);
 }
 
-.sub > .sign > svg:not(.small-cloud) {
+.sub > .sign > svg {
   inline-size: 18px;
   block-size: 18px;
 }
@@ -2097,6 +2145,84 @@ a.sub:active {
 .sub time {
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
+}
+
+.more-subs {
+  padding-inline-start: 26px;
+  color: var(--quiet);
+}
+
+/* A line that leads to a page, in the look of one that opens. */
+.aside.opens {
+  inline-size: 100%;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.aside.opens > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 20px;
+}
+
+.started-find {
+  flex: none;
+  padding: 8px 16px 0;
+}
+
+.started-find .filters {
+  margin-inline: -16px;
+  padding-inline: 16px;
+  touch-action: pan-x;
+}
+
+.started-find .count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.started-page > .scroll {
+  padding: 4px 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+.started-page h2 {
+  padding-block: 16px 4px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.started-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.started-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 10px;
+  min-block-size: 56px;
+  padding-block: 8px;
+  border-radius: var(--round-small);
+  color: inherit;
+  text-decoration: none;
+}
+
+.started-row:active {
+  background: var(--pressed);
+}
+
+.started-row time {
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.started-row > .line {
+  grid-column: 2 / -1;
 }
 
 .recording {
@@ -3844,6 +3970,13 @@ button.view-head:active,
   background: var(--semantic-color-background-canvas);
 }
 
+/* A phone would go on drawing the clouds of a chat that nobody sees, which leaves it less time for what is typed. */
+@media (width < 860px) {
+  [data-covered] :is(.small-cloud, .small-cloud *) {
+    animation-play-state: paused;
+  }
+}
+
 @media (width >= 860px) {
   .approval::backdrop {
     background: rgb(0 0 0 / 40%);
@@ -4216,17 +4349,17 @@ button.view-head:active,
   overflow-wrap: anywhere;
 }
 
-.letter-tools .plain {
-  color: var(--accent-text);
-}
-
-.letter-tools button {
+.letter-tools button:not([type="submit"]) {
   min-inline-size: 44px;
   min-block-size: 44px;
   border: 0;
   border-radius: var(--round-card);
   background: none;
   color: var(--quiet);
+}
+
+.letter-tools button.plain:not([type="submit"]) {
+  color: var(--accent-text);
 }
 
 .letter-tools button[aria-pressed="true"] {
@@ -4244,6 +4377,42 @@ button.view-head:active,
   color: inherit;
   font: inherit;
   font-size: var(--text-body);
+}
+
+.letter-link {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding-block-end: 8px;
+
+  > div {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding-inline: 8px;
+  }
+
+  > div:first-child {
+    padding-inline: 12px 0;
+  }
+
+  p {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.letter-link-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: 14px 4px;
+  border-radius: var(--round-full);
+  background: var(--fill);
 }
 
 .approval dl {
@@ -4992,6 +5161,34 @@ button.view-head:active,
 
 .questions .own-words {
   margin: 8px 12px 0;
+}
+
+.question .fields {
+  margin-block-start: 16px;
+  padding-inline: 12px;
+}
+
+.question .fields p {
+  margin: 0;
+  padding: 0;
+}
+
+.question .fields b {
+  color: var(--semantic-color-text-primary);
+  font-weight: 600;
+}
+
+.question .fields .inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.question .does {
+  align-self: stretch;
 }
 
 .questions .skip {
@@ -6610,8 +6807,8 @@ dialog.later {
   display: none;
 }
 
-:is(.napping, .sunny, .pulled, #opening) > svg,
-.pulled svg {
+:is(.napping, .pulled) svg,
+:is(.sunny, #opening) > svg {
   overflow: visible;
 }
 
@@ -6622,8 +6819,11 @@ dialog.later {
   pointer-events: none;
 }
 
-.napping > svg {
+.napping svg {
   display: block;
+}
+
+.napping > div {
   transform-origin: 50% 100%;
 }
 
@@ -6730,16 +6930,16 @@ dialog.later {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .napping[data-mood="asleep"] > svg {
-    animation: breathe 3.8s ease-in-out infinite;
+  .napping[data-mood="asleep"] > div {
+    animation: breathe 3.8s ease-in-out infinite var(--loops, running);
   }
 
-  .napping[data-mood="glad"] > svg {
+  .napping[data-mood="glad"] > div {
     animation: hop 620ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   .napping > span {
-    animation: doze 3.8s infinite backwards;
+    animation: doze 3.8s infinite backwards var(--loops, running);
   }
 
   .napping > span + span {
@@ -6766,7 +6966,10 @@ dialog.later {
   .blink {
     transform-box: fill-box;
     transform-origin: center;
-    animation: blink 5.2s 1.4s infinite;
+  }
+
+  .eyes {
+    transform-origin: 49.3% 50%;
   }
 }
 
@@ -6797,7 +7000,7 @@ dialog.later {
 
 @keyframes breathe {
   50% {
-    scale: 1.035 0.96;
+    transform: scale(1.035, 0.96);
   }
 }
 
@@ -6878,18 +7081,6 @@ dialog.later {
   to {
     scale: 0.9 1.04;
     translate: 0 -38vh;
-  }
-}
-
-@keyframes blink {
-  0%,
-  95%,
-  100% {
-    scale: 1 1;
-  }
-
-  97.5% {
-    scale: 1 0.1;
   }
 }
 
@@ -7107,6 +7298,17 @@ button.setup-line:is(:active, [data-popup-open]) {
   transition: var(--press);
 }
 
+.picked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-inline-size: 0;
+}
+
+.picked:has(> :nth-child(2)) {
+  padding-block: 10px;
+}
+
 .opener:is(:active, [data-popup-open]) {
   background: var(--pressed);
 }
@@ -7171,6 +7373,10 @@ button.setup-line:is(:active, [data-popup-open]) {
   background: var(--fill);
   font-size: var(--text-dense);
   transition: var(--press);
+}
+
+.picker-new:not(:has(svg)) {
+  padding-inline: 14px;
 }
 
 .picker-new:active {
@@ -7762,6 +7968,8 @@ button.number {
 
   main[data-peek="list"] > .list,
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
+    --loops: running;
+
     position: absolute;
     inset: 0;
     display: flex;
@@ -7786,6 +7994,7 @@ button.number {
   }
 
   .chat .scroll,
+  .started-page .scroll,
   .changes .scroll {
     touch-action: pan-y;
   }
@@ -8285,6 +8494,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   main > .list,
   main[data-inside] > .list {
+    --loops: running;
+
     position: static;
     inset: auto;
     display: flex;
@@ -8397,6 +8608,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   .changes,
   .desktop,
+  .started-page,
   .portal {
     border-inline-start: var(--line);
   }
@@ -8998,8 +9210,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: var(--text-body);
 }
 
-:is(.settings, .usage) :is(input:not([type="range"], [type="radio"]), select),
-.settings .pick {
+:is(.settings, .usage, .question .fields) :is(input:not([type="range"], [type="radio"]), select),
+:is(.settings, .question .fields) .pick {
   inline-size: 100%;
   min-block-size: 44px;
   padding-inline: 12px;
@@ -9521,6 +9733,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 
   .fold > summary,
+  .aside.opens,
   .filters button,
   .group .sweep,
   .approval-rest > a,
@@ -9531,6 +9744,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 
   .fold > summary::after,
+  .aside.opens::after,
   .filters button::after,
   .group h2 button::after,
   .group .sweep::after {

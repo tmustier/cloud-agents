@@ -373,6 +373,30 @@ const juggling = extract(
 /** Thomas, 29 December 2026, of three in one chat: "lotta clouds". */
 export const onlyTheChatsOwnAgentJuggles = always(() => juggling.current <= 1);
 
+const movesElement = (effect: AnimationEffect | null): effect is KeyframeEffect =>
+  effect !== null && "target" in effect;
+
+const costlyLoops = extract(({ document }) =>
+  document
+    .getAnimations()
+    .filter(
+      (one) =>
+        one.playState === "running" && one.effect?.getComputedTiming().iterations === Infinity,
+    )
+    .flatMap((one) => {
+      const target = movesElement(one.effect) ? one.effect.target : null;
+      const isSeen = target?.checkVisibility({ visibilityProperty: true }) === true;
+      const isDrawing = target?.namespaceURI === "http://www.w3.org/2000/svg";
+      return target !== null && (isDrawing || !isSeen) ? [target.outerHTML.slice(0, 120)] : [];
+    }),
+);
+
+/**
+ * Thomas, 30 December 2026: "create delight but not sacrifice performance". Browsers draw the page again 60 times a second
+ * for what moves without end in a picture, or as one, and for what does so unseen.
+ */
+export const endlessMotionIsCheap = always(() => costlyLoops.current.length === 0);
+
 const appClouds = extract(({ document, window }) =>
   window.innerWidth >= 860
     ? 0
