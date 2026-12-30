@@ -8,7 +8,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 type Spend = { key: string; nanos: number };
 
 /** https://docs.sailresearch.com/api-reference/usage/get-sailbox-spend */
-async function groups(
+export async function sailboxGroups(
   key: string,
   app: string,
   by: "name" | "day",
@@ -181,7 +181,7 @@ export class SailboxLedger {
     if (!app) {
       throw new Error("Missing Sailbox app");
     }
-    const days = to > from ? await groups(key, app, "day", from, to, send) : [];
+    const days = to > from ? await sailboxGroups(key, app, "day", from, to, send) : [];
     const previous = new Map(
       this.#sql
         .exec<{ day: string; app: string; nanos: number }>(
@@ -205,7 +205,7 @@ export class SailboxLedger {
         continue;
       }
       const charges = new Map<string, number>();
-      for (const { key: id, nanos: cost } of await groups(
+      for (const { key: id, nanos: cost } of await sailboxGroups(
         key,
         app,
         "name",

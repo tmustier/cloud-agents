@@ -1,4 +1,5 @@
 import { e2bExec } from "./e2b-process";
+import { e2bHourly } from "./e2b-api";
 import type { E2bCall } from "./e2b-api";
 import type { RangeSource } from "./sandbox-machine";
 import { RemoteMachine } from "./remote-machine";
@@ -78,11 +79,6 @@ export class E2bMachine extends RemoteMachine {
     }
   }
   allocation(_instance: string, ms: number) {
-    return (ms * (this.last ? hourly(this.last) : 0)) / 3_600_000;
+    return (ms * (this.last ? e2bHourly(this.last) : 0)) / 3_600_000;
   }
-}
-
-// https://e2b.dev/pricing
-function hourly({ cpu, memory }: E2bLease) {
-  return cpu * 0.0504 + (memory / 1024) * 0.0162;
 }
