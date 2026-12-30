@@ -206,7 +206,7 @@ const USAGE = `cloud-agents <command>
                                 Store Slack Bot token & signing secret for Slack front end + approval buttons
 `;
 
-async function main(argv: Array<string>): Promise<void> {
+export async function main(argv: Array<string>): Promise<void> {
   const [command, ...rest] = argv;
   switch (command) {
     case "config": {
@@ -1649,9 +1649,11 @@ async function printed(shellCommand: string): Promise<string> {
   return execSync(shellCommand, { encoding: "utf8" }).trim();
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error: unknown) {
-  console.error(formatError(error));
-  process.exit(1);
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error: unknown) {
+    console.error(formatError(error));
+    process.exit(1);
+  }
 }
