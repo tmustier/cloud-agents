@@ -179,6 +179,7 @@ import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
 import { claudeArtifactsExtension, radiusArtifactsExtension } from "./artifact-tools";
+import type { ClaudeArtifactSessionRecord } from "./artifact-tools";
 import { encodeClaudeArtifactRpcCall } from "./claude-artifacts";
 import type { ClaudeArtifactCall } from "./claude-artifacts";
 import type { RadiusArtifactCall } from "./radius-artifacts";
@@ -1159,6 +1160,12 @@ export class Agent extends DurableObject<Env> {
             const written = await this.#executionEnv().writeFile(path, bytes, context);
             return written.ok ? undefined : `Could not save to ${path}: ${written.error.message}`;
           },
+          claudeSession: {
+            load: () =>
+              this.ctx.storage.kv.get<ClaudeArtifactSessionRecord>("claude_artifact_session"),
+            save: (record: ClaudeArtifactSessionRecord) =>
+              this.ctx.storage.kv.put("claude_artifact_session", record),
+          },
         };
         this.registry.install(claudeArtifactsExtension(artifactHost));
         this.registry.install(radiusArtifactsExtension(artifactHost));
@@ -1250,6 +1257,10 @@ export class Agent extends DurableObject<Env> {
                   return false;
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
+              }
+              // agent-rule (not a user rule): 2026-12-30 — owner asked "why not all of them?" on the vibes gap list including delete confirmation.
+              if (tool === "claude_artifact" && args["action"] === "delete") {
+                return true;
               }
               // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
               if (

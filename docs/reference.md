@@ -129,6 +129,8 @@ Manage saved Chrome profiles under **Settings → Chrome profiles** or `cloud-ag
 
 Agents can use and manage hosted Claude artifacts (`claude.ai/artifact/...`) and Radius artifacts (`radius.pi.dev`) natively through deferred tools loaded via `tool_search` (`claude_artifact`, `claude_artifact_data`, `claude_artifact_comments`, and `radius_artifact`). Requests run through the stateless `Egress` entrypoint using the owner's existing Anthropic OAuth or Radius sign-in stored in `Control`, so credentials never enter an agent or sandbox and no browser or runner is required.
 
+For Claude artifacts, each agent keeps durable per-conversation publish state in its Durable Object: republishing the same `file_path` updates the same artifact URL in place, and updates check live versions and per-file SHA-256 hashes before writing (returning the live page on conflict instead of silently overwriting). `claude_artifact` also supports `edits`, binary multi-file uploads and `null` file removals, `connectors` (listing `claude.ai` connector display names), and Artifact types (`quickstart`, `list_types`, `describe_type`, `type_url`), backed by the built-in `artifact-design` and `artifact-capabilities` skills. Deleting a Claude artifact waits for an owner approval card.
+
 ### Scheduled jobs
 
 A job runs a command on a schedule in its own container, with no agent:

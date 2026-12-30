@@ -12387,6 +12387,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await worker.api("POST", `/agents/${id}/messages`, {
         text: [
           `/claude_artifact ${JSON.stringify({ action: "read", url: claudeUrl })}`,
+          `/claude_artifact ${JSON.stringify({ action: "connectors" })}`,
+          `/claude_artifact ${JSON.stringify({ action: "quickstart", intent: "slides" })}`,
           `/claude_artifact_data ${JSON.stringify({
             url: claudeUrl,
             op: "set",
@@ -12405,7 +12407,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
             thread_id: "11111111-2222-3333-4444-555555555555",
             text: "Done!",
           })}`,
-          `/claude_artifact ${JSON.stringify({ action: "delete", url: claudeUrl })}`,
           `/radius_artifact ${JSON.stringify({
             action: "read",
             slug: radiusSlug,
@@ -12417,13 +12418,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
             visibility: "public",
           })}`,
           `/radius_artifact ${JSON.stringify({ action: "delete", slug: radiusSlug })}`,
+          `/claude_artifact ${JSON.stringify({ action: "delete", url: claudeUrl })}`,
         ].join("\n"),
       });
 
       await says(id, "tool result", "Hello Claude");
+      await says(id, "tool result", "Linear");
+      await says(id, "tool result", "Slides");
       await says(id, "tool result", "Islington");
       await says(id, "tool result", "Hello Radius");
       await says(id, "tool result", '"visibility": "public"');
+
+      const pendingDelete = await asked(id);
+      expect(pendingDelete["tool"]).toBe("claude_artifact");
+      await worker.api("POST", `/approvals/${String(pendingDelete["key"])}`, {
+        agentId: id,
+        taskId: pendingDelete["taskId"],
+        allow: true,
+      });
+
       await says(id, "tool result", '"deleted": true');
     } finally {
       await worker.api("DELETE", "/credentials/radius");

@@ -5,11 +5,18 @@ import type {
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
+import {
+  guessArtifactContentType,
+  isBinaryArtifactContentType,
+  parseClaudeArtifactId,
+  sha256Hex,
+} from "./claude-artifacts.ts";
 import type {
   ClaudeArtifactCall,
   ClaudeArtifactDbOp,
   ClaudeArtifactDbWrite,
   ClaudeArtifactPublishFile,
+  ClaudeArtifactQuickstartIntent,
   ClaudeArtifactResult,
   ClaudeArtifactScope,
 } from "./claude-artifacts.ts";
@@ -25,6 +32,18 @@ import type {
 // agent-default (not a user rule): 2026-12-30 — matches read_file_ref inline text cap.
 const MAX_INLINE_CHARS = 32_000;
 
+export type ClaudeArtifactSessionRecord = {
+  publishedFiles: Record<string, string>;
+  seenVersions: Record<string, string>;
+  seenFiles: Record<string, Record<string, string>>;
+  refusedContent: Record<string, string>;
+};
+
+export type ClaudeArtifactSessionStore = {
+  load: () => ClaudeArtifactSessionRecord | undefined;
+  save: (record: ClaudeArtifactSessionRecord) => void;
+};
+
 export type ArtifactToolHost = {
   claudeArtifact: (call: ClaudeArtifactCall) => Promise<ClaudeArtifactResult>;
   radiusArtifact: (call: RadiusArtifactCall) => Promise<RadiusArtifactResult>;
@@ -38,7 +57,110 @@ export type ArtifactToolHost = {
     bytes: Uint8Array,
     context: Parameters<ToolRegistration["execute"]>[2],
   ) => Promise<string | undefined>;
+  claudeSession?: ClaudeArtifactSessionStore;
 };
+
+function emptySession(): ClaudeArtifactSessionRecord {
+  return {
+    publishedFiles: {},
+    seenVersions: {},
+    seenFiles: {},
+    refusedContent: {},
+  };
+}
+
+function normalizeFileKey(path: string): string {
+  return path.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+function normalizePublishedPath(path: string): string {
+  return path.trim().replaceAll("\\", "/").replace(/^\/+/, "");
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 32_768;
+  const chunks: Array<string> = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(chunks.join(""));
+}
+
+function hasNulByte(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.byteLength, 8192);
+  for (let i = 0; i < limit; i += 1) {
+    if (bytes[i] === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function applyTextEdits(
+  source: string,
+  edits: ReadonlyArray<{ oldStr: string; newStr: string }>,
+): { ok: true; text: string } | { ok: false; error: string } {
+  let current = source;
+  for (let i = 0; i < edits.length; i += 1) {
+    const edit = edits[i];
+    if (edit === undefined || edit.oldStr === "") {
+      return { ok: false, error: `edits[${i}].old_str must be a non-empty string.` };
+    }
+    const first = current.indexOf(edit.oldStr);
+    if (first < 0) {
+      return {
+        ok: false,
+        error: `edits[${i}] failed: old_str was not found in the file. Nothing was changed or published.`,
+      };
+    }
+    const second = current.indexOf(edit.oldStr, first + 1);
+    if (second >= 0) {
+      return {
+        ok: false,
+        error: `edits[${i}] failed: old_str matched more than once in the file; include more surrounding context. Nothing was changed or published.`,
+      };
+    }
+    current = `${current.slice(0, first)}${edit.newStr}${current.slice(first + edit.oldStr.length)}`;
+  }
+  return { ok: true, text: current };
+}
+
+function extractHashMap(value: unknown): Record<string, string> {
+  const entries: Array<readonly [string, string]> = [];
+  if (isJsonObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === "string" && v !== "") {
+        entries.push([k, v]);
+      }
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+function readVersionField(data: JsonObject): string | undefined {
+  const value = data["version"] ?? data["ver"];
+  if (typeof value === "string" && value.trim() !== "") {
+    return value.trim();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function parseQuickstartIntent(
+  value: string | undefined,
+): ClaudeArtifactQuickstartIntent | undefined {
+  switch (value) {
+    case "document":
+    case "slides":
+    case "design":
+    case "other":
+      return value;
+    default:
+      return undefined;
+  }
+}
 
 function err(text: string): ToolExecutionResult {
   return { output: [{ type: "text", text }], isError: true };
@@ -128,10 +250,30 @@ async function formatDownloadResult(
 
 /** Deferred tools for native Claude artifacts (pages, shared ArtifactData databases, and comments). */
 export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
+  let memorySession = emptySession();
+  const loadSession = (): ClaudeArtifactSessionRecord => {
+    const stored = host.claudeSession?.load();
+    if (stored === undefined) {
+      return memorySession;
+    }
+    return {
+      publishedFiles: { ...stored.publishedFiles },
+      seenVersions: { ...stored.seenVersions },
+      seenFiles: Object.fromEntries(
+        Object.entries(stored.seenFiles).map(([id, map]) => [id, { ...map }]),
+      ),
+      refusedContent: { ...stored.refusedContent },
+    };
+  };
+  const saveSession = (next: ClaudeArtifactSessionRecord): void => {
+    memorySession = next;
+    host.claudeSession?.save(next);
+  };
+
   const artifactTool: ToolRegistration = {
     name: "claude_artifact",
     description:
-      "Use and manage hosted Claude artifacts (claude.ai/artifact/...) directly through your owner's Claude OAuth sign-in, without a browser or Mac runner. Actions: 'list' (scope: mine/shared/all, optional search/limit/page_token), 'read' (metadata, capabilities, and HTML or specific file path; pass saveTo to save locally), 'list_files' (files and versions), 'publish' (create a new artifact or update an existing url in place from inline content, a local file_path, and/or multi-file files map; supports capabilities, contract, title, description, icon, label, base_version, force, pin), 'pin' / 'unpin' (sidebar pin), 'delete' (permanently removes the artifact), and 'contract' (fetches the live runtime capability guidance or capability .d.ts definitions).",
+      "Use and manage hosted Claude artifacts (claude.ai/artifact/...) directly through your owner's Claude OAuth sign-in, without a browser or Mac runner. Actions: 'list' (scope: mine/shared/all, optional search/limit/page_token), 'read' (metadata, capabilities, and HTML or specific file path; pass saveTo to save locally), 'list_files' (files and SHA-256 hashes), 'publish' (create a new artifact, start from a type_url, or update an existing url in place from inline content, a local file_path with optional edits, and/or multi-file files map including binary files and null entries to delete files; republishing the same file_path updates the same artifact and checks for outside changes before overwriting), 'pin' / 'unpin' (sidebar pin), 'delete' (permanently removes the artifact; waits for your owner's approval), 'contract' (fetches the live runtime capability guidance or capability .d.ts definitions), 'connectors' (lists this account's claude.ai connectors by displayName for claude.use('mcp')), 'quickstart' / 'list_types' / 'describe_type' (discover and inspect official Artifact types/templates).",
     deferred: true,
     replay: "unsafe",
     parameters: {
@@ -140,13 +282,41 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
       properties: {
         action: {
           type: "string",
-          enum: ["list", "read", "list_files", "publish", "pin", "unpin", "delete", "contract"],
+          enum: [
+            "list",
+            "read",
+            "list_files",
+            "publish",
+            "pin",
+            "unpin",
+            "delete",
+            "contract",
+            "connectors",
+            "list_types",
+            "describe_type",
+            "quickstart",
+          ],
           description: "Artifact operation to perform.",
         },
         url: {
           type: "string",
           description:
-            "Claude artifact URL (https://claude.ai/artifact/... or /code/artifact/<uuid>) or id. Required for read, list_files, pin, unpin, delete, and in-place publish updates.",
+            "Claude artifact URL (https://claude.ai/artifact/[slug-]<id> or /code/artifact/<uuid>) or id. Required for read, list_files, pin, unpin, delete, and updating an artifact this conversation did not publish.",
+        },
+        type_url: {
+          type: "string",
+          description:
+            "Artifact type URL from list_types or quickstart (required for describe_type; pass on publish to create a new artifact from that type).",
+        },
+        type_query: {
+          type: "string",
+          description:
+            "list_types only: case-insensitive filter across type titles and descriptions.",
+        },
+        intent: {
+          type: "string",
+          enum: ["document", "slides", "design", "other"],
+          description: "quickstart only: what is being made (document, slides, design, or other).",
         },
         scope: {
           type: "string",
@@ -175,13 +345,33 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
         },
         file_path: {
           type: "string",
-          description: "publish only: local workspace file path to publish as index.html.",
+          description:
+            "publish only: local workspace file path to publish as index.html. Republishing the same file_path updates the same artifact URL in place.",
+        },
+        edits: {
+          type: "array",
+          description:
+            "publish with file_path only: exact single-occurrence { old_str, new_str } replacements applied in order all-or-none, published, and saved back to file_path on success. Not allowed with type_url or files.",
+          items: {
+            type: "object",
+            required: ["old_str", "new_str"],
+            properties: {
+              old_str: { type: "string" },
+              new_str: { type: "string" },
+            },
+          },
         },
         files: {
           type: "object",
           description:
-            "publish only: map of published relative path -> inline string, { content, contentType? }, or { path } (local workspace file) for multi-file artifacts.",
+            "publish only: map of published relative path -> inline string, { content, contentType? }, { path/from, contentType? } (local file, binary-safe via base64), or null (removes that path when updating an existing artifact).",
           additionalProperties: true,
+        },
+        overwrite_unread: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "publish with files on an existing artifact: published paths this call may replace or remove even if this session has not read or listed them yet.",
         },
         title: {
           type: "string",
@@ -196,7 +386,7 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
         capabilities: {
           type: "object",
           description:
-            "publish only: runtime capabilities map (e.g. { db: {} }). Call action 'contract' first to read the live runtime contract.",
+            "publish only: runtime capabilities map (e.g. { db: {} }). Read the artifact-capabilities skill and call action 'contract' first.",
           additionalProperties: true,
         },
         contract: {
@@ -209,9 +399,9 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
             "contract only: capability name (e.g. 'db') to fetch its TypeScript definitions.",
         },
         base_version: {
-          type: "number",
+          type: "string",
           description:
-            "publish update only: expected live version number; publish is refused if a newer version exists unless force is true.",
+            "publish update only: expected live version string (e.g. '1798113382-e5e1'); checked automatically from session history when omitted.",
         },
         force: {
           type: "boolean",
@@ -241,6 +431,37 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
           ...(num(args, "limit") !== undefined && { limit: num(args, "limit") }),
           ...(str(args, "page_token") !== undefined && { pageToken: str(args, "page_token") }),
         });
+        return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
+      }
+
+      if (action === "connectors") {
+        const result = await host.claudeArtifact({ action: "connectors" });
+        return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
+      }
+
+      if (action === "list_types") {
+        const result = await host.claudeArtifact({
+          action: "list_types",
+          ...(str(args, "type_query") !== undefined && { typeQuery: str(args, "type_query") }),
+        });
+        return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
+      }
+
+      if (action === "describe_type") {
+        const typeUrl = str(args, "type_url");
+        if (typeUrl === undefined) {
+          return err("type_url is required for action 'describe_type'.");
+        }
+        const result = await host.claudeArtifact({ action: "describe_type", typeUrl });
+        return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
+      }
+
+      if (action === "quickstart") {
+        const intent = parseQuickstartIntent(str(args, "intent"));
+        if (intent === undefined) {
+          return err("intent must be one of: document, slides, design, other.");
+        }
+        const result = await host.claudeArtifact({ action: "quickstart", intent });
         return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
       }
 
@@ -275,6 +496,21 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
         if (!result.ok) {
           return err(result.error);
         }
+        const artifactId =
+          typeof result.data["artifact_id"] === "string" ? result.data["artifact_id"] : undefined;
+        const version = readVersionField(result.data);
+        if (artifactId !== undefined) {
+          const session = loadSession();
+          if (version !== undefined) {
+            session.seenVersions[artifactId] = version;
+          }
+          const hashes = extractHashMap(result.data["file_hashes"]);
+          if (Object.keys(hashes).length > 0) {
+            session.seenFiles[artifactId] = { ...(session.seenFiles[artifactId] ?? {}), ...hashes };
+          }
+          delete session.refusedContent[artifactId];
+          saveSession(session);
+        }
         return formatDownloadResult(
           "Claude artifact",
           result.data,
@@ -285,81 +521,307 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
         );
       }
 
-      if (
-        action === "list_files" ||
-        action === "pin" ||
-        action === "unpin" ||
-        action === "delete"
-      ) {
+      if (action === "list_files") {
+        const url = str(args, "url");
+        if (url === undefined) {
+          return err("url is required for action 'list_files'.");
+        }
+        const result = await host.claudeArtifact({ action: "list_files", url });
+        if (!result.ok) {
+          return err(result.error);
+        }
+        const artifactId =
+          typeof result.data["artifact_id"] === "string" ? result.data["artifact_id"] : undefined;
+        if (artifactId !== undefined) {
+          const session = loadSession();
+          const hashes = extractHashMap(result.data["file_hashes"]);
+          if (Object.keys(hashes).length > 0) {
+            session.seenFiles[artifactId] = { ...(session.seenFiles[artifactId] ?? {}), ...hashes };
+            saveSession(session);
+          }
+        }
+        return ok(JSON.stringify(result.data, null, 2));
+      }
+
+      if (action === "pin" || action === "unpin" || action === "delete") {
         const url = str(args, "url");
         if (url === undefined) {
           return err(`url is required for action '${action}'.`);
         }
         const result = await host.claudeArtifact({ action, url });
+        if (result.ok && action === "delete") {
+          const deletedId =
+            typeof result.data["artifact_id"] === "string" ? result.data["artifact_id"] : undefined;
+          if (deletedId !== undefined) {
+            const session = loadSession();
+            delete session.seenVersions[deletedId];
+            delete session.seenFiles[deletedId];
+            delete session.refusedContent[deletedId];
+            for (const [key, id] of Object.entries(session.publishedFiles)) {
+              if (id === deletedId) {
+                delete session.publishedFiles[key];
+              }
+            }
+            saveSession(session);
+          }
+        }
         return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
       }
 
       if (action === "publish") {
+        const typeUrl = str(args, "type_url");
         let content = rawStr(args, "content");
         const filePath = str(args, "file_path");
+        const rawEdits = args["edits"];
         if (content !== undefined && filePath !== undefined) {
           return err("Provide either content or file_path, not both.");
         }
+        if (rawEdits !== undefined && filePath === undefined) {
+          return err("edits requires file_path.");
+        }
+        if (rawEdits !== undefined && (typeUrl !== undefined || args["files"] !== undefined)) {
+          return err("edits cannot be combined with type_url or files.");
+        }
+
+        let editedBytesToSave: Uint8Array | undefined;
+        let primaryFileHash: string | undefined;
         if (filePath !== undefined) {
           const read = await host.readFile(filePath, context, api);
           if ("error" in read) {
             return err(read.error);
           }
           content = new TextDecoder().decode(read.bytes);
+          if (rawEdits !== undefined) {
+            if (!Array.isArray(rawEdits) || rawEdits.length === 0) {
+              return err("edits must be a non-empty array of { old_str, new_str }.");
+            }
+            const parsedEdits: Array<{ oldStr: string; newStr: string }> = [];
+            for (const item of rawEdits) {
+              if (!isJsonObject(item)) {
+                return err("Each entry in edits must be an object with old_str and new_str.");
+              }
+              const oldStr = rawStr(item, "old_str");
+              const newStr = rawStr(item, "new_str");
+              if (oldStr === undefined || newStr === undefined) {
+                return err("Each entry in edits requires string old_str and new_str.");
+              }
+              parsedEdits.push({ oldStr, newStr });
+            }
+            const applied = applyTextEdits(content, parsedEdits);
+            if (!applied.ok) {
+              return err(applied.error);
+            }
+            content = applied.text;
+            editedBytesToSave = new TextEncoder().encode(content);
+            primaryFileHash = await sha256Hex(editedBytesToSave);
+          } else {
+            primaryFileHash = await sha256Hex(read.bytes);
+          }
+        } else if (content !== undefined) {
+          primaryFileHash = await sha256Hex(content);
         }
 
         const files: Array<ClaudeArtifactPublishFile> = [];
+        const writtenFileHashes: Record<string, string> = {};
+        const deletedFilePaths: Array<string> = [];
+        if (primaryFileHash !== undefined) {
+          writtenFileHashes["index.html"] = primaryFileHash;
+        }
         const rawFiles = args["files"];
-        if (rawFiles !== undefined) {
+        if (rawFiles !== undefined && rawFiles !== null) {
           if (!isJsonObject(rawFiles)) {
-            return err("files must be an object mapping published paths to content or { path }.");
+            return err(
+              "files must be an object mapping published paths to content, { path/from }, or null.",
+            );
           }
-          for (const [pubPath, entry] of Object.entries(rawFiles)) {
+          for (const [rawPubPath, entry] of Object.entries(rawFiles)) {
+            const pubPath = normalizePublishedPath(rawPubPath);
+            if (entry === null) {
+              files.push({ path: pubPath, delete: true });
+              deletedFilePaths.push(pubPath);
+              continue;
+            }
             if (typeof entry === "string") {
               files.push({ path: pubPath, content: entry });
+              writtenFileHashes[pubPath] = await sha256Hex(entry);
               continue;
             }
             if (!isJsonObject(entry)) {
               return err(`Invalid entry for files["${pubPath}"].`);
             }
             const inline = rawStr(entry, "content");
-            const localPath = str(entry, "path");
+            const localPath = str(entry, "path") ?? str(entry, "from");
             const contentType = str(entry, "contentType") ?? str(entry, "content_type");
             if (inline !== undefined && localPath !== undefined) {
-              return err(`files["${pubPath}"]: provide either content or path, not both.`);
+              return err(`files["${pubPath}"]: provide either content or path/from, not both.`);
             }
             if (localPath !== undefined) {
               const read = await host.readFile(localPath, context, api);
               if ("error" in read) {
                 return err(read.error);
               }
+              const resolvedType = guessArtifactContentType(pubPath, contentType);
+              const binary = isBinaryArtifactContentType(resolvedType) || hasNulByte(read.bytes);
               files.push({
                 path: pubPath,
-                content: new TextDecoder().decode(read.bytes),
-                ...(contentType !== undefined && { contentType }),
+                content: binary ? bytesToBase64(read.bytes) : new TextDecoder().decode(read.bytes),
+                contentType:
+                  binary && resolvedType.startsWith("text/")
+                    ? "application/octet-stream"
+                    : resolvedType,
               });
+              writtenFileHashes[pubPath] = await sha256Hex(read.bytes);
             } else if (inline !== undefined) {
               files.push({
                 path: pubPath,
                 content: inline,
                 ...(contentType !== undefined && { contentType }),
               });
+              writtenFileHashes[pubPath] = await sha256Hex(inline);
             } else {
-              return err(`files["${pubPath}"] must have content or path.`);
+              return err(`files["${pubPath}"] must have content, path/from, or null.`);
             }
           }
         }
 
-        const baseVersion = num(args, "base_version") ?? str(args, "base_version");
+        const session = loadSession();
+        const fileKey = filePath !== undefined ? normalizeFileKey(filePath) : undefined;
+        let targetUrl = str(args, "url");
+        if (targetUrl === undefined && typeUrl === undefined && fileKey !== undefined) {
+          const rememberedId = session.publishedFiles[fileKey];
+          if (rememberedId !== undefined) {
+            targetUrl = rememberedId;
+          }
+        }
+
+        const force = bool(args, "force") === true;
+        let baseVersion = str(args, "base_version") ?? num(args, "base_version");
+        let targetUuid: string | undefined;
+        if (targetUrl !== undefined) {
+          try {
+            targetUuid = parseClaudeArtifactId(targetUrl);
+          } catch (error) {
+            return err(error instanceof Error ? error.message : String(error));
+          }
+        }
+
+        const proposedDigest = await sha256Hex(
+          JSON.stringify({
+            content: content ?? null,
+            files: files.map((item) =>
+              "delete" in item
+                ? [item.path, null]
+                : [item.path, writtenFileHashes[item.path] ?? item.content],
+            ),
+          }),
+        );
+
+        if (targetUuid !== undefined && !force) {
+          const liveProbe = await host.claudeArtifact({ action: "list_files", url: targetUuid });
+          if (liveProbe.ok) {
+            const liveVersion = readVersionField(liveProbe.data);
+            const liveHashes = extractHashMap(liveProbe.data["file_hashes"]);
+            const seenVersion = session.seenVersions[targetUuid];
+            const explicitMismatch =
+              baseVersion !== undefined &&
+              liveVersion !== undefined &&
+              String(baseVersion) !== liveVersion;
+            const sessionMismatch = liveVersion !== undefined && seenVersion !== liveVersion;
+
+            if (explicitMismatch || sessionMismatch) {
+              const liveRead = await host.claudeArtifact({ action: "read", url: targetUuid });
+              const refreshedHashes = { ...liveHashes };
+              if (liveRead.ok) {
+                Object.assign(refreshedHashes, extractHashMap(liveRead.data["file_hashes"]));
+              }
+              const refreshedVersion =
+                (liveRead.ok ? readVersionField(liveRead.data) : undefined) ?? liveVersion;
+              if (refreshedVersion !== undefined) {
+                session.seenVersions[targetUuid] = refreshedVersion;
+              }
+              if (Object.keys(refreshedHashes).length > 0) {
+                session.seenFiles[targetUuid] = {
+                  ...(session.seenFiles[targetUuid] ?? {}),
+                  ...refreshedHashes,
+                };
+              }
+              session.refusedContent[targetUuid] = proposedDigest;
+              saveSession(session);
+
+              let liveSection = "";
+              if (liveRead.ok && liveRead.file !== undefined) {
+                const decoded = new TextDecoder().decode(liveRead.file.bytes);
+                const snippet =
+                  decoded.length > MAX_INLINE_CHARS
+                    ? `${decoded.slice(0, MAX_INLINE_CHARS)}\n… (truncated; ${liveRead.file.bytes.byteLength} bytes total; call read with saveTo to inspect the rest)`
+                    : decoded;
+                liveSection = `\n\nLive ${liveRead.file.path} (now counted as viewed):\n${snippet}`;
+              }
+              const why = explicitMismatch
+                ? `live version is ${liveVersion}, but base_version was ${String(baseVersion)}`
+                : seenVersion === undefined
+                  ? `this session has not read or published live version ${liveVersion} yet`
+                  : `live version changed from ${seenVersion} to ${liveVersion} outside this session`;
+              return err(
+                `Not published: ${why}. Merge your edits onto the live page below and publish again without resending the exact refused content unchanged (or pass force: true to overwrite).${liveSection}`,
+              );
+            }
+
+            if (session.refusedContent[targetUuid] === proposedDigest) {
+              delete session.refusedContent[targetUuid];
+              saveSession(session);
+              return err(
+                "Not published: this is the exact same content that was just refused. Merge your changes onto the live version instead of resending unchanged (retrying again will send it through).",
+              );
+            }
+
+            if (files.length > 0) {
+              const overwriteUnread = new Set(
+                (strArray(args, "overwrite_unread") ?? []).map(normalizePublishedPath),
+              );
+              const seenMap = session.seenFiles[targetUuid] ?? {};
+              const unread: Array<string> = [];
+              const changed: Array<string> = [];
+              for (const item of files) {
+                const p = normalizePublishedPath(item.path);
+                const liveHash = liveHashes[p];
+                if (liveHash === undefined) {
+                  continue;
+                }
+                const seenHash = seenMap[p];
+                if (seenHash === undefined) {
+                  if (!overwriteUnread.has(p)) {
+                    unread.push(p);
+                  }
+                } else if (seenHash !== liveHash) {
+                  changed.push(p);
+                }
+              }
+              if (changed.length > 0 || unread.length > 0) {
+                const parts: Array<string> = [];
+                if (changed.length > 0) {
+                  parts.push(`changed on the live artifact since last read: ${changed.join(", ")}`);
+                }
+                if (unread.length > 0) {
+                  parts.push(
+                    `already on the live artifact and unread in this session: ${unread.join(", ")} (read them first or pass overwrite_unread)`,
+                  );
+                }
+                return err(`Not published: ${parts.join("; ")}.`);
+              }
+            }
+
+            if (baseVersion === undefined && liveVersion !== undefined) {
+              baseVersion = liveVersion;
+            }
+          }
+        }
+
         const capabilities = isJsonObject(args["capabilities"]) ? args["capabilities"] : undefined;
         const result = await host.claudeArtifact({
           action: "publish",
-          ...(str(args, "url") !== undefined && { url: str(args, "url") }),
+          ...(targetUrl !== undefined && { url: targetUrl }),
+          ...(typeUrl !== undefined && { typeUrl }),
           ...(content !== undefined && { content }),
           ...(files.length > 0 && { files }),
           ...(str(args, "title") !== undefined && { title: str(args, "title") }),
@@ -369,10 +831,45 @@ export function claudeArtifactsExtension(host: ArtifactToolHost): Extension {
           ...(capabilities !== undefined && { capabilities }),
           ...(str(args, "contract") !== undefined && { contract: str(args, "contract") }),
           ...(baseVersion !== undefined && { baseVersion }),
-          ...(bool(args, "force") !== undefined && { force: bool(args, "force") }),
+          ...(force && { force: true }),
           ...(bool(args, "pin") !== undefined && { pin: bool(args, "pin") }),
         });
-        return result.ok ? ok(JSON.stringify(result.data, null, 2)) : err(result.error);
+        if (!result.ok) {
+          return err(result.error);
+        }
+
+        if (editedBytesToSave !== undefined && filePath !== undefined) {
+          const writeProblem = await host.writeFile(filePath, editedBytesToSave, context);
+          if (writeProblem !== undefined) {
+            return ok(
+              `${JSON.stringify(result.data, null, 2)}\n\nNote: published successfully, but could not save edited file back to ${filePath}: ${writeProblem}`,
+            );
+          }
+        }
+
+        const outId =
+          typeof result.data["artifact_id"] === "string" ? result.data["artifact_id"] : targetUuid;
+        const outVersion = readVersionField(result.data);
+        if (outId !== undefined) {
+          const updatedSession = loadSession();
+          if (fileKey !== undefined && typeUrl === undefined) {
+            updatedSession.publishedFiles[fileKey] = outId;
+          }
+          if (outVersion !== undefined) {
+            updatedSession.seenVersions[outId] = outVersion;
+          }
+          const nextFiles = {
+            ...(updatedSession.seenFiles[outId] ?? {}),
+            ...writtenFileHashes,
+          };
+          for (const removed of deletedFilePaths) {
+            delete nextFiles[removed];
+          }
+          updatedSession.seenFiles[outId] = nextFiles;
+          delete updatedSession.refusedContent[outId];
+          saveSession(updatedSession);
+        }
+        return ok(JSON.stringify(result.data, null, 2));
       }
 
       return err(`Unknown claude_artifact action "${action}".`);

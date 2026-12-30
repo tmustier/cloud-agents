@@ -11,18 +11,25 @@ const TIMEOUT_MS = 60_000;
 
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{22}$/;
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{20,22}$/;
+const SLUG_BASE58_RE = /(?:^|-)([1-9A-HJ-NP-Za-km-z]{20,22})$/;
 const CONTRACT_RE = /^(?:latest|(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,5}))$/;
 const CAPABILITY_RE = /^[a-z][a-z0-9]{0,23}$/;
 
 export type ClaudeArtifactScope = "mine" | "shared" | "all";
 export type ClaudeArtifactDbOp = "list" | "get" | "query" | "set" | "update" | "delete" | "batch";
+export type ClaudeArtifactQuickstartIntent = "document" | "slides" | "design" | "other";
 
-export type ClaudeArtifactPublishFile = {
-  path: string;
-  content: string;
-  contentType?: string;
-};
+export type ClaudeArtifactPublishFile =
+  | {
+      path: string;
+      content: string;
+      contentType?: string;
+    }
+  | {
+      path: string;
+      delete: true;
+    };
 
 export type ClaudeArtifactDbWrite = {
   op: "set" | "update" | "delete";
@@ -46,6 +53,7 @@ export type ClaudeArtifactCall =
   | {
       action: "publish";
       url?: string;
+      typeUrl?: string;
       content?: string;
       files?: ReadonlyArray<ClaudeArtifactPublishFile>;
       title?: string;
@@ -62,6 +70,10 @@ export type ClaudeArtifactCall =
   | { action: "unpin"; url: string }
   | { action: "delete"; url: string }
   | { action: "contract"; version?: string; capability?: string }
+  | { action: "connectors" }
+  | { action: "list_types"; typeQuery?: string }
+  | { action: "describe_type"; typeUrl: string }
+  | { action: "quickstart"; intent: ClaudeArtifactQuickstartIntent }
   | {
       action: "db";
       url: string;
@@ -95,6 +107,10 @@ export type ClaudeArtifactRpcCall =
           | "unpin"
           | "delete"
           | "contract"
+          | "connectors"
+          | "list_types"
+          | "describe_type"
+          | "quickstart"
           | "comments";
       }
     >
@@ -202,7 +218,7 @@ export function uuidToBase58(uuid: string): string {
   return chars.reverse().join("");
 }
 
-/** Parses a claude.ai/artifact/<base58>, claude.ai/code/artifact/<uuid>, bare base58 id, or bare UUID into a lowercase UUID. */
+/** Parses a claude.ai/artifact/[slug-]<base58>, claude.ai/code/artifact/<uuid>, bare base58 id, or bare UUID into a lowercase UUID. */
 export function parseClaudeArtifactId(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === "") {
@@ -231,11 +247,18 @@ export function parseClaudeArtifactId(raw: string): string {
   if (BASE58_RE.test(id)) {
     return base58ToUuid(id);
   }
+  const slugMatch = SLUG_BASE58_RE.exec(id);
+  if (slugMatch?.[1] !== undefined) {
+    return base58ToUuid(slugMatch[1]);
+  }
   throw new Error(`Unrecognized Claude artifact id "${id}" in "${raw}".`);
 }
 
 export const claudeArtifactUrl = (uuid: string): string =>
   `https://claude.ai/artifact/${uuidToBase58(uuid)}`;
+
+export const claudeArtifactTypeUrl = (uuid: string): string =>
+  `https://claude.ai/code/artifact/${uuid.trim().toLowerCase()}`;
 
 function normalizeArtifactFilePath(raw: string): string {
   const trimmed = raw.trim().replaceAll("\\", "/").replace(/^\/+/, "");
@@ -251,7 +274,7 @@ function normalizeArtifactFilePath(raw: string): string {
   return parts.join("/");
 }
 
-function guessContentType(path: string, explicit?: string): string {
+export function guessArtifactContentType(path: string, explicit?: string): string {
   if (explicit !== undefined && explicit.trim() !== "") {
     return explicit.trim();
   }
@@ -274,9 +297,105 @@ function guessContentType(path: string, explicit?: string): string {
       return "image/svg+xml";
     case "csv":
       return "text/csv";
+    case "xml":
+      return "application/xml";
+    case "png":
+      return "image/png";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "gif":
+      return "image/gif";
+    case "webp":
+      return "image/webp";
+    case "avif":
+      return "image/avif";
+    case "ico":
+      return "image/x-icon";
+    case "pdf":
+      return "application/pdf";
+    case "woff":
+      return "font/woff";
+    case "woff2":
+      return "font/woff2";
+    case "ttf":
+      return "font/ttf";
+    case "otf":
+      return "font/otf";
+    case "mp4":
+      return "video/mp4";
+    case "webm":
+      return "video/webm";
+    case "mp3":
+      return "audio/mpeg";
+    case "wav":
+      return "audio/wav";
+    case "ogg":
+      return "audio/ogg";
+    case "wasm":
+      return "application/wasm";
+    case "zip":
+      return "application/zip";
+    case "bin":
+      return "application/octet-stream";
     default:
       return "text/plain; charset=utf-8";
   }
+}
+
+export function isBinaryArtifactContentType(contentType: string): boolean {
+  const base = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (
+    base.startsWith("text/") ||
+    base === "application/json" ||
+    base === "application/javascript" ||
+    base === "application/xml" ||
+    base === "image/svg+xml" ||
+    base.endsWith("+json") ||
+    base.endsWith("+xml")
+  ) {
+    return false;
+  }
+  return base !== "";
+}
+
+export async function sha256Hex(input: Uint8Array | string): Promise<string> {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export type FileHashMap = Record<string, string>;
+
+function extractFileHashes(files: unknown): FileHashMap {
+  const entries: Array<readonly [string, string]> = [];
+  if (Array.isArray(files)) {
+    for (const row of files) {
+      if (!isJsonObject(row)) {
+        continue;
+      }
+      const path = typeof row["path"] === "string" ? row["path"] : undefined;
+      const sha = typeof row["sha256"] === "string" ? row["sha256"] : undefined;
+      if (path !== undefined && sha !== undefined && sha !== "") {
+        entries.push([path, sha]);
+      }
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+function normalizeTypeRow(row: unknown): JsonObject | undefined {
+  if (!isJsonObject(row)) {
+    return undefined;
+  }
+  const rawId = row["slug"] ?? row["id"] ?? row["uuid"];
+  const id = typeof rawId === "string" && UUID_RE.test(rawId) ? rawId.toLowerCase() : undefined;
+  return {
+    ...row,
+    ...(id !== undefined && { id, type_url: claudeArtifactTypeUrl(id) }),
+  };
 }
 
 function extractTitle(html: string): string | undefined {
@@ -443,7 +562,7 @@ export async function runClaudeArtifact(
       if (response.ok) {
         return {
           path: clean,
-          contentType: response.headers.get("content-type") ?? guessContentType(clean),
+          contentType: response.headers.get("content-type") ?? guessArtifactContentType(clean),
           bytes: new Uint8Array(await response.arrayBuffer()),
         };
       }
@@ -454,6 +573,70 @@ export async function runClaudeArtifact(
       }
     }
     throw new Error(`Artifact file "${clean}" was not found (HTTP ${lastStatus}).`);
+  };
+
+  const fetchFilesManifest = async (
+    uuid: string,
+    version: string,
+    assetToken: string,
+  ): Promise<Record<string, string>> => {
+    const host = contentHost(uuid).replace(/\/+$/, "");
+    const verSeg = encodeURIComponent(version);
+    const tokenQuery = `?__frame_t=${encodeURIComponent(assetToken)}`;
+    try {
+      const response = await doFetch(`${host}/_f/${verSeg}/_files.json${tokenQuery}`, {
+        method: "GET",
+        headers: { "user-agent": USER_AGENT },
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        return {};
+      }
+      const parsed = tryParseJsonObject(await response.text());
+      if (parsed === undefined) {
+        return {};
+      }
+      const hashes = extractFileHashes(parsed["files"]);
+      for (const [key, value] of Object.entries(parsed)) {
+        if (isJsonObject(value) && typeof value["sha256"] === "string" && value["sha256"] !== "") {
+          hashes[key] = value["sha256"];
+        }
+      }
+      return hashes;
+    } catch {
+      return {};
+    }
+  };
+
+  const deployWithRetry = async (payload: JsonObject): Promise<JsonObject> => {
+    const attemptId = crypto.randomUUID();
+    const encoded = JSON.stringify(payload);
+    const send = (resend: boolean) =>
+      request(
+        "POST",
+        `/api/frame/deploy/direct?attempt_id=${encodeURIComponent(attemptId)}${resend ? "&resend=1" : ""}`,
+        {
+          headers: { "content-type": "application/json" },
+          body: encoded,
+        },
+      );
+    let response: Response;
+    try {
+      response = await send(false);
+      if (response.status >= 500) {
+        response = await send(true);
+      }
+    } catch {
+      response = await send(true);
+    }
+    if (!response.ok) {
+      throw new Error(
+        `Claude artifact API answered ${response.status} on POST /api/frame/deploy/direct: ${await readErrorBody(response)}`,
+      );
+    }
+    const text = await response.text();
+    return text.trim() === "" ? { ok: true } : parseJsonObject(text);
   };
 
   try {
@@ -556,15 +739,37 @@ export async function runClaudeArtifact(
           "GET",
           `/api/frame/${uuid}?via=model_read&bk=probe&shared_with=names`,
         );
+        const version =
+          readVersion(boot["ver"]) ??
+          readVersion(boot["version"]) ??
+          (isJsonObject(boot["perm"]) ? readVersion(boot["perm"]["version"]) : undefined);
+        const assetToken =
+          typeof boot["assetToken"] === "string"
+            ? boot["assetToken"]
+            : typeof boot["asset_token"] === "string"
+              ? boot["asset_token"]
+              : undefined;
+        let fileHashes = extractFileHashes(boot["files"]);
+        if (
+          version !== undefined &&
+          assetToken !== undefined &&
+          Object.keys(fileHashes).length === 0
+        ) {
+          fileHashes = {
+            ...(await fetchFilesManifest(uuid, version, assetToken)),
+            ...fileHashes,
+          };
+        }
         return {
           ok: true,
           data: {
             artifact_id: uuid,
             url: claudeArtifactUrl(uuid),
             ...(boot["title"] !== undefined && { title: boot["title"] }),
-            ...(boot["ver"] !== undefined && { version: boot["ver"] }),
+            ...(version !== undefined && { version }),
             ...(boot["perm"] !== undefined && { perm: boot["perm"] }),
             files: boot["files"] ?? [],
+            file_hashes: fileHashes,
           },
         };
       }
@@ -599,6 +804,10 @@ export async function runClaudeArtifact(
             bytes: new TextEncoder().encode(runtime["content"]),
           };
         }
+        const fileHashes = extractFileHashes(boot["files"]);
+        if (file !== undefined) {
+          fileHashes[file.path] = await sha256Hex(file.bytes);
+        }
         return {
           ok: true,
           data: {
@@ -608,6 +817,7 @@ export async function runClaudeArtifact(
             ...(version !== undefined && { version }),
             ...(boot["perm"] !== undefined && { perm: boot["perm"] }),
             files: boot["files"] ?? [],
+            file_hashes: fileHashes,
             ...(runtime?.["capabilities"] !== undefined && {
               capabilities: runtime["capabilities"],
             }),
@@ -621,15 +831,119 @@ export async function runClaudeArtifact(
 
       case "publish": {
         const existingUuid = call.url !== undefined ? parseClaudeArtifactId(call.url) : undefined;
+        const typeUuid =
+          call.typeUrl !== undefined ? parseClaudeArtifactId(call.typeUrl) : undefined;
         const extraFiles = call.files ?? [];
-        const hasIndexInFiles = extraFiles.some(
-          (item) => normalizeArtifactFilePath(item.path) === "index.html",
-        );
-        if (call.content === undefined && !hasIndexInFiles) {
+        const hasDeletions = extraFiles.some((item) => "delete" in item && item.delete);
+        if (hasDeletions && existingUuid === undefined) {
           return {
             ok: false,
             error:
-              "Provide content, file_path, or files containing index.html to publish a Claude artifact.",
+              "A null/delete entry in files removes a file from an existing artifact; a first publish has nothing to remove.",
+          };
+        }
+
+        if (typeUuid !== undefined) {
+          if (existingUuid !== undefined) {
+            return {
+              ok: false,
+              error: "type_url always creates a new artifact; omit url when creating from a type.",
+            };
+          }
+          const created = await requestJson(
+            "POST",
+            `/api/frame/types/${typeUuid}/create?idempotency_key=${encodeURIComponent(crypto.randomUUID())}`,
+            {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                target_type_version: null,
+                ...(call.title !== undefined &&
+                  call.title.trim() !== "" && { title: call.title.trim() }),
+                entrypoint: "mcp",
+              }),
+            },
+          );
+          const rawCreatedId = created["slug"] ?? created["id"];
+          const createdId =
+            typeof rawCreatedId === "string" && UUID_RE.test(rawCreatedId)
+              ? rawCreatedId.toLowerCase()
+              : undefined;
+          let finalDeploy = created;
+          if (createdId !== undefined && (call.content !== undefined || extraFiles.length > 0)) {
+            const patchManifest = Object.fromEntries([
+              ...(call.content !== undefined
+                ? [["index.html", { content: call.content, contentType: "text/html" }] as const]
+                : []),
+              ...extraFiles.map((item) => {
+                const cleanPath = normalizeArtifactFilePath(item.path);
+                return "delete" in item
+                  ? ([cleanPath, null] as const)
+                  : ([
+                      cleanPath,
+                      {
+                        content: item.content,
+                        contentType: guessArtifactContentType(cleanPath, item.contentType),
+                      },
+                    ] as const);
+              }),
+            ]);
+            finalDeploy = await deployWithRetry({
+              slug: createdId,
+              title: call.title?.trim() || "Untitled artifact",
+              publish_context: "print",
+              template: "plain",
+              entrypoint: "mcp",
+              manifest: patchManifest,
+              mode: "patch",
+            });
+          }
+          let pinned: boolean | undefined;
+          let pinError: string | undefined;
+          if (call.pin === true && createdId !== undefined) {
+            try {
+              await requestJson("POST", `/api/frame/favorite/${createdId}`, {
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: "",
+              });
+              pinned = true;
+            } catch (error) {
+              pinned = false;
+              pinError = formatError(error);
+            }
+          }
+          const createdVersion = readVersion(finalDeploy["ver"]) ?? readVersion(created["ver"]);
+          return {
+            ok: true,
+            data: {
+              ...created,
+              ...finalDeploy,
+              ...(createdId !== undefined && {
+                artifact_id: createdId,
+                url: claudeArtifactUrl(createdId),
+              }),
+              ...(createdVersion !== undefined && { version: createdVersion }),
+              type_url: claudeArtifactTypeUrl(typeUuid),
+              updated: false,
+              ...(pinned !== undefined && { pinned }),
+              ...(pinError !== undefined && { pin_error: pinError }),
+            },
+          };
+        }
+
+        const hasIndexInFiles = extraFiles.some(
+          (item) => !("delete" in item) && normalizeArtifactFilePath(item.path) === "index.html",
+        );
+        if (call.content === undefined && !hasIndexInFiles && existingUuid === undefined) {
+          return {
+            ok: false,
+            error:
+              "Provide content, file_path, type_url, or files containing index.html to publish a Claude artifact.",
+          };
+        }
+        if (call.content === undefined && extraFiles.length === 0) {
+          return {
+            ok: false,
+            error: "Provide content, file_path, or files to update a Claude artifact.",
           };
         }
 
@@ -672,8 +986,10 @@ export async function runClaudeArtifact(
 
         const primaryHtml =
           call.content ??
-          extraFiles.find((item) => normalizeArtifactFilePath(item.path) === "index.html")
-            ?.content ??
+          extraFiles.find(
+            (item): item is Extract<ClaudeArtifactPublishFile, { content: string }> =>
+              !("delete" in item) && normalizeArtifactFilePath(item.path) === "index.html",
+          )?.content ??
           "";
         const title = call.title?.trim() || extractTitle(primaryHtml) || "Untitled artifact";
 
@@ -685,18 +1001,20 @@ export async function runClaudeArtifact(
                   : []),
                 ...extraFiles.map((item) => {
                   const cleanPath = normalizeArtifactFilePath(item.path);
-                  return [
-                    cleanPath,
-                    {
-                      content: item.content,
-                      contentType: guessContentType(cleanPath, item.contentType),
-                    },
-                  ] as const;
+                  return "delete" in item
+                    ? ([cleanPath, null] as const)
+                    : ([
+                        cleanPath,
+                        {
+                          content: item.content,
+                          contentType: guessArtifactContentType(cleanPath, item.contentType),
+                        },
+                      ] as const);
                 }),
               ])
             : undefined;
 
-        const payload = {
+        const payload: JsonObject = {
           title,
           publish_context: "print",
           template: "plain",
@@ -709,18 +1027,12 @@ export async function runClaudeArtifact(
           ...(slug !== undefined && { slug }),
           ...(call.baseVersion !== undefined && { baseVersion: call.baseVersion }),
           ...(call.force === true && { force: true }),
-          ...(manifest !== undefined ? { manifest, mode: "replace" } : { content: call.content }),
+          ...(manifest !== undefined
+            ? { manifest, mode: existingUuid !== undefined ? "patch" : "replace" }
+            : { content: call.content ?? "" }),
         };
 
-        const attemptId = crypto.randomUUID();
-        const deployed = await requestJson(
-          "POST",
-          `/api/frame/deploy/direct?attempt_id=${encodeURIComponent(attemptId)}`,
-          {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(payload),
-          },
-        );
+        const deployed = await deployWithRetry(payload);
         const rawOutId = deployed["slug"] ?? deployed["id"] ?? slug;
         const outId =
           typeof rawOutId === "string" && UUID_RE.test(rawOutId)
@@ -740,6 +1052,7 @@ export async function runClaudeArtifact(
             pinError = formatError(error);
           }
         }
+        const deployedVersion = readVersion(deployed["ver"]) ?? readVersion(deployed["version"]);
         return {
           ok: true,
           data: {
@@ -748,6 +1061,7 @@ export async function runClaudeArtifact(
               artifact_id: outId,
               url: claudeArtifactUrl(outId),
             }),
+            ...(deployedVersion !== undefined && { version: deployedVersion }),
             updated: existingUuid !== undefined,
             ...(pinned !== undefined && { pinned }),
             ...(pinError !== undefined && { pin_error: pinError }),
@@ -833,6 +1147,111 @@ export async function runClaudeArtifact(
             version: resolved,
             ...(meta["capabilities"] !== undefined && { capabilities: meta["capabilities"] }),
             prompt: await promptResp.text(),
+          },
+        };
+      }
+
+      case "connectors": {
+        const body = await requestJson("GET", "/v1/mcp_servers?limit=1000", {
+          headers: {
+            "anthropic-beta": "mcp-servers-2025-12-04",
+            "anthropic-version": "2023-06-01",
+          },
+        });
+        const rows = Array.isArray(body["data"]) ? body["data"] : [];
+        const connectors = rows.flatMap((row) => {
+          if (!isJsonObject(row)) {
+            return [];
+          }
+          const displayName =
+            typeof row["display_name"] === "string"
+              ? row["display_name"]
+              : typeof row["name"] === "string"
+                ? row["name"]
+                : undefined;
+          const url = typeof row["url"] === "string" ? row["url"] : undefined;
+          return displayName !== undefined || url !== undefined
+            ? [
+                {
+                  ...(displayName !== undefined && { displayName }),
+                  ...(url !== undefined && { url }),
+                },
+              ]
+            : [];
+        });
+        return { ok: true, data: { connectors } };
+      }
+
+      case "list_types": {
+        const body = await requestJson("GET", "/api/frame/types");
+        const rawTypes = Array.isArray(body["types"])
+          ? body["types"]
+          : Array.isArray(body["artifact_types"])
+            ? body["artifact_types"]
+            : [];
+        let types = rawTypes.flatMap((row) => {
+          const normalized = normalizeTypeRow(row);
+          return normalized !== undefined ? [normalized] : [];
+        });
+        const query = call.typeQuery?.trim().toLowerCase();
+        if (query !== undefined && query !== "") {
+          const words = query.split(/\s+/).filter(Boolean);
+          types = types.filter((item) => {
+            const hay =
+              `${String(item["title"] ?? "")} ${String(item["description"] ?? "")}`.toLowerCase();
+            return words.every((word) => hay.includes(word));
+          });
+        }
+        return { ok: true, data: { artifact_types: types } };
+      }
+
+      case "describe_type": {
+        const typeUuid = parseClaudeArtifactId(call.typeUrl);
+        const body = await requestJson("GET", `/api/frame/types/${typeUuid}`);
+        return {
+          ok: true,
+          data: {
+            artifact_type: {
+              ...body,
+              id: typeUuid,
+              type_url: claudeArtifactTypeUrl(typeUuid),
+            },
+          },
+        };
+      }
+
+      case "quickstart": {
+        const body = await requestJson("GET", "/api/frame/types?scopes=anthropic");
+        const rawTypes = Array.isArray(body["types"])
+          ? body["types"]
+          : Array.isArray(body["artifact_types"])
+            ? body["artifact_types"]
+            : [];
+        const types = rawTypes.flatMap((row) => {
+          const normalized = normalizeTypeRow(row);
+          return normalized !== undefined ? [normalized] : [];
+        });
+        const keywords: Record<ClaudeArtifactQuickstartIntent, ReadonlyArray<string>> = {
+          document: ["doc", "document", "memo", "note", "spec", "report", "write"],
+          slides: ["slide", "deck", "presentation"],
+          design: ["design", "canvas", "system", "brand", "ui", "prototype"],
+          other: [],
+        };
+        const terms = keywords[call.intent];
+        const matching =
+          terms.length === 0
+            ? types
+            : types.filter((item) => {
+                const hay =
+                  `${String(item["title"] ?? "")} ${String(item["description"] ?? "")}`.toLowerCase();
+                return terms.some((term) => hay.includes(term));
+              });
+        return {
+          ok: true,
+          data: {
+            intent: call.intent,
+            matching_types: matching,
+            artifact_types: types,
           },
         };
       }

@@ -1,4 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { sha256Hex } from "../src/claude-artifacts.ts";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 
 type StoredFile = { content: string; contentType: string };
@@ -46,6 +47,62 @@ export async function answerClaudeFrame(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
 
+  if (request.method === "GET" && pathname === "/v1/mcp_servers") {
+    return Response.json({
+      data: [{ display_name: "Linear", url: "https://mcp.linear.app/mcp" }],
+    });
+  }
+
+  if (request.method === "GET" && pathname === "/api/frame/types") {
+    return Response.json({
+      types: [
+        {
+          slug: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          title: "Slides",
+          description: "Interactive presentation deck",
+          scope: "anthropic",
+        },
+        {
+          slug: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          title: "Document",
+          description: "Collaborative document and memo",
+          scope: "anthropic",
+        },
+      ],
+    });
+  }
+
+  const typeCreateMatch = /^\/api\/frame\/types\/([0-9a-f-]+)\/create$/i.exec(pathname);
+  if (request.method === "POST" && typeCreateMatch?.[1] !== undefined) {
+    const body = parseJsonObject(await request.text());
+    const id = crypto.randomUUID();
+    const record: ClaudeArtifactRecord = {
+      id,
+      title: typeof body["title"] === "string" ? body["title"] : "Typed artifact",
+      ver: 1,
+      assetToken: "offline-asset-1",
+      capabilities: {},
+      files: new Map([
+        ["index.html", { content: "<html><body>Typed</body></html>", contentType: "text/html" }],
+      ]),
+      pinned: false,
+      db: new Map<string, StoredDoc>(),
+      comments: [],
+    };
+    claudeArtifacts.set(id, record);
+    return Response.json({ slug: id, ver: 1, title: record.title });
+  }
+
+  const typeMatch = /^\/api\/frame\/types\/([0-9a-f-]+)$/i.exec(pathname);
+  if (request.method === "GET" && typeMatch?.[1] !== undefined) {
+    return Response.json({
+      slug: typeMatch[1].toLowerCase(),
+      title: "Slides",
+      description: "Interactive presentation deck",
+      instructions: "Edit slides.json",
+    });
+  }
+
   if (request.method === "GET" && pathname === "/api/frame/contract/latest") {
     return Response.json({ version: "0.2.99", capabilities: ["db", "files", "download"] });
   }
@@ -80,10 +137,15 @@ export async function answerClaudeFrame(request: Request): Promise<Response> {
       typeof body["slug"] === "string" && body["slug"] !== "" ? body["slug"] : crypto.randomUUID();
     const existing = claudeArtifacts.get(id);
     const ver = (existing?.ver ?? 0) + 1;
-    const files = new Map<string, { content: string; contentType: string }>();
+    const isPatch = body["mode"] === "patch" && existing !== undefined;
+    const files = isPatch
+      ? new Map<string, { content: string; contentType: string }>(existing.files)
+      : new Map<string, { content: string; contentType: string }>();
     if (isJsonObject(body["manifest"])) {
       for (const [path, raw] of Object.entries(body["manifest"])) {
-        if (isJsonObject(raw) && typeof raw["content"] === "string") {
+        if (raw === null) {
+          files.delete(path);
+        } else if (isJsonObject(raw) && typeof raw["content"] === "string") {
           files.set(path, {
             content: raw["content"],
             contentType: typeof raw["contentType"] === "string" ? raw["contentType"] : "text/plain",
@@ -242,10 +304,13 @@ export async function answerClaudeFrame(request: Request): Promise<Response> {
       ver: record.ver,
       perm: { role: "owner", mode: "owner" },
       assetToken: record.assetToken,
-      files: [...record.files.entries()].map(([path, f]) => ({
-        path,
-        size: f.content.length,
-      })),
+      files: await Promise.all(
+        [...record.files.entries()].map(async ([path, f]) => ({
+          path,
+          size: f.content.length,
+          sha256: await sha256Hex(f.content),
+        })),
+      ),
     });
   }
 

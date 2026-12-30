@@ -43,7 +43,7 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       }
       return answerCodex(request);
     case "api.anthropic.com":
-      if (pathname.startsWith("/api/frame/")) {
+      if (pathname.startsWith("/api/frame/") || pathname === "/v1/mcp_servers") {
         return answerClaudeFrame(request);
       }
       return request.headers.get("authorization")?.includes("-lent-") === true
