@@ -303,6 +303,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           deletes: (worker) => {
             deletedCopy = worker;
           },
+          ...(this.env.VISITS_D1_ID !== "" && {
+            protectedD1Ids: new Set([this.env.VISITS_D1_ID]),
+          }),
           allowProtectedLogs: async () => {
             const protectedRepos = this.#protectedRepos();
             if (protectedRepos.length === 0) {

@@ -338,12 +338,12 @@ describe("Cloudflare test copy deployments", () => {
   });
 
   it("lets agents deploy, change and delete the owner's other Workers, but not reach into cloud-agents", async () => {
-    const other = "workers/scripts/how-i-ai";
+    const other = "workers/scripts/other-app";
     const metadata = {
       main_module: "index.js",
       bindings: [
         { name: "DB", type: "d1", id: "x" },
-        { name: "MEDIA", type: "r2_bucket", bucket_name: "how-i-ai-media" },
+        { name: "MEDIA", type: "r2_bucket", bucket_name: "other-app-media" },
       ],
     };
     const request = await allowed("PUT", other, upload(metadata));
@@ -532,7 +532,7 @@ describe("Cloudflare test copy deployments", () => {
       .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents" } }))
       .mockResolvedValueOnce(Response.json({ result: { name: `${worker}-agent` } }))
       .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-jobs" } }))
-      .mockResolvedValueOnce(Response.json({ result: { name: "how-i-ai" } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: "other-app" } }))
       .mockResolvedValueOnce(Response.json({ result: { name: "recipes-app" } }))
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
     vi.stubGlobal("fetch", read);
@@ -645,20 +645,25 @@ describe("Cloudflare test copy deployments", () => {
       JSON.stringify({
         parameters: {
           filters: [
-            { key: "$metadata.service", operation: "eq", type: "string", value: "how-i-ai" },
+            { key: "$metadata.service", operation: "eq", type: "string", value: "other-app" },
           ],
         },
       }),
     );
-    await refused(
-      "PUT",
-      "workers/scripts/other",
-      upload({
-        main_module: "index.js",
-        bindings: [{ name: "VISITS", type: "d1", id: "00000000-0000-4000-8000-000000000006" }],
+    const protectedD1 = await cloudflareRequest(
+      new Request(`${root}workers/scripts/other`, {
+        method: "PUT",
+        body: upload({
+          main_module: "index.js",
+          bindings: [{ name: "VISITS", type: "d1", id: "11111111-1111-1111-1111-111111111111" }],
+        }),
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
       }),
-      "VISITS",
+      account,
+      "test-token",
+      { protectedD1Ids: new Set(["11111111-1111-1111-1111-111111111111"]) },
     );
+    expect("status" in protectedD1 && protectedD1.status).toBe(403);
   });
 
   it("prevents another agent from overwriting an owned test copy, while allowing stale e2e cleanup", async () => {

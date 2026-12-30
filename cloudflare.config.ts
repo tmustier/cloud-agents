@@ -131,6 +131,7 @@ export default defineConfig({
       MAP_TILE_LIGHT_URL: bindings.text(process.env["MAP_TILE_LIGHT_URL"] ?? ""),
       MAP_TILE_DARK_URL: bindings.text(process.env["MAP_TILE_DARK_URL"] ?? ""),
       MAP_TILE_ATTRIBUTION: bindings.text(process.env["MAP_TILE_ATTRIBUTION"] ?? ""),
+      VISITS_D1_ID: bindings.text(visitsD1Id),
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
       // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
       SANDBOX_INSTANCE: bindings.text(live ? "compact" : "basic"),

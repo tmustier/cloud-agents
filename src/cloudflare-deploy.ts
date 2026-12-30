@@ -59,7 +59,12 @@ function isSameBinding(kept: unknown, given: JsonObject): boolean {
 }
 
 // agent-rule (not a user rule): 2026-12-27 — Thomas agreed to isolate production while keeping other Workers manageable.
-async function checkBinding(binding: unknown, worker: string, read: ReadResource): Promise<void> {
+async function checkBinding(
+  binding: unknown,
+  worker: string,
+  read: ReadResource,
+  protectedD1Ids?: ReadonlySet<string>,
+): Promise<void> {
   ensureAllowed(isJsonObject(binding) && typeof binding["name"] === "string", "Invalid binding");
   const type = binding["type"];
   const subject = `Binding ${binding["name"]} (${String(type)})`;
@@ -146,7 +151,7 @@ async function checkBinding(binding: unknown, worker: string, read: ReadResource
           break;
         case "d1":
           ensureAllowed(
-            resourceName(binding["id"]) && !LIVE_D1_IDS.has(binding["id"]),
+            resourceName(binding["id"]) && !(protectedD1Ids?.has(binding["id"]) ?? false),
             `${subject}: invalid or protected D1 ID`,
           );
           fields.push("id");
@@ -212,7 +217,6 @@ function isProtected(name: unknown): boolean {
 }
 
 const LIVE_BUCKETS = new Set(["cloud-agents-files", "cloud-agents-kb"]);
-const LIVE_D1_IDS = new Set(["00000000-0000-4000-8000-000000000006"]);
 // agent-default (not a user rule): 2026-12-30 — matches scripts/e2e-old-copies.mjs 24h cleanup window.
 const STALE_E2E_COPY_MS = 24 * 60 * 60 * 1000;
 
@@ -224,6 +228,7 @@ export type CloudflareRequestOptions = {
   /** Told which test copy a request would delete. */
   deletes?: (worker: string) => void;
   allowProtectedLogs?: () => Promise<boolean>;
+  protectedD1Ids?: ReadonlySet<string>;
 };
 
 function checkReadPath(pathname: string, account: string): void {
@@ -377,6 +382,7 @@ async function checkMetadata(
   worker: string,
   account: string,
   read: ReadResource,
+  protectedD1Ids?: ReadonlySet<string>,
 ): Promise<void> {
   const copy = isTestCopyName(worker);
   const otherFields = [
@@ -438,7 +444,7 @@ async function checkMetadata(
   if (bindings !== undefined) {
     ensureAllowed(Array.isArray(bindings), "Invalid bindings");
     for (const binding of bindings) {
-      await checkBinding(binding, worker, read);
+      await checkBinding(binding, worker, read, protectedD1Ids);
     }
   }
   const keep = metadata["keep_bindings"];
@@ -493,6 +499,7 @@ async function upload(
   account: string,
   part: string,
   read: ReadResource,
+  protectedD1Ids?: ReadonlySet<string>,
 ): Promise<Request> {
   ensureAllowed(
     request.headers.get("content-type")?.startsWith("multipart/form-data;") === true,
@@ -503,7 +510,7 @@ async function upload(
   const value = values[0];
   ensureAllowed(values.length === 1 && value !== undefined, `Expected exactly one ${part} part`);
   const metadata = parseJsonObject(typeof value === "string" ? value : await value.text());
-  await checkMetadata(metadata, worker, account, read);
+  await checkMetadata(metadata, worker, account, read, protectedD1Ids);
   ensureAllowed(
     !isTestCopyName(worker) || part !== "metadata" || metadata["bindings"] !== undefined,
     "Missing bindings",
@@ -585,13 +592,13 @@ async function checkedRequest(
     }
     const action = `${method} ${script?.[2] || "/"}`;
     if (action === "PUT /" || action === "POST /versions" || (!copy && action === "PUT /content")) {
-      return upload(request, worker, account, "metadata", read);
+      return upload(request, worker, account, "metadata", read, options?.protectedD1Ids);
     }
     if (
       action === "PATCH /settings" &&
       request.headers.get("content-type")?.startsWith("multipart/")
     ) {
-      return upload(request, worker, account, "settings", read);
+      return upload(request, worker, account, "settings", read, options?.protectedD1Ids);
     }
     if (
       action === "PATCH /settings" ||
@@ -599,7 +606,7 @@ async function checkedRequest(
       action === "PATCH /bindings"
     ) {
       const metadata = parseJsonObject(await request.text());
-      await checkMetadata(metadata, worker, account, read);
+      await checkMetadata(metadata, worker, account, read, options?.protectedD1Ids);
       return json(metadata);
     }
     if (action === "DELETE /" && copy) {
