@@ -158,9 +158,9 @@ import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
-import { addedConnectorsText, agentCatalog } from "./connector-policy";
+import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
-import type { CatalogTool, Connector } from "./connector-policy";
+import type { CatalogTool, Connector, Gate } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
@@ -1031,7 +1031,8 @@ export class Agent extends DurableObject<Env> {
             async (tool, args, api, context) => {
               const catalogTool = catalogByName.get(tool);
               if (catalogTool !== undefined) {
-                const liveGate = await control.connectorToolGate(
+                const liveGate = await this.#liveConnectorGate(
+                  control,
                   catalogTool.connector,
                   catalogTool.name,
                   catalogTool.read,
@@ -1061,7 +1062,10 @@ export class Agent extends DurableObject<Env> {
                 if (keeping instanceof Error) {
                   return false;
                 }
-                if (!(await control.keepNeedsApproval(agentId, keeping.to))) {
+                const needs = await control
+                  .keepNeedsApproval(agentId, keeping.to)
+                  .catch(() => true);
+                if (!needs) {
                   return false;
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
@@ -5725,6 +5729,25 @@ export class Agent extends DurableObject<Env> {
     return { first: Number(live.run.first), running, partial };
   }
 
+  async #liveConnectorGate(
+    control: ReturnType<typeof exports.Control.getByName>,
+    connectorId: string,
+    name: string,
+    read: boolean,
+  ): Promise<Gate | undefined> {
+    try {
+      return await control.connectorToolGate(connectorId, name, read);
+    } catch {
+      const connector = await control.connector(connectorId);
+      if (connector === undefined) {
+        return undefined;
+      }
+      return mailSend(connector, name) !== undefined
+        ? gate(connector, { name })
+        : gate(connector, { name, annotations: { readOnlyHint: read } });
+    }
+  }
+
   /** Resume a connector's challenge with its answer, not by attempting the original write again. */
   async #callConnector(
     askedTool: CatalogTool,
@@ -5831,7 +5854,7 @@ export class Agent extends DurableObject<Env> {
     };
 
     const control = await this.#control();
-    const liveGate = await control.connectorToolGate(tool.connector, tool.name, tool.read);
+    const liveGate = await this.#liveConnectorGate(control, tool.connector, tool.name, tool.read);
     if (liveGate === undefined) {
       return notRun(
         `The ${tool.connector} connection no longer allows ${tool.name}. Nothing was run.`,

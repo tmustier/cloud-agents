@@ -279,7 +279,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         const token = await this.#control().secret(owner, "cloudflare-deploy");
         const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token, {
           agentId,
-          testCopyOwner: (worker) => this.#control().testCopyOwner(worker),
+          testCopyOwner: (worker) =>
+            this.#control()
+              .testCopyOwner(worker)
+              .catch(() => undefined),
         });
         if ("status" in checked) {
           this.#logEgress({
@@ -589,7 +592,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
         )
       ) {
-        const agentRepo = await this.#control().agentRepo(agentId);
+        const agentRepo = await this.#control()
+          .agentRepo(agentId)
+          .catch(async () => (await this.#control().agent(this.ctx.props.owner, agentId))?.repo);
         // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
         if (
           agentRepo === undefined ||
