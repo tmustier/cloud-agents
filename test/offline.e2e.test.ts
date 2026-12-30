@@ -107,13 +107,22 @@ const LIVE = ":not([inert] *)";
 /** Holds a write to the Worker until the test has seen what showed up without its answer. */
 const holdWrite = (part: string) => `(() => {
   const ask = window.fetch;
+  delete window.resumeWrite;
   window.fetch = async (path, init) => {
     if (init?.method && init.method !== "GET" && String(path).includes(${JSON.stringify(part)})) {
       window.fetch = ask;
-      await new Promise((resume) => { window.resumeWrite = resume; });
+      const fail = await new Promise((resume) => { window.resumeWrite = resume; });
+      if (fail) return Response.json({error: "Try again"}, {status: 400});
     }
     return ask(path, init);
   };
+})()`;
+
+const staysWhilePending = (control: string) => `(async () => {
+  const button = ${control};
+  button.click();
+  await Promise.resolve();
+  return button.isConnected && button.matches(":disabled");
 })()`;
 
 const rowNamed = (text: string) =>
@@ -1061,6 +1070,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     if (PICTURES !== undefined) {
       writeFileSync(join(PICTURES, "sign-in-card.png"), await page.picture());
     }
+    await page.run(holdWrite("/connectors/gmail/sign-in"));
+    await page.run(`(${card}).querySelector(".does button").click()`);
+    await until(`typeof window.resumeWrite === "function"`);
+    expect((await page.run(staysWhilePending(`(${card}).querySelector(".skip")`))).value).toBe(
+      true,
+    );
+    await page.run("window.resumeWrite(true)");
+    await until(`(${card}).querySelector(".skip:enabled") !== null`);
     const press = async (agent: string) =>
       (await worker.api("POST", "/connectors/gmail/sign-in", { agent, for: "send", returns: true }))
         .json;
@@ -1102,6 +1119,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(`${field} === undefined`);
     await to("/settings/connections");
     await until(`${field}?.value === "506-typed-by-hand"`);
+    await page.run(`${field}.form.querySelector('input[type="password"]').focus()`);
+    await page.type("fixture");
+    await page.run(holdWrite("/connectors/gmail/sender"));
+    await page.run(`${field}.form.requestSubmit()`);
+    await until(`typeof window.resumeWrite === "function"`);
+    expect(
+      (await page.run(staysWhilePending(`${field}.form.querySelector(".does .plain")`))).value,
+    ).toBe(true);
+    await page.run("window.resumeWrite(true)");
+    await until(`${field}.form.querySelector(".does .plain:enabled") !== null`);
     await worker.api("DELETE", "/connectors/gmail");
   });
 
@@ -4448,6 +4475,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
         (await page.run(`document.querySelector('${choices} [aria-pressed=true]').innerText`))
           .value,
       ).toBe("Read only");
+      const row = connection("leaves");
+      await press(`${row} [data-risky]`);
+      await page.run(holdWrite("/connectors/leaves"));
+      await press(`${row} .does .does button:first-of-type`);
+      await until(`typeof window.resumeWrite === "function"`);
+      expect(
+        (await page.run(staysWhilePending(`document.querySelector('${row} .does .does .plain')`)))
+          .value,
+      ).toBe(true);
+      await page.run("window.resumeWrite()");
+      await until(`document.querySelector('${row} [data-risky]') !== null`);
     });
   });
 
@@ -4859,7 +4897,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return true;
     })()`);
     await until(`typeof window.resumeWrite === "function"`);
-    expect((await page.run(`(${form}).querySelector(".skip").matches(":disabled")`)).value).toBe(
+    expect((await page.run(staysWhilePending(`(${form}).querySelector(".skip")`))).value).toBe(
       true,
     );
     await page.run("window.resumeWrite()");

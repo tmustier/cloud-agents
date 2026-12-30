@@ -1,16 +1,11 @@
-import {
-  Button,
-  ButtonLink,
-  CopyButton,
-  Input,
-  SegmentedControl,
-} from "@earendil-works/elanor-react";
+import { ButtonLink, CopyButton, Input, SegmentedControl } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
+import { SaveForm } from "./settings-part.tsx";
 
 type Access = ConnectorStatusRow["access"];
 
@@ -85,28 +80,21 @@ function Form({
   onClose?: () => void;
   children: ReactNode;
 }) {
-  const action = useAction();
   return (
-    <form
-      className="fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void action.run(submit);
-      }}
-    >
-      {children}
-      <Notice problem={action.problem} />
-      <div className="does">
-        <Button type="submit" disabled={!isReady || action.pending}>
-          {label}
-        </Button>
-        {onClose !== undefined && (
+    <SaveForm
+      label={label}
+      isReady={isReady}
+      save={submit}
+      beside={
+        onClose !== undefined && (
           <button type="button" className="plain" onClick={onClose}>
             Cancel
           </button>
-        )}
-      </div>
-    </form>
+        )
+      }
+    >
+      {children}
+    </SaveForm>
   );
 }
 
