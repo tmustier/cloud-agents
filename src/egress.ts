@@ -9,6 +9,7 @@ import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { choiceRequest } from "./choices/route";
 import { controlNameForOwner } from "./auth";
 import { cloudflareRequest, deployedTestCopy } from "./cloudflare-deploy";
+import { notSignedIn } from "./connection-problems";
 import { connectorById } from "./connectors";
 import {
   connectEntry,
@@ -117,7 +118,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
     const token = await control.connectorBearer(this.ctx.props.owner, connector.id);
     if (token === undefined) {
-      return new Response(`Connector ${connector.id} is not authenticated`, { status: 401 });
+      return new Response(notSignedIn(connector.id), { status: 401 });
     }
     const retryRequest = connector.auth === "bearer" ? undefined : request.clone();
     const response = await forwardWithBearer(url, request, token);
@@ -131,6 +132,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         await response.body?.cancel();
         return forwardWithBearer(url, retryRequest, refreshed);
       }
+      await response.body?.cancel();
+      return new Response(notSignedIn(connector.id), { status: 401 });
     }
     return response;
   }

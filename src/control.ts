@@ -39,7 +39,7 @@ import { readMailEdit } from "./mail-edit";
 import type { MailEdit } from "./mail-edit";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import { APPS, serviceName } from "./connector-directory";
+import { APPS, accountName, serviceName } from "./connector-directory";
 import {
   connectionFailure,
   describeAccess,
@@ -48,6 +48,7 @@ import {
   readOwnApp,
 } from "./connector-policy";
 import type { ConnectResult, ConnectorStatusRow, OwnApp } from "./connector-policy";
+import type { ConnectionProblem } from "./connection-problems";
 import type { SenderSetup } from "./gmail-sender";
 import { GmailSenders } from "./gmail-senders";
 import type { CatalogTool, Connector } from "./connectors";
@@ -1297,7 +1298,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined) {
       return { error: `There is no connection ${connectorId}. connect_account adds one` };
     }
-    const service = serviceName(connector.service ?? connectorId);
+    const service = accountName(connector);
     const needsApp = purpose === "send" || connector.client !== undefined;
     if (purpose === "send" && !isGmail(connector)) {
       return { error: `Only a connection to Gmail sends, and ${connectorId} is none` };
@@ -1306,7 +1307,9 @@ export class Control extends DurableObject<Env> {
       return { error: `${connectorId} takes an API key, which your owner adds in Settings` };
     }
     const app =
-      purpose === "send" ? this.#senders.appOf(connectorId, true) : this.#ownApp(connector);
+      purpose === "send"
+        ? this.#senders.appOf(connectorId, true)
+        : (this.#ownApp(connector) ?? this.#otherApp(connector));
     if (needsApp && app === undefined) {
       return { error: `${connectorId} needs an app first. connect_account says how` };
     }
@@ -1342,7 +1345,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined || (purpose === "send" && !isGmail(connector))) {
       return { error: `There is no connection to Gmail called ${connectorId}.` };
     }
-    const service = serviceName(connector.service ?? connectorId);
+    const service = accountName(connector);
     const asked = { by, ...(returnsTo !== undefined && { returnsTo }) };
     if (purpose === "send") {
       const started = await this.#senders.connect(connectorId, asked);
@@ -1358,7 +1361,11 @@ export class Control extends DurableObject<Env> {
     if (now?.state === "ready" && !isAgain) {
       return { isConnected: true, service };
     }
-    const started = await this.connectConnector(this.#origin(), connectorId, asked);
+    const started = await this.connectConnector(this.#origin(), connectorId, {
+      ...asked,
+      // agent-default (not a user rule): 2026-12-30 — a second account signs in through the app of the first one.
+      ...(this.#ownApp(connector) === undefined && { app: "other" }),
+    });
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
     }
@@ -1401,7 +1408,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined) {
       return;
     }
-    const service = serviceName(connector.service ?? id);
+    const service = accountName(connector);
     if (problem !== undefined) {
       const { error } = connectionFailure(problem, connector.auth);
       this.#tellSignIn(by, { connector: id, service, problem: error });
@@ -1470,7 +1477,7 @@ export class Control extends DurableObject<Env> {
       if (staleToken !== undefined && current !== undefined && current !== staleToken) {
         return current;
       }
-      return this.connectors.refreshOAuth(connector);
+      return this.connectors.renew(connector, staleToken);
     });
   }
 
@@ -1736,9 +1743,16 @@ export class Control extends DurableObject<Env> {
     const mail = card?.draftJson === undefined ? {} : parseJsonObject(card.draftJson);
     return mail["isOwnSend"] === true && mail["connection"] === connector;
   }
+
   async connectorCatalog(): Promise<Array<CatalogTool>> {
     await this.lifecycle.start();
     return this.connectors.catalog();
+  }
+
+  /** For an `Agent`: which of its owner's connections don't work, and why. */
+  async connectorProblems(): Promise<Array<ConnectionProblem>> {
+    await this.lifecycle.start();
+    return this.connectors.problems();
   }
 
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
