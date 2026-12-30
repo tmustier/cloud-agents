@@ -155,7 +155,7 @@ it("map requests preserve x and y in the provider's order and stop out-of-grid c
           expect(asked).not.toHaveBeenCalled();
           const tile = await api("GET", `${path}/${x}/${y}`);
           expect(tile.status).toBe(200);
-          expect(await tile.text()).toMatch(new RegExp(`/tile/${z}/${y}/${x}$`));
+          expect(await tile.text()).toMatch(new RegExp(`/${z}/${x}/${y}\\.png$`));
           expect(asked).toHaveBeenCalledTimes(1);
         },
       ),
