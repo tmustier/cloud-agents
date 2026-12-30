@@ -87,7 +87,7 @@ export function FileView({
   const { value: file, problem } = useReadFor(
     id,
     () => openFile(id, shared),
-    () => openedLast(id),
+    { stored: () => openedLast(id), immutable: true },
   );
   const saving = useSaving(async () => {
     if (file?.kind === "text" && file.isExcerpt) {
