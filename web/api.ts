@@ -404,9 +404,10 @@ export const api = {
   pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
     change("/push", device),
   pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
-  draft: (key: string, revision: string, next: boolean) =>
+  draft: (key: string, revision: string, next: boolean, signal?: AbortSignal) =>
     read<{ message: Message; revision: string; count: number }>(
       `/drafts/${key}?revision=${encodeURIComponent(revision)}${next ? "&next" : ""}`,
+      signal,
     ),
   keepDraft: (
     key: string,

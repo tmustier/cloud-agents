@@ -544,6 +544,7 @@ export async function newerDraft(
   key: string,
   accepts: () => boolean = () => true,
   next = false,
+  signal?: AbortSignal,
 ): Promise<Message | undefined> {
   if (next) {
     await save(key);
@@ -562,7 +563,8 @@ export async function newerDraft(
   const request = { next };
   reads.set(key, request);
   try {
-    const remote = await api.draft(key, revision, next);
+    const remote = await api.draft(key, revision, next, signal);
+    signal?.throwIfAborted();
     const now = read(key);
     if (
       reads.get(key) !== request ||

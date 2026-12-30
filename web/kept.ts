@@ -22,6 +22,7 @@ import {
   readDeviceSession,
 } from "./owner.ts";
 export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";
 import { usageWithoutAgents, withoutAgents } from "./usage-model.ts";
 
@@ -266,7 +267,7 @@ function persistChatNow(id: string): void {
 }
 
 function schedulePersistChat(id: string): void {
-  if (!hasDevice()) {
+  if (!hasDevice() || !isReading(true)) {
     return;
   }
   clearTimeout(pendingPersist.get(id));
@@ -278,21 +279,12 @@ function schedulePersistChat(id: string): void {
 
 if (typeof document !== "undefined") {
   const flushChats = () => {
-    flushList();
     for (const id of pendingPersist.keys()) {
       persistChatNow(id);
     }
   };
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (document.visibilityState === "hidden") {
-        flushChats();
-      }
-    },
-    { signal: ownerSignal },
-  );
-  window.addEventListener("pagehide", flushChats, { signal: ownerSignal });
+  whileReading(() => flushList);
+  whileReading(() => flushChats, { throughCalls: true });
 }
 
 function ensureBoot(): void {

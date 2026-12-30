@@ -19,6 +19,7 @@ import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { onSecond } from "./seconds.ts";
 import { ownerSignal } from "./owner.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -111,8 +112,13 @@ export function useLasting(isOn: boolean, ms: number): boolean {
     if (!isOn) {
       return undefined;
     }
-    const timer = setTimeout(() => setLasted(true), ms);
-    return () => clearTimeout(timer);
+    return whileReading(
+      () => {
+        const timer = setTimeout(() => setLasted(true), ms);
+        return () => clearTimeout(timer);
+      },
+      { paused: () => setLasted(false) },
+    );
   }, [isOn, ms]);
   return isOn && hasLasted;
 }
@@ -640,143 +646,153 @@ export function useTimeline(id: string) {
   const [chat, setChat] = useState(() => kept(id));
   const currentTimeline = useEffectEvent(() => chat?.timeline);
   const [problem, setProblem] = useState<Problem>();
-  const [fresh, setFresh] = useState(() => isBootedChat(id));
+  const [fresh, setFresh] = useState(() => isReading(true) && isBootedChat(id));
   const [isFromBefore, setFromBefore] = useState(() => chat !== undefined && !fresh);
   const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
-    if (chat !== undefined) {
+    if (chat !== undefined && isReading(true)) {
       keep(id, chat);
     }
   }, [id, chat]);
 
   useEffect(() => {
-    const ended = new AbortController();
-    let attempt = new AbortController();
     let current = currentTimeline();
-    let due: ReturnType<typeof setTimeout> | undefined;
-    let wake = () => {};
-    let warm = claimWarmStream(id, current);
-    const draw = () => {
-      clearTimeout(due);
-      due = undefined;
-      if (current !== undefined && !ended.signal.aborted) {
-        const timeline = current;
-        setChat((before) => chatFrom(timeline, before));
-      }
-    };
-    const state = {
-      heard: 0,
-      started: 0,
-      reopen: () => {
-        if (Date.now() - state.started < REOPEN_GUARD_MS) {
-          return;
+    const followWhileReading = (ended: AbortSignal) => {
+      let attempt = new AbortController();
+      let due: ReturnType<typeof setTimeout> | undefined;
+      let silent: ReturnType<typeof setInterval> | undefined;
+      let wake: (() => void) | undefined;
+      let warm = claimWarmStream(id, current);
+      const draw = () => {
+        clearTimeout(due);
+        due = undefined;
+        if (current !== undefined && !ended.aborted) {
+          const timeline = current;
+          setChat((before) => chatFrom(timeline, before));
         }
-        setFresh(false);
-        attempt.abort(new Error("The link was stale"));
-        wake();
-      },
-    };
-    link.current = state;
-
-    const follow = async () => {
-      const claimed = warm;
-      warm = undefined;
-      attempt = claimed === undefined ? new AbortController() : claimed.controller;
-      const stopWarm = () => attempt.abort(ended.signal.reason);
-      if (claimed !== undefined) {
-        ended.signal.addEventListener("abort", stopWarm, { once: true });
-      }
-      const signal =
-        claimed === undefined ? AbortSignal.any([ended.signal, attempt.signal]) : attempt.signal;
-      const now = Date.now();
-      state.heard = claimed?.startedAt ?? now;
-      state.started = now;
-      const silent = setInterval(() => {
-        if (Date.now() - state.heard > SILENT_MS) {
-          attempt.abort(new Error("The server went silent"));
-        }
-      }, LIST_MS);
-      try {
-        const body =
-          claimed === undefined ? await api.stream(id, signal, current) : await claimed.body;
-        const heard = body.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, controller) {
-              state.heard = Date.now();
-              controller.enqueue(chunk);
-            },
-          }),
-        );
-        let first = true;
-        for await (const event of readTimelineEvents(heard)) {
-          if (first && event.type !== "snapshot") {
-            throw new Error("Missing the opening chat snapshot");
-          }
-          first = false;
-          current = applyTimelineEvent(current, event);
-          if (!current) {
-            throw new Error("The chat resumed from a different entry");
-          }
-          if (event.type === "snapshot") {
-            setProblem(undefined);
-            draw();
-            setFresh(!ended.signal.aborted);
-            setFromBefore(false);
-          } else {
-            due ??= setTimeout(draw, DRAW_MS);
-          }
-        }
-      } finally {
-        clearInterval(silent);
-        ended.signal.removeEventListener("abort", stopWarm);
-        if (!ended.signal.aborted) {
-          setFresh(false);
-        }
-      }
-    };
-
-    if (current === undefined) {
-      void fetchAhead(id).then(() => {
-        const found = kept(id);
-        if (current === undefined && found !== undefined && !ended.signal.aborted) {
-          current = found.timeline;
-          setFromBefore(true);
-          draw();
-        }
-      });
-    }
-    void (async () => {
-      let wait = 500;
-      while (!ended.signal.aborted) {
-        const from = Date.now();
-        try {
-          await follow();
-        } catch (error) {
-          if (ended.signal.aborted) {
+      };
+      const state = {
+        heard: 0,
+        started: 0,
+        reopen: () => {
+          if (Date.now() - state.started < REOPEN_GUARD_MS) {
             return;
           }
-          if (!attempt.signal.aborted) {
-            setProblem(problemOf(error));
+          setFresh(false);
+          attempt.abort(new Error("The link was stale"));
+          wake?.();
+        },
+      };
+      link.current = state;
+
+      const follow = async () => {
+        const claimed = warm;
+        warm = undefined;
+        attempt = claimed === undefined ? new AbortController() : claimed.controller;
+        const { signal } = attempt;
+        const now = Date.now();
+        state.heard = claimed?.startedAt ?? now;
+        state.started = now;
+        silent = setInterval(() => {
+          if (Date.now() - state.heard > SILENT_MS) {
+            attempt.abort(new Error("The server went silent"));
+          }
+        }, LIST_MS);
+        try {
+          const body =
+            claimed === undefined ? await api.stream(id, signal, current) : await claimed.body;
+          const heard = body.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, controller) {
+                state.heard = Date.now();
+                controller.enqueue(chunk);
+              },
+            }),
+            { signal },
+          );
+          let first = true;
+          for await (const event of readTimelineEvents(heard)) {
+            if (signal.aborted || ended.aborted) {
+              return;
+            }
+            if (first && event.type !== "snapshot") {
+              throw new Error("Missing the opening chat snapshot");
+            }
+            first = false;
+            current = applyTimelineEvent(current, event);
+            if (!current) {
+              throw new Error("The chat resumed from a different entry");
+            }
+            if (event.type === "snapshot") {
+              setProblem(undefined);
+              draw();
+              setFresh(true);
+              setFromBefore(false);
+            } else {
+              due ??= setTimeout(draw, DRAW_MS);
+            }
+          }
+        } finally {
+          clearInterval(silent);
+          if (!ended.aborted) {
+            setFresh(false);
           }
         }
-        wait = Date.now() - from > RETRY_MOST_MS ? 500 : Math.min(wait * 2, RETRY_MOST_MS);
-        if (!attempt.signal.aborted) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, wait);
-            wake = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        }
+      };
+
+      if (current === undefined) {
+        void fetchAhead(id).then(() => {
+          const found = kept(id);
+          if (current === undefined && found !== undefined && !ended.aborted) {
+            current = found.timeline;
+            setFromBefore(true);
+            draw();
+          }
+        });
       }
-    })();
-    return () => {
-      ended.abort();
-      warm?.controller.abort();
-      clearTimeout(due);
-      wake();
+      void (async () => {
+        let wait = 500;
+        while (!ended.aborted) {
+          const from = Date.now();
+          try {
+            await follow();
+          } catch (error) {
+            if (!ended.aborted && !attempt.signal.aborted) {
+              setProblem(problemOf(error));
+            }
+          }
+          if (ended.aborted) {
+            return;
+          }
+          wait = Date.now() - from > RETRY_MOST_MS ? 500 : Math.min(wait * 2, RETRY_MOST_MS);
+          if (!attempt.signal.aborted) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, wait);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            });
+          }
+        }
+      })();
+      return () => {
+        link.current = undefined;
+        attempt.abort();
+        clearInterval(silent);
+        clearTimeout(due);
+        wake?.();
+      };
     };
+    return whileReading(followWhileReading, {
+      throughCalls: true,
+      paused(offline) {
+        setFresh(false);
+        if (offline) {
+          setProblem({ text: "You’re offline.", signedOut: false, isConnection: true });
+        }
+      },
+    });
   }, [id]);
 
   useShown(() => {
