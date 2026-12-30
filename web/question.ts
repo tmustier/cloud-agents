@@ -64,7 +64,8 @@ export class Question<T> {
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
-      if (this.#listeners.size === 0 && this.known().problem !== undefined) {
+      const { value, problem } = this.known();
+      if (this.#listeners.size === 0 && value !== undefined && problem !== undefined) {
         this.#tell({ problem: undefined });
       }
     };

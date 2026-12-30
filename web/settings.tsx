@@ -351,7 +351,7 @@ export function Settings({
                 };
               })}
               wrap={(one, drawn) => (
-                <div key={one} className="settings-part" data-part={one}>
+                <div className="settings-part" data-part={one}>
                   {drawn}
                 </div>
               )}

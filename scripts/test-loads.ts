@@ -63,6 +63,7 @@ async function visits(
     `${origin}${path}`,
     size,
     `window.loadOrder = ${order}; ${WATCH}`,
+    false,
   );
   const shows = async (): Promise<Seen> => {
     if (open !== undefined) {

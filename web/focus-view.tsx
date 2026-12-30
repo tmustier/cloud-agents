@@ -44,7 +44,7 @@ import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { poke, Sky } from "./sky.tsx";
-import { useBrief } from "./since-asked.ts";
+import { BRIEF_MS, useBrief, useFirstBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
 
@@ -133,6 +133,7 @@ export function FocusView({
     setChosen(item?.key);
   }
   const at = items.findIndex(({ key }) => key === item?.key);
+  const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
   const going = useRef<Way>(undefined);
   const hasBefore = at > 0;
   const flips: Flips = {
@@ -196,7 +197,7 @@ export function FocusView({
       <NotificationsOffer />
       <div className="deck">
         <Notice problem={problem ?? approvals.problem} />
-        {isReady ? (
+        {isOpen ? (
           <div
             ref={hero}
             className="hero"
@@ -223,7 +224,7 @@ export function FocusView({
         ) : (
           <Loading />
         )}
-        {item !== undefined ? (
+        {item !== undefined && isOpen ? (
           <OffersContext value={isShown}>
             <AgentsContext value={agents}>
               <Card
@@ -241,7 +242,7 @@ export function FocusView({
             </AgentsContext>
           </OffersContext>
         ) : (
-          isReady && (
+          isOpen && (
             <div className="all-clear">
               <h2>All clear</h2>
               <p className="quiet">
@@ -254,7 +255,7 @@ export function FocusView({
           )
         )}
       </div>
-      {items.length > 1 && <Pager items={items} at={at} flips={flips} />}
+      {items.length > 1 && isOpen && <Pager items={items} at={at} flips={flips} />}
       {isShown && <PictureViewer />}
       {isNarrow && (
         <HoldNew
@@ -624,9 +625,6 @@ function What({
 
 /** With what the agent was last asked and what came of it, once that is read. */
 type Briefed = { agent: AgentRow; brief: Brief | undefined };
-
-// agent-default (not a user rule): 2026-12-30 — how long a question waits for what it is about, so that this doesn't push it down.
-const BRIEF_MS = 1000;
 
 /** Stands in for a card's contents until they are read. */
 function WhatCover() {

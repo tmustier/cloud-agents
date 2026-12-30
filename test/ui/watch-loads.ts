@@ -60,7 +60,7 @@ export const WATCH = `(() => {
   };
   const isStandIn = (node) => {
     const element = node instanceof Element ? node : node?.parentElement;
-    return !element || element.closest("[aria-hidden=true]") !== null;
+    return !element || element.closest("[aria-hidden=true]") !== null || element.matches(":has(> [aria-hidden=true]:only-child)");
   };
   new PerformanceObserver((list) => {
     for (const { sources, hadRecentInput, startTime } of list.getEntries()) {

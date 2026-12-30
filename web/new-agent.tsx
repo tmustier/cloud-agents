@@ -351,10 +351,13 @@ export function NewAgent({
               }}
             />
             {choice === undefined || models === undefined ? (
-              <span className="setup-line">
-                <ModelsIcon />
-                <span className="quiet">…</span>
-              </span>
+              <>
+                <span className="setup-line">
+                  <ModelsIcon />
+                  <span className="quiet">…</span>
+                </span>
+                <span className="levels-cover" aria-hidden="true" />
+              </>
             ) : (
               <ModelPicker
                 inCard

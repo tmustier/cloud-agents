@@ -57,13 +57,7 @@ export function ModelsPage({
               },
             ]}
             wrap={(key, drawn) =>
-              key === "providers" ? (
-                <div key={key} className="settings-part">
-                  {drawn}
-                </div>
-              ) : (
-                drawn
-              )
+              key === "providers" ? <div className="settings-part">{drawn}</div> : drawn
             }
           />
         </div>

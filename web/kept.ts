@@ -295,6 +295,10 @@ export function keep(
   }
 }
 
+/** Whether what `kept` has of a chat is as new as its agent's `updatedAt`. */
+export const isKeptCurrent = (id: string, updatedAt: number): boolean =>
+  kept(id) !== undefined && (chatVersions.get(id) ?? 0) >= updatedAt;
+
 /** Reads a chat snapshot ahead of time when missing or stale relative to `updatedAt`; settles once `kept` has it. */
 export async function fetchAhead(
   id: string,

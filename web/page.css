@@ -474,6 +474,7 @@ p.under {
 .usage-body {
   block-size: min(560px, 60dvh);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .usage section > h3 {
@@ -7435,6 +7436,15 @@ button.setup-line:is(:active, [data-popup-open]) {
 .setup > .levels {
   inline-size: auto;
   margin: 2px 8px 8px;
+}
+
+.levels-cover {
+  grid-column: 1 / -1;
+  block-size: 40px;
+  margin: 2px 8px 8px;
+  border-radius: var(--round-full);
+  background: var(--semantic-color-background-fill-secondary-active);
+  opacity: 0.4;
 }
 
 .setup > .levels ~ .levels {

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { ReactNode } from "react";
 import { isSettled } from "./question.ts";
 
@@ -29,15 +30,17 @@ export function InOrder({
   return (
     <>
       {parts.map(({ key, cover, content }, index) =>
-        wrap(
-          key,
-          waiting === -1 || index < waiting ? (
-            content
-          ) : (
-            <div key={key} className="part-cover" aria-hidden="true">
-              {cover}
-            </div>
-          ),
+        waiting === -1 || index < waiting ? (
+          <Fragment key={key}>{wrap(key, content)}</Fragment>
+        ) : (
+          <Fragment key={`${key}, covered`}>
+            {wrap(
+              key,
+              <div className="part-cover" aria-hidden="true">
+                {cover}
+              </div>,
+            )}
+          </Fragment>
         ),
       )}
       {waiting !== -1 && (
