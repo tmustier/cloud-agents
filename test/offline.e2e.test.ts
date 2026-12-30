@@ -3746,9 +3746,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.touch("touchMove", x + step * 25, y + step * 20);
       }
       await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      const gaze = `document.querySelector(".hero .look").style.getPropertyValue("--look-x")`;
+      await until(`${gaze} !== ""`);
       await page.touch("touchEnd");
       await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
       await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect((await page.run(gaze)).value).toBe("");
       expect(
         (
           await page.run(
