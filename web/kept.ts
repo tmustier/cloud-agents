@@ -80,7 +80,7 @@ const chats = new Map<string, KeptChat>();
 const chatVersions = new Map<string, number>();
 type Prefetch = {
   signal: AbortSignal;
-  ahead: Map<string, Promise<void>>;
+  ahead: Map<string, { read: Promise<void>; wanted: Wanted }>;
   wanted: Array<Wanted>;
   fetching: number;
 };
@@ -483,13 +483,22 @@ export async function fetchAhead(
   const { signal, ahead } = prefetch;
   const underway = ahead.get(id);
   if (underway !== undefined) {
-    return underway;
+    const { wanted } = underway;
+    if (
+      updatedAt !== undefined &&
+      (wanted.updatedAt === undefined || wanted.updatedAt < updatedAt)
+    ) {
+      wanted.updatedAt = updatedAt;
+    }
+    wanted.isPersisted ||= isPersisted;
+    return underway.read;
   }
   const existing = kept(id);
   const isCurrent = updatedAt === undefined || (chatVersions.get(id) ?? 0) >= updatedAt;
   if (existing !== undefined && (isCurrent || warm?.id === id)) {
     return undefined;
   }
+  const wanted = { id, updatedAt, isPersisted };
   const read = (async () => {
     try {
       const snapshot = await api.snapshot(
@@ -502,15 +511,18 @@ export async function fetchAhead(
       }
       const timeline = applyTimelineEvent(existing?.timeline, snapshot);
       if (timeline !== undefined) {
-        keep(id, chatFrom(timeline, existing), updatedAt, isPersisted ? "now" : "never");
+        keep(id, chatFrom(timeline, existing), updatedAt, wanted.isPersisted ? "now" : "never");
       }
     } catch {
       // Opening the chat reads it again and shows what is wrong.
     } finally {
       ahead.delete(id);
     }
+    if (!signal.aborted && wanted.updatedAt !== updatedAt) {
+      await fetchAhead(id, wanted.updatedAt, wanted.isPersisted);
+    }
   })();
-  ahead.set(id, read);
+  ahead.set(id, { read, wanted });
   return read;
 }
 
