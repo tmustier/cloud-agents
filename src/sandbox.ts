@@ -440,7 +440,7 @@ export class Sandbox {
   #routine: ReturnType<typeof setTimeout> | undefined;
   /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
-  #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
+  #current: { gen: symbol; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #heldBy: string | undefined;
@@ -1098,9 +1098,10 @@ export class Sandbox {
 
   #connect(): { connection: Connection; env: ExecutionEnv } {
     if (this.#current === undefined) {
-      const gen = ++this.#epoch;
+      const gen = Symbol();
+      const epoch = this.#epoch;
       const connection = new TrackedConnection(
-        { transport: (token, events) => this.#open(gen, token, events) },
+        { transport: (token, events) => this.#open(epoch, token, events) },
         () => {
           if (this.#current?.gen !== gen) {
             return;

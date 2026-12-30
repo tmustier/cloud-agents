@@ -949,6 +949,18 @@ describe("workspace backups", () => {
     expect(r2.size).toBe(0);
   });
 
+  it("keeps preparing the project when Pi connects during a warm start", async () => {
+    const owner = Promise.withResolvers<string>();
+    const { sandbox, state } = setUp({ loadOwner: () => owner.promise });
+    state.project = PROJECT;
+    const start = sandbox.prepare();
+    sandbox.env();
+    owner.resolve("ada");
+    await start;
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
+  });
+
   it("cancels a start suspended in Control when the owner stops the machine", async () => {
     const owner = Promise.withResolvers<string>();
     const { sandbox, state } = setUp({ loadOwner: () => owner.promise });
