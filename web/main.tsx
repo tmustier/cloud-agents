@@ -75,6 +75,7 @@ import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
+import { elementOf } from "./swipe.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
 const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
@@ -159,7 +160,13 @@ function useOpensOnFocus(
     if (readAt === undefined) {
       return undefined;
     }
-    const stay = () => setReadAt(undefined);
+    // Once its owner does something, the page stays where they are, however late the list comes.
+    const stay = (event: Event) => {
+      const onOpening = elementOf(event.target)?.closest("#opening") ?? null;
+      if (onOpening === null) {
+        setReadAt(undefined);
+      }
+    };
     const kinds = ["pointerdown", "keydown", "wheel"];
     for (const kind of kinds) {
       window.addEventListener(kind, stay, { capture: true, passive: true });
