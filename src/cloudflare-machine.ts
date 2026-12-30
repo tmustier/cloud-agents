@@ -43,7 +43,7 @@ function sizeOf(instance: string): InstanceSize {
 export function sandboxInstance(value: string | undefined): SandboxInstance {
   return value && adaptive(value) ? value : (INSTANCES.find((one) => one === value) ?? INSTANCE);
 }
-/** How long the machine waited for its requests to reach Egress, in ms. */
+/** How long the machine waited for its requests to reach Egress, in ms, and whether one got there: `got` or `none`. */
 const NETWORK_WAIT = "/run/sandbox-network-ms";
 /** One line per attempt that failed meanwhile: curl's exit code and the HTTP status, as `6:000`. */
 const NETWORK_FAILS = "/run/sandbox-network-fails";
@@ -55,8 +55,8 @@ const NETWORK_WAIT_S = 60;
  * and about 1 in 500 has none for a minute or more. Waiting here keeps the terminal, Chrome and the first command from
  * starting without a network, and what the attempts met says where they stopped.
  */
-const AWAIT_NETWORK = `begun=$(date +%s%3N); timeout ${NETWORK_WAIT_S} sh -c 'until h=$(curl -so /dev/null -w "%{http_code}" --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}); c=$?; [ $c -eq 0 ] && [ "$h" -ge 200 ] && [ "$h" -lt 300 ]; do echo "$c:$h" >> ${NETWORK_FAILS}; sleep 0.2; done'; echo $(($(date +%s%3N) - begun)) > ${NETWORK_WAIT}`;
-/** The wait, then what its failed attempts met, as `6:000x12 56:000x3`. */
+const AWAIT_NETWORK = `begun=$(date +%s%3N); if timeout ${NETWORK_WAIT_S} sh -c 'until h=$(curl -so /dev/null -w "%{http_code}" --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}); c=$?; [ $c -eq 0 ] && [ "$h" -ge 200 ] && [ "$h" -lt 300 ]; do echo "$c:$h" >> ${NETWORK_FAILS}; sleep 0.2; done'; then network=got; else network=none; fi; echo "$(($(date +%s%3N) - begun)) $network" > ${NETWORK_WAIT}`;
+/** The wait and whether it ended with a network, then what its failed attempts met, as `6:000x12 56:000x3`. */
 const READ_NETWORK_WAIT = `${AWAIT_READY}; cat ${NETWORK_WAIT}; echo; sort ${NETWORK_FAILS} 2>/dev/null | uniq -c | awk '{printf "%s%sx%s", (NR > 1 ? " " : ""), $2, $1}'`;
 /**
  * The machine's first process, which gets every program whose parent has gone. Bash clears those away when they end, where

@@ -216,6 +216,9 @@ export function setUp({
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
     changedWhilePacked: false,
+    /** What each start's wait for its network says, in turn: as `60005 none`, or nothing. */
+    networks: new Array<string>(),
+    destroyedFor: new Array<string>(),
   };
   const run = async (command: string, stdin: ReadableStream | undefined, script?: string) => {
     if (state.scriptRoot && command.includes("/run/schedules/")) {
@@ -271,6 +274,9 @@ export function setUp({
     if (command.startsWith("cat /run/sandbox-image")) {
       return state.image;
     }
+    if (command.includes("/run/sandbox-network-ms")) {
+      return state.networks.shift() ?? "";
+    }
     return "";
   };
   const container = {
@@ -311,6 +317,7 @@ export function setUp({
       return promise;
     },
     destroy: async (reason: string) => {
+      state.destroyedFor.push(reason);
       await state.whileStopping();
       state.lose(reason);
       state.running = false;

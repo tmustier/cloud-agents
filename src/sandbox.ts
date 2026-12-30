@@ -462,13 +462,28 @@ const WORKING_CPU_SHARE = 0.1;
 // agent's last command, so that one spinning by itself does not run all night.
 const BUSY_HOLD_MS = 2 * 60 * 60 * 1000;
 
-/** How long a new machine waited for its network, in ms, and what its failed attempts met meanwhile. */
-export type NetworkWait = { ms: number | undefined; fails: string | undefined };
+/**
+ * How long a new machine waited for its network, in ms, whether a request got through (unknown from a machine started
+ * by code from before it said), and what its failed attempts met meanwhile.
+ */
+export type NetworkWait = {
+  ms: number | undefined;
+  network: "got" | "none" | undefined;
+  fails: string | undefined;
+};
 
-/** What `READ_NETWORK_WAIT` printed: the wait in ms, and the failed attempts' curl codes and statuses, if any. */
+/** What `READ_NETWORK_WAIT` printed: the wait and how it ended, then the failed attempts' curl codes and statuses, if any. */
 export function parseNetworkWait(said: string): NetworkWait {
-  const [ms = "", fails = ""] = said.split("\n");
-  return { ms: Number(ms) || undefined, fails: fails.trim() === "" ? undefined : fails.trim() };
+  const [wait = "", fails] = said
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const [ms = "", network] = wait.split(" ");
+  return {
+    ms: Number(ms) || undefined,
+    network: network === "got" || network === "none" ? network : undefined,
+    fails,
+  };
 }
 
 /** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
@@ -2009,7 +2024,7 @@ CHECK`);
         reason,
         instance: this.#machine.instance,
       });
-      const run = (async () => {
+      const startMachine = async (isReplacement: boolean): Promise<void> => {
         this.#isPrepared = false;
         this.#projectInterrupted = false;
         this.#projectLaunch = undefined;
@@ -2155,6 +2170,26 @@ CHECK`);
             restoreMs = Date.now() - restoring;
           }
         }
+        stage = "network";
+        const wait =
+          this.#machine.networkProbe === undefined
+            ? undefined
+            : await this.#read(this.#machine.networkProbe).then(parseNetworkWait, () => undefined);
+        // Nothing has run on it yet: commands, terminals and Chrome wait for the network too.
+        if (wait?.network === "none" && !isReplacement) {
+          this.#record({
+            event: "sandbox_no_network",
+            startedAt,
+            reason,
+            instance: this.#running,
+            from,
+            machineId: this.#machine.lastStart?.machineId,
+            networkMs: wait.ms,
+            ...(wait.fails !== undefined && { networkFails: wait.fails }),
+          });
+          await this.#machine.destroy("it got no network");
+          return startMachine(true);
+        }
         stage = "profile";
         try {
           await this.#profile.restore();
@@ -2210,14 +2245,7 @@ CHECK`);
                 }),
                 () => ({ failed: true, projectMs: Date.now() - begun }),
               );
-        const network =
-          this.#machine.networkProbe === undefined
-            ? undefined
-            : this.#read(this.#machine.networkProbe).then(
-                (said) => parseNetworkWait(said),
-                () => undefined,
-              );
-        void Promise.all([project, network]).then(([{ failed, projectMs }, wait]) => {
+        void project.then(({ failed, projectMs }) => {
           const totalMs = Date.now() - begun;
           if (failed) {
             this.#record({ event: "sandbox_failed", ...attempt, stage: "project", totalMs });
@@ -2228,6 +2256,8 @@ CHECK`);
             ...attempt,
             totalMs,
             networkMs: wait?.ms,
+            ...(wait?.network !== undefined && { network: wait.network }),
+            ...(isReplacement && { replaced: true }),
             ...(wait?.fails !== undefined && { networkFails: wait.fails }),
             projectMs,
           });
@@ -2235,7 +2265,8 @@ CHECK`);
         if (!isForScript) {
           this.#markUnsaved();
         }
-      })().catch((error: unknown) => {
+      };
+      const run = startMachine(false).catch((error: unknown) => {
         const remote = stage === "prepare" ? undefined : this.#machine.lastStart;
         this.#record({
           event: "sandbox_failed",

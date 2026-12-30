@@ -991,6 +991,33 @@ describe("workspace backups", () => {
     expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 9000 });
   });
 
+  it("puts away a new machine that got no network, and goes on with the next even if it gets none either", async () => {
+    const { sandbox, state } = setUp();
+    state.networks.push("60005 none\n\n28:000x24", "18 got\n\n");
+    const startedAt = Date.now();
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.destroyedFor).toEqual(["it got no network"]);
+    expect(state.starts).toHaveLength(2);
+    expect(state.events).toMatchObject([
+      { event: "sandbox_starting", startedAt },
+      { event: "sandbox_no_network", startedAt, networkMs: 60_005, networkFails: "28:000x24" },
+      { event: "sandbox_started", startedAt, from: "image" },
+      { event: "sandbox_ready", startedAt, network: "got", networkMs: 18, replaced: true },
+    ]);
+
+    await sandbox.stop();
+    state.networks.push("60004 none\n\n", "60006 none\n\n");
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.destroyedFor.filter((why) => why === "it got no network")).toHaveLength(2);
+    expect(state.events.at(-1)).toMatchObject({
+      event: "sandbox_ready",
+      network: "none",
+      replaced: true,
+    });
+  });
+
   it("tracks one attempt per start, separating even same-millisecond retries from shared waits", async () => {
     let reject = true;
     const { sandbox, state } = setUp({
@@ -2055,16 +2082,25 @@ it.runIf(process.platform === "linux" && process.getuid?.() === 0)(
 );
 
 describe("parseNetworkWait", () => {
-  it("reads the wait and what the failed attempts met", () => {
-    expect(parseNetworkWait("60005\n6:000x12 56:000x3")).toEqual({
+  // As the machine prints it: the file ends with a line break, and an echo adds another.
+  it("reads the wait, how it ended and what the failed attempts met", () => {
+    expect(parseNetworkWait("60005 none\n\n6:000x12 56:000x3")).toEqual({
       ms: 60_005,
+      network: "none",
       fails: "6:000x12 56:000x3",
     });
   });
   it("has no failures when every attempt got through", () => {
-    expect(parseNetworkWait("21\n")).toEqual({ ms: 21, fails: undefined });
+    expect(parseNetworkWait("21 got\n\n")).toEqual({ ms: 21, network: "got", fails: undefined });
+  });
+  it("does not know how it ended on a machine started before that was written", () => {
+    expect(parseNetworkWait("13185\n\n56:000x4")).toEqual({
+      ms: 13_185,
+      network: undefined,
+      fails: "56:000x4",
+    });
   });
   it("has no wait when the machine wrote none", () => {
-    expect(parseNetworkWait("")).toEqual({ ms: undefined, fails: undefined });
+    expect(parseNetworkWait("")).toEqual({ ms: undefined, network: undefined, fails: undefined });
   });
 });

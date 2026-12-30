@@ -64,7 +64,14 @@ export function parseUsage(output: string): SandboxUsage {
 type Allocation = { startedAt?: number; allocationUsd?: number };
 
 type Attempt = { startedAt: number; instance: string; reason: WakeReason };
-export type StartStage = "prepare" | "start" | "restore" | "profile" | "launch" | "project";
+export type StartStage =
+  | "prepare"
+  | "start"
+  | "restore"
+  | "network"
+  | "profile"
+  | "launch"
+  | "project";
 
 /** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
 export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvider } & (
@@ -80,6 +87,14 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
     } & Attempt)
   | ({ event: "sandbox_started" } & SandboxStart)
   | ({
+      /** A new machine whose requests reached no Egress for as long as it waited, which is put away for another. */
+      event: "sandbox_no_network";
+      from?: SandboxStart["from"];
+      machineId?: string;
+      networkMs: number | undefined;
+      networkFails?: string;
+    } & Attempt)
+  | ({
       /** How long after a start its project was set up. */
       event: "sandbox_ready";
       from: SandboxStart["from"];
@@ -87,6 +102,10 @@ export type SandboxEvent = { provider?: SandboxProvider; trialArm?: SandboxProvi
       totalMs: number;
       /** How long the machine waited for its requests to reach Egress before it let anything run. */
       networkMs: number | undefined;
+      /** Whether a request got through in the end; missing from machines started before it was said. */
+      network?: "got" | "none";
+      /** It replaced a machine that got no network. */
+      replaced?: boolean;
       /** What its failed attempts met meanwhile: curl's exit code, the HTTP status and how often, as `6:000x12`. */
       networkFails?: string;
       projectMs: number | undefined;
