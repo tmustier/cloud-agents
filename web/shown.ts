@@ -98,30 +98,51 @@ export const askedOf = ({ question, shows, options }: AgentAsk): AskedWith => ({
 });
 
 export type AskedNow = {
-  /** What every question of the chat showed, by its words. */
-  asked: ReadonlyMap<string, AskedWith>;
+  /** What the questions answered in each entry showed at the time. */
+  byAnswer: ReadonlyMap<number, ReadonlyMap<string, AskedWith>>;
   /** The questions that show it themselves: they are open, or their answer has it beside it. */
-  elsewhere: ReadonlySet<string>;
+  elsewhere: ReadonlySet<AskedWith>;
   /** The files that an open question shows. */
   files: ReadonlySet<string>;
 };
 
-export const NONE_ASKED: AskedNow = { asked: new Map(), elsewhere: new Set(), files: new Set() };
+export const NONE_ASKED: AskedNow = { byAnswer: new Map(), elsewhere: new Set(), files: new Set() };
 
 export function askedNow(
   rows: ReadonlyArray<Shown | Turn>,
   open: ReadonlyArray<AgentAsk>,
 ): AskedNow {
-  const answered = rows.flatMap((row) =>
-    row.kind === "message" ? answeredIn(row.text).answered.map(({ question }) => question) : [],
-  );
+  const latest = new Map<string, AskedWith>();
+  const byAnswer = new Map<number, Map<string, AskedWith>>();
+  const elsewhere = new Set<AskedWith>();
+  for (const row of rows) {
+    if (row.kind === "made") {
+      for (const ask of row.asked) {
+        latest.set(ask.question, ask);
+      }
+    } else if (row.kind === "message" && row.agent === undefined) {
+      for (const { question } of answeredIn(row.text).answered) {
+        const ask = latest.get(question);
+        if (ask === undefined) {
+          continue;
+        }
+        const batch = byAnswer.get(row.entry) ?? new Map<string, AskedWith>();
+        batch.set(question, ask);
+        byAnswer.set(row.entry, batch);
+        elsewhere.add(ask);
+        latest.delete(question);
+      }
+    }
+  }
+  for (const { question } of open) {
+    const ask = latest.get(question);
+    if (ask !== undefined) {
+      elsewhere.add(ask);
+    }
+  }
   return {
-    asked: new Map(
-      rows.flatMap((row) =>
-        row.kind === "made" ? row.asked.map((one) => [one.question, one] as const) : [],
-      ),
-    ),
-    elsewhere: new Set([...answered, ...open.map(({ question }) => question)]),
+    byAnswer,
+    elsewhere,
     files: new Set(open.flatMap((ask) => filesIn(askedOf(ask)).map(({ id }) => id))),
   };
 }

@@ -91,11 +91,11 @@ describe("what a question shows", () => {
       { id: 4, role: "assistant", parts: [{ type: "text", text: "Done." }], at: 4 },
     ];
     const rows = withTurns(rowsOf(entries, IDLE, new Map()), false);
-    expect([...askedNow(rows, []).asked.values()]).toMatchObject([
+    expect(rows.flatMap((row) => (row.kind === "made" ? row.asked : []))).toMatchObject([
       { question: "Which?", options: [{ label: "Tabs" }, { label: "Tabs, but small" }] },
     ]);
     const open = askedNow(rows, [ASK]);
-    expect([...open.elsewhere]).toEqual(["Which?"]);
+    expect([...open.elsewhere].map((one) => one.question)).toEqual(["Which?"]);
     expect([...open.files]).toEqual(["tabs", "small"]);
   });
 });

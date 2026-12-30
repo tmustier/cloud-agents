@@ -1,6 +1,10 @@
 import { expect, it } from "vite-plus/test";
+import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { IDLE } from "../src/timeline.ts";
+import type { TimelineEntry } from "../src/timeline.ts";
+import { askedNow, shownFor } from "../web/shown.ts";
 import type { Ask } from "../src/asks.ts";
-import { readAnswers, readAsks, settle, skip } from "../src/asks.ts";
+import { formatShown, readAnswers, readAsks, settle, skip } from "../src/asks.ts";
 import { answeredIn } from "../web/answered.ts";
 import { fc } from "./property.ts";
 
@@ -105,6 +109,88 @@ it("keeps presses on identical re-asks and rejects a whole stale batch after a c
         for (const [i, answer] of batch.entries()) {
           expect(settle(after, [answer]) !== undefined).toBe(i !== at || action === "same");
         }
+      },
+    ),
+  );
+});
+
+it("keeps each choice with the picture it answered even when the same question is asked again", async () => {
+  await fc.assert(
+    fc.property(
+      word,
+      fc.array(fc.constantFrom("Yes", "Yes, later", "skip"), { minLength: 2, maxLength: 6 }),
+      fc.boolean(),
+      (question, replies, running) => {
+        const entries: Array<TimelineEntry> = [];
+        const expected = new Map<number, string>();
+        const skipped: Array<string> = [];
+        for (const [index, reply] of replies.entries()) {
+          const id = entries.length + 1;
+          const callId = `ask${id}`;
+          const options = ["Yes", "Yes, later"].map((label) => ({
+            label,
+            shows: {
+              id: `${label}-${index}`,
+              name: "chart.png",
+              contentType: "image/png",
+              size: 1,
+            },
+          }));
+          const ask = { id: callId, question, options, at: 1 };
+          const text = formatShown([ask]).join("\n");
+          const answer =
+            reply === "skip" ? undefined : settle([ask], [{ id: callId, text: reply }]);
+          entries.push(
+            {
+              id,
+              role: "assistant",
+              parts: [{ type: "tool_call", callId, name: "ask_owner", arguments: {} }],
+              at: 1,
+            },
+            {
+              id: id + 1,
+              role: "tool",
+              parts: [{ type: "tool_result", callId, name: "ask_owner", text, isError: false }],
+              at: 1,
+            },
+            { id: id + 2, role: "assistant", parts: [{ type: "text", text: "Choose." }], at: 1 },
+            {
+              id: id + 3,
+              role: "user",
+              source: "user",
+              parts: [{ type: "text", text: answer?.text ?? "Next" }],
+              at: 1,
+            },
+          );
+          if (reply === "skip") {
+            skipped.push(`Yes-${index}`);
+          } else {
+            expected.set(id + 3, `${reply}-${index}`);
+          }
+        }
+        const rows = withTurns(rowsOf(entries, IDLE), running);
+        const context = askedNow(rows, []);
+        const found = new Map<number, string>();
+        const left: Array<string> = [];
+        for (const row of rows) {
+          if (row.kind === "made") {
+            for (const ask of row.asked) {
+              if (!context.elsewhere.has(ask)) {
+                left.push(ask.options[0]?.shows.id ?? "");
+              }
+            }
+          }
+          if (row.kind !== "message") {
+            continue;
+          }
+          const ask = context.byAnswer.get(row.entry)?.get(question);
+          const choice = answeredIn(row.text).answered[0];
+          if (ask && choice) {
+            found.set(row.entry, shownFor(ask, choice.answer)?.file.id ?? "");
+          }
+        }
+        expect(found).toEqual(expected);
+        expect(left).toEqual(skipped);
       },
     ),
   );
