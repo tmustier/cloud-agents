@@ -61,7 +61,9 @@ async function page(change?: "hooks.ts" | "page.css") {
   const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1]?.split(" ") ?? [];
   expect(files.length).toBeGreaterThan(0);
   expect(files.toSorted()).toEqual(
-    [...sizes.keys()].filter((path) => !path.endsWith(".woff2")).sort(),
+    [...sizes.keys()]
+      .filter((path) => /^\/assets\/[^/]+$/.test(path) && !path.endsWith(".woff2"))
+      .sort(),
   );
   const shell = new Map<string, number>();
   for (const file of files) {

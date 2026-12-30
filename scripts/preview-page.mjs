@@ -2052,10 +2052,8 @@ James Harris, a **cordwainer**, is in the 1841 census with his wife Ann and four
 > The settlement papers name his father once more, but not his trade.
 
 ${"The burial registers were kept by two clerks, and the second one left out ages. That makes the entries after 1819 harder to tell apart, so each is marked with how sure it is.\n\n".repeat(6)}`;
-const TREE_PDF = Buffer.from(
-  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n\u00ff",
-  "latin1",
-);
+const previewFile = (name) => readFileSync(join(import.meta.dirname, "preview-files", name));
+const TREE_PDF = previewFile("family.pdf");
 const shownFile = (path, view) => ({
   type: FILE_VIEW_TYPE,
   body: JSON.stringify({ path, at: now - 6 * MINUTE, ...view }),
@@ -2082,6 +2080,19 @@ for (const [id, file] of [
   ["shown-code", textShown("families/found.csv", FOUND_CSV)],
   ["sent-notes", { type: "text/markdown", name: "What we know so far.md", body: HARRISES }],
   ["sent-tree", { type: "application/pdf", name: "Harris family tree.pdf", body: TREE_PDF }],
+  [
+    "sent-scan",
+    { type: "application/pdf", name: "Register, page 12.pdf", body: previewFile("scan.pdf") },
+  ],
+  [
+    "sent-letter",
+    { type: "application/octet-stream", name: "Family.docx", body: previewFile("family.docx") },
+  ],
+  [
+    "sent-costs",
+    { type: "application/octet-stream", name: "Costs.xlsx", body: previewFile("costs.xlsx") },
+  ],
+  ["sent-zip", { type: "application/zip", name: "Records.zip", body: previewFile("records.zip") }],
   ["sent-found", { type: "text/csv", name: "Everyone found so far.csv", body: FOUND_CSV }],
   [
     "sent-readings",
@@ -2136,6 +2147,10 @@ const SENT = [
   ["photo-apollo", "St Cuthbert's.svg", "image/svg+xml", 39_000, 7],
   ["sent-notes", "What we know so far.md", "text/markdown", 2100, 9],
   ["sent-tree", "Harris family tree.pdf", "application/pdf", 240_000, 12],
+  ["sent-scan", "Register, page 12.pdf", "application/pdf", 30_000, 14],
+  ["sent-letter", "Family.docx", "application/octet-stream", 12_000, 20],
+  ["sent-costs", "Costs.xlsx", "application/octet-stream", 7000, 25],
+  ["sent-zip", "Records.zip", "application/zip", 600, 30],
   ["sent-readings", "readings.json", "application/json", 300, 60],
   ["sent-script", "count.py", "text/plain", 300, 70],
   ["sent-found", "Everyone found so far.csv", "text/csv", 9000, 90],
@@ -3292,6 +3307,7 @@ function sendOne(key, at, to) {
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
   ".css": "text/css",
   ".png": "image/png",
   ".woff2": "font/woff2",
@@ -3347,13 +3363,14 @@ const serve = async (request, response) => {
       const part = partOf(request.headers.range ?? null, whole.length);
       const isPart = typeof part === "object";
       response.writeHead(isPart ? 206 : 200, {
+        "accept-ranges": "bytes",
+        "content-length": isPart ? part.length : whole.length,
         "content-type": type,
         "cache-control": "no-store",
         ...(name !== undefined && {
           "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
         }),
         ...(isPart && {
-          "accept-ranges": "bytes",
           "content-range": `bytes ${part.offset}-${part.offset + part.length - 1}/${whole.length}`,
         }),
       });
