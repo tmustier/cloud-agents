@@ -114,6 +114,9 @@ import {
   alertReceipt,
   alreadyAlerted,
   automaticName,
+  isUnnamed,
+  nameContext,
+  parseTitle,
   failureLine,
   isInputOf,
   judge,
@@ -4196,6 +4199,9 @@ export class Agent extends DurableObject<Env> {
       envelope.files = first.files;
     }
     const receipt = await this.deliver(envelope);
+    if (existing === undefined) {
+      this.ctx.waitUntil(this.#nameByModel(record));
+    }
     return { operationId: receipt.operationId };
   }
 
@@ -5052,6 +5058,43 @@ export class Agent extends DurableObject<Env> {
     const named = { ...record, name: automaticName(text), task: text };
     await this.ctx.storage.put("record", named);
     await this.#controlFor(record.owner).nameAgent(record.owner, record.id, named.name, named.task);
+    await this.#nameByModel(named);
+  }
+
+  /** Has a small model name the agent as its work begins. Without a name from it, the one that judges the run gives one. */
+  async #nameByModel(record: AgentRecord): Promise<void> {
+    const context = isUnnamed(record) ? nameContext(record.task) : undefined;
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const { provider, modelId } = parseModel(record.model);
+      const small = await this.#judgeOf({ provider, model: modelId }, record);
+      const model = small && this.#models.getModel(small.provider, small.id);
+      if (model === undefined) {
+        return;
+      }
+      const message = await this.#models.completeSimple(model, context, {
+        maxTokens: JUDGE_MAX_TOKENS,
+        maxRetries: JUDGE_RETRIES,
+        signal: AbortSignal.timeout(JUDGE_MS),
+      });
+      await this.#bookUsage(model, message.usage);
+      await this.#takeTitle(parseTitle(answerText(message)));
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "not_named", agentId: record.id, error: formatError(error) }),
+      );
+    }
+  }
+
+  /** Names the agent `title`, unless it has a name by now. */
+  async #takeTitle(title: string | undefined): Promise<void> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (title !== undefined && record !== undefined && isUnnamed(record)) {
+      await this.rename(title);
+    }
   }
 
   /** Opens a terminal in this agent's sandbox, waking it. */
@@ -6268,7 +6311,10 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */
-  async #judgeOf(answer: AssistantMessage, record: AgentRecord): Promise<typeof LUNA | undefined> {
+  async #judgeOf(
+    answer: Pick<AssistantMessage, "provider" | "model">,
+    record: AgentRecord,
+  ): Promise<typeof LUNA | undefined> {
     const small = judgeModelFor(answer);
     if (small !== undefined) {
       return small;
@@ -6310,7 +6356,7 @@ export class Agent extends DurableObject<Env> {
             return message;
           },
       {
-        first: record.name === automaticName(record.task) ? record.task : undefined,
+        first: isUnnamed(record) ? record.task : undefined,
         asked: asked.text,
         answer: answer?.text ?? "",
         open,
@@ -6349,10 +6395,7 @@ export class Agent extends DurableObject<Env> {
       const before = asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
       kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
     }
-    const named = await this.ctx.storage.get<AgentRecord>("record");
-    if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
-      await this.rename(title);
-    }
+    await this.#takeTitle(title);
     await this.#report(record);
   }
 

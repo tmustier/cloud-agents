@@ -1,3 +1,4 @@
+import { VisibleImage } from "./pictures.tsx";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -74,9 +75,9 @@ function DesktopPicture({ agent, ...shown }: Shown & { agent: string }) {
   if (view === undefined) {
     return problem === undefined ? <Loading what="desktop" /> : <Notice problem={problem} />;
   }
-  const picture = <img src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
+  const picture = <VisibleImage src={fileUrl(view.picture, shown.shared)} alt="The desktop" />;
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure id={`view-${shown.id}`} className="work-view">
       {shown.shared === undefined ? (
         <button
           type="button"
@@ -170,7 +171,7 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
     </>
   );
   return (
-    <figure id={`view-${shown.id}`} className="view">
+    <figure id={`view-${shown.id}`} className="work-view">
       {view.kind === "changes" ? (
         <button
           type="button"

@@ -1,3 +1,5 @@
+import { EDGE, fluffOf } from "./cloud-shape.ts";
+
 export type SignInEnd = {
   worked: boolean;
   /** What is connected now, or what isn't. */
@@ -30,16 +32,17 @@ const STYLE = `
 :root {
   color-scheme: light dark;
   --text: light-dark(#0d0f22, #fff4ec);
-  --quiet: light-dark(#595c75, #a9abb6);
-  --canvas: light-dark(#fff7ee, #171930);
+  --quiet: light-dark(#545b76, #a9abb6);
+  --canvas: light-dark(#f8fafe, #171930);
   --accent: light-dark(#2b2d58, #f6d9c8);
-  --on-accent: light-dark(#fdeee6, #2b2d58);
-  --cloud: light-dark(#f2c6b0, #f6d9c9);
-  --cloud-paws: light-dark(#dd9c7d, #dba48c);
+  --on-accent: light-dark(#ffffff, #2b2d58);
+  --cloud: light-dark(#ffffff, #f6d9c9);
+  --cloud-edge: light-dark(#b3cbea, #f6d9c9);
+  --cloud-paws: light-dark(#98b8e2, #dba48c);
   --cloud-eyes: #2b2f55;
   --bar: 0px;
 }
-:root[data-worked="false"] { --cloud: light-dark(#e0705c, #e67e6c); --cloud-paws: light-dark(#b9503d, #c25e4d); }
+:root[data-worked="false"] { --cloud: light-dark(#e0705c, #e67e6c); --cloud-edge: var(--cloud); --cloud-paws: light-dark(#b9503d, #c25e4d); }
 * { box-sizing: border-box; }
 html { background: var(--canvas); -webkit-text-size-adjust: 100%; }
 body {
@@ -47,6 +50,7 @@ body {
   display: grid; color: var(--text); font: 17px/1.45 system-ui, sans-serif; overflow-wrap: anywhere;
 }
 main { display: grid; justify-items: center; align-content: center; padding: 48px 0 96px; text-align: center; }
+.fluff { fill: var(--cloud); stroke: var(--cloud-edge); paint-order: stroke; }
 main > svg { inline-size: clamp(120px, 25lvh, 208px); overflow: visible; }
 h1 { margin: 24px 0 0; font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
 main p { max-inline-size: 34ch; margin: 8px 0 0; color: var(--quiet); text-wrap: pretty; }
@@ -121,7 +125,7 @@ const cloud = (worked: boolean, points: boolean): string =>
     points
       ? '<path class="arm" d="M32 46L20 29" fill="none" stroke="var(--cloud-paws)" stroke-width="12" stroke-linecap="round"/>'
       : ""
-  }<g fill="var(--cloud)"><circle cx="50" cy="51" r="21"/><circle cx="28" cy="53" r="13"/><circle cx="37" cy="36" r="13.5"/><circle cx="57" cy="33" r="14"/><circle cx="73" cy="46" r="13"/><circle cx="66" cy="63" r="13"/><circle cx="43" cy="66" r="13"/></g>${worked ? FACE.worked : FACE.failed}</svg>`;
+  }<path class="fluff" d="${fluffOf(EDGE)}" stroke-width="${EDGE}"/>${worked ? FACE.worked : FACE.failed}</svg>`;
 
 const CROSS =
   '<svg class="cross" viewBox="0 0 28 28" role="img" aria-label="✕"><circle cx="14" cy="14" r="12.5"/><path d="M9.5 9.5l9 9M18.5 9.5l-9 9"/></svg>';
