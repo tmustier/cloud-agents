@@ -16,7 +16,6 @@ import type {
   CredentialStore,
   ImageContent,
   Provider,
-  ToolCall,
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
@@ -153,7 +152,7 @@ import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
-import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
+import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -180,6 +179,7 @@ import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
   storedBlock,
+  hasAssistantEntry,
   imageBytes,
   imageData,
   imagesExtension,
@@ -5319,11 +5319,14 @@ export class Agent extends DurableObject<Env> {
         continue;
       }
       const task = await pi.getTask(taskId, BACKGROUND_CONTEXT);
-      const call = await this.#toolCall(callId);
-      if (task?.startedAt !== undefined && call !== undefined) {
+      if (task?.startedAt === undefined || !hasAssistantEntry(task.input)) {
+        continue;
+      }
+      const call = await this.#watchedCall(task.input.assistant, callId);
+      if (call !== undefined) {
         const outputSize = droppedBytes + output.length;
         const { startedAt } = task;
-        running.push({ id: taskId, call: callText(call), startedAt, output, outputSize });
+        running.push({ id: taskId, call, startedAt, output, outputSize });
       }
     }
     const written = live.generation?.message?.content ?? [];
@@ -5671,18 +5674,7 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** A call of the current round. */
-  async #toolCall(callId: string): Promise<ToolCall | undefined> {
-    for await (const { model } of this.#entriesBack()) {
-      const message = model?.find(({ role }) => role === "assistant");
-      if (message?.role === "assistant") {
-        return message.content.find(
-          (part): part is ToolCall => part.type === "toolCall" && part.id === callId,
-        );
-      }
-    }
-    return undefined;
-  }
+  readonly #watchedCall = watchedCalls((entry) => this.#entry(entry));
 
   /**
    * Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. The Antigravity CLI is no

@@ -607,7 +607,7 @@ function mimeTypeOf(data: string): string | undefined {
   return signatures.find(([start]) => data.startsWith(start))?.[1];
 }
 
-function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
+export function hasAssistantEntry(input: unknown): input is { assistant: EntryId } {
   return isJsonObject(input) && input.kind === "model" && typeof input.assistant === "number";
 }
 

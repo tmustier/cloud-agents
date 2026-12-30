@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { parseFinding, Watchdog, WATCHDOG_TIMING } from "../src/watchdog.ts";
+import { parseFinding, watchedCalls, Watchdog, WATCHDOG_TIMING } from "../src/watchdog.ts";
 import type { RunningCall, Watchable, Watched } from "../src/watchdog.ts";
 
 const MINUTE = 60_000;
@@ -280,4 +280,33 @@ it("reads only an answer that begins with a finding", () => {
   expect(parseFinding(" hung - it sleeps")).toMatchObject({ kind: "hung" });
   expect(parseFinding("OK")).toBeUndefined();
   expect(parseFinding("The agent is not STUCK: fine")).toBeUndefined();
+});
+
+it("reads one assistant entry per watched round, not a transcript page for each call on each tick", async () => {
+  const read = vi.fn(async (id: number) => ({
+    model: [
+      {
+        role: "assistant" as const,
+        api: "anthropic-messages",
+        provider: "anthropic",
+        model: "m",
+        usage: USAGE,
+        stopReason: "toolUse" as const,
+        timestamp: 0,
+        content: ["a", "b"].map((key) => ({
+          type: "toolCall" as const,
+          name: "read",
+          id: key,
+          arguments: { path: `${id}-${key}` },
+        })),
+      },
+    ],
+  }));
+  const label = watchedCalls(read);
+  for (let tick = 0; tick < 20; tick++) {
+    expect(await label(9473, "a")).toContain("9473-a");
+    expect(await label(9473, "b")).toContain("9473-b");
+  }
+  expect(await label(9500, "a")).toContain("9500-a");
+  expect(read.mock.calls).toEqual([[9473], [9500]]);
 });
