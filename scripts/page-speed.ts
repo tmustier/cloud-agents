@@ -73,11 +73,21 @@ const until = async (page: ChromePage, expression: string) => {
 };
 const scroll = (selector: string) => async (page: ChromePage) => {
   await page.run(`(async () => {
-    const list = [...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.scrollHeight > one.clientHeight + 200);
+    const selector = ${JSON.stringify(selector)};
+    const list = [...document.querySelectorAll(selector)].find((one) =>
+      one.checkVisibility({visibilityProperty: true}) && one.scrollHeight > one.clientHeight + 200);
+    if (!list) throw new Error("No visible scroller: " + selector);
+    let by = 60;
+    let moved = false;
     for (let at = 0; at < 300; at++) {
-      list.scrollTop += at < 150 ? 60 : -60;
+      const before = list.scrollTop;
+      if (before >= list.scrollHeight - list.clientHeight - 1) by = -60;
+      if (before <= 1) by = 60;
+      list.scrollTop += by;
+      moved ||= before !== list.scrollTop;
       await new Promise(requestAnimationFrame);
     }
+    if (!moved) throw new Error("Scroller did not move: " + selector);
   })()`);
 };
 
@@ -111,6 +121,7 @@ const SCENES = {
     ready: `document.querySelectorAll(".started-row").length === 337`,
     act: idle,
   },
+  "new, idle": { path: "/new", ready: `document.querySelector(".chat .box") !== null`, act: idle },
   "cost, idle": { path: "/cost", act: idle },
   "models, idle": { path: "/settings/models", act: idle },
   "settings, idle": { path: "/settings", act: idle },
@@ -201,6 +212,7 @@ async function measure(scene: string, { path, ready, act, prepare }: Scene): Pro
     await until(page, ready ?? `document.querySelectorAll("button").length > 3`);
     await prepare?.(page);
     await sleep(3000);
+    await until(page, `document.body.innerText.trim().length > 0`);
     await page.slowDown(Number(values.slower));
     await sleep(1000);
     await page.run(`(window.pauses.length = 0, window.asked = {})`);
