@@ -4,7 +4,8 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { BackIcon, ChevronIcon } from "./icons.tsx";
+import { MODELS_PATH } from "../src/page-route.ts";
+import { BackIcon, ChevronIcon, ModelsIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
 import { MakerLogo } from "./maker-logo.tsx";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
@@ -74,6 +75,7 @@ export function ModelPicker({
 }) {
   const { models, value } = picks;
   const chosen = models.find((model) => model.id === value.model);
+  const empty = models.length === 0 && chosen === undefined;
   return (
     <>
       <Picker
@@ -82,8 +84,10 @@ export function ModelPicker({
         className={inCard ? "setup-line" : undefined}
         opener={
           <>
-            {inCard && <MakerLogo provider={providerIn(value.model)} />}
-            <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
+            {inCard && (empty ? <ModelsIcon /> : <MakerLogo provider={providerIn(value.model)} />)}
+            <span className={empty ? "gist quiet" : "gist"}>
+              {empty ? "No model connected" : (chosen?.name ?? modelName(value.model))}
+            </span>
             {picks.saving ? (
               <span className="saving-choice" role="status">
                 Saving…
@@ -100,9 +104,18 @@ export function ModelPicker({
           </>
         }
       >
-        <PlansRead>
-          <Models {...picks} />
-        </PlansRead>
+        {empty ? (
+          <div className="picker-empty">
+            <span>No model providers connected yet.</span>
+            <a href={MODELS_PATH} className="plain">
+              Connect a model under Models
+            </a>
+          </div>
+        ) : (
+          <PlansRead>
+            <Models {...picks} />
+          </PlansRead>
+        )}
       </Picker>
       <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />
     </>

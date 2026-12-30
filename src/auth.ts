@@ -8,6 +8,9 @@ export type AuthPrincipal = {
   owner: string;
   role: UserRole;
   tokenId?: string;
+  sessionId?: string;
+  sessionExpiresAt?: number;
+  authMode?: "token" | "access" | "session";
 };
 
 export type UserRecord = {

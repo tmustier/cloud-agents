@@ -18,6 +18,8 @@ it.each(["ada", "bob"])(
     objects.Directory.getByName.mockReturnValue(directory);
     objects.Control.getByName.mockImplementation((name) => (name === "control" ? ada : bob));
     ada.putCredential("ada", "slack-signing-secret", { type: "api_key", key: SLACK_SECRET });
+    ada.putCredential("ada", "anthropic", { type: "api_key", key: "test" });
+    bob.putCredential("bob", "anthropic", { type: "api_key", key: "test" });
     const second = first === "ada" ? "bob" : "ada";
     for (const owner of [first, second, "disabled"]) {
       directory.upsertUser({ owner, slackUserId: `U${owner}` });

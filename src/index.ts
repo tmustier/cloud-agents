@@ -23,7 +23,22 @@ import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { parseAppBatch } from "./app-events";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelsOf, parseModes, readSettings } from "./models";
+import {
+  DEFAULT_THINKING,
+  defaultModelOf,
+  modelsOf,
+  NO_MODELS_CONFIGURED,
+  parseModes,
+  readSettings,
+  resolveDefaultModel,
+} from "./models";
+import {
+  answerPairingApi,
+  answerPublicPairing,
+  isAccessConfigured,
+  signedInBySessionCookie,
+  wantsHtml,
+} from "./pairing";
 import {
   controlNameForOwner,
   extractBearerToken,
@@ -102,7 +117,7 @@ import {
 import { agentPage } from "./owner-message";
 import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
-import { overdueAnswer, settingsPage } from "./sign-in-page";
+import { overdueAnswer, pairingPage, settingsPage } from "./sign-in-page";
 import { accessTo, attentionFor, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { parseCostSettings } from "./cost-settings";
@@ -378,6 +393,10 @@ export default {
       }
       return handleRunnerConnect(request, env, runnerId);
     }
+    const pairing = await answerPublicPairing(request, url, env, getDirectory);
+    if (pairing !== undefined) {
+      return pairing;
+    }
     const web = webRequest(url, env.PORTAL_DOMAIN !== "");
     if (web !== undefined) {
       return serveWeb(request, env, web);
@@ -390,10 +409,16 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-/** The browser's page and its calls, for the person Cloudflare Access signed in or a holder of an API token. */
+/** The browser's page and its calls, for Cloudflare Access, a paired browser session, or an API token. */
 async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Response> {
-  const principal = (await authenticate(request, env)) ?? (await signedIn(request, env));
+  const principal =
+    (await authenticate(request, env)) ??
+    (await signedIn(request, env)) ??
+    (await signedInBySessionCookie(request, env, getDirectory()));
   if (principal === undefined) {
+    if (web.kind === "page" && !isAccessConfigured(env) && wantsHtml(request)) {
+      return pairingPage("sign-in", 401);
+    }
     return json({ error: "unauthorised" }, 401);
   }
   if (web.kind === "api") {
@@ -599,9 +624,11 @@ async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | und
     emails: env.ACCESS_EMAILS,
   });
   const email = settings === undefined ? undefined : await accessEmail(request, settings);
-  return settings === undefined || email === undefined
-    ? undefined
-    : pagePrincipal(email, await getDirectory().userByEmail(email), settings, env.OWNER);
+  const principal =
+    settings === undefined || email === undefined
+      ? undefined
+      : pagePrincipal(email, await getDirectory().userByEmail(email), settings, env.OWNER);
+  return principal === undefined ? undefined : { ...principal, authMode: "access" };
 }
 
 async function answerApi(
@@ -704,8 +731,15 @@ async function answerApi(
         displayName: user?.displayName ?? owner,
         email: user?.email ?? null,
         slackUserId: user?.slackUserId ?? null,
+        ...(principal.authMode !== undefined && { authMode: principal.authMode }),
         ...(mapTileAttribution !== "" && { mapTileAttribution }),
       });
+    }
+    const pairingApi = await answerPairingApi(request, url, parts, principal, env, directory, () =>
+      readJsonObject(request, "optional"),
+    );
+    if (pairingApi !== undefined) {
+      return pairingApi;
     }
     if (
       request.method === "GET" &&
@@ -1231,7 +1265,7 @@ async function answerApi(
         }
         const told = await control.addPushDevice(
           device,
-          signedInUntil(request),
+          principal.sessionExpiresAt ?? signedInUntil(request),
           body["isQuiet"] !== true,
         );
         return told.kind === "delivered"
@@ -1305,9 +1339,10 @@ async function answerApi(
       }
     }
     if (parts[0] === "models" && request.method === "GET" && parts.length === 1) {
+      const offered = await modelsOf(control, owner);
       return json({
-        default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
-        models: await modelsOf(control, owner),
+        default: defaultModelOf(offered) ?? { model: "", thinking: DEFAULT_THINKING },
+        models: offered,
       });
     }
     if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
@@ -1676,7 +1711,15 @@ async function answerApi(
       if (text.trim() === "" && files.length === 0) {
         return json({ error: "text is required" }, 400);
       }
-      const model = typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL;
+      const explicitModel =
+        typeof body["model"] === "string" && body["model"].trim() !== ""
+          ? body["model"].trim()
+          : undefined;
+      const resolvedModel = explicitModel ?? (await resolveDefaultModel(control, owner))?.model;
+      if (resolvedModel === undefined) {
+        return json({ error: NO_MODELS_CONFIGURED }, 400);
+      }
+      const model = resolvedModel;
       const modes = parseModes(model, body["thinking"], body["speed"]);
       if ("error" in modes) {
         return json(modes, 400);
@@ -1721,6 +1764,10 @@ async function answerApi(
         const body = await readJsonObject(request);
         const task =
           typeof body["task"] === "string" && body["task"].trim() ? body["task"] : undefined;
+        const explicitModel =
+          typeof body["model"] === "string" && body["model"].trim() !== ""
+            ? body["model"].trim()
+            : undefined;
         const spawnInput: Parameters<typeof control.spawnAgent>[0] = {
           owner,
           requester:
@@ -1734,7 +1781,7 @@ async function answerApi(
                 ? PI_SESSION_NAME
                 : automaticName(task),
           task: task ?? PI_SESSION_NAME,
-          model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
+          model: explicitModel ?? "",
           ...(askedIn !== undefined && { startedIn: askedIn }),
         };
         if (body["sandboxProvider"] !== undefined) {
@@ -1830,6 +1877,13 @@ async function answerApi(
         const files = await filesOf(body, control, owner);
         if (files === undefined) {
           return json({ error: "no such file" }, 400);
+        }
+        if (spawnInput.model === "") {
+          const resolved = await resolveDefaultModel(control, owner);
+          if (resolved === undefined) {
+            return json({ error: NO_MODELS_CONFIGURED }, 400);
+          }
+          spawnInput.model = resolved.model;
         }
         if (task === undefined) {
           if (project === undefined || files.length > 0) {
@@ -2573,9 +2627,10 @@ async function authenticate(request: Request, env: Env): Promise<AuthPrincipal |
     env.API_TOKEN !== "" &&
     timingSafeEqualStrings(token, env.API_TOKEN)
   ) {
-    return { owner: env.OWNER, role: "admin" };
+    return { owner: env.OWNER, role: "admin", authMode: "token" };
   }
-  return getDirectory().resolveToken(token);
+  const resolved = await getDirectory().resolveToken(token);
+  return resolved === undefined ? undefined : { ...resolved, authMode: "token" };
 }
 
 function isTimeout(error: unknown): boolean {
@@ -2780,13 +2835,18 @@ async function dispatchSlackMessage(
     return;
   }
 
+  const resolved = await resolveDefaultModel(control, owner);
+  if (resolved === undefined) {
+    await reply(NO_MODELS_CONFIGURED);
+    return;
+  }
   const { record, created } = await keepNew(defaultOwner, {
     owner,
     requester: owner,
     requestId: `slack:${event.channel}:${event.threadTs}`,
     name: automaticName(command.text),
     task: command.text,
-    model: DEFAULT_MODEL,
+    model: resolved.model,
   });
   await startAgent(record, replyTo, { message });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);

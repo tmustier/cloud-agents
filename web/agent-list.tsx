@@ -43,6 +43,7 @@ import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";
 import { NappingCloud, BusyCloud, PosingCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
 import type { Pose } from "./cloud.tsx";
+import { ConnectModelCard } from "./connect-model-card.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { useChatsAhead } from "./chats-ahead.ts";
@@ -417,7 +418,12 @@ function List({
         {saying !== undefined && (
           <Answers saying={saying} agents={agents ?? []} refresh={refresh} />
         )}
-        {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
+        {agents?.length === 0 &&
+          (models?.models.length === 0 ? (
+            <ConnectModelCard compact={!swipes.narrow} />
+          ) : (
+            <p className="quiet pad">No agents yet. Start one with +.</p>
+          ))}
         <FlipScope
           isInSight={isInSight}
           scroller={swipes.scroller}

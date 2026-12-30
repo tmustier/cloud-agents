@@ -8,13 +8,14 @@ import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
+import { ConnectModelCard } from "./connect-model-card.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { answers, keepProfile, keepProject } from "./answers.ts";
 import { isSettled } from "./question.ts";
-import { back, go, MODELS_PATH, toList, useAnswer, useLasting, useNarrow } from "./hooks.ts";
+import { back, go, toList, useAnswer, useLasting, useNarrow } from "./hooks.ts";
 
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
@@ -160,6 +161,7 @@ export function NewAgent({
     last === undefined &&
     (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
   const missing = isFinding && places !== undefined;
+  const hasNoModels = models !== undefined && models.models.length === 0;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   const hasRepo =
     place.kind === "repository" || (place.kind === "project" && place.repo !== undefined);
@@ -227,6 +229,9 @@ export function NewAgent({
     });
   /** Sends each thing in the message where it belongs; gives the one agent it went to, if it is one. */
   const sayIt = async ({ text, files, key, ready, written }: Sent): Promise<string | undefined> => {
+    if (hasNoModels) {
+      throw new Error("Connect a model provider under Models first.");
+    }
     if (choice === undefined) {
       throw new Error("The models are still loading. Try again in a moment.");
     }
@@ -276,6 +281,9 @@ export function NewAgent({
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
+    if (hasNoModels) {
+      throw new Error("Connect a model provider under Models first.");
+    }
     if (missing) {
       throw new Error("Choose a project or No project before starting.");
     }
@@ -376,147 +384,147 @@ export function NewAgent({
         </h1>
       </header>
       <div className="scroll start">
-        {models?.models.length === 0 && (
-          <p>
-            You aren’t signed in to a model provider yet.{" "}
-            <button type="button" className="link" onClick={() => go(MODELS_PATH)}>
-              Sign in to one under Models.
-            </button>
-          </p>
-        )}
-        <Notice problem={problem} retry={again} />
-        {selection.conflict !== undefined && <p role="alert">{selection.conflict}</p>}
-        {selection.conflict === undefined && pickedRunner?.online === false && (
-          <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
-        )}
-        {missing && <p>Choose a project or No project before starting.</p>}
-        <div className="setup-room" data-pending={isPending ? "" : undefined}>
-          <PeekingCloud isOff={busy} />
-          <div
-            inert={busy}
-            className="setup"
-            role="group"
-            aria-label="Where it works, and with what"
-          >
-            <ProjectPicker
-              className="setup-line"
-              places={places}
-              value={place}
-              isFinding={isFinding}
-              onNamed={() => actions.current?.focus()}
-              onChange={pickPlace}
-              onAdded={(project) => {
-                keepProject(project);
-                pickPlace({ kind: "project", id: project.id, name: project.name });
-              }}
-            />
-            {choice === undefined || models === undefined ? (
-              <>
-                <span className="setup-line">
-                  <ModelsIcon />
-                  <span className="quiet">…</span>
-                </span>
-                <span className="levels-cover" aria-hidden="true" />
-              </>
-            ) : (
-              <ModelPicker
-                inCard
-                models={models.models}
-                agents={agents}
-                value={choice}
-                onChange={(next) => pickChoice(models, next)}
-              />
+        {hasNoModels ? (
+          <ConnectModelCard />
+        ) : (
+          <>
+            <Notice problem={problem} retry={again} />
+            {selection.conflict !== undefined && <p role="alert">{selection.conflict}</p>}
+            {selection.conflict === undefined && pickedRunner?.online === false && (
+              <p className="quiet">{pickedRunner.name || pickedRunner.id} is offline right now.</p>
             )}
-            {(place.kind !== "any" || hasRunners) && (
-              <SandboxPicker
-                settings={sandbox}
-                runners={runners}
-                selection={selection}
-                value={machine}
-                onChange={pickMachine}
-              />
-            )}
-            {place.kind !== "any" && runnerTarget !== undefined && (
-              <RunnerFolderPicker
-                className="setup-line cwd-line"
-                runner={pickedRunner}
-                value={cwd}
-                onChange={setCwd}
-              />
-            )}
-            {place.kind !== "any" &&
-              runnerTarget === undefined &&
-              profiles !== undefined &&
-              profiles.length > 0 && (
-                <ProfilePicker
-                  className="setup-line profile-line"
-                  profiles={profiles}
-                  value={profile}
-                  onChange={setProfile}
-                  onAdded={(created) => {
-                    keepProfile(created);
-                    setProfile(created.name);
-                  }}
+            {missing && <p>Choose a project or No project before starting.</p>}
+            <div className="setup-room" data-pending={isPending ? "" : undefined}>
+              <PeekingCloud isOff={busy} />
+              <div
+                inert={busy}
+                className="setup"
+                role="group"
+                aria-label="Where it works, and with what"
+              >
+                <ProjectPicker
+                  className="setup-line"
+                  places={places}
+                  value={place}
+                  isFinding={isFinding}
                   onNamed={() => actions.current?.focus()}
+                  onChange={pickPlace}
+                  onAdded={(project) => {
+                    keepProject(project);
+                    pickPlace({ kind: "project", id: project.id, name: project.name });
+                  }}
                 />
-              )}
-          </div>
-        </div>
+                {choice === undefined || models === undefined ? (
+                  <>
+                    <span className="setup-line">
+                      <ModelsIcon />
+                      <span className="quiet">…</span>
+                    </span>
+                    <span className="levels-cover" aria-hidden="true" />
+                  </>
+                ) : (
+                  <ModelPicker
+                    inCard
+                    models={models.models}
+                    agents={agents}
+                    value={choice}
+                    onChange={(next) => pickChoice(models, next)}
+                  />
+                )}
+                {(place.kind !== "any" || hasRunners) && (
+                  <SandboxPicker
+                    settings={sandbox}
+                    runners={runners}
+                    selection={selection}
+                    value={machine}
+                    onChange={pickMachine}
+                  />
+                )}
+                {place.kind !== "any" && runnerTarget !== undefined && (
+                  <RunnerFolderPicker
+                    className="setup-line cwd-line"
+                    runner={pickedRunner}
+                    value={cwd}
+                    onChange={setCwd}
+                  />
+                )}
+                {place.kind !== "any" &&
+                  runnerTarget === undefined &&
+                  profiles !== undefined &&
+                  profiles.length > 0 && (
+                    <ProfilePicker
+                      className="setup-line profile-line"
+                      profiles={profiles}
+                      value={profile}
+                      onChange={setProfile}
+                      onAdded={(created) => {
+                        keepProfile(created);
+                        setProfile(created.name);
+                      }}
+                      onNamed={() => actions.current?.focus()}
+                    />
+                  )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
-      <MessageBox
-        draft="new"
-        received={checkedStarts ? received : undefined}
-        model={choice?.model}
-        placeholder="Describe a task"
-        focused
-        sendsAtOnce={leaves}
-        actionsRef={actions}
-        send={async (message) => {
-          const from = location.href;
-          const follow = liveCall.handoff();
-          setSending(!leaves);
-          try {
-            if (inCall) {
-              await loadChat();
-            }
-            const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
-            if (!leaves && id !== undefined) {
-              show(id, from, follow);
-            }
-          } catch (error) {
-            if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
-              const failure = problemOf(error);
-              report({
-                ...failure,
-                text: failure.isConnection
-                  ? `${failure.text} Couldn’t confirm whether your task arrived.`
-                  : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${failure.text} What you wrote is back in New agent.`,
-              });
-            }
-            throw error;
-          } finally {
-            setSending(false);
-          }
-        }}
-        onTask={async (text, hear) => {
-          const key = crypto.randomUUID();
-          if (starting.current !== undefined) {
-            const id = await starting.current;
-            const forget = hear(key);
+      {!hasNoModels && (
+        <MessageBox
+          draft="new"
+          received={checkedStarts ? received : undefined}
+          model={choice?.model}
+          placeholder="Describe a task"
+          focused
+          sendsAtOnce={leaves}
+          actionsRef={actions}
+          send={async (message) => {
+            const from = location.href;
+            const follow = liveCall.handoff();
+            setSending(!leaves);
             try {
-              await api.send(id, { text, files: [], steer: true, id: key });
+              if (inCall) {
+                await loadChat();
+              }
+              const id = await (place.kind === "any" ? sayIt(message) : start(message, true));
+              if (!leaves && id !== undefined) {
+                show(id, from, follow);
+              }
             } catch (error) {
-              forget();
+              if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
+                const failure = problemOf(error);
+                report({
+                  ...failure,
+                  text: failure.isConnection
+                    ? `${failure.text} Couldn’t confirm whether your task arrived.`
+                    : `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${failure.text} What you wrote is back in New agent.`,
+                });
+              }
               throw error;
+            } finally {
+              setSending(false);
             }
-            return;
-          }
-          const from = location.href;
-          const follow = liveCall.handoff();
-          const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
-          show(id, from, follow);
-        }}
-      />
+          }}
+          onTask={async (text, hear) => {
+            const key = crypto.randomUUID();
+            if (starting.current !== undefined) {
+              const id = await starting.current;
+              const forget = hear(key);
+              try {
+                await api.send(id, { text, files: [], steer: true, id: key });
+              } catch (error) {
+                forget();
+                throw error;
+              }
+              return;
+            }
+            const from = location.href;
+            const follow = liveCall.handoff();
+            const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
+            show(id, from, follow);
+          }}
+        />
+      )}
       <PictureViewer />
     </section>
   );

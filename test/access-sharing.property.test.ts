@@ -31,6 +31,7 @@ function setup(states: DisposableStack) {
   const directory = new Directory(states.use(temporaryState("directory")), env);
   directory.upsertUser({ owner: "bob" });
   const ada = new Control(own, env);
+  ada.putCredential("ada", "anthropic", { type: "api_key", key: "test" });
   let bob = new Control(other, env);
   const start = vi.fn(() => ({ operationId: "task" }));
   const deliver = vi.fn(() => ({ operationId: "prompt", accepted: true }));

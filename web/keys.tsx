@@ -35,8 +35,10 @@ const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [strin
     keys: [
       ["next", "Next agent in the list"],
       ["previous", "Previous agent"],
+      ["focus", "Open Focus"],
       ["new", "New agent"],
       ["changes", "Show or hide the changes"],
+      ["keys", "Show or hide these keys"],
     ],
   },
   {

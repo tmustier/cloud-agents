@@ -38,13 +38,13 @@ const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
   ],
   [
     "cloudflare-analytics",
-    { label: "Cloudflare costs", about: "Shows what Cloudflare costs under Usage." },
+    { label: "Cloudflare costs", about: "Shows what Cloudflare costs under Cost." },
   ],
   [
     GITHUB_BILLING,
     {
       label: "GitHub billing",
-      about: "Shows what GitHub charges under Usage.",
+      about: "Shows what GitHub charges under Cost.",
       make: NEW_BILLING_TOKEN,
     },
   ],

@@ -146,6 +146,8 @@ const mention = fc.record({
 it("lets the first eligible task claim each Slack thread, including while starts are in flight", async () => {
   const { directory, ada, post, drain } = bridge();
   const bob = new Control(nodeState("owner:bob"), env);
+  ada.putCredential("ada", "anthropic", { type: "api_key", key: "test" });
+  bob.putCredential("bob", "anthropic", { type: "api_key", key: "test" });
   objects.Control.getByName.mockImplementation((name) => (name === "control" ? ada : bob));
   directory.upsertUser({ owner: "bob", slackUserId: "Ubob" });
   directory.upsertUser({ owner: "disabled", slackUserId: "Udisabled" });

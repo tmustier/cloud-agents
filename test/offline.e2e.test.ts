@@ -12303,6 +12303,124 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
     }
   });
+
+  it("pairs a browser via one-time link and backup code, and revokes sessions cleanly", async () => {
+    // Unauthenticated API GET / returns 401 JSON; browser HTML GET / returns 401 sign-in page.
+    const apiRoot = await fetch(`${worker.url}/`);
+    expect(apiRoot.status).toBe(401);
+    expect(apiRoot.headers.get("content-type")).toContain("application/json");
+
+    const htmlRoot = await fetch(`${worker.url}/`, { headers: { accept: "text/html" } });
+    expect(htmlRoot.status).toBe(401);
+    expect(htmlRoot.headers.get("content-type")).toContain("text/html");
+    expect(await htmlRoot.text()).toContain("Sign in to cloud-agents");
+
+    // Mint pairing link + 8-char backup code.
+    const { json: minted } = await worker.api("POST", "/pair", { label: "Offline Phone" });
+    if (!isJsonObject(minted)) {
+      throw new Error("expected pairing object");
+    }
+    const pairUrl = String(minted["pairUrl"]);
+    const backupCode = String(minted["backupCode"]);
+    const token = pairUrl.split("#")[1] ?? "";
+    expect(token.length).toBe(64);
+    expect(backupCode).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+
+    // Redeem in real Chrome via /pair#<token>: fragment is cleared and requires a tap to consume.
+    const page = await openInChrome(pairUrl, { width: 390, height: 844 });
+    try {
+      await vi.waitFor(async () => {
+        const { value } = await page.run(
+          'Boolean(document.getElementById("confirm-btn") && !document.getElementById("token-box").hidden)',
+        );
+        expect(value).toBe(true);
+      }, WAIT);
+      expect((await page.run("location.hash")).value).toBe("");
+      await page.run('document.getElementById("confirm-btn").click()');
+      await vi.waitFor(async () => {
+        expect((await page.run("location.pathname")).value).toBe("/");
+      }, WAIT);
+    } finally {
+      await page.close();
+    }
+
+    // Replaying the redeemed token or its backup code is rejected.
+    const replay = await fetch(`${worker.url}/auth/session`, {
+      method: "POST",
+      headers: { origin: worker.url, "content-type": "application/json" },
+      body: JSON.stringify({ backupCode }),
+    });
+    expect(replay.status).toBe(401);
+
+    // Mint a second code and redeem via backupCode over HTTP, verify cookie auth, then revoke.
+    const { json: second } = await worker.api("POST", "/pair", { label: "PWA" });
+    if (!isJsonObject(second)) {
+      throw new Error("expected second pairing object");
+    }
+    const redeemed = await fetch(`${worker.url}/auth/session`, {
+      method: "POST",
+      headers: { origin: worker.url, "content-type": "application/json" },
+      body: JSON.stringify({ backupCode: second["backupCode"] }),
+    });
+    expect(redeemed.status).toBe(200);
+    const cookie = (redeemed.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(cookie.startsWith("ca_session=")).toBe(true);
+    const sessionBody: unknown = await redeemed.json();
+    const sessionId = isJsonObject(sessionBody) ? String(sessionBody["id"]) : "";
+
+    const whoami = await fetch(`${worker.url}/api/whoami`, { headers: { cookie } });
+    expect(whoami.status).toBe(200);
+    expect(await whoami.json()).toMatchObject({ authMode: "session" });
+
+    await worker.api("DELETE", `/sessions/${sessionId}`);
+    const afterRevoke = await fetch(`${worker.url}/api/whoami`, { headers: { cookie } });
+    expect(afterRevoke.status).toBe(401);
+  });
+
+  it("shows Day-0 Connect a model UX with 0 providers and falls back to configured provider default", async () => {
+    await worker.api("DELETE", "/credentials/anthropic");
+    try {
+      const { json: emptyModels } = await worker.api("GET", "/models");
+      expect(emptyModels).toMatchObject({ default: { model: "" }, models: [] });
+
+      const zeroStart = await fetch(`${worker.url}/agents`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${worker.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ task: "Hello with no models" }),
+      });
+      expect(zeroStart.status).toBe(400);
+
+      const page = await openInChrome(`${worker.url}/new`, { width: 390, height: 844 });
+      try {
+        await vi.waitFor(async () => {
+          const { value } = await page.run("document.body.innerText");
+          expect(String(value)).toContain("Connect a model");
+        }, WAIT);
+        const { value: text } = await page.run("document.body.innerText");
+        expect(String(text)).not.toContain("Claude Opus 5.5");
+        const { value: hasComposer } = await page.run(
+          "Boolean(document.querySelector('.box [role=textbox]'))",
+        );
+        expect(hasComposer).toBe(false);
+      } finally {
+        await page.close();
+      }
+
+      // Adding xai makes default model fall back to xai/grok-4.7 automatically.
+      await worker.api("PUT", "/credentials/xai", { type: "api_key", key: "offline-xai" });
+      const { json: xaiModels } = await worker.api("GET", "/models");
+      expect(xaiModels).toMatchObject({ default: { model: "xai/grok-4.7" } });
+    } finally {
+      await worker.api("DELETE", "/credentials/xai");
+      await worker.api("PUT", "/credentials/anthropic", {
+        type: "api_key",
+        key: "offline",
+      });
+    }
+  });
 });
 
 /** Whether the Worker closes a connection of Pi's to a new session within 5 s, given the idle time Pi asks for. */

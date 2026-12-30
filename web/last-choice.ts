@@ -25,15 +25,21 @@ export function recentChoices(models: ReadonlyArray<ModelOption>): Array<Choice>
   });
 }
 
-/** What a new agent starts with: what was picked last, or the usual while that is offered. */
-export function lastChoice({ default: usual, models }: Models): Choice {
+/** What a new agent starts with: what was picked last, or the usual while that is offered. Undefined when 0 models exist. */
+export function lastChoice({ default: usual, models }: Models): Choice | undefined {
+  if (models.length === 0) {
+    return undefined;
+  }
   const [last] = recentChoices(models);
   if (last !== undefined) {
     return last;
   }
   const known = models.find((one) => one.id === usual.model) ?? models[0];
+  if (known === undefined) {
+    return undefined;
+  }
   return {
-    model: known?.id ?? usual.model,
+    model: known.id,
     thinking: fittingLevel(known, usual.thinking),
     speed: "standard",
   };
@@ -41,7 +47,8 @@ export function lastChoice({ default: usual, models }: Models): Choice {
 
 /** Has the next new agent start with `next`, but not with Persistent, which is for one conversation. */
 export function rememberChoice(all: Models, next: Choice): void {
-  const thinking = next.thinking === "persistent" ? lastChoice(all).thinking : next.thinking;
+  const thinking =
+    next.thinking === "persistent" ? (lastChoice(all)?.thinking ?? "medium") : next.thinking;
   const others = recentChoices(all.models).filter(({ model }) => model !== next.model);
   localStorage.setItem(
     LAST,

@@ -4,6 +4,22 @@ import { generateBearerToken, hashToken } from "./auth";
 import type { AuthPrincipal, TokenRecord, UserRecord } from "./auth";
 import { Members } from "./members";
 import type { UpsertUserInput } from "./members";
+import {
+  generateBackupCode,
+  generatePairingToken,
+  generateSessionToken,
+  normalizeBackupCode,
+  PAIR_MAX_ATTEMPTS,
+  PAIR_TTL_MS,
+  sha256Hex,
+  WEB_SESSION_TTL_MS,
+} from "./pairing";
+import type {
+  CreatedPairingResult,
+  RedeemPairingResult,
+  ResolvedWebSession,
+  WebSessionRecord,
+} from "./pairing";
 import type { SlackThreadTarget } from "./protocol";
 import { SaidIndex } from "./said";
 import type { Found, Said, Search } from "./said";
@@ -67,6 +83,25 @@ export class Directory extends DurableObject<Env> {
 				runner_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
 				revoked_at INTEGER)`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pairing_codes (
+				id TEXT PRIMARY KEY,
+				owner TEXT NOT NULL,
+				label TEXT NOT NULL,
+				token_hash TEXT NOT NULL UNIQUE,
+				code_hash TEXT NOT NULL UNIQUE,
+				created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL,
+				used_at INTEGER,
+				attempts INTEGER NOT NULL DEFAULT 0)`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS web_sessions (
+				id TEXT PRIMARY KEY,
+				owner TEXT NOT NULL,
+				label TEXT NOT NULL,
+				token_hash TEXT NOT NULL UNIQUE,
+				created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL,
+				last_used_at INTEGER,
+				revoked_at INTEGER)`);
     });
   }
 
@@ -91,6 +126,16 @@ export class Directory extends DurableObject<Env> {
     const disabled = this.#members.disable(owner, now);
     this.ctx.storage.sql.exec(
       "UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE owner = ?",
+      now,
+      owner,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE web_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE owner = ?",
+      now,
+      owner,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE pairing_codes SET used_at = COALESCE(used_at, ?) WHERE owner = ?",
       now,
       owner,
     );
@@ -366,6 +411,275 @@ export class Directory extends DurableObject<Env> {
     }
     return { owner: row.owner, runnerId: row.runner_id };
   }
+
+  createPairingCode(owner: string, label = "browser"): CreatedPairingResult | undefined {
+    const user = this.user(owner);
+    if (user === undefined || user.disabledAt !== undefined) {
+      return undefined;
+    }
+    const now = Date.now();
+    this.ctx.storage.sql.exec("DELETE FROM pairing_codes WHERE expires_at < ?", now);
+    const id = crypto.randomUUID().slice(0, 12);
+    const token = generatePairingToken();
+    const backupCode = generateBackupCode();
+    const normalized = normalizeBackupCode(backupCode);
+    if (normalized === undefined) {
+      throw new Error("Failed to generate backup code");
+    }
+    const cleanLabel = label.trim().slice(0, 120) || "browser";
+    const expiresAt = now + PAIR_TTL_MS;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO pairing_codes (id, owner, label, token_hash, code_hash, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      owner,
+      cleanLabel,
+      sha256Hex(token),
+      sha256Hex(normalized),
+      now,
+      expiresAt,
+    );
+    return { id, owner, token, backupCode, createdAt: now, expiresAt };
+  }
+
+  redeemPairingCode(input: {
+    token?: string;
+    backupCode?: string;
+    label?: string;
+  }): RedeemPairingResult {
+    const now = Date.now();
+    let row: PairingSqlRow | undefined;
+    let byCode = false;
+    if (input.token !== undefined && input.token !== "") {
+      row = this.ctx.storage.sql
+        .exec<PairingSqlRow>(
+          `SELECT id, owner, label, expires_at, used_at, attempts
+           FROM pairing_codes WHERE token_hash = ?`,
+          sha256Hex(input.token),
+        )
+        .toArray()[0];
+    } else if (input.backupCode !== undefined && input.backupCode !== "") {
+      byCode = true;
+      const normalized = normalizeBackupCode(input.backupCode);
+      if (normalized !== undefined) {
+        row = this.ctx.storage.sql
+          .exec<PairingSqlRow>(
+            `SELECT id, owner, label, expires_at, used_at, attempts
+             FROM pairing_codes WHERE code_hash = ?`,
+            sha256Hex(normalized),
+          )
+          .toArray()[0];
+      }
+      if (row === undefined) {
+        this.ctx.storage.sql.exec(
+          `UPDATE pairing_codes
+           SET attempts = attempts + 1
+           WHERE used_at IS NULL AND expires_at > ?`,
+          now,
+        );
+        return {
+          ok: false,
+          error: "That pairing code wasn’t recognized. Run `cloud-agents pair` for a fresh one.",
+        };
+      }
+    }
+    if (row === undefined) {
+      return {
+        ok: false,
+        error: "That pairing link wasn’t recognized. Run `cloud-agents pair` for a fresh one.",
+      };
+    }
+    if (byCode && row.attempts >= PAIR_MAX_ATTEMPTS) {
+      return {
+        ok: false,
+        error: "Too many incorrect codes. Run `cloud-agents pair` again for a fresh code.",
+      };
+    }
+    if (row.used_at !== null) {
+      return {
+        ok: false,
+        error: "This pairing code was already used. Run `cloud-agents pair` for a new one.",
+      };
+    }
+    if (row.expires_at <= now) {
+      return {
+        ok: false,
+        error: "This pairing code expired. Run `cloud-agents pair` for a new one.",
+      };
+    }
+    const user = this.user(row.owner);
+    if (user === undefined || user.disabledAt !== undefined) {
+      return { ok: false, error: "This account is disabled." };
+    }
+    this.ctx.storage.sql.exec("UPDATE pairing_codes SET used_at = ? WHERE id = ?", now, row.id);
+    const sessionId = crypto.randomUUID().slice(0, 12);
+    const sessionToken = generateSessionToken();
+    const sessionLabel = (input.label?.trim() || row.label || "browser").slice(0, 120);
+    const expiresAt = now + WEB_SESSION_TTL_MS;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO web_sessions (id, owner, label, token_hash, created_at, expires_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      sessionId,
+      row.owner,
+      sessionLabel,
+      sha256Hex(sessionToken),
+      now,
+      expiresAt,
+      now,
+    );
+    return {
+      ok: true,
+      token: sessionToken,
+      session: {
+        id: sessionId,
+        owner: row.owner,
+        label: sessionLabel,
+        createdAt: now,
+        expiresAt,
+        lastUsedAt: now,
+      },
+    };
+  }
+
+  resolveWebSession(rawToken: string): ResolvedWebSession | undefined {
+    const now = Date.now();
+    const row = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        owner: string;
+        role: string;
+        expires_at: number;
+        last_used_at: number | null;
+      }>(
+        `SELECT s.id, s.owner, u.role, s.expires_at, s.last_used_at
+         FROM web_sessions s
+         JOIN users u ON u.owner = s.owner
+         WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL`,
+        sha256Hex(rawToken),
+        now,
+      )
+      .toArray()[0];
+    if (row === undefined) {
+      return undefined;
+    }
+    if (row.last_used_at === null || now - row.last_used_at > 60_000) {
+      this.ctx.storage.sql.exec(
+        "UPDATE web_sessions SET last_used_at = ? WHERE id = ?",
+        now,
+        row.id,
+      );
+    }
+    return {
+      owner: row.owner,
+      role: row.role === "admin" ? "admin" : "member",
+      sessionId: row.id,
+      sessionExpiresAt: row.expires_at,
+    };
+  }
+
+  listWebSessions(owner?: string): Array<WebSessionRecord> {
+    const rows =
+      owner !== undefined
+        ? this.ctx.storage.sql
+            .exec<WebSessionSqlRow>(
+              `SELECT id, owner, label, created_at, expires_at, last_used_at, revoked_at
+               FROM web_sessions WHERE owner = ? ORDER BY created_at DESC`,
+              owner,
+            )
+            .toArray()
+        : this.ctx.storage.sql
+            .exec<WebSessionSqlRow>(
+              `SELECT id, owner, label, created_at, expires_at, last_used_at, revoked_at
+               FROM web_sessions ORDER BY created_at DESC`,
+            )
+            .toArray();
+    return rows.map(toWebSessionRecord);
+  }
+
+  revokeWebSession(id: string, actorOwner: string, isAdmin: boolean): WebSessionRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<WebSessionSqlRow>(
+        `SELECT id, owner, label, created_at, expires_at, last_used_at, revoked_at
+         FROM web_sessions WHERE id = ?`,
+        id,
+      )
+      .toArray()[0];
+    if (row === undefined || (!isAdmin && row.owner !== actorOwner)) {
+      return undefined;
+    }
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "UPDATE web_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?",
+      now,
+      id,
+    );
+    const updated = this.ctx.storage.sql
+      .exec<WebSessionSqlRow>(
+        `SELECT id, owner, label, created_at, expires_at, last_used_at, revoked_at
+         FROM web_sessions WHERE id = ?`,
+        id,
+      )
+      .toArray()[0];
+    return toWebSessionRecord(updated ?? row);
+  }
+
+  revokeAllWebSessions(owner: string): number {
+    const now = Date.now();
+    const active = this.ctx.storage.sql
+      .exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM web_sessions WHERE owner = ? AND revoked_at IS NULL AND expires_at > ?",
+        owner,
+        now,
+      )
+      .toArray()[0]?.count;
+    this.ctx.storage.sql.exec(
+      "UPDATE web_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE owner = ?",
+      now,
+      owner,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE pairing_codes SET used_at = COALESCE(used_at, ?) WHERE owner = ? AND used_at IS NULL",
+      now,
+      owner,
+    );
+    return active ?? 0;
+  }
+}
+
+type PairingSqlRow = {
+  id: string;
+  owner: string;
+  label: string;
+  expires_at: number;
+  used_at: number | null;
+  attempts: number;
+};
+
+type WebSessionSqlRow = {
+  id: string;
+  owner: string;
+  label: string;
+  created_at: number;
+  expires_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+};
+
+function toWebSessionRecord(row: WebSessionSqlRow): WebSessionRecord {
+  const record: WebSessionRecord = {
+    id: row.id,
+    owner: row.owner,
+    label: row.label,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+  if (row.revoked_at !== null) {
+    record.revokedAt = row.revoked_at;
+  }
+  if (row.last_used_at !== null) {
+    record.lastUsedAt = row.last_used_at;
+  }
+  return record;
 }
 
 type TokenSqlRow = {

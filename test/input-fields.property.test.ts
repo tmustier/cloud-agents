@@ -38,6 +38,7 @@ function corrupted(value: unknown) {
     "POST /users": { owner: value },
     "PUT /workspace": { sharing: value },
     "POST /tokens": { owner: value },
+    "POST /pair": { owner: value },
     "POST /test-copies/cloud-agents-test-one/model-login": { token: value },
     "POST /sessions/sql": { query: value },
     "POST /runners": { id: value },

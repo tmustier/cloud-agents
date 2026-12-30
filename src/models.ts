@@ -16,6 +16,21 @@ import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./pro
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 export const DEFAULT_THINKING = "medium";
 
+export const NO_MODELS_CONFIGURED =
+  "No model providers are configured yet. Connect a model under Settings → Models or run `cloud-agents login <provider>` / `cloud-agents creds key <provider>`.";
+
+// agent-default (not a user rule): 2026-12-30 — preferred flagship fallback per provider when DEFAULT_MODEL is unavailable.
+const PROVIDER_DEFAULT_MODELS: ReadonlyMap<string, string> = new Map([
+  ["anthropic", DEFAULT_MODEL],
+  ["openai-codex", "openai-codex/gpt-6.3-astra"],
+  ["openai", "openai/gpt-6.3-astra"],
+  ["google", "google/gemini-4-neon"],
+  ["antigravity", "antigravity/default"],
+  ["xai", "xai/grok-4.7"],
+  ["openrouter", "openrouter/anthropic/claude-opus-5.5"],
+  ["radius", "radius/claude-opus-5-5"],
+]);
+
 export const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
   "off",
   "minimal",
@@ -195,6 +210,43 @@ export async function modelsOf(
     plan,
     await withOwn(modelProviders(), own),
   );
+}
+
+/**
+ * Picks the default model among `models`: `DEFAULT_MODEL` when offered, else the first configured
+ * provider's preferred flagship model, else the first offered model. Undefined when 0 models exist.
+ */
+export function defaultModelOf(
+  models: ReadonlyArray<ModelOption>,
+  preferred = DEFAULT_MODEL,
+): { model: string; thinking: string } | undefined {
+  if (models.length === 0) {
+    return undefined;
+  }
+  const byPreferred = models.find((one) => one.id === preferred);
+  const firstProvider = models[0]?.id.split("/")[0] ?? "";
+  const providerPreferredId = PROVIDER_DEFAULT_MODELS.get(firstProvider);
+  const picked =
+    byPreferred ??
+    (providerPreferredId === undefined
+      ? undefined
+      : models.find((one) => one.id === providerPreferredId)) ??
+    models[0];
+  if (picked === undefined) {
+    return undefined;
+  }
+  const thinking = picked.thinking.includes(DEFAULT_THINKING)
+    ? DEFAULT_THINKING
+    : (picked.thinking[0] ?? DEFAULT_THINKING);
+  return { model: picked.id, thinking };
+}
+
+/** Resolves the owner's default model from configured providers, or undefined when none are configured. */
+export async function resolveDefaultModel(
+  control: Parameters<typeof modelsOf>[0],
+  owner: string,
+): Promise<{ model: string; thinking: string } | undefined> {
+  return defaultModelOf(await modelsOf(control, owner));
 }
 
 export function parseThinking(value: unknown): ModelThinkingLevel | undefined {
