@@ -127,6 +127,12 @@ const withDoneOpen = (expression: string) =>
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
 
+const visibility = (hidden: boolean) => `(() => {
+    Object.defineProperty(document, "hidden", {value: ${hidden}, configurable:true});
+    Object.defineProperty(document, "visibilityState", {value: ${hidden ? '"hidden"' : '"visible"'}, configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  })()`;
+
 const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
 const connectionAction = (label: string) => `${connection(label)} .does button`;
 
@@ -6789,6 +6795,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await isGone();
       expect((await page.run("location.pathname")).value).toBe("/");
 
+      await pull();
+      await is("listening");
+      await page.run(visibility(true));
+      await isGone();
+      await page.run(visibility(false));
+      await touch("pointerup", 200);
+      await shows("Recording interrupted");
+      expect((await page.run("window.asked.length")).value).toBe(1);
+
       await page.run('window.says = ""');
       await pull();
       await is("listening");
@@ -7463,10 +7478,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('.chat[aria-label="New agent"] .box') !== null`);
       expect((await page.run("window.microphone.readyState")).value).toBe("ended");
       await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
-      await until(`location.pathname === "/focus"`);
-      expect((await page.run(`document.querySelector(".focus-card .voice") === null`)).value).toBe(
-        true,
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".focus-card[inert]") === null`,
       );
+      expect(
+        (await page.run(`document.querySelector(".focus-card .voice [role=status]") === null`))
+          .value,
+      ).toBe(true);
     });
   });
 
@@ -7489,6 +7507,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("window.answers")).value).toEqual([
         ["And the plums", "You said: And the plums"],
       ]);
+      await until(`document.querySelector(".focus-card[inert]") === null`);
       expect(
         (
           await page.run(
@@ -7554,37 +7573,140 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("opens pi-speech live voice mode on short tap of the phone button", async () => {
-    const id = await start("Hello voice");
-    const { page, press, until, during } = await openPage(`/a/${id}`);
+  it("keeps a voice call in another tab, but ends it when signed out, even without a reload", async () => {
+    const { page, until, press, during } = await openPage("/new");
     await during(async () => {
-      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(LIVE_VOICE);
+      await press(CALL_BUTTON);
+      await until("window.speak !== undefined && window.microphone.enabled");
+      await page.run(visibility(true));
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
       await page.run(`(() => {
-        const microphone = new AudioContext().createMediaStreamDestination();
-        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
-        window.openedSocket = null;
-        window.WebSocket = class extends EventTarget {
-          static OPEN = 1;
-          readyState = 1;
-          binaryType = "arraybuffer";
-          constructor(url) {
-            super();
-            window.openedSocket = String(url);
-            queueMicrotask(() => this.dispatchEvent(new Event("open")));
-          }
-          send() {}
-          close() { this.readyState = 3; }
+        sessionStorage.setItem("signed-in-at", String(Date.now()));
+        const ask = window.fetch;
+        window.fetch = (url, init) => url === "/api/list" ? Promise.resolve(new Response("", {status:401})) : ask(url, init);
+      })()`);
+      await page.run(visibility(false));
+      await until(`window.microphone.readyState === "ended"`);
+      expect((await page.run(`document.querySelector(".voice")`)).value).toBe(null);
+    });
+  });
+
+  it("stops hidden dictation and its preview upload, keeping the recorded audio locally", async () => {
+    const { page, until, during, shows } = await openPage("/new");
+    await during(async () => {
+      await until(`document.querySelector('[aria-label="Dictate message"]')?.disabled === false`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.previews = [];
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/transcribe') return ask(url, init);
+          window.previews.push(init.signal);
+          return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+        };
+        const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await get(of);
+          window.microphone = stream.getAudioTracks()[0];
+          return stream;
         };
       })()`);
-      await press(VOICE_MODE_BUTTON);
-      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
-      const socketUrl = (await page.run("window.openedSocket")).value;
-      expect(String(socketUrl)).toContain(`/api/agents/${id}/voice/room?silence=`);
+      await page.pressAt('[aria-label="Dictate message"]', 12);
+      await until("window.previews.length === 1");
+      await page.run(visibility(true));
+      await until('window.microphone.readyState === "ended" && window.previews[0].aborted');
+      await page.run(visibility(false));
+      await shows("Save recording");
+      expect((await page.run("window.previews.length")).value).toBe(1);
+      await page.run(`document.querySelector('.voice button:last-child').click()`);
+      await until(`document.querySelector('[aria-label="Dictate message"]') !== null`);
+    });
+  });
+
+  const speechRoom = `(() => {
+    window.contexts = [];
+    const Audio = window.AudioContext;
+    window.AudioContext = class extends Audio {
+      constructor(...args) { super(...args); window.contexts.push(this); }
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const source = new Audio().createMediaStreamDestination();
+      window.microphone = source.stream.getAudioTracks()[0];
+      return source.stream;
+    };
+    window.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      constructor(url) {
+        super();
+        window.socket = this;
+        this.url = String(url);
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send() {}
+      close() { this.readyState = 3; }
+    };
+  })()`;
+
+  it("resumes live voice after a late mic unmute and releases the mic and both contexts on room failure", async () => {
+    const id = await start("Hello voice");
+    const { page, until, during, press } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
+      await page.run(`Object.defineProperty(navigator, "wakeLock", { value: {
+        request: () => new Promise(resolve => { window.giveLock = () => resolve({release: async () => {window.released = true;}}); })
+      } })`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      const phase = (name: string) =>
+        until(`document.querySelector('[data-voice-phase="${name}"]') !== null`);
+      await phase("listening");
+      expect(String((await page.run("window.socket.url")).value)).toContain(
+        `/api/agents/${id}/voice/room?silence=`,
+      );
+      await page.run(
+        `Object.defineProperty(microphone, 'muted', {value:true, configurable:true}); microphone.dispatchEvent(new Event('mute'))`,
+      );
+      await page.run(visibility(true));
+      await page.run(visibility(false));
+      await phase("paused");
+      expect((await page.run("microphone.readyState")).value).toBe("live");
+      await page.run(`delete microphone.muted; microphone.dispatchEvent(new Event('unmute'))`);
+      await phase("listening");
+      await page.run(`socket.close(); socket.dispatchEvent(new CloseEvent('close'))`);
+      await phase("error");
+      await until(
+        `microphone.readyState === "ended" && contexts.length === 2 && contexts.every(c => c.state === "closed")`,
+      );
+      await page.run("window.giveLock()");
+      await until("window.released === true");
+      await press('[aria-label="Try voice again"]');
+      await phase("listening");
+      await page.run(`microphone.stop(); window.dispatchEvent(new Event('pageshow'))`);
+      await phase("error");
+      expect((await page.run("socket.readyState")).value).toBe(3);
+    });
+  });
+
+  it("ends live voice on a covering sheet and stops a microphone that arrives after the sheet", async () => {
+    const id = await start("Voice under a sheet");
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
       await page.run(`(() => {
-        const end = [...document.querySelectorAll('button')].find((b) => b.textContent === 'End');
-        end?.click();
+        const open = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { window.permit = () => resolve(open()); });
       })()`);
-      await until(`document.querySelector('[data-voice-phase]') === null`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      await until("window.permit !== undefined");
+      await press('button[aria-label="More"]');
+      await until(`document.querySelector('.chat-sheet') !== null`);
+      await page.run("window.permit()");
+      await until(`window.microphone !== undefined`);
+      expect((await page.run("microphone.readyState")).value).toBe("ended");
+      expect((await page.run("window.socket")).value).toBeUndefined();
+      await until(`contexts.every(c => c.state === "closed")`);
     });
   });
 
