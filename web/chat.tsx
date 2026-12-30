@@ -1695,6 +1695,7 @@ export function Chat({
             <NextSteps
               replies={repliesAt(read, agent, known?.entries)}
               about={newest}
+              catchingUp={stale && problem === undefined}
               busy={busy || live === undefined || onTheirWay.length > 0}
               onArchive={
                 isLanded &&

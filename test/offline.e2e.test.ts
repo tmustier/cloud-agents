@@ -7294,6 +7294,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the reply strip at the same height but inert while the chat catches up", async () => {
+    const id = await start("Shall I merge it?");
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      const strip = `document.querySelector(".chat .next-wrap")`;
+      await until(`${strip}?.querySelector(".step")?.innerText.includes("Yes")`);
+      await until(
+        `${strip}?.clientHeight > 0 && ${strip}.getAnimations({subtree:true}).length === 0`,
+      );
+      await page.run(`(() => {
+        window.strip = ${strip};
+        window.height = strip.clientHeight;
+        const read = window.fetch;
+        const hold = new Promise(resolve => { window.release = resolve; });
+        window.fetch = async (url, init) => {
+          if (String(url).startsWith("/api/agents/${id}/stream")) {
+            window.returned = true;
+            await hold;
+          }
+          return read(url, init);
+        };
+      })()`);
+      await page.run(visibility(true));
+      await until(`strip.inert || !strip.isConnected`);
+      await page.run(visibility(false));
+      await until(`window.returned === true`);
+      expect(
+        (
+          await page.run(
+            `strip === ${strip} && strip.inert && strip.hasAttribute("data-open") && strip.clientHeight === height && height > 0`,
+          )
+        ).value,
+      ).toBe(true);
+      await page.run("release()");
+      await until(`strip === ${strip} && !strip.inert && strip.clientHeight === height`);
+    });
+  });
+
   it("suspends list reads offline and while hidden without stealing the notification's badge", async () => {
     const id = await start("Come back to this one");
     await says(id, "assistant", "You said: Come back to this one");
