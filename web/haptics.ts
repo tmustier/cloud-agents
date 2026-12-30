@@ -10,7 +10,7 @@ const canVibrate = "vibrate" in navigator;
 const hasSwitch = "switch" in HTMLInputElement.prototype;
 
 /**
- * A `ref` that lets a phone tick when its button is tapped.
+ * A `ref` that lets a phone tick when a button or its tappable part is pressed.
  *
  * iOS has no vibration for pages, only the tick of its own switch, and that only for a finger's tap on the switch
  * or its label: https://bugs.webkit.org/show_bug.cgi?id=309082. So a clear label with a hidden switch covers the
@@ -18,14 +18,18 @@ const hasSwitch = "switch" in HTMLInputElement.prototype;
  * there, as a button that goes away with it would take the tick along. Either is a click the browser has already
  * acted on, so a button that submits a form goes without.
  */
-export function ticks(button: HTMLButtonElement | null): (() => void) | undefined {
-  if (button === null || !touch.matches || (button.type === "submit" && button.form !== null)) {
+export function ticks(surface: HTMLElement | null): (() => void) | undefined {
+  if (surface === null || !touch.matches) {
+    return undefined;
+  }
+  const button = surface.closest("button");
+  if (button?.type === "submit" && button.form !== null) {
     return undefined;
   }
   if (canVibrate) {
     const vibrate = () => navigator.vibrate(TAP_MS);
-    button.addEventListener("click", vibrate);
-    return () => button.removeEventListener("click", vibrate);
+    surface.addEventListener("click", vibrate);
+    return () => surface.removeEventListener("click", vibrate);
   }
   if (!hasSwitch) {
     return undefined;
@@ -42,7 +46,7 @@ export function ticks(button: HTMLButtonElement | null): (() => void) | undefine
       event.stopPropagation();
     }
   });
-  button.append(label);
+  surface.append(label);
   return () => label.remove();
 }
 
