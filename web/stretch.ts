@@ -1,4 +1,4 @@
-import { EDGE, FOOT_Y, PUFFS_OF_CLOUD } from "./cloud-shape.ts";
+import { EDGE, FOOT_Y, PUFFS_OF_CLOUD } from "../src/cloud-shape.ts";
 
 const STEPS = 48;
 /** How high the cloud is over its foot. */

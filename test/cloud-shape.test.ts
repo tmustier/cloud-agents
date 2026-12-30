@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { EDGE, PUFFS_OF_CLOUD, SMALL_EDGE, fluffOf } from "../web/cloud-shape.ts";
+import { EDGE, PUFFS_OF_CLOUD, SMALL_EDGE, fluffOf } from "../src/cloud-shape.ts";
 
 test("the line around the cloud ends where the cloud does, however wide it is", () => {
   for (const edge of [EDGE, SMALL_EDGE]) {

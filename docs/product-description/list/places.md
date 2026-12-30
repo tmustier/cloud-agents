@@ -12,7 +12,7 @@ Open the app while Rain alerts asks “Open a pull request for the rain alerts?�
 
 ### Opening
 
-“/” is Threads. The app moves on to Focus by itself only when it is opened there, or comes back after ten minutes out of sight, and something needs the owner. Unread results alone do not do that. Any press, key or scroll before the list has come keeps the reader where they are.
+“/” is Threads. The app moves on to Focus by itself only when it is opened there, or comes back after ten minutes out of sight, and something needs the owner. Unread results alone do not do that. Any press, key or scroll before the list has come keeps the reader where they are, except pressing the opening cloud, which can be tapped or squished while the app loads.
 
 ### The menu
 

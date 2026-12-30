@@ -1,4 +1,4 @@
-import { EDGE, PUFFS_OF_CLOUD, fluffOf } from "./cloud-shape.ts";
+import { EDGE, PUFFS_OF_CLOUD, fluffOf } from "../src/cloud-shape.ts";
 
 /** What the page shows of a pull of the +: how far along it is, and what the cloud does. */
 export type PullPhase = "pulled" | "arming" | "listening" | "back" | "off";

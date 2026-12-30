@@ -4,7 +4,7 @@ import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { useReducedMotion } from "./hooks.ts";
 import { stretched, upBy } from "./stretch.ts";
-import { EDGE } from "./cloud-shape.ts";
+import { EDGE } from "../src/cloud-shape.ts";
 
 // agent-default (not a user rule): 2026-12-30 — how far the list is pulled down before the cloud has hold of its first heading, and before the cloud is stretched the most.
 const HOLDS_PX = 62;
