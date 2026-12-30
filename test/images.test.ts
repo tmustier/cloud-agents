@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { inflateSync } from "node:zlib";
 import { markedPng } from "./region-png";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -925,6 +926,45 @@ describe("readImagesSafely", () => {
     expect(result("outside")?.isError).toBe(true);
     expect(JSON.stringify(result("too-wide"))).toMatch(/overlap.*region=/i);
     expect(result("too-wide")?.isError).toBe(true);
+  });
+
+  it("cuts a scanned JPEG into JPEGs at the same coordinates, and keeps PNGs lossless", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const scan = join(cwd, "scan.jpg");
+    // A noisy scan, as a camera or scanner gives it.
+    execFileSync("python3", [
+      "-c",
+      `import random
+from PIL import Image
+random.seed(1)
+image = Image.new("RGB", (2400, 1200))
+image.putdata([(200 + random.randrange(40), 190 + random.randrange(40), 170 + random.randrange(40)) for _ in range(2400 * 1200)])
+image.save(${JSON.stringify(scan)}, "JPEG", quality=90)`,
+    ]);
+    const region = { x: 100, y: 50, width: 1000, height: 800 };
+    const messages = await runReads(new NodeExecutionEnv({ cwd }), [
+      fauxAssistantMessage(
+        [
+          fauxToolCall("read", { path: "scan.jpg", region }, { id: "crop" }),
+          fauxToolCall("read", { path: "scan.jpg" }, { id: "preview" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    const results = messages.filter((message) => message.role === "toolResult");
+    const result = (id: string) => results.find((message) => message.toolCallId === id);
+    const image = (id: string) => result(id)?.content.find((block) => block.type === "image");
+    const crop = image("crop");
+    expect(crop?.mimeType).toBe("image/jpeg");
+    expect(Buffer.from(crop?.data ?? "", "base64").subarray(0, 2)).toEqual(
+      Buffer.from([0xff, 0xd8]),
+    );
+    expect(JSON.stringify(result("crop"))).toContain(
+      "Full-resolution 1000x800 region of 2400x1200. Add (100,50) to map coordinates to the original.",
+    );
+    expect(image("preview")?.mimeType).toBe("image/jpeg");
+    expect(JSON.stringify(result("preview"))).toMatch(/Original 2400x1200; preview 2000x1000/);
   });
 
   it("keeps the crop advice if an oversized image cannot be decoded and leaves small images unchanged", async () => {
