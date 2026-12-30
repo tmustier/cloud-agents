@@ -267,7 +267,7 @@ export class Directory extends DurableObject<Env> {
       now - OAUTH_STATE_TTL_MS,
     );
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO oauth_states (state, owner, created_at) VALUES (?, ?, ?)",
+      "INSERT OR IGNORE INTO oauth_states (state, owner, created_at) VALUES (?, ?, ?)",
       state,
       owner,
       now,

@@ -966,20 +966,7 @@ async function answerApi(
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {
-        const rows = await control.connectorStatus();
-        for (const row of rows) {
-          if (row.authUrl !== undefined) {
-            try {
-              const state = new URL(row.authUrl).searchParams.get("state");
-              if (state !== null && state !== "") {
-                await directory.registerOAuthState(state, owner);
-              }
-            } catch {
-              // Ignore malformed authUrl.
-            }
-          }
-        }
-        return json(rows);
+        return json(await control.connectorStatus());
       }
       if (request.method === "GET" && parts[1] === "directory") {
         return json(serviceDirectory());

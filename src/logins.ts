@@ -119,6 +119,7 @@ export class Logins {
           ...(options !== undefined && { options }),
         };
         const over = () => {
+          prompt.signal?.removeEventListener("abort", withdrawn);
           delete session.answer;
           change(({ ask: _, ...rest }) => rest);
         };
@@ -126,14 +127,15 @@ export class Logins {
           over();
           resolve(text);
         };
-        prompt.signal?.addEventListener(
-          "abort",
-          () => {
-            over();
-            reject(new Error("No longer asked"));
-          },
-          { once: true },
-        );
+        const withdrawn = () => {
+          over();
+          reject(new Error("No longer asked"));
+        };
+        if (prompt.signal?.aborted) {
+          withdrawn();
+          return;
+        }
+        prompt.signal?.addEventListener("abort", withdrawn, { once: true });
         change((step) => ({ ...step, ask: asked }));
       });
     const interaction: AuthInteraction = {
@@ -184,6 +186,7 @@ export class Logins {
 
   /** Gives the sign-in what it asked for. Answers once it is over or waits for the person again. */
   async answer(id: string, text: string): Promise<LoginStep | undefined> {
+    this.#forgetOld();
     const session = this.#sessions.get(id);
     if (session?.answer === undefined) {
       return session?.step;
