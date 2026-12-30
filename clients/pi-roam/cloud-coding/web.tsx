@@ -1,17 +1,9 @@
-import {
-	defineFacet,
-	idOf,
-	PI_WORKSPACE,
-	type Translation,
-	Translations,
-	type WorkspaceId,
-} from "@earendil-works/pi-roam/v1";
+import { defineFacet, idOf, PI_WORKSPACE, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ComputerIcon, pageHold, useThing, useThings, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
-import type { CloudSession } from "../cloud/contract.ts";
-import { type ConnectionId, ConnectionKind } from "../cloud/contract.ts";
+import { type CloudSession, type ConnectionId, ConnectionKind } from "../cloud/contract.ts";
 import { DesktopPane, useWaiting } from "../cloud/contract.web.ts";
 import { ArchiveSection } from "./archive-section.tsx";
 import { markStyle, waitingStyle } from "./cloud-mark.ts";
@@ -26,11 +18,6 @@ import { WaitsBelow } from "./watch-chips.tsx";
 
 const READ_SESSIONS = ["sessions"] as const;
 const NONE: readonly CloudSession[] = [];
-
-/** Pi's own words this plugin replaces. */
-const PI_WORDS: readonly Translation[] = [
-	{ namespace: "pi.coding", locale: "en", override: true, messages: { whatToDo: "What should the agent do?" } },
-];
 
 export default defineFacet((_host, self) => {
 	pageHold(self, CloudMarks);
@@ -53,7 +40,7 @@ export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "footer", part: lookPlugin.id("where"), component: StartWhere });
 	composerPart(self, { slot: "below", part: lookPlugin.id("watches"), component: WaitsBelow });
 	entryRenderer(self, MessageEntry, CloudMessage);
-	self.contribute(Translations, [...messages.translations, ...PI_WORDS]);
+	self.contribute(Translations, messages.translations);
 });
 
 /** Marks the sessions that run in the cloud in every list of Pi's. */
