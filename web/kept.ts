@@ -233,6 +233,26 @@ export function endOf(known: Known, reserved = 0): Known {
   return knownOf({ entries, earlier, opening, prompt, beforePrompt, gaps });
 }
 
+function deviceCopy(chat: KeptChat, updatedAt: number | undefined): string | undefined {
+  const { live, revision } = chat.timeline;
+  const metadata = { live, updatedAt, place: chat.place };
+  let reserved = JSON.stringify({ ...metadata, entries: [] }).length;
+  while (reserved <= DEVICE_CHAT_CHARS) {
+    const end = endOf(chat.known, reserved);
+    if (end.entries.length === 0 && chat.known.entries.length > 0) {
+      return undefined;
+    }
+    const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
+    const copy = { ...end, ...metadata, revision: isWhole ? revision : undefined };
+    const text = JSON.stringify(copy);
+    if (text.length <= DEVICE_CHAT_CHARS) {
+      return text;
+    }
+    reserved = JSON.stringify({ ...copy, entries: [] }).length;
+  }
+  return undefined;
+}
+
 function persistChatNow(id: string): void {
   clearTimeout(pendingPersist.get(id));
   pendingPersist.delete(id);
@@ -244,29 +264,8 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const { live, revision } = chat.timeline;
-    const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
-    const envelope = JSON.stringify({
-      ...knownOf(chat.known),
-      ...metadata,
-      revision,
-      entries: [],
-      earlier: chat.known.entries.at(-1)?.id,
-    }).length;
-    const shortened = (reserved: number) => {
-      const end = endOf(chat.known, reserved);
-      const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
-      const text = JSON.stringify({
-        ...end,
-        ...metadata,
-        revision: isWhole ? revision : undefined,
-      });
-      return { text, over: text.length - DEVICE_CHAT_CHARS, isEmpty: end.entries.length === 0 };
-    };
-    // The message a shorter end follows is kept with it, and takes room of its own.
-    const first = shortened(envelope);
-    const { text, over, isEmpty } = first.over > 0 ? shortened(envelope + first.over) : first;
-    if (over > 0 || (isEmpty && chat.known.entries.length > 0)) {
+    const text = deviceCopy(chat, chatVersions.get(id));
+    if (text === undefined) {
       return;
     }
     localStorage.setItem(CHAT_PREFIX + id, text);
