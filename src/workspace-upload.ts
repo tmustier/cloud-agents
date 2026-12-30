@@ -1,14 +1,14 @@
 // R2 requires uniform parts of at least 5 MiB except the last, and allows 10,000 parts.
 const PART_BYTES = 5 * 1024 * 1024;
 
-/** The caller drains stderr concurrently and rejects verified if the archive process fails. */
+/** The caller drains stderr concurrently. verified resolves to the compressed byte count on process success and rejects on failure. */
 export async function uploadArchive(
   files: R2Bucket,
   key: string,
   owner: string,
   agentId: string,
   stream: ReadableStream<Uint8Array>,
-  verified: Promise<void>,
+  verified: Promise<number>,
 ): Promise<number> {
   const metadata = {
     httpMetadata: { contentType: "application/zstd" },
@@ -48,11 +48,16 @@ export async function uploadArchive(
   }
   const draining = drain();
   try {
-    await Promise.all([draining, verified]);
+    const [, expected] = await Promise.all([draining, verified]);
     if (!used) {
       throw new Error("Empty workspace archive");
     }
     const size = parts.length * PART_BYTES + used;
+    if (size !== expected) {
+      throw new Error(
+        `Workspace archive size mismatch: received ${size} bytes, expected ${expected}`,
+      );
+    }
     const last = buffer.subarray(0, used);
     if (upload) {
       parts.push(await upload.uploadPart(parts.length + 1, last));

@@ -23,7 +23,7 @@ function bucket() {
   }));
   const createMultipartUpload = vi.fn(async () => ({ uploadPart, abort, complete }));
   const files = fakeBucket({ put, createMultipartUpload });
-  function save(stream: ReadableStream<Uint8Array>, verified = Promise.resolve()) {
+  function save(stream: ReadableStream<Uint8Array>, verified: Promise<number>) {
     return uploadArchive(files, "archive", "ada", "agent", stream, verified);
   }
   return { save, put, abort, complete, uploadPart, createMultipartUpload };
@@ -43,13 +43,13 @@ function chunks(...data: Array<Uint8Array>) {
 describe("workspace archive upload", () => {
   it("waits for process verification before a single put, including exactly one part", async () => {
     const r2 = bucket();
-    const verified = Promise.withResolvers<void>();
+    const verified = Promise.withResolvers<number>();
     const input = new Uint8Array(PART).fill(42);
     const stream = chunks(input);
     const saving = r2.save(stream, verified.promise);
     await scheduler.yield();
     expect(r2.put).not.toHaveBeenCalled();
-    verified.resolve();
+    verified.resolve(PART);
     await expect(saving).resolves.toBe(PART);
     expect(r2.createMultipartUpload).not.toHaveBeenCalled();
     const call = r2.put.mock.calls[0];
@@ -70,7 +70,7 @@ describe("workspace archive upload", () => {
       new Uint8Array(2 * PART).fill(2),
       new Uint8Array([3]),
     );
-    await expect(r2.save(stream)).resolves.toBe(2 * PART + 2);
+    await expect(r2.save(stream, Promise.resolve(2 * PART + 2))).resolves.toBe(2 * PART + 2);
     expect(sent).toEqual([
       [PART, 1, 2],
       [PART, 2, 2],
@@ -106,13 +106,13 @@ describe("workspace archive upload", () => {
       expect(++sent).toBe(partNumber);
       return { partNumber, etag: `p${partNumber}` };
     });
-    await expect(r2.save(stream)).resolves.toBe(32 * PART);
+    await expect(r2.save(stream, Promise.resolve(32 * PART))).resolves.toBe(32 * PART);
     expect(sent).toBe(32);
   });
 
   it("refuses empty output and failed small archives", async () => {
     const r2 = bucket();
-    await expect(r2.save(chunks())).rejects.toThrow("Empty workspace");
+    await expect(r2.save(chunks(), Promise.resolve(0))).rejects.toThrow("Empty workspace");
     await expect(
       r2.save(chunks(new Uint8Array([1])), Promise.reject(new Error("tar failed"))),
     ).rejects.toThrow("tar failed");
@@ -132,14 +132,28 @@ describe("workspace archive upload", () => {
       },
       { highWaterMark: 0 },
     );
-    await expect(r2.save(stream)).rejects.toThrow("lost connection");
+    await expect(r2.save(stream, Promise.resolve(PART + 1))).rejects.toThrow("lost connection");
     expect(r2.abort).toHaveBeenCalledOnce();
     expect(r2.complete).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [10, 11],
+    [PART + 1, PART + 2],
+    [PART + 1, PART],
+  ])("refuses clean EOF at %i bytes when the process wrote %i", async (received, expected) => {
+    const r2 = bucket();
+    await expect(
+      r2.save(chunks(new Uint8Array(received)), Promise.resolve(expected)),
+    ).rejects.toThrow(`received ${received} bytes, expected ${expected}`);
+    expect(r2.put).not.toHaveBeenCalled();
+    expect(r2.complete).not.toHaveBeenCalled();
+    expect(r2.abort).toHaveBeenCalledTimes(received > PART ? 1 : 0);
+  });
+
   it("aborts a clean EOF followed by a failed exit", async () => {
     const r2 = bucket();
-    const verified = Promise.withResolvers<void>();
+    const verified = Promise.withResolvers<number>();
     const stream = chunks(new Uint8Array(PART + 1));
     const saving = r2.save(stream, verified.promise);
     await scheduler.yield();
@@ -153,7 +167,7 @@ describe("workspace archive upload", () => {
     "cancels open stdout and aborts after %s failure",
     async (failure) => {
       const r2 = bucket();
-      const verified = Promise.withResolvers<void>();
+      const verified = Promise.withResolvers<number>();
       const cancel = vi.fn();
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -177,7 +191,7 @@ describe("workspace archive upload", () => {
 
   it("unblocks a stalled stdout read when the process fails", async () => {
     const r2 = bucket();
-    const verified = Promise.withResolvers<void>();
+    const verified = Promise.withResolvers<number>();
     const cancel = vi.fn();
     const stream = new ReadableStream<Uint8Array>({ cancel });
     const saving = r2.save(stream, verified.promise);
@@ -192,7 +206,9 @@ describe("workspace archive upload", () => {
   it("aborts when R2 cannot commit", async () => {
     const r2 = bucket();
     r2.complete.mockRejectedValue(new Error("commit failed"));
-    await expect(r2.save(chunks(new Uint8Array(PART + 1)))).rejects.toThrow("commit failed");
+    await expect(
+      r2.save(chunks(new Uint8Array(PART + 1)), Promise.resolve(PART + 1)),
+    ).rejects.toThrow("commit failed");
     expect(r2.abort).toHaveBeenCalledOnce();
   });
 });
