@@ -9093,29 +9093,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`!(${isWriting}) && document.querySelector(".focus-card footer") !== null`);
       await isStillOpen();
 
-      await press(".focus-card footer button");
-      await until(`location.pathname === "/a/${told}"`);
-      const inThread = `document.querySelector(".agent [role=textbox]")`;
-      await until(`${inThread}?.textContent === "And the plums"`);
-      await page.run(`(() => {
-        ${inThread}.focus();
-        getSelection().selectAllChildren(${inThread});
-      })()`);
-      await page.type("And the pears");
-      await until(`${inThread}.textContent === "And the pears"`);
-      await page.run(`history.back()`);
-      await until(
-        `location.pathname === "/focus" && document.querySelector(".reply-box [role=textbox]")?.textContent === "And the pears"`,
-      );
-      await until(
-        `document.documentElement.dataset.nav === undefined && document.querySelector(".agent") === null`,
-      );
-      await page.pressAt(".reply-box [role=textbox]", 14);
-      await until(isWriting);
-      await page.run(`getSelection().selectAllChildren(document.activeElement)`);
-      await page.type("And the plums");
-      await isStillOpen();
-
       await press('.reply-box button[aria-label="Send"]');
       await says(told, "user", "And the plums");
       await until(`location.pathname === "/focus"`);
@@ -9148,13 +9125,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
   });
 
-  it("has a reply that was begun elsewhere open on its card in Focus, without taking the focus", async () => {
+  it("has a reply that was begun elsewhere open on its card in Focus, and what its thread made of it since", async () => {
     const id = await start(
       ask({ question: "Pick the plums?", options: [{ label: "Yes" }, { label: "No" }] }),
     );
     await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
     await worker.api("POST", `/drafts/${id}`, { message: ["Only the ripe ones"], at: Date.now() });
-    const { page, until, during } = await openPage("/focus", { width: 390, height: 844 });
+    const { page, until, press, during } = await openPage("/focus", { width: 390, height: 844 });
     await during(async () => {
       await until(
         `document.querySelector(".reply-box [role=textbox]")?.textContent === "Only the ripe ones"`,
@@ -9166,6 +9143,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
           )
         ).value,
       ).toEqual([true, true]);
+
+      await press(".focus-card footer button");
+      const inThread = `document.querySelector(".agent [role=textbox]")`;
+      await until(`${inThread}?.textContent === "Only the ripe ones"`);
+      await page.run(`(() => {
+        ${inThread}.focus();
+        getSelection().selectAllChildren(${inThread});
+      })()`);
+      await page.type("All of them");
+      await until(`${inThread}.textContent === "All of them"`);
+      await page.run(`history.back()`);
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".reply-box [role=textbox]")?.textContent === "All of them"`,
+      );
     });
   });
 
