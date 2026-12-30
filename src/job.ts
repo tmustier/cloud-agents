@@ -231,8 +231,10 @@ export class Job extends DurableObject<Env> {
   }
 
   async #begin(spec: JobSpec): Promise<string | undefined> {
-    const id = new Date().toISOString().replaceAll(/[:.]/g, "-");
     const now = Date.now();
+    const stamp = new Date(now).toISOString().replaceAll(/[:.]/g, "-");
+    const taken = this.ctx.storage.sql.exec("SELECT id FROM runs WHERE id = ?", stamp).toArray();
+    const id = taken.length === 0 ? stamp : `${stamp}-${crypto.randomUUID()}`;
     if (this.#hours(monthOf(now)) >= spec.maxHoursPerMonth) {
       this.#record({ id, startedAt: now, endedAt: now, outcome: "over budget", tail: "" });
       return undefined;
@@ -445,7 +447,7 @@ export class Job extends DurableObject<Env> {
     const ended: JobRun = {
       id: run.id,
       startedAt: run.startedAt,
-      endedAt: active.stoppedAt ?? Date.now(),
+      endedAt: Math.max(run.startedAt, active.stoppedAt ?? Date.now()),
       outcome,
       tail,
     };
@@ -601,7 +603,7 @@ export class Job extends DurableObject<Env> {
 
   #runs(): Array<JobRun> {
     return this.ctx.storage.sql
-      .exec<RunRow>("SELECT * FROM runs ORDER BY started_at DESC LIMIT 20")
+      .exec<RunRow>("SELECT * FROM runs ORDER BY rowid DESC LIMIT 20")
       .toArray()
       .map((row) => {
         const run: JobRun = {
