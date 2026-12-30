@@ -1805,6 +1805,18 @@ touch -d '2021-03-04' deep
     const packs = () => [...r2.keys()].filter((key) => key.includes("/pieces/"));
     const firstPacks = packs();
     expect(firstPacks.length).toBeGreaterThan(0);
+    const listed: unknown = await new Response(
+      new Blob([binary(r2.get(earlier?.files ?? "") ?? "")])
+        .stream()
+        .pipeThrough(new DecompressionStream("gzip")),
+    ).json();
+    const zeros =
+      isJsonObject(listed) && Array.isArray(listed["files"])
+        ? listed["files"].find((file) => Array.isArray(file) && file[0] === "./zeros")
+        : undefined;
+    // Deflated, as zeros shrink; the random bytes of the others don't.
+    expect(Array.isArray(zeros) && zeros.length === 11 && zeros[10] === 1).toBe(true);
+    expect(Array.isArray(zeros) && Number(zeros[9]) < 1000).toBe(true);
 
     const sizeOf = (keys: Array<string>) =>
       keys.reduce((sum, key) => sum + (r2.get(key)?.length ?? 0), 0);

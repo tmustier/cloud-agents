@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import workspaceFiles from "../src/workspace-files.py?raw";
+import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { PART_BYTES } from "../src/workspace-upload";
 import {
@@ -23,7 +24,7 @@ function found(path: string, size: number, contents = path): Found {
 }
 
 function piece(file: Found, pack: string, offset: number): Piece {
-  return [...file, pack, offset];
+  return [...file, pack, offset, file[1], 0];
 }
 
 function fakeBucket(parts: unknown): R2Bucket {
@@ -66,15 +67,26 @@ function memory() {
   return { objects, calls, files };
 }
 
-/** What the machine's `send` writes for each file: its length, bytes, SHA-256 and flags. */
-function frames(...files: Array<[contents: Uint8Array, flags?: number]>): Uint8Array {
+/** What the machine's `send` writes for each file: its length, encoding, bytes in chunks, SHA-256 and flags. */
+function frames(
+  ...files: Array<[contents: Uint8Array, flags?: number, stored?: Uint8Array]>
+): Uint8Array {
   return new Uint8Array(
     Buffer.concat(
-      files.flatMap(([contents, flags = 0]) => {
-        const length = Buffer.alloc(8);
-        length.writeBigUInt64BE(BigInt(contents.length));
+      files.flatMap(([contents, flags = 0, stored]) => {
+        const header = Buffer.alloc(9);
+        header.writeBigUInt64BE(BigInt(contents.length));
+        header.writeUInt8(stored === undefined ? 0 : 1, 8);
+        const bytes = stored ?? contents;
+        const chunks = [];
+        for (let at = 0; at < bytes.length; at += 1 << 20) {
+          const part = bytes.subarray(at, at + (1 << 20));
+          const size = Buffer.alloc(4);
+          size.writeUInt32BE(part.length);
+          chunks.push(size, part);
+        }
         const digest = createHash("sha256").update(contents).digest();
-        return [length, contents, digest, Buffer.from([flags])];
+        return [header, ...chunks, Buffer.alloc(4), digest, Buffer.from([flags])];
       }),
     ),
   );
@@ -166,6 +178,13 @@ describe("larger files kept apart", () => {
     );
   });
 
+  it("reads lists from before files were deflated as lists of files kept as they are", () => {
+    const a = found("./a", 10);
+    expect(
+      parsePieceList(JSON.stringify({ packs: { p: 10 }, files: [[...a, "p", 0]] })).files,
+    ).toEqual([[...a, "p", 0, 10, 0]]);
+  });
+
   it.each([
     ["in pieces of any size", (data: Uint8Array) => chunked(data, 4093)],
     ["straight into whole parts", wholeStream],
@@ -218,7 +237,9 @@ describe("larger files kept apart", () => {
       await sent;
       const length = Number(Buffer.from(read.subarray(0, 8)).readBigUInt64BE());
       const header: unknown = JSON.parse(new TextDecoder().decode(read.subarray(8, 8 + length)));
-      expect(header).toEqual(restoreOrder(list).map((file) => file.slice(0, 7)));
+      expect(header).toEqual(
+        restoreOrder(list).map((file) => [...file.slice(0, 7), ...file.slice(9)]),
+      );
       expect(read.subarray(8 + length)).toEqual(new Uint8Array(Buffer.concat([big, small])));
     },
   );
@@ -247,7 +268,7 @@ describe("larger files kept apart", () => {
     await expect(
       storePieces({
         ...options,
-        stream: chunked(frames([new Uint8Array([1])]).subarray(0, 12), 3),
+        stream: chunked(frames([new Uint8Array([1])]).subarray(0, 16), 3),
         exit: Promise.resolve(0),
       }),
     ).rejects.toThrow("ended early");
@@ -288,12 +309,14 @@ describe("larger files kept apart", () => {
         expect(new Uint8Array(sent)).toEqual(
           new Uint8Array([
             ...frames([new TextEncoder().encode("hello")]),
-            ...new Uint8Array(8),
+            ...new Uint8Array(13),
             ...new Uint8Array(32),
             2,
           ]),
         );
-        const list = new TextEncoder().encode(JSON.stringify([found("./b", 5, "hello")]));
+        const list = new TextEncoder().encode(
+          JSON.stringify([[...found("./b", 5, "hello"), 5, 0]]),
+        );
         const header = Buffer.alloc(8);
         header.writeBigUInt64BE(BigInt(list.length));
         expect(() =>
@@ -307,6 +330,20 @@ describe("larger files kept apart", () => {
           new Uint8Array(Buffer.concat([header, list, Buffer.from("hello")])),
         );
         expect(execFileSync("cat", ["b"], { cwd, encoding: "utf8" })).toBe("hello");
+
+        const text = "word ".repeat(40_000);
+        writeFileSync(join(cwd, "text"), text);
+        const deflated = new Uint8Array(python(["send", "cache.json"], "./text\n"));
+        expect(deflated[8]).toBe(1);
+        expect(deflated.length).toBeLessThan(text.length / 10);
+        const stored = deflateSync(text, { level: 1 });
+        const back = new TextEncoder().encode(
+          JSON.stringify([[...found("./again", text.length, text), stored.length, 1]]),
+        );
+        const sized = Buffer.alloc(8);
+        sized.writeBigUInt64BE(BigInt(back.length));
+        python(["write", "cache.json"], new Uint8Array(Buffer.concat([sized, back, stored])));
+        expect(execFileSync("cat", ["again"], { cwd, encoding: "utf8" })).toBe(text);
       } finally {
         rmSync(cwd, { recursive: true, force: true });
       }

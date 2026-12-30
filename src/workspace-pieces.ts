@@ -10,11 +10,16 @@ export const MOST_PIECES = 20_000;
 const PACK_BYTES = 128 * 1024 * 1024;
 const GONE = 2;
 const TRAILER = 33;
+const RAW = 0;
+const DEFLATED = 1;
 
 /** A file as the machine found it: path from the workspace, size, SHA-256, mode, user, group and mtime in ns. */
 export type Found = [string, number, string, number, number, number, string];
-/** A file kept apart, and where its bytes are: a pack under the agent's folder and an offset in it. */
-export type Piece = [...Found, string, number];
+/**
+ * A file kept apart, and where its bytes are: a pack under the agent's folder, an offset in it, how many bytes they
+ * take there and whether they are deflated (1) or not (0).
+ */
+export type Piece = [...Found, string, number, number, number];
 /** The pieces of one backup, and the size of each pack they are in. */
 export type PieceList = { packs: Record<string, number>; files: Array<Piece> };
 
@@ -35,14 +40,24 @@ function isFound(value: unknown): value is Found {
   return Array.isArray(value) && value.length === 7 && hasFile(value);
 }
 
-function isPiece(value: unknown): value is Piece {
+/** A piece as backups of 30 December 2026 listed it, before files were deflated. */
+type RawPiece = [...Found, string, number];
+
+function isPiece(value: unknown): value is Piece | RawPiece {
   return (
     Array.isArray(value) &&
-    value.length === 9 &&
+    (value.length === 9 ||
+      (value.length === 11 &&
+        Number.isSafeInteger(value[9]) &&
+        (value[10] === RAW || value[10] === DEFLATED))) &&
     hasFile(value) &&
     typeof value[7] === "string" &&
     Number.isSafeInteger(value[8])
   );
+}
+
+function withStored(piece: Piece | RawPiece): Piece {
+  return piece.length === 11 ? piece : [...piece, piece[1], RAW];
 }
 
 /** Reads what the machine's scan printed. */
@@ -70,13 +85,14 @@ export function parsePieceList(text: string): PieceList {
   for (const [pack, size] of Object.entries(packs)) {
     sizes[pack] = Number(size);
   }
-  for (const [, size, , , , , , pack, offset] of files) {
+  const pieces = files.map(withStored);
+  for (const [, , , , , , , pack, offset, stored] of pieces) {
     const packSize = sizes[pack];
-    if (packSize === undefined || offset < 0 || offset + size > packSize) {
+    if (packSize === undefined || offset < 0 || offset + stored > packSize) {
       throw new Error("A piece lies outside its pack");
     }
   }
-  return { packs: sizes, files };
+  return { packs: sizes, files: pieces };
 }
 
 export async function readPieceList(files: R2Bucket, key: string): Promise<PieceList> {
@@ -122,12 +138,12 @@ export function planPieces(
   found: ReadonlyArray<Found>,
   lists: ReadonlyArray<PieceList>,
 ): PiecePlan {
-  const where = new Map<string, [string, number]>();
+  const where = new Map<string, [string, number, number, number]>();
   const sizes: Record<string, number> = {};
   for (const list of lists) {
-    for (const [, , sha, , , , , pack, offset] of list.files) {
+    for (const [, , sha, , , , , pack, offset, stored, encoding] of list.files) {
       if (!where.has(sha)) {
-        where.set(sha, [pack, offset]);
+        where.set(sha, [pack, offset, stored, encoding]);
       }
     }
     Object.assign(sizes, list.packs);
@@ -142,13 +158,13 @@ export function planPieces(
     }
     used.set(pack, offsets);
   };
-  for (const [, size, , , , , , pack, offset] of lists[0]?.files ?? []) {
-    count(pack, offset, size);
+  for (const [, , , , , , , pack, offset, stored] of lists[0]?.files ?? []) {
+    count(pack, offset, stored);
   }
   for (const file of found) {
     const at = where.get(file[2]);
     if (at !== undefined) {
-      count(at[0], at[1], file[1]);
+      count(at[0], at[1], at[2]);
     }
   }
   const isWorthKeeping = (pack: string) =>
@@ -160,7 +176,7 @@ export function planPieces(
     const at = where.get(file[2]);
     const size = at && sizes[at[0]];
     if (at !== undefined && size !== undefined && isWorthKeeping(at[0])) {
-      kept.push([...file, at[0], at[1]]);
+      kept.push([...file, ...at]);
       packs[at[0]] = size;
     } else {
       send.push(file);
@@ -324,22 +340,34 @@ export async function storePieces(options: {
   };
   try {
     for (const file of options.wanted) {
-      const header = await from.readInto(new Uint8Array(8));
-      const length = Number(new DataView(header.buffer, header.byteOffset).getBigUint64(0));
-      if (!Number.isSafeInteger(length)) {
-        throw new Error("The machine sent a file too large to read");
+      const header = await from.readInto(new Uint8Array(9));
+      const view = new DataView(header.buffer, header.byteOffset, 9);
+      const length = Number(view.getBigUint64(0));
+      const encoding = view.getUint8(8);
+      if (!Number.isSafeInteger(length) || (encoding !== RAW && encoding !== DEFLATED)) {
+        throw new Error("The machine sent a file it can't have");
       }
-      if (pack === undefined && length > 0) {
-        const name = options.name();
-        pack = new Pack(name, options.folder, options.files, options.metadata, (key, uploadId) =>
-          options.note(key, uploadId),
-        );
-        options.note(pack.key);
+      let offset = pack?.size ?? 0;
+      for (;;) {
+        const sized = await from.readInto(new Uint8Array(4));
+        const count = new DataView(sized.buffer, sized.byteOffset, 4).getUint32(0);
+        if (count === 0) {
+          break;
+        }
+        if (pack === undefined) {
+          pack = new Pack(
+            options.name(),
+            options.folder,
+            options.files,
+            options.metadata,
+            (key, id) => options.note(key, id),
+          );
+          options.note(pack.key);
+          offset = 0;
+        }
+        await pack.take(from, count);
       }
-      const offset = pack?.size ?? 0;
-      if (pack !== undefined) {
-        await pack.take(from, length);
-      }
+      const stored = (pack?.size ?? 0) - offset;
       const trailer = await from.readInto(new Uint8Array(TRAILER));
       const flags = trailer[32] ?? GONE;
       if (flags === GONE) {
@@ -351,7 +379,19 @@ export async function storePieces(options: {
           .join("");
         const [path, , , mode, uid, gid, mtime] = file;
         if (pack !== undefined) {
-          pieces.push([path, length, sha, mode, uid, gid, mtime, pack.name, offset]);
+          pieces.push([
+            path,
+            length,
+            sha,
+            mode,
+            uid,
+            gid,
+            mtime,
+            pack.name,
+            offset,
+            stored,
+            encoding,
+          ]);
         } else {
           // Empty now: the archive has it, as it is left out of the pieces.
           changed = true;
@@ -399,7 +439,7 @@ export function piecesStream(files: R2Bucket, folder: string, list: PieceList): 
   const order = restoreOrder(list);
   const header = new TextEncoder().encode(
     JSON.stringify(
-      order.map(([path, size, sha, mode, uid, gid, mtime]) => [
+      order.map(([path, size, sha, mode, uid, gid, mtime, , , stored, encoding]) => [
         path,
         size,
         sha,
@@ -407,18 +447,20 @@ export function piecesStream(files: R2Bucket, folder: string, list: PieceList): 
         uid,
         gid,
         mtime,
+        stored,
+        encoding,
       ]),
     ),
   );
   const length = new Uint8Array(8);
   new DataView(length.buffer).setBigUint64(0, BigInt(header.byteLength));
   const runs: Array<{ pack: string; offset: number; length: number }> = [];
-  for (const [, size, , , , , , pack, offset] of order) {
+  for (const [, , , , , , , pack, offset, stored] of order) {
     const last = runs.at(-1);
     if (last !== undefined && last.pack === pack && last.offset + last.length === offset) {
-      last.length += size;
-    } else if (size > 0) {
-      runs.push({ pack, offset, length: size });
+      last.length += stored;
+    } else if (stored > 0) {
+      runs.push({ pack, offset, length: stored });
     }
   }
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
