@@ -4,6 +4,7 @@
 // PREVIEW_UNREAD=xai,radius has those providers not say what is left of their subscriptions.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
+// PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -25,7 +26,6 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
-const SIGN_IN_PORT = port + 1;
 const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
 process.on("SIGTERM", () => process.exit());
@@ -3153,11 +3153,19 @@ async function answer(method, path, body, query) {
       ({ connect }) => connect?.connector === id && connect.purpose === body.for,
     );
     if (ask !== undefined) {
+      const address = signInServer.address();
+      const goesThere = body.returns !== true || process.env.PREVIEW_SIGN_IN !== undefined;
+      if (goesThere && address === null) {
+        return { error: "The preview's sign-in page is unavailable." };
+      }
       WRITES.skip(one, { ids: [ask.id] });
       one.activity = "Signed in on the preview";
       add(one, (key) => answered(key, one.activity, Date.now()));
-      const returns = body.returns === true ? `/a/${one.id}` : "";
-      return { authUrl: `http://127.0.0.1:${SIGN_IN_PORT}/?returns=${returns}` };
+      const chat = `/a/${one.id}`;
+      const returns = body.returns === true ? chat : "";
+      return {
+        authUrl: goesThere ? `http://127.0.0.1:${address.port}/?returns=${returns}` : chat,
+      };
     }
   }
   if (kind === "connectors" && action === "accounts") {
@@ -3461,7 +3469,8 @@ const serveSignIn = (request, response) => {
     );
     return;
   }
-  const where = { settings: `http://localhost:${port}/settings`, isOver: returns === "" };
+  const app = `http://localhost:${server.address().port}`;
+  const where = { settings: `${app}/settings`, isOver: returns === "" };
   const state = searchParams.get("state");
   if (state === null || usedSignIns.has(state)) {
     show(400, overduePage(where));
@@ -3470,7 +3479,7 @@ const serveSignIn = (request, response) => {
   usedSignIns.add(state);
   const error = searchParams.get("error");
   if (error === null && returns !== "") {
-    response.writeHead(303, { location: `http://localhost:${port}${returns}` }).end();
+    response.writeHead(303, { location: `${app}${returns}` }).end();
     return;
   }
   show(
@@ -3484,9 +3493,9 @@ const serveSignIn = (request, response) => {
   );
 };
 // At a host of its own, so that a phone puts its bar over it, as it does with a real one.
-createServer(serveSignIn)
+const signInServer = createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
-  .listen(SIGN_IN_PORT);
+  .listen(port === 0 ? 0 : port + 1);
 
 const server = createServer((request, response) => void serve(request, response));
 server.listen(port, () => console.log(`http://localhost:${server.address().port}`));

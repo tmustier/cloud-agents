@@ -2,6 +2,7 @@ import { gzipSync } from "node:zlib";
 import { build } from "vite-plus";
 import { expect, it, vi } from "vite-plus/test";
 import { webRequest } from "../src/web.ts";
+import { pageWorker } from "../scripts/page-worker.ts";
 import { scriptIn } from "../web/page-script.ts";
 
 const long = (colour: string) =>
@@ -10,6 +11,7 @@ const long = (colour: string) =>
 async function page(change?: "hooks.ts" | "page.css") {
   const sizes = new Map<string, number>();
   let html = "";
+  let worker = "";
   await build({
     mode: "production",
     logLevel: "error",
@@ -32,6 +34,9 @@ async function page(change?: "hooks.ts" | "page.css") {
         enforce: "post",
         generateBundle(_options, bundle) {
           for (const file of Object.values(bundle)) {
+            if (file.fileName === "notifications.js" && file.type === "asset") {
+              worker = Buffer.from(file.source).toString();
+            }
             if (file.fileName === "index.html" && file.type === "asset") {
               html = Buffer.from(file.source).toString();
             } else if (file.fileName.startsWith("assets/")) {
@@ -45,6 +50,7 @@ async function page(change?: "hooks.ts" | "page.css") {
       },
     ],
   });
+  expect(worker).toBe(await pageWorker());
   const cloud = html.indexOf('id="opening"');
   const styles = [...html.matchAll(/<link [^>]*rel="stylesheet"[^>]*>/g)];
   expect(cloud).toBeGreaterThan(0);

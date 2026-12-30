@@ -315,16 +315,17 @@ describe("portals on the page", () => {
     expect(webRefusal(post(`https://${HOST}`), inner)).toBe("sent from another site");
     expect(webRequest(new URL("https://agents.example/a/a1/portal/3000"), true)).toEqual({
       kind: "page",
+      chatId: "a1",
     });
     expect(policy("portals.example")).toContain("frame-src 'self' https://*.portals.example");
     expect(policy()).toMatch(/frame-src 'self'$/);
   });
 
   it("keeps a way back on a portal link even without a domain, with the API off", () => {
-    expect(withoutDomain("/a/a1/portal/3000")).toEqual({ kind: "page" });
+    expect(withoutDomain("/a/a1/portal/3000")).toEqual({ kind: "page", chatId: "a1" });
     expect(withoutDomain("/portal/a1/3000")).toMatchObject({ kind: "portal" });
     expect(withoutDomain("/api/agents/a1/portals")).toBeUndefined();
-    expect(withoutDomain("/a/a1")).toEqual({ kind: "page" });
+    expect(withoutDomain("/a/a1")).toEqual({ kind: "page", chatId: "a1" });
   });
 
   it("must be on a registered domain of their own", () => {
