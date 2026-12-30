@@ -6,6 +6,7 @@ import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
 import { parseSharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
+import { cachedAgents, cachedApprovals } from "./cached-rows.ts";
 import type { Approval, Models, Workspace } from "./api.ts";
 import { forgetSavedDrafts, resumeDrafts } from "./draft.ts";
 import {
@@ -589,38 +590,6 @@ function record(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const TEXTS = ["id", "name", "task", "model", "status"] as const;
-const NUMBERS = ["pendingApprovals", "usageCost", "createdAt", "updatedAt"] as const;
-function isRow(row: unknown): row is AgentRow {
-  return (
-    record(row) &&
-    TEXTS.every((name) => typeof row[name] === "string") &&
-    NUMBERS.every((name) => typeof row[name] === "number")
-  );
-}
-
-function isApproval(value: unknown): value is Approval {
-  if (!record(value)) {
-    return false;
-  }
-  const { key, agentId, taskId, tool, until, prompts, draft } = value;
-  return (
-    typeof key === "string" &&
-    typeof agentId === "string" &&
-    typeof taskId === "string" &&
-    typeof tool === "string" &&
-    typeof until === "number" &&
-    record(value["arguments"]) &&
-    (draft === undefined || record(draft)) &&
-    (prompts === undefined ||
-      (Array.isArray(prompts) &&
-        prompts.every(
-          (p: unknown) =>
-            record(p) && typeof p["author"] === "string" && typeof p["entry"] === "number",
-        )))
-  );
-}
-
 export type SavedList = {
   agents: Array<AgentRow>;
   approvals: Array<Approval>;
@@ -640,8 +609,8 @@ export function takeListMiss() {
 }
 
 function restoreRows(rows: ReadonlyArray<unknown>, waiting: unknown, cursor: unknown): SavedList {
-  const agents = rows.filter(isRow);
-  const approvals = Array.isArray(waiting) ? waiting.filter(isApproval) : [];
+  const agents = cachedAgents(rows);
+  const approvals = Array.isArray(waiting) ? cachedApprovals(waiting) : [];
   const skipped =
     rows.length - agents.length + (Array.isArray(waiting) ? waiting.length - approvals.length : 0);
   if (skipped > 0 || !Array.isArray(waiting)) {
