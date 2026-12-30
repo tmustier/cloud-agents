@@ -303,6 +303,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           deletes: (worker) => {
             deletedCopy = worker;
           },
+          allowProtectedLogs: async () => {
+            const protectedRepos = this.#protectedRepos();
+            if (protectedRepos.length === 0) {
+              return false;
+            }
+            const agentRepo = await this.#agentRepo(agentId);
+            return (
+              agentRepo !== undefined &&
+              protectedRepos.some((repo) => repo.toLowerCase() === agentRepo.toLowerCase())
+            );
+          },
         });
         if ("status" in checked) {
           this.#logEgress({
@@ -596,7 +607,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const rawSecrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
       ? await this.#control().agentSecretHeaders(agentId, host, path)
       : [];
-    // agent-rule (not a user rule): 2026-12-30 — Thomas agreed not to inject E2B account keys into sandbox requests.
+    // agent-rule (not a user rule): 2026-12-30 — never inject E2B account keys into sandbox requests (Control owns E2B access).
     const secrets =
       host === "api.e2b.dev"
         ? rawSecrets.filter(({ secret }) => secret !== "E2B_API_KEY")
@@ -616,19 +627,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     }
     const added = secrets.map(({ secret }) => secret);
     if (CREDENTIAL_HOST_SET.has(host) && !secrets.some(({ name }) => name === "authorization")) {
-      const protectedRepos = (this.env.ANSWER_CHECK_REPOS ?? "")
-        .split(",")
-        .map((one) => one.trim())
-        .filter((one) => one !== "");
+      const protectedRepos = this.#protectedRepos();
       if (
         protectedRepos.some((repo) =>
           isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, repo),
         )
       ) {
-        const agentRepo = await this.#control()
-          .agentRepo(agentId)
-          .catch(async () => (await this.#control().agent(this.ctx.props.owner, agentId))?.repo);
-        // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
+        const agentRepo = await this.#agentRepo(agentId);
+        // agent-rule (not a user rule): 2026-12-30 — block unrelated sandboxes from pushing to the live service repository with the general GitHub login.
         if (
           agentRepo === undefined ||
           !isGitHubWriteToRepo(request.method, host, path, parsedUrl.search, agentRepo)
@@ -660,6 +666,19 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return added.length === 0 ? undefined : added.join(", ");
+  }
+
+  #protectedRepos(): Array<string> {
+    return (this.env.ANSWER_CHECK_REPOS ?? "")
+      .split(",")
+      .map((one) => one.trim())
+      .filter((one) => one !== "" && one !== "*");
+  }
+
+  async #agentRepo(agentId: string): Promise<string | undefined> {
+    return this.#control()
+      .agentRepo(agentId)
+      .catch(async () => (await this.#control().agent(this.ctx.props.owner, agentId))?.repo);
   }
 
   async #forward(

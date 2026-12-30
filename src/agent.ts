@@ -344,7 +344,7 @@ import { antigravityProvider, providerWithoutSteps } from "./antigravity/provide
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
-import type { DesktopChannel, KnowledgeBase, WorkspaceSnapshotRecord } from "./sandbox";
+import type { DesktopChannel, KnowledgeBase, Loose, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
 registerLazyBedrockProvider();
@@ -844,13 +844,19 @@ export class Agent extends DurableObject<Env> {
           }
           ctx.storage.kv.delete("backupWarning");
         },
-        pendingUpload: {
-          get: () => ctx.storage.kv.get("workspaceUpload"),
-          set: (upload) => {
-            if (upload) {
-              ctx.storage.kv.put("workspaceUpload", upload);
+        loose: {
+          get: () => {
+            const loose = ctx.storage.kv.get<Array<Loose>>("workspaceLoose") ?? [];
+            // Where releases of 30 December 2026 noted an unfinished upload.
+            const upload = ctx.storage.kv.get<Required<Loose>>("workspaceUpload");
+            return upload === undefined ? loose : [...loose, upload];
+          },
+          set: (loose) => {
+            ctx.storage.kv.delete("workspaceUpload");
+            if (loose.length > 0) {
+              ctx.storage.kv.put("workspaceLoose", loose);
             } else {
-              ctx.storage.kv.delete("workspaceUpload");
+              ctx.storage.kv.delete("workspaceLoose");
             }
           },
         },
@@ -1108,7 +1114,7 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
+              // agent-rule (not a user rule): 2026-12-30 — require owner approval before an Antigravity sandbox starts an agent on a paired runner until container isolation is in place.
               if (
                 tool === "agent_start" &&
                 typeof args["target"] === "string" &&
