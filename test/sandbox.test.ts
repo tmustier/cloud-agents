@@ -143,7 +143,7 @@ function setUp({
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
     }
     if (command.includes("-cnewer")) {
-      return state.hasChanged ? "/workspace/a\n" : "";
+      return state.hasChanged ? "./a\nchecked\n" : "checked\n";
     }
     if (command.includes("readlink -f /workspace")) {
       state.whileRestoring();

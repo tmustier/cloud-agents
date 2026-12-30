@@ -1,4 +1,4 @@
-import { packWorkspace } from "./workspace-pack";
+import { packWorkspace, workspaceChanges } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -866,7 +866,7 @@ export class Sandbox {
     if (!this.#machine.running || this.#restoring.get() || this.#active > 0) {
       return;
     }
-    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key);
+    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key, true);
     if (!isQuiet) {
       if (hasChanged) {
         this.#markUnsaved();
@@ -1313,14 +1313,21 @@ export class Sandbox {
   }
 
   /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
-  async #hasChanged(key: string | undefined): Promise<boolean> {
+  async #hasChanged(key: string | undefined, wholeMachine = false): Promise<boolean> {
     if (key === undefined) {
       return true;
     }
-    const found = await this.#read(
-      `if [ -e ${SAVED} ] && [ "$(cat ${SAVED})" = ${archiveSlot(key)} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit || echo unknown; else echo unknown; fi`,
+    const check = workspaceChanges(
+      SANDBOX_CWD,
+      SAVED,
+      this.#project.get() !== undefined,
+      archiveSlot(key),
+      wholeMachine,
     );
-    return found !== "";
+    const result = await this.#read(`bash <<'CHECK'
+${check} && echo checked
+CHECK`);
+    return result !== "checked\n";
   }
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
