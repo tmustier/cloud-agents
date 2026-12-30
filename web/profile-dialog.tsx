@@ -112,7 +112,7 @@ export function ProfileDialog({
         ) : (
           <>
             <Notice problem={loadProblem} />
-            {profiles === undefined && loadProblem === undefined && <ChoicesCover rows={3} />}
+            {profiles === undefined && loadProblem === undefined && <ChoicesCover rows={2} />}
             {profiles !== undefined && (
               <Choices
                 name="Chrome profile"

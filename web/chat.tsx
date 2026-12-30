@@ -21,6 +21,7 @@ import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { errorText, prepareTurns, queuedRow, rowsOf } from "../clients/pi-roam/chat-model.ts";
+import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
 import { Clipped } from "./clipped.tsx";

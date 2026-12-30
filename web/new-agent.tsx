@@ -12,7 +12,8 @@ import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { answers } from "./answers.ts";
-import { back, go, MODELS_PATH, toList, useAnswer, useNarrow } from "./hooks.ts";
+import { isSettled } from "./question.ts";
+import { back, go, MODELS_PATH, toList, useAnswer, useLasting, useNarrow } from "./hooks.ts";
 
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
@@ -78,6 +79,9 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
     ? NOWHERE
     : places?.find((one) => one.kind === "project" && one.id === asked);
 }
+
+// agent-default (not a user rule): 2026-12-30 — how long the choices for a new agent wait for each other, so that none moves the others.
+const PENDING_MS = 1500;
 
 /** Why the places to start in are not all here, in words that say which are missing. */
 function missingList(
@@ -162,6 +166,9 @@ export function NewAgent({
       ? undefined
       : runners?.find((runner) => runner.id === runnerIdOf(runnerTarget));
   const hasRunners = (runners?.length ?? 0) > 0;
+  const isUnknown =
+    models === undefined || ![listed, found, pairedRunners, sandbox].every(isSettled);
+  const isPending = !useLasting(isUnknown, PENDING_MS) && isUnknown;
   const selection = sandboxChoice(
     sandbox.value,
     machine,
@@ -375,6 +382,7 @@ export function NewAgent({
           <div
             inert={busy}
             className="setup"
+            data-pending={isPending ? "" : undefined}
             role="group"
             aria-label="Where it works, and with what"
           >
