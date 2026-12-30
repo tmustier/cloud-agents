@@ -13,6 +13,7 @@ export function Choices<Value extends string>({
 }) {
   return (
     <SegmentedControl.Root
+      className="switches"
       aria-label={label}
       value={[value]}
       onValueChange={([next]) => {

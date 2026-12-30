@@ -97,7 +97,9 @@ main > .place {
 
 .list .place-link {
   display: flex;
-  min-block-size: 40px;
+  @media (pointer: coarse) {
+    min-block-size: 44px;
+  }
   padding: 0 12px;
 }
 
