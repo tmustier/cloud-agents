@@ -440,6 +440,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       if (credential !== undefined) {
         entry.credential = credential;
       }
+      const contentType = response.headers.get("content-type");
+      if (contentType !== null) {
+        entry.contentType = contentType;
+      }
       this.#logEgress(entry);
       return response.webSocket ? upgraded(response) : response;
     } catch {

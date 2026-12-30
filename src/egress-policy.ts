@@ -16,6 +16,8 @@ export type EgressLogEntry = {
   credential?: string;
   durationMs: number;
   bytes?: number;
+  /** The answer's Content-Type, which decides whether the log leaves it out; it isn't kept. */
+  contentType?: string;
 };
 
 export function connectEntry(

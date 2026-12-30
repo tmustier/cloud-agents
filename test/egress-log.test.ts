@@ -57,6 +57,13 @@ it("leaves out test copies, Chrome's own calls and static files that went throug
     { ...entry, host: "tile.openstreetmap.org", path: "/14/15000/9000.png" },
     { ...entry, host: "example.com", path: "/static/app.JS" },
     { ...entry, host: "example.com", path: "/fonts/a.woff2?v=3" },
+    {
+      ...entry,
+      host: "en.wikipedia.org",
+      path: "/w/load.php",
+      contentType: "text/javascript; charset=utf-8",
+    },
+    { ...entry, host: "rr5---sn-aigl6ned.gvt1.com", path: "/edgedl/chrome/dict/en-us-10-2.bdic" },
     { ...entry, host: copy, path: "/agents", status: 500 },
     {
       ...entry,
@@ -69,6 +76,7 @@ it("leaves out test copies, Chrome's own calls and static files that went throug
     { ...entry, host: "example.com", path: "/upload.png", method: "PUT" },
     { ...entry, host: "example.com", path: "/" },
     { ...entry, host: "example.com", path: "/article.html" },
+    { ...entry, host: "en.wikipedia.org", path: "/wiki/Bondi_Beach", contentType: "text/html" },
     { ...entry, host: "my-worker.example.workers.dev", path: "/" },
   ]) {
     await logEgress(control, one);
@@ -80,6 +88,7 @@ it("leaves out test copies, Chrome's own calls and static files that went throug
     "PUT example.com/upload.png 200",
     "GET example.com/ 200",
     "GET example.com/article.html 200",
+    "GET en.wikipedia.org/wiki/Bondi_Beach 200",
     "GET my-worker.example.workers.dev/ 200",
   ]);
 });
