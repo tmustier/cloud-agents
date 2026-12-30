@@ -304,6 +304,28 @@ const agents = [
       },
     ],
   }),
+  agent("fill", "Library loans", 3 * MINUTE, {
+    unread: true,
+    needsYou: "question",
+    activity: "Asks you to sign in to the library",
+    replies: [],
+    asks: [
+      {
+        id: "library",
+        question: "Sign in to the library as ada@example.com?",
+        why: "It wants your password, which I don't have.",
+        options: [],
+        shows: drawn("library-sign-in", "sign-in.svg"),
+        fill: {
+          site: "library.example.com",
+          fields: [
+            { label: "Letters in the picture", kind: "text", value: "rodimet" },
+            { label: "Password", kind: "password" },
+          ],
+        },
+      },
+    ],
+  }),
   agent("connect", "Send button for Gmail", 4 * MINUTE, {
     unread: true,
     needsYou: "question",
@@ -958,6 +980,14 @@ const PREVIEW_FILES = new Map([
         )
         .join(""),
     ),
+  ],
+  [
+    "library-sign-in",
+    {
+      name: "Sign-in.svg",
+      type: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 330" font-family="sans-serif" font-size="22" fill="#223"><path fill="#fff" d="M0 0h700v330H0z"/><path fill="#e8eaf0" d="M0 0h700v44H0z"/><text x="20" y="30">library.example.com</text><text x="40" y="98" font-size="30" font-weight="700">Welcome back</text><g font-family="serif" font-style="italic" font-size="44" fill="#356"><text x="44" y="160" rotate="8 -6 9 -9 5 -5 8" letter-spacing="9">rodimet</text></g><g fill="none" stroke="#99a" stroke-width="2"><rect x="300" y="120" width="360" height="52" rx="8"/><rect x="40" y="226" width="620" height="60" rx="8"/></g><path stroke="#356" stroke-width="2" d="M40 150l210-14"/><text x="40" y="212">Password</text></svg>`,
+    },
   ],
   [
     "forecast-line",
@@ -2519,6 +2549,7 @@ const READS = {
   },
 };
 const WRITES = {
+  given: () => {},
   skip: (one, { ids }) => {
     if (!one.asks?.length) {
       return;

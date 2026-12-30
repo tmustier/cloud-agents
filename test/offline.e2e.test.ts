@@ -6023,6 +6023,64 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("takes a password for one use on one site from a card, with what the agent filled in to check", async () => {
+    const value = ` kiwi-${crypto.randomUUID()}`;
+    const id = await start(
+      ask({
+        question: "Sign in to the library?",
+        fill: {
+          site: "library.example.com",
+          fields: [
+            { label: "Letters in the picture", kind: "text", value: "rodinet" },
+            { label: "Password", kind: "password" },
+          ],
+        },
+      }),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const card = question("Sign in to the library?");
+      await until(`(${card})?.innerText.includes("For library.example.com")`);
+      const field = (name: string) =>
+        `[...(${card}).querySelectorAll("label")].find((one) => one.innerText.startsWith("${name}")).control`;
+      expect((await page.run(`${field("Letters")}.value`)).value).toBe("rodinet");
+      expect((await page.run(`(${card}).querySelector('[type="submit"]').disabled`)).value).toBe(
+        true,
+      );
+      await page.run(`(${field("Letters")}.focus(), ${field("Letters")}.select())`);
+      await page.type("rodimet");
+      await page.run(`${field("Password")}.focus()`);
+      await page.type(value);
+      await until(`(() => {
+        const save = (${card}).querySelector('button[type="submit"]');
+        if (save.disabled) return false;
+        save.click();
+        return true;
+      })()`);
+      await says(
+        id,
+        "user",
+        "Sign in to the library?\n→ Letters in the picture: rodimet\nPassword: given for one use as once:password",
+      );
+      await until(`${card} === undefined`);
+    });
+    const type = async (site: string) => {
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: `/type_secret {"secret":"once:password","site":"${site}","reason":"Signs in"}`,
+      });
+    };
+    await type("evil.example.net");
+    await says(id, "tool error", "Your owner gave once:password for library.example.com");
+    await type("library.example.com");
+    await says(id, "tool error", "This Worker runs without containers");
+    const { json } = await worker.api("GET", `/agents/${id}/transcript`);
+    expect(JSON.stringify(json)).not.toContain(value.trim());
+    expect(JSON.stringify((await worker.api("GET", "/secrets")).json)).not.toContain("once:");
+  });
+
   it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
     const value = `limrun-${crypto.randomUUID()}`;
     const id = await start(
