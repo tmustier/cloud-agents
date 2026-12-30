@@ -23,10 +23,10 @@ export const RUNTIME_PACKAGES = [
 export const RUNTIME_ASSETS = RUNTIME_PACKAGES.flatMap(({ name, size }) =>
   name === "node.tar.xz"
     ? [
-        { name: "node-0", size: Math.ceil(size / 2) },
-        { name: "node-1", size: Math.floor(size / 2) },
+        { archive: name, name: "node-0", size: Math.ceil(size / 2) },
+        { archive: name, name: "node-1", size: Math.floor(size / 2) },
       ]
-    : [{ name, size }],
+    : [{ archive: name, name, size }],
 );
 
 export const RUNTIME_READY = `test "$(node --version)" = v26.15.1 &&
