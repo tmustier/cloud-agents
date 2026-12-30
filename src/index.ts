@@ -327,6 +327,10 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     return json({ error: "unauthorised" }, 401);
   }
   if (web.kind === "api") {
+    const expected = request.headers.get("x-page-owner");
+    if (expected !== null && expected !== encodeURIComponent(principal.owner)) {
+      return json({ error: "The page is for a different sign-in." }, 401);
+    }
     const refusal = webRefusal(request, web.url);
     return refusal === undefined
       ? answerApi(request, web.url, principal, env)

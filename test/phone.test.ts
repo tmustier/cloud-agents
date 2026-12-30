@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
+import { api } from "../web/api.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
-import { claimWarmStream, endOf, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
+import { claimWarmStream, endOf, fetchAhead, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { byKind, childOrder, startedWords } from "../web/started.ts";
 import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
@@ -163,7 +164,7 @@ describe("chats kept for another visit", () => {
     });
   });
 
-  it("hands off a stream warmed on touch-down and aborts superseded ones", () => {
+  it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = () => new Promise(() => {});
     try {
@@ -180,9 +181,12 @@ describe("chats kept for another visit", () => {
       expect(third?.id).toBe("w3");
       third?.controller.abort();
 
-      warmStream("w4");
-      forgetAll();
-      expect(claimWarmStream("w4")).toBeUndefined();
+      // Signing out ends a page for good, so it has one of its own here.
+      vi.resetModules();
+      const page = await import("../web/kept.ts");
+      page.warmStream("w4");
+      page.forgetAll();
+      expect(page.claimWarmStream("w4")).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -270,5 +274,34 @@ describe("chats that are ready before they are opened", () => {
       { id: "working", updatedAt: undefined, isPersisted: false },
       { id: "quiet", updatedAt: 3, isPersisted: false },
     ]);
+  });
+
+  it("does not re-fetch a working agent among the likeliest six at each tool step", async () => {
+    const id = "working-likely-unique";
+    const snapshot = vi.spyOn(api, "snapshot").mockResolvedValue({
+      type: "snapshot",
+      entries: [],
+      live: IDLE,
+    });
+    try {
+      const fetchAll = async (agents: ReadonlyArray<AgentRow>) => {
+        for (const wanted of chatsAhead(agents, undefined, [id])) {
+          await fetchAhead(wanted.id, wanted.updatedAt, wanted.isPersisted);
+        }
+      };
+
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 101 })]);
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 102 })]);
+      await fetchAll([agent(id, { status: "running", askedAt: 100, updatedAt: 103 })]);
+      expect(snapshot).toHaveBeenCalledTimes(1);
+
+      await fetchAll([agent(id, { status: "running", askedAt: 200, updatedAt: 201 })]);
+      expect(snapshot).toHaveBeenCalledTimes(2);
+
+      await fetchAll([agent(id, { status: "idle", askedAt: 200, updatedAt: 205 })]);
+      expect(snapshot).toHaveBeenCalledTimes(3);
+    } finally {
+      snapshot.mockRestore();
+    }
   });
 });

@@ -49,16 +49,18 @@ import type {
 
 import type { Message } from "./draft.ts";
 import { note } from "./note.ts";
-/** Cloudflare Access wants the person to sign in again. */
-export class SignedOut extends Error {
-  override name = "SignedOut";
-  constructor() {
-    super("You're signed out.");
-  }
-}
+import {
+  beforeRequest,
+  checkAccess,
+  checkOwner,
+  confirmOwner,
+  fetchForOwner,
+  forOwner,
+  ownerHeaders,
+  ownerSignal,
+  TIMEOUT_MS,
+} from "./owner.ts";
 
-// agent-default (not a user rule): 2026-12-22
-const TIMEOUT_MS = 30_000;
 // agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
 const DESKTOP_TIMEOUT_MS = 90_000;
 /** The services that can be connected with a press, and those that turn us away. */
@@ -83,13 +85,13 @@ async function reach(path: string, init: RequestInit): Promise<Response> {
     ms: Math.round(performance.now() - from),
   });
   try {
-    const answer = await fetch(`/api${path}`, { redirect: "manual", ...init });
+    const answer = await fetchForOwner(`/api${path}`, init);
     if (!answer.ok) {
       note("refused", { ...about(), status: answer.status, type: answer.type });
     }
     return answer;
   } catch (error) {
-    if (init.signal?.aborted !== true) {
+    if (!ownerSignal.aborted && init.signal?.aborted !== true) {
       note("unreachable", { ...about(), online: navigator.onLine, error: String(error) });
     }
     throw error;
@@ -111,9 +113,6 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
 
 async function call(path: string, init: RequestInit = {}, emptyStatus?: number): Promise<Response> {
   const response = await ask(path, init);
-  if (response.type === "opaqueredirect") {
-    throw new SignedOut();
-  }
   if (response.status === emptyStatus) {
     return new Response("");
   }
@@ -122,9 +121,6 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
 
 /** `response`, unless it is a refusal. */
 async function accepted(response: Response): Promise<Response> {
-  if (response.status === 401) {
-    throw new SignedOut();
-  }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);
     const why =
@@ -149,6 +145,8 @@ async function sendFile(
 ): Promise<Response> {
   signal.throwIfAborted();
   const request = new XMLHttpRequest();
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
   const answer = await new Promise<Response | undefined>((resolve, reject) => {
     signal.addEventListener(
       "abort",
@@ -156,24 +154,31 @@ async function sendFile(
         request.abort();
         reject(signal.reason);
       },
-      { once: true },
+      options,
     );
-    request.upload.addEventListener("progress", ({ lengthComputable, loaded, total }) => {
-      if (lengthComputable && total > 0) {
-        onSent(loaded / total);
-      }
-    });
-    request.addEventListener("load", () =>
-      resolve(new Response(request.responseText, { status: request.status })),
+    request.upload.addEventListener(
+      "progress",
+      ({ lengthComputable, loaded, total }) => {
+        if (lengthComputable && total > 0) {
+          onSent(loaded / total);
+        }
+      },
+      options,
     );
-    request.addEventListener("error", () => resolve(undefined));
+    request.addEventListener(
+      "load",
+      () => resolve(new Response(request.responseText, { status: request.status })),
+      options,
+    );
+    request.addEventListener("error", () => resolve(undefined), options);
     request.open("POST", `/api${path}`);
-    request.setRequestHeader(
-      "content-type",
-      file.type === "" ? "application/octet-stream" : file.type,
-    );
+    for (const [header, value] of ownerHeaders({
+      "content-type": file.type || "application/octet-stream",
+    })) {
+      request.setRequestHeader(header, value);
+    }
     request.send(file);
-  });
+  }).finally(() => listeners.abort());
   if (answer !== undefined) {
     return answer;
   }
@@ -184,8 +189,10 @@ async function sendFile(
 
 /** One Worker serves this page and these answers, so their types are the Worker's own. */
 async function answerOf<T>(response: Response): Promise<T> {
-  // oxlint-disable-next-line typescript/no-unsafe-return -- The body is what the Worker's typed handler just made.
-  return response.json();
+  // oxlint-disable-next-line typescript/no-unsafe-assignment -- The body is what the Worker's typed handler just made.
+  const answer: T = await response.json();
+  checkOwner();
+  return answer;
 }
 
 async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -203,12 +210,14 @@ async function write<T>(
   method = "POST",
   /** Goes on when the page is closed; for a small body. */
   isKept = false,
+  signal?: AbortSignal,
 ): Promise<T> {
+  const expired = AbortSignal.timeout(timeout);
   const response = await call(path, {
     method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeout),
+    signal: signal ? AbortSignal.any([expired, signal]) : expired,
     keepalive: isKept,
   });
   return answerOf<T>(response);
@@ -436,25 +445,28 @@ export const api = {
   search: (text: string, signal: AbortSignal) =>
     read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`, signal),
   /** `requestId` makes a retry after a lost answer start the same agent. */
-  start: (of: {
-    task: string;
-    files: Array<string>;
-    model: string;
-    thinking: string;
-    speed: Speed;
-    requestId: string;
-    /** A project's id. Without `repo` the agent starts in the project's repository. */
-    project?: string;
-    repo?: string;
-    target?: string;
-    cwd?: string;
-    sandboxProvider?: SandboxProvider;
-    /** Saved Chrome profile name for a sandbox. */
-    profile?: string;
-    /** The Worker forgets the draft for a new agent when it takes this. */
-    sendsDraft: boolean;
-    draftRevision?: string;
-  }) => write<{ id: string }>("/agents", of),
+  start: (
+    of: {
+      task: string;
+      files: Array<string>;
+      model: string;
+      thinking: string;
+      speed: Speed;
+      requestId: string;
+      /** A project's id. Without `repo` the agent starts in the project's repository. */
+      project?: string;
+      repo?: string;
+      target?: string;
+      cwd?: string;
+      sandboxProvider?: SandboxProvider;
+      /** Saved Chrome profile name for a sandbox. */
+      profile?: string;
+      /** The Worker forgets the draft for a new agent when it takes this. */
+      sendsDraft: boolean;
+      draftRevision?: string;
+    },
+    signal?: AbortSignal,
+  ) => write<{ id: string }>("/agents", of, TIMEOUT_MS, "POST", false, signal),
   /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
     id: string,
@@ -468,19 +480,24 @@ export const api = {
       sendsDraft?: boolean;
       draftRevision?: string;
     },
-  ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
+    signal?: AbortSignal,
+  ): Promise<{ operationId: string }> =>
+    write(`/agents/${id}/messages`, of, TIMEOUT_MS, "POST", false, signal),
   /** Sends each thing in `text` to the thread it is about, or to a new one, which starts with this model. */
-  say: (of: {
-    /** The same for each try. */
-    key: string;
-    text: string;
-    files: Array<string>;
-    model: string;
-    thinking: string;
-    speed: Speed;
-    sendsDraft: boolean;
-    draftRevision?: string;
-  }): Promise<Array<SentPart>> => write("/said", of, PROVIDER_TIMEOUT_MS),
+  say: (
+    of: {
+      /** The same for each try. */
+      key: string;
+      text: string;
+      files: Array<string>;
+      model: string;
+      thinking: string;
+      speed: Speed;
+      sendsDraft: boolean;
+      draftRevision?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Array<SentPart>> => write("/said", of, PROVIDER_TIMEOUT_MS, "POST", false, signal),
   /** Sends the part at `at` of what was said to a thread, or `new`, or `none`, from where it went. */
   sendElsewhere: (
     key: string,
@@ -516,7 +533,13 @@ export const api = {
     const path = `/files?name=${encodeURIComponent(file.name)}${agent}`;
     changes += 1;
     try {
-      const response = await sendFile(path, file, signal, onSent);
+      const wait = beforeRequest(true);
+      if (wait !== undefined) {
+        await wait;
+      }
+      const sending = forOwner(signal);
+      const response = await sendFile(path, file, sending, onSent);
+      await checkAccess(response, sending);
       return await answerOf<TimelineFile>(await accepted(response));
     } finally {
       changes -= 1;
@@ -563,7 +586,11 @@ export const api = {
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
   closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
   restore: (id: string) => change(`/agents/${id}/restore`),
-  whoami: () => read<Person>("/whoami"),
+  whoami: async (signal?: AbortSignal) => {
+    const me = await read<Person>("/whoami", signal);
+    confirmOwner(me?.owner);
+    return me;
+  },
   workspace: () => read<Workspace>("/workspace"),
   setRecordsUse: (on: boolean) => change("/app-events", { on }, "PUT"),
   setDefaultSharing: (sharing: Sharing) =>
@@ -671,5 +698,6 @@ export async function desktopSocket(
   }
   const url = new URL(`/api/agents/${id}/desktop/${channel}?resume=1`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  checkOwner();
   return new WebSocket(url);
 }

@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,6 +25,11 @@ import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { followAppearance } from "./color-scheme.ts";
 import { tidyDevice } from "./device.ts";
+import { awaitingWriter } from "./draft.ts";
+import { api } from "./api.ts";
+import { departure, onDeparture, ownerSignal, session } from "./owner.ts";
+import type { SignedOut } from "./owner.ts";
+import { Notice } from "./notice.tsx";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
@@ -37,6 +43,7 @@ import {
   MODELS_PATH,
   showInstead,
   useAgents,
+  useRead,
   useModels,
   useNarrow,
   useRoute,
@@ -47,7 +54,7 @@ import type { Item } from "./focus.ts";
 import { useMediaAhead } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
-import { Menu, MenuCloud, MenuContext, useMenu } from "./menu.tsx";
+import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
 import { loadNewest, useNewest } from "./newest.ts";
 import {
   useBadge,
@@ -64,7 +71,7 @@ import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
-import { wasBootedFresh } from "./kept.ts";
+import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
@@ -88,14 +95,14 @@ const [Chat, loadChat] = screen(async () => (await import("./chat.tsx")).Chat);
 const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
 const [ModelsPage, loadModels] = screen(async () => (await import("./models-page.tsx")).ModelsPage);
 const [Cost, loadCost] = screen(async () => (await import("./cost.tsx")).Cost);
-const loadNewAgent = () => import("./new-agent.tsx");
-const loadFocus = () => import("./focus-view.tsx");
-const loadArchive = () => import("./archive-view.tsx");
-const loadScheduled = () => import("./scheduled-view.tsx");
-const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
-const FocusView = lazy(() => loadFocus().then((m) => ({ default: m.FocusView })));
-const ArchiveView = lazy(() => loadArchive().then((m) => ({ default: m.ArchiveView })));
-const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
+const [NewAgent, loadNewAgent] = screen(async () => (await import("./new-agent.tsx")).NewAgent);
+const [FocusView, loadFocus] = screen(async () => (await import("./focus-view.tsx")).FocusView);
+const [ArchiveView, loadArchive] = screen(
+  async () => (await import("./archive-view.tsx")).ArchiveView,
+);
+const [ScheduledView, loadScheduled] = screen(
+  async () => (await import("./scheduled-view.tsx")).ScheduledView,
+);
 
 if (location.pathname.startsWith("/a/")) {
   void loadChat();
@@ -308,7 +315,6 @@ function Page() {
     [route.id],
   );
   const models = useModels();
-  useSignInAgain(problem?.signedOut === true);
   useNewest();
   const { report } = useHeld();
   useEffect(() => hearRefusals(report), [report]);
@@ -410,7 +416,7 @@ function Page() {
         ? PLACE_PATHS[under]
         : undefined,
   );
-  const menu = useMenu(main, narrow && !isOver);
+  const menu = useMenu(main, narrow && !isOver, under);
   const working = useMemo(
     () =>
       sections
@@ -427,8 +433,8 @@ function Page() {
   const mood: Mood =
     items.length > 0 ? "open" : agents === undefined || working.length > 0 ? "glad" : "asleep";
   const menuState = useMemo(
-    () => ({ isOpen: menu.isOpen, mood, picker: menu.picker }),
-    [menu.isOpen, mood, menu.picker],
+    () => ({ isOpen: menu.isOpen, picker: menu.picker }),
+    [menu.isOpen, menu.picker],
   );
   const placeShown = () => {
     switch (under) {
@@ -476,113 +482,173 @@ function Page() {
     }
   };
   return (
-    <MenuContext value={menuState}>
-      <main
-        ref={main}
-        data-inside={isInside ? "" : undefined}
-        data-over={isOver ? "" : undefined}
-        data-place={under}
-        data-menu={menu.isOpen ? "open" : undefined}
-        data-menu-cut={menu.isAtOnce ? "" : undefined}
-      >
-        <Palette agents={agents ?? []} selected={route.id} />
-        <LaterDialog refresh={refresh} />
-        {narrow && (
-          <>
-            <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
-            <MenuCloud needs={items.length} onPress={menu.toggle} />
-          </>
-        )}
-        {(keepList || under === "threads") && (
-          <AgentList
-            agents={agents}
-            approvals={approvals}
-            models={models}
-            problem={problem}
-            selected={route.id}
-            isInSight={!narrow || !isInside}
-            counts={counts}
-            current={sections}
-            now={now}
-            onMenu={menu.toggle}
-            refresh={refresh}
-          />
-        )}
-        {under !== "threads" && (
-          <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-            <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
-          </div>
-        )}
-        {menu.isOpen && (
-          <button
-            type="button"
-            className="place-shade"
-            aria-label="Close menu"
-            onClick={() => menu.close()}
-          />
-        )}
-        {route.id !== undefined && isStarting(route.id) ? (
-          <StartingView id={route.id} task={name} />
-        ) : route.id !== undefined ? (
-          <Suspense
-            fallback={
-              <LoadingView title={name ?? "Agent"}>
-                <div className="rows">
-                  <ChatCover name={name} />
-                </div>
-              </LoadingView>
-            }
-          >
-            <Chat
-              key={route.id}
-              id={route.id}
-              agents={agents ?? []}
-              rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+    <MenuMoodContext value={mood}>
+      <MenuContext value={menuState}>
+        <main
+          ref={main}
+          data-inside={isInside ? "" : undefined}
+          data-over={isOver ? "" : undefined}
+          data-place={under}
+          data-menu={menu.isOpen ? "open" : undefined}
+          data-menu-cut={menu.isAtOnce ? "" : undefined}
+        >
+          <Palette agents={agents ?? []} selected={route.id} />
+          <LaterDialog refresh={refresh} />
+          {narrow && (
+            <>
+              <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
+              <MenuCloud needs={items.length} onPress={menu.toggle} />
+            </>
+          )}
+          {(keepList || under === "threads") && (
+            <AgentList
+              agents={agents}
               approvals={approvals}
               models={models}
-              showChanges={route.changes}
-              showDesktop={route.desktop}
-              showStarted={route.started}
-              portal={route.portal}
-              file={route.file}
+              problem={problem}
+              selected={route.id}
+              isInSight={!narrow || !isInside}
+              counts={counts}
+              current={sections}
+              now={now}
+              onMenu={menu.toggle}
               refresh={refresh}
-              markRead={markRead}
-              onReply={beginReply}
-              onLiveBusy={onLiveBusy}
             />
-          </Suspense>
-        ) : route.models ? (
-          <Suspense fallback={<LoadingView title="Models" />}>
-            <ModelsPage agents={agents ?? []} />
-          </Suspense>
-        ) : route.cost ? (
-          <Suspense fallback={<LoadingView title="Cost" />}>
-            <Cost agents={agents ?? []} />
-          </Suspense>
-        ) : route.settings ? (
-          <Suspense fallback={<LoadingView title="Settings" />}>
-            <Settings part={route.settingsPart} agents={agents} />
-          </Suspense>
-        ) : route.fresh || (!narrow && under === "threads") ? (
-          <Suspense fallback={<LoadingView title="New agent" />}>
-            <NewAgent
-              key={`${route.fresh} ${route.project ?? ""}`}
-              models={models}
-              agents={agents ?? []}
-              checkedStarts={listVersion > 0 && agents !== undefined}
-              project={route.project}
-              onStarted={refresh}
-            />
-          </Suspense>
-        ) : null}
-      </main>
-    </MenuContext>
+          )}
+          {under !== "threads" && (
+            <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
+              <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+            </div>
+          )}
+          {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
+          {route.id !== undefined && isStarting(route.id) ? (
+            <StartingView id={route.id} task={name} />
+          ) : route.id !== undefined ? (
+            <Suspense
+              fallback={
+                <LoadingView title={name ?? "Agent"}>
+                  <div className="rows">
+                    <ChatCover name={name} />
+                  </div>
+                </LoadingView>
+              }
+            >
+              <Chat
+                key={route.id}
+                id={route.id}
+                agents={agents ?? []}
+                rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
+                approvals={approvals}
+                models={models}
+                showChanges={route.changes}
+                showDesktop={route.desktop}
+                showStarted={route.started}
+                portal={route.portal}
+                file={route.file}
+                refresh={refresh}
+                markRead={markRead}
+                onReply={beginReply}
+                onLiveBusy={onLiveBusy}
+              />
+            </Suspense>
+          ) : route.models ? (
+            <Suspense fallback={<LoadingView title="Models" />}>
+              <ModelsPage agents={agents ?? []} />
+            </Suspense>
+          ) : route.cost ? (
+            <Suspense fallback={<LoadingView title="Cost" />}>
+              <Cost agents={agents ?? []} />
+            </Suspense>
+          ) : route.settings ? (
+            <Suspense fallback={<LoadingView title="Settings" />}>
+              <Settings part={route.settingsPart} agents={agents} />
+            </Suspense>
+          ) : route.fresh || (!narrow && under === "threads") ? (
+            <Suspense fallback={<LoadingView title="New agent" />}>
+              <NewAgent
+                key={`${route.fresh} ${route.project ?? ""}`}
+                models={models}
+                agents={agents ?? []}
+                checkedStarts={listVersion > 0 && agents !== undefined}
+                project={route.project}
+                onStarted={refresh}
+              />
+            </Suspense>
+          ) : null}
+        </main>
+      </MenuContext>
+    </MenuMoodContext>
   );
 }
 
-tidyDevice();
+function SignedOutPage({ reason }: { reason: SignedOut }) {
+  useSignInAgain(!reason.wasWriting && !reason.elsewhere);
+  useNotificationsWhileSignedIn(true, false);
+  useBadge(0);
+  useLayoutEffect(() => {
+    document.title = "Signed out";
+  }, []);
+  return (
+    <section className="sign-in">
+      <Notice problem={{ text: reason.message, signedOut: true }} />
+    </section>
+  );
+}
+
+function Resume({ ready }: { ready: () => void }) {
+  const { value, problem, refresh } = useRead(api.whoami);
+  useEffect(() => {
+    if (value !== undefined) {
+      noteSignedIn(value.owner);
+      ready();
+    }
+  }, [value, ready]);
+  return (
+    <section className="sign-in">
+      {problem === undefined ? (
+        <Loading what="workspace" />
+      ) : (
+        <Notice problem={problem} retry={() => void refresh()} />
+      )}
+    </section>
+  );
+}
+
+function resumeWork(): void {
+  if (ownerSignal.aborted) {
+    return;
+  }
+  tidyDevice();
+  sendWhatWaits();
+}
+
+storedList();
+const waiting = session?.owner === undefined && awaitingWriter();
+if (!waiting) {
+  resumeWork();
+}
+
+function Account() {
+  const reason = useSyncExternalStore(onDeparture, () => departure);
+  const [waitingForWriter, setWaiting] = useState(waiting);
+  const ready = useCallback(() => {
+    resumeWork();
+    setWaiting(false);
+  }, []);
+  if (reason !== undefined) {
+    return <SignedOutPage reason={reason} />;
+  }
+  if (waitingForWriter) {
+    return <Resume ready={ready} />;
+  }
+  return (
+    <HeldPresses>
+      <Page />
+    </HeldPresses>
+  );
+}
+
 followAppearance();
-sendWhatWaits();
 keepShell();
 ignoreRounds();
 stirClouds();
@@ -604,9 +670,7 @@ if (root !== null) {
     },
   }).render(
     <StrictMode>
-      <HeldPresses>
-        <Page />
-      </HeldPresses>
+      <Account />
     </StrictMode>,
   );
 }

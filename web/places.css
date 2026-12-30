@@ -1188,7 +1188,6 @@ main > .place {
   /* The menu lies under the place on screen, as that lies under a chat. */
   main {
     --menu: min(78vw, 320px);
-    --menu-out: 0;
     background: light-dark(#f4e5dc, #0e0f22);
   }
 
@@ -1211,13 +1210,10 @@ main > .place {
     transition: none;
   }
 
-  main[data-menu] {
-    --menu-out: 1;
-  }
-
   /* From its place on the screen that moves aside to the top of the menu. As large as it ever gets, and scaled down from that, so that it stays sharp. */
   main > .menu-cloud {
     --width: 176;
+    --menu-out: 0;
     --home: calc(1 - var(--menu-out));
 
     position: absolute;
@@ -1232,12 +1228,14 @@ main > .place {
       calc(var(--home-y, 14px) * var(--home) + (20px + env(safe-area-inset-top)) * var(--menu-out));
     scale: calc((var(--home-width, 38) * var(--home) + 66 * var(--menu-out)) / var(--width));
     transition:
-      translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      scale 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      translate 240ms var(--slide-ease, ease-out),
+      scale 240ms var(--slide-ease, ease-out);
     pointer-events: none;
   }
 
   main[data-menu] > .menu-cloud {
+    --menu-out: 1;
+
     pointer-events: auto;
   }
 
@@ -1276,7 +1274,7 @@ main > .place {
     background: var(--asks);
     box-sizing: content-box;
     opacity: calc(1 - var(--menu-out));
-    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 240ms var(--slide-ease, ease-out);
   }
 
   /* A list too short to scroll would hand a pull to the page, which iOS then drags along with the bar and all. */
@@ -1376,9 +1374,7 @@ main > .place {
   }
 
   main > :is(.list, .place) {
-    transition:
-      translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-radius 240ms;
+    transition: translate 240ms var(--slide-ease, ease-out);
     touch-action: pan-y;
   }
 
@@ -1388,12 +1384,6 @@ main > .place {
     border-radius: var(--round-card);
     box-shadow: 0 0 32px rgb(0 0 0 / 0.25);
     translate: var(--menu) 0;
-    pointer-events: none;
-  }
-
-  main[data-menu] > .place *,
-  main[data-menu]:not([data-inside]) > .list * {
-    pointer-events: none;
   }
 
   main[data-menu-peek] > .place,
@@ -1418,11 +1408,11 @@ main > .place {
   }
 
   html[data-nav="forward"][data-from-list] main[data-over] > .place {
-    animation: 170ms cubic-bezier(0.22, 1, 0.36, 1) leave-back both;
+    animation: 170ms var(--slide-ease) leave-back both paused;
   }
 
   html[data-nav="back"] main:not([data-over]) > .place {
-    animation: 150ms cubic-bezier(0.22, 1, 0.36, 1) enter-back both;
+    animation: 150ms var(--slide-ease) enter-back both paused;
   }
 
   .list > .bar {
@@ -1438,9 +1428,6 @@ main > .place {
 
   .place .bar > .cloud-button {
     margin-inline-start: -4px;
-  }
-
-  main:not([data-menu]) > .place .bar > .cloud-button {
     pointer-events: auto;
   }
 

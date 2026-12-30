@@ -1,4 +1,5 @@
 import { adoptOldDrafts, adoptUnsentDrafts, saveDrafts } from "./draft.ts";
+import { ownerSignal } from "./owner.ts";
 import { isKept } from "./kept.ts";
 import { isUnsent, namesIn } from "./unsent.ts";
 
@@ -29,7 +30,8 @@ export function tidyDevice(): void {
     }
   }
   saveDrafts();
-  document.addEventListener("visibilitychange", saveDrafts);
-  window.addEventListener("pagehide", saveDrafts);
-  window.addEventListener("online", saveDrafts);
+  const options = { signal: ownerSignal };
+  document.addEventListener("visibilitychange", saveDrafts, options);
+  window.addEventListener("pagehide", saveDrafts, options);
+  window.addEventListener("online", saveDrafts, options);
 }

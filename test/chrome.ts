@@ -27,6 +27,8 @@ export type ChromePage = {
     at?: number,
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
+  /** Pauses new script requests until the returned function lets them through. */
+  holdScripts: () => Promise<() => Promise<void>>;
   /** Has the page's scripts, styles and layout take this many times as long. */
   slowDown: (times: number) => Promise<void>;
   /** What Chrome counted of the page's work since it opened: https://chromedevtools.github.io/devtools-protocol/tot/Performance/ */
@@ -174,14 +176,16 @@ function trouble(method: string, params: JsonObject): string | undefined {
     : undefined;
 }
 
+export type PageSetup = string | { headers: Record<string, string> };
+
 /**
- * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` runs before the
- * page's own scripts each time it loads, such as an answer to a request that the page makes at once.
+ * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` is a script to run before
+ * the page's own scripts each time it loads, or headers for the page itself and its requests.
  */
 export async function openInChrome(
   url: string,
   size: Size,
-  first = "",
+  first: PageSetup = "",
   isHurried = true,
 ): Promise<ChromePage> {
   shared ??= startChrome();
@@ -232,8 +236,11 @@ export async function openInChrome(
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
+  if (typeof first !== "string") {
+    await send("Network.setExtraHTTPHeaders", { headers: first.headers });
+  }
   await send("Page.addScriptToEvaluateOnNewDocument", {
-    source: `${isHurried ? HURRIED : ""};${first}`,
+    source: `${isHurried ? HURRIED : ""};${typeof first === "string" ? first : ""}`,
   });
   await resize(size);
   await send("Page.navigate", { url });
@@ -282,6 +289,14 @@ export async function openInChrome(
       });
     },
     resize,
+    holdScripts: async () => {
+      await send("Network.setBypassServiceWorker", { bypass: true });
+      await send("Fetch.enable", { patterns: [{ resourceType: "Script" }] });
+      return async () => {
+        await send("Fetch.disable");
+        await send("Network.setBypassServiceWorker", { bypass: false });
+      };
+    },
     slowDown: async (times) => {
       await send("Emulation.setCPUThrottlingRate", { rate: times });
     },

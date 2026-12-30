@@ -9,6 +9,7 @@ import {
 } from "../src/map-view.ts";
 import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
 import { fileUrl } from "./api.ts";
+import { fetchForOwner } from "./owner.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { open as openPicture } from "./pictures.tsx";
 import { pinColor, SlippyMap } from "./slippy-map.tsx";
@@ -195,7 +196,7 @@ function MapScreen({
 
   useEffect(() => {
     const request = new AbortController();
-    fetch(fileUrl(id, shared), { signal: request.signal })
+    fetchForOwner(fileUrl(id, shared), { signal: request.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`Could not load map (${response.status})`);

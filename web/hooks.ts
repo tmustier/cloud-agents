@@ -18,6 +18,7 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { onSecond } from "./seconds.ts";
+import { ownerSignal } from "./owner.ts";
 import { timeOf } from "./days.ts";
 import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
@@ -26,17 +27,13 @@ import type { Place } from "./places.ts";
 import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
-  beginListRead,
   chatFrom,
   claimWarmStream,
   fetchAhead,
-  forgetAll,
   isBootedChat,
   keep,
   kept,
   noteSignedIn,
-  onForget,
-  stillSignedInHere,
   storeList,
   storedList,
   storedModels,
@@ -135,37 +132,68 @@ const told = () => {
 };
 arriveAt(location.pathname);
 
-let slideTimer: ReturnType<typeof setTimeout> | undefined;
-// agent-default (not a user rule): 2026-12-27 — duration of the GPU-only mobile navigation slide.
-const NAV_MS = 180;
+let slideFrame: number | undefined;
 // agent-default (not a user rule): 2026-12-27 — coalesce rapid visibilitychange/pageshow/online bursts on mobile resume.
 const SHOWN_COALESCE_MS = 150;
 // agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
 const REOPEN_GUARD_MS = 500;
 
-/** Has the screen that slides in be in its place now, as for a finger that takes hold of it. */
-export function endSlide(): void {
-  clearTimeout(slideTimer);
+/** Ends the slide, returning the distance still to go if a finger took hold of `screen`. */
+export function endSlide(screen?: HTMLElement): number {
+  if (slideFrame === undefined) {
+    return 0;
+  }
+  const left = screen?.getBoundingClientRect().left ?? 0;
+  cancelAnimationFrame(slideFrame);
+  slideFrame = undefined;
   delete document.documentElement.dataset["nav"];
   delete document.documentElement.dataset["fromList"];
+  return left;
+}
+
+function startSlide(): void {
+  const screens = document.querySelectorAll("main > :is(.list, .place, .agent, .chat)");
+  const moves = [...screens]
+    .flatMap((screen) => screen.getAnimations())
+    .filter((move) => "animationName" in move);
+  const entering = moves.find(
+    (move) => move.animationName === "enter-front" || move.animationName === "enter-back",
+  );
+  if (entering === undefined) {
+    endSlide();
+    return;
+  }
+  entering.play();
+  for (const move of moves) {
+    if (move.animationName === "leave-back") {
+      move.play();
+    }
+  }
+  const frame = slideFrame;
+  const done = () => {
+    if (slideFrame === frame) {
+      endSlide();
+    }
+  };
+  void entering.finished.then(done, done);
 }
 
 /** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
 function tell(towards: "forward" | "back", isShown = false, fromList = false): void {
+  endSlide();
   if (isShown || !NARROW.matches || STILL.matches) {
     told();
     return;
   }
   const root = document.documentElement;
-  clearTimeout(slideTimer);
   root.dataset["nav"] = towards;
   if (fromList) {
     root.dataset["fromList"] = "";
-  } else {
-    delete root.dataset["fromList"];
   }
+  slideFrame = requestAnimationFrame(() => {
+    slideFrame = requestAnimationFrame(startSlide);
+  });
   told();
-  slideTimer = setTimeout(endSlide, NAV_MS);
 }
 
 export function go(path: string, replace = false): void {
@@ -189,6 +217,7 @@ export function go(path: string, replace = false): void {
 
 /** Has the screen that shows go on at `path`, without a slide. */
 export function showInstead(path: string): void {
+  endSlide();
   history.replaceState(history.state, "", path);
   told();
 }
@@ -462,20 +491,6 @@ export function useAgents() {
   const isAsking = useRef(false);
   const hasFailed = useRef(false);
   const isSlow = useRef(false);
-  useEffect(() => {
-    const reset = () => {
-      latest.current++;
-      isAsking.current = false;
-      confirmed.current = undefined;
-      optimistic.current = false;
-      setAgents(undefined);
-      setApprovals({ waiting: [], problem: undefined });
-    };
-    const callbacks = onForget(reset);
-    return () => {
-      callbacks.delete(reset);
-    };
-  }, []);
   const markRead = useCallback((id: string) => {
     if (!confirmed.current?.agents.some((one) => one.id === id && one.unread === true)) {
       return;
@@ -512,13 +527,15 @@ export function useAgents() {
     }, SLOW_MS);
     try {
       const before = confirmed.current;
-      beginListRead();
       const answer = await api.list(before?.cursor);
-      if (request !== latest.current || !stillSignedInHere()) {
+      if (request !== latest.current || ownerSignal.aborted) {
         return;
       }
       lastRead.current = Date.now();
       noteSignedIn(answer.owner);
+      if (ownerSignal.aborted) {
+        return;
+      }
       const recovered = hasFailed.current;
       if (recovered) {
         hasFailed.current = false;
@@ -561,13 +578,10 @@ export function useAgents() {
         startTransition(show);
       }
     } catch (error) {
-      if (request !== latest.current || !stillSignedInHere()) {
+      if (request !== latest.current || ownerSignal.aborted) {
         return;
       }
       const problem = problemOf(error);
-      if (problem.signedOut) {
-        forgetAll();
-      }
       hasFailed.current = true;
       setProblem(withAge(problem));
     } finally {
