@@ -77,7 +77,8 @@ export class Question<T> {
 
   /** Asks once more, once for all that want it: an answer still awaited from before the page was out of sight may never come. */
   readonly again = (): void => {
-    if (!this.#isAgain && !this.#isAnswered()) {
+    const isAwaited = this.#isFinal && this.#underway !== undefined;
+    if (!this.#isAgain && !isAwaited && !this.#isAnswered()) {
       this.#isAgain = true;
       queueMicrotask(() => {
         this.#isAgain = false;

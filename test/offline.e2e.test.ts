@@ -4257,11 +4257,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (!isJsonObject(scheduledBtn)) {
         throw new Error("No menu button on Scheduled");
       }
+      await page.run(
+        `window.clicks = 0; window.addEventListener("click", () => window.clicks++, { capture: true })`,
+      );
       await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
-      await page.run(`document.querySelector(".menu-cloud")?.click()`);
-      await page.run(`document.querySelector(".place-shade")?.click()`);
+      // The browser's click of that tap comes once the menu lies under the finger.
+      await until("window.clicks === 1");
       expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
       await page.touch("touchStart", 120, archiveY);
       for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
