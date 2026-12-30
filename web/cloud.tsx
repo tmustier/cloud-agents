@@ -62,32 +62,7 @@ export type BusyFace = "busy" | "glad" | "startled";
  * The cloud for an agent at work, as small as a letter or in the sky of Focus: it juggles, and its eyes follow the balls
  * over its head.
  */
-export function BusyCloud({
-  face = "busy",
-  simple = false,
-}: {
-  face?: BusyFace;
-  simple?: boolean;
-}) {
-  if (simple) {
-    return (
-      <span className="small-cloud busy" data-simple="" aria-hidden="true">
-        <svg viewBox="15 19 71 60">
-          <Fluff />
-          <SmallEyes />
-          <g fill="var(--cloud-paws)">
-            <circle cx="20" cy="38" r="8" />
-            <circle cx="80" cy="38" r="8" />
-          </g>
-          <g fill="var(--cloud-toys)">
-            <circle cx="35" cy="1" r="6.5" />
-            <circle cx="65" cy="1" r="6.5" />
-            <circle cx="50" cy="14" r="6.5" />
-          </g>
-        </svg>
-      </span>
-    );
-  }
+export function BusyCloud({ face = "busy" }: { face?: BusyFace }) {
   return (
     <span className="small-cloud busy" data-face={face} aria-hidden="true">
       <Layer>

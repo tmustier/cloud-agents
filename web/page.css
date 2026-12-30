@@ -1369,7 +1369,6 @@ p.under {
   inset: 0;
 }
 
-.small-cloud > svg,
 .small-cloud > span > svg {
   display: block;
   inline-size: 100%;
@@ -1481,10 +1480,6 @@ p.under {
 
   .busy {
     --round: 1.2s;
-  }
-
-  .busy[data-simple] {
-    animation: bob 1.6s ease-in-out infinite var(--loops, running);
   }
 
   .busy:not([data-face="glad"]) > .eyes {
