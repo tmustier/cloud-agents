@@ -1463,7 +1463,9 @@ export function AgentLine({
       {waits !== undefined ? (
         <span className="state quiet">Waiting</span>
       ) : isStarting(agent.id) && !isSpoken(agent.id) ? (
-        <span className="state quiet">Sending…</span>
+        <span className="state quiet" role="status">
+          Sending…
+        </span>
       ) : (
         <NodeSign node={node} now={now} />
       )}

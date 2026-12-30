@@ -28,6 +28,7 @@
     "speed:page": "node scripts/page-speed.ts",
     "test:ui": "node scripts/check-run.ts 'node scripts/test-ui.mjs'",
     "test:layout": "node scripts/check-run.ts 'node scripts/test-layout.ts'",
+    "test:writes": "node scripts/check-run.ts 'node scripts/test-writes.ts'",
     "test:loads": "node scripts/check-run.ts 'node scripts/test-loads.ts'",
     "phone": "node scripts/phone.ts",
     "test:e2e": "node scripts/check-run.ts 'scripts/test-e2e.sh'",

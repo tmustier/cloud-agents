@@ -3,7 +3,15 @@ import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Activity,
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
@@ -92,6 +100,29 @@ const CardReplyContext = createContext({
   reply: () => {},
 });
 
+/** Keeps a skipped form’s local state for Undo or refusal, without saving what was typed anywhere. */
+function useCards(current: Item | undefined) {
+  const { presses, sending } = useHeld();
+  const [previous, setPrevious] = useState<ReadonlyArray<Item>>([]);
+  const skipped = previous.filter(
+    (one) =>
+      one.key !== current?.key &&
+      one.kind === "questions" &&
+      one.agent.asks?.some(
+        ({ id, fill, secret }) =>
+          (fill !== undefined || secret !== undefined) && (presses.has(id) || sending.has(id)),
+      ),
+  );
+  const cards = current === undefined ? skipped : [current, ...skipped];
+  if (
+    previous.length !== cards.length ||
+    cards.some((card, index) => card.key !== previous[index]?.key)
+  ) {
+    setPrevious(cards);
+  }
+  return cards;
+}
+
 /** All that its owner has to look at, one card at a time, and a clear sky once there is nothing left. */
 function FocusViewScreen({
   items,
@@ -147,6 +178,7 @@ function FocusViewScreen({
   }
   const at = items.findIndex(({ key }) => key === item?.key);
   const isOpen = useFirstBrief(item?.kind === "missed" ? undefined : item?.agent, isReady);
+  const cards = useCards(isOpen ? item : undefined);
   const going = useRef<Way>(undefined);
   const hasBefore = at > 0;
   const flips: Flips = {
@@ -268,35 +300,35 @@ function FocusViewScreen({
         ) : (
           <Loading />
         )}
-        {item !== undefined && isOpen ? (
-          <OffersContext value={isShown}>
-            <AgentsContext value={agents}>
-              <Card
-                key={item.key}
-                item={item}
-                agents={agents}
-                flips={flips}
-                came={flipped?.to === item.key ? flipped : undefined}
-                going={going}
-                dismiss={dismiss}
-                beginReply={beginReply}
-                refresh={refresh}
-                hero={hero}
-              />
-            </AgentsContext>
-          </OffersContext>
-        ) : (
-          isOpen && (
-            <div className="all-clear">
-              <h2>All clear</h2>
-              <p className="quiet">
-                {working.length > 0 ? `${working.length} working` : "No agent is working"}
-              </p>
-              <Button hierarchy="secondary" className="only-narrow" onClick={() => go("/")}>
-                See threads
-              </Button>
-            </div>
-          )
+        <OffersContext value={isShown}>
+          <AgentsContext value={agents}>
+            {cards.map((one) => (
+              <Activity key={one.key} mode={one.key === item?.key ? "visible" : "hidden"}>
+                <Card
+                  item={one}
+                  agents={agents}
+                  flips={flips}
+                  came={flipped?.to === one.key ? flipped : undefined}
+                  going={going}
+                  dismiss={dismiss}
+                  beginReply={beginReply}
+                  refresh={refresh}
+                  hero={hero}
+                />
+              </Activity>
+            ))}
+          </AgentsContext>
+        </OffersContext>
+        {item === undefined && isOpen && (
+          <div className="all-clear">
+            <h2>All clear</h2>
+            <p className="quiet">
+              {working.length > 0 ? `${working.length} working` : "No agent is working"}
+            </p>
+            <Button hierarchy="secondary" className="only-narrow" onClick={() => go("/")}>
+              See threads
+            </Button>
+          </div>
         )}
       </div>
       {items.length > 1 && isOpen && <Pager items={items} at={at} flips={flips} />}
@@ -459,7 +491,9 @@ function useFlipSwipe(ref: RefObject<HTMLElement | null>, flips: Flips): void {
     return followSwipes<{ card: HTMLElement; target: Element }>(screen, {
       start: (target) => {
         const card = screen.querySelector<HTMLElement>(".focus-card:not([inert])");
-        return card === null || target.closest(NOT_FROM) !== null ? undefined : { card, target };
+        return card === null || card.offsetWidth === 0 || target.closest(NOT_FROM) !== null
+          ? undefined
+          : { card, target };
       },
       goes: ({ target }, by) =>
         by < 0 || (latest.current.hasBefore && !scrollsBack(target, screen)),

@@ -2205,7 +2205,7 @@ function Working({
   return (
     <div className="reveal" data-open={shown ? "" : undefined}>
       <div className="reveal-inner">
-        <p className="aside">
+        <p className="aside" role={line.compacting ? "status" : undefined}>
           <span className="sign">
             {line.compacting ? <PosingCloud pose="compacting" /> : <BusyCloud />}
           </span>
@@ -2340,8 +2340,14 @@ function Menu({
   }
   return (
     <>
-      <button type="button" className="icon" aria-label="More" popoverTarget="more">
-        <MoreIcon />
+      <button
+        type="button"
+        className="icon"
+        aria-label="More"
+        popoverTarget="more"
+        aria-busy={pending || undefined}
+      >
+        {pending ? <BusyCloud /> : <MoreIcon />}
       </button>
       <div
         id="more"

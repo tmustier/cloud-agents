@@ -15,6 +15,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
+import { parentPort, workerData } from "node:worker_threads";
 import { APPS, directory, SERVICES } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
@@ -32,34 +33,36 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
-const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
-process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
-process.on("SIGTERM", () => process.exit());
-process.on("SIGINT", () => process.exit());
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
-const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
-execFileSync(
-  "npx",
-  [
-    "vp",
-    "build",
-    "--outDir",
-    folder,
-    "--emptyOutDir",
-    "--bypass-lock",
-    "--logLevel",
-    "error",
-    ...readable,
-  ],
-  {
-    cwd: root,
-    env: { ...process.env, VITEST: "1" },
-    stdio: "inherit",
-  },
-);
+const folder = workerData?.folder ?? mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
+if (!workerData?.folder) {
+  process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
+  process.on("SIGTERM", () => process.exit());
+  process.on("SIGINT", () => process.exit());
+  const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
+  execFileSync(
+    "npx",
+    [
+      "vp",
+      "build",
+      "--outDir",
+      folder,
+      "--emptyOutDir",
+      "--bypass-lock",
+      "--logLevel",
+      "error",
+      ...readable,
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, VITEST: "1" },
+      stdio: "inherit",
+    },
+  );
+}
 
-if (process.env.PREVIEW_IPHONE !== undefined) {
+if (!workerData?.folder && process.env.PREVIEW_IPHONE !== undefined) {
   const index = join(folder, "index.html");
   const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
   writeFileSync(
@@ -68,7 +71,7 @@ if (process.env.PREVIEW_IPHONE !== undefined) {
   );
 }
 
-if (process.env.PREVIEW_HEAD !== undefined) {
+if (!workerData?.folder && process.env.PREVIEW_HEAD !== undefined) {
   const index = join(folder, "index.html");
   const added = readFileSync(process.env.PREVIEW_HEAD, "utf8");
   writeFileSync(
@@ -3220,7 +3223,8 @@ async function answer(method, path, body, query) {
     } else {
       costProjects.set(body.source, body.project);
     }
-    return { ok: true };
+    const home = bills().sources.find((one) => one.source === body.source);
+    return { home };
   }
   if (kind === "cost-settings") {
     Object.assign(costSettings, body);
@@ -3634,4 +3638,11 @@ const signInServer = createServer(serveSignIn)
   .listen(port === 0 ? 0 : port + 1);
 
 const server = createServer((request, response) => void serve(request, response));
-server.listen(port, () => console.log(`http://localhost:${server.address().port}`));
+server.listen(port, () => {
+  const origin = `http://localhost:${server.address().port}`;
+  if (parentPort) {
+    parentPort.postMessage({ origin, folder });
+  } else {
+    console.log(origin);
+  }
+});

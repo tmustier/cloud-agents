@@ -67,6 +67,11 @@ export function Portal({
         )}
       </PanelHead>
       <Notice problem={problem} />
+      {pending && opened === undefined && (
+        <p className="quiet pad" role="status">
+          Opening…
+        </p>
+      )}
       {!isOpen && (
         <p className="quiet pad">
           {shared
