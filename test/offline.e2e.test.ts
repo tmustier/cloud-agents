@@ -4566,9 +4566,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const later = window.setTimeout.bind(window);
       window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
-      window.releaseList = () => {};
+      window.releaseList = undefined;
       window.fetch = (url, init) => {
-        if (String(url).endsWith("/api/list")) {
+        if (String(url).split("?")[0] === "/api/list") {
           return new Promise((resolve) => {
             window.releaseList = () => resolve(original(url, init));
           });
@@ -4579,6 +4579,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until, during } = await openPage("/", { width: 402, height: 780 }, holdList);
     await during(async () => {
       await page.enableTouch();
+      await until(`document.querySelector("#opening .lids-glad") !== null`);
       await page.run(`(() => {
         const opening = document.getElementById("opening");
         if (opening) {
@@ -4607,6 +4608,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening > div")?.style.transform === ""`,
       );
+      await until(`window.releaseList !== undefined`);
       await page.run(`window.releaseList()`);
       await until(`document.getElementById("opening") === null`);
       await until(`location.pathname === "/focus"`);
