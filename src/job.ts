@@ -41,6 +41,7 @@ type ActiveRun = {
   spec: JobSpec;
   emptyAt?: number;
   stoppedAt?: number;
+  finishing?: { at: number; outcome: JobOutcome; exitCode?: number; tail: string };
 };
 
 // agent-default (not a user rule): 2026-12-24 — how soon a job is looked at again when its run could not be.
@@ -352,8 +353,8 @@ export class Job extends DurableObject<Env> {
   }
 
   async #check(run: ActiveRun): Promise<void> {
-    if (run.stoppedAt !== undefined) {
-      await this.#finish(run, "stopped");
+    if (run.stoppedAt !== undefined || run.finishing !== undefined) {
+      await this.#finish(run, run.finishing?.outcome ?? "stopped", run.finishing?.exitCode);
       return;
     }
     const container = this.#container();
@@ -411,8 +412,9 @@ export class Job extends DurableObject<Env> {
   async #finish(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {
     const container = this.#container();
     const stopped = this.ctx.storage.kv.get<{ id: string; reason: string }>("stopped");
-    let tail = outcome === "lost" && stopped?.id === run.id ? stopped.reason : "";
-    if (container.running) {
+    let tail =
+      run.finishing?.tail ?? (outcome === "lost" && stopped?.id === run.id ? stopped.reason : "");
+    if (container.running && run.finishing === undefined) {
       try {
         const log = "/run/job/log";
         tail = await this.#read(["sh", "-c", `tail -c ${TAIL_BYTES} ${log} 2>/dev/null || true`]);
@@ -426,14 +428,21 @@ export class Job extends DurableObject<Env> {
         // The disk may be why.
         this.ctx.storage.kv.delete("disk");
       }
+    }
+    let endedAt = run.finishing?.at;
+    if (container.running) {
       const closing = this.#active();
       if (closing?.id !== run.id) {
         return;
       }
-      if (closing.stoppedAt !== undefined && container.running) {
-        this.ctx.storage.kv.put("active", { ...closing, stoppedAt: Date.now() });
-      }
+      const at = Date.now();
+      this.ctx.storage.kv.put("active", {
+        ...closing,
+        ...(closing.stoppedAt !== undefined && { stoppedAt: at }),
+        finishing: { at, outcome, exitCode, tail },
+      } satisfies ActiveRun);
       await container.destroy(`run ${outcome}`);
+      endedAt = Date.now();
     }
     const active = this.#active();
     if (active?.id !== run.id) {
@@ -447,7 +456,7 @@ export class Job extends DurableObject<Env> {
     const ended: JobRun = {
       id: run.id,
       startedAt: run.startedAt,
-      endedAt: Math.max(run.startedAt, active.stoppedAt ?? Date.now()),
+      endedAt: Math.max(run.startedAt, active.stoppedAt ?? endedAt ?? Date.now()),
       outcome,
       tail,
     };

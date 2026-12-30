@@ -5,6 +5,7 @@ import { Job } from "../src/job.ts";
 import { fc } from "./property.ts";
 
 const minute = 60_000;
+const hour = 60 * minute;
 const origin = Date.UTC(2026, 5, 15);
 const spec = parseJobSpec("example", {
   command: "echo ok",
@@ -150,7 +151,7 @@ it("every manual start has its own receipt, newest first, even if the clock repe
   );
 });
 
-const late = fc.oneof(fc.constant(0), fc.nat(6 * 60 * minute));
+const late = fc.oneof(fc.constantFrom(0, hour - 1, hour), fc.nat(6 * hour));
 it("a failed launch gets a minute to appear and a lost run one retry, even after eviction", async () => {
   await fc.assert(
     fc.asyncProperty(
@@ -222,6 +223,79 @@ it("a checkpoint survives reconfiguration and restart until the requested retry 
           expect(f.container.starts).toBe(1);
           await f.deliver();
           expect(f.container.starts).toBe(2);
+          expect(f.alarm).toBeGreaterThan(Date.now());
+        }
+      },
+    ),
+  );
+});
+
+const ending = fc.constantFrom(
+  [0, "done"] as const,
+  [42, "failed"] as const,
+  [124, "timed out"] as const,
+  [137, "timed out"] as const,
+);
+it("a late or repeated alarm starts once, polls through errors and keeps the result across interrupted destruction", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      late,
+      ending,
+      fc.array(fc.nat(20_000), { maxLength: 6 }),
+      fc.constantFrom("none", "before", "after"),
+      fc.boolean(),
+      async (delay, [code, outcome], failures, destroyError, restart) => {
+        const f = fixture();
+        const c = f.container;
+        await f.job.configure("ada", spec);
+        expect(f.alarm).toBe(origin + hour);
+        await f.fire(origin + hour - 1);
+        expect(c.starts).toBe(0);
+        await f.deliver(delay);
+        const start = Date.now();
+        const next = origin + (2 + Math.floor(delay / hour)) * hour;
+        const id = f.job.status()?.running?.id;
+        expect(id).toBeDefined();
+        expect(f.alarm).toBe(start + 2000);
+        expect((await f.job.runNow()).error).toBeDefined();
+        await f.fire(start);
+        c.failRead = true;
+        for (const extra of failures) {
+          if (restart) {
+            f.restart();
+          }
+          await f.deliver(extra);
+          expect(f.alarm).toBeGreaterThan(Date.now());
+          expect(f.alarm).toBeLessThanOrEqual(Date.now() + 15_000);
+          expect(f.job.status()?.running?.id).toBe(id);
+        }
+        c.failRead = false;
+        c.exit = String(code);
+        c.destroyError = destroyError;
+        await f.deliver();
+        const destroyedAt = Date.now();
+        if (destroyError !== "none") {
+          c.destroyError = "none";
+          if (restart) {
+            f.restart();
+          }
+          await f.deliver(minute);
+        }
+        expect(c.starts).toBe(1);
+        expect(c.running).toBe(false);
+        expect(f.job.status()?.runs).toMatchObject([
+          {
+            id,
+            outcome,
+            exitCode: code,
+            tail: "last line",
+            endedAt: destroyError === "before" ? Date.now() : destroyedAt,
+          },
+        ]);
+        expect(f.alarm).toBe(next);
+        if (next <= Date.now()) {
+          await f.deliver();
+          expect(c.starts).toBe(2);
           expect(f.alarm).toBeGreaterThan(Date.now());
         }
       },
