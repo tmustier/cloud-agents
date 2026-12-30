@@ -86,9 +86,11 @@ export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
 			placement: async ({ session }, ctx) => (await sessions.get(session, ctx)) ?? HERE,
 			showing: async ({ agent }, ctx) => {
 				// A session's own agent has its id.
-				if ((await sessions.get(agent, ctx))?.at === "cloud") return { session: agent as SessionId };
+				const own = await sessions.get(agent, ctx);
+				if (own?.at === "cloud" && agentOf(agent, own) === agent) return { session: agent as SessionId };
 				for await (const key of sessions.keys(ctx)) {
-					if ((await sessions.get(key, ctx))?.agent === agent) return { session: key as SessionId };
+					const kept = await sessions.get(key, ctx);
+					if (kept?.at === "cloud" && agentOf(key, kept) === agent) return { session: key as SessionId };
 				}
 				return { session: null };
 			},
