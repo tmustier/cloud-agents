@@ -60,6 +60,18 @@ import {
 } from "./antigravity/sign-in";
 import { enrichPlaceWithGooglePlaces, fetchPagePreviewImage, fetchPublicImage } from "./map-media";
 import type { MirroredImage, PlaceEnrichQuery, PlaceEnrichResult } from "./map-media";
+import { decodeClaudeArtifactRpcCall, runClaudeArtifact } from "./claude-artifacts";
+import type { ClaudeArtifactRpcCall } from "./claude-artifacts";
+import { runRadiusArtifact } from "./radius-artifacts";
+import type { RadiusArtifactCall } from "./radius-artifacts";
+
+export type ArtifactRpcResult =
+  | {
+      ok: true;
+      dataJson: string;
+      file?: { path: string; contentType: string; bytes: Uint8Array };
+    }
+  | { ok: false; error: string };
 
 export type EgressProps = {
   readonly owner: string;
@@ -856,6 +868,58 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     } catch (error) {
       return { problem: formatError(error), isSent: isClaimed ? "unknown" : false } as const;
     }
+  }
+
+  /** Runs a native Claude artifact API call with the owner's Anthropic OAuth login. */
+  async claudeArtifact(call: ClaudeArtifactRpcCall): Promise<ArtifactRpcResult> {
+    const control = this.#control();
+    let token: string | undefined;
+    try {
+      token = await control.renewedOAuthSecret(this.ctx.props.owner, "anthropic");
+    } catch (error) {
+      if (!missingMethod(error, "renewedOAuthSecret")) {
+        throw error;
+      }
+      const fallback = await control.renewedSecret(this.ctx.props.owner, "anthropic");
+      token = fallback?.startsWith("sk-ant-oat") === true ? fallback : undefined;
+    }
+    if (token === undefined) {
+      return {
+        ok: false,
+        error:
+          "Claude artifacts require an Anthropic OAuth sign-in (Settings → Models → Anthropic).",
+      };
+    }
+    const decoded = decodeClaudeArtifactRpcCall(call);
+    const result = await runClaudeArtifact(token, decoded, {
+      ...(this.ctx.props.agentId !== undefined && { sessionId: this.ctx.props.agentId }),
+    });
+    return result.ok
+      ? {
+          ok: true,
+          dataJson: JSON.stringify(result.data),
+          ...(result.file && { file: result.file }),
+        }
+      : result;
+  }
+
+  /** Runs a native Radius artifact API call with the owner's Radius login or API key. */
+  async radiusArtifact(call: RadiusArtifactCall): Promise<ArtifactRpcResult> {
+    const token = await this.#control().renewedSecret(this.ctx.props.owner, "radius");
+    if (token === undefined) {
+      return {
+        ok: false,
+        error: "Radius artifacts require a Radius sign-in or API key (Settings → Models → Radius).",
+      };
+    }
+    const result = await runRadiusArtifact(token, call);
+    return result.ok
+      ? {
+          ok: true,
+          dataJson: JSON.stringify(result.data),
+          ...(result.file && { file: result.file }),
+        }
+      : result;
   }
 
   #logEgress(entry: EgressLogEntry): void {

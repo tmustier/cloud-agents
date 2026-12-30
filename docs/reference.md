@@ -125,6 +125,10 @@ For large pictures, `read` prepares a preview on the machine holding the file (u
 
 Manage saved Chrome profiles under **Settings → Chrome profiles** or `cloud-agents profiles create Travel`. **Anything running in a sandbox with an attached profile can use those signed-in accounts.** Profiles are encrypted with `PROFILE_KEY`; without it they are disabled.
 
+### Claude & Radius artifacts
+
+Agents can use and manage hosted Claude artifacts (`claude.ai/artifact/...`) and Radius artifacts (`radius.pi.dev`) natively through deferred tools loaded via `tool_search` (`claude_artifact`, `claude_artifact_data`, `claude_artifact_comments`, and `radius_artifact`). Requests run through the stateless `Egress` entrypoint using the owner's existing Anthropic OAuth or Radius sign-in stored in `Control`, so credentials never enter an agent or sandbox and no browser or runner is required.
+
 ### Scheduled jobs
 
 A job runs a command on a schedule in its own container, with no agent:

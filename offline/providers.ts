@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { isJsonObject, parseJsonObject } from "../src/parse.ts";
+import { answerRadiusArtifacts } from "./artifacts.ts";
 import { nextTurn } from "./model.ts";
 
 const GATEWAY = "https://models.example.test/v1";
@@ -152,6 +153,15 @@ export async function answerProviders(request: Request): Promise<Response> {
   }
   if (at === "radius.pi.dev/v1/context") {
     return Response.json({ actor: { principal_id: "ada" }, organization: { id: "house" } });
+  }
+  if (
+    host === "radius.pi.dev" &&
+    (pathname.startsWith("/v1/organizations/house/artifacts") ||
+      pathname === "/v1/organizations/house/settings" ||
+      pathname === "/v1/organizations/house/artifact-ttl-policy" ||
+      pathname === "/v1/organizations/house/artifact-visibility-policy")
+  ) {
+    return answerRadiusArtifacts(request);
   }
   if (at === "radius.pi.dev/v1/organizations/house/billing/membership") {
     const DAY = 86_400_000;

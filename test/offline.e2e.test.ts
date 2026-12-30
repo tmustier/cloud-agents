@@ -12205,6 +12205,104 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }, WAIT);
     });
   });
+
+  it("uses and manages native Claude and Radius artifacts through tool_search and Egress", async () => {
+    await worker.api("PUT", "/credentials/anthropic", {
+      type: "oauth",
+      access: "sk-ant-oat01-offline",
+      refresh: "sk-ant-ort01-offline",
+      expires: Date.now() + 3_600_000,
+    });
+    await worker.api("PUT", "/credentials/radius", {
+      type: "api_key",
+      key: "offline-key",
+    });
+    try {
+      const id = await start(
+        [
+          '/tool_search {"query":"claude artifact data comments"}',
+          '/tool_search {"query":"radius artifact"}',
+          `/claude_artifact ${JSON.stringify({
+            action: "publish",
+            title: "Offline Trip",
+            content: "<!doctype html><title>Offline Trip</title><body>Hello Claude</body>",
+            capabilities: { db: {} },
+            pin: true,
+          })}`,
+          `/radius_artifact ${JSON.stringify({
+            action: "publish",
+            title: "Offline Radius",
+            visibility: "private",
+            files: {
+              "index.html": "<!doctype html><body>Hello Radius</body>",
+              "style.css": "body { color: teal; }",
+            },
+          })}`,
+        ].join("\n"),
+      );
+      await says(id, "tool result", "https://claude.ai/artifact/");
+      await says(id, "tool result", "https://radius.pi.dev/a/rad-");
+
+      const entries = await rows(`/agents/${id}/transcript`);
+      const toolTexts = entries.flatMap((entry) =>
+        entry["role"] === "tool result" && typeof entry["text"] === "string" ? [entry["text"]] : [],
+      );
+      const claudeUrl = toolTexts
+        .join("\n")
+        .match(/https:\/\/claude\.ai\/artifact\/[1-9A-HJ-NP-Za-km-z]{22}/)?.[0];
+      const radiusSlug = toolTexts.join("\n").match(/rad-\d+/)?.[0];
+      expect(claudeUrl).toBeDefined();
+      expect(radiusSlug).toBeDefined();
+
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: [
+          `/claude_artifact ${JSON.stringify({ action: "read", url: claudeUrl })}`,
+          `/claude_artifact_data ${JSON.stringify({
+            url: claudeUrl,
+            op: "set",
+            collection: "stays",
+            doc_id: "hobart",
+            data: { hotel: "Islington" },
+          })}`,
+          `/claude_artifact_data ${JSON.stringify({
+            url: claudeUrl,
+            op: "list",
+            collection: "stays",
+          })}`,
+          `/claude_artifact_comments ${JSON.stringify({
+            url: claudeUrl,
+            action: "reply",
+            thread_id: "11111111-2222-3333-4444-555555555555",
+            text: "Done!",
+          })}`,
+          `/claude_artifact ${JSON.stringify({ action: "delete", url: claudeUrl })}`,
+          `/radius_artifact ${JSON.stringify({
+            action: "read",
+            slug: radiusSlug,
+            include_content: true,
+          })}`,
+          `/radius_artifact ${JSON.stringify({
+            action: "visibility",
+            slug: radiusSlug,
+            visibility: "public",
+          })}`,
+          `/radius_artifact ${JSON.stringify({ action: "delete", slug: radiusSlug })}`,
+        ].join("\n"),
+      });
+
+      await says(id, "tool result", "Hello Claude");
+      await says(id, "tool result", "Islington");
+      await says(id, "tool result", "Hello Radius");
+      await says(id, "tool result", '"visibility": "public"');
+      await says(id, "tool result", '"deleted": true');
+    } finally {
+      await worker.api("DELETE", "/credentials/radius");
+      await worker.api("PUT", "/credentials/anthropic", {
+        type: "api_key",
+        key: "offline-key",
+      });
+    }
+  });
 });
 
 /** Whether the Worker closes a connection of Pi's to a new session within 5 s, given the idle time Pi asks for. */

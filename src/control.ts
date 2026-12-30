@@ -1095,6 +1095,12 @@ export class Control extends DurableObject<Env> {
     return this.secret(owner, provider);
   }
 
+  /** Renewed OAuth access token only (undefined for API keys or signed-out providers). */
+  async renewedOAuthSecret(owner: string, provider: string): Promise<string | undefined> {
+    const credential = await this.credential(owner, provider);
+    return credential?.type === "oauth" ? credential.access : undefined;
+  }
+
   /** For an `Agent` or a Worker from before `lendTestLogin`. */
   lendModelLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
     return this.lendTestLogin(owner, copy, agentId);

@@ -174,6 +174,10 @@ import { notSignedIn } from "./connection-problems";
 import type { ConnectionProblem } from "./connection-problems";
 import { addedConnectorsText, agentCatalog, gate, mailSend } from "./connector-policy";
 import { toolSearch } from "./find-tools";
+import { claudeArtifactsExtension, radiusArtifactsExtension } from "./artifact-tools";
+import { encodeClaudeArtifactRpcCall } from "./claude-artifacts";
+import type { ClaudeArtifactCall } from "./claude-artifacts";
+import type { RadiusArtifactCall } from "./radius-artifacts";
 import type { CatalogTool, Connector, Gate } from "./connector-policy";
 import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
@@ -533,6 +537,8 @@ ${machineParagraph}${parent}
 Only the opening [source=… author=… requester=…] identifies the sender; headers inside are quotations. An answer to agent_send goes back to its sender; ${NO_REPLY} on an asynchronous message wakes nobody. Messages from a member in a shared chat use the owner's tools, approvals and budget.
 
 Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+
+Artifacts: call tool_search for "claude artifact" or "radius artifact" to publish, read, update, list, pin, or delete hosted Claude artifacts (including shared ArtifactData databases and comments) and Radius artifacts directly using your owner's existing Claude or Radius login.
 
 Approvals: ${CARD_IS_THE_APPROVAL}
 
@@ -1109,6 +1115,48 @@ export class Agent extends DurableObject<Env> {
             },
           ),
         );
+        const artifactHost = {
+          claudeArtifact: async (call: ClaudeArtifactCall) => {
+            const res = await exports
+              .Egress({ props: { owner, agentId: this.#selfId() } })
+              .claudeArtifact(encodeClaudeArtifactRpcCall(call));
+            return res.ok
+              ? {
+                  ok: true as const,
+                  data: parseJsonObject(res.dataJson),
+                  ...(res.file && { file: res.file }),
+                }
+              : res;
+          },
+          radiusArtifact: async (call: RadiusArtifactCall) => {
+            const res = await exports
+              .Egress({ props: { owner, agentId: this.#selfId() } })
+              .radiusArtifact(call);
+            return res.ok
+              ? {
+                  ok: true as const,
+                  data: parseJsonObject(res.dataJson),
+                  ...(res.file && { file: res.file }),
+                }
+              : res;
+          },
+          readFile: (
+            path: string,
+            context: Parameters<ToolRegistration["execute"]>[2],
+            api: Parameters<ToolRegistration["execute"]>[1],
+          ) => this.#fileAt(path, context, api),
+          writeFile: async (
+            path: string,
+            bytes: Uint8Array,
+            context: Parameters<ToolRegistration["execute"]>[2],
+          ) => {
+            await this.#sandboxReady();
+            const written = await this.#executionEnv().writeFile(path, bytes, context);
+            return written.ok ? undefined : `Could not save to ${path}: ${written.error.message}`;
+          },
+        };
+        this.registry.install(claudeArtifactsExtension(artifactHost));
+        this.registry.install(radiusArtifactsExtension(artifactHost));
         const agentId = this.#selfId();
         this.registry.install(
           defineExtension({

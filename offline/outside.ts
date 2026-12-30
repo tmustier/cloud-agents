@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { answerGmail, answerGmailApi, answerSender, isSender } from "./gmail.ts";
+import { answerClaudeContent, answerClaudeFrame } from "./artifacts.ts";
 import { answerGitHub } from "./github.ts";
 import { answerSlack } from "./slack.ts";
 import { uncompressed } from "../src/images.ts";
@@ -42,6 +43,9 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       }
       return answerCodex(request);
     case "api.anthropic.com":
+      if (pathname.startsWith("/api/frame/")) {
+        return answerClaudeFrame(request);
+      }
       return request.headers.get("authorization")?.includes("-lent-") === true
         ? Response.json({ type: "error", error: { type: "authentication_error" } }, { status: 401 })
         : answerModel(request);
@@ -113,6 +117,9 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return new Response(svg, { headers: { "content-type": "image/svg+xml" } });
     }
     default:
+      if (host.endsWith(".frame.claudeusercontent.com")) {
+        return answerClaudeContent(request);
+      }
       return Response.json({ error: `${host} has no stand-in in offline/` }, { status: 503 });
   }
 }

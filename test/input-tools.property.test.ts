@@ -127,6 +127,8 @@ async function setup() {
       enrichPlaces: none,
       fetchPublicImage: refusal,
       fetchPagePreviewImage: async () => undefined,
+      claudeArtifact: async () => ({ ok: false, error: "Not signed in" }),
+      radiusArtifact: async () => ({ ok: false, error: "Not signed in" }),
     }),
   );
   const env = {
