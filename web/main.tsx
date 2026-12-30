@@ -330,19 +330,6 @@ function Page() {
   useEffect(() => {
     document.title = title;
   }, [title]);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      void loadChat();
-      void loadNewAgent();
-      void loadFocus();
-      void loadScheduled();
-      void loadArchive();
-      void loadModels();
-      void loadCost();
-      void loadSettings();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
   useLayoutEffect(() => liveCall.arrived(), [route.id]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
@@ -403,9 +390,9 @@ function Page() {
   useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {
-    if (hasAgents) {
-      // Without a connection, opening a chat asks for it again.
-      loadChat().catch(() => {});
+    if (hasAgents && navigator.serviceWorker?.controller !== null) {
+      // Safari can fetch the same module twice if it is being installed by a new service worker.
+      Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
     }
   }, [hasAgents]);
   const main = useRef<HTMLElement>(null);
@@ -419,6 +406,23 @@ function Page() {
         : undefined,
   );
   const menu = useMenu(main, narrow && !isOver);
+  const hasLinks = !narrow || menu.isOpen;
+  useEffect(() => {
+    if (!hasLinks) {
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      Promise.all([
+        loadFocus(),
+        loadScheduled(),
+        loadArchive(),
+        loadModels(),
+        loadCost(),
+        loadSettings(),
+      ]).catch(() => {});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasLinks]);
   const working = useMemo(
     () =>
       sections
