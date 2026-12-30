@@ -52,9 +52,17 @@ class Sends {
   #isWhole = false;
 
   add(entry: TimelineEntry): void {
+    if (this.#isWhole) {
+      return;
+    }
     if (isRunsEnd(entry)) {
-      this.#isWhole = this.entries.length > 0;
-    } else if (!this.#isWhole) {
+      if (this.entries.length > 0 && madeIn(this.entries) !== undefined) {
+        this.#isWhole = true;
+      } else {
+        this.entries.length = 0;
+        this.#shownIn.clear();
+      }
+    } else {
       const parts = entry.parts.filter((part) => this.#isSend(part));
       if (parts.length > 0) {
         this.entries.unshift({ ...entry, parts });
