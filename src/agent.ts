@@ -463,12 +463,12 @@ function buildPreamble(
       : network === "offline"
         ? `Your bash, read, write and edit tools run in an offline E2B Linux sandbox in ${folder}. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace. The guest has no network, delegated credentials, secrets, desktop, knowledge base, mounted skills or public previews. Connectors run separately on the Worker.`
         : network === "proxy"
-          ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The knowledge base loads in the background: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
+          ? `Your bash, read, write and edit tools run in an E2B Linux sandbox in ${folder} with git, gh, curl, Python and Node. HTTP(S) goes through the local proxy in the environment. GitHub and request secrets are added by the platform upstream. Programs that ignore proxy variables have no direct internet. The first kb command loads the knowledge base and may take some seconds: try \`kb --help\`, then \`kb find context engineering\` and \`kb show <path>\`. Cite paths and post IDs from originals. This image has no desktop, browser profiles, built-in skills or public previews. Its workspace is backed up about every ten minutes while you work and when you finish. Idle machines pause with memory and processes; your next command resumes them. A replacement gets only the saved workspace.`
           : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The workspace is where logs, exit markers and screenshots can survive a replacement; \`/tmp\` is not backed up. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: ${sleepText(sleep)}. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token. For Wrangler, \`CLOUDFLARE_API_TOKEN=set-by-cloud-agents\` is a placeholder: the platform supplies a login for the owner's other Workers and test copies, not cloud-agents itself.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed, and put it in the conversation with \`ui\` (kind desktop), so that they are one press away from it. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
-Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait some seconds; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
+Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The first call on a machine loads the store and may take some seconds; then \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
 
 ${machineParagraph}${parent}
@@ -852,8 +852,12 @@ export class Agent extends DurableObject<Env> {
           },
         },
         secrets: async () => {
-          const secrets = await (await this.#control()).agentSecrets(this.#selfId());
-          return secrets.length === 0 ? "" : JSON.stringify(secrets);
+          const control = await this.#control();
+          const id = this.#selfId();
+          return control.agentEnvironmentVersion(id).catch(async () => {
+            const secrets = await control.agentSecrets(id);
+            return secrets.length === 0 ? "" : JSON.stringify(secrets);
+          });
         },
         project: {
           get: () => ctx.storage.kv.get<Project>("project"),
@@ -917,7 +921,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = codingExtension(this.#runnerTarget?.read);
+        const codingTools = codingExtension(
+          this.#runnerTarget?.read ?? ((...args) => this.sandbox.read(...args)),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -1596,6 +1602,10 @@ export class Agent extends DurableObject<Env> {
     if (this.#runnerTarget === undefined) {
       await this.sandbox.ready();
     }
+  }
+
+  loadKnowledgeBase(): Promise<boolean> {
+    return this.sandbox.loadKnowledgeBase();
   }
 
   webBlocked(): void {

@@ -19,6 +19,7 @@ const secrets = [
   { name: "PLAIN", value: "plain-value", updatedAt: 1, use: parseSecretUse({ kind: "env" }) },
 ];
 
+const loadKb = vi.hoisted(() => vi.fn(async (_id: string) => true));
 const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
@@ -44,7 +45,10 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
   DurableObject: class {},
-  exports: { Control: { getByName: () => control } },
+  exports: {
+    Control: { getByName: () => control },
+    Agent: { getByName: (id: string) => ({ loadKnowledgeBase: () => loadKb(id) }) },
+  },
 }));
 
 vi.mock("cloudflare:sockets", () => ({ connect: () => undefined }));
@@ -117,6 +121,16 @@ afterEach(() => {
 });
 
 describe("a sandbox's requests", () => {
+  it("mounts the KB for the sandbox alone, not a page or another client", async () => {
+    const url = "https://environment.cloud-agents.internal/knowledge-base";
+    expect((await send(url, { origin: "https://example.org" })).response.status).toBe(403);
+    expect((await send(url, {}, { target: "github" })).response.status).toBe(403);
+    expect((await send(url, {}, { agentId: "reader" })).response.status).toBe(204);
+    expect(loadKb.mock.calls).toEqual([["reader"]]);
+    loadKb.mockResolvedValueOnce(false);
+    expect((await send(url)).response.status).toBe(503);
+  });
+
   it("stores an Antigravity sign-in only by the ticket it comes with", async () => {
     expect(await putSignIn({ "X-Antigravity-Start": "newest" })).toBe(204);
     expect(control.keepAntigravitySignIn).toHaveBeenLastCalledWith(

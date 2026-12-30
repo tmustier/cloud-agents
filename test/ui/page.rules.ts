@@ -1,4 +1,4 @@
-import { always } from "@antithesishq/bombadil";
+import { always, eventually } from "@antithesishq/bombadil";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
@@ -21,6 +21,7 @@ type Press = {
 declare global {
   interface Window {
     lastPress?: Press;
+    lastPointerId?: number;
   }
 }
 
@@ -107,16 +108,23 @@ const fingerPress = registerCustomAction(
           (one) => one.value,
         ),
       ].join("|");
+    const pointerId = (window.lastPointerId ?? 1) + 1;
+    window.lastPointerId = pointerId;
+    // Chrome releases implicit touch capture when the target disappears; dispatchEvent on a detached node never bubbles.
     const touch = (kind: string, atX: number, atY: number) =>
-      target.dispatchEvent(
+      (target.isConnected
+        ? target
+        : (document.elementFromPoint(atX, atY) ?? document)
+      ).dispatchEvent(
         new PointerEvent(kind, {
           bubbles: true,
           cancelable: true,
           composed: true,
-          pointerId: 7,
+          pointerId,
           pointerType: "touch",
           isPrimary: true,
-          button: 0,
+          button: kind === "pointermove" ? -1 : 0,
+          buttons: kind === "pointerup" ? 0 : 1,
           clientX: atX,
           clientY: atY,
         }),
@@ -129,12 +137,25 @@ const fingerPress = registerCustomAction(
     const moving = button.closest(".hero") ?? button;
     const previous = new Set(moving.getAnimations({ subtree: true }));
     const opacity = getComputedStyle(button).opacity;
-    const labelBefore = button.textContent;
+    const textBefore = button.textContent;
+    const labelBefore = button.ariaLabel;
     let changed = false;
-    const labels = new MutationObserver(() => {
-      changed ||= button.textContent !== labelBefore;
+    const labels = new MutationObserver((changes) => {
+      changed ||=
+        button.textContent !== textBefore ||
+        button.ariaLabel !== labelBefore ||
+        changes.some(
+          ({ target, attributeName, oldValue }) =>
+            target === button && attributeName === "aria-label" && oldValue !== labelBefore,
+        );
     });
-    labels.observe(button, { subtree: true, childList: true, characterData: true });
+    labels.observe(button, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["aria-label"],
+      attributeOldValue: true,
+    });
     touch("pointerdown", x, y);
     for (const part of [0.25, 0.5, 0.75, 1]) {
       await new Promise((resolve) => {
@@ -221,16 +242,36 @@ const opening = extract(
       dialog
         .getAnimations()
         .some(
-          (animation) => animation.playState === "running" && "transitionProperty" in animation,
+          (animation) =>
+            animation.playState === "running" &&
+            animation.effect?.getComputedTiming().iterations !== Infinity,
         ),
     ),
+);
+
+const retiring = extract(
+  ({ document }) =>
+    document.querySelector("dialog[open][inert], [role=dialog][inert]")?.outerHTML.slice(0, 140) ??
+    null,
+);
+
+/** A popover can still block the screen one frame after its shrinking animation has finished. */
+export const aDialogLetsGo = always(
+  eventually(() => retiring.current === null || pressable.current.length > 0).within(1, "seconds"),
 );
 
 export const useThePage = weighted([
   [8, presses],
   [2, scroll],
   [1, back],
-  [1, actions(() => (opening.current && pressable.current.length === 0 ? ["Wait"] : []))],
+  [
+    1,
+    actions(() =>
+      (opening.current || retiring.current !== null) && pressable.current.length === 0
+        ? ["Wait"]
+        : [],
+    ),
+  ],
 ]);
 
 const hiddenModal = extract(({ document }) =>

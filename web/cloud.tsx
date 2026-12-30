@@ -3,11 +3,12 @@ import type { ReactNode, RefObject } from "react";
 import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
-export type Mood = "open" | "glad" | "asleep" | "squish";
+export type Mood = "open" | "glad" | "asleep" | "squish" | "strains";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
+  strains: "M35 42.5l9.5 5.5l-9.5 5.5M65 42.5l-9.5 5.5l9.5 5.5M47 60.5h6",
   squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
 };
 
@@ -46,7 +47,7 @@ function SmallEyes() {
   );
 }
 
-/** A layer of a small cloud. Browsers move an element without drawing the page again, but neither a picture nor a shape in it. */
+/** A layer of a cloud. WebKit can move the wrapper without redrawing the shapes inside. */
 function Layer({ of, children }: { of?: string; children: ReactNode }) {
   return (
     <span className={of}>
@@ -160,31 +161,41 @@ export function Loading({
 }
 
 /** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
-export function Cloud({ mood }: { mood: Mood }) {
+export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
+  const face =
+    mood === "open" ? (
+      <g className={watches ? undefined : "blink"} fill="var(--cloud-eyes)">
+        <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
+        <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
+        <g fill="var(--cloud)">
+          <circle cx="41.8" cy="45.5" r="2" />
+          <circle cx="61.8" cy="45.5" r="2" />
+        </g>
+      </g>
+    ) : (
+      <path
+        d={LIDS[mood]}
+        fill="none"
+        stroke="var(--cloud-eyes)"
+        strokeWidth="4.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    );
+  if (watches) {
+    return (
+      <>
+        <Layer>
+          <Fluff />
+        </Layer>
+        <Layer of={mood === "open" ? "look blink" : "look"}>{face}</Layer>
+      </>
+    );
+  }
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <Fluff />
-      <g className="look">
-        {mood === "open" ? (
-          <g className="blink" fill="var(--cloud-eyes)">
-            <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
-            <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
-            <g fill="var(--cloud)">
-              <circle cx="41.8" cy="45.5" r="2" />
-              <circle cx="61.8" cy="45.5" r="2" />
-            </g>
-          </g>
-        ) : (
-          <path
-            d={LIDS[mood]}
-            fill="none"
-            stroke="var(--cloud-eyes)"
-            strokeWidth="4.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-      </g>
+      <g className="look">{face}</g>
     </svg>
   );
 }
@@ -330,10 +341,6 @@ export function PeekingCloud({ isOff }: { isOff: boolean }) {
 const GLAD_MS = 1200;
 // agent-default (not a user rule): 2026-12-29 — how long it shows that nothing needs its owner any more; `sunny` in page.css lasts as long.
 const SUNNY_MS = 2800;
-// agent-default (not a user rule): 2026-12-29 — how far the list is pulled down before the cloud above it is glad, and how much it still grows once it has its full size.
-const PULLED_PX = 84;
-const SWELLS = 0.2;
-
 /** The cloud at the end of the list: asleep while no agent works. */
 export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   const [wasAsleep, setWasAsleep] = useState(isAsleep);
@@ -453,104 +460,6 @@ export function SunnyCloud() {
   return (
     <div className="sunny" aria-hidden="true">
       <Cloud mood="glad" />
-    </div>
-  );
-}
-
-// agent-default (not a user rule): 2026-12-29 — how far the list is pulled down before the cloud of the bar is in the middle of the gap.
-const DOWN_PX = 76;
-
-/** How much of its way from the bar into the gap the cloud has gone. */
-function downAt(pulled: number): number {
-  const way = Math.min(1, pulled / DOWN_PX);
-  return way * way * (3 - 2 * way);
-}
-
-/** Has the cloud over the list start from that of the bar, where there is one. */
-function leaveBar(cloud: HTMLElement): void {
-  const home = cloud.closest(".list")?.querySelector("[data-cloud-home]")?.getBoundingClientRect();
-  const gap = cloud.parentElement?.getBoundingClientRect();
-  if (home === undefined || gap === undefined || home.width === 0) {
-    cloud.removeAttribute("data-from-bar");
-    return;
-  }
-  cloud.dataset["fromBar"] = "";
-  cloud.style.setProperty("--bar-x", `${home.left + home.width / 2 - gap.left - gap.width / 2}px`);
-  cloud.style.setProperty("--bar-y", `${home.top + home.height / 2 - gap.top}px`);
-  cloud.style.setProperty("--bar-size", String(home.width / cloud.offsetWidth));
-}
-
-/** How large the cloud is in the gap over a list that is pulled down this far: whole at any size, with air around it. */
-function sizeIn(pulled: number): number {
-  const fits = Math.max(0, (pulled - 12) / 63);
-  return fits < 1 ? fits : 1 + (fits - 1) * SWELLS;
-}
-
-/**
- * The cloud in the gap over a list that bounces, as they do on an iPhone: `scrollTop` is negative meanwhile. On a phone
- * it is that of the bar, which comes down into the gap and goes back. It grows as the list is pulled, leans and looks
- * towards the finger, and once glad stays so until the list is back.
- */
-export function PulledCloud({
-  scroller,
-  mood: atRest,
-}: {
-  scroller: RefObject<HTMLElement | null>;
-  mood: Mood;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [isGlad, setGlad] = useState(false);
-  useEffect(() => {
-    const list = scroller.current;
-    if (list === null) {
-      return undefined;
-    }
-    let pulled = 0;
-    const follow = () => {
-      const was = pulled;
-      pulled = Math.max(0, -list.scrollTop);
-      const cloud = ref.current;
-      if (cloud === null || pulled === was) {
-        return;
-      }
-      if (was === 0) {
-        leaveBar(cloud);
-      }
-      const screen = cloud.closest<HTMLElement>(".list");
-      if (pulled > 0) {
-        screen?.setAttribute("data-pulled", "");
-      } else {
-        screen?.removeAttribute("data-pulled");
-      }
-      cloud.style.setProperty("--pulled", `${pulled}px`);
-      cloud.style.setProperty("--down", String(downAt(pulled)));
-      cloud.style.setProperty("--size", String(sizeIn(pulled)));
-      if (pulled === 0) {
-        cloud.style.removeProperty("--look-x");
-        setGlad(false);
-      } else if (pulled >= PULLED_PX) {
-        setGlad(true);
-      }
-    };
-    const lookAt = ({ touches: [finger] }: TouchEvent) => {
-      if (pulled > 0 && finger !== undefined) {
-        const { left, width } = list.getBoundingClientRect();
-        const x = ((finger.clientX - left) / width) * 2 - 1;
-        ref.current?.style.setProperty("--look-x", String(x));
-      }
-    };
-    list.addEventListener("scroll", follow, { passive: true });
-    list.addEventListener("touchmove", lookAt, { passive: true });
-    return () => {
-      list.removeEventListener("scroll", follow);
-      list.removeEventListener("touchmove", lookAt);
-    };
-  }, [scroller]);
-  return (
-    <div className="pulled" data-cheers={isGlad ? "" : undefined} aria-hidden="true">
-      <div ref={ref}>
-        <Cloud mood={isGlad ? "glad" : atRest} />
-      </div>
     </div>
   );
 }

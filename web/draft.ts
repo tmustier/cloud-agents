@@ -189,7 +189,15 @@ type Kept = {
   isSaved: boolean;
   leaving?: Message;
   pending?: ReadonlyArray<Pending>;
+  /** Interrupted sends shown before `message` until a receipt arrives or the person edits the box. */
+  offered?: ReadonlyArray<Pending>;
 };
+
+const messageOf = ({ message, offered }: Kept): Message =>
+  offered === undefined ? message : before(flat(offered.map((one) => one.message)), message);
+
+const retryOf = ({ message, offered }: Kept): Pending | undefined =>
+  message.length === 0 && offered?.length === 1 ? offered[0] : undefined;
 
 // agent-default (not a user rule): 2026-12-26 — how long writing rests before the Worker is given the draft.
 const SAVE_MS = 700;
@@ -287,7 +295,7 @@ function save(key: string): Promise<void> {
     return Promise.resolve();
   }
   const body = {
-    message: kept.message,
+    message: messageOf(kept),
     base: kept.revision ?? "",
     revision: kept.edit ?? crypto.randomUUID(),
   };
@@ -328,7 +336,7 @@ function saveSoon(key: string): void {
 export function storeDraft(key: string, message: Message): void {
   const kept = read(key);
   const leaving = isFlying(key) ? kept?.leaving : undefined;
-  const previous = kept?.message ?? [];
+  const previous = kept === undefined ? [] : messageOf(kept);
   if (
     kept?.leaving === leaving &&
     previous.length === message.length &&
@@ -371,7 +379,7 @@ export function placeFile(key: string, id: string, file: TimelineFile): void {
     });
   }
   if (kept !== undefined) {
-    storeDraft(key, place(kept.message));
+    storeDraft(key, place(messageOf(kept)));
   }
 }
 
@@ -415,45 +423,71 @@ export function keepWhileSent(key: string, message: Message, id: string): () => 
     }
     const { pending, ...rest } = now;
     const left = pending.filter((one) => one.key !== id);
-    const isGone = left.length === 0 && rest.message.length === 0 && rest.isSaved;
+    const isGone = left.length === 0 && rest.message.length === 0 && !rest.offered && rest.isSaved;
     write(key, isGone ? undefined : { ...rest, ...(left.length > 0 && { pending: left }) });
   };
 }
 
-/** After a reload, offer interrupted sends not accounted for in the transcript or queue. */
-export function recoverDraft(key: string, received: ReadonlySet<string>) {
-  const kept = read(key);
-  if (kept?.pending === undefined) {
-    return undefined;
-  }
-  const active = flying.get(key);
-  const pending = kept.pending.filter((one) => active?.has(one.key));
-  if (pending.length === kept.pending.length) {
-    return undefined;
-  }
-  const missing = kept.pending.filter((one) => !active?.has(one.key) && !received.has(one.key));
-  const message = flat([
-    ...missing.map((one) => one.message),
-    ...(kept.message.length === 0 ? [] : [kept.message]),
-  ]);
-  write(key, {
-    message,
+function offer(
+  key: string,
+  kept: Kept,
+  offered: ReadonlyArray<Pending>,
+  pending: ReadonlyArray<Pending>,
+) {
+  const next = {
+    message: kept.message,
     revision: kept.revision ?? "",
     edit: crypto.randomUUID(),
     isSaved: false,
+    ...(offered.length > 0 && { offered }),
     ...(pending.length > 0 && { pending }),
-  });
-  saveSoon(key);
-  return {
-    message,
-    retry: missing.length === 1 && kept.message.length === 0 ? missing[0]?.key : undefined,
   };
+  write(key, next);
+  saveSoon(key);
+  return { message: messageOf(next), retry: retryOf(next)?.key };
+}
+
+/** After a reload, offer interrupted sends still missing from the transcript or queue. */
+export function recoverDraft(key: string, received: ReadonlySet<string>) {
+  const kept = read(key);
+  if (kept === undefined || (!kept.pending && !kept.offered)) {
+    return undefined;
+  }
+  const active = flying.get(key);
+  const pending = kept.pending ?? [];
+  const offered = kept.offered ?? [];
+  const interrupted = pending.filter((one) => !active?.has(one.key));
+  const missing = offered.filter((one) => !received.has(one.key));
+  if (interrupted.length === 0 && missing.length === offered.length) {
+    return undefined;
+  }
+  return offer(
+    key,
+    kept,
+    [...interrupted.filter((one) => !received.has(one.key)), ...missing],
+    pending.filter((one) => active?.has(one.key)),
+  );
+}
+
+/** Keeps a retry tied to its original send if the reply was lost. */
+export function offerRetry(key: string, message: Message, id: string, alreadyShown: boolean): void {
+  const kept = read(key) ?? { message: [], isSaved: true };
+  offer(key, kept, [{ key: id, message }, ...(kept.offered ?? [])], kept.pending ?? []);
+  if (!alreadyShown) {
+    boxes.get(key)?.take(message);
+  }
+}
+
+/** The original send, while the box still holds just that retry. */
+export function retryDraft(key: string): Pending | undefined {
+  const kept = read(key);
+  return kept && retryOf(kept);
 }
 
 /** The draft as this tab has it, after anything that a page which is gone was still sending. */
 export function storedDraft(key: string): Message {
   const kept = read(key);
-  const draft = kept?.message ?? [];
+  const draft = kept === undefined ? [] : messageOf(kept);
   return isFlying(key) || kept?.leaving === undefined ? draft : before(kept.leaving, draft);
 }
 

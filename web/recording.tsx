@@ -118,6 +118,15 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
   const [isTiny, setTiny] = useState(false);
   const hasBegun = useRef(false);
   useHeld(src, source !== src);
+  // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
+  const preview = hasStill ? source : `${source}#t=0.001`;
+  useLayoutEffect(() => {
+    const element = video.current;
+    // Changing even the fragment aborts play(). A paired player is unpaused before its play event fires.
+    if (element?.paused && !hasBegun.current) {
+      element.src = preview;
+    }
+  }, [preview]);
   useEffect(() => {
     const element = box.current;
     if (element === null || source !== src || src.startsWith("blob:") || weight > MOST_AHEAD) {
@@ -201,8 +210,6 @@ function Player({ src, label, weight, size: told, onSize }: Given) {
       )}
       <video
         ref={video}
-        // Safari on a phone draws nothing of a recording until it has played, unless it is asked for a time in it, and nothing at all in Low Power Mode.
-        src={hasStill ? source : `${source}#t=0.001`}
         data-under={hasStill && isNew ? "" : undefined}
         aria-label={label}
         muted
