@@ -254,7 +254,16 @@ function NewKey({
           />
         </label>
       ) : (
-        <p className="quiet">{KNOWN.get(picked)?.about}</p>
+        <p className="quiet">
+          {KNOWN.get(picked)?.about}
+          {picked === "e2b" && (
+            <>
+              {" "}
+              To create sandbox templates for a new E2B team, set <code>E2B_API_KEY</code> to this
+              key and run <code>node scripts/e2b-templates.mjs</code> once in the cloud-agents repo.
+            </>
+          )}
+        </p>
       )}
       {make !== undefined && (
         <ButtonLink href={make} target="_blank" rel="noreferrer" hierarchy="secondary">

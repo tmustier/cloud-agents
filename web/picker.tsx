@@ -15,8 +15,12 @@ export type PickRow = {
 
 export type PickGroup<Row extends PickRow> = {
   label?: string;
+  /** Stands before the label. */
+  icon?: ReactNode;
   /** Stands beside the label. */
   aside?: ReactNode;
+  /** Indents rows without icons to align with the text rail of icon rows and headers. */
+  indented?: boolean;
   rows: ReadonlyArray<Row>;
   /** Stands below the group's rows. */
   footer?: ReactNode;
@@ -189,12 +193,13 @@ export function PickList<Row extends PickRow>({
       <div key={scrollKey ?? groups[0]?.label} className="picker-scroll">
         <SearchableDropdown.Empty>{empty}</SearchableDropdown.Empty>
         <SearchableDropdown.List aria-label={search} className="picker-list">
-          {groups.map(({ label, aside, rows: own, footer }) =>
+          {groups.map(({ label, icon, aside, indented, rows: own, footer }) =>
             label === undefined ? (
               own.map(line)
             ) : (
-              <SearchableDropdown.Group key={label}>
+              <SearchableDropdown.Group key={label} data-indented={indented ? "" : undefined}>
                 <SearchableDropdown.GroupLabel>
+                  {icon}
                   {label}
                   {aside}
                 </SearchableDropdown.GroupLabel>
