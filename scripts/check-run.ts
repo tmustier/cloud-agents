@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules.ts";
+import { casesIn, lookUp } from "./failing.ts";
 
 const git = (...args: Array<string>) => spawnSync("git", args, { encoding: "utf8" });
 
@@ -34,10 +35,52 @@ let test: string | undefined;
 let location: string | undefined;
 let category: string | undefined;
 let recording: string | undefined;
+let seed: string | undefined;
+const cases = new Set<string>();
+/** The rule that `test:ui` said was broken, until it says on what. */
+let rule: { name: string; label?: string } | undefined;
+
+/** A test by the words its file has for it. Those that a test makes up as it runs may hold what it was given. */
+function caseOf(file: string, path: string): string {
+  const source = existsSync(file) ? readFileSync(file, "utf8").replaceAll("\\", "") : "";
+  const names = path.split(" > ");
+  const title = names
+    .map((_, at) => names.slice(at).join(" > "))
+    .find((one) => source.includes(one));
+  return title ? `${file}: ${title}` : file;
+}
+
+function inspectRule(line: string): void {
+  const name = /^✗ ([\w-]+)$/.exec(line)?.[1];
+  if (name !== undefined || / actions in .* broken\.$/.test(line)) {
+    if (rule !== undefined) {
+      cases.add(`test:ui: ${rule.name}`);
+    }
+    rule = name === undefined ? undefined : { name };
+  } else if (line === "Error: no actions available") {
+    cases.add("test:ui: no actions available");
+  } else if (rule !== undefined) {
+    const label = /^label: (.+)$/.exec(line)?.[1];
+    const where = /^where: "(\S+) at /.exec(line)?.[1];
+    if (label !== undefined) {
+      rule.label = label;
+    } else if (where !== undefined) {
+      cases.add(`test:ui: ${[rule.name, rule.label, `on ${where}`].filter(Boolean).join(" ")}`);
+      rule = undefined;
+    }
+  }
+}
+
 function inspect(raw: string) {
   const line = stripVTControlCharacters(raw).trim();
   if (check === "test:ui") {
+    inspectRule(line);
     recording ??= /^UI evidence: (test-ui-[\w-]+\/output\.log)$/.exec(line)?.[1];
+  }
+  seed ??= /^Order (\d+): /.exec(line)?.[1];
+  const failed = /^FAIL\s+(test\/[\w./-]+\.test\.ts)(?: > (.+))?$/.exec(line);
+  if (failed?.[1] !== undefined) {
+    cases.add(caseOf(failed[1], failed[2] ?? ""));
   }
   if (!test) {
     test =
@@ -75,6 +118,8 @@ const evidence = [
   location,
   category,
   recording,
+  seed && `seed ${seed}`,
+  ...[...cases].map((one) => JSON.stringify(one)),
 ]
   .filter(Boolean)
   .join(" ");
@@ -93,7 +138,8 @@ try {
   process.stderr.write(`Could not save check result: ${String(error)}\n`);
 }
 if (status !== 0 || previous?.includes(" failed (")) {
+  const known = await lookUp(status === 0 ? casesIn(previous ?? "") : [...cases]);
   process.stderr.write(
-    `\n${status === 0 ? `This run passed. Previous result: ${previous}` : receipt}\n${path}: ${INVESTIGATE_FAILED_CHECK}\n`,
+    `\n${status === 0 ? `This run passed. Previous result: ${previous}` : receipt}\n${path}: ${INVESTIGATE_FAILED_CHECK}\n${known.map((one) => `${one}\n`).join("")}`,
   );
 }

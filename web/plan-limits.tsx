@@ -6,6 +6,7 @@ import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
 import { costText, percentText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
+import { isReading, whileReading } from "./reading.ts";
 import { readLimits, storedLimits } from "./kept.ts";
 import { FAMILIES } from "./model-families.ts";
 
@@ -57,29 +58,20 @@ function useLimits(readAgain?: unknown) {
   const [now, setNow] = useState(Date.now);
   const previous = useRef(readAgain);
   useEffect(() => {
-    if (previous.current !== readAgain && !document.hidden) {
+    if (previous.current !== readAgain && isReading()) {
       void refresh();
     }
     previous.current = readAgain;
   }, [readAgain, refresh]);
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const follow = () => {
-      clearInterval(timer);
-      if (!document.hidden) {
+    return whileReading(() => {
+      setNow(Date.now());
+      const timer = setInterval(() => {
         setNow(Date.now());
-        timer = setInterval(() => {
-          setNow(Date.now());
-          void refresh();
-        }, TICK_MS);
-      }
-    };
-    follow();
-    document.addEventListener("visibilitychange", follow);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", follow);
-    };
+        void refresh();
+      }, TICK_MS);
+      return () => clearInterval(timer);
+    });
   }, [refresh]);
   return { value, problem, now };
 }

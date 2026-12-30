@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import { describe, expect, it } from "vite-plus/test";
+import { pageWorker } from "../scripts/page-worker.ts";
 import { webRefusal, webRequest } from "../src/web.ts";
 import {
   fromBase64Url,
@@ -168,10 +167,7 @@ type Said = { title: string; needing?: number };
 type SetBadge = (count: number) => Promise<void>;
 type PushEvent = { data: { json: () => Said }; waitUntil: (work: Promise<unknown>) => void };
 
-const SERVICE_WORKER = readFileSync(
-  join(import.meta.dirname, "../web/public/notifications.js"),
-  "utf8",
-);
+const SERVICE_WORKER = await pageWorker();
 
 /** The titles that a push with `said` shows in a browser with this `setAppBadge`, if it has one. */
 async function pushed(said: Said, setAppBadge?: SetBadge): Promise<Array<string>> {

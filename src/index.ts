@@ -98,6 +98,7 @@ import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
 import { REVISION } from "./revision";
+import { readTimelineCursor } from "./timeline-view";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -376,7 +377,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const boot = isOpened ? bootFor(request, principal, env) : undefined;
+  const boot = isOpened ? bootFor(web.chatId, principal, env) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
@@ -463,12 +464,11 @@ async function sharedWith(
 
 /** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
 async function bootFor(
-  request: Request,
+  chatId: string | undefined,
   principal: AuthPrincipal,
   env: Env,
 ): Promise<string | undefined> {
   const { owner, role } = principal;
-  const chatId = /^\/a\/([\w-]{1,100})(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
       controlForOwner(owner, env.OWNER).pageBoot(owner),
@@ -1765,12 +1765,16 @@ async function answerApi(
         return json(await agent.transcript());
       }
       if (request.method === "GET" && action === "stream") {
-        return new Response(await agent.timelineStream(url.searchParams.get("deltas") === "1"), {
-          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
-        });
+        const cursor = readTimelineCursor(url.searchParams);
+        return new Response(
+          await agent.timelineStream(url.searchParams.get("deltas") === "1", cursor),
+          {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          },
+        );
       }
       if (request.method === "GET" && action === "snapshot") {
-        return json(await agent.timelineSnapshot());
+        return json(await agent.timelineSnapshot(readTimelineCursor(url.searchParams)));
       }
       if (request.method === "GET" && action === "since-asked") {
         return json(await agent.sinceAsked());
