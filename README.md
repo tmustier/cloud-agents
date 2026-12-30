@@ -78,6 +78,8 @@ cloud-agents secrets set CARD --repo me/trip --card                        # typ
 cloud-agents secrets
 ```
 
+An agent that needs one asks for it in the conversation, with a form that lacks only the value (`secret` in `ask_owner`).
+
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
 - **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for; pass `--approve` (or switch on "Ask me each time" in Settings → Secrets) to require your approval before each call (off by default). The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose own sandbox tools reach Google's model directly without passing through Worker-side output redaction). This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost.

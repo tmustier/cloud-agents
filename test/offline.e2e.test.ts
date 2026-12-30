@@ -3671,8 +3671,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `[...document.querySelectorAll('.usage button')].find((one) => one.textContent === "Jan").click()`,
       );
       await until(
-        `document.querySelector('.bills-cover [role=status]')?.textContent === "Adding up January…" && ${total} === undefined`,
+        `document.querySelector('.report-cover [role=status]')?.textContent === "Adding up January…" && ${total} === undefined`,
       );
+    });
+  });
+
+  it("opens Models with what it showed last, and an outline until something was read", async () => {
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        const waiting = [];
+        window.letThrough = () => waiting.splice(0).forEach((send) => send());
+        window.fetch = (input, init) => /^\\/api\\/(logins|limits|usage-report)/.test(String(input))
+          ? new Promise((resolve) => waiting.push(() => resolve(real(input, init))))
+          : real(input, init);
+      })()`);
+      const goTo = (path: string) =>
+        page.run(
+          `history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+      const total = `document.querySelector('.models-page .total strong')`;
+      const provider = `document.querySelector('.models-page [aria-label="Anthropic"]')`;
+      const covers = `document.querySelectorAll('.models-page :is(.sign-ins-cover, .usage-cover)').length`;
+      await goTo("/settings/models");
+      await until(`${covers} === 2 && ${total} === null && ${provider} === null`);
+      await until(`(letThrough(), ${covers} === 0 && ${total} !== null && ${provider} !== null)`);
+      await goTo("/");
+      await until(`document.querySelector('.models-page') === null`);
+      await goTo("/settings/models");
+      await until(`document.querySelector('.models-page') !== null`);
+      const { value } = await page.run(
+        `${covers} === 0 && ${total} !== null && ${provider} !== null`,
+      );
+      expect(value).toBe(true);
+      await until(`document.querySelector('.updating') !== null`);
+      await until(`(letThrough(), document.querySelector('.updating') === null)`);
     });
   });
 
@@ -4340,6 +4374,81 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool error", "They said: Say 50 of us");
       await until(`document.querySelector(".chat .approval") === null`);
     });
+  });
+
+  it("takes a secret an agent asks for from a form that lacks only its value, which the agent never sees", async () => {
+    const value = `limrun-${crypto.randomUUID()}`;
+    const id = await start(
+      ask(
+        {
+          question: "Add a Limrun key?",
+          secret: {
+            name: "LIMRUN_API_KEY",
+            kind: "request",
+            hosts: ["api.limrun.com"],
+            link: "https://console.limrun.com/keys",
+          },
+        },
+        { question: "Which phone?", options: [{ label: "Large" }, { label: "Small" }] },
+      ),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`);
+    const form = question("Add a Limrun key?");
+    await until(`(${form})?.innerText.includes("Sent only to api.limrun.com")`);
+    expect((await page.run(`(${form}).querySelector("a").href`)).value).toBe(
+      "https://console.limrun.com/keys",
+    );
+    await page.run(`(${form}).querySelector("input").focus()`);
+    await page.type(` ${value} `);
+    await until(`(() => {
+      const save = (${form}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(id, "user", "Add a Limrun key?\n→ Saved as LIMRUN_API_KEY");
+    await until(`${form} === undefined && ${question("Which phone?")} !== undefined`);
+    expect(await rows("/secrets")).toContainEqual(
+      expect.objectContaining({
+        name: "LIMRUN_API_KEY",
+        use: {
+          kind: "proxy",
+          hosts: ["api.limrun.com"],
+          header: "Authorization: Bearer {secret}",
+        },
+      }),
+    );
+    const { json } = await worker.api("GET", `/agents/${id}/transcript`);
+    expect(JSON.stringify(json)).not.toContain(value);
+
+    const again = await start(
+      ask({
+        question: "The Limrun key ran out. Add a new one?",
+        secret: { name: "LIMRUN_API_KEY", kind: "request", hosts: ["api.limrun.com"] },
+      }),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(again)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const next = await openPage(`/a/${again}`);
+    const second = question("The Limrun key ran out. Add a new one?");
+    await next.until(`(${second})?.innerText.includes("Replaces the one from")`);
+    await next.page.run(`(${second}).querySelector("input").focus()`);
+    await next.page.type(`${value}-2`);
+    await next.until(`(() => {
+      const save = (${second}).querySelector('button[type="submit"]');
+      if (save.disabled) return false;
+      save.click();
+      return true;
+    })()`);
+    await says(again, "user", "→ Saved as LIMRUN_API_KEY");
+    expect((await rows("/secrets")).filter((one) => one["name"] === "LIMRUN_API_KEY")).toHaveLength(
+      1,
+    );
+    await worker.api("DELETE", "/secrets/LIMRUN_API_KEY");
   });
 
   it("answers an agent's questions one by one or together, each tied to what it asked", async () => {
@@ -6289,6 +6398,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(
       `/ask_owner ${JSON.stringify({ questions: [{ question: "Water the garden?" }] })}`,
     );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
     const { page, until, press, send, shows, during } = await openPage("/", {
       width: 390,
       height: 844,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { api } from "./api.ts";
 import { back, useAction, useNarrow, useRead } from "./hooks.ts";
+import { readSignIns, storedSignIns } from "./kept.ts";
 import {
   AppearanceIcon,
   BackIcon,
@@ -146,7 +147,7 @@ export function Settings({
 }) {
   const narrow = useNarrow();
   const person = useRead(api.whoami);
-  const signIns = useRead(api.signIns);
+  const signIns = useRead(readSignIns, storedSignIns);
   const credentials = useRead(api.credentials);
   const connectors = useRead(api.connectors);
   const directory = useRead(api.directory);

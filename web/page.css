@@ -771,7 +771,7 @@ p.under {
   vertical-align: middle;
 }
 
-.bills-cover {
+.report-cover {
   display: grid;
   gap: inherit;
 
@@ -795,6 +795,29 @@ p.under {
 
   .total > .ghost {
     inline-size: 72%;
+  }
+}
+
+/* As tall as the screen, so that the page stays where it is scrolled to while other days are read. */
+.usage-cover {
+  align-content: start;
+  min-block-size: 100dvh;
+
+  .total {
+    min-block-size: 79px;
+  }
+}
+
+.sign-ins-cover {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+
+  .mark {
+    flex: none;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--round-small);
   }
 }
 
@@ -822,8 +845,8 @@ p.under {
     animation: ghostly 1.6s ease-in-out infinite var(--loops, running);
   }
 
-  /* agent-default (not a user rule): 2026-12-29 — bills that are there within this delay show no cover. */
-  .bills-cover {
+  /* agent-default (not a user rule): 2026-12-29 — what is there within this delay shows no cover. */
+  :is(.report-cover, .sign-ins-cover) {
     animation: fade-in 220ms 140ms ease-out backwards;
   }
 
@@ -5091,6 +5114,34 @@ button.view-head:active,
   margin: 8px 12px 0;
 }
 
+.question .fields {
+  margin-block-start: 16px;
+  padding-inline: 12px;
+}
+
+.question .fields p {
+  margin: 0;
+  padding: 0;
+}
+
+.question .fields b {
+  color: var(--semantic-color-text-primary);
+  font-weight: 600;
+}
+
+.question .fields .inline {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.question .does {
+  align-self: stretch;
+}
+
 .questions .skip {
   min-block-size: 44px;
   margin-inline-start: auto;
@@ -9110,8 +9161,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: var(--text-body);
 }
 
-:is(.settings, .usage) :is(input:not([type="range"], [type="radio"]), select),
-.settings .pick {
+:is(.settings, .usage, .question .fields) :is(input:not([type="range"], [type="radio"]), select),
+:is(.settings, .question .fields) .pick {
   inline-size: 100%;
   min-block-size: 44px;
   padding-inline: 12px;

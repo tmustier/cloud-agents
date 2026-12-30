@@ -2,7 +2,7 @@ import type { Bills, CostProject } from "../src/bills.ts";
 import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
 import { isCostSource, sourceName, unitOf } from "../src/cost-sources.ts";
 import type { CostSource, SourceHome } from "../src/cost-sources.ts";
-import type { ModelUsage } from "../src/usage.ts";
+import type { ModelUsage, UsageReport } from "../src/usage.ts";
 import { sumOf } from "../src/usage.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { providerIn } from "./model-families.ts";
@@ -170,6 +170,17 @@ export function withoutAgents({ cloudflare, github, keys, ...rest }: Bills): Bil
     ),
   };
 }
+
+/** `report` without the agents behind it, which are most of it. */
+export const usageWithoutAgents = (report: UsageReport): UsageReport => ({
+  ...report,
+  projects: [],
+  rows: merged(
+    report.rows.map((row) => ({ ...row, agentId: "" })),
+    ({ day, model }) => `${day} ${model}`,
+    (sum, row) => ({ ...sum, ...sumOf([sum, row]) }),
+  ),
+});
 
 export type Charged = { key: string; cost: number; minutes: number };
 

@@ -16,8 +16,8 @@ import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
-const folder = join(tmpdir(), "cloud-agents-page");
 const port = Number(process.argv[2] ?? 4173);
+const folder = join(tmpdir(), `cloud-agents-page-${port}`);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
 execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
@@ -186,6 +186,30 @@ const agents = [
           { label: "Try more places first", effect: "About ten more minutes." },
         ],
         pick: "Open it",
+      },
+    ],
+  }),
+  agent("secret", "iPhone checks", 5 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks for a Limrun key",
+    replies: [],
+    asks: [
+      {
+        id: "limrun",
+        question: "Add a Limrun key, so I can test on a real iPhone?",
+        why: "Create a key under API keys and copy it. The free plan is enough.",
+        options: [],
+        secret: {
+          name: "LIMRUN_API_KEY",
+          use: {
+            kind: "proxy",
+            hosts: ["api.limrun.com"],
+            header: "Authorization: Bearer {secret}",
+          },
+          link: "https://console.limrun.com/keys",
+        },
       },
     ],
   }),

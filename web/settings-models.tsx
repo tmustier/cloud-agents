@@ -10,8 +10,8 @@ import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, usePlansLeft } from "./plan-limits.tsx";
-import { Act, dayOf, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
+import { leftText, PlanBar, PlanBarCover, usePlansLeft } from "./plan-limits.tsx";
+import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
@@ -71,6 +71,61 @@ function waysOf(row: SignInRow): string {
   return row.takesKey ? `${account} or API key` : account;
 }
 
+// agent-default (not a user rule): 2026-12-30 — the rows that stand in for providers: the width of each name in percent, and whether what is left of a plan stands below.
+const COVER_ROWS = [
+  { width: 34, hasPlan: true },
+  { width: 48, hasPlan: true },
+  { width: 28, hasPlan: true },
+  { width: 22, hasPlan: false },
+];
+
+function CoverRow({ width, hasPlan }: { width: number; hasPlan: boolean }) {
+  return (
+    <div className="item">
+      <div className="item-head">
+        <span className="ghost mark" />
+        <span className="what">
+          <span>
+            <span className="ghost" style={{ inlineSize: `${width}%` }} />
+          </span>
+          <span className="quiet">
+            <span className="ghost" style={{ inlineSize: `${width + 16}%` }} />
+          </span>
+        </span>
+      </div>
+      {hasPlan && (
+        <div className="item-body">
+          <PlanBarCover />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Stands in for the providers until they are read, laid out as they will be. */
+function SignInsCover() {
+  return (
+    <div className="sign-ins-cover" role="status" aria-label="Loading your model providers…">
+      <div className="settings-card" aria-hidden="true">
+        <CoverRow width={26} hasPlan />
+      </div>
+      <div className="settings-card" aria-hidden="true">
+        {COVER_ROWS.map((row) => (
+          <CoverRow key={row.width} {...row} />
+        ))}
+      </div>
+      <div className="settings-card" aria-hidden="true">
+        <div className="item-head">
+          <span className="ghost" />
+        </div>
+        <div className="item-head">
+          <span className="ghost" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
 export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const { value: rows, refresh: read } = signIns;
@@ -82,9 +137,10 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
-  const planOf = usePlansLeft();
+  const { planOf, isUnread } = usePlansLeft();
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
-    const plan = row.signedIn?.type === "oauth" ? planOf(row.provider) : undefined;
+    const hasPlan = row.signedIn?.type === "oauth";
+    const plan = hasPlan ? planOf(row.provider) : undefined;
     return (
       <Item
         key={row.provider}
@@ -95,7 +151,7 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
         })}
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
-        below={plan !== undefined && <PlanBar {...plan} />}
+        below={plan === undefined ? hasPlan && isUnread && <PlanBarCover /> : <PlanBar {...plan} />}
         isToDo={row.signedIn === undefined}
       >
         {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
@@ -104,7 +160,8 @@ export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
   };
   return (
     <>
-      <Unread of={signIns} />
+      <Notice problem={signIns.problem} />
+      {rows === undefined && signIns.problem === undefined && <SignInsCover />}
       {rows !== undefined && (
         <>
           {radius !== undefined && (

@@ -35,7 +35,7 @@ import type {
 import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
-import { answeredIn } from "./answered.ts";
+import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
@@ -144,7 +144,11 @@ export const ChatRow = memo(function ChatRow({
                   aria-label={`Change the answer to: ${one.question}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onChange(one);
+                    if (isSavedSecret(one.answer)) {
+                      go("/settings/secrets");
+                    } else {
+                      onChange(one);
+                    }
                   }}
                 >
                   Change
