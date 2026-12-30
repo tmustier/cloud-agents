@@ -282,7 +282,11 @@ it("enforces every agent route before dispatch, even when a reader is an admin",
 
 it("keeps the owner's attention out of both list and status while showing the same run state", async () => {
   const { other, sql, directory } = sharedAgent();
-  const { token } = await directory.createToken("bob", "device");
+  const made = directory.createToken("bob", "device");
+  if (!made) {
+    throw new Error("Missing token for bob");
+  }
+  const { token } = made;
   await fc.assert(
     fc.asyncProperty(
       fc.constantFrom("view", "prompt"),

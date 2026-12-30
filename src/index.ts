@@ -819,7 +819,8 @@ async function answerApi(
         if (targetOwner === env.OWNER) {
           return json({ error: "Cannot disable the primary deployment owner" }, 400);
         }
-        return json(await directory.disableUser(targetOwner));
+        const disabled = await directory.disableUser(targetOwner);
+        return disabled === undefined ? json({ error: "no such user" }, 404) : json(disabled);
       }
     }
     if (parts[0] === "tokens") {
@@ -840,11 +841,15 @@ async function answerApi(
           return json({ error: "admin role required to create tokens for another user" }, 403);
         }
         const label = typeof body["label"] === "string" ? body["label"] : "cli";
-        return json(await directory.createToken(targetOwner, label), 201);
+        const created = await directory.createToken(targetOwner, label);
+        return created === undefined
+          ? json({ error: "no such active user" }, 404)
+          : json(created, 201);
       }
       const tokenId = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && tokenId !== undefined) {
-        return json(await directory.revokeToken(tokenId, owner, isAdmin));
+        const revoked = await directory.revokeToken(tokenId, owner, isAdmin);
+        return revoked === undefined ? json({ error: "no such token" }, 404) : json(revoked);
       }
     }
     if (parts[0] === "instructions" && parts.length === 1) {

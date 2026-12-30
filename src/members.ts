@@ -145,19 +145,12 @@ export class Members {
     return saved;
   }
 
-  disable(owner: string, now: number): UserRecord {
+  disable(owner: string, now: number): UserRecord | undefined {
     if (owner === this.#primary) {
       throw new Error("Cannot disable the primary deployment owner");
     }
-    if (this.user(owner) === undefined) {
-      throw new Error(`Unknown user ${owner}`);
-    }
     this.#sql.exec("UPDATE users SET disabled_at = ? WHERE owner = ?", now, owner);
-    const updated = this.user(owner);
-    if (updated === undefined) {
-      throw new Error(`Unknown user ${owner}`);
-    }
-    return updated;
+    return this.user(owner);
   }
 
   /** Remembers that `owner` shares agents, so that the others' lists ask its `Control` for them. */
