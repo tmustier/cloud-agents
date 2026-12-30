@@ -1,4 +1,4 @@
-import type { PatchRow } from "../clients/pi-roam/patch-model.ts";
+import type { PatchRow } from "../clients/pi-roam/shared/patch-model.ts";
 
 /** `isStale`: the file changed since, and the line is no longer in its patch or not the only one like it. */
 export type LineComment = { row: PatchRow; text: string; isStale: boolean };

@@ -1,17 +1,17 @@
-import { signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { signOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import {
   currentHead,
   currentTrees,
   familyOf,
   lastActive,
   treeOf,
-} from "../clients/pi-roam/agent-tree.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isBack, isPutOff, returnAt } from "../clients/pi-roam/later.ts";
-import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
-import { awaitedBy } from "../clients/pi-roam/awaited.ts";
-import { moveOf } from "../clients/pi-roam/whose-move.ts";
+} from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isBack, isPutOff, returnAt } from "../clients/pi-roam/shared/later.ts";
+import { needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
+import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
+import { moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { isOwnWork } from "./scheduled.ts";
 
 /**

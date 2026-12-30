@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import type { Made, Row } from "../clients/pi-roam/chat-model.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model.ts";
+import type { Made, Row } from "../clients/pi-roam/shared/chat-model.ts";
 import { madeIn, sinceAsked } from "../src/since-asked.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";

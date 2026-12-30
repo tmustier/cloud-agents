@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { plain } from "../clients/pi-roam/letter.ts";
+import { plain } from "../clients/pi-roam/shared/letter.ts";
 import { askView } from "../src/ask-view.ts";
 import { connectorById, withAccess } from "../src/connector-policy.ts";
 import {

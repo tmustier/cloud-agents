@@ -59,7 +59,7 @@ stateDiagram-v2
     Action --> Closed: finish
 ```
 
-Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/agent-groups.ts`, `src/said.ts`, `src/search-words.ts`, `src/agent.ts`.
+Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/shared/agent-groups.ts`, `src/said.ts`, `src/search-words.ts`, `src/agent.ts`.
 
 ## Variants
 

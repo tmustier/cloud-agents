@@ -1,5 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
-import type { AgentAsk, AskedSignIn } from "../clients/pi-roam/agent-row.ts";
+import type { AgentAsk, AskedSignIn } from "../clients/pi-roam/shared/agent-row.ts";
 import { api } from "./api.ts";
 import { AskCard } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";

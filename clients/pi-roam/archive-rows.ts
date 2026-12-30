@@ -1,5 +1,5 @@
 import type { ArchivedRow, EpochMs } from "@earendil-works/pi-roam/v1";
-import type { AgentRow } from "./agent-row.ts";
+import type { AgentRow } from "./shared/agent-row.ts";
 
 export type CloudArchived = {
 	readonly kind: "cloud";

@@ -2,7 +2,7 @@ import type { ComposerActions } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";

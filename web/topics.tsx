@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
-import { clockOf } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
+import { clockOf } from "../clients/pi-roam/shared/schedule-label.ts";
 import { usePresence } from "./held.tsx";
 import { ChevronIcon, DoneIcon } from "./icons.tsx";
 import { GROUPS, hasTopics, topicsLine } from "./topics-line.ts";

@@ -9,8 +9,8 @@ import {
   withPage,
   withStepPage,
   withTurns,
-} from "../clients/pi-roam/chat-model.ts";
-import type { Known } from "../clients/pi-roam/chat-model.ts";
+} from "../clients/pi-roam/shared/chat-model.ts";
+import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";

@@ -3,10 +3,10 @@ import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { WebAssetIcon } from "@earendil-works/elanor-icons-react/web-asset";
 import { Popover } from "@earendil-works/elanor-react";
 import type { ReactNode } from "react";
-import { moment, RESULTS, scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { isRunnerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { moment, RESULTS, scheduleLabel } from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { isRunnerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { useCoarsePointer } from "./hooks.ts";
 import { CloseIcon } from "./icons.tsx";
 

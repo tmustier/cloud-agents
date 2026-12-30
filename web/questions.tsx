@@ -1,8 +1,8 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { asksLine } from "../clients/pi-roam/whose-move.ts";
+import type { AgentAsk, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { asksLine } from "../clients/pi-roam/shared/whose-move.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import { Thumb, Views } from "./decision.tsx";

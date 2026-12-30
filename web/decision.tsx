@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { AskOption, ShownFile } from "../clients/pi-roam/agent-row.ts";
+import type { AskOption, ShownFile } from "../clients/pi-roam/shared/agent-row.ts";
 import { isLivePage } from "../src/live-page.ts";
 import type { PictureSize } from "../src/picture-size.ts";
 import { fileUrl, livePageUrl } from "./api.ts";

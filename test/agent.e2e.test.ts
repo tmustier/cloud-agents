@@ -25,8 +25,8 @@ import {
   desktopFields,
   FIELD_OFFER,
   FIELD_REQUEST,
-} from "../clients/pi-roam/desktop-fields.ts";
-import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
+} from "../clients/pi-roam/shared/desktop-fields.ts";
+import type { DesktopFields } from "../clients/pi-roam/shared/desktop-fields.ts";
 import { parityProbe, providers } from "../scripts/sandbox-parity.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";

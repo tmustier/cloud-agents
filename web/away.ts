@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useLayoutEffect, useRef } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { ancestorsOf } from "../clients/pi-roam/agent-tree.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { ancestorsOf } from "../clients/pi-roam/shared/agent-tree.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { ARCHIVE, LATER, useHeld } from "./held.tsx";

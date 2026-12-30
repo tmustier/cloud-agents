@@ -1,6 +1,6 @@
-import type { AgentAsk, AskOption, ShownFile } from "../clients/pi-roam/agent-row.ts";
-import { filesIn } from "../clients/pi-roam/chat-model.ts";
-import type { AskedWith, Made, Shown, Turn } from "../clients/pi-roam/chat-model.ts";
+import type { AgentAsk, AskOption, ShownFile } from "../clients/pi-roam/shared/agent-row.ts";
+import { filesIn } from "../clients/pi-roam/shared/chat-model.ts";
+import type { AskedWith, Made, Shown, Turn } from "../clients/pi-roam/shared/chat-model.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";

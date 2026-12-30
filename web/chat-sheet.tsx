@@ -10,7 +10,7 @@ import { StopCircleIcon } from "@earendil-works/elanor-icons-react/stop-circle";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { Drawer } from "@earendil-works/elanor-react";
 import type { ReactNode } from "react";
-import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
 import { contextText, costText, percentText, shareOf } from "./figure-text.ts";
 import type { FigureValues } from "./figures.tsx";
 import { ChevronIcon, PinnedIcon } from "./icons.tsx";

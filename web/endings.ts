@@ -1,4 +1,4 @@
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { useListWrites } from "./list-writes.ts";
 import { END, useHeld } from "./held.tsx";
 

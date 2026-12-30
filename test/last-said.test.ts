@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vite-plus/test";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move";
+import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model";
 import { lastSaid, previousAnswer } from "../src/last-said";
 import { judge, outcomeAlert } from "../src/outcome";
 import { IDLE } from "../src/timeline";

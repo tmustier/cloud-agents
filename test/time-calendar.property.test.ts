@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
+import { scheduleLabel } from "../clients/pi-roam/shared/schedule-label.ts";
 import { nextRun } from "../src/job-spec.ts";
 import { nextDue, parseNewSchedule } from "../src/schedule.ts";
 import { fc } from "./property.ts";

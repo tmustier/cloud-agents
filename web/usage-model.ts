@@ -4,7 +4,7 @@ import { isCostSource, projectNamed, sourceName, unitOf } from "../src/cost-sour
 import type { CostSource, SourceHome } from "../src/cost-sources.ts";
 import type { ModelUsage, UsageReport } from "../src/usage.ts";
 import { sumOf } from "../src/usage.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
+import { modelName } from "../clients/pi-roam/shared/model-name.ts";
 import { providerIn } from "./model-families.ts";
 
 export type Share = ModelUsage & { key: string };

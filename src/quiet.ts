@@ -1,4 +1,4 @@
-import { isPutOff, returnAt } from "../clients/pi-roam/later.ts";
+import { isPutOff, returnAt } from "../clients/pi-roam/shared/later.ts";
 import { familiesOf, isAgentBusy } from "./protocol.ts";
 import type { AgentRecord } from "./protocol.ts";
 

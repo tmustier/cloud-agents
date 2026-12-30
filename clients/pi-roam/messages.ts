@@ -1,6 +1,6 @@
-import type { Did } from "./chat-model.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { moment, RESULTS, type ScheduleRow, scheduleLabel } from "./schedule-label.ts";
+import type { Did } from "./shared/chat-model.ts";
+import { moment, RESULTS, type ScheduleRow, scheduleLabel } from "./shared/schedule-label.ts";
 
 /** The parts that happened as one sentence, or `none`. */
 function sentence(none: string, parts: readonly (readonly [number, string])[]): string {

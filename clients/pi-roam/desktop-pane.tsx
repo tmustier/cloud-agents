@@ -11,9 +11,9 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DesktopPane } from "./contract.web.ts";
 import styles from "./desktop-pane.module.css";
-import { type DesktopChannel, DesktopSession, type DesktopState } from "./desktop-session.ts";
 import { InCloud } from "./in-cloud.tsx";
 import { messages } from "./messages.ts";
+import { type DesktopChannel, DesktopSession, type DesktopState } from "./shared/desktop-session.ts";
 
 function DesktopButton({ session, onOpen }: { readonly session: SessionId; readonly onOpen: () => void }) {
 	const { t } = useMessages(messages);

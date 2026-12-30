@@ -24,12 +24,12 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionStart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { isSession } from "./agent-tree.ts";
 import { folderOfAgent } from "./cloud-paths.ts";
 import { type AgentRow, CloudMachine, ConnectionId, ConnectionKind } from "./contract.ts";
 import { pause } from "./pause.ts";
 import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { isSession } from "./shared/agent-tree.ts";
 import { WorkerAddress } from "./worker-address.ts";
 import { type FetchLike, type WorkerList, workerApi } from "./worker-api.ts";
 

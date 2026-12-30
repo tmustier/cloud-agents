@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { HOLD_MS, Trackpad } from "../clients/pi-roam/desktop-trackpad.ts";
-import { followed, pinched, resting, UNZOOMED } from "../clients/pi-roam/desktop-zoom.ts";
+import { HOLD_MS, Trackpad } from "../clients/pi-roam/shared/desktop-trackpad.ts";
+import { followed, pinched, resting, UNZOOMED } from "../clients/pi-roam/shared/desktop-zoom.ts";
 import { DESKTOP_VIEW_TYPE } from "../src/work-views.ts";
 import { newestDesktop } from "../web/live-desktop.ts";
 import { fc } from "./property.ts";

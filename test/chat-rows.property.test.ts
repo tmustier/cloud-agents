@@ -6,8 +6,8 @@ import {
   prepareTurns,
   rowsOf,
   withTurns,
-} from "../clients/pi-roam/chat-model.ts";
-import type { Shown, Turn } from "../clients/pi-roam/chat-model.ts";
+} from "../clients/pi-roam/shared/chat-model.ts";
+import type { Shown, Turn } from "../clients/pi-roam/shared/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry, TimelineLive, TimelinePart } from "../src/timeline.ts";
 import { fc } from "./property.ts";

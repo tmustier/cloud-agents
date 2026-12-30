@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { matching, searchText } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { matching, searchText } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { api } from "./api.ts";
 import { problemOf } from "./problem.ts";

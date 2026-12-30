@@ -162,7 +162,11 @@ import type { ActiveRun, TurnEvent, TurnState } from "./turn-outcome.ts";
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
-import { DESKTOP_ASLEEP, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import {
+  DESKTOP_ASLEEP,
+  FIELD_OFFER,
+  FIELD_REQUEST,
+} from "../clients/pi-roam/shared/desktop-fields.ts";
 import { readFleet } from "./fleet";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { type AgentNode, ancestorsOf, canArchive, treeOf, withLive } from "../agent-tree.ts";
 import type { AgentRow } from "../contract.ts";
+import { type AgentNode, ancestorsOf, canArchive, treeOf, withLive } from "../shared/agent-tree.ts";
 
 const row = (id: string, createdAt: number, more: Partial<AgentRow> = {}): AgentRow => ({
 	id,

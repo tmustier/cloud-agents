@@ -1,7 +1,7 @@
 import { Component } from "react";
 import type { ReactNode, RefObject } from "react";
-import type { Mark } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { Mark } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { SECTIONS } from "./sections.ts";

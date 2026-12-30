@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import type { TerminalClientMessage } from "../clients/pi-roam/terminal-protocol";
+import type { TerminalClientMessage } from "../clients/pi-roam/shared/terminal-protocol";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,

@@ -61,7 +61,7 @@ In a chat, tap the short GitHub watch name to read the full address. Tap the add
 
 A named job shows its name. An unnamed one shows its thread’s name and what its instructions begin with. The time is on the reader’s clock. The row says “Paused”, and in amber “Failed” or “Did not run” with the day; what any other run came to is inside. Open the job for its message and timing, script if any, counts where recorded, “Run now” and “End”. A repeating schedule can also be paused and resumed. “Running…” after a manual request waits for a newer result. There is no per-occurrence history in the page. Failure or a missed run can mark the job; a missed run can move a family into Needs you.
 
-Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/scheduled-view.tsx`, `web/scheduled.ts`, `web/standing.tsx`, `web/endings.ts`, `web/waits.tsx`, `web/chat.tsx`.
+Source: `clients/pi-roam/shared/awaited.ts`, `clients/pi-roam/shared/whose-move.ts`, `clients/pi-roam/shared/schedule-label.ts`, `clients/pi-roam/shared/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/scheduled-view.tsx`, `web/scheduled.ts`, `web/standing.tsx`, `web/endings.ts`, `web/waits.tsx`, `web/chat.tsx`.
 
 ## Landings and watches
 

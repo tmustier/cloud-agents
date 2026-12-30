@@ -1,4 +1,4 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHORT = /^[0-9a-f]{8}$/;

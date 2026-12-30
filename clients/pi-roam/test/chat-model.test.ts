@@ -13,8 +13,8 @@ import {
 	withPage,
 	withSteps,
 	withTurns,
-} from "../chat-model.ts";
-import { IDLE, type TimelineEntry } from "../timeline.ts";
+} from "../shared/chat-model.ts";
+import { IDLE, type TimelineEntry } from "../shared/timeline.ts";
 
 const said = (id: number, role: "user" | "assistant", text: string): TimelineEntry => ({
 	id,

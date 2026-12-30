@@ -1,4 +1,4 @@
-import { withoutEnvelope, writtenBy } from "../clients/pi-roam/chat-model.ts";
+import { withoutEnvelope, writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
 import { lettersApart, plain, startsOf, wordsOf } from "./search-words.ts";
 import type { Sql } from "./sql";
 import type { TimelineEntry } from "./timeline";

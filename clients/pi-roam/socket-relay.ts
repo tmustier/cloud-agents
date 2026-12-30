@@ -13,7 +13,7 @@ import {
 import { callerKey, Gives, Http, type HttpRequest, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
 import { ConnectionId, ConnectionKind } from "./contract.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { CLOSED } from "./terminal-protocol.ts";
+import { CLOSED } from "./shared/terminal-protocol.ts";
 import { WorkerAddress } from "./worker-address.ts";
 
 const PATH = cloudPlugin.route("desktop");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AgentLanding } from "../clients/pi-roam/agent-row.ts";
+import type { AgentLanding } from "../clients/pi-roam/shared/agent-row.ts";
 import { trackedOf, trackOf } from "../web/track.ts";
 
 const landing = (more: Partial<AgentLanding>): AgentLanding => ({

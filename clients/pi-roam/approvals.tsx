@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import styles from "./approvals.module.css";
 import type { ApprovalRow } from "./contract.ts";
 import type { Cloud } from "./in-cloud.tsx";
-import { HEAD, plain, words } from "./letter.ts";
 import { messages } from "./messages.ts";
+import { HEAD, plain, words } from "./shared/letter.ts";
 
 type Decide = Pick<Cloud["use"], "decide">;
 

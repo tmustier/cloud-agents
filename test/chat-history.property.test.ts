@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { it } from "vite-plus/test";
-import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/chat-model.ts";
+import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/shared/chat-model.ts";
 import { earlierContext, earlierContextOf } from "../src/earlier-context.ts";
 import { applyTimelineEvent, IDLE } from "../src/timeline.ts";
 import type { Known, Timeline, TimelineEntry, TimelinePage } from "../src/timeline.ts";

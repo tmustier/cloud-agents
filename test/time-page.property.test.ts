@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { isMissed, isOff, receiptOf, toldRun } from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { isMissed, isOff, receiptOf, toldRun } from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { dayOf } from "../web/days.ts";
 import { fieldTime, nextMorning, untilChoices } from "../web/later.ts";
 import { amissWords, nextWords, scheduledCount, timelineOf } from "../web/scheduled.ts";

@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { parseWorkerName, readWorkerIssue, workerIssuesUrl } from "../src/worker-watch.ts";
 
 // As Cloudflare sent it on 2026-12-23, without the fields that aren't read.

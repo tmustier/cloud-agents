@@ -1,4 +1,4 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { answers } from "./answers.ts";
 import { Loading } from "./cloud.tsx";
 import { back, useAnswer } from "./hooks.ts";

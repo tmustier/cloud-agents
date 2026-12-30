@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { modelName } from "../clients/pi-roam/shared/model-name.ts";
 import { sumOf } from "../src/usage.ts";
 import type { UsageReport } from "../src/usage.ts";
 import { answers, FIRST_DAYS } from "./answers.ts";

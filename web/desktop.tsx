@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { glideRow } from "./row-glide.ts";
 import { PanelHead } from "./panel.tsx";
-import { DESKTOP_KEYS, DesktopSession } from "../clients/pi-roam/desktop-session.ts";
+import { DESKTOP_KEYS, DesktopSession } from "../clients/pi-roam/shared/desktop-session.ts";
 import type {
   DesktopState,
   TouchMode,
   TrackpadPointer,
-} from "../clients/pi-roam/desktop-session.ts";
+} from "../clients/pi-roam/shared/desktop-session.ts";
 import { desktopSocket } from "./api.ts";
 import { whileReading } from "./reading.ts";
 import { KeyboardIcon, ProfilesIcon, TrackpadIcon } from "./icons.tsx";

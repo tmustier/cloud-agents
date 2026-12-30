@@ -1,4 +1,4 @@
-import type { AgentTopic } from "../clients/pi-roam/agent-row.ts";
+import type { AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
 
 export const GROUPS = [
   { state: "yours", heading: "Needs you", words: "needs you" },

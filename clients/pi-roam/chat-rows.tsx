@@ -12,11 +12,20 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import { type Call, didOf, expandedCall, gist, isGoing, type Made, type Shown, type Step } from "./chat-model.ts";
 import styles from "./chat-rows.module.css";
 import { messages } from "./messages.ts";
-import type { TimelineEntry } from "./timeline.ts";
-import { watchLabel } from "./watch-label.ts";
+import {
+	type Call,
+	didOf,
+	expandedCall,
+	gist,
+	isGoing,
+	type Made,
+	type Shown,
+	type Step,
+} from "./shared/chat-model.ts";
+import type { TimelineEntry } from "./shared/timeline.ts";
+import { watchLabel } from "./shared/watch-label.ts";
 
 type Whole = (entries: readonly number[], ctx: Context) => Promise<TimelineEntry[]>;
 

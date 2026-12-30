@@ -41,7 +41,7 @@ import takeSecretScript from "./take-secret.mjs?raw";
 import openPageScript from "./open-page.mjs?raw";
 import type { Taking } from "./keep-secret";
 import fieldsScript from "./desktop-fields.mjs?raw";
-import { desktopFields } from "../clients/pi-roam/desktop-fields.ts";
+import { desktopFields } from "../clients/pi-roam/shared/desktop-fields.ts";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";

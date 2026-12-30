@@ -1,6 +1,6 @@
 import { ButtonLink, Input } from "@earendil-works/elanor-react";
 import { useMemo, useState } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { Bills, PlanPrice } from "../src/bills.ts";
 import { ago } from "./agent-list.tsx";
 import { keepPlanPrice } from "./answers.ts";

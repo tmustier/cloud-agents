@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { aheadOf } from "./sections.ts";
 
 const NONE: ReadonlySet<string> = new Set();

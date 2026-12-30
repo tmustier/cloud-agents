@@ -67,7 +67,7 @@ The app itself can navigate or ask for access to the clipboard. Reloading the fr
 
 Closing the view leaves the portal registered. Closing the portal, stopping its agent as a whole or archiving it ends the registration. Existing content can remain in a tab until it next asks the server. Hiding the Desktop drops its live link; reopening reconnects. Neither leaving the panel nor losing the picture undoes clicks already sent to the machine.
 
-Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/terminal/`, `src/terminal.ts`, `web/portal.tsx`, `web/hooks.ts` (`showInstead`), `clients/pi-roam/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
+Source: `web/chat.tsx`, `web/panel.tsx`, `web/desktop.tsx`, `web/terminal/`, `src/terminal.ts`, `web/portal.tsx`, `web/hooks.ts` (`showInstead`), `clients/pi-roam/shared/desktop-session.ts`, `src/portals.ts`, `src/portal-server.ts`, `src/portal-tool.ts`, `src/index.ts`.
 
 ## Variants
 

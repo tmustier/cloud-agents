@@ -1,4 +1,4 @@
-import type { AgentLanding } from "../clients/pi-roam/agent-row.ts";
+import type { AgentLanding } from "../clients/pi-roam/shared/agent-row.ts";
 
 export type TrackStep = { label: string; state: "done" | "next" | "ended"; pull?: number };
 

@@ -1,6 +1,6 @@
 import { createContext, use, useMemo } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyIn } from "../clients/pi-roam/agent-tree.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { familyIn } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { api } from "./api.ts";

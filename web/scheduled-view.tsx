@@ -6,7 +6,7 @@ import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { Button } from "@earendil-works/elanor-react";
 import { use, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useBringBack } from "./away.ts";
 import { Cloud, Loading } from "./cloud.tsx";

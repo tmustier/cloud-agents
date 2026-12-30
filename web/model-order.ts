@@ -1,5 +1,5 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { modelName } from "../clients/pi-roam/shared/model-name.ts";
 import type { ModelOption, Speed } from "../src/protocol.ts";
 import { MAKER_LABELS, makerOf } from "./maker-logos.ts";
 import { laterVersion, modelFamily, providerIn } from "./model-families.ts";

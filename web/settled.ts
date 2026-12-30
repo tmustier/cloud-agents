@@ -1,4 +1,4 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 
 /** The newest entry of a chat that is at rest and up to date; undefined while more may come or be missing. */

@@ -3,7 +3,7 @@ import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useState } from "react";
-import { modelName } from "../clients/pi-roam/model-name.ts";
+import { modelName } from "../clients/pi-roam/shared/model-name.ts";
 import { MODELS_PATH } from "../src/page-route.ts";
 import { BackIcon, ChevronIcon, ModelsIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";

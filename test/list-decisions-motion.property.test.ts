@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { callOf } from "../web/call-key.ts";
 import { applyDecisions, applyPendingAnswers, asWorking } from "../web/list-motion.ts";
 import type { HeldFor } from "../web/list-motion.ts";

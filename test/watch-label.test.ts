@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { targetUrl } from "../src/github-watch.ts";
 
 it("shortens what an agent watches as GitHub does", () => {

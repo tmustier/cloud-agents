@@ -2,9 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, beforeAll, afterEach, expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../../clients/pi-roam/agent-row.ts";
-import { matching } from "../../clients/pi-roam/agent-groups.ts";
-import { compactTask } from "../../clients/pi-roam/task-preview.ts";
+import type { AgentRow } from "../../clients/pi-roam/shared/agent-row.ts";
+import { matching } from "../../clients/pi-roam/shared/agent-groups.ts";
+import { compactTask } from "../../clients/pi-roam/shared/task-preview.ts";
 import { useMatching } from "../../web/matching.ts";
 import { api } from "../../web/api.ts";
 import { useAgents } from "../../web/hooks.ts";

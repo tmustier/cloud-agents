@@ -11,7 +11,7 @@ import type {
   JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
-import { writtenBy } from "../clients/pi-roam/chat-model.ts";
+import { writtenBy } from "../clients/pi-roam/shared/chat-model.ts";
 import { checkerOf } from "./answer-check";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";

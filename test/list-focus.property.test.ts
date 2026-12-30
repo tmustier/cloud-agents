@@ -1,9 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { groupsOf, signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { currentTrees } from "../clients/pi-roam/agent-tree.ts";
-import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
-import { moveOf } from "../clients/pi-roam/whose-move.ts";
+import { groupsOf, signOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { currentTrees } from "../clients/pi-roam/shared/agent-tree.ts";
+import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
+import { moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { quietFamilies } from "../src/quiet.ts";
 import type { Approval } from "../web/api.ts";
 import { focusOf } from "../web/focus.ts";

@@ -1,5 +1,5 @@
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
-import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
+import type { ListUpdate } from "../clients/pi-roam/shared/list-update.ts";
 import type { RunnerRecord } from "../src/runner-protocol.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import { PART_SIZE } from "../src/upload-parts.ts";
@@ -10,10 +10,10 @@ import type { MailEdit } from "../src/mail-edit.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import type { UserRecord } from "../src/auth.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { TerminalSize } from "../src/terminal.ts";
-import type { DesktopChannel } from "../clients/pi-roam/desktop-session.ts";
+import type { DesktopChannel } from "../clients/pi-roam/shared/desktop-session.ts";
 import type { AgentFiles } from "../src/changes.ts";
 import type {
   ConnectResult,

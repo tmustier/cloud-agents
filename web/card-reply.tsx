@@ -1,7 +1,7 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { problemOf } from "./problem.ts";
 import { useCallback, useContext, useEffect, useRef } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { api } from "./api.ts";
 import { draftRevision, storedDraft, toSend, uploadedIn } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";

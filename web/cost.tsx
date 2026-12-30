@@ -1,5 +1,5 @@
 import { placePath } from "./places.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { back } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { Loading } from "./cloud.tsx";

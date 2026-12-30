@@ -2,7 +2,7 @@ import "./workspace.css";
 import { Input } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
 import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";

@@ -103,7 +103,7 @@ Source: `web/changes.tsx`, `web/diff.tsx`, `web/line-comment.ts`, `web/draft.ts`
 
 **Keyboard and assistive technology.** “Comment on removed line 2” and “Comment on line 2” identify different buttons. Dragging to select code does not open the comment editor.
 
-Source: `web/chat.tsx`, `web/panel.tsx`, `web/changes.tsx`, `clients/pi-roam/patch-model.ts`.
+Source: `web/chat.tsx`, `web/panel.tsx`, `web/changes.tsx`, `clients/pi-roam/shared/patch-model.ts`.
 
 ## Edge cases
 

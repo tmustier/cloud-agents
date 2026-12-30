@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { chatsAhead } from "../web/chats-ahead.ts";
 import { endOf, fetchAhead, keep, kept, setPlace } from "../web/kept.ts";

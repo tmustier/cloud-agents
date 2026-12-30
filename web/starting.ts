@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { withoutMarks } from "../src/image-marks.ts";
 
 /** `requestId` is what the list will have the agent under, once the page has made it. */

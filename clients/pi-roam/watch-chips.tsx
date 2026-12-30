@@ -16,9 +16,9 @@ import { useFreshList } from "./fresh-list.ts";
 import { type Cloud, InCloud } from "./in-cloud.tsx";
 import { messages } from "./messages.ts";
 import { ReplyChips } from "./reply-chips.tsx";
-import type { ScheduleRow } from "./schedule-label.ts";
+import type { ScheduleRow } from "./shared/schedule-label.ts";
+import { isRunnerWatch, watchLabel } from "./shared/watch-label.ts";
 import styles from "./watch-chips.module.css";
-import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 const READ = ["agents", "approvals", "url"] as const;
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentAsk, AskedSecret } from "../clients/pi-roam/agent-row.ts";
+import type { AgentAsk, AskedSecret } from "../clients/pi-roam/shared/agent-row.ts";
 import { savedAs } from "./answered.ts";
 import { saveSecret } from "./answers.ts";
 import { api } from "./api.ts";

@@ -1,7 +1,7 @@
 import { Button, TextArea } from "@earendil-works/elanor-react";
 import { Fragment, memo, useMemo, useState } from "react";
-import { parsePatch } from "../clients/pi-roam/patch-model.ts";
-import type { PatchRow } from "../clients/pi-roam/patch-model.ts";
+import { parsePatch } from "../clients/pi-roam/shared/patch-model.ts";
+import type { PatchRow } from "../clients/pi-roam/shared/patch-model.ts";
 import { placeOf } from "./line-comment.ts";
 import type { LineComment, Picked } from "./line-comment.ts";
 

@@ -52,7 +52,7 @@ stateDiagram-v2
     On --> Off: turn off
 ```
 
-Source: `web/notifications.tsx`, `web/page-worker.js`, `clients/pi-roam/needs-owner.ts`, `src/agent.ts`, `src/control.ts`, `src/approval-alert.ts`, `src/approval-alert-jobs.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`.
+Source: `web/notifications.tsx`, `web/page-worker.js`, `clients/pi-roam/shared/needs-owner.ts`, `src/agent.ts`, `src/control.ts`, `src/approval-alert.ts`, `src/approval-alert-jobs.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`.
 
 ## Variants
 

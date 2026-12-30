@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
 import { go } from "./hooks.ts";
 import { cachedShare, tokensOf } from "./usage-model.ts";

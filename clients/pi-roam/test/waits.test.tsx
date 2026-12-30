@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import { Approvals } from "../approvals.tsx";
-import { moment } from "../schedule-label.ts";
+import { moment } from "../shared/schedule-label.ts";
 import { WatchChips } from "../watch-chips.tsx";
 
 const approval = {

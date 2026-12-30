@@ -1,5 +1,5 @@
-import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import type { Made } from "../clients/pi-roam/chat-model.ts";
+import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model.ts";
+import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
 import { isLivePage } from "./live-page.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
 import { DESKTOP_VIEW_TYPE } from "./work-views.ts";

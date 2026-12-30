@@ -70,7 +70,7 @@ The answer, steps and files remain in the conversation. A run can finish without
 
 A question can wait outside a run. A stopped run can leave part of an answer; “Run: Stopped” records the interruption. If another message is taken at once the chat may never visibly go idle.
 
-Source: `web/chat.tsx`, `src/agent-retry-now.ts`, `clients/pi-roam/chat-model.ts`, `web/chat-rows.tsx`.
+Source: `web/chat.tsx`, `src/agent-retry-now.ts`, `clients/pi-roam/shared/chat-model.ts`, `web/chat-rows.tsx`.
 
 ## The Send and Stop button
 

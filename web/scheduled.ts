@@ -1,9 +1,9 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
-import { isPutOff } from "../clients/pi-roam/later.ts";
-import { isMissed, isOwnCheck as isHelperCheck } from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
-import { isWorkerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { familyOf, treeOf } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isPutOff } from "../clients/pi-roam/shared/later.ts";
+import { isMissed, isOwnCheck as isHelperCheck } from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
+import { isWorkerWatch, watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { dueWords } from "./later.ts";
 
 export type Job = { agent: AgentRow; row: ScheduleRow };

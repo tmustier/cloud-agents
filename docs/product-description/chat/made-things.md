@@ -59,7 +59,7 @@ Inside one made row the order is fixed by kind, not by when things were made: ev
 
 **Notes.** A note on a single sent file, picture, recording or live page appears with it, even after the work folds. A before-and-after pair retains its own joint caption. A tool screenshot does not gain a caption by inference. A file sent to another agent (`toAgent`) shows in the sender's made row like any other; the receiving agent's conversation gets a message bubble from the sender, `"Sent file \"name\": note"`, with the file inside it. Nothing is de-duplicated: a file sent twice shows twice.
 
-Source: `clients/pi-roam/chat-model.ts` (`Made`, `madeBy`, `gathered`, `madeRow`, `sentFile`, `sentChange`, `startedAgent`), `web/chat-rows.tsx` (`MadeRow`, `Files`, `StartedAgents`, `AgentLines`), `web/work-views.tsx`, `src/work-views.ts`, `web/before-after.tsx`, `web/pictures.tsx` (`Pictures`, `PictureStrip`, `Recording`), `src/protocol.ts`, `src/agent.ts`.
+Source: `clients/pi-roam/shared/chat-model.ts` (`Made`, `madeBy`, `gathered`, `madeRow`, `sentFile`, `sentChange`, `startedAgent`), `web/chat-rows.tsx` (`MadeRow`, `Files`, `StartedAgents`, `AgentLines`), `web/work-views.tsx`, `src/work-views.ts`, `web/before-after.tsx`, `web/pictures.tsx` (`Pictures`, `PictureStrip`, `Recording`), `src/protocol.ts`, `src/agent.ts`.
 
 ### Starting
 

@@ -1,4 +1,4 @@
-import { plain, words } from "../clients/pi-roam/letter.ts";
+import { plain, words } from "../clients/pi-roam/shared/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { DRAFT_IDS } from "./ask-view.ts";
 import { isJsonObject } from "./parse.ts";

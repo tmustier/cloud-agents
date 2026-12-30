@@ -29,7 +29,7 @@ import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
 import { RecordingSettings } from "./settings-recording.tsx";
 import { Notifications } from "./notifications.tsx";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { isSettled } from "./question.ts";
 import type { Answered } from "./question.ts";
 import { AppearanceSettings } from "./settings-appearance.tsx";

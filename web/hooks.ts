@@ -1,4 +1,4 @@
-import { updateRows } from "../clients/pi-roam/list-update.ts";
+import { updateRows } from "../clients/pi-roam/shared/list-update.ts";
 import {
   startTransition,
   useCallback,
@@ -11,8 +11,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { RefObject } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/chat-model.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { withBeforePrompt, withPage, withStepPage } from "../clients/pi-roam/shared/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { TimelineGap } from "../src/timeline.ts";
 import { api } from "./api.ts";

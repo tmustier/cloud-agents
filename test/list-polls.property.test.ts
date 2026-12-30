@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { updateRows } from "../clients/pi-roam/list-update.ts";
-import type { ListUpdate } from "../clients/pi-roam/list-update.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { updateRows } from "../clients/pi-roam/shared/list-update.ts";
+import type { ListUpdate } from "../clients/pi-roam/shared/list-update.ts";
 import {
   Control,
   controlCases,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Change } from "../clients/pi-roam/chat-model.ts";
+import type { Change } from "../clients/pi-roam/shared/chat-model.ts";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { mediaNow } from "./media.ts";

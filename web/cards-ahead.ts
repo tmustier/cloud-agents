@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import type { AgentAsk, ShownFile } from "../clients/pi-roam/agent-row.ts";
-import { filesIn } from "../clients/pi-roam/chat-model.ts";
-import type { Made } from "../clients/pi-roam/chat-model.ts";
+import type { AgentAsk, ShownFile } from "../clients/pi-roam/shared/agent-row.ts";
+import { filesIn } from "../clients/pi-roam/shared/chat-model.ts";
+import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileUrl } from "./api.ts";
 import type { Item } from "./focus.ts";

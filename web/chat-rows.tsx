@@ -18,10 +18,10 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { isRowUnread, treesOf } from "./sections.ts";
-import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf } from "../clients/pi-roam/agent-tree.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { didOf, expandedCall, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
+import type { AgentLanding, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { didOf, expandedCall, gist, isGoing } from "../clients/pi-roam/shared/chat-model.ts";
 import type {
   Call,
   Made,
@@ -31,8 +31,8 @@ import type {
   StartedAgent,
   Step,
   Turn,
-} from "../clients/pi-roam/chat-model.ts";
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+} from "../clients/pi-roam/shared/chat-model.ts";
+import { watchLabel } from "../clients/pi-roam/shared/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { answeredIn, isSavedSecret } from "./answered.ts";

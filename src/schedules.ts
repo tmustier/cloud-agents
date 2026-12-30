@@ -1,6 +1,6 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
-import { isMissed } from "../clients/pi-roam/schedule-label.ts";
+import { isMissed } from "../clients/pi-roam/shared/schedule-label.ts";
 import { formatError } from "./parse";
 import { nextDue, resultOf, wakeText, whyFailed } from "./schedule";
 import type { NewSchedule, Schedule, ScheduleResult, ScriptEnd } from "./schedule";

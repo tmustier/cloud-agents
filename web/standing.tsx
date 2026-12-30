@@ -9,8 +9,8 @@ import {
   isOff,
   receiptOf,
   scheduleLabel,
-} from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+} from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { useListWrites } from "./list-writes.ts";
 import { useEndings } from "./endings.ts";
 import { Fold } from "./fold.tsx";

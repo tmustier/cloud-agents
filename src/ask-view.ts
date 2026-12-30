@@ -1,4 +1,4 @@
-import { HEAD, plain, words } from "../clients/pi-roam/letter.ts";
+import { HEAD, plain, words } from "../clients/pi-roam/shared/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 import { siteOf } from "./typed-secrets.ts";

@@ -127,7 +127,7 @@ At rest a message starts a run. During work it steers unless `--queue` was suppl
 
 An answer follows a blank line on stdout. No answer, including an unknown operation, gives “unanswered: *reason* (see `cloud-agents status <id>`)” on stderr and exits 1. A later `wait` can repeat an answer. Neither waiting nor printing a transcript marks the agent seen. The shell status of a non-waiting `send` or `start` says only whether the request succeeded.
 
-Source: `cli/cloud-agents.ts` (`main`, `messageArgs`, `loadConfig`, `api`, `waitFor`, `toCliAgentRecord`), `src/index.ts` (`answerApi`), `src/agent.ts` (`deliver`, `status`), `clients/pi-roam/whose-move.ts`.
+Source: `cli/cloud-agents.ts` (`main`, `messageArgs`, `loadConfig`, `api`, `waitFor`, `toCliAgentRecord`), `src/index.ts` (`answerApi`), `src/agent.ts` (`deliver`, `status`), `clients/pi-roam/shared/whose-move.ts`.
 
 ## Variants
 

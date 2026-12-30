@@ -30,10 +30,10 @@ import type {
 } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
-import { compactTask } from "../clients/pi-roam/task-preview.ts";
-import { listOrder } from "../clients/pi-roam/list-update.ts";
-import { matching } from "../clients/pi-roam/agent-groups.ts";
-import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
+import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/shared/list-update.ts";
+import { matching } from "../clients/pi-roam/shared/agent-groups.ts";
+import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";

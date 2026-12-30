@@ -1,4 +1,4 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { CheckedIcon } from "./icons.tsx";
 
 /** The steps of what the agent is doing, for as long as it is at it. */

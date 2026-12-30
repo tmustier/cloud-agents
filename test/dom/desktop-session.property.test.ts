@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { DESKTOP_ASLEEP } from "../../clients/pi-roam/desktop-fields.ts";
-import { DesktopSession } from "../../clients/pi-roam/desktop-session.ts";
-import type { DesktopChannel } from "../../clients/pi-roam/desktop-session.ts";
+import { DESKTOP_ASLEEP } from "../../clients/pi-roam/shared/desktop-fields.ts";
+import { DesktopSession } from "../../clients/pi-roam/shared/desktop-session.ts";
+import type { DesktopChannel } from "../../clients/pi-roam/shared/desktop-session.ts";
 import { fc } from "../property.ts";
 
 beforeEach(() => {

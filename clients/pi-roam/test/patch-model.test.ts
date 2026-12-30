@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { parsePatch, sideRange } from "../patch-model.ts";
+import { parsePatch, sideRange } from "../shared/patch-model.ts";
 
 const PATCH =
 	"@@ -3,3 +3,3 @@ function a() {\n x\n---old\n+++new\n y\n\\ No newline at end of file\n@@ -20 +20,2 @@\n z\n+w";

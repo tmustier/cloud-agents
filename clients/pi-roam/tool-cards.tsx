@@ -13,9 +13,9 @@ import { messages } from "./messages.ts";
 import { SETTLED_ELSEWHERE } from "./requests.ts";
 import { sentFiles, showsAs } from "./sent-file.ts";
 import { SentView } from "./sent-view.tsx";
+import { moveOf } from "./shared/whose-move.ts";
 import styles from "./tool-cards.module.css";
 import { useWaiting } from "./waiting-requests.tsx";
-import { moveOf } from "./whose-move.ts";
 
 const argsOf = (call: CardCall): JsonObject => (call.args.kind === "object" ? call.args.value : {});
 const text = (value: JsonValue | undefined): string => (typeof value === "string" ? value.trim() : "");

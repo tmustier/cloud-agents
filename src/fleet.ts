@@ -1,5 +1,5 @@
 import { shortened } from "./clip.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { plansLine } from "./plan-limits";
 import type { Limits } from "./plan-limits";
 import { formatFleetTree, withoutFinished } from "./protocol";

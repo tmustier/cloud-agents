@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { api } from "../web/api.ts";
 import type { Item } from "../web/focus.ts";
 import { openFile } from "../web/open-file.ts";

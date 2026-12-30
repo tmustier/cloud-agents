@@ -70,7 +70,7 @@ stateDiagram-v2
     Chat --> Chat: change agent
 ```
 
-Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/stretch.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/later.ts`, `clients/pi-roam/agent-groups.ts`, `clients/pi-roam/schedule-label.ts`, `test/sections.test.ts`.
+Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/stretch.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/shared/later.ts`, `clients/pi-roam/shared/agent-groups.ts`, `clients/pi-roam/shared/schedule-label.ts`, `test/sections.test.ts`.
 
 ## Variants
 

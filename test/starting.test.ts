@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { withStarting } from "../web/starting.ts";
 
 const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({

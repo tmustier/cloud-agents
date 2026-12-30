@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { Known } from "../clients/pi-roam/chat-model.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { applyTimelineEvent, joinKnown, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent, TimelineLive } from "../src/timeline.ts";
 import { earlierContextOf } from "../src/earlier-context.ts";
@@ -22,7 +22,7 @@ import {
   readDeviceSession,
 } from "./owner.ts";
 export { forgetAll, onDeparture as onForget, stillSignedInHere } from "./owner.ts";
-import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { note } from "./note.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { namesIn } from "./unsent.ts";

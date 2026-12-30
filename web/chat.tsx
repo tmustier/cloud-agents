@@ -15,14 +15,19 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
-import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { currentHead, familyIn, familyOf, parentOf } from "../clients/pi-roam/agent-tree.ts";
-import { awaitedBy } from "../clients/pi-roam/awaited.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
-import { errorText, prepareTurns, queuedRow, rowsOf } from "../clients/pi-roam/chat-model.ts";
-import type { Known } from "../clients/pi-roam/chat-model.ts";
+import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/shared/agent-row.ts";
+import { landedOf, landingsOf } from "../clients/pi-roam/shared/agent-landing.ts";
+import { currentHead, familyIn, familyOf, parentOf } from "../clients/pi-roam/shared/agent-tree.ts";
+import { awaitedBy } from "../clients/pi-roam/shared/awaited.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
+import { modelName } from "../clients/pi-roam/shared/model-name.ts";
+import {
+  errorText,
+  prepareTurns,
+  queuedRow,
+  rowsOf,
+} from "../clients/pi-roam/shared/chat-model.ts";
+import type { Known } from "../clients/pi-roam/shared/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry, TimelineGap } from "../src/timeline.ts";
 import { Clipped } from "./clipped.tsx";
@@ -113,7 +118,7 @@ import { StartedView } from "./started-view.tsx";
 import { Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
-import { isPutOffIn } from "../clients/pi-roam/later.ts";
+import { isPutOffIn } from "../clients/pi-roam/shared/later.ts";
 import { useBringBack } from "./away.ts";
 import { FileView } from "./file-view.tsx";
 import type { FileComments } from "./file-comments.tsx";

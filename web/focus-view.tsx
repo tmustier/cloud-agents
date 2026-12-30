@@ -14,10 +14,10 @@ import {
   useState,
 } from "react";
 import type { ReactNode, RefObject } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { Made } from "../clients/pi-roam/chat-model.ts";
-import { clockOf } from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
+import { clockOf } from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { isLivePage } from "../src/live-page.ts";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { ago } from "./agent-list.tsx";

@@ -244,7 +244,7 @@ If you store a `cloudflare-deploy` token, agents in sandboxes can manage test co
 - [Refresh container image inputs](image-inputs.md) (base digests and npm and Python locks).
 - `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 - `@earendil-works/pi-roam` has an exact version because `vite.config.ts` uses source files it does not export. Try a Pi session after upgrading it (`npm run dev:pi`).
-- `clients/pi-roam/timeline.ts` is a copy of `src/timeline.ts`, as Pi Roam plugins cannot import files outside their folder; `npm run check:clients` fails when they differ.
+- `clients/pi-roam/shared/timeline.ts` is a copy of `src/timeline.ts`, as Pi Roam plugins cannot import files outside their folder; `npm run check:clients` fails when they differ.
 - Unrequested defaults are marked `agent-default` in the code: `rg agent-default`.
 
 ## Licence

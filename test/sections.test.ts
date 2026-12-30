@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { countNeeding, missedIn } from "../clients/pi-roam/needs-owner.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { countNeeding, missedIn } from "../clients/pi-roam/shared/needs-owner.ts";
 import { timelineOf } from "../web/scheduled.ts";
 import {
   archivedIn,

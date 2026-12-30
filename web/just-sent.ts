@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import type { SentPart } from "../src/say.ts";
 import { api } from "./api.ts";
 import { letGo } from "./outbox.ts";

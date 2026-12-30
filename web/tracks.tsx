@@ -1,4 +1,4 @@
-import type { AgentLanding } from "../clients/pi-roam/agent-row.ts";
+import type { AgentLanding } from "../clients/pi-roam/shared/agent-row.ts";
 import { trackOf } from "./track.ts";
 
 /** How far the work has got: a line for each branch, with the last step it took. */

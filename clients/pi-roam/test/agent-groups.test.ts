@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, hold, isAwaiting, matching, signOf } from "../agent-groups.ts";
-import { landedOf, landingsOf } from "../agent-landing.ts";
-import type { AgentLanding, AgentRow } from "../agent-row.ts";
-import type { AgentNode } from "../agent-tree.ts";
-import { modelName } from "../model-name.ts";
+import { groupsOf, hold, isAwaiting, matching, signOf } from "../shared/agent-groups.ts";
+import { landedOf, landingsOf } from "../shared/agent-landing.ts";
+import type { AgentLanding, AgentRow } from "../shared/agent-row.ts";
+import type { AgentNode } from "../shared/agent-tree.ts";
+import { modelName } from "../shared/model-name.ts";
 
 const NOON = new Date(2026, 11, 22, 12).getTime();
 const HOUR = 3_600_000;

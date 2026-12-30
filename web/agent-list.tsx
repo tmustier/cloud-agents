@@ -22,22 +22,22 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { CSSProperties, RefObject } from "react";
-import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { Mark } from "../clients/pi-roam/agent-groups.ts";
-import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { isAwaiting, signOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { Mark } from "../clients/pi-roam/shared/agent-groups.ts";
+import { landedOf, landingsOf } from "../clients/pi-roam/shared/agent-landing.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import {
   currentHead,
   canArchive,
   familyOf,
   isInPlay,
   currentTrees,
-} from "../clients/pi-roam/agent-tree.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isBack } from "../clients/pi-roam/later.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
-import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
-import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
+} from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isBack } from "../clients/pi-roam/shared/later.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
+import { missedIn, needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
+import { receiptOf, runWords, toldRun } from "../clients/pi-roam/shared/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
 import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";

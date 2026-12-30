@@ -87,7 +87,7 @@ stateDiagram-v2
 
 Where a session runs is settled once. Choosing another machine later does not move it.
 
-Source: `clients/pi-roam/session-list.ts`, `clients/pi-roam/agent-tree.ts`, `clients/pi-roam/cloud-sessions.ts`, `clients/pi-roam/placements.ts`, `clients/pi-roam/cloud-paths.ts`, `clients/pi-roam/worker-api.ts`, `src/index.ts`, `src/agent.ts`.
+Source: `clients/pi-roam/session-list.ts`, `clients/pi-roam/shared/agent-tree.ts`, `clients/pi-roam/cloud-sessions.ts`, `clients/pi-roam/placements.ts`, `clients/pi-roam/cloud-paths.ts`, `clients/pi-roam/worker-api.ts`, `src/index.ts`, `src/agent.ts`.
 
 ### The 60-second look
 
@@ -207,7 +207,7 @@ What Pi shows and the page does not: “Stopped” with a stop icon under a stop
 
 **The model shown.** Pi’s pickers show Pi’s setting for the session. For a session made for an agent started elsewhere, the plugin picks Pi’s name for the agent’s model if Pi offers it and otherwise the first model Pi offers; the agent keeps its own model either way. Changing the model or thinking in Pi changes the agent’s. A change made elsewhere is shown in Pi if Pi offers that model through the same provider; “whoever chose last wins”. Context, cache and cost under the box are Pi’s own, for this conversation.
 
-Source: `clients/pi-roam/cloud-message.tsx`, `clients/pi-roam/chat-rows.tsx`, `clients/pi-roam/chat-model.ts`, `clients/pi-roam/reaction.ts`, `clients/pi-roam/pictures.tsx`, `clients/pi-roam/approvals.tsx`, `clients/pi-roam/letter.ts`, `clients/pi-roam/watch-chips.tsx`, `clients/pi-roam/watch-label.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/fresh-list.ts`, `clients/pi-roam/in-cloud.tsx`, `clients/pi-roam/tool-cards.tsx`, `clients/pi-roam/request-forms.tsx`, `clients/pi-roam/requests.ts`, `clients/pi-roam/cloud-requests.ts`, `clients/pi-roam/waiting-requests.tsx`, `clients/pi-roam/reply-chips.tsx`, `clients/pi-roam/sent-view.tsx`, `clients/pi-roam/file-route.ts`, `src/pi-session/session-host.ts`, `src/pi-session/input.ts`, `src/agent.ts`.
+Source: `clients/pi-roam/cloud-message.tsx`, `clients/pi-roam/chat-rows.tsx`, `clients/pi-roam/shared/chat-model.ts`, `clients/pi-roam/shared/reaction.ts`, `clients/pi-roam/pictures.tsx`, `clients/pi-roam/approvals.tsx`, `clients/pi-roam/shared/letter.ts`, `clients/pi-roam/watch-chips.tsx`, `clients/pi-roam/shared/watch-label.ts`, `clients/pi-roam/shared/schedule-label.ts`, `clients/pi-roam/fresh-list.ts`, `clients/pi-roam/in-cloud.tsx`, `clients/pi-roam/tool-cards.tsx`, `clients/pi-roam/request-forms.tsx`, `clients/pi-roam/requests.ts`, `clients/pi-roam/cloud-requests.ts`, `clients/pi-roam/waiting-requests.tsx`, `clients/pi-roam/reply-chips.tsx`, `clients/pi-roam/sent-view.tsx`, `clients/pi-roam/file-route.ts`, `src/pi-session/session-host.ts`, `src/pi-session/input.ts`, `src/agent.ts`.
 
 ### The agents list inside Pi
 
@@ -221,7 +221,7 @@ There is none of the plugin’s. Pi’s own session list shows cloud sessions am
 
 The plugin’s contract (`tmustier-cloud/contract`) exposes every agent’s row (`status`, `activity`, `needsYou`, `replies`, `unread`, `saidThrough`, `pendingApprovals`, `repo`, `parentId`, `watches`, `schedules`, `usageCost`, `pinned`, `target`, times, sharing) and `send`, `seen`, `stop` and the rest so another Pi plugin can build custom list views on top of it (`clients/pi-roam/docs/extending.md`). The contract’s row has no project, portals, landings, `askedAt` or `seenAt`.
 
-Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/cloud-mark.ts`, `clients/pi-roam/contract.ts`, `clients/pi-roam/agent-row.ts`, `clients/pi-roam/messages.ts`.
+Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/cloud-mark.ts`, `clients/pi-roam/contract.ts`, `clients/pi-roam/shared/agent-row.ts`, `clients/pi-roam/messages.ts`.
 
 ### Sandboxes, machines, the desktop, terminals
 
@@ -230,7 +230,7 @@ Source: `clients/pi-roam/web.tsx`, `clients/pi-roam/cloud-mark.ts`, `clients/pi-
 - **Desktop.** “Desktop” in the window’s bar while a cloud session shows opens a pane beside the chat: a canvas, a status line (“Starting the desktop…”, “Connecting again…”, “Trying again: *why*”, “This browser can’t show it. Use a current Chrome, Edge or Safari.”), and a “Keyboard” button, disabled until live. Opening it starts the sandbox’s desktop (up to 90 s). The picture goes from the Worker through Pi’s server to the page so the token stays on Pi’s machine; a viewer more than 4 MiB behind is dropped and reconnects. On a phone, a tap clicks where you tap and asks for the keyboard on recognised Chrome text fields, one finger scrolls, two zoom, and paste sends text directly without putting it on the sandbox clipboard. On a session that is not in the cloud the pane says “This session has no cloud desktop.”
 - **The agent’s own tools.** A cloud session’s own agent gets the cloud agent’s tools (`bash`, `agent_start`, `schedule`, …), not Pi’s widgets, documents or canvas.
 
-Source: `clients/pi-roam/cloud-machine.ts`, `clients/pi-roam/sandboxes.ts`, `clients/pi-roam/cloud-repositories.ts`, `clients/pi-roam/desktop-pane.tsx`, `clients/pi-roam/desktop-session.ts`, `clients/pi-roam/desktop-keyboard.ts`, `clients/pi-roam/desktop-fields.ts`, `clients/pi-roam/socket-relay.ts`.
+Source: `clients/pi-roam/cloud-machine.ts`, `clients/pi-roam/sandboxes.ts`, `clients/pi-roam/cloud-repositories.ts`, `clients/pi-roam/desktop-pane.tsx`, `clients/pi-roam/shared/desktop-session.ts`, `clients/pi-roam/shared/desktop-keyboard.ts`, `clients/pi-roam/shared/desktop-fields.ts`, `clients/pi-roam/socket-relay.ts`.
 
 ### What Pi can do that the page cannot, and the reverse
 

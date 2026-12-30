@@ -39,7 +39,7 @@ Anthropic, OpenAI, Google, xAI, or any third-party service shown in the connecto
 
 ### Waymote (MIT)
 
-- **Where:** `clients/pi-roam/vendor/waymote/` (v0.1.11 browser SDK, modified; licence and modification notes preserved
+- **Where:** `clients/pi-roam/shared/vendor/waymote/` (v0.1.11 browser SDK, modified; licence and modification notes preserved
   in directory) and `container/Dockerfile` (`waymote-server-0.1.11`)
 - **Source:** https://github.com/rockorager/waymote
 - **Copyright:** Copyright (c) 2026 Tim Culverhouse — MIT License.

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { desktopFields, hitsField } from "../clients/pi-roam/desktop-fields.ts";
-import { HOLD_MS, Trackpad } from "../clients/pi-roam/desktop-trackpad.ts";
-import type { PadAct } from "../clients/pi-roam/desktop-trackpad.ts";
-import { followed, pinched, resting, UNZOOMED } from "../clients/pi-roam/desktop-zoom.ts";
+import { desktopFields, hitsField } from "../clients/pi-roam/shared/desktop-fields.ts";
+import { HOLD_MS, Trackpad } from "../clients/pi-roam/shared/desktop-trackpad.ts";
+import type { PadAct } from "../clients/pi-roam/shared/desktop-trackpad.ts";
+import { followed, pinched, resting, UNZOOMED } from "../clients/pi-roam/shared/desktop-zoom.ts";
 
 describe("desktop phone trackpad", () => {
   it("turns 1, 2 and 3 finger taps into left, right and middle clicks", () => {

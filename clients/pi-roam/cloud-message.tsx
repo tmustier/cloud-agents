@@ -1,10 +1,10 @@
 import { type JsonValue, plugin } from "@earendil-works/pi-roam/v1";
 import type { ImageReference } from "@earendil-works/pi-roam/v1/sessions";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type Row, sentRow } from "./chat-model.ts";
 import { ChatRow } from "./chat-rows.tsx";
 import styles from "./cloud-message.module.css";
 import { Picture } from "./pictures.tsx";
+import { type Row, sentRow } from "./shared/chat-model.ts";
 
 /** The Worker's own entry kind, `cloud.message`. */
 export const MessageEntry = plugin("cloud").entry<JsonValue>("message");

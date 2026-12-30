@@ -1,8 +1,8 @@
 import { useMinute } from "./minute.ts";
 import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatching } from "./matching.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { ago, lineOf, NodeSign } from "./agent-list.tsx";

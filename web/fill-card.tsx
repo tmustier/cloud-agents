@@ -1,6 +1,6 @@
 import { Input } from "@earendil-works/elanor-react";
 import { useRef, useState } from "react";
-import type { AgentAsk, AskedField, AskedFill } from "../clients/pi-roam/agent-row.ts";
+import type { AgentAsk, AskedField, AskedFill } from "../clients/pi-roam/shared/agent-row.ts";
 import { isHidden, onceName } from "../src/fill-ask.ts";
 import { api } from "./api.ts";
 import { AskCard, useAnswered } from "./ask-card.tsx";

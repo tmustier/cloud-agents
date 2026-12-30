@@ -37,7 +37,7 @@ The reader’s own messages need no name. The other person’s name appears even
 
 **Agent mentions in prose.** In rendered answers, agent IDs (full UUIDs or 8-character prefixes) appearing in prose, inline code or `/a/<id>` links are recognised and turned into clickable agent chips showing that agent’s name and status without altering Markdown links or code blocks (`web/agent-mentions.tsx`). Links pointing to local files on the agent’s machine render as plain text with the tooltip `"A file on the agent’s own machine"`.
 
-Source: `web/chat-rows.tsx` (`ChatRow`, `Said`, `AnswerRow`, `HandBackAnswer`), `web/agent-mentions.tsx`, `web/hand-back.ts`, `web/read-aloud.tsx`, `clients/pi-roam/chat-model.ts`, `web/chat.tsx`.
+Source: `web/chat-rows.tsx` (`ChatRow`, `Said`, `AnswerRow`, `HandBackAnswer`), `web/agent-mentions.tsx`, `web/hand-back.ts`, `web/read-aloud.tsx`, `clients/pi-roam/shared/chat-model.ts`, `web/chat.tsx`.
 
 ### A call's eight statuses
 
@@ -81,7 +81,7 @@ Opened, a call shows each argument under its name in a grey monospace box (at mo
 
 The tab keeps last known tool statuses, failure and queue, but not the unfinished text or output. A call with neither a result nor a known status still defaults to failed; this is not proof the tool returned an error.
 
-Source: `clients/pi-roam/chat-model.ts` (`callRow`, `expandedCall`, `ABORTED`, `gist`, `isGoing`), `web/chat-rows.tsx` (`CallRow`, `CallWords`, `callNote`, `VERBS`), `src/timeline-view.ts` (`MAX_TEXT`, `shorten`, `toLiveTool`), `web/kept.ts` (`keep`), `web/diff.tsx`.
+Source: `clients/pi-roam/shared/chat-model.ts` (`callRow`, `expandedCall`, `ABORTED`, `gist`, `isGoing`), `web/chat-rows.tsx` (`CallRow`, `CallWords`, `callNote`, `VERBS`), `src/timeline-view.ts` (`MAX_TEXT`, `shorten`, `toLiveTool`), `web/kept.ts` (`keep`), `web/diff.tsx`.
 
 ### The line of steps and compaction
 
@@ -95,7 +95,7 @@ Each message, report or event begins a visible section. The first loaded entry m
 
 “Worked for” measures from the waking entry to the last answer timestamp when a second or more separates them. It includes waiting time. A shorter or untimed section summarises actions instead, e.g. “Ran 2 commands”. A failure count is appended for failed calls. A call its owner did not approve is no failure: it says “not approved”, and what they wrote on its card stands in the chat as their message. The outside line opens the work; each nested call or thought can open separately.
 
-Source: `clients/pi-roam/chat-model.ts` (`withSteps`, `withTurns`, `folded`, `didOf`), `web/chat-rows.tsx` (`workedFor`, `StepsRow`, `Elapsed`, `Silence`).
+Source: `clients/pi-roam/shared/chat-model.ts` (`withSteps`, `withTurns`, `folded`, `didOf`), `web/chat-rows.tsx` (`workedFor`, `StepsRow`, `Elapsed`, `Silence`).
 
 ### When the newest turn is open
 

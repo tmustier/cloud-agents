@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { it } from "vite-plus/test";
-import { queuedRow, rowsOf, sentRow } from "../clients/pi-roam/chat-model.ts";
+import { queuedRow, rowsOf, sentRow } from "../clients/pi-roam/shared/chat-model.ts";
 import { formatDeliveredMessage, MESSAGE_SOURCES } from "../src/protocol.ts";
 import { IDLE } from "../src/timeline.ts";
 import { TimelineFeed, toTimelineEntries, toUnread } from "../src/timeline-view.ts";

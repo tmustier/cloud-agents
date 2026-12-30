@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { asksLine } from "../clients/pi-roam/whose-move.ts";
+import type { AgentAsk, AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { asksLine } from "../clients/pi-roam/shared/whose-move.ts";
 import { api } from "./api.ts";
 import { HeldPress, HOLD_MS, useHeld } from "./held.tsx";
 

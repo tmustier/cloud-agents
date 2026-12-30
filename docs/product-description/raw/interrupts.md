@@ -37,7 +37,7 @@ Recipes used throughout:
 - **Where:** the Stop button, and "Stop it and its agents", on an agent parked on an approval.
 - **What happens / expected:** the tool line gains "stopped"; the card "Waiting for your approval … Approve / Refuse" stays; the row stays "? … Waits for your approval" and counts in "Needs you". After the Stop button the list still says `waiting_approval`, the box shows a greyed Send (nothing to stop), there is no Archive, and `POST /agents/<id>/archive` answers "still running: *name*". Expected: the approval ends with the run.
 - **Reproduce:** offline; start the approval recipe; open the agent; press Stop. Pictures `stop-leaves-approval-card-narrow.png`, `stopped-agent-still-waits-for-approval-wide.png`.
-- **Why:** `src/agent.ts` `abort` and `stop` only call `harness.abort()`; nothing touches `Control`'s `approvals` table. `src/control.ts` `reportAgentState` paints `waiting_approval` whenever an undecided approval exists and the report is not `stopped`. `clients/pi-roam/agent-tree.ts` `canArchive` counts `pendingApprovals > 0` as busy.
+- **Why:** `src/agent.ts` `abort` and `stop` only call `harness.abort()`; nothing touches `Control`'s `approvals` table. `src/control.ts` `reportAgentState` paints `waiting_approval` whenever an undecided approval exists and the report is not `stopped`. `clients/pi-roam/shared/agent-tree.ts` `canArchive` counts `pendingApprovals > 0` as busy.
 - **Severity:** high (a dead end for up to 24 hours). **Fix.**
 - **Status:** seen, offline, both sizes, both kinds of stop. Same as AP-1, SE-17, L2.
 
@@ -200,7 +200,7 @@ Recipes used throughout:
 - **Smell:** four inputs with four different clocks (stream, Changes request, list poll, judge) feed one row whose order is fixed left to right (IN-1). Refines P8.
 
 ### IM4 ★ A stopped run with an approval
-- **Where:** `src/agent.ts` `abort`/`stop`, `src/control.ts` `reportAgentState` and the `approvals` table, `clients/pi-roam/agent-tree.ts` `canArchive`, `web/chat.tsx` `busy`.
+- **Where:** `src/agent.ts` `abort`/`stop`, `src/control.ts` `reportAgentState` and the `approvals` table, `clients/pi-roam/shared/agent-tree.ts` `canArchive`, `web/chat.tsx` `busy`.
 - **States seen:** parked on approval (list `waiting_approval`, chat busy) → Stop → list `waiting_approval`, chat not busy, card showing, not archivable → Approve or Refuse → at rest, nothing run. With "Stop it and its agents": list `stopped` with `needsYou: approval` and the card.
 - **Smell:** "busy" has two owners that disagree for up to 24 h. Extends M1, M5.
 

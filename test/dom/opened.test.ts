@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../../clients/pi-roam/shared/agent-row.ts";
 import { useOpened } from "../../web/opened.ts";
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

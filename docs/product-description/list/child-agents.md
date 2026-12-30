@@ -50,7 +50,7 @@ stateDiagram-v2
     Report --> Archived: put away
 ```
 
-Source: `web/agent-list.tsx`, `web/chat-rows.tsx`, `web/chat.tsx`, `web/started.ts`, `web/started-view.tsx`, `web/sections.ts`, `web/list-writes.ts`, `clients/pi-roam/agent-tree.ts`, `clients/pi-roam/agent-groups.ts`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`.
+Source: `web/agent-list.tsx`, `web/chat-rows.tsx`, `web/chat.tsx`, `web/started.ts`, `web/started-view.tsx`, `web/sections.ts`, `web/list-writes.ts`, `clients/pi-roam/shared/agent-tree.ts`, `clients/pi-roam/shared/agent-groups.ts`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`.
 
 ## Variants
 

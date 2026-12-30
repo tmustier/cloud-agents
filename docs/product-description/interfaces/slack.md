@@ -29,7 +29,7 @@ Bots, edits, deletions and empty text do not start work. A file share, even with
 | `!stop` or `!stop --tree` | Stop the agent or its family, including schedules, watches, portals and sandbox. There is no run-only abort command. |
 | Status or stop without an agent | “No agent is bound to this thread yet.” |
 
-Source: `src/slack.ts` (`parseSlackEventPayload`, `parseSlackCommand`), `src/index.ts` (`dispatchSlackMessage`), `clients/pi-roam/whose-move.ts`.
+Source: `src/slack.ts` (`parseSlackEventPayload`, `parseSlackCommand`), `src/index.ts` (`dispatchSlackMessage`), `clients/pi-roam/shared/whose-move.ts`.
 
 ### Becoming a run
 

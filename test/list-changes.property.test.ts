@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { updateRows } from "../clients/pi-roam/list-update.ts";
-import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
+import { updateRows } from "../clients/pi-roam/shared/list-update.ts";
+import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { PublishedList } from "../src/published-list.ts";
 import type { AgentRecord } from "../src/protocol.ts";

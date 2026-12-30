@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { moment } from "../clients/pi-roam/schedule-label.ts";
+import { moment } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { ApprovalPrompt } from "../src/approvals.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { answers } from "./answers.ts";

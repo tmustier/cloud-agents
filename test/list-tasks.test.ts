@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { compactTask } from "../clients/pi-roam/shared/task-preview.ts";
 import { Control, Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
 
 it("keeps short and already shortened rows intact and notices changes beyond the prefix", () => {

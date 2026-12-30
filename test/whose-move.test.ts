@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { groupsOf } from "../clients/pi-roam/agent-groups.ts";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import { IDLE } from "../clients/pi-roam/timeline.ts";
-import type { TimelineEntry } from "../clients/pi-roam/timeline.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { groupsOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model.ts";
+import { IDLE } from "../clients/pi-roam/shared/timeline.ts";
+import type { TimelineEntry } from "../clients/pi-roam/shared/timeline.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 
 const DAY = 24 * 3_600_000;
 const row = (more: Partial<AgentRow> = {}): AgentRow => ({

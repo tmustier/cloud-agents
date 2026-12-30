@@ -1,15 +1,15 @@
 import { expect, it } from "vite-plus/test";
-import { groupsOf } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { groupsOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import {
   ancestorsOf,
   canArchive,
   currentTrees,
   familyOf,
   treeOf,
-} from "../clients/pi-roam/agent-tree.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isPutOff, isPutOffIn } from "../clients/pi-roam/later.ts";
+} from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isPutOff, isPutOffIn } from "../clients/pi-roam/shared/later.ts";
 import { archivePlan } from "../web/archive.ts";
 import { withNews } from "../web/news.ts";
 import { timelineOf } from "../web/scheduled.ts";

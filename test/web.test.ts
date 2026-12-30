@@ -2,7 +2,7 @@ import { parse } from "@earendil-works/elanor-markdown/core";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 import { accessEmail, accessSettings, signedInUntil } from "../src/access.ts";
-import { parsePatch } from "../clients/pi-roam/patch-model.ts";
+import { parsePatch } from "../clients/pi-roam/shared/patch-model.ts";
 import { toSend } from "../web/draft.ts";
 import { lineWords, placeOf } from "../web/line-comment.ts";
 import { revealed } from "../web/reveal.ts";

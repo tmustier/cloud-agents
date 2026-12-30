@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { countNeeding } from "../clients/pi-roam/shared/needs-owner.ts";
 import type { Approval } from "../web/api.ts";
 import { cardOf, focusOf } from "../web/focus.ts";
 import type { Item } from "../web/focus.ts";

@@ -1,4 +1,4 @@
-import { readingPage } from "../clients/pi-roam/reading-page.ts";
+import { readingPage } from "../clients/pi-roam/shared/reading-page.ts";
 import { ownerSignal } from "./owner.ts";
 
 const page = readingPage(ownerSignal);

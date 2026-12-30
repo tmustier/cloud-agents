@@ -1,5 +1,5 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { currentHead, familyIn } from "../clients/pi-roam/agent-tree.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { currentHead, familyIn } from "../clients/pi-roam/shared/agent-tree.ts";
 import { archiveEnds } from "../src/archive.ts";
 
 export type ArchivePlan = {

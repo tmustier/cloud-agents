@@ -7,8 +7,8 @@ import {
   runWords,
   scheduleLabel,
   toldRun,
-} from "../clients/pi-roam/schedule-label.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+} from "../clients/pi-roam/shared/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import { nextDue, parseNewSchedule, resultOf, wakeText } from "../src/schedule.ts";
 import type { Schedule } from "../src/schedule.ts";
 

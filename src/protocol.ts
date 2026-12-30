@@ -1,6 +1,6 @@
-import { FILE_LIST, SANDBOX_FILE_LIST } from "../clients/pi-roam/file-list.ts";
+import { FILE_LIST, SANDBOX_FILE_LIST } from "../clients/pi-roam/shared/file-list.ts";
 import type { SandboxProvider } from "./sandbox-provider.ts";
-import { isInPlay } from "../clients/pi-roam/agent-tree.ts";
+import { isInPlay } from "../clients/pi-roam/shared/agent-tree.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
 import type { Plan } from "./plan.ts";
 import type { Topics } from "./topics.ts";
@@ -297,7 +297,7 @@ export function deriveAgentRunState(input: {
   return "idle";
 }
 
-export { withoutFileList } from "../clients/pi-roam/file-list.ts";
+export { withoutFileList } from "../clients/pi-roam/shared/file-list.ts";
 
 function peerText(text: string): string {
   return text.replaceAll(

@@ -1,5 +1,5 @@
 import type { HookApi, JsonObject } from "@earendil-works/pi-durable";
-import { plain } from "../clients/pi-roam/letter.ts";
+import { plain } from "../clients/pi-roam/shared/letter.ts";
 import { digest } from "./approvals";
 import { gmailDraft } from "./ask-view";
 import type { CallResult, CatalogTool } from "./connector-policy";

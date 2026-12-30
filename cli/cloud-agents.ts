@@ -9,7 +9,7 @@ import { askLines, askView } from "../src/ask-view.ts";
 import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";

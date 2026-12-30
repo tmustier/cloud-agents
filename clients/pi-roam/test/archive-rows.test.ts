@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ArchivedRow } from "@earendil-works/pi-roam/v1";
-import type { AgentRow } from "../agent-row.ts";
 import { archiveOf } from "../archive-rows.ts";
+import type { AgentRow } from "../shared/agent-row.ts";
 
 const local = (workspace: string, archivedAt: number) =>
 	({ workspace, kind: "pi.session", name: workspace, parent: "pi", archivedAt }) as ArchivedRow;

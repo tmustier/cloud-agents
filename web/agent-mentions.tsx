@@ -7,7 +7,7 @@ import type {
 } from "@earendil-works/elanor-markdown/react";
 import { Children, cloneElement, createContext, isValidElement, use, useContext } from "react";
 import type { ComponentType, ReactNode } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { AGENT_PATH, agentIdOf, ID_IN_TEXT, isOnMachine } from "./agent-ids.ts";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import {
   amissWords,
   countdown,
@@ -207,7 +207,7 @@ describe("what runs by itself", () => {
 });
 
 it("reuses the formatter for the same reader clock, switching zones without stale dates", async () => {
-  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const { clockOf } = await import("../clients/pi-roam/shared/schedule-label.ts");
   const make = vi.spyOn(Intl, "DateTimeFormat");
   try {
     const noon = Date.UTC(2026, 10, 12, 12);
@@ -236,7 +236,7 @@ it("counts in the menu what Scheduled shows, without a helper's own checks", () 
 });
 
 it("says a day and time alike where the browser puts a word between them, as Safari does", async () => {
-  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const { clockOf } = await import("../clients/pi-roam/shared/schedule-label.ts");
   const DateTimeFormat = vi.fn(function SafariFormat() {
     return { format: () => "Wed 30 Dec at 17:27" };
   });

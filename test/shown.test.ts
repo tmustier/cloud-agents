@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
-import type { Made } from "../clients/pi-roam/chat-model.ts";
-import type { AgentAsk } from "../clients/pi-roam/agent-row.ts";
+import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model.ts";
+import type { Made } from "../clients/pi-roam/shared/chat-model.ts";
+import type { AgentAsk } from "../clients/pi-roam/shared/agent-row.ts";
 import { formatShown } from "../src/asks.ts";
 import type { Ask } from "../src/asks.ts";
 import { IDLE } from "../src/timeline.ts";

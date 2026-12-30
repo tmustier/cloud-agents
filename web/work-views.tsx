@@ -2,7 +2,7 @@ import { VisibleImage } from "./pictures.tsx";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DesktopSession } from "../clients/pi-roam/desktop-session.ts";
+import { DesktopSession } from "../clients/pi-roam/shared/desktop-session.ts";
 import type { FileView } from "../src/work-views.ts";
 import { answerComponents } from "./agent-mentions.tsx";
 import { answers } from "./answers.ts";

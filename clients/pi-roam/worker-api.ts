@@ -1,6 +1,6 @@
 import type { AgentRow, ApprovalRow, AskRow, Outcome, PlanRow, TopicRow } from "./contract.ts";
-import { updateRows } from "./list-update.ts";
-import type { ScheduleRow } from "./schedule-label.ts";
+import { updateRows } from "./shared/list-update.ts";
+import type { ScheduleRow } from "./shared/schedule-label.ts";
 
 export type WorkerList = { cursor: string | undefined; agents: AgentRow[]; approvals: ApprovalRow[] };
 

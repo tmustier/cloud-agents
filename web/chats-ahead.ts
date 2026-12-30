@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
 import { fetchEachAhead } from "./kept.ts";
 import type { Wanted } from "./kept.ts";
 import { whileReading } from "./reading.ts";

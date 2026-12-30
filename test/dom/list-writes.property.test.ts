@@ -1,6 +1,6 @@
 import { rejects } from "node:assert/strict";
 import { expect, it, vi } from "vite-plus/test";
-import type { AgentRow } from "../../clients/pi-roam/agent-row.ts";
+import type { AgentRow } from "../../clients/pi-roam/shared/agent-row.ts";
 import { api } from "../../web/api.ts";
 import { archivePlan } from "../../web/archive.ts";
 import { listWrites } from "../../web/list-writes.ts";

@@ -1,8 +1,8 @@
-import { signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { Mark } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { needsOwner } from "../clients/pi-roam/needs-owner.ts";
+import { signOf } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { Mark } from "../clients/pi-roam/shared/agent-groups.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
 
 /** What the agents below one are up to, in a few words. */
 export function startedWords(below: ReadonlyArray<AgentRow>): string {

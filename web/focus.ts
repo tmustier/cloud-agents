@@ -1,9 +1,9 @@
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf } from "../clients/pi-roam/agent-tree.ts";
-import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { isPinnedForLater } from "../clients/pi-roam/later.ts";
-import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
-import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { familyOf } from "../clients/pi-roam/shared/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/shared/agent-tree.ts";
+import { isPinnedForLater } from "../clients/pi-roam/shared/later.ts";
+import { missedIn, needsOwner } from "../clients/pi-roam/shared/needs-owner.ts";
+import type { ScheduleRow } from "../clients/pi-roam/shared/schedule-label.ts";
 import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { isReady } from "./sections.ts";

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import type { AgentRow } from "../clients/pi-roam/shared/agent-row.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/shared/whose-move.ts";
 import type { SentPart } from "../src/say.ts";
 import { go, useAction } from "./hooks.ts";
 import { ChevronIcon, CloseIcon, NewIcon } from "./icons.tsx";

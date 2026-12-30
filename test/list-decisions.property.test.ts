@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { rowsOf, withTurns } from "../clients/pi-roam/shared/chat-model.ts";
 import { IDLE } from "../src/timeline.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
 import { askedNow, shownFor } from "../web/shown.ts";
