@@ -7,7 +7,7 @@ import { takeListMiss } from "./kept.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
-import { canPersist, fetchForOwner, ownerSignal, session } from "./owner.ts";
+import { canPersist, fetchForOwner, ownerSignal, session, TIMEOUT_MS } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 
 // What happens in the page, for whoever looks into something that went wrong in it: agents read it as `app_events`
@@ -27,7 +27,7 @@ const MOST_KEPT_CHARS = 200_000;
 const MOST_BATCHES = 20;
 // Browsers refuse requests that outlive their page when they hold more than 64 KiB together.
 const LEAVING_CHARS = 15_000;
-const LEAVING_BATCHES = 4;
+const PARALLEL_UPLOADS = 4;
 const BATCH_CHARS = 200_000;
 // agent-default (not a user rule): 2026-12-30 — a frame, a press and an answer that take longer are noted one by one.
 const SLOW_FRAME_MS = 50;
@@ -51,8 +51,6 @@ const PRESSED =
 const LOADING = "main .loading, main .cover";
 const STREAM = /\/(?:stream|room|control)$/;
 
-type Batch = { body: string; isGoing: boolean };
-
 const whole = (value: number) => Math.round(value);
 const shortId = () => crypto.randomUUID().slice(0, 8);
 
@@ -64,7 +62,7 @@ function fromStorage<T>(read: () => T): NonNullable<T> | null {
   }
 }
 
-function restored(): Array<Batch> {
+function restored(): Array<string> {
   if (!canPersist() || session === undefined) {
     return [];
   }
@@ -74,9 +72,8 @@ function restored(): Array<Batch> {
   if (kept?.["session"] !== session.id || !Array.isArray(kept["bodies"])) {
     return [];
   }
-  return kept["bodies"].flatMap((body) =>
-    typeof body === "string" ? [{ body, isGoing: false }] : [],
-  );
+  const bodies = kept["bodies"].filter((body): body is string => typeof body === "string");
+  return [...new Set(bodies)];
 }
 
 function keep(name: string, value: string | undefined): void {
@@ -271,10 +268,7 @@ export function record(): () => void {
     let length = 0;
     const close = () => {
       const head = JSON.stringify({ visit, n: sent, device, build });
-      batches.push({
-        body: `${head.slice(0, -1)},"events":[${part.join(",")}]}`,
-        isGoing: false,
-      });
+      batches.push(`${head.slice(0, -1)},"events":[${part.join(",")}]}`);
       sent += 1;
       part = [];
       length = 0;
@@ -293,7 +287,7 @@ export function record(): () => void {
   let hasKept = batches.length > 0;
   const keepUnsent = () => {
     if (batches.length > 0 || hasKept) {
-      const bodies = batches.map(({ body }) => body);
+      const bodies = [...batches];
       while (
         bodies.length > 0 &&
         bodies.reduce((sum, body) => sum + body.length, 0) > MOST_KEPT_CHARS
@@ -304,14 +298,16 @@ export function record(): () => void {
       keep(UNSENT, hasKept ? JSON.stringify({ session: session?.id, bodies }) : undefined);
     }
   };
+  const inFlight = new Set<string>();
   /** Not through `api.ts`: it would note its own requests, and hold back a newer page while one is under way. */
-  const send = async (batch: Batch, isLeaving: boolean) => {
-    batch.isGoing = true;
+  const send = async (batch: string, isLeaving: boolean) => {
+    inFlight.add(batch);
     try {
       const { status } = await fetchForOwner("/api/app-events", {
         method: "POST",
-        body: batch.body,
-        signal,
+        body: batch,
+        priority: "low",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
         keepalive: isLeaving,
       });
       if (status === 410) {
@@ -324,13 +320,14 @@ export function record(): () => void {
     } catch {
       // Sent again with the next.
     } finally {
-      batch.isGoing = false;
+      inFlight.delete(batch);
     }
   };
   const sendAll = async (isLeaving: boolean) => {
     if (navigator.onLine) {
-      const waiting = batches.filter(({ isGoing }) => !isGoing);
-      await Promise.all(waiting.slice(0, LEAVING_BATCHES).map((batch) => send(batch, isLeaving)));
+      const waiting = batches.filter((body) => !inFlight.has(body));
+      const ready = waiting.slice(0, PARALLEL_UPLOADS - inFlight.size);
+      await Promise.all(ready.map((body) => send(body, isLeaving)));
     }
     if (signal.aborted) {
       return;
@@ -342,11 +339,10 @@ export function record(): () => void {
       keepUnsent();
     }
     if (
-      !isLeaving &&
       navigator.onLine &&
       !ownerSignal.aborted &&
       document.visibilityState === "visible" &&
-      batches.some(({ isGoing }) => !isGoing)
+      batches.some((body) => !inFlight.has(body))
     ) {
       sendIn(SEND_MS);
     }

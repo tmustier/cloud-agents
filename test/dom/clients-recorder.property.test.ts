@@ -24,7 +24,8 @@ const leave = () => window.dispatchEvent(new PageTransitionEvent("pagehide"));
 const pending = "kept/recorded/2";
 const saved = () => localStorage.getItem(pending);
 const visit = (
-  post: (body: string) => Promise<Response> = async () => new Response(null, { status: 204 }),
+  post: (body: string, signal: AbortSignal) => Promise<Response> = async () =>
+    new Response(null, { status: 204 }),
 ) => {
   vi.useFakeTimers({
     toFake: [
@@ -59,11 +60,11 @@ const visit = (
   const batches: Array<AppBatch> = [];
   vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
     const batch = typeof init.body === "string" && parseAppBatch(init.body);
-    if (!batch || typeof init.body !== "string") {
+    if (!batch || typeof init.body !== "string" || !init.signal) {
       throw new Error("Bad recording");
     }
     batches.push(batch);
-    return post(init.body);
+    return post(init.body, init.signal);
   });
   const finish = () => {
     leave();
@@ -520,5 +521,57 @@ it("keeps one recording while enabled and none after disabling or losing the wor
         }
       },
     ),
+  );
+});
+
+it("bounds stalled uploads even after eviction and ignores late successes for timed-out attempts", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: 5, max: 36 }), fc.boolean(), async (count, reverse) => {
+      const held: Array<{ signal: AbortSignal; response: PromiseWithResolvers<Response> }> = [];
+      let stalled = true;
+      const { batches } = visit((_body, signal) => {
+        if (!stalled) {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        const response = Promise.withResolvers<Response>();
+        held.push({ signal, response });
+        return response.promise;
+      });
+      const clocks: Array<AbortController> = [];
+      vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+        const clock = new AbortController();
+        clocks.push(clock);
+        return clock.signal;
+      });
+      const stop = record();
+      try {
+        for (let i = 0; i < count; i++) {
+          show(false);
+          show(true);
+          await setImmediate();
+        }
+        expect(held).toHaveLength(4);
+        for (const clock of clocks) {
+          clock.abort(new DOMException("Too late", "TimeoutError"));
+        }
+        for (const { signal, response } of reverse ? held.toReversed() : held) {
+          expect(signal.aborted).toBe(true);
+          response.resolve(new Response(null, { status: 204 }));
+          await setImmediate();
+        }
+        stalled = false;
+        for (let i = 0; i < count + 1 && saved() !== null; i++) {
+          vi.advanceTimersByTime(30_000);
+          await setImmediate();
+        }
+        const newest = Array.from({ length: count }, (_, n) => n).slice(-20);
+        expect(batches.slice(held.length).map(({ n }) => n)).toEqual([...newest, count]);
+        expect(saved()).toBeNull();
+      } finally {
+        stop();
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+      }
+    }),
   );
 });
