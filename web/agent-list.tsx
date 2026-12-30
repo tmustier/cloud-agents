@@ -734,6 +734,13 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         closedAt.current = Date.now();
         rowClosed.at = closedAt.current;
         setSwiped(undefined);
+        // The next press is one of its own, however soon it comes.
+        const pressAgain = () => {
+          closedAt.current = 0;
+        };
+        setTimeout(() =>
+          document.addEventListener("pointerdown", pressAgain, { capture: true, once: true }),
+        );
       }
     };
     document.addEventListener("pointerdown", close, { capture: true });

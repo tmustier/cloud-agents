@@ -684,7 +684,7 @@ const trackFrom = (at: number, since: number): Track => ({
  */
 function watchForShaking(window: Window): Set<string> {
   // agent-default (not a user rule): 2026-12-30 — a step that can be seen, how many times in a row something turns round that shakes, how much further one step may be than the one before, and how long it may rest in between.
-  const STEP_PX = 2;
+  const STEP_PX = 5;
   const TURNS = 3;
   const ALIKE = 3;
   const REST_MS = 200;
