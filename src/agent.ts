@@ -885,7 +885,10 @@ export class Agent extends DurableObject<Env> {
           ),
         );
         const control = this.#controlFor(owner);
-        const [catalog, connectors] = await this.#connectorTools(owner);
+        const [[catalog, connectors], providers] = await Promise.all([
+          this.#connectorTools(owner),
+          this.#ownProviders(),
+        ]);
         for (const extension of connectorExtensions(
           connectors,
           catalog,
@@ -1156,7 +1159,7 @@ export class Agent extends DurableObject<Env> {
               }
             },
           );
-        await this.#learnProviders();
+        await this.#learnProviders(providers);
         const instrumented = instrument({
           models: this.#models,
           registry: this.registry,
@@ -1334,8 +1337,7 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
-  async #learnProviders(): Promise<void> {
+  async #ownProviders(): Promise<OwnProviders> {
     const { kv } = this.ctx.storage;
     const last = kv.get<OwnProviders>("ownProviders");
     const own = await ownProvidersFrom(async () => {
@@ -1345,7 +1347,12 @@ export class Agent extends DurableObject<Env> {
     if (JSON.stringify(own) !== JSON.stringify(last ?? NO_PROVIDERS)) {
       kv.put("ownProviders", own);
     }
-    const providers = await withOwn(modelProviders(), own);
+    return own;
+  }
+
+  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
+  async #learnProviders(known?: OwnProviders): Promise<void> {
+    const providers = await withOwn(modelProviders(), known ?? (await this.#ownProviders()));
     for (const provider of providers) {
       this.#models.setProvider(this.#wrapProvider(provider));
     }
@@ -1440,8 +1447,10 @@ export class Agent extends DurableObject<Env> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        const tools = await control.connectorCatalog();
-        const connectors = await control.connectorList();
+        const [tools, connectors] = await Promise.all([
+          control.connectorCatalog(),
+          control.connectorList(),
+        ]);
         return [agentCatalog(tools, connectors), connectors];
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
