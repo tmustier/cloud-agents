@@ -5768,6 +5768,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("Water the plants");
       await shows("Every 10 hours");
       await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
+      const phone = await openPage("/focus", { width: 402, height: 780 });
+      await phone.during(async () => {
+        await phone.page.run(
+          `window.slid = 0; document.addEventListener("scroll", () => { slid = Math.max(slid, document.querySelector("main").scrollLeft); }, true)`,
+        );
+        const goTo = async (path: string) => {
+          await phone.press("main > .place [data-menu-button]");
+          await phone.until(
+            `document.querySelector("main").dataset.menu === "open" && document.querySelector("main > .place").getAnimations().length === 0`,
+          );
+          await phone.press(`.place-menu a[href="${path}"]`);
+          await phone.until(
+            `location.pathname === "${path}" && document.querySelector("main > .place").getBoundingClientRect().left === 0`,
+          );
+        };
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        await goTo("/focus");
+        // Its code is there by now, so that the timeline comes while the screen is still on its way in.
+        await goTo("/scheduled");
+        await phone.until(`document.querySelector(".scheduled .now") !== null`);
+        expect(
+          (await phone.page.run("Math.max(slid, document.querySelector('main').scrollLeft)")).value,
+        ).toBe(0);
+      });
+      await phone.page.close();
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");
