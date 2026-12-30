@@ -223,7 +223,7 @@ export function Connections({
                   }
                   onClose={close}
                 />
-              ) : (
+              ) : needed?.id === row.id ? null : (
                 <>
                   {problemOf(row) !== stateOf(row) && <p className="quiet">{problemOf(row)}</p>}
                   <Unfinished

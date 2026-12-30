@@ -1267,6 +1267,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until } = await openPage("/settings/connections", { width: 402, height: 874 });
     await until(`(${settingsRow("Gmail")}.click(), true)`);
     await until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+    await until(`(${settingsRow("Do it myself")}.click(), true)`);
     const field = `[...document.querySelectorAll("label")].find((one) => one.innerText.startsWith("Client ID"))?.querySelector("input")`;
     await until(`${field} !== undefined && (${field}.focus(), true)`);
     await page.type("506-typed-by-hand");
