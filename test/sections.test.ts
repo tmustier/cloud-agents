@@ -262,6 +262,23 @@ describe("the list's sections", () => {
     expect(keepsSection(keptAsking, "c", "working")).toBe(false);
   });
 
+  it("leaves what was opened in Ready once read, unless it was put away, put off, decided on or goes on", () => {
+    const opened = new Set(["a"]);
+    const sectionOf = (more: Partial<AgentRow>) =>
+      sectionsOf([agent("a", more), agent("b")], NOW, undefined, undefined, opened).find(
+        ({ nodes }) => nodes.some((node) => node.agent.id === "a"),
+      )?.name;
+    expect(sectionOf({})).toBe("ready");
+    expect(sectionOf({ watches: [WORKER] })).toBe("ready");
+    expect(sectionOf({ status: "running" })).toBe("working");
+    expect(sectionOf({ watches: [PULL] })).toBe("working");
+    expect(sectionOf({ needsYou: "question" })).toBe("needsYou");
+    expect(sectionOf({ pinned: true })).toBe("pinned");
+    expect(sectionOf({ status: "waiting_approval" })).toBe("done");
+    expect(sectionOf({ archivedAt: NOW })).toBeUndefined();
+    expect(sectionOf({ later: { at: NOW, until: NOW + DAY } })).toBeUndefined();
+  });
+
   it("counts the same rows for the list and Settings, even when a parent is archived", () => {
     const project = { id: "1", name: "app" };
     const agents = [

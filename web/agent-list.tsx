@@ -230,6 +230,7 @@ function List({
   models,
   problem,
   selected,
+  opened,
   isInSight,
   counts,
   now,
@@ -242,6 +243,7 @@ function List({
   models: Models | undefined;
   problem: Problem | undefined;
   selected: string | undefined;
+  opened: ReadonlySet<string>;
   /** Whether nothing lies over it, as a chat does on a phone. */
   isInSight: boolean;
   counts: MenuCounts;
@@ -265,10 +267,10 @@ function List({
   const kept = useKept(agents, selected);
   const sections = useMemo(
     () =>
-      agents === incomingAgents && kept === undefined && words.size === 0
+      agents === incomingAgents && kept === undefined && words.size === 0 && opened.size === 0
         ? current
-        : sectionsOf(agents ?? [], now, kept, words),
-    [agents, incomingAgents, current, now, kept, words],
+        : sectionsOf(agents ?? [], now, kept, words, opened),
+    [agents, incomingAgents, current, now, kept, words, opened],
   );
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);

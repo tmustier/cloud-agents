@@ -55,6 +55,7 @@ Ready and Done order by recent family activity or return time. Other active sect
 A small cloud on each row shows where its family stands: an amber one with its paw up marks a request or missed run, a red one with crossed eyes a failure, a smiling blue one unread news, a juggling one active work, an amber outline an automatic model retry, and a grey sleeping one waiting on its own work. A finished check is not shown on list rows. Bold indicates the row’s own unread or timed-return state, except while its family is working or retrying. A child’s news can show “New from …” on the head’s line. The line below the name is reserved for attention, retry, return, own-work status, waiting-to-send status, Just sent words, or child news (and project + summary in Done), not every last message. Rows in active sections omit the project label; the strip filters by project.
 
 - **Held rows.** Reading can hold the selected head in `Ready` or `Working` while its mark changes (unless put off with Later or moved to `Needs you` or `Pinned`). An explicit unanswered card still needs the owner after reading; a plain read answer alone does not.
+- **Opened threads.** A thread opened from the list, or while the list was behind it, before it was done stays in `Ready` once read, no longer bold, so that going back finds it where it was. It goes to `Done` (or [Scheduled](places.md)) when the owner looks away: goes to another place that covers the list, or puts the page away. The chat on screen then stays all the same. Going to work, needing the owner, pinning, Later, Archive and a decided approval move it at once.
 - **Immediate local updates.** Confirmed pin, rename, read/unread, share, project move, schedule, watch, Later, archive and restore writes update the list immediately without waiting for the next poll. Pending question answers, held/sent approval decisions, held archives and held deferrals also reflect on the list immediately and revert if undone or failed.
 - **Gesture protection and glide.** While a pointer is pressed on the list (for up to 1.5 s, releasing after the click) or a row swipe is active, incoming list polls are held so rows do not shift under a finger. When rows move between sections, smooth glides, exit ghosts (bounded to the list’s height so exiting rows do not lengthen it), scroll anchoring and arrival highlights keep the list readable.
 
@@ -69,7 +70,7 @@ stateDiagram-v2
     Chat --> Chat: change agent
 ```
 
-Source: `web/agent-list.tsx`, `web/sections.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/stretch.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/later.ts`, `clients/pi-roam/agent-groups.ts`, `clients/pi-roam/schedule-label.ts`, `test/sections.test.ts`.
+Source: `web/agent-list.tsx`, `web/sections.ts`, `web/opened.ts`, `web/list-writes.ts`, `web/list-motion.ts`, `web/just-sent.ts`, `web/just-sent-view.tsx`, `web/pulled-cloud.tsx`, `web/stretch.ts`, `web/hooks.ts`, `web/main.tsx`, `web/news.ts`, `web/page.css`, `clients/pi-roam/later.ts`, `clients/pi-roam/agent-groups.ts`, `clients/pi-roam/schedule-label.ts`, `test/sections.test.ts`.
 
 ## Variants
 
@@ -88,11 +89,11 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/list-writes.ts`, `web/list
 | Stop | No Stop on the list | Use the chat to stop; the family can move. |
 | Another message | Opening does not send | A reply can put the row to work before the next list read. |
 | Go elsewhere | Selection changes, not the agent | A wide row replaces an open chat in history. |
-| Agent finishes, asks or fails | A collapsed family still has a mark | The selected head can keep its place in Ready or Working temporarily. |
+| Agent finishes, asks or fails | A collapsed family still has a mark | The selected head can keep its place in Ready or Working temporarily, and stays in Ready once left. |
 | Another approval or question | Independent families count separately | A family’s row names the first one. |
 | Another wake | A deferred family may return | A new request or owner message cuts short Later and cancels its deadline. |
 | Reload | Folds survive; project filter resets | A cached list can precede the fresh one. |
-| Hide and return | No read just for being hidden | Returning requests the current list. |
+| Hide and return | No read just for being hidden | Threads that were read leave Ready. Returning requests the current list. |
 | Network loss | A failed refresh stays visible while saved rows scroll | The chat link and list can recover separately. |
 | Sign-in ends | Sign in again | The page clears cached work on detecting sign-out. |
 | Another device or member | No shared filter | Reads on another device affect the next refresh. |

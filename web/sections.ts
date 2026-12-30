@@ -45,6 +45,10 @@ export type Kept = { readonly id: string; readonly section: SectionName };
 type Sent = Pick<ReadonlyMap<string, unknown>, "has">;
 const NOTHING_SENT: Sent = new Map<string, unknown>();
 
+/** The families opened since the person last looked away from the list. */
+type Opened = Pick<ReadonlySet<string>, "has">;
+const NOTHING_OPENED: Opened = new Set<string>();
+
 // The owner's number: "maybe try 3 days".
 const QUIET_MS = 3 * 24 * 3_600_000;
 
@@ -77,6 +81,7 @@ function sectionOf(
   node: AgentNode,
   now: number,
   sent: Sent = NOTHING_SENT,
+  opened: Opened = NOTHING_OPENED,
 ): SectionName | undefined {
   const { agent } = node;
   if (agent.archivedAt !== undefined) {
@@ -110,6 +115,9 @@ function sectionOf(
   }
   if (family.some(isInMiddle)) {
     return "working";
+  }
+  if (opened.has(agent.id)) {
+    return "ready";
   }
   return family.some((one) => ["standing", "waiting"].includes(moveOf(one).state))
     ? undefined
@@ -156,6 +164,25 @@ export function keep(
   return section === undefined ? undefined : { id, section };
 }
 
+/** The head of the family `id` is in, and whether that is in a section from which being read would take it. */
+export function aheadOf(
+  agents: ReadonlyArray<AgentRow>,
+  id: string,
+  now: number,
+): { readonly head: string; readonly isAhead: boolean } | undefined {
+  const node =
+    currentHead(agents, id) ??
+    currentTrees(agents).find((tree) => familyOf(tree).some((agent) => agent.id === id));
+  if (node === undefined) {
+    return undefined;
+  }
+  const section = sectionOf(node, now);
+  return {
+    head: node.agent.id,
+    isAhead: section === "needsYou" || section === "ready" || section === "working",
+  };
+}
+
 /** When a family last did something, or came back into sight. */
 export const lastNews = (node: AgentNode): number =>
   Math.max(lastActive(node), returnAt(node.agent, familyOf(node)) ?? 0);
@@ -177,16 +204,17 @@ function isResting(node: AgentNode, now: number): boolean {
 
 /**
  * Every agent with those it started, in the section of whose move it is. One that rests until a time is under
- * Scheduled alone, unless it needs attention, runs, or has something unread.
+ * Scheduled alone, unless it needs attention, runs, or has something unread. One in `opened` stays in Ready once read.
  */
 export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
   now: number,
   kept?: Kept,
   sent?: Sent,
+  opened?: Opened,
 ): Array<Section> {
   const placed = currentTrees(agents).flatMap((node) => {
-    const section = sectionOf(node, now, sent);
+    const section = sectionOf(node, now, sent, opened);
     const isKept =
       kept !== undefined &&
       keepsSection(kept, node.agent.id, section) &&

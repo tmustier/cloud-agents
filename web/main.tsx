@@ -69,6 +69,7 @@ import { ignoreRounds, stirClouds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { scheduledCount } from "./scheduled.ts";
+import { useOpened } from "./opened.ts";
 import { projectsIn } from "./sections.ts";
 import { pageAt } from "../src/page-route.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
@@ -386,6 +387,7 @@ function Page() {
   const shown = opensOnFocus ? "focus" : route.place;
   useCardsAhead(items, shown, focusAt);
   const under = shown ?? (narrow ? lastPlace() : "threads");
+  const opened = useOpened(agents, route.id, now, !narrow || under === "threads");
   if (under !== "focus" && focusAt !== undefined) {
     setFocusAt(undefined);
   }
@@ -523,6 +525,7 @@ function Page() {
               models={models}
               problem={problem}
               selected={route.id}
+              opened={opened}
               isInSight={!narrow || !isInside}
               counts={counts}
               current={sections}
