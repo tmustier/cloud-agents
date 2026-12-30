@@ -1,5 +1,5 @@
 import { SearchDialog } from "@earendil-works/elanor-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
@@ -47,8 +47,29 @@ const KEYS = new Map<string, Keys>([
   ["archive", { key: "e", mod: true, shift: true }],
 ]);
 
+let mountList: (() => void) | undefined;
+
+/** Keeps Threads mounted once seen, or once a shortcut has asked for its rows. */
+export function useListNeeded(inView: boolean): boolean {
+  const [mounted, setMounted] = useState(inView);
+  if (inView && !mounted) {
+    setMounted(true);
+  }
+  useLayoutEffect(() => {
+    if (mounted) {
+      return undefined;
+    }
+    mountList = () => flushSync(() => setMounted(true));
+    return () => {
+      mountList = undefined;
+    };
+  }, [mounted]);
+  return mounted || inView;
+}
+
 /** The rows of the list as it shows them now, and which of them is open. */
 function rowsNow() {
+  mountList?.();
   const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list a[data-agent]")];
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
