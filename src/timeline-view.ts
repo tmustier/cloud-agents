@@ -1,3 +1,4 @@
+import { head, tail } from "./clip.ts";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AgentState,
@@ -93,7 +94,9 @@ function shorten(text: string): string {
     return text;
   }
   const half = MAX_TEXT / 2;
-  return `${text.slice(0, half)}\n… ${text.length - MAX_TEXT} characters left out …\n${text.slice(-half)}`;
+  const first = head(text, half);
+  const last = tail(text, half);
+  return `${first}\n… ${text.length - first.length - last.length} characters left out …\n${last}`;
 }
 
 /** `full` keeps every character; otherwise long tool text is shortened and the entry marked `clipped`. */

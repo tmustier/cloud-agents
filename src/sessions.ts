@@ -1,3 +1,4 @@
+import { head } from "./clip.ts";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { checkerOf } from "./answer-check";
 import type { AppBatch } from "./app-events";
@@ -75,10 +76,10 @@ export type SessionPage = {
 
 type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
 
-const clip = (text: string) =>
-  text.length <= MAX_CELL_CHARS
-    ? text
-    : `${text.slice(0, MAX_CELL_CHARS)}\n… ${text.length - MAX_CELL_CHARS} characters left out`;
+function clip(text: string): string {
+  const kept = head(text, MAX_CELL_CHARS);
+  return kept === text ? text : `${kept}\n… ${text.length - kept.length} characters left out`;
+}
 
 function textOf(content: string | ReadonlyArray<{ type: string; text?: string }>): string {
   return typeof content === "string"
@@ -439,7 +440,9 @@ const NOTE = (length: string, agentId: string, entry: string, seq: string) =>
 
 /** What `text` keeps of a long tool result once it is old: its start and end, and where the whole is. */
 export function keptOf(whole: string, { agentId, entry, seq }: TextRef): string {
-  return `${whole.slice(0, KEPT_HEAD_CHARS)}${NOTE(String(whole.length), agentId, String(entry), String(seq))}${whole.slice(-KEPT_TAIL_CHARS)}`;
+  // SQLite length and substr count code points, not UTF-16 units.
+  const points = Array.from(whole);
+  return `${points.slice(0, KEPT_HEAD_CHARS).join("")}${NOTE(String(points.length), agentId, String(entry), String(seq))}${points.slice(-KEPT_TAIL_CHARS).join("")}`;
 }
 
 /** `keptOf` in SQL, for a row of messages whose text is `whole`, of `length` characters. */
