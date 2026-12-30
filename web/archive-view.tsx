@@ -48,7 +48,7 @@ export function ArchiveView({
     <section className="chat" aria-label="Archive">
       <PlaceBar title="Archive" needs={needs} isShown={isShown} onMenu={onMenu} />
       <div className="scroll">
-        <div className="rows scheduled">
+        <div className="rows archive">
           <label className="search-archive">
             <SearchIcon />
             <input

@@ -187,6 +187,8 @@ export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => vo
   );
 }
 
+const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
+
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
   needs,
@@ -206,7 +208,7 @@ export function CloudButton({
     <button
       type="button"
       className="cloud-button only-narrow"
-      aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
+      aria-label={menuLabel(needs)}
       aria-expanded={isOpen}
       onClick={onPress}
     >
@@ -223,32 +225,40 @@ export function PlaceBar({
   title,
   needs,
   isShown,
+  hasCloudElsewhere = false,
   onMenu,
 }: {
   title: string;
   needs: number;
   isShown: boolean;
+  /** Whether the cloud has a place of its own on this screen. */
+  hasCloudElsewhere?: boolean;
   onMenu: () => void;
 }) {
   return (
     <header className="bar place-bar">
-      <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      {hasCloudElsewhere ? (
+        <PlainMenuButton needs={needs} onPress={onMenu} />
+      ) : (
+        <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      )}
       <h1 className="shown">{title}</h1>
     </header>
   );
 }
 
 /** The same button where the cloud is elsewhere on screen. */
-export function PlainMenuButton({ onPress }: { onPress: () => void }) {
+export function PlainMenuButton({ needs = 0, onPress }: { needs?: number; onPress: () => void }) {
   return (
     <button
       type="button"
       className="icon only-narrow"
-      aria-label="Menu"
+      aria-label={menuLabel(needs)}
       aria-expanded={use(MenuContext).isOpen}
       onClick={onPress}
     >
       <MenuIcon />
+      {needs > 0 && <span className="dot" />}
     </button>
   );
 }

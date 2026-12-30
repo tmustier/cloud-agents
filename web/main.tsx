@@ -368,7 +368,7 @@ function Page() {
       focus: items.length,
       threads: inPlay.reduce((sum, { nodes }) => sum + nodes.length, 0),
       scheduled: timelineOf(agents ?? [], now).reduce(
-        (sum, { entries, isFolded }) => sum + (isFolded ? 0 : entries.length),
+        (sum, { slots, isFolded }) => sum + (isFolded ? 0 : slots.length),
         0,
       ),
     }),
@@ -431,7 +431,7 @@ function Page() {
       case "scheduled":
         return (
           <ScheduledView
-            agents={agents ?? []}
+            agents={agents}
             refresh={refresh}
             needs={items.length}
             isShown={!isOver}

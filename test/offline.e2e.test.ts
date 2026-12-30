@@ -4964,8 +4964,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
     const name = String((await listing(id))?.["name"]);
-    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
-    await press(`${line} .item-head`);
+    const line = `[aria-label="Later"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .slot-head`);
     await until(
       `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
     );
@@ -5219,7 +5219,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
     const endPlants = async () => {
       await until(
-        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
+        `(() => { const head = ${plants}?.querySelector(".slot-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
       await until(
         `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
@@ -5227,8 +5227,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     await during(async () => {
       await shows("Water the plants");
-      await shows("10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
+      await shows("Every 10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");

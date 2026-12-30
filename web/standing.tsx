@@ -18,6 +18,8 @@ import { useAction, useNow } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
 const EXIT_MS = 200;
+// agent-default (not a user rule): 2026-12-30 — the length up to which instructions are in full in the three lines they have on a phone.
+const SHORT = 110;
 
 /** What an agent does again and again: when, what came of it last, and when next, with what its owner can do about it. */
 export function Standing({
@@ -106,6 +108,7 @@ export function JobDetails({
   // What it last came to when it was told to run: another result, or a later one, is that run's.
   const [askedAt, setAskedAt] = useState<number>();
   const { id, message, script, last, runs, isPaused = false } = row;
+  const isLong = message.length > SHORT || message.includes("\n");
   const isRunning = askedAt !== undefined && (last?.at ?? 0) < askedAt;
   const receipt = receiptOf(row, now);
   const act = (what: "run" | "pause" | "resume") =>
@@ -145,15 +148,17 @@ export function JobDetails({
           </div>
         )}
       </dl>
-      <Fold title={script === undefined ? "Instructions" : "Instructions and script"}>
-        <p className="instructions">{message}</p>
-        {script !== undefined && (
-          <>
-            <p className="quiet">The agent is woken only if this prints something or fails:</p>
-            <pre className="code">{script}</pre>
-          </>
-        )}
-      </Fold>
+      {(isLong || script !== undefined) && (
+        <Fold title={isLong ? "All of what it is told" : "Script"}>
+          {isLong && <p className="instructions">{message}</p>}
+          {script !== undefined && (
+            <>
+              <p className="quiet">The agent is woken only if this prints something or fails:</p>
+              <pre className="code">{script}</pre>
+            </>
+          )}
+        </Fold>
+      )}
       <Notice problem={problem} />
       <div className="buttons">
         <Button hierarchy="secondary" disabled={pending || isRunning} onClick={() => act("run")}>

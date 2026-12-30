@@ -920,6 +920,17 @@ export function useAction(report?: (problem: Problem) => void) {
   return { pending, problem, run };
 }
 
+/** The minute it is, for what changes no sooner. */
+export function useMinute(): number {
+  const [minute, setMinute] = useState(minuteNow);
+  useEffect(() => {
+    const timer = setInterval(() => setMinute(minuteNow()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return minute;
+}
+const minuteNow = () => Math.floor(Date.now() / 60_000) * 60_000;
+
 /** The time, told each second. */
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);

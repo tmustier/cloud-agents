@@ -64,18 +64,21 @@ Every card has “Open thread” and “Later”, which puts its family off. An 
 
 ### Scheduled
 
-First what repeats, then what comes once:
+The day as it goes, then the days after it, then what has no one time:
 
 | Part | What is in it | On the left |
 | --- | --- | --- |
-| Through the day | Jobs that run more often than daily | How often |
-| Every day | Daily jobs, by time of day | The time |
-| Some days | Weekly jobs, weekdays, every few days | The time and the days |
-| Coming up | Jobs that run once, and families put off with Later | The time, and the day under the first of each |
+| Today | What ran today and what is to come, of jobs that run daily or less often, and families put off until later today | The time |
+| Tomorrow | What starts tomorrow, unless it ran today already | The time |
+| Later | What starts after that, and families put off until they have news | The day, or the date from a week on |
+| Through the day | Jobs that run more often than daily, the most frequent first | The next time |
 | When something fails | Worker watches | Nothing |
-| Agents’ own checks | What helpers set without a name, once or more often than daily. Folded, unless one went wrong | How often, or when |
+| Paused | Jobs that its owner paused | The time, for those that have one |
+| Agents’ own checks | What helpers set without a name, once or more often than daily. Folded, unless one went wrong | When next |
 
-A job that repeats keeps its place, whichever is next, and also while it is paused. A row has the job’s name. Without one, a job that repeats has its thread’s name and what its instructions begin with; one that runs once has them the other way round. Only a run that failed or did not happen is told in the row, in amber. Press a row for its instructions, its last and next run, its thread, and Run now, Pause and End.
+Today runs along a line in the colours that the sky has at each time. The app’s cloud sits on it at the present time, with how long it is until the next one; on a phone it is the one from the corner, which has a plain menu button meanwhile. A daily job keeps its place in the day once it ran: its dot is filled, its name is quiet and its line says what came of it. A run that failed or did not happen is amber. The ring of a job that runs through the day fills until its next run.
+
+A row has the job’s name and one line. Without a name, a job that repeats has its thread’s name and what its instructions begin with; one that runs once has them the other way round. Press a row for its instructions, its last and next run, its thread, and Run now, Pause and End.
 
 An agent’s checks on work it is in the middle of are not there: its thread stays under Working in Threads. That covers GitHub watches, one-offs set to within an hour of the last activity, and unnamed jobs more often than hourly that have run for less than a day.
 
@@ -95,7 +98,7 @@ stateDiagram-v2
     Chat --> Focus: swipe right
 ```
 
-Source: `web/places.ts`, `web/menu.tsx`, `web/focus.ts`, `web/focus-view.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
+Source: `web/places.ts`, `web/menu.tsx`, `web/focus.ts`, `web/focus-view.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/sky-colors.ts`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
 
 ## Edge cases
 

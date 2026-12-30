@@ -12,9 +12,19 @@ export type Entry =
   | ({ kind: "job" } & Job)
   | { kind: "later"; agent: AgentRow; at: number | undefined }
   | { kind: "watch"; agent: AgentRow; url: string };
+/** An entry with where it stands in time. */
+export type Slot = {
+  entry: Entry;
+  /** When it ran, for one that is over, else when it starts. */
+  at: number | undefined;
+  /** Whether it ran today and does not start again before tomorrow. */
+  isOver: boolean;
+};
+export type PartName = "today" | "tomorrow" | "ahead" | "often" | "fails" | "paused" | "checks";
 export type Part = {
+  name: PartName;
   heading: string;
-  entries: ReadonlyArray<Entry>;
+  slots: ReadonlyArray<Slot>;
   /** Shown only when asked for: agents' checks on work of their own. */
   isFolded: boolean;
 };
@@ -66,14 +76,15 @@ function entriesOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Entry> {
   ];
 }
 
-const PARTS = [
-  "Through the day",
-  "Every day",
-  "Some days",
-  "Coming up",
-  "When something fails",
-  "Agents’ own checks",
-] as const;
+const PARTS: ReadonlyArray<{ name: PartName; heading: string }> = [
+  { name: "today", heading: "Today" },
+  { name: "tomorrow", heading: "Tomorrow" },
+  { name: "ahead", heading: "Later" },
+  { name: "often", heading: "Through the day" },
+  { name: "fails", heading: "When something fails" },
+  { name: "paused", heading: "Paused" },
+  { name: "checks", heading: "Agents’ own checks" },
+];
 
 /** Whether a helper set a job for work of its own: it gave it no name, and it runs once or many times a day. */
 const isOwnCheck = ({ agent, row: { name, time } }: Job): boolean =>
@@ -81,56 +92,79 @@ const isOwnCheck = ({ agent, row: { name, time } }: Job): boolean =>
   agent.parentId !== undefined &&
   ("once" in time || ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES));
 
-function partOf(entry: Entry): (typeof PARTS)[number] {
-  if (entry.kind !== "job") {
-    return entry.kind === "watch" ? "When something fails" : "Coming up";
-  }
-  const { time } = entry.row;
-  if (isOwnCheck(entry)) {
-    return "Agents’ own checks";
-  }
-  if ("once" in time) {
-    return "Coming up";
-  }
-  if ("everyMinutes" in time) {
-    return time.everyMinutes < DAY_MINUTES
-      ? "Through the day"
-      : time.everyMinutes === DAY_MINUTES
-        ? "Every day"
-        : "Some days";
-  }
-  return time.days === undefined || time.days.length === 7 ? "Every day" : "Some days";
+const isOften = ({ time }: ScheduleRow): boolean =>
+  "everyMinutes" in time && time.everyMinutes < DAY_MINUTES;
+
+/** The start of a day on the reader's clock, so many days from now. */
+function startOf(now: number, days: number): number {
+  const today = new Date(now);
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime();
 }
 
-/** What puts entries in order: jobs that repeat keep their place whichever of them is next. */
-function orderOf(entry: Entry): number {
-  if (entry.kind !== "job") {
-    return (entry.kind === "later" ? entry.at : undefined) ?? Number.POSITIVE_INFINITY;
-  }
-  const { time, nextAt } = entry.row;
-  if ("once" in time) {
-    return nextAt;
-  }
-  if ("everyMinutes" in time && time.everyMinutes < DAY_MINUTES) {
-    return time.everyMinutes;
-  }
-  const next = new Date(nextAt);
-  return next.getHours() * 60 + next.getMinutes();
+/** The time of day of `at`, on the day of `now`. */
+function sameClock(at: number, now: number): number {
+  const [clockAt, day] = [new Date(at), new Date(now)];
+  day.setHours(clockAt.getHours(), clockAt.getMinutes(), 0, 0);
+  return day.getTime();
 }
 
-/** All that starts by itself: first what repeats, then what comes once. A thread at work on its own checks is in the list instead. */
+/** One that ran today stays where it was in the day, rather than move on to tomorrow. */
+function slotOf(entry: Entry, now: number): Slot {
+  if (entry.kind !== "job") {
+    return { entry, at: entry.kind === "later" ? entry.at : undefined, isOver: false };
+  }
+  const { row } = entry;
+  const { last, nextAt } = row;
+  const isOver =
+    !isOften(row) &&
+    last !== undefined &&
+    last.at >= startOf(now, 0) &&
+    nextAt >= startOf(now, 1) &&
+    row.isPaused !== true;
+  return isOver
+    ? { entry, at: Math.min(sameClock(nextAt, now), last.at), isOver }
+    : { entry, at: nextAt, isOver };
+}
+
+function partOf({ entry, at = Number.POSITIVE_INFINITY }: Slot, now: number): PartName {
+  if (entry.kind === "watch") {
+    return "fails";
+  }
+  if (entry.kind === "job") {
+    if (isOwnCheck(entry)) {
+      return "checks";
+    }
+    if (entry.row.isPaused === true) {
+      return "paused";
+    }
+    if (isOften(entry.row)) {
+      return "often";
+    }
+  }
+  return at < startOf(now, 1) ? "today" : at < startOf(now, 2) ? "tomorrow" : "ahead";
+}
+
+/** What puts entries in order: the time, but how often for those that keep changing places by that. */
+const orderOf = ({ entry, at = Number.POSITIVE_INFINITY }: Slot): number =>
+  entry.kind === "job" && "everyMinutes" in entry.row.time && isOften(entry.row)
+    ? entry.row.time.everyMinutes
+    : at;
+
+/** All that starts by itself: the day as it goes, the days after it, then what has no one time. A thread at work on its own checks is in the list instead. */
 export function timelineOf(agents: ReadonlyArray<AgentRow>, now: number): Array<Part> {
-  const parts = Map.groupBy(entriesOf(agents, now), partOf);
-  return PARTS.flatMap((heading) => {
-    const entries = parts
-      .get(heading)
+  const parts = Map.groupBy(
+    entriesOf(agents, now).map((entry) => slotOf(entry, now)),
+    (slot) => partOf(slot, now),
+  );
+  return PARTS.flatMap(({ name, heading }) => {
+    const slots = parts
+      .get(name)
       ?.toSorted(
         (a, b) =>
-          Math.sign(orderOf(a) - orderOf(b)) || titleOf(a).title.localeCompare(titleOf(b).title),
+          Math.sign(orderOf(a) - orderOf(b)) ||
+          titleOf(a.entry).title.localeCompare(titleOf(b.entry).title),
       );
-    return entries === undefined
-      ? []
-      : [{ heading, entries, isFolded: heading === "Agents’ own checks" }];
+    return slots === undefined ? [] : [{ name, heading, slots, isFolded: name === "checks" }];
   });
 }
 
@@ -153,8 +187,7 @@ export function titleOf(entry: Entry): Called {
     case "later":
       return {
         title: agent.name,
-        detail:
-          entry.at === undefined ? "You put it off until it has news" : "You put it off until then",
+        detail: entry.at === undefined ? "You put it off until it has news" : "You put it off",
       };
     case "watch":
       return { title: watchLabel(entry.url), detail: `Wakes ${agent.name}` };
@@ -172,45 +205,78 @@ export function titleOf(entry: Entry): Called {
 
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-/** When an entry starts, on the reader's clock, and the days that is true of where its heading doesn't say. */
-export function whenOf(entry: Entry, now: number): { time: string; days?: string } | undefined {
-  if (entry.kind === "watch") {
+/** When it is, as short as its place on the page allows: the time, or the day where that is a later one. */
+export function whenOf({ entry, at }: Slot, now: number): string | undefined {
+  if (at === undefined) {
     return undefined;
   }
-  if (entry.kind === "later") {
-    return entry.at === undefined
-      ? { time: "Later" }
-      : { time: clock.format(entry.at), days: dayName(entry.at, now) };
+  if (entry.kind === "job" && entry.row.isPaused === true) {
+    return isOften(entry.row) || "once" in entry.row.time ? undefined : clock.format(at);
   }
-  const { row } = entry;
-  if ("once" in row.time) {
-    return { time: clock.format(row.nextAt), days: dayName(row.nextAt, now) };
+  return at < startOf(now, 0) || isDaysAhead({ entry, at }, now)
+    ? (Math.abs(at - now) < WEEK_MS ? shortDay : date).format(at)
+    : clock.format(at);
+}
+
+// A week from now has today's weekday.
+const WEEK_MS = 6 * DAY_MINUTES * 60_000;
+
+const isDaysAhead = ({ entry, at }: Pick<Slot, "entry" | "at">, now: number): boolean =>
+  at !== undefined && at >= startOf(now, 2) && !(entry.kind === "job" && isOften(entry.row));
+
+/** What came of a run that is over. */
+function outcomeOf({ last }: ScheduleRow): string {
+  switch (last?.result) {
+    case "quiet":
+      return "Nothing new";
+    case "skipped":
+      return "Skipped, it was busy";
+    default:
+      return "Done";
   }
-  if ("everyMinutes" in row.time && row.time.everyMinutes < DAY_MINUTES) {
-    return { time: spanOf(row.time.everyMinutes).join(" ") };
+}
+
+/** The one line under an entry's name, and whether it says that something went wrong. */
+export function lineOf(slot: Slot, now: number): { text: string; isAmiss: boolean } | undefined {
+  const { entry, at, isOver } = slot;
+  const { title, detail } = titleOf(entry);
+  const isPaused = entry.kind === "job" && entry.row.isPaused === true;
+  const amiss = entry.kind === "job" ? amissWords(entry.row, now) : undefined;
+  if (amiss !== undefined) {
+    return { text: amiss, isAmiss: true };
   }
-  const often = oftenWords(row);
-  return {
-    time: clock.format(row.nextAt),
-    ...(often !== undefined && often !== "Every day" && { days: often }),
-  };
+  const [first, ...rest] = [
+    ...(isDaysAhead(slot, now) && !isPaused ? [clock.format(at)] : []),
+    ...(entry.kind === "job"
+      ? [
+          ...(isOver ? [outcomeOf(entry.row)] : []),
+          ...(!isOver && !isPaused && at !== undefined && at <= now ? ["Due now"] : []),
+          oftenWords(entry.row),
+        ]
+      : []),
+    ...(detail === title || isOver ? [] : [detail]),
+  ].filter((part) => part !== undefined);
+  return first === undefined
+    ? undefined
+    : {
+        text: [first, ...rest.map((part) => part.replace(/^(?:Every|Weekdays|You)\b/, lower))].join(
+          " · ",
+        ),
+        isAmiss: false,
+      };
+}
+
+const lower = (words: string) => words.toLowerCase();
+
+/** How long until `at`, for a countdown: "12 min", "1 h 14 min" or "5 h". */
+export function countdown(at: number, now: number): string {
+  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+  return hours === 0 ? `${rest} min` : rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
 const shortDay = new Intl.DateTimeFormat("en-GB", { weekday: "short" });
 const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-
-function dayName(at: number, now: number): string {
-  const today = new Date(now);
-  const startOf = (days: number) =>
-    new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime();
-  return at < startOf(1)
-    ? "Today"
-    : at < startOf(2)
-      ? "Tomorrow"
-      : at < startOf(7)
-        ? shortDay.format(at)
-        : date.format(at);
-}
 
 const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 // A Sunday.
