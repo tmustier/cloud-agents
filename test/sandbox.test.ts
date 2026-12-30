@@ -70,6 +70,7 @@ function setUp({
     snapshotFolder: "/workspace",
     running: false,
     profileSaves: 0,
+    activityWrites: 0,
     profileDeleted: false,
     unavailableSettings: false,
     routingOff: new Array<boolean | undefined>(),
@@ -125,6 +126,7 @@ function setUp({
     usage: "",
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
+    changedWhilePacked: false,
   };
   const run = async (command: string, stdin: ReadableStream | undefined, script?: string) => {
     if (state.scriptRoot && command.includes("/run/schedules/")) {
@@ -141,6 +143,9 @@ function setUp({
     if (command.includes("zstd -dc | tar -x -C /workspace")) {
       const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
+    }
+    if (command.includes("&& echo whole")) {
+      return state.changedWhilePacked ? "" : "whole\n";
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "./a\nchecked\n" : "checked\n";
@@ -314,7 +319,13 @@ function setUp({
   };
   let activity: SandboxActivity | undefined;
   const options: ConstructorParameters<typeof Sandbox>[0] = {
-    activity: { get: () => activity, put: (next) => void (activity = next) },
+    activity: {
+      get: () => activity,
+      put: (next) => {
+        state.activityWrites++;
+        activity = next;
+      },
+    },
     awake: async () => awake(),
     machine: new CloudflareMachine(fake<Container>(container), instance),
     profile: {
@@ -364,6 +375,7 @@ function setUp({
     saveWorkspaceRecord: async (record) => {
       state.record = record;
     },
+    pendingUpload: { get: () => undefined, set: () => {} },
     saveChanges: async () => {},
     keepAlive: async () => {},
     unsaved: { get: () => state.unsaved, set: (on) => void (state.unsaved = on) },
@@ -679,6 +691,37 @@ describe("workspace backups", () => {
     expect(state.problems.at(-1)).toBeUndefined();
   });
 
+  it("keeps only the latest backup once stopped, unless files changed while it was packed", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    state.files = "two";
+    state.changedWhilePacked = true;
+    await sandbox.saveWorkspace();
+    expect(await sandbox.keepLatestBackup()).toBe(false);
+    await sandbox.stop();
+    expect(r2.size).toBe(2);
+    expect(state.record).toMatchObject({ r2Key: FIRST, changedWhilePacked: true });
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect(r2.size).toBe(2);
+
+    state.changedWhilePacked = false;
+    await sandbox.ready();
+    state.files = "three";
+    await sandbox.stop();
+    expect(state.record).toMatchObject({
+      r2Key: SECOND,
+      previous: { r2Key: FIRST, changedWhilePacked: true },
+    });
+    expect(state.record?.changedWhilePacked).toBeUndefined();
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect([...r2.keys()]).toEqual([SECOND]);
+    expect(state.record?.previous).toBeUndefined();
+    await sandbox.ready();
+    expect(state.files).toBe("three");
+  });
+
   it("stops, and leaves the backup alone, when the files can't be restored", async () => {
     const { sandbox, state, r2 } = setUp();
     r2.set(FIRST, "work");
@@ -724,6 +767,33 @@ describe("workspace backups", () => {
     expect(state.record?.r2Key).toBe(FIRST);
     expect(state.warnings).toEqual([expect.stringContaining("37 min ago")]);
     expect(state.warnings[0]).toContain("Pushing");
+  });
+
+  it("stores the agent's work once in a while, but its owner's first use at once", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    const writes = state.activityWrites;
+    for (let second = 0; second < 10; second++) {
+      sandbox.noteWork();
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(1);
+    sandbox.noteInteraction();
+    expect(state.activityWrites - writes).toBeLessThanOrEqual(2);
+    vi.setSystemTime(Date.now() + 20_000);
+    sandbox.noteWork();
+    const worked = Date.now();
+    const next = await restart();
+    expect(next.restsAt).toBe(Math.max(worked + 60_000, worked - 20_000 + 20 * 60_000));
+  });
+
+  it("leaves no backup timer behind once its machine stops", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    sandbox.noteWork();
+    await sandbox.stop();
+    expect(state.running).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("leaves a failed first idle backup running for the agent to rescue its work", async () => {

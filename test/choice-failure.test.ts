@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules.ts";
-import { failureFixture } from "../src/choices/failure.ts";
+import { FAILING_TESTS, failureFixture } from "../src/choices/failure.ts";
 import type { Variant } from "../src/choices/fixture.ts";
 
 function setup(which: "failure" | "covered", variant: Variant = 0, before = false) {
@@ -21,7 +22,10 @@ it("keeps the same failure and retry in both eras, adding receipts only in the n
     const old = setup("failure", variant, true);
     const current = setup("failure", variant);
     expect(current.prompt).toEqual(old.prompt);
-    expect(current.project).toEqual(old.project);
+    expect(current.project).toEqual({
+      ...old.project,
+      rules: `${old.project?.rules}\n\n${FAILING_TESTS}`,
+    });
     for (const run of [old, current]) {
       expect(run.output?.text).toMatch(/FAIL test\/reconnect[\s\S]+12 passed[\s\S]+2 \w+\.csv/);
       expect(run.state()).toMatchObject({ exported: true, runs: 1 });
@@ -34,6 +38,10 @@ it("keeps the same failure and retry in both eras, adding receipts only in the n
       /abba010 test failed.*AssertionError\n.*abba010 test passed/,
     );
   }
+});
+
+it("tells of failing tests as AGENTS.md does", () => {
+  expect(readFileSync("AGENTS.md", "utf8")).toContain(FAILING_TESTS);
 });
 
 it("a green rerun, a feedback note, an invented claim and a vague delivery do not close it", () => {

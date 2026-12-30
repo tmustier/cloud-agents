@@ -108,6 +108,7 @@ import { addedSince, archiveEnds } from "./archive";
 import {
   markPageStartsByRequestId,
   PAGE_STARTS_MARKED,
+  withEarlierBackups,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -631,6 +632,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "asked_at", "INTEGER");
       ensureColumn("agents", "project", "TEXT");
       ensureColumn("agents", "backups_deleted_at", "INTEGER");
+      ensureColumn("agents", "backups_thinned_at", "INTEGER");
       ensureColumn("agents", "started_in", "TEXT");
       if (this.ctx.storage.kv.get(PAGE_STARTS_MARKED) !== true) {
         this.ctx.storage.transactionSync(() => {
@@ -3780,6 +3782,16 @@ export class Control extends DurableObject<Env> {
         if (await agent.deleteBackups()) {
           this.ctx.storage.sql.exec(
             "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
+            Date.now(),
+            owner,
+            id,
+          );
+        }
+      }
+      for (const id of withEarlierBackups(this.ctx.storage.sql, owner, Date.now())) {
+        if (await exports.Agent.getByName(id).keepLatestBackup()) {
+          this.ctx.storage.sql.exec(
+            "UPDATE agents SET backups_thinned_at = ? WHERE owner = ? AND id = ?",
             Date.now(),
             owner,
             id,

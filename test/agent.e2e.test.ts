@@ -190,6 +190,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const { worker: workerName, apiToken, secretsFile } = copy;
   let workerUrl = "";
   let deployed = false;
+  let revision = "";
   /** Agents from earlier runs on a kept copy, whose sandboxes those runs stopped. */
   let earlier = new Set<string>();
   /** A model sign-in, which only tests that start agents wait for. */
@@ -509,7 +510,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
   async function runningToken(id: string, check: typeof expect) {
-    const shell = terminal(id, check);
+    const shell = await terminal(id, check);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -536,7 +537,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
     const agentId = started.json["id"];
     check((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
-    const first = terminal(agentId, check);
+    const first = await terminal(agentId, check);
     try {
       await first.see('{"type":"live"}');
       first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
@@ -550,10 +551,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
   }
 
   async function findShell(agentId: string, check: typeof expect) {
-    const second = terminal(agentId, check);
+    const second = await terminal(agentId, check);
     try {
-      await second.see("30 100");
       await second.see('{"type":"live"}');
+      check(second.output(), `Terminal ${agentId} replay`).toContain("30 100");
       second.type("echo again-$X; exit 3\r");
       await second.see("again-kept42");
       await second.see('{"type":"exit","code":3}');
@@ -578,9 +579,6 @@ describe.concurrent("ephemeral deployment e2e", () => {
       'until next=$(follower) && [ "$next" != "$first" ]; do sleep 1; done',
       "echo lasted:$token follower:$next",
     ].join("; ");
-    const shell = leaveShell(check);
-    // Awaited below, after the other agents have started.
-    shell.catch(() => {});
     const [command, script] = await Promise.all([
       startNamed(
         "deploy-command",
@@ -601,16 +599,15 @@ describe.concurrent("ephemeral deployment e2e", () => {
       { timeout: 120_000, interval: POLL_MS },
     );
     expect((await api("POST", path, { run })).status).toBe(200);
-    const [commandToken, scriptToken, shellAgent] = await Promise.all([
+    const [commandToken, scriptToken] = await Promise.all([
       runningToken(command, check),
       runningToken(script, check),
-      shell,
     ]);
-    return { command, commandToken, script, scriptToken, shellAgent };
+    return { command, commandToken, script, scriptToken };
   }
 
   let interruption: ReturnType<typeof prepareInterruption> | undefined;
-  /** Starts the work early, beside the other tests, so that the deploy alone has to wait for them. */
+  /** Starts the work early, beside the other tests, while the idle shell waits until just before the deploy. */
   const prepared = (check: typeof expect) =>
     (interruption ??= startedBy.exit(() => prepareInterruption(check)));
 
@@ -619,7 +616,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     deployed = true;
     phase(`deploying ${copy.kept ? "to the copy this checkout keeps," : ""} ${workerName}`);
-    const revision = deploy(cfToken);
+    revision = deploy(cfToken);
     phase("deployed");
     await waitUntilReady(revision, 1);
     phase("answering");
@@ -1667,7 +1664,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      let shell = terminal(id, expect);
+      let shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         shell.type(
@@ -1695,7 +1692,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         expect(await api("POST", `/agents/${id}/stop-sandbox`)).toMatchObject({ status: 200 });
         shell.close();
         expect((await api("GET", `/agents/${id}`)).json).toMatchObject({ sandbox: false });
-        shell = terminal(id, expect);
+        shell = await terminal(id, expect);
         await shell.see('{"type":"live"}');
         shell.type(
           "test ! -e /tmp/ballast && grep -qx after revision && sha256sum -c checksum && echo restore-''ok\r",
@@ -1731,7 +1728,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       { timeout: 50_000, interval: POLL_MS },
     );
     // What it writes after the backup is lost with the machine, which crashes while the agent waits.
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     await shell.see('{"type":"live"}');
     shell.type(
       "echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\r",
@@ -1749,7 +1746,28 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).toMatch(/^heron$/m);
   });
 
-  function terminal(agentId: string, check: typeof expect) {
+  // Cloudflare can still start this agent on the previous deployment after /revision reports the new one.
+  // Its sockets close with 1006 when the agent switches, even before the shell has sent its first frame.
+  async function waitForAgentCode(agentId: string, check: typeof expect) {
+    let waiting = false;
+    await check
+      .poll(
+        async () => {
+          const { json } = await api("GET", `/agents/${agentId}/snapshot`);
+          const running = isJsonObject(json) ? json["revision"] : undefined;
+          if (!waiting && running !== revision) {
+            phase(`agent ${agentId} is on ${String(running)}, waiting for ${revision}`);
+            waiting = true;
+          }
+          return running;
+        },
+        { timeout: START_MS, interval: POLL_MS },
+      )
+      .toBe(revision);
+  }
+
+  async function terminal(agentId: string, check: typeof expect) {
+    await waitForAgentCode(agentId, check);
     const socket = openAuthenticatedWebSocket(
       `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
       apiToken,
@@ -1843,7 +1861,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      const shell = terminal(id, expect);
+      const shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         const [file, run] =
@@ -1873,7 +1891,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Could not start sandbox: ${started.status}`);
     }
     const id = started.json["id"];
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -1903,7 +1921,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Could not start sandbox: ${started.status}`);
     }
     const id = started.json["id"];
-    const shell = terminal(id, expect);
+    const shell = await terminal(id, expect);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -1936,7 +1954,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      const shell = terminal(id, expect);
+      const shell = await terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         shell.type(
@@ -2069,6 +2087,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
+    await waitForAgentCode(agentId, expect);
     expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
@@ -2099,7 +2118,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       expect(Number(picture?.["size"])).toBeGreaterThan(1000);
     }, poll);
 
-    const shell = terminal(agentId, expect);
+    const shell = await terminal(agentId, expect);
     const control = openAuthenticatedWebSocket(
       `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/control`,
       apiToken,
@@ -2626,7 +2645,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   });
 
   it(
-    "starts a lasting command, a scheduled script and a terminal's shell for a deploy to interrupt",
+    "starts a lasting command and a scheduled script for a deploy to interrupt",
     { tags: "redeploy" },
     async ({ expect }) => {
       await prepared(expect);
@@ -2639,10 +2658,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     "finishes the work a deploy interrupts, and keeps a terminal's shell for the next connection",
     { tags: "redeploy", concurrent: false },
     async ({ expect }) => {
-      const { command, commandToken, script, scriptToken, shellAgent } = await prepared(expect);
+      const { command, commandToken, script, scriptToken } = await prepared(expect);
       expect(await resultsOf(command)).not.toContain("lasted:");
+      const shellAgent = await leaveShell(expect);
       phase("redeploying");
-      deploy(resolveCloudflareToken(), {
+      revision = deploy(resolveCloudflareToken(), {
         E2E_TIME_ZONE:
           process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
       });
@@ -2652,7 +2672,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         return result.includes(`lasted:${commandToken}`) ? result : undefined;
       }, resumeWait);
       phase("the command lasted");
-      // The new code has reached objects by now.
       const kept = findShell(shellAgent, expect);
       kept.catch(() => {});
       const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
@@ -2663,7 +2682,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         [command, commandToken],
         [script, scriptToken],
       ] as const) {
-        const shell = terminal(agent, expect);
+        const shell = await terminal(agent, expect);
         try {
           await shell.see('{"type":"live"}');
           shell.type("touch /tmp/resumed && echo shell-''resumed:$token; exit\r");

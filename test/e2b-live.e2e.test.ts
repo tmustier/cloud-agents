@@ -106,6 +106,7 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     saveWorkspaceRecord: async (r) => {
       saved = r;
     },
+    pendingUpload: { get: () => undefined, set: () => {} },
     saveChanges: async () => {},
     keepAlive: async () => {},
     unsaved: mark(),
