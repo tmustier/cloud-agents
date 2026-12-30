@@ -2,10 +2,12 @@ import { always, eventually } from "@antithesishq/bombadil";
 import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
-import { back, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { back, forward, reload, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
+import { links, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
 import { followFrames } from "./frames.ts";
-import { resultOf } from "./press.ts";
+import { isFingerPress, resultOf } from "./press.ts";
 import type { Press } from "./press.ts";
 
 export * from "@antithesishq/bombadil/browser/defaults/properties";
@@ -159,10 +161,17 @@ const fingerPress = registerCustomAction(
       isMoot,
       address: location.href,
       observed: false,
+      pushes: 0,
       plus: isPlus ? button : undefined,
       menu: isMenuTap ? { wasOpen: wasMenuOpen } : undefined,
     };
     window.lastPress = pressed;
+    const count = (event: Event) => {
+      if ("navigationType" in event && event.navigationType === "push") {
+        pressed.pushes++;
+      }
+    };
+    window.navigation.addEventListener("currententrychange", count);
     touch("pointerdown", x, y);
     for (const part of [0.25, 0.5, 0.75, 1]) {
       await new Promise((resolve) => {
@@ -204,6 +213,7 @@ const fingerPress = registerCustomAction(
         setTimeout(resolve, 30);
       });
     }
+    window.navigation.removeEventListener("currententrychange", count);
     labels.disconnect();
     pressed.observed = heard();
   },
@@ -232,6 +242,18 @@ const SLIDES = [
 /** Sliding from the + shows the projects, so it has to tell that from a press that slid. A slide anywhere else is a scroll. */
 const STILL = SLIDES.slice(0, 1);
 const MENU_TAPS = SLIDES.slice(0, 2);
+
+const tried = new Set<string>();
+const fresh: ActionGenerator<ActionTemplate> = actions(() => {
+  const previous = press.current;
+  if (previous !== null) {
+    tried.add(`${previous.where.split(" at ")[0]}: ${previous.label}`);
+  }
+  const [here] = visit.current.path.split("#");
+  return pressable.current
+    .filter(({ label }) => !tried.has(`${here}: ${label}`))
+    .map(({ label, which }) => fingerPress(label, which, 0.5, 0.5, 0, 0));
+});
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>
   pressable.current.flatMap(({ label, which, isPlus, isMenu }) =>
@@ -279,9 +301,23 @@ const fingerWrite = registerCustomAction("FingerWrite", (document, _window, whic
   return Promise.resolve();
 });
 
+const writeWords = registerCustomAction(
+  "WriteWords",
+  async (document, _window, which: number, text: string) => {
+    const field = document.querySelectorAll<HTMLElement>(WRITTEN)[which];
+    if (field !== undefined && isReachable(field)) {
+      field.focus({ preventScroll: true });
+      if (field === document.activeElement) {
+        document.execCommand("insertText", false, text);
+        await new Promise(requestAnimationFrame);
+      }
+    }
+  },
+);
+
 const writable = extract(({ document }) =>
   [...document.querySelectorAll<HTMLElement>(WRITTEN)].flatMap((field, which) =>
-    isReachable(field) && field !== document.activeElement ? [which] : [],
+    isReachable(field) && !field.matches(":disabled, [readonly], .keyboard-hold") ? [which] : [],
   ),
 );
 
@@ -314,7 +350,11 @@ const rest = registerCustomAction("Rest", async () => {
 });
 
 const writing: ActionGenerator<ActionTemplate> = actions(() =>
-  writable.current.map((which) => fingerWrite(which)),
+  writable.current.flatMap((which) => [
+    fingerWrite(which),
+    writeWords(which, "rain"),
+    writeWords(which, " café 🦦"),
+  ]),
 );
 
 const opening = extract(
@@ -343,14 +383,32 @@ export const aDialogLetsGo = always(
   eventually(() => retiring.current === null || pressable.current.length > 0).within(1, "seconds"),
 );
 
+const upright = extract(({ window }) =>
+  window.matchMedia("(pointer: coarse)").matches ? window.innerHeight > window.innerWidth : null,
+);
+const turn: ActionGenerator<ActionTemplate> = actions(() => {
+  if (upright.current === null) {
+    return [];
+  }
+  return [
+    { SetViewport: upright.current ? { width: 874, height: 402 } : { width: 402, height: 812 } },
+  ];
+});
+
+// agent-default (not a user rule): 2026-12-30 — favour untried controls over repeats; leave time between expensive reloads.
 export const useThePage = weighted([
-  [8, presses],
-  [2, scroll],
-  [2, swipes],
-  [1, interruptions],
-  [1, writing],
-  [1, actions(() => [rest()])],
-  [1, back],
+  [12, presses],
+  [20, fresh],
+  [5, links],
+  [5, scroll],
+  [5, swipes],
+  [2, interruptions],
+  [4, writing],
+  [2, actions(() => [rest()])],
+  [5, back],
+  [2, forward],
+  [2, turn],
+  [1, reload],
   [
     1,
     actions(() =>
@@ -360,6 +418,22 @@ export const useThePage = weighted([
     ),
   ],
 ]);
+
+const mismatch = extract(({ document }) => wrongScreen(document));
+const stuck = extract(({ document, window }) => noWayOut(document, window));
+const behind = extract(({ document }) => strandedFocus(document));
+
+// agent-default (not a user rule): 2026-12-30 — let slides, modal exits and route loads finish, as for a retiring dialog.
+const SETTLE_SECONDS = 1;
+export const theScreenMatchesItsAddress = always(
+  eventually(() => mismatch.current === null).within(SETTLE_SECONDS, "seconds"),
+);
+export const thereIsAWayBack = always(
+  eventually(() => stuck.current === null).within(SETTLE_SECONDS, "seconds"),
+);
+export const focusIsNotBehindADialog = always(
+  eventually(() => behind.current === null).within(SETTLE_SECONDS, "seconds"),
+);
 
 const hiddenModal = extract(({ document }) =>
   [...document.querySelectorAll("dialog:modal")].flatMap((dialog) =>
@@ -380,6 +454,13 @@ const press = extract(({ document, lastAction, window }) =>
     document.querySelector<HTMLElement>("main")?.dataset["menu"] === "open",
   ),
 );
+
+const extraEntries = extract(({ lastAction, window }) => {
+  return isFingerPress(lastAction) ? (window.lastPress?.pushes ?? 0) : 0;
+});
+
+/** A single press adding two history entries strands Back on the screen it just left. */
+export const aPressAddsAtMostOneStep = always(() => extraEntries.current <= 1);
 
 /** Thomas, 28 December 2026: "the + to create chat button is not working (hit box)?" */
 export const plusStartsAnAgent = always(() => (press.current?.plusLedTo ?? "/new") === "/new");
@@ -421,13 +502,18 @@ const covered = extract(({ document, window }) => {
       isMoving ||= up.getAnimations().length > 0;
     }
     const hit = document.elementFromPoint(x, y);
-    // Above a phone's keyboard a notice that comes and goes reaches the middle of what little is left.
     const isPassing = one.matches(".scroll") && hit?.closest(".toast") !== null;
+    const besideArrow =
+      one.matches(".scroll") &&
+      hit !== null &&
+      hit.closest(".to-end[data-visible]") !== null &&
+      [x - width / 4, x + width / 4].every((at) => one.contains(document.elementFromPoint(at, y)));
     return !isShown ||
       isPushedOut ||
       isBehind ||
       isMoving ||
       isPassing ||
+      besideArrow ||
       hit === null ||
       one.contains(hit)
       ? []

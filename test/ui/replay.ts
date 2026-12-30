@@ -1,5 +1,5 @@
 import type { Tree } from "@antithesishq/bombadil/actions";
-import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/browser";
+import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { useThePage } from "./page.rules.ts";
 import { isFingerPress } from "./press.ts";
@@ -12,8 +12,15 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
         return action;
       }
     }
-  } else if (tree.value === "Back" && step === "Going back") {
+  } else if (
+    (tree.value === "Back" && step === "Going back") ||
+    (tree.value === "Forward" && step === "Going forward") ||
+    (tree.value === "Reload" && (step === "Reload" || step === "Reloading page"))
+  ) {
     return tree.value;
+  } else if (typeof tree.value === "object" && "SetViewport" in tree.value) {
+    const { width, height } = tree.value.SetViewport;
+    return step === `Setting viewport to ${width}x${height}` ? tree.value : undefined;
   } else if (typeof tree.value === "object" && "Custom" in tree.value) {
     const { name, args } = tree.value.Custom;
     if (
@@ -26,6 +33,16 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
   return undefined;
 }
 
+const complete = registerCustomAction("ReplayComplete", () => Promise.resolve());
+
+/** A saved trace can include the waits and end marker of a --press sequence. */
+export function recorded() {
+  return weighted([
+    [1, useThePage],
+    [1, actions(() => ["Wait", complete()])],
+  ]);
+}
+
 /** Exact actions from a log, or the first available tap with a given label, in order. */
 export function replay(steps: ReadonlyArray<string>) {
   const pressed = extract(({ lastAction, window }) => ({
@@ -34,7 +51,6 @@ export function replay(steps: ReadonlyArray<string>) {
     landed: window.lastPress !== undefined,
     documentStarted: window.performance.timeOrigin,
   }));
-  const complete = registerCustomAction("ReplayComplete", () => Promise.resolve());
   let next = 0;
   let previousDocument: number | undefined;
   return actions(() => {

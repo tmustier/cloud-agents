@@ -9,6 +9,7 @@ const back = {
   address: here.href,
   observed: false,
   isMoot: false,
+  pushes: 0,
 };
 
 it("counts a Back that takes effect between the press check and the snapshot", () => {

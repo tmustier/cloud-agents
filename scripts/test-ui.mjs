@@ -10,7 +10,9 @@ import { basename, join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { SCREENS } from "../test/ui/screens.ts";
 
+const compare = (a, b) => a.localeCompare(b);
 const root = join(import.meta.dirname, "..");
 const {
   values: { reproduce, at, press, walk: seed },
@@ -86,13 +88,13 @@ if (start.origin !== url) {
   throw new Error("--at needs a page in the preview, such as /a/patches");
 }
 const rules = join(root, "test/ui/page.rules.ts");
-const spec = press.length === 0 ? rules : join(run, "replay.ts");
-if (press.length > 0) {
+const spec = press.length === 0 && reproduce === undefined ? rules : join(run, "replay.ts");
+if (spec !== rules) {
   writeFileSync(
     spec,
     `export * from ${JSON.stringify(rules)};
-     import { replay } from ${JSON.stringify(join(root, "test/ui/replay.ts"))};
-     export const useThePage = replay(${JSON.stringify(press)});`,
+     import { replay, recorded } from ${JSON.stringify(join(root, "test/ui/replay.ts"))};
+     export const useThePage = ${reproduce === undefined ? `replay(${JSON.stringify(press)})` : "recorded()"};`,
   );
 }
 const bombadil = join(root, "node_modules/.bin/bombadil");
@@ -118,6 +120,8 @@ const ACTION = /^\d+:\d\d\.\d{3} /;
 const recent = [];
 const broken = new Map();
 let count = 0;
+const delays = new Map();
+const details = existsSync(trace) ? await coverage() : undefined;
 const [steps] = said.split("\nTest finished after ");
 for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   const text = block.trim();
@@ -130,8 +134,11 @@ for (const block of steps.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   if (rule === undefined) {
     continue;
   }
-  const found = /however at [\d:.]+:\s*([\s\S]*)$/.exec(text)?.[1]?.trim() ?? text;
-  const key = `${rule}\n${found}`;
+  const late = text.includes("was never true before");
+  const found = late
+    ? (delays.get(rule) ?? text)
+    : (/however at [\d:.]+:\s*([\s\S]*)$/.exec(text)?.[1]?.trim() ?? text);
+  const key = late ? rule : `${rule}\n${found}`;
   broken.set(key, broken.get(key) ?? { rule, found, by: recent.slice(-LAST_ACTIONS) });
 }
 if (press.length > 0) {
@@ -180,6 +187,9 @@ if (failed) {
   console.log(`UI evidence: ${basename(run)}/output.log`);
 }
 if (existsSync(trace)) {
+  if (details !== undefined) {
+    showCoverage(details);
+  }
   console.log(`Look at each step: npx bombadil browser inspect ${saved}`);
   console.log(replay);
 }
@@ -187,3 +197,89 @@ if (failed) {
   process.exitCode = 1;
 }
 page.kill();
+
+/** Read the trace after the run: keeping a running score on the page would change the state Bombadil explores. */
+async function coverage() {
+  const screens = new Set();
+  const paths = new Set();
+  const states = new Set();
+  const seen = new Set();
+  const pressed = new Set();
+  const actions = new Map();
+  const reading = spawn(bombadil, ["trace", "--json", trace], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const ended = once(reading, "close");
+  for await (const line of createInterface({ input: reading.stdout })) {
+    const { metadata } = JSON.parse(line);
+    if (!metadata) {
+      continue;
+    }
+    const cells = Object.fromEntries(metadata.snapshots.map(({ name, value }) => [name, value]));
+    for (const { name } of metadata.violations) {
+      const field = {
+        theScreenMatchesItsAddress: "mismatch",
+        thereIsAWayBack: "stuck",
+        focusIsNotBehindADialog: "behind",
+        aDialogLetsGo: "retiring",
+      }[name];
+      if (field !== undefined && typeof cells[field] === "string" && !delays.has(name)) {
+        delays.set(name, cells[field]);
+      }
+    }
+    const { visit, press, pressable, abstractLocation, lastAction } = cells;
+    if (lastAction) {
+      const name =
+        typeof lastAction === "string"
+          ? lastAction
+          : (lastAction.Custom?.name ?? Object.keys(lastAction)[0]);
+      actions.set(name, (actions.get(name) ?? 0) + 1);
+    }
+    const path = visit?.path.split("#")[0] ?? abstractLocation?.pathname;
+    if (path === undefined) {
+      continue;
+    }
+    paths.add(path);
+    for (const name of visit?.screens ?? []) {
+      screens.add(name);
+    }
+    for (const state of visit?.states ?? []) {
+      states.add(state);
+    }
+    for (const { label } of pressable ?? []) {
+      seen.add(`${path}: ${label}`);
+    }
+    if (press) {
+      pressed.add(`${press.where.split(" at ")[0]}: ${press.label}`);
+    }
+  }
+  const [exit] = await ended;
+  if (exit !== 0) {
+    console.warn(`Could not read the trace: exit ${exit}`);
+    return;
+  }
+  const missed = SCREENS.map(({ name }) => name).filter((name) => !screens.has(name));
+  const untouched = [...seen].filter((one) => !pressed.has(one));
+  return {
+    paths: [...paths].sort(compare),
+    screens: [...screens].sort(compare),
+    missed,
+    states: [...states].sort(compare),
+    actions: Object.fromEntries(actions),
+    pressed: [...pressed].sort(compare),
+    untouched: untouched.sort(compare),
+  };
+}
+
+function showCoverage(details) {
+  const { missed, untouched, paths, screens, pressed } = details;
+  const report = join(folder, "coverage.json");
+  writeFileSync(report, JSON.stringify(details, null, 2) + "\n");
+  console.log(
+    `${screens.length}/${SCREENS.length} sample screens, ${paths.length} paths. Pressed ${pressed.length} distinct labels by path; ${untouched.length} seen but not pressed. ${details.states.join(", ")}.`,
+  );
+  if (missed.length > 0) {
+    console.log(`Not reached: ${missed.join("; ")}.`);
+  }
+  console.log(`Coverage: ${report}`);
+}

@@ -5,6 +5,7 @@ export type Press = {
   where: string;
   address: string;
   observed: boolean;
+  pushes: number;
   isMoot: boolean;
   plus?: { ariaExpanded: string | null };
   menu?: { wasOpen: boolean };
