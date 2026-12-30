@@ -54,6 +54,8 @@ import {
   useNotificationPresses,
   useNotificationsWhileSignedIn,
 } from "./notifications.tsx";
+import { note } from "./note.ts";
+import { followRecording } from "./recording.ts";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette, useListNeeded } from "./palette.tsx";
 import { ignoreRounds, stirClouds } from "./stirring.ts";
@@ -341,8 +343,7 @@ function Page() {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  const place = route.id ?? `${route.path} ${route.project ?? ""}`;
-  useEffect(() => liveCall.arrive(place), [place]);
+  useLayoutEffect(() => liveCall.arrived(), [route.id]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
     problem?.signedOut === true,
@@ -396,7 +397,7 @@ function Page() {
     setFocusAt(undefined);
   }
   const isReady = agents !== undefined || problem !== undefined;
-  const listNeeded = useListNeeded(!narrow || (under === "threads" && isReady));
+  const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
   const isOver = shown === undefined;
   const isInside = shown !== "threads";
   useOpening(isReady);
@@ -497,7 +498,7 @@ function Page() {
             <MenuCloud needs={items.length} onPress={menu.toggle} />
           </>
         )}
-        {listNeeded && (
+        {(keepList || under === "threads") && (
           <AgentList
             agents={agents}
             approvals={approvals}
@@ -589,6 +590,7 @@ sendWhatWaits();
 keepShell();
 ignoreRounds();
 stirClouds();
+followRecording();
 
 resizeAboveKeyboard();
 focusInPlace();
@@ -599,7 +601,8 @@ if (window.visualViewport !== null) {
 const root = document.querySelector("#root");
 if (root !== null) {
   createRoot(root, {
-    onUncaughtError: (error) => {
+    onUncaughtError: (error, { componentStack }) => {
+      note("page broke", { error: String(error), under: componentStack?.slice(0, 1500) ?? null });
       reportError(error);
       void loadNewest();
     },

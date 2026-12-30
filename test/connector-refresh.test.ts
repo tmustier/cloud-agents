@@ -94,11 +94,13 @@ it("allows a queued call to recover when the first refresh fails", async () => {
   expect(refresh).toHaveBeenCalledTimes(2);
 });
 
-it("returns a readable 401 if the connection goes away before the refresh", async () => {
+it("says which connection to sign in to when it gets no other token", async () => {
   const { send, refresh } = calls();
   refresh.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", async () => new Response("connect again", { status: 401 }));
   const response = await send("a");
   expect(response.status).toBe(401);
-  expect(await response.text()).toBe("connect again");
+  expect(await response.text()).toContain(
+    "calendar isn't signed in, or the service ended the sign-in.",
+  );
 });

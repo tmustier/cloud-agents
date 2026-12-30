@@ -2,7 +2,7 @@
 
 ## Summary
 
-Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open the menu on a phone, or look below the list on a wide screen, then “Settings”. The index has three groups: Connections, Secrets and Your details; Projects, Chrome profiles and Members; Notifications, Voice and Platform keys. “Record how the app runs” and “Signed in as” with the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
 The nine parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
@@ -55,6 +55,14 @@ A successful save normally closes that row and refreshes its data and count. A r
 
 Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
 
+## Record how the app runs
+
+A switch below the parts, for the reader’s account on all their devices. On, the page records what happens in it: each visit and device, places opened and how long they took, taps and swipes, the keyboard and the space it leaves, slow frames and answers, failed requests and errors. What looks wrong is recorded with the whole layout: a keyboard reported as high as the screen, a page that jumps while writing, a box out of sight, a press without effect. It holds no text, no label and no name, only that someone wrote, how many keys and how smoothly. Elements are named by tag, class and position.
+
+The page only adds to a list while a finger or a key is at work, and sends it half a minute later, three seconds after something odd, or as the app is put away. Without a connection it keeps the newest and sends them on the next visit. The reader’s agents find it for 30 days as `app_events` with `sessions_sql`. It is on for the deployment’s owner and off for other members until they turn it on. Off, the recorder’s code is not even loaded.
+
+Source: `web/recorder.ts`, `web/recording.ts`, `web/settings-recording.tsx`, `src/app-events.ts`, `src/sessions.ts`.
+
 ## The parts
 
 ### Models
@@ -79,9 +87,9 @@ Other rows show the app, account if named, and access (“Read only”, “Asks 
 - “Add app” opens the directory. Depending on the service, sign in, enter an API key or supply app details. Normal browser sign-in takes over this tab. Success returns to Connections and can show “*Service* is connected. New agents can use it.” A home-screen app can take a separate browser path.
 - “Add MCP server” asks for the name, HTTPS address, description, authentication and access. A key-based server is registered before its key is set. A failure to **start** OAuth removes the new registration and leaves the form with its error. Leaving after reaching the provider can instead leave a row waiting for sign-in.
 
-“Connecting…” is checked again every two seconds. Open [“Couldn’t connect”](../pictures/current/failed-connection.png) for the cause, if known. A refused sign-in offers “Sign in again” and starts the provider’s flow. A rejected key opens the key field. “Try again” is for temporary failures such as a timeout, rate limit or unavailable service. An unknown cause gets no extra explanation. The page and `cloud-agents connectors` do not repeat the provider’s raw response. “Remove” on an unfinished connection acts immediately.
+“Connecting…” is checked again every two seconds. Open [“Couldn’t connect”](../pictures/current/failed-connection.png) for the cause, if known. A refused sign-in, or one that the service has ended since, says “Sign in again” in its row and starts the provider’s flow. One that was never finished says “Sign in”, and that agents can’t use it yet. One that failed for want of an answer is tried again by itself when the page or an agent looks at it, at most every five minutes. A rejected key opens the key field. “Try again” is for temporary failures such as a timeout, rate limit or unavailable service. An unknown cause gets no extra explanation. The page and `cloud-agents connectors` do not repeat the provider’s raw response. “Remove” on an unfinished connection acts immediately.
 
-Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/connector-policy.ts`, `src/connectors.ts`, `src/index.ts`.
+Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/connector-policy.ts`, `src/connection-problems.ts`, `src/connectors.ts`, `src/index.ts`.
 
 ### Secrets
 

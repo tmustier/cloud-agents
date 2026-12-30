@@ -557,8 +557,62 @@ it("reads object and resource names once for a full account refresh", async () =
       return sql.exec(query, ...bindings);
     },
   });
-  await book.read(cloudflare(twoObjectsOfA1(10)).ask, "acct", AGENTS, NOW);
+  const date = "2026-12-25";
+  const { ask } = cloudflare({
+    ...twoObjectsOfA1(10, [
+      {
+        dimensions: { date, objectId: "o-job", name: "ada:nightly", namespaceId: "abc" },
+        sum: { duration: 0 },
+      },
+    ]),
+    containersUsageAdaptiveGroups: [
+      container(date, "o-job", 1, 100),
+      container("2026-12-26", "o-job", 1, 100),
+    ],
+  });
+  await book.read(ask, "acct", AGENTS, NOW);
   for (const table of ["cloudflare_objects", "cloudflare_owned"]) {
     expect(reads.filter((query) => query.includes(`FROM ${table}`))).toHaveLength(1);
   }
+});
+
+it("charges a test copy created while the container readings are in flight to its agent", async () => {
+  const book = ledger();
+  const date = "2026-12-25";
+  const { ask } = cloudflare({
+    durableObjectsPeriodicGroups: [
+      {
+        dimensions: { date, objectId: "o-job", name: "ada:nightly", namespaceId: "abc" },
+        sum: { duration: 0 },
+      },
+    ],
+    containersUsageAdaptiveGroups: [
+      {
+        dimensions: { date, instanceId: "o-job", applicationId: "abc" },
+        sum: { cpuTimeSec: 60_000 },
+      },
+    ],
+  });
+  const requested = Promise.withResolvers<void>();
+  const deployed = Promise.withResolvers<void>();
+  const reading = book.read(
+    async (query) => {
+      if (query.query.includes("containersUsageAdaptiveGroups")) {
+        requested.resolve();
+        await deployed.promise;
+      }
+      return ask(query);
+    },
+    "acct",
+    AGENTS,
+    NOW,
+  );
+  await requested.promise;
+  book.resources.noteDeploy("a1", COPY);
+  book.resources.own("namespace:abc", COPY);
+  deployed.resolve();
+  await reading;
+  const { rows } = book.bill("ada", "2026-12", NO_BUILDS);
+  expect(rows).toMatchObject([{ product: "testCopies", agentId: "a1" }]);
+  expect(rows[0]?.cost).toBeCloseTo(0.75);
 });

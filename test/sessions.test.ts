@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { parseAppBatch } from "../src/app-events.ts";
 import type { AgentRecord } from "../src/protocol.ts";
 import { asTable, parseQueryResult } from "../src/session-query.ts";
 import { rowsOf, SessionStore } from "../src/sessions.ts";
@@ -404,4 +405,38 @@ it("reads just the user's turns for a history of prompts", () => {
     )
     .toArray();
   expect(plan[0]?.detail).toContain("messages_user");
+});
+
+const batchOf = (events: Array<unknown>, more = {}) =>
+  parseAppBatch(
+    JSON.stringify({ visit: "v1", n: 0, device: "ios-1", build: "page.js", events, ...more }),
+  );
+
+describe("what happened in the page", () => {
+  it("keeps a batch once, a row for each event, for 30 days", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    const batch = batchOf([
+      [1000, "odd", "/new", { what: "keyboard as high as the screen", left: -62 }],
+      [1001, "put away", "/new"],
+    ]);
+    if (batch === undefined) {
+      throw new Error("The batch was not read");
+    }
+    store.addAppBatch(batch, "r1", 2000);
+    store.addAppBatch(batch, "r1", 2100);
+    const query = "SELECT at, kind, details ->> 'left' AS room, visit, release FROM app_events";
+    expect(sql.exec(query).toArray()).toEqual([
+      { at: 1000, kind: "odd", room: -62, visit: "v1", release: "r1" },
+      { at: 1001, kind: "put away", room: null, visit: "v1", release: "r1" },
+    ]);
+    store.addAppBatch({ ...batch, n: 1 }, "r1", 2000 + 31 * 24 * 60 * 60 * 1000);
+    expect(sql.exec("SELECT DISTINCT received_at FROM app_events").toArray()).toHaveLength(1);
+  });
+
+  it("refuses what is no batch, and leaves out what is no event", () => {
+    expect(parseAppBatch("no")).toBeUndefined();
+    expect(batchOf([], { visit: 1 })).toBeUndefined();
+    expect(batchOf(["x", [1, 2, "/"], [1, "went", "/"]])?.events).toEqual([[1, "went", "/"]]);
+  });
 });

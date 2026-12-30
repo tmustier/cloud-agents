@@ -1,3 +1,4 @@
+import { watchFilter } from "./sql";
 import { workerIssuesUrl } from "./worker-watch";
 import type { WorkerIssue } from "./worker-watch";
 
@@ -28,11 +29,14 @@ export class WorkerWatches {
     this.#changed?.(agentId);
   }
 
-  all(agentId?: string): Array<{ agentId: string; worker: string; url: string }> {
+  all(
+    agents?: string | ReadonlyArray<string>,
+  ): Array<{ agentId: string; worker: string; url: string }> {
+    const { where, values } = watchFilter(agents);
     return this.#sql
       .exec<{ agent_id: string; worker: string }>(
-        `SELECT * FROM worker_watches ${agentId === undefined ? "" : "WHERE agent_id = ?"} ORDER BY rowid`,
-        ...(agentId === undefined ? [] : [agentId]),
+        `SELECT * FROM worker_watches ${where} ORDER BY rowid`,
+        ...values,
       )
       .toArray()
       .map(({ agent_id: agentId, worker }) => ({ agentId, worker, url: workerIssuesUrl(worker) }));

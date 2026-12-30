@@ -119,6 +119,12 @@ export function useLasting(isOn: boolean, ms: number): boolean {
 /** Whether the reader asks for reduced motion. */
 export const useReducedMotion = (): boolean => useMedia(STILL);
 
+/** Hears of every change of the address; returns the way to stop. */
+export function onMoved(heard: () => void): () => void {
+  moved.addEventListener("move", heard);
+  return () => moved.removeEventListener("move", heard);
+}
+
 const told = () => {
   arriveAt(location.pathname);
   moved.dispatchEvent(new Event("move"));

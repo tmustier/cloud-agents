@@ -22,7 +22,7 @@ it("archives what has been at rest and unlooked at for more than seven days", ()
         agent("failed", 8, { status: "failed" }),
       ],
       NOW,
-    ),
+    ).map(({ id }) => id),
   ).toEqual(["old", "failed"]);
 });
 
@@ -44,7 +44,7 @@ it("keeps what is unread, pinned, at work, waiting for something or not as far a
         agent("merged", 8, { landings: [{ ...landing, stage: "merged", over: true }] }),
       ],
       NOW,
-    ),
+    ).map(({ id }) => id),
   ).toEqual(["merged"]);
 });
 
@@ -52,10 +52,10 @@ it("keeps what is put off, and starts over once it is back", () => {
   const put = (until: number, more: Partial<Agent> = {}) =>
     agent(String(until - NOW), 30, { later: { at: NOW - 20 * DAY, until }, ...more });
   const agents = [put(NOW + DAY), put(NOW - DAY), put(NOW - 9 * DAY)];
-  expect(quietFamilies(agents, NOW)).toEqual([String(-9 * DAY)]);
+  expect(quietFamilies(agents, NOW).map(({ id }) => id)).toEqual([String(-9 * DAY)]);
 });
 
-it("goes by the whole family, and names only the agent at its top", () => {
+it("returns exactly the active family it checked, descendants first", () => {
   expect(
     quietFamilies(
       [
@@ -67,6 +67,6 @@ it("goes by the whole family, and names only the agent at its top", () => {
         agent("orphan", 9, { parentId: "archived-before" }),
       ],
       NOW,
-    ),
-  ).toEqual(["done", "orphan"]);
+    ).map(({ id }) => id),
+  ).toEqual(["helper", "done", "orphan"]);
 });

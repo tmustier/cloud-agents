@@ -677,6 +677,13 @@ function workspaceAnswer(method, kind, id, body, query) {
             .map(({ owner, displayName }) => ({ owner, displayName }));
     return { ...workspace, members };
   }
+  if (kind === "app-events") {
+    if (method === "PUT") {
+      workspace.me.recordsUse = body.on;
+      return { on: body.on };
+    }
+    return { ok: true };
+  }
   if (kind !== "users") {
     return undefined;
   }
@@ -2352,6 +2359,28 @@ const stored = (provider, type, daysAgo) => ({ provider, type, updatedAt: now - 
 const settings = {
   sandboxProvider: "cloudflare",
   profiles: [],
+  runners: [
+    {
+      id: "mac",
+      owner: "ada",
+      name: "MacBook Pro",
+      hostname: "adas-macbook-pro",
+      platform: "darwin",
+      defaultCwd: "/Users/ada/work",
+      online: true,
+      createdAt: now - 14 * DAY,
+    },
+    {
+      id: "studio",
+      owner: "ada",
+      name: "Mac Studio",
+      hostname: "mac-studio",
+      platform: "darwin",
+      defaultCwd: "/Users/ada",
+      online: false,
+      createdAt: now - 30 * DAY,
+    },
+  ],
   signIns: [
     {
       provider: "anthropic",
@@ -2599,6 +2628,9 @@ function settingsAnswer(method, kind, id, body, query) {
     const profile = { name: body.name };
     settings.profiles.push(profile);
     return profile;
+  }
+  if (kind === "runners" && method === "GET") {
+    return settings.runners;
   }
   if (kind === "sandbox-provider") {
     if (method === "PUT") {
@@ -2882,6 +2914,7 @@ async function answer(method, path, body, query) {
     agents.unshift(
       Object.assign(
         made,
+        typeof body.target === "string" && body.target !== "" && { target: body.target },
         repo && { repo },
         (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
       ),

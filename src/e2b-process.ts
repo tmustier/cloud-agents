@@ -12,7 +12,7 @@ function envelope(json: string): Uint8Array {
   return frame;
 }
 
-async function* events(body: ReadableStream<unknown>) {
+async function* envelopes(body: ReadableStream<unknown>, method: string) {
   const header = Buffer.alloc(5);
   let filled = 0;
   let remaining = 0;
@@ -41,23 +41,33 @@ async function* events(body: ReadableStream<unknown>) {
       if (remaining !== 0) {
         break;
       }
-      const frame = parseJsonObject(Buffer.concat(parts).toString());
+      const frame = Buffer.concat(parts);
       parts.length = 0;
       filled = 0;
       if (header[0] === 2) {
-        const error = frame.error;
+        const { error } = parseJsonObject(frame.toString());
         if (isJsonObject(error)) {
-          throw new Error(`E2B Start: ${error.code}: ${error.message}`);
+          throw new Error(`E2B ${method}: ${error.code}: ${error.message}`);
         }
         return;
       }
-      if (header[0] !== 0 || !isJsonObject(frame.event)) {
+      if (header[0] !== 0) {
         throw new Error("Invalid E2B process event");
       }
-      yield frame.event;
+      yield frame;
     }
   }
   throw new Error("Truncated E2B process stream");
+}
+
+async function* events(body: ReadableStream<unknown>) {
+  for await (const frame of envelopes(body, "Start")) {
+    const { event } = parseJsonObject(frame.toString());
+    if (!isJsonObject(event)) {
+      throw new Error("Invalid E2B process event");
+    }
+    yield event;
+  }
 }
 
 function outputPipe() {
@@ -96,10 +106,44 @@ function outputPipe() {
   };
 }
 
-// agent-default (not a user rule): 2026-12-30 — bound the base64 working set per unary SendInput request.
+// agent-default (not a user rule): 2026-12-30 — bound each envd message and each upload below the HTTP request limit.
 const INPUT_BYTES = 1024 * 1024;
+const STREAM_BYTES = 64 * INPUT_BYTES;
 
-/** Coalesce small R2 and asset chunks: each write is a separate HTTP request to envd. */
+// https://github.com/e2b-dev/infra/blob/main/packages/envd/spec/process/process.proto#L117-L134
+function varint(value: number) {
+  const bytes = [];
+  while (value >= 128) {
+    bytes.push((value & 127) | 128);
+    value >>>= 7;
+  }
+  bytes.push(value);
+  return bytes;
+}
+
+function inputFrame(prefix: Array<number>, payload?: Uint8Array) {
+  const bytes = payload?.length ?? 0;
+  const result = Buffer.alloc(5 + prefix.length + bytes);
+  result.writeUInt32BE(prefix.length + bytes, 1);
+  result.set(prefix, 5);
+  if (payload) {
+    result.set(payload, 5 + prefix.length);
+  }
+  return result;
+}
+
+function startFrame(pid: number) {
+  const selector = [8, ...varint(pid)];
+  const process = [10, selector.length, ...selector];
+  return inputFrame([10, process.length, ...process]);
+}
+
+function dataFrame(data: Uint8Array) {
+  const stdin = [10, ...varint(data.length)];
+  const input = [18, ...varint(data.length + stdin.length), ...stdin];
+  return inputFrame([18, ...varint(data.length + input.length), ...input], data);
+}
+
 function batches() {
   let pending = new Uint8Array(INPUT_BYTES);
   let size = 0;
@@ -249,8 +293,62 @@ export async function e2bExec(
       }
     }
   }
+  async function upload(source: ReadableStream<Uint8Array>) {
+    const reader = source.pipeThrough(batches(), { signal: abort.signal }).getReader();
+    try {
+      let chunk = await reader.read();
+      while (!chunk.done) {
+        let size = 0;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(startFrame(process.pid));
+          },
+          async pull(controller) {
+            if (!chunk.done) {
+              size += chunk.value.byteLength;
+              controller.enqueue(dataFrame(chunk.value));
+              chunk = await reader.read();
+            }
+            if (chunk.done || size >= STREAM_BYTES) {
+              controller.close();
+            }
+          },
+        });
+        const init = {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${btoa("root:")}`,
+            "Connect-Protocol-Version": "1",
+            "Content-Type": "application/connect+proto",
+          },
+          body,
+          duplex: "half",
+          signal: abort.signal,
+        };
+        const response = await request("/process.Process/StreamInput", init);
+        if (!response.ok || !response.body) {
+          throw new Error(`E2B StreamInput (${response.status}): ${await response.text()}`);
+        }
+        let acknowledged = false;
+        for await (const frame of envelopes(response.body, "StreamInput")) {
+          if (acknowledged || frame.length) {
+            throw new Error("Invalid E2B upload response");
+          }
+          acknowledged = true;
+        }
+        if (!acknowledged) {
+          throw new Error("Missing E2B upload response");
+        }
+      }
+      if (!finished) {
+        await rpc("CloseStdin", { process });
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
   const input =
-    stdin === undefined
+    stdin !== "pipe"
       ? null
       : new WritableStream<Uint8Array>({
           async write(bytes: Uint8Array) {
@@ -274,11 +372,11 @@ export async function e2bExec(
     kill();
   }
   const exitCode = readOutput();
-  if (stdin && stdin !== "pipe" && input) {
-    void stdin.pipeThrough(batches()).pipeTo(input, { signal: abort.signal }).catch(fail);
+  if (stdin && stdin !== "pipe") {
+    void upload(stdin).catch(fail);
   }
   return {
-    stdin: stdin === "pipe" ? input : null,
+    stdin: input,
     stdout: out.stream,
     stderr: err?.stream ?? null,
     exitCode,

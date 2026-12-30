@@ -1,9 +1,16 @@
+import type { Size } from "./sandbox-size";
+
 export type ProcessOptions = {
   cwd?: string;
   env?: Record<string, string>;
   signal?: AbortSignal;
   stdin?: ReadableStream<Uint8Array> | "pipe";
   stderr?: "ignore";
+};
+
+export type RangeSource = {
+  size: number;
+  read: (offset: number, length: number) => Promise<ReadableStream<Uint8Array>>;
 };
 
 export type MachineProcess = {
@@ -35,6 +42,8 @@ export interface SandboxMachine {
   pause?(): Promise<void>;
   readonly image: string;
   readonly instance: string;
+  /** Machines with fixed disk can select a memory tier independently of the billing instance. */
+  readonly memoryTier?: { size: Size; memoryMib: number; vcpu: number };
   readonly network: "managed" | "proxy" | "offline";
   readonly builtInSkills: boolean;
   readonly antigravity: boolean;
@@ -45,6 +54,8 @@ export interface SandboxMachine {
   configure(network: MachineNetwork): Promise<void>;
   start(instance: string, snapshotId?: string): Promise<"fresh" | "resumed">;
   exec(argv: Array<string>, options?: ProcessOptions): Promise<MachineProcess>;
+  /** Stages a file at a unique, caller-owned path. All writes settle before returning or throwing. */
+  stageFile?(path: string, source: RangeSource): Promise<void>;
   fetch?(port: number, request: Request): Promise<Response>;
   snapshot?(name: string): Promise<{ id: string; size: number }>;
   monitor?(): Promise<void>;

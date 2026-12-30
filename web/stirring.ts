@@ -71,17 +71,29 @@ export function stirClouds(): void {
   }
 }
 
-function listenButForRounds(this: Node, ...given: Parameters<Node["addEventListener"]>): void {
-  if (given[0] !== "animationiteration") {
-    EventTarget.prototype.addEventListener.call(this, ...given);
+function listenButForRounds(
+  this: Element,
+  ...given: Parameters<EventTarget["addEventListener"]>
+): void {
+  const [type, listener, capture] = given;
+  if (
+    (type === "animationiteration" || type === "animationstart" || type === "animationend") &&
+    typeof capture === "boolean" &&
+    typeof listener === "function" &&
+    listener.name.startsWith("bound ") &&
+    Object.keys(this).some((key) => key.startsWith("_reactListening"))
+  ) {
+    return;
   }
+  EventTarget.prototype.addEventListener.call(this, ...given);
 }
 
 /**
- * Keeps React from listening for the end of an animation's every round, which nothing here handles: with a listener for
- * it, browsers wake the page several times a round for animations that otherwise run without it.
- * https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/events/DOMEventNames.js
+ * Skips React's unused CSS animation listeners on the root and each portal. Even a start or end listener makes WebKit
+ * wake for every round. React marks its containers before adding bound handlers for both capture and bubble.
+ * https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/events/DOMPluginEventSystem.js
+ * https://github.com/WebKit/WebKit/blob/main/Source/WebCore/animation/KeyframeEffect.cpp#L2897
  */
 export function ignoreRounds(): void {
-  Node.prototype.addEventListener = listenButForRounds;
+  Element.prototype.addEventListener = listenButForRounds;
 }

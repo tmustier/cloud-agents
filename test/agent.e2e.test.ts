@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { crc32 } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import {
@@ -1506,6 +1506,65 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
   });
 
+  it("restores the latest edit from R2 when the workspace archive cannot fit on disk", async ({
+    expect,
+  }) => {
+    // A named Chrome profile disables Cloudflare container snapshots, so only R2 can restore the files.
+    const profile = `disk-${RUN}`;
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    try {
+      const started = await api("POST", "/agents", {
+        profile,
+        ...QUICK,
+        task: "Reply ok, no tools.",
+      });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      let shell = terminal(id, expect);
+      try {
+        await shell.see('{"type":"live"}');
+        shell.type(
+          [
+            "cd /workspace",
+            "dd if=/dev/urandom of=payload bs=1M count=64 status=none",
+            "sha256sum payload > checksum",
+            "echo before > revision",
+            "sync",
+            "fallocate -l $(($(stat -f -c '%a*%S' /tmp) - 24*1024*1024)) /tmp/ballast",
+            "sync",
+            "probe() { LC_ALL=C fallocate -l $(stat -c %s payload) /tmp/probe 2>&1; rm -f /tmp/probe; }",
+            "probe; echo disk-''tested\r",
+          ].join(" && "),
+        );
+        await shell.see("disk-tested");
+        expect(shell.output()).toContain("No space left on device");
+        expect(await api("POST", `/agents/${id}/checkpoint-sandbox`)).toMatchObject({
+          status: 200,
+          json: { workspace: { r2Key: expect.any(String) } },
+        });
+        shell.type("echo after > revision && probe && echo edit-''ready\r");
+        await shell.see("edit-ready");
+        expect(shell.output().match(/No space left on device/g)).toHaveLength(2);
+        expect(await api("POST", `/agents/${id}/stop-sandbox`)).toMatchObject({ status: 200 });
+        shell.close();
+        expect((await api("GET", `/agents/${id}`)).json).toMatchObject({ sandbox: false });
+        shell = terminal(id, expect);
+        await shell.see('{"type":"live"}');
+        shell.type(
+          "test ! -e /tmp/ballast && grep -qx after revision && sha256sum -c checksum && echo restore-''ok\r",
+        );
+        await shell.see("restore-ok");
+      } finally {
+        shell.close();
+        await api("POST", `/agents/${id}/stop`);
+      }
+    } finally {
+      await api("DELETE", `/profiles/${profile}`);
+    }
+  });
+
   it("gives an agent its files back, and tells it, when its sandbox ends while it works", async ({
     expect,
   }) => {
@@ -1630,8 +1689,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     ["startup", "desktop startup and crash recovery"],
     ["routes", "a change of route"],
     ["shutdown", "profile shutdown, keeping its last tab and cookie"],
-  ]) {
-    it(`keeps another Chrome alive through ${what}`, async ({ expect }) => {
+    ["sessions", "concurrent browser sessions and daemon cleanup"],
+  ] as const) {
+    const name = part === "sessions" ? what : `keeps another Chrome alive through ${what}`;
+    it(name, async ({ expect }) => {
       const started = await api("POST", "/agents", { task: "Reply ok, no tools.", ...QUICK });
       if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
         throw new Error(`Could not start sandbox: ${started.status}`);
@@ -1640,8 +1701,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       const shell = terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
-        const script = readFileSync(join(ROOT, "test/desktop-isolation.sh"), "base64");
-        shell.type(`echo ${script} | base64 -d | bash -e -s ${part} && echo isolated-''ok; exit\r`);
+        const [file, run] =
+          part === "sessions"
+            ? ["desktop-sessions.py", "python3 -I"]
+            : ["desktop-isolation.sh", `bash -e -s ${part}`];
+        const script = gzipSync(readFileSync(join(ROOT, "test", file))).toString("base64");
+        shell.type(`echo ${script} | base64 -d | gunzip | ${run} && echo isolated-''ok; exit\r`);
         // It ends by itself, also when a check fails.
         await shell.ended(START_MS);
         expect(shell.output()).toContain("isolated-ok");
@@ -1989,36 +2054,42 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(
       (await api("POST", `/agents/${agentId}/voice`, { active: true, language: "en" })).status,
     ).toBe(200);
-    expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
+    try {
+      expect((await api("GET", `/agents/${agentId}/voice/room`)).status).toBe(426);
 
-    const socket = openAuthenticatedWebSocket(
-      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
-      apiToken,
-    );
-    socket.binaryType = "arraybuffer";
-    let welcomed = false;
-    let audioFrames = 0;
-    let done = false;
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data === "string") {
-        const msg: unknown = JSON.parse(event.data);
-        if (isJsonObject(msg) && msg["type"] === "welcome") {
-          welcomed = true;
-          socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
-        } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
-          done = true;
-        }
-      } else {
-        audioFrames += 1;
+      const socket = openAuthenticatedWebSocket(
+        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/voice/room?silence=0.8`,
+        apiToken,
+      );
+      try {
+        socket.binaryType = "arraybuffer";
+        let welcomed = false;
+        let audioFrames = 0;
+        let done = false;
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data === "string") {
+            const msg: unknown = JSON.parse(event.data);
+            if (isJsonObject(msg) && msg["type"] === "welcome") {
+              welcomed = true;
+              socket.send(JSON.stringify({ type: "speak", id: "e2e-1", text: "Ready." }));
+            } else if (isJsonObject(msg) && msg["type"] === "tts_done" && msg["id"] === "e2e-1") {
+              done = true;
+            }
+          } else {
+            audioFrames += 1;
+          }
+        });
+        await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
+        await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
+          timeout: 60_000,
+          interval: 200,
+        });
+      } finally {
+        socket.close(1000, "voice test finished");
       }
-    });
-    await vi.waitFor(() => expect(welcomed).toBe(true), { timeout: 60_000, interval: 200 });
-    await vi.waitFor(() => expect(done && audioFrames > 0).toBe(true), {
-      timeout: 60_000,
-      interval: 200,
-    });
-    socket.close();
-    expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    } finally {
+      expect((await api("POST", `/agents/${agentId}/voice`, { active: false })).status).toBe(200);
+    }
   });
 
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {

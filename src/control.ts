@@ -39,7 +39,7 @@ import { readMailEdit } from "./mail-edit";
 import type { MailEdit } from "./mail-edit";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import { APPS, serviceName } from "./connector-directory";
+import { APPS, accountName, serviceName } from "./connector-directory";
 import {
   connectionFailure,
   describeAccess,
@@ -48,6 +48,7 @@ import {
   readOwnApp,
 } from "./connector-policy";
 import type { ConnectResult, ConnectorStatusRow, OwnApp } from "./connector-policy";
+import type { ConnectionProblem } from "./connection-problems";
 import type { SenderSetup } from "./gmail-sender";
 import { GmailSenders } from "./gmail-senders";
 import type { CatalogTool, Connector } from "./connectors";
@@ -161,8 +162,8 @@ import {
 import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
-import { rememberedSize, rememberSize } from "./sandbox-size";
-import type { Size, Upgrade } from "./sandbox-size";
+import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
+import type { Size, SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
@@ -1332,7 +1333,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined) {
       return { error: `There is no connection ${connectorId}. connect_account adds one` };
     }
-    const service = serviceName(connector.service ?? connectorId);
+    const service = accountName(connector);
     const needsApp = purpose === "send" || connector.client !== undefined;
     if (purpose === "send" && !isGmail(connector)) {
       return { error: `Only a connection to Gmail sends, and ${connectorId} is none` };
@@ -1341,7 +1342,9 @@ export class Control extends DurableObject<Env> {
       return { error: `${connectorId} takes an API key, which your owner adds in Settings` };
     }
     const app =
-      purpose === "send" ? this.#senders.appOf(connectorId, true) : this.#ownApp(connector);
+      purpose === "send"
+        ? this.#senders.appOf(connectorId, true)
+        : (this.#ownApp(connector) ?? this.#otherApp(connector));
     if (needsApp && app === undefined) {
       return { error: `${connectorId} needs an app first. connect_account says how` };
     }
@@ -1377,7 +1380,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined || (purpose === "send" && !isGmail(connector))) {
       return { error: `There is no connection to Gmail called ${connectorId}.` };
     }
-    const service = serviceName(connector.service ?? connectorId);
+    const service = accountName(connector);
     const asked = { by, ...(returnsTo !== undefined && { returnsTo }) };
     if (purpose === "send") {
       const started = await this.#senders.connect(connectorId, asked);
@@ -1393,7 +1396,11 @@ export class Control extends DurableObject<Env> {
     if (now?.state === "ready" && !isAgain) {
       return { isConnected: true, service };
     }
-    const started = await this.connectConnector(this.#origin(), connectorId, asked);
+    const started = await this.connectConnector(this.#origin(), connectorId, {
+      ...asked,
+      // agent-default (not a user rule): 2026-12-30 — a second account signs in through the app of the first one.
+      ...(this.#ownApp(connector) === undefined && { app: "other" }),
+    });
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
     }
@@ -1436,7 +1443,7 @@ export class Control extends DurableObject<Env> {
     if (connector === undefined) {
       return;
     }
-    const service = serviceName(connector.service ?? id);
+    const service = accountName(connector);
     if (problem !== undefined) {
       const { error } = connectionFailure(problem, connector.auth);
       this.#tellSignIn(by, { connector: id, service, problem: error });
@@ -1505,7 +1512,7 @@ export class Control extends DurableObject<Env> {
       if (staleToken !== undefined && current !== undefined && current !== staleToken) {
         return current;
       }
-      return this.connectors.refreshOAuth(connector);
+      return this.connectors.renew(connector, staleToken);
     });
   }
 
@@ -1774,9 +1781,16 @@ export class Control extends DurableObject<Env> {
     const mail = card?.draftJson === undefined ? {} : parseJsonObject(card.draftJson);
     return mail["isOwnSend"] === true && mail["connection"] === connector;
   }
+
   async connectorCatalog(): Promise<Array<CatalogTool>> {
     await this.lifecycle.start();
     return this.connectors.catalog();
+  }
+
+  /** For an `Agent`: which of its owner's connections don't work, and why. */
+  async connectorProblems(): Promise<Array<ConnectionProblem>> {
+    await this.lifecycle.start();
+    return this.connectors.problems();
   }
 
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
@@ -3426,15 +3440,23 @@ export class Control extends DurableObject<Env> {
     return this.#sessionQueries.run(owner, query, () => exports.Sessions.getByName(owner));
   }
 
+  #watched(ids?: ReadonlyArray<string>) {
+    const watched = this.#watches.addresses(ids);
+    for (const { agentId, url } of [
+      ...this.#workerWatches.all(ids),
+      ...this.#runnerWatches.all(ids),
+    ]) {
+      watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
+    }
+    return watched;
+  }
+
   #rowsById(owner: string): Map<string, AgentRecord> {
     const { cursor, ids } = this.#listChanges.since(
       this.#listed?.owner === owner ? this.#listed.cursor : undefined,
     );
     if (ids === undefined || this.#listed === undefined) {
-      const watched = this.#watches.addresses();
-      for (const { agentId, url } of [...this.#workerWatches.all(), ...this.#runnerWatches.all()]) {
-        watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
-      }
+      const watched = this.#watched();
       const landed = this.#landings.book.all();
       const rows = new Map<string, AgentRecord>();
       for (const row of this.#listRows(owner, undefined)) {
@@ -3449,16 +3471,12 @@ export class Control extends DurableObject<Env> {
       this.#listed = { owner, cursor, rows };
     } else if (ids.length > 0) {
       const { rows } = this.#listed;
+      const watched =
+        this.#detailsChanged.size === 0 ? undefined : this.#watched([...this.#detailsChanged]);
       for (const row of this.#listRows(owner, ids)) {
         const fresh = this.#detailsChanged.has(row.id);
         const prior = rows.get(row.id);
-        const watches = fresh
-          ? [
-              ...this.#watches.list(row.id),
-              ...this.#workerWatches.all(row.id),
-              ...this.#runnerWatches.all(row.id),
-            ].map(({ url }) => url)
-          : prior?.watches;
+        const watches = fresh ? watched?.get(row.id) : prior?.watches;
         const landings = fresh ? this.#landings.book.all(row.id).get(row.id) : prior?.landings;
         rows.set(row.id, {
           ...this.#agentRecord(row),
@@ -3502,11 +3520,11 @@ export class Control extends DurableObject<Env> {
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
     this.#quietCheckedAt = Date.now();
-    const archived = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt).flatMap(
-      (root) => this.archiveAgentTree(owner, root).archived,
-    );
-    for (const id of archived) {
-      if (this.agent(owner, id)?.portals !== undefined) {
+    const quiet = quietFamilies(this.#activeAgents(owner), this.#quietCheckedAt);
+    const archived = quiet.map(({ id }) => id);
+    this.#markArchived(owner, archived);
+    for (const { id, portals } of quiet) {
+      if (portals !== undefined) {
         await exports.Agent.getByName(id).closePortals();
       }
     }
@@ -3755,18 +3773,37 @@ export class Control extends DurableObject<Env> {
   /** What an archive of this family would stop, from the last reports. */
   archivePlan(owner: string, rootId: string) {
     const tree = this.agentTree(owner, rootId);
-    const rows = new Map(this.#listRows(owner, tree).map((row) => [row.id, row]));
+    const rows = this.ctx.storage.sql
+      .exec<
+        Pick<
+          AgentSqlRow,
+          "id" | "name" | "status" | "pending_approvals" | "schedules" | "portals" | "created_at"
+        >
+      >(
+        `SELECT id, name, status, pending_approvals, schedules, portals, created_at FROM agents
+        WHERE owner = ? AND id IN (SELECT value FROM json_each(?))`,
+        owner,
+        JSON.stringify(tree),
+      )
+      .toArray();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const watched = this.#watched(tree);
     const family = tree.flatMap((id) => {
-      const row = rows.get(id);
+      const row = byId.get(id);
       if (row === undefined) {
         return [];
       }
-      const watches = [
-        ...this.#watches.list(id),
-        ...this.#workerWatches.all(id),
-        ...this.#runnerWatches.all(id),
-      ].map((watch) => watch.url);
-      return [{ ...this.#agentRecord(row), watches }];
+      return [
+        {
+          id,
+          name: row.name,
+          status: parseRunState(row.status),
+          pendingApprovals: row.pending_approvals ?? 0,
+          createdAt: row.created_at,
+          watches: watched.get(id) ?? [],
+          ...wakesOf(row.schedules, this.env.PORTAL_DOMAIN === "" ? null : row.portals),
+        },
+      ];
     });
     const members = family.map(({ id, name, status, pendingApprovals }) => ({
       id,
@@ -3798,6 +3835,11 @@ export class Control extends DurableObject<Env> {
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
+    this.#markArchived(owner, tree);
+    return { archived: tree, busy: [] };
+  }
+
+  #markArchived(owner: string, tree: ReadonlyArray<string>): void {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
@@ -3808,7 +3850,6 @@ export class Control extends DurableObject<Env> {
       );
       this.#listChanges.change(id);
     }
-    return { archived: [...tree], busy: [] };
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
@@ -4239,17 +4280,25 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
-  sandboxSize(repo: string): Size {
-    return rememberedSize(this.ctx.storage.kv, repo);
+  sandboxSize(repo: string, child?: boolean): Size {
+    const size = rememberedSize(this.ctx.storage.kv, { repo, child: child ?? false });
+    return child === undefined ? legacySize(size) : size;
   }
 
-  // Cloudflare may keep agents on the two-size Worker for an hour after Control updates.
   outgrewSandbox(repo: string): boolean {
     return this.sandboxSize(repo) === "big";
   }
 
-  noteOutgrownSandbox(repo: string, size: Upgrade = "big"): void {
-    rememberSize(this.ctx.storage.kv, size, repo);
+  noteOutgrownSandbox(
+    repo: string,
+    size: ReturnType<typeof legacySize> = "big",
+    sample?: SizeSample & { child: boolean },
+  ): void {
+    if (sample) {
+      rememberSize(this.ctx.storage.kv, sample, { repo, child: sample.child });
+    } else {
+      this.ctx.storage.kv.put(`${size}Sandbox:${repo}`, Date.now());
+    }
   }
 
   forgetProjectSnapshots(repo: string): number {
@@ -4745,10 +4794,24 @@ function routeAgent(row: RouteRow): RouteAgent {
   };
 }
 
+function wakesOf(schedules: string | null, portals: string | null) {
+  const record: Pick<AgentRecord, "schedules" | "portals"> = {};
+  if (schedules !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
+    record.schedules = JSON.parse(schedules);
+  }
+  if (portals !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
+    record.portals = JSON.parse(portals);
+  }
+  return record;
+}
+
 function toAgentRecord(row: AgentSqlRow): AgentRecord {
   const record: AgentRecord = {
     ...routeAgent(row),
     ...(row.sandbox_egress === "proxy" && { sandboxEgress: row.sandbox_egress }),
+    ...wakesOf(row.schedules, row.portals),
     requester: row.requester ?? row.owner,
     name: row.name,
     task: row.task,
@@ -4818,14 +4881,6 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.project !== null && row.project_name !== null) {
     record.project = { id: row.project, name: row.project_name };
-  }
-  if (row.schedules !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
-    record.schedules = JSON.parse(row.schedules);
-  }
-  if (row.portals !== null) {
-    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
-    record.portals = JSON.parse(row.portals);
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);

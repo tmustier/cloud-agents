@@ -1,3 +1,4 @@
+import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { memo, useDeferredValue, useMemo, useState } from "react";
@@ -88,7 +89,11 @@ function ArchiveViewScreen({
   );
 }
 
-export const ArchiveView = memo(ArchiveViewScreen, (a, b) => !a.isShown && !b.isShown);
+export const ArchiveView = deferCovered(
+  "archive",
+  ArchiveViewScreen,
+  (a, b) => !a.isShown && !b.isShown,
+);
 
 const Archived = memo(function Archived({
   node: { agent, ...node },

@@ -1,3 +1,4 @@
+import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
@@ -77,6 +78,7 @@ import type { RowGlide } from "./row-glide.ts";
 import {
   inProject,
   isInMiddle,
+  isRowUnread,
   keep,
   keepsSection,
   lastNews,
@@ -459,7 +461,8 @@ function List({
   );
 }
 
-export const AgentList = memo(
+export const AgentList = deferCovered(
+  "threads",
   List,
   (before, next) =>
     !before.isInSight &&
@@ -1447,7 +1450,7 @@ function Row({
     .join(" · ");
   return (
     <>
-      <span className="name" data-unread={comesBack || agent.unread} title={title}>
+      <span className="name" data-unread={isRowUnread(node, now) || undefined} title={title}>
         {agent.name}
       </span>
       {whose !== undefined && (

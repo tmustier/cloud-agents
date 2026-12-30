@@ -1,3 +1,4 @@
+import { watchFilter } from "./sql";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
 import { formatError } from "./parse";
@@ -30,11 +31,12 @@ export class RunnerWatches extends LifecycleCapability {
       UNIQUE(agent_id, runner))`);
   }
 
-  all(agentId?: string) {
+  all(agents?: string | ReadonlyArray<string>) {
+    const { where, values } = watchFilter(agents);
     return this.#sql
       .exec<Omit<Row, "message">>(
-        `SELECT id, agent_id, runner FROM runner_watches ${agentId === undefined ? "" : "WHERE agent_id = ?"} ORDER BY rowid`,
-        ...(agentId === undefined ? [] : [agentId]),
+        `SELECT id, agent_id, runner FROM runner_watches ${where} ORDER BY rowid`,
+        ...values,
       )
       .toArray()
       .map(({ id, agent_id: agentId, runner }) => ({

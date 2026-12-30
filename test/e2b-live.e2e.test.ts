@@ -6,7 +6,7 @@ import proxy from "../src/guest-proxy.py?raw";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { E2bMachine } from "../src/e2b-machine";
 import type { E2bLease } from "../src/e2b-machine";
 import { e2bRequest } from "../src/e2b-api";
@@ -29,7 +29,7 @@ const no = () => {
   throw new Error("An offline guest tried to use a Cloudflare feature");
 };
 
-it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM and restores the workspace after a hard stop", async () => {
+it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM and restores a nearly full guest’s workspace after a hard stop", async () => {
   const key = process.env["E2B_API_KEY"];
   if (!key) {
     throw new Error("Set E2B_API_KEY for this live test");
@@ -58,8 +58,17 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
   });
   const events: Array<SandboxEvent> = [];
   let saved: WorkspaceSnapshotRecord | undefined;
-  const files = new Map<string, ArrayBuffer>();
+  const files = new Map<string, Blob>();
+  const publish = (key: string, data: Blob) => {
+    files.set(key, data);
+    return { key, size: data.size };
+  };
+  let upgrade = false;
   const sandbox = new Sandbox({
+    size: {
+      preferred: async () => ({ own: "compact", project: upgrade ? "small-12" : "compact-12" }),
+      remember: async () => {},
+    },
     machine,
     profile: { selected: () => undefined, load: no, save: no, select: no },
     id: "test",
@@ -70,10 +79,28 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     egress: no,
     kb: fake<R2Bucket>({ head: no }),
     files: fake<R2Bucket>({
-      put: async (k: string, v: ReadableStream) => {
-        files.set(k, await new Response(v).arrayBuffer());
+      put: async (k: string, v: BodyInit) => publish(k, await new Response(v).blob()),
+      createMultipartUpload: async (k: string) => {
+        const parts = new Map<number, Blob>();
+        return {
+          uploadPart: async (partNumber: number, data: BodyInit) => {
+            parts.set(partNumber, await new Response(data).blob());
+            return { partNumber, etag: String(partNumber) };
+          },
+          complete: async (uploaded: Array<R2UploadedPart>) => {
+            const blobs = uploaded.map(({ partNumber }) => {
+              const part = parts.get(partNumber);
+              if (!part) {
+                throw new Error(`Missing part ${partNumber}`);
+              }
+              return part;
+            });
+            return publish(k, new Blob(blobs));
+          },
+          abort: async () => parts.clear(),
+        };
       },
-      get: async (k: string) => new Response(files.get(k)),
+      get: async (k: string) => (files.has(k) ? new Response(files.get(k)) : null),
     }),
     loadWorkspace: async () => saved,
     saveWorkspaceRecord: async (r) => {
@@ -83,7 +110,9 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     keepAlive: async () => {},
     unsaved: mark(),
     restoring: mark(),
-    tellAgent: no,
+    tellAgent: (text) => {
+      throw new Error(text);
+    },
     restored: async () => {},
     folder: () => "/workspace",
     nextFolder: { get: () => undefined, take: no },
@@ -102,16 +131,16 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
     activity: { get: () => undefined, put: () => {} },
     sleep: () => ({ quiet: 0, programs: 0, used: 0 }),
   });
-  vi.stubGlobal(
-    "FixedLengthStream",
-    class extends TransformStream {
-      constructor(_size: number) {
-        super();
-      }
-    },
-  );
   try {
     await sandbox.ready();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox_started",
+        instance: "e2b",
+        memoryMib: 2048,
+        vcpu: 2,
+      }),
+    );
     await expect(sandbox.startDesktop()).rejects.toThrow("no desktop");
     const env = sandbox.env();
     expect(await env.writeFile("/workspace/hello", "works", BACKGROUND_CONTEXT)).toMatchObject({
@@ -130,7 +159,7 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
           },
           BACKGROUND_CONTEXT,
         );
-      expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+      expect(result, output).toMatchObject({ ok: true, value: { exitCode: 0 } });
       return output;
     };
     expect(
@@ -152,14 +181,45 @@ it("runs Pi and lasting shell commands on an offline E2B machine, resumes RAM an
         allocationUsd: expect.any(Number),
       }),
     );
-    await sandbox.stop();
-    expect(files.size).toBeGreaterThan(0);
+    await sandbox.rest();
+    upgrade = true;
     await sandbox.ready();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox_started",
+        instance: "e2b",
+        memoryMib: 3072,
+        vcpu: 2,
+        from: "image",
+      }),
+    );
     expect(await exec("test ! -e /tmp/ram && cat hello")).toBe("works");
+    const digest = await exec(`set -e
+head -c 22M /dev/urandom > payload
+read -r free block < <(stat -f -c '%f %S' /tmp)
+fallocate -l "$((free * block - 19 * 1024 * 1024))" /tmp/filler
+sha256sum payload`);
+    const freeBytes = async () =>
+      Number(
+        await exec(`read -r free block < <(stat -f -c '%f %S' /tmp)
+echo $((free * block))`),
+      );
+    const before = await freeBytes();
+    const first = await sandbox.saveWorkspace(true);
+    expect(files.get(first?.r2Key ?? "")?.size).toBeGreaterThan(before);
+    await exec("echo edited > hello");
+    const after = await freeBytes();
+    await sandbox.stop();
+    expect(saved?.previous?.r2Key).toBe(first?.r2Key);
+    expect(saved?.r2Key).not.toBe(first?.r2Key);
+    expect(files.get(saved?.r2Key ?? "")?.size).toBeGreaterThan(after);
+    await sandbox.ready();
+    expect(await exec("test ! -e /tmp/ram && cat hello && sha256sum payload")).toBe(
+      `edited\n${digest}`,
+    );
     await sandbox.stop();
   } finally {
     await machine.destroy();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -235,6 +295,22 @@ curl --max-time 10 -sS https://denied.example.test/`,
   };
   try {
     expect(await machine.start()).toBe("fresh");
+    const fixture = Buffer.from("a quick brown fox jumped over the lazy dog");
+    const file = "/opt/kb/probe.sqfs";
+    await machine.stageFile(file, {
+      size: fixture.length,
+      read: async (offset, length) =>
+        new Blob([fixture.subarray(offset, offset + length)]).stream(),
+    });
+    const staged = await (await machine.exec(["cat", file])).output();
+    expect(Buffer.from(staged.stdout)).toEqual(fixture);
+    await expect(
+      machine.stageFile(`${file}.short`, {
+        size: fixture.length,
+        read: async (offset, length) =>
+          new Blob([fixture.subarray(offset, offset + length - (offset === 0 ? 1 : 0))]).stream(),
+      }),
+    ).rejects.toThrow("E2B could not write a file range");
     await check();
     await machine.pause();
     expect(await machine.start()).toBe("resumed");

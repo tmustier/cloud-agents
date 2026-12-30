@@ -1,5 +1,6 @@
+import { deferCovered } from "./covered.ts";
 import { Button } from "@earendil-works/elanor-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -37,15 +38,17 @@ function ScheduledViewScreen({
   const [now, setNow] = useState(Date.now);
   const parts = useMemo(() => timelineOf(agents, now), [agents, now]);
   const next = nextChange(parts, now);
-  useEffect(() => {
-    if (!isShown) {
-      return undefined;
-    }
+  useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
       clearTimeout(timer);
       if (!document.hidden) {
-        timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
+        const current = Date.now();
+        if (current >= next) {
+          setNow(current);
+        } else {
+          timer = setTimeout(() => setNow(Date.now()), next - current);
+        }
       }
     };
     wake();
@@ -54,7 +57,7 @@ function ScheduledViewScreen({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [isShown, next]);
+  }, [next]);
   return (
     <section className="chat" aria-label="Scheduled">
       <PlaceBar title="Scheduled" needs={needs} isShown={isShown} onMenu={onMenu} />
@@ -75,7 +78,11 @@ function ScheduledViewScreen({
   );
 }
 
-export const ScheduledView = memo(ScheduledViewScreen, (a, b) => !a.isShown && !b.isShown);
+export const ScheduledView = deferCovered(
+  "scheduled",
+  ScheduledViewScreen,
+  (a, b) => !a.isShown && !b.isShown,
+);
 
 function PartOf({
   now,
