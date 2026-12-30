@@ -50,7 +50,7 @@ npm run fmt         # formats code with oxfmt via Vite+
 
 In a cloud sandbox `npm run test:e2e` finds the account and owner without `.env`. From the checkout: `mkdir -p .wrangler; npm run test:e2e > .wrangler/e2e.log 2>&1 &` then `node scripts/e2e-wait.mjs` (pass the log path if different). If it asks for `test_copy_login`, call it and wait with `node scripts/e2e-wait.mjs --after-login`. It keeps its test copy for the next run in the checkout, which deploys over it; `npm run test:e2e:delete` deletes it, at the end of your work. For Wrangler in that shell, `. scripts/test-cloudflare.sh` sets the login placeholder and account. See [the sandbox walkthrough](docs/overnight/devloop/e2e.md).
 
-A test that fails without your change being the cause gets one issue and one thread: `npm run failing -- "<case, or a part of it>"` says who is on it, or what to start. Such failures have often been real faults of the product.
+A test that fails without your change being the cause gets one issue and one thread, not a feedback report, which is read once a day: `npm run failing -- "<case, or a part of it>"` says who is on it, or what to start. Such failures have often been real faults of the product.
 
 Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
