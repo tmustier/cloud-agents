@@ -1,3 +1,5 @@
+import { reveal } from "./covered.ts";
+import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -70,6 +72,7 @@ export function useListNeeded(inView: boolean): boolean {
 /** The rows of the list as it shows them now, and which of them is open. */
 function rowsNow() {
   mountList?.();
+  reveal("threads");
   const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list a[data-agent]")];
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
@@ -409,6 +412,7 @@ const AgentResult = memo(function AgentResult({
   at: number;
   children?: ReactNode;
 }) {
+  const now = useMinute();
   const path = `/a/${agent.id}${row === undefined ? "" : `#m${row}`}`;
   return (
     <SearchDialog.Result
@@ -425,7 +429,7 @@ const AgentResult = memo(function AgentResult({
         <SearchDialog.ResultTitle>{agent.name}</SearchDialog.ResultTitle>
         <span className="quiet">
           {agent.archivedAt !== undefined && "Archived · "}
-          {ago(at)}
+          {ago(at, now)}
         </span>
       </span>
       {children}

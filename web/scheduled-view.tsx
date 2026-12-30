@@ -1,5 +1,6 @@
+import { deferCovered } from "./covered.ts";
 import { Button } from "@earendil-works/elanor-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -75,7 +76,11 @@ function ScheduledViewScreen({
   );
 }
 
-export const ScheduledView = memo(ScheduledViewScreen, (a, b) => !a.isShown && !b.isShown);
+export const ScheduledView = deferCovered(
+  "scheduled",
+  ScheduledViewScreen,
+  (a, b) => !a.isShown && !b.isShown,
+);
 
 function PartOf({
   now,

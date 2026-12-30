@@ -1,3 +1,4 @@
+import { reveal } from "./covered.ts";
 import { useEffect } from "react";
 import type { RefObject } from "react";
 import { DRAG_SURFACE, tickDrag } from "./haptics.ts";
@@ -112,6 +113,9 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
           endSlide();
           moving = screen;
           const under = placeAt(to);
+          if (under !== undefined) {
+            reveal(under);
+          }
           element.dataset["peek"] =
             under === undefined ? "" : under === "threads" ? "list" : "place";
         }
