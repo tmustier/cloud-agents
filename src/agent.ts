@@ -1354,7 +1354,9 @@ export class Agent extends DurableObject<Env> {
                 env.TIME_ZONE,
                 trial ? undefined : this.sandbox.capabilities,
               ),
-              ...(isServiceRepo(record?.repo) ? [this.#testCopyTool(agentId)] : []),
+              ...(isServiceRepo(record?.repo, env.SERVICE_REPO)
+                ? [this.#testCopyTool(agentId)]
+                : []),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
               (trial || this.sandbox.capabilities.previews)
@@ -3214,6 +3216,15 @@ export class Agent extends DurableObject<Env> {
           if ("error" in modes) {
             return toolSays(`${modes.error}. Nothing was started.`, true);
           }
+          if (
+            this.ctx.storage.kv.get<boolean>("promptedByOther") === true &&
+            (await this.#controlFor(owner).isPersonalPlanModel(owner, model))
+          ) {
+            return toolSays(
+              "Shared prompting cannot start an agent on a personal subscription model; pick an API-key model instead.",
+              true,
+            );
+          }
           const first: FirstMessage = modes;
           if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
             const refusal = repoRefusal(resolvedTarget);
@@ -3336,6 +3347,16 @@ export class Agent extends DurableObject<Env> {
           if (changed.length === 0) {
             return toolSays("Give a model, thinking or speed to change.", true);
           }
+          if (
+            change.model !== undefined &&
+            this.ctx.storage.kv.get<boolean>("promptedByOther") === true &&
+            (await control.isPersonalPlanModel(owner, change.model))
+          ) {
+            return toolSays(
+              "Shared prompting cannot switch an agent to a personal subscription model.",
+              true,
+            );
+          }
           await (id === self ? this : exports.Agent.getByName(id)).configure(change);
           return toolSays(`"${target.name}" now has ${changed.join(", ")}.`);
         },
@@ -3379,12 +3400,22 @@ export class Agent extends DurableObject<Env> {
             };
           }
           const owner = await this.#owner();
-          const target = await this.#controlFor(owner).agent(owner, id);
+          const control = this.#controlFor(owner);
+          const target = await control.agent(owner, id);
           if (target === undefined) {
             return {
               output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
               isError: true,
             };
+          }
+          if (
+            this.ctx.storage.kv.get<boolean>("promptedByOther") === true &&
+            (await control.isPersonalPlanModel(owner, target.model))
+          ) {
+            return toolSays(
+              "Shared prompting cannot message an agent running on a personal subscription model.",
+              true,
+            );
           }
           const wait = args["wait"] === true;
           const operationId = deriveSendOperationId(self, api.callId);
@@ -4604,6 +4635,9 @@ export class Agent extends DurableObject<Env> {
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
     const { kv } = this.ctx.storage;
+    if (sent.source === "user") {
+      kv.put("promptedByOther", sent.requester !== sent.owner);
+    }
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);

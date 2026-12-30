@@ -17,6 +17,7 @@ const env = fake<Env>({
   PROFILE_KEY: "ab".repeat(32),
   PORTAL_DOMAIN: "",
   WORKER_ORIGIN: LIVE,
+  SERVICE_REPO: "example/cloud-agents",
 });
 
 let state: DurableObjectState;
@@ -312,14 +313,14 @@ describe("a sign-in lent to a test copy", () => {
       control.lendTestLogin("ada", { worker: COPY, token: "copy-token" }, agentId);
     const refused = {
       ok: false,
-      error: "Only agents started in tmustier/cloud-agents sign in test copies",
+      error: "Only agents started in example/cloud-agents sign in test copies",
     };
     expect(await lendAs(agentIn())).toEqual(refused);
-    expect(await lendAs(agentIn("tmustier/other"))).toEqual(refused);
+    expect(await lendAs(agentIn("example/other"))).toEqual(refused);
     expect(await lendAs("no-such-agent")).toEqual(refused);
-    const mine = agentIn("tmustier/cloud-agents");
+    const mine = agentIn("example/cloud-agents");
     await control.recordTestCopy(mine, COPY);
-    expect(await lendAs(agentIn("tmustier/cloud-agents"))).toEqual({
+    expect(await lendAs(agentIn("example/cloud-agents"))).toEqual({
       ok: false,
       error: `Test copy ${COPY} belongs to another agent`,
     });

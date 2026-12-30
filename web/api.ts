@@ -258,7 +258,24 @@ const changeForSure = async (path: string, body: unknown = {}): Promise<void> =>
 const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 
 /** Who the page's login is (`GET /whoami`). */
-export type Person = { owner: string; role: "admin" | "member"; displayName: string };
+export type Person = {
+  owner: string;
+  role: "admin" | "member";
+  displayName: string;
+  mapTileAttribution?: string;
+};
+
+let knownMapTileAttribution = "";
+const mapTileListeners = new Set<() => void>();
+
+export function mapTileAttribution(): string {
+  return knownMapTileAttribution;
+}
+
+export function onMapTileAttribution(listener: () => void): () => void {
+  mapTileListeners.add(listener);
+  return () => mapTileListeners.delete(listener);
+}
 
 export type { Member };
 
@@ -601,6 +618,13 @@ export const api = {
   whoami: async (signal?: AbortSignal) => {
     const me = await read<Person>("/whoami", signal);
     confirmOwner(me?.owner);
+    const next = me?.mapTileAttribution ?? "";
+    if (next !== knownMapTileAttribution) {
+      knownMapTileAttribution = next;
+      for (const listener of mapTileListeners) {
+        listener();
+      }
+    }
     return me;
   },
   workspace: () => read<Workspace>("/workspace"),

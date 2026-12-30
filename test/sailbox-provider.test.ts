@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { Control, fake, nodeState } from "./node-worker.ts";
 import { SecretStore } from "../src/secret-store.ts";
-import { SERVICE_REPO } from "../src/test-copy.ts";
 import { SAILBOX_NO_KEY, SAILBOX_UNSUPPORTED } from "../src/sandbox-provider.ts";
 import { SailboxMachine } from "../src/sailbox-machine.ts";
 import type { RemoteLease } from "../src/remote-machine.ts";
@@ -10,8 +9,14 @@ const unexpected = async () => {
   throw new Error("unexpected bootstrap");
 };
 
+const SERVICE_REPO = "example/cloud-agents";
 const owner = "ada";
-const env = fake<Env>({ OWNER: owner, TIME_ZONE: "UTC", PROFILE_KEY: "ab".repeat(32) });
+const env = fake<Env>({
+  OWNER: owner,
+  TIME_ZONE: "UTC",
+  PROFILE_KEY: "ab".repeat(32),
+  SERVICE_REPO,
+});
 const input = { owner, requester: owner, name: "one", task: "work", model: "test" };
 it("moves the dedicated Sailbox benchmark credential, not unrelated request or repository credentials, into Control", () => {
   const state = nodeState("control");

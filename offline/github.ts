@@ -16,8 +16,8 @@ export function answerGitHub(request: Request): Response {
   if (pathname === "/user/repos") {
     return Response.json(about);
   }
-  if (pathname === "/repos/tmustier/cloud-agents") {
-    return Response.json({ full_name: "tmustier/cloud-agents", default_branch: "main" });
+  if (pathname === "/repos/offline/cloud-agents") {
+    return Response.json({ full_name: "offline/cloud-agents", default_branch: "main" });
   }
   const found = about.find(({ full_name }) => pathname.toLowerCase() === `/repos/${full_name}`);
   return found === undefined

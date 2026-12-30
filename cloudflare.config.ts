@@ -127,6 +127,7 @@ export default defineConfig({
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       SHARED_INSTRUCTIONS_URL: bindings.text(process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
+      SERVICE_REPO: bindings.text(process.env["SERVICE_REPO"] ?? ""),
       ANSWER_CHECK_REPOS: bindings.text(process.env["ANSWER_CHECK_REPOS"] ?? ""),
       MAP_TILE_LIGHT_URL: bindings.text(process.env["MAP_TILE_LIGHT_URL"] ?? ""),
       MAP_TILE_DARK_URL: bindings.text(process.env["MAP_TILE_DARK_URL"] ?? ""),
@@ -138,8 +139,8 @@ export default defineConfig({
       // agent-default (not a user rule): 2026-12-30 — the longest gap between E2E voice requests was 2 s.
       // agent-default (not a user rule): 2026-12-28 — otherwise keep speech warm past pi-speech's 10-minute model unload.
       SPEECH_IDLE_MS: bindings.json(e2e ? 5000 : 15 * 60_000),
-      // "off" has a test copy's sandboxes load no knowledge base: the live tests use none, and each would download it.
-      KNOWLEDGE_BASE: bindings.text(live ? "" : (process.env["KNOWLEDGE_BASE"] ?? "")),
+      // "off" has sandboxes skip loading a knowledge base.
+      KNOWLEDGE_BASE: bindings.text(process.env["KNOWLEDGE_BASE"] ?? ""),
       MEDIA: bindings.media(),
       ...storage,
     },

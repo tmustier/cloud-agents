@@ -325,9 +325,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           deletes: (worker) => {
             deletedCopy = worker;
           },
-          ...(this.env.VISITS_D1_ID !== "" && {
-            protectedD1Ids: new Set([this.env.VISITS_D1_ID]),
-          }),
+          ...(typeof this.env.VISITS_D1_ID === "string" &&
+            this.env.VISITS_D1_ID !== "" && {
+              protectedD1Ids: new Set([this.env.VISITS_D1_ID.toLowerCase()]),
+            }),
           allowProtectedLogs: async () => {
             const protectedRepos = this.#protectedRepos();
             if (protectedRepos.length === 0) {
@@ -697,10 +698,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   #protectedRepos(): Array<string> {
-    return (this.env.ANSWER_CHECK_REPOS ?? "")
-      .split(",")
-      .map((one) => one.trim())
-      .filter((one) => one !== "" && one !== "*");
+    const repos = new Set<string>();
+    for (const raw of [
+      this.env.SERVICE_REPO ?? "",
+      ...(this.env.ANSWER_CHECK_REPOS ?? "").split(","),
+    ]) {
+      const one = raw.trim();
+      if (one !== "" && one !== "*") {
+        repos.add(one);
+      }
+    }
+    return [...repos];
   }
 
   async #agentRepo(agentId: string): Promise<string | undefined> {

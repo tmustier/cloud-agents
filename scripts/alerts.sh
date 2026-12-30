@@ -70,7 +70,7 @@ if [ "$1" = --job-watch ]; then
 fi
 
 alert "$worker: agent out of memory" \
-  "An agent went over its 128 MB of memory, or its host kept stopping until the run failed. See docs/image-memory-rca.md in tmustier/cloud-agents." \
+  "An agent went over its 128 MB of memory, or its host kept stopping until the run failed. See docs/image-memory-rca.md." \
   "error LIKE '%exceeded its memory limit%' OR attributes['event'] = 'agent_out_of_memory'" "$@"
 
 # The logs also hold agents' requests to other sites, whose errors are not the Worker's.

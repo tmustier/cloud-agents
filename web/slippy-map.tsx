@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
 import type { MapAnchor, MapCategory, MapPlace } from "../src/map-view.ts";
+import { mapTileAttribution, onMapTileAttribution } from "./api.ts";
 import { useColorScheme } from "./color-scheme.ts";
 
 const TILE = 256;
@@ -244,6 +245,7 @@ export function SlippyMap({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const theme = useColorScheme();
+  const attribution = useSyncExternalStore(onMapTileAttribution, mapTileAttribution);
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 360, height: 184 });
   const allPoints = useMemo(() => {
     const pts = pins.map(({ place }) => ({ lat: place.lat, lng: place.lng }));
@@ -786,6 +788,7 @@ export function SlippyMap({
           {locationNote}
         </div>
       )}
+      {attribution !== "" && <span className="slippy-attr">{attribution}</span>}
     </div>
   );
 }

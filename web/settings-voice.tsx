@@ -69,7 +69,10 @@ export function VoiceSettings() {
   return (
     <>
       <Notice problem={problem} />
-      <Group label="Voice" note="Tap the phone in a chat to talk, or hold it for Codex Live.">
+      <Group
+        label="Voice"
+        note="Tap the phone in a chat to talk, or hold it for Codex Live. Built-in voice uses Supertonic 3 (AI-generated speech; Open RAIL-M terms apply — see THIRD-PARTY-NOTICES.md)."
+      >
         <label className="item-head">
           <span className="what">Voice</span>
           <select value={prefs.voice} onChange={(event) => update({ voice: event.target.value })}>

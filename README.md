@@ -42,7 +42,7 @@ npm run test:offline  # full Worker + UI integration tests
 
 ### Deploy
 
-1. Copy `.env.example` to `.env` and fill in `CLOUDFLARE_ACCOUNT_ID`, `CLOUD_AGENTS_OWNER` (do not use `owner` or `admin`), and `CLOUDFLARE_SUBDOMAIN`.
+1. Copy `.env.example` to `.env` and fill in `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` (do not use `owner` or `admin`).
 2. Generate strong random `API_TOKEN` and `PROFILE_KEY` values into a private untracked file (save `PROFILE_KEY` somewhere safe — losing it loses encrypted Chrome profiles):
 
 ```sh

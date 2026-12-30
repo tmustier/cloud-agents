@@ -214,7 +214,7 @@ import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import { LentLogins, proxyAddress } from "./model-proxy";
 import type { LentUse } from "./model-proxy";
-import { isServiceRepo, putTestLogin, SERVICE_REPO } from "./test-copy";
+import { isServiceRepo, putTestLogin } from "./test-copy";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -807,8 +807,11 @@ export class Control extends DurableObject<Env> {
         owner,
       )
       .toArray()
-      .map((row) => {
+      .flatMap((row) => {
         const credential = parseStoredCredential(row.credential);
+        if (Control.#API_KEY_ONLY.has(row.provider) && credential.type === "oauth") {
+          return [];
+        }
         const summary: CredentialSummary = {
           provider: row.provider,
           type: credential.type,
@@ -817,7 +820,7 @@ export class Control extends DurableObject<Env> {
         if (credential.type === "oauth") {
           summary.expires = credential.expires;
         }
-        return summary;
+        return [summary];
       });
   }
 
@@ -1074,11 +1077,16 @@ export class Control extends DurableObject<Env> {
 
   /** Whether `modelId` runs on an individual OAuth/subscription credential that must not be shared across members. */
   isPersonalPlanModel(owner: string, modelId: string): boolean {
-    const provider = modelId.split("/", 2)[0] ?? "";
+    const slash = modelId.indexOf("/");
+    const provider = slash === -1 ? "anthropic" : modelId.slice(0, slash);
     if (provider === ANTIGRAVITY) {
       return true;
     }
-    return this.#read(owner, provider)?.type === "oauth";
+    const stored = this.#read(owner, provider);
+    if (stored === undefined) {
+      return false;
+    }
+    return mayHavePlan(provider, stored.type);
   }
 
   /** Raw secret string for stateless Egress injection. */
@@ -1108,9 +1116,16 @@ export class Control extends DurableObject<Env> {
   async lendTestLogin(owner: string, copy: TestCopy, agentId?: string): Promise<LendResult> {
     const { worker } = copy;
     if (agentId !== undefined) {
-      // agent-rule (not a user rule): 2026-12-30 — agents on other repositories have no test copies, so none of them can spend the subscription through one.
-      if (!isServiceRepo(this.agentRepo(agentId))) {
-        return { ok: false, error: `Only agents started in ${SERVICE_REPO} sign in test copies` };
+      const serviceRepo = this.env.SERVICE_REPO?.trim() ?? "";
+      // agent-rule (not a user rule): 2026-12-30 — agents on other repositories have no test copies, so none of them can spend the key through one.
+      if (!isServiceRepo(this.agentRepo(agentId), serviceRepo)) {
+        return {
+          ok: false,
+          error:
+            serviceRepo === ""
+              ? "SERVICE_REPO is not configured, so agents cannot sign in test copies"
+              : `Only agents started in ${serviceRepo} sign in test copies`,
+        };
       }
       const deployer = this.testCopyOwner(worker);
       if (deployer !== undefined && deployer.agentId !== agentId) {
@@ -3015,9 +3030,13 @@ export class Control extends DurableObject<Env> {
     if (key) {
       return key;
     }
+    const serviceRepo = this.env.SERVICE_REPO?.trim() ?? "";
+    if (serviceRepo === "") {
+      return undefined;
+    }
     const name = "SAIL_API_KEY";
     const secret = this.#secrets
-      .valuesForRepoOnly(SERVICE_REPO)
+      .valuesForRepoOnly(serviceRepo)
       .find((value) => value.name === name);
     const use = secret?.use;
     if (
@@ -3037,7 +3056,7 @@ export class Control extends DurableObject<Env> {
       return undefined;
     }
     this.#write(this.#owner(), "sailbox", { type: "api_key", key: migrated });
-    this.#secrets.remove(name, [SERVICE_REPO]);
+    this.#secrets.remove(name, [serviceRepo]);
     return migrated;
   }
 

@@ -84,8 +84,8 @@ const USAGE = `cloud-agents <command>
   tokens create [--owner O] [--label L]
                                 Create a bearer token (raw token printed once)
   tokens revoke <id>            Revoke a bearer token
-  login <provider> [--link]     Sign in to a model provider, such as anthropic (Claude), openai-codex (ChatGPT),
-                                xai (Grok) or radius.
+  login <provider> [--link]     Sign in to a model provider, such as openai-codex (ChatGPT), xai (Grok) or radius
+                                (use \`creds key anthropic\` for Anthropic API keys).
                                 --link signs in to ChatGPT with a link when its codes are switched off
   creds                         List stored provider credentials (no secrets)
   creds push <provider> [--from <auth.json>]

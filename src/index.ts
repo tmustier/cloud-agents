@@ -662,6 +662,7 @@ async function answerApi(
         displayName: user?.displayName ?? owner,
         email: user?.email ?? null,
         slackUserId: user?.slackUserId ?? null,
+        ...(env.MAP_TILE_ATTRIBUTION !== "" && { mapTileAttribution: env.MAP_TILE_ATTRIBUTION }),
       });
     }
     if (
@@ -876,7 +877,11 @@ async function answerApi(
         if (credential === undefined) {
           return json({ error: "invalid credential" }, 400);
         }
-        await control.putCredential(owner, provider, credential);
+        try {
+          await control.putCredential(owner, provider, credential);
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
         return json({ ok: true });
       }
       if (request.method === "DELETE" && parts.length === 2 && provider !== undefined) {
@@ -1968,6 +1973,25 @@ async function answerApi(
           return json({ ok: true });
         }
         if (request.method === "GET" && parts[3] === "room") {
+          if (
+            reached.access !== "owner" &&
+            (await reached.control
+              .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
+              .catch((error: unknown) => {
+                if (missingMethod(error, "isPersonalPlanModel")) {
+                  return false;
+                }
+                throw error;
+              }))
+          ) {
+            return json(
+              {
+                error:
+                  "Shared voice is disabled for agents using a personal subscription; switch to an API-key model first.",
+              },
+              403,
+            );
+          }
           if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
             return json({ error: "websocket upgrade required" }, 426);
           }
@@ -1977,7 +2001,7 @@ async function answerApi(
             new Request(`https://speech.internal/room${url.search}`, {
               headers: {
                 upgrade: "websocket",
-                "x-room": roomName(owner, id),
+                "x-room": roomName(agentRecord.owner, id),
                 "x-participant-id": owner,
                 "x-participant-name": displayName,
               },
@@ -2315,6 +2339,25 @@ async function answerApi(
         return json({ aborted: true, withdrawn: await agent.abort(owner, onlyPending) });
       }
       if (request.method === "POST" && action === "retry") {
+        if (
+          reached.access !== "owner" &&
+          (await reached.control
+            .isPersonalPlanModel(agentRecord.owner, agentRecord.model)
+            .catch((error: unknown) => {
+              if (missingMethod(error, "isPersonalPlanModel")) {
+                return false;
+              }
+              throw error;
+            }))
+        ) {
+          return json(
+            {
+              error:
+                "Shared prompting is disabled for agents using a personal subscription; switch to an API-key model first.",
+            },
+            403,
+          );
+        }
         return (await agent.retry())
           ? json({ ok: true })
           : json({ error: "There is nothing to try again." }, 409);

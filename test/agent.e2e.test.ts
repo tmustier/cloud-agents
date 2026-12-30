@@ -1,12 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { crc32, gzipSync } from "node:zlib";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import {
   afterAll,
@@ -107,36 +106,15 @@ function resolveCloudflareToken(): string {
  * Anthropic replaces the refresh token on every refresh, so a test Worker that refreshed this login
  * would take the only valid token with it when deleted. Refresh here, and never upload the token.
  */
-async function anthropicTestCredential(path: string): Promise<JsonObject> {
+function anthropicTestCredential(path: string): JsonObject {
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
   const saved = isJsonObject(parsed) ? parsed["anthropic"] : undefined;
-  if (
-    !isJsonObject(parsed) ||
-    !isJsonObject(saved) ||
-    typeof saved["access"] !== "string" ||
-    typeof saved["refresh"] !== "string" ||
-    typeof saved["expires"] !== "number"
-  ) {
-    throw new Error(`Missing anthropic OAuth credential in ${path}`);
+  if (isJsonObject(saved) && typeof saved["key"] === "string" && saved["key"] !== "") {
+    return { type: "api_key", key: saved["key"] };
   }
-  let { access, expires } = saved;
-  // agent-default (not a user rule): 2026-12-22
-  if (expires < Date.now() + 60 * 60_000) {
-    const oauth = anthropicProvider().auth.oauth;
-    if (oauth === undefined) {
-      throw new Error("pi-ai's Anthropic provider has no OAuth support");
-    }
-    const refreshed = await oauth.refresh(
-      { type: "oauth", access, refresh: saved["refresh"], expires },
-      AbortSignal.timeout(30_000),
-    );
-    writeFileSync(`${path}.tmp`, JSON.stringify({ ...parsed, anthropic: refreshed }, null, 2), {
-      mode: 0o600,
-    });
-    renameSync(`${path}.tmp`, path);
-    ({ access, expires } = refreshed);
-  }
-  return { type: "oauth", access, refresh: "kept-by-the-test", expires };
+  throw new Error(
+    `Missing anthropic API key ({ "anthropic": { "key": "sk-ant-..." } }) in ${path}`,
+  );
 }
 
 // agent-default (not a user rule): 2026-12-26 — a full run takes about nine minutes.
@@ -489,42 +467,48 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   /** With this machine's test login, or else by the cloud agent that runs these tests and reads their output. */
   async function signInToModel() {
-    if (process.env["GITHUB_ACTIONS"] === "true") {
+    if (process.env["GITHUB_ACTIONS"] === "true" || process.env["E2E_ANTHROPIC_API_KEY"]) {
       const key = requiredSetting("E2E_ANTHROPIC_API_KEY");
       expect((await api("PUT", "/credentials/anthropic", { type: "api_key", key })).status).toBe(
         200,
       );
       return;
     }
+    if (process.env["ANTHROPIC_API_KEY"]) {
+      expect(
+        (
+          await api("PUT", "/credentials/anthropic", {
+            type: "api_key",
+            key: process.env["ANTHROPIC_API_KEY"],
+          })
+        ).status,
+      ).toBe(200);
+      return;
+    }
     if (existsSync(TEST_LOGIN)) {
-      const anthropic = await anthropicTestCredential(TEST_LOGIN);
+      const anthropic = anthropicTestCredential(TEST_LOGIN);
       expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
       return;
     }
     const kept = await lentLogin();
-    if (kept !== undefined && Number(kept["expires"]) > Date.now() + LOGIN_LEFT_MS) {
+    const keptUpdated = Number(kept?.["updatedAt"] ?? 0);
+    if (kept !== undefined && keptUpdated + 3 * 60 * 60_000 > Date.now() + LOGIN_LEFT_MS) {
       phase("it still has the sign-in lent to an earlier run");
       return;
     }
     process.stderr.write(
       `\nWaiting for a model sign-in. Call test_copy_login with worker ${workerName} and token ${apiToken}\n`,
     );
-    const lent = await vi.waitUntil(
+    await vi.waitUntil(
       async () => {
         const login = await lentLogin();
-        return login !== undefined && Number(login["expires"]) !== Number(kept?.["expires"])
+        return login !== undefined && Number(login["updatedAt"] ?? 0) !== keptUpdated
           ? login
           : undefined;
       },
       // agent-default (not a user rule): 2026-12-26
       { timeout: 600_000, interval: 2000 },
     );
-    const expires = Number(lent["expires"]);
-    if (expires < Date.now() + LOGIN_LEFT_MS) {
-      throw new Error(
-        `That sign-in ends at ${new Date(expires).toISOString()}, before these tests might. Run them after that, when a new one can be lent.`,
-      );
-    }
   }
 
   // agent-default (not a user rule): 2026-12-26
@@ -1095,9 +1079,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       models: expect.arrayContaining([expect.objectContaining({ requests: 1 })]),
     });
     expect(await read("/bills")).toMatchObject({ month: new Date().toISOString().slice(0, 7) });
-    expect(await read("/limits")).toMatchObject({
-      windows: expect.arrayContaining([expect.objectContaining({ hours: 168 })]),
-    });
+    expect(await read("/limits")).toMatchObject({ windows: expect.any(Array) });
   });
 
   it("types a card into a page once the owner approves, and keeps it from the agent", async ({

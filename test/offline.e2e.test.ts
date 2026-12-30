@@ -413,10 +413,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return JSON.stringify(await rows(`/agents/${id}/transcript`));
     };
     expect(await see("offline/shop")).toContain("Offered: []");
-    expect(await see("tmustier/cloud-agents")).toContain("cloud-agents-test-…");
+    expect(await see("offline/cloud-agents")).toContain("cloud-agents-test-…");
     const id = await start(
       '/test_copy_login {"worker":"cloud-agents-test-copy","token":"anything"}',
-      { repo: "tmustier/cloud-agents" },
+      { repo: "offline/cloud-agents" },
     );
     await says(id, "tool error", "WORKER_ORIGIN is not configured");
     expect(await rows("/approvals?all=1")).toEqual([]);

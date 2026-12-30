@@ -2737,10 +2737,9 @@ const settings = {
     {
       provider: "anthropic",
       name: "Anthropic",
-      subscription: "Anthropic (Claude Pro/Max)",
-      signsIn: true,
+      signsIn: false,
       takesKey: true,
-      signedIn: stored("anthropic", "oauth", 12),
+      signedIn: stored("anthropic", "api_key"),
     },
     {
       provider: "antigravity",
@@ -2896,11 +2895,12 @@ function loginStep(id, provider, method) {
   const step = { id, provider, state: "waiting" };
   if (method === "api_key") {
     step.ask = { message: "Enter the API key", secret: true };
-  } else if (provider === "anthropic" || method === "browser") {
-    step.open = { url: "https://claude.ai/oauth/authorize?client_id=preview" };
+  } else if (method === "browser") {
+    step.open = { url: "https://auth.openai.com/oauth/authorize?client_id=preview" };
     step.ask = {
-      message: "Paste the code Anthropic shows after you sign in:",
-      placeholder: "code#state",
+      message:
+        "Complete login in your browser, or paste the authorization code / redirect URL here:",
+      placeholder: "http://localhost:1455/auth/callback?code=...",
       secret: false,
     };
   } else {

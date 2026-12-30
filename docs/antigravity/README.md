@@ -1,10 +1,8 @@
 # Antigravity as a cloud agent
 
-Working notes for the `antigravity` branch. Delete or fold into the code's own comments and the README once it ships.
-
 ## Why it is built this way
 
-Thomas wants to use his Google Antigravity subscription with cloud agents: `agy` as the agent he talks to, behaving
+To use a Google Antigravity subscription with cloud agents, `agy` runs as the agent you talk to and behaves
 like any other cloud agent (timeline, steering, stop, messages to other agents, schedules, files).
 
 Google's [terms](https://antigravity.google/terms/) allow a subscription only in the unmodified Antigravity harness,
