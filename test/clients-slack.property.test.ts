@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { signSlackRequest } from "../src/slack.ts";
 import { Agent, Control, Directory, fake, nodeState, objects, worker } from "./node-worker.ts";
 import { fc } from "./property.ts";
@@ -128,5 +128,109 @@ it("keeps equal timestamps in different Slack channels distinct through replay, 
         expect(submitted.size).toBe(2);
       },
     ),
+  );
+});
+
+const mention = fc.record({
+  channel: fc.constantFrom("C1", "C2"),
+  owner: fc.oneof(
+    { weight: 4, arbitrary: fc.constantFrom("ada", "bob") },
+    fc.constantFrom("disabled", "unlinked"),
+  ),
+  kind: fc.oneof(
+    { weight: 3, arbitrary: fc.constantFrom("plain", "!queue", "steer:") },
+    fc.constantFrom("file", "!ls", "!approvals", "!status", "!typo"),
+  ),
+});
+
+it("lets the first eligible task claim each Slack thread, including while starts are in flight", async () => {
+  const { directory, ada, post, drain } = bridge();
+  const bob = new Control(nodeState("owner:bob"), env);
+  objects.Control.getByName.mockImplementation((name) => (name === "control" ? ada : bob));
+  directory.upsertUser({ owner: "bob", slackUserId: "Ubob" });
+  directory.upsertUser({ owner: "disabled", slackUserId: "Udisabled" });
+  directory.disableUser("disabled");
+  const privateLists = [ada, bob].flatMap((control) => [
+    vi.spyOn(control, "fleetText"),
+    vi.spyOn(control, "approvals"),
+  ]);
+  let root = 10;
+  await fc.assert(
+    fc.asyncProperty(fc.array(mention, { minLength: 1, maxLength: 12 }), async (events) => {
+      const thread = `${++root}.000000`;
+      for (const read of privateLists) {
+        read.mockClear();
+      }
+      const beforeStart = Promise.withResolvers<"private">();
+      Object.assign(directory, { defaultSharing: () => beforeStart.promise });
+      const agents = new Map<string, Agent>();
+      const deliveries: Array<Parameters<Agent["deliver"]>[0] & { agentId: string }> = [];
+      objects.Agent.getByName.mockClear().mockImplementation((id) => {
+        let agent = agents.get(id);
+        if (!agent) {
+          agent = new Agent(nodeState(id), env);
+          Object.assign(agent.harness, { root: async () => {} });
+          agent.deliver = async (input) => {
+            deliveries.push({ ...input, agentId: id });
+            return { operationId: input.id ?? "", accepted: true };
+          };
+          agents.set(id, agent);
+        }
+        return agent;
+      });
+      const claims = new Map<string, string>();
+      const expected = [];
+      const replay = [];
+      for (const [i, { channel, owner, kind }] of events.entries()) {
+        const ts = `${root}.${String(i + 1).padStart(6, "0")}`;
+        const task = kind === "plain" || kind === "!queue" || kind === "steer:";
+        const words = `Post ${i}`;
+        const event = {
+          channel,
+          user: `U${owner}`,
+          ts,
+          thread_ts: thread,
+          text: kind === "plain" || kind === "file" ? words : task ? `${kind} ${words}` : kind,
+          ...(kind === "file" && { files: [{ id: "F1" }] }),
+        };
+        await post(event);
+        if (
+          task &&
+          (owner === "ada" || owner === "bob") &&
+          (claims.get(channel) ?? owner) === owner
+        ) {
+          claims.set(channel, owner);
+          replay.push(event);
+          expected.push({
+            owner,
+            author: `slack:U${owner}`,
+            text: words,
+            steer: kind !== "!queue",
+            replyTo: { slack: { channel, threadTs: thread } },
+          });
+        }
+      }
+      beforeStart.resolve("private");
+      await drain();
+      for (const read of privateLists) {
+        expect(read).not.toHaveBeenCalled();
+      }
+      expect(agents.size).toBe(claims.size);
+      const first = deliveries.splice(0).sort((a, b) => a.text.localeCompare(b.text));
+      expect(new Set(first.map(({ id }) => id)).size).toBe(expected.length);
+      expect(first).toMatchObject(expected.sort((a, b) => a.text.localeCompare(b.text)));
+      for (const { agentId, owner, replyTo } of first) {
+        expect(
+          (owner === "ada" ? ada : bob).slackThread(replyTo?.slack?.channel ?? "", thread),
+        ).toEqual({ agentId });
+      }
+      for (const event of replay.reverse()) {
+        await post(event);
+      }
+      await drain();
+      expect(deliveries.sort((a, b) => a.text.localeCompare(b.text))).toEqual(
+        first.map(({ keepOnAbort: _ignored, ...input }) => input),
+      );
+    }),
   );
 });
