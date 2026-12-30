@@ -8,6 +8,8 @@ import { ago } from "./agent-list.tsx";
 import { api, fileUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
+import { FileLink } from "./file-link.tsx";
+import { EXTENSION, kindText, sizeText } from "./file-text.ts";
 import { problemOf, useShown } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { FilesIcon } from "./icons.tsx";
@@ -109,10 +111,12 @@ export function changedCount(changes: AgentChanges | undefined): number {
 
 /** What the agent sent, and what it changed. */
 export function Changes({
+  agent,
   shared,
   read,
   onComment,
 }: {
+  agent: string;
   /** Another member's agent, through whom its files are read. */
   shared: string | undefined;
   read: ReturnType<typeof useChanges>;
@@ -143,7 +147,7 @@ export function Changes({
         <Notice problem={problem} />
         {changes === undefined && problem === undefined && <Loading />}
         {changes !== undefined && changes.sent.length > 0 && (
-          <SentFiles files={changes.sent} shared={shared} />
+          <SentFiles agent={agent} files={changes.sent} shared={shared} />
         )}
         {changes !== undefined && changes.sent.length === 0 && changedCount(changes) === 0 && (
           <p className="quiet">{EMPTY[changes.state]}</p>
@@ -181,18 +185,13 @@ export function Changes({
   );
 }
 
-const EXTENSION = /\.([a-z0-9]{1,5})$/i;
-
-const sizeText = (bytes: number): string =>
-  bytes < 1_000_000
-    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
-    : `${(bytes / 1_000_000).toFixed(1)} MB`;
-
 /** What the agent sent, the newest first: its pictures, then a line for each other file. */
 function SentFiles({
+  agent,
   files,
   shared,
 }: {
+  agent: string;
   files: ReadonlyArray<SentFile>;
   shared: string | undefined;
 }) {
@@ -206,15 +205,13 @@ function SentFiles({
         shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
       />
       {others.map(({ id, name, size, createdAt }) => (
-        <a key={id} href={fileUrl(id, shared)} download={name}>
+        <FileLink key={id} agent={agent} file={id}>
           <FilesIcon />
           <span className="name">{name.replace(EXTENSION, "")}</span>
           <span className="quiet">
-            {[EXTENSION.exec(name)?.[1]?.toUpperCase(), sizeText(size), ago(createdAt, now)]
-              .filter(Boolean)
-              .join(" · ")}
+            {[kindText(name), sizeText(size), ago(createdAt, now)].filter(Boolean).join(" · ")}
           </span>
-        </a>
+        </FileLink>
       ))}
     </div>
   );

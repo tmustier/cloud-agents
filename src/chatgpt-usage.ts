@@ -31,6 +31,9 @@ export async function chatGptUsage(access: string, now: number): Promise<PlanLim
 
 export function usageIn(answer: unknown, now: number): PlanLimits | undefined {
   const limit = isJsonObject(answer) ? answer["rate_limit"] : undefined;
+  if (limit === null) {
+    return { at: now, windows: [] };
+  }
   const windows = [
     isJsonObject(limit) ? limit["primary_window"] : undefined,
     isJsonObject(limit) ? limit["secondary_window"] : undefined,

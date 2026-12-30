@@ -51,6 +51,7 @@ const sameAnswer = (one: LiveAnswer | undefined, other: LiveAnswer | undefined) 
 export class LiveAnswers {
   #message: Message = [];
   #change: ((change: (now: Message) => Message) => void) | undefined;
+  readonly #watching = new Set<() => void>();
   readonly #hearing = new Map<string, (told: Told) => void>();
   /** What each page shows as picked. */
   readonly #shown = new Map<string, LiveAnswer | undefined>();
@@ -63,9 +64,29 @@ export class LiveAnswers {
     };
   }
 
+  /** What the box holds, for `useSyncExternalStore` with `watch`. */
+  readonly message = (): Message => this.#message;
+
+  readonly watch = (changed: () => void): (() => void) => {
+    this.#watching.add(changed);
+    return () => this.#watching.delete(changed);
+  };
+
+  /** Has the box hold `chip` in place of the one with its id, or no such chip when undefined. */
+  replace(id: string, chip: Exclude<Message[number], string> | undefined): void {
+    this.#change?.((now) =>
+      now.flatMap((part) =>
+        typeof part === "string" || part.id !== id ? [part] : chip === undefined ? [] : [chip],
+      ),
+    );
+  }
+
   /** The box holds `message` now. */
   update(message: Message): void {
     this.#message = message;
+    for (const changed of this.#watching) {
+      changed();
+    }
     for (const [id, tell] of this.#hearing) {
       const answer = answerIn(message, id);
       if (!sameAnswer(answer, this.#shown.get(id))) {

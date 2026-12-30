@@ -359,6 +359,7 @@ const PLAN_WAIT_MS = 2000;
  */
 export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, number>();
+  readonly #unreadLimits = new Set<string>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
@@ -1347,7 +1348,7 @@ export class Control extends DurableObject<Env> {
       problem === undefined
         ? to.kind === "secret"
           ? await this.#keepSecret(agentId, to, kept.secret)
-          : this.#keepApp(to, kept)
+          : await this.#keepApp(to, kept)
         : { error: problem };
     if ("said" in result) {
       this.#keepTickets.note(agentId, to);
@@ -1379,16 +1380,21 @@ export class Control extends DurableObject<Env> {
     };
   }
 
-  #keepApp(
+  async #keepApp(
     { connector: id, purpose }: Extract<KeepIn, { kind: "app" }>,
     { secret, id: clientId }: Kept,
-  ): { said: string } | { error: string } {
+  ): Promise<{ said: string } | { error: string }> {
     const app = readOwnApp({ id: clientId, secret });
     const connector = this.connector(id);
     if (app === undefined || connector === undefined) {
       return { error: "An app has an ID and a secret." };
     }
-    const before = purpose === "send" ? this.#senders.appOf(id, true) : this.#ownApp(connector);
+    const before =
+      purpose === "send"
+        ? this.#senders.appOf(id, true)
+        : (await this.#isAppInUse(connector))
+          ? this.#ownApp(connector)
+          : undefined;
     if (before !== undefined && before.id !== app.id) {
       return {
         error: `Your owner's connections to ${serviceName(connector.service ?? id)} already go through another app, ${before.id}, and would all end with a new one. Give that app a new secret instead, or your owner changes it in Settings, under Connections.`,
@@ -1404,10 +1410,10 @@ export class Control extends DurableObject<Env> {
   }
 
   /** What a sign-in that an agent asks its owner for is about, or why there can't be one yet. */
-  signInAbout(
+  async signInAbout(
     connectorId: string,
     purpose: Purpose,
-  ): Omit<ConnectAsk, "connector" | "purpose"> | { error: string } {
+  ): Promise<Omit<ConnectAsk, "connector" | "purpose"> | { error: string }> {
     const connector = this.connector(connectorId);
     if (connector === undefined) {
       return { error: `There is no connection ${connectorId}. connect_account adds one` };
@@ -1423,7 +1429,7 @@ export class Control extends DurableObject<Env> {
     const app =
       purpose === "send"
         ? this.#senders.appOf(connectorId, true)
-        : (this.#ownApp(connector) ?? this.#otherApp(connector));
+        : await this.#appToSignIn(connector);
     if (needsApp && app === undefined) {
       return { error: `${connectorId} needs an app first. connect_account says how` };
     }
@@ -1477,8 +1483,6 @@ export class Control extends DurableObject<Env> {
     }
     const started = await this.connectConnector(this.#origin(), connectorId, {
       ...asked,
-      // agent-default (not a user rule): 2026-12-30 — a second account signs in through the app of the first one.
-      ...(this.#ownApp(connector) === undefined && { app: "other" }),
     });
     if (started.needsApp !== undefined) {
       return { needsApp: started.needsApp };
@@ -1706,7 +1710,7 @@ export class Control extends DurableObject<Env> {
       if (given !== undefined) {
         this.#write(owner, appKey(connector), { type: "api_key", key: JSON.stringify(given) });
       }
-      if (this.#ownApp(connector) === undefined) {
+      if (given === undefined && (await this.#appToSignIn(connector)) === undefined) {
         const { name, setup, guide } = APPS[connector.client.app];
         const hasOther = this.#otherApp(connector) !== undefined;
         const redirectUri = this.connectors.callbackUrl();
@@ -1728,6 +1732,28 @@ export class Control extends DurableObject<Env> {
   /** The owner's app that a connection's sign-in goes through. One account's connections share it. */
   #ownApp(connector: Connector): OwnApp | undefined {
     return parseOwnApp(this.secret(this.#owner(), appKey(connector)));
+  }
+
+  /** Whether a connection through its account's app is signed in, which another app would end. */
+  async #isAppInUse(connector: Connector): Promise<boolean> {
+    await this.lifecycle.start();
+    for (const one of this.connectorList()) {
+      const isThrough = one.client !== undefined && appKey(one) === appKey(connector);
+      if (isThrough && (await this.connectors.oauthAccessToken(one.id)) !== undefined) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The app for a new sign-in. Google lets only the account that made a personal app through it, and doesn't come back to
+   * say so, so another account's app counts once a sign-in through it has worked.
+   */
+  async #appToSignIn(connector: Connector): Promise<OwnApp | undefined> {
+    const own = this.#ownApp(connector);
+    const isBorrowed = own !== undefined && own.id === this.#otherApp(connector)?.id;
+    return isBorrowed && !(await this.#isAppInUse(connector)) ? undefined : own;
   }
 
   /** One they gave for another account at the same provider. */
@@ -3403,7 +3429,8 @@ export class Control extends DurableObject<Env> {
       return left === undefined ? [] : [[provider, left] as const];
     });
     const plans = Object.fromEntries(kept);
-    return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
+    const unread = ASKED.filter((provider) => this.#unreadLimits.has(`${provider}:${owner}`));
+    return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans, unread };
   }
 
   async #askLimits(
@@ -3426,10 +3453,13 @@ export class Control extends DurableObject<Env> {
     try {
       const secret = await this.renewedSecret(owner, provider);
       const heard = secret === undefined ? undefined : await USAGE_READERS[provider](secret, now);
-      if (heard !== undefined) {
-        this.keepPlanLimits(owner, { [provider]: heard });
+      if (heard === undefined) {
+        throw new Error("The answer has no usage in it");
       }
+      this.keepPlanLimits(owner, { [provider]: heard });
+      this.#unreadLimits.delete(key);
     } catch (error) {
+      this.#unreadLimits.add(key);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(
         JSON.stringify({ event: "plan_usage_unread", provider, error: formatError(error) }),
@@ -3463,6 +3493,7 @@ export class Control extends DurableObject<Env> {
   #forgetLimits(owner: string, provider: string): void {
     this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
     this.#askedLimits.delete(`${provider}:${owner}`);
+    this.#unreadLimits.delete(`${provider}:${owner}`);
   }
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {

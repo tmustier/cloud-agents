@@ -211,6 +211,8 @@ describe("what the page may ask for", () => {
     expect(ask("POST", "/api/connectors/notion")).toBe("sent from another site");
     expect(ask("PUT", "/api/connectors/sentry", own)).toBeUndefined();
     expect(ask("PUT", "/api/connectors/sentry")).toBe("sent from another site");
+    expect(ask("POST", "/api/connectors/gmail-alt/sign-in", own)).toBeUndefined();
+    expect(ask("POST", "/api/connectors/gmail-alt/sign-in")).toBe("sent from another site");
     expect(ask("POST", "/api/connectors", own)).toBe("not available here");
   });
 

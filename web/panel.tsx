@@ -27,13 +27,21 @@ export function Views({ tabs }: { tabs: ReadonlyArray<PanelTab> }) {
 }
 
 /** The head of a panel, with the other ways to see the agent. */
-export function PanelHead({ title, children }: { title: string; children?: ReactNode }) {
+export function PanelHead({
+  title,
+  onBack = () => back(placePath()),
+  children,
+}: {
+  title: string;
+  onBack?: () => void;
+  children?: ReactNode;
+}) {
   const { tabs, close } = useContext(PanelContext);
   const isAmongTabs = tabs.length > 1 && tabs.some(({ isOpen }) => isOpen);
   return (
     <header className="bar">
       {close === undefined && (
-        <button type="button" className="icon" aria-label="Back" onClick={() => back(placePath())}>
+        <button type="button" className="icon" aria-label="Back" onClick={onBack}>
           <BackIcon />
         </button>
       )}

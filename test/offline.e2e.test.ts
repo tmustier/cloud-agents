@@ -691,11 +691,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return isJsonObject(json) ? json : {};
   };
   const app = { id: "offline-app", secret: "offline-secret" };
-  const signInGmail = async ({ authUrl }: JsonObject, code = "offline") => {
+  const signInGmail = async ({ authUrl }: JsonObject, code = "offline", through = app) => {
     const address = new URL(String(authUrl));
     expect(address.origin).toBe("https://accounts.google.com");
     const asked = address.searchParams;
-    expect(asked.get("client_id")).toBe(app.id);
+    expect(asked.get("client_id")).toBe(through.id);
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("scope")).toContain("gmail.compose");
     const state = encodeURIComponent(asked.get("state") ?? "");
@@ -1138,7 +1138,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("tells agents and their owner when one of two accounts doesn't work, and mends it with one press", async () => {
     await signInGmail(await setUpGmail("gmail", {}, { app }));
     await gmailIs({ sender: null });
-    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", account: "alt" });
+    const alt = { account: "alt" };
+    await worker.api("PUT", "/connectors/gmail-alt", { service: "gmail", ...alt });
     const altIs = async (row: JsonObject) =>
       vi.waitFor(async () => {
         expect(await rows("/connectors")).toContainEqual(
@@ -1173,8 +1174,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await settingsShow("Sign in", "its sign-in was never finished", "alt-unfinished.png");
 
     const question = "Sign in to your other Gmail?";
+    const signIn = ask({ question, connect: { connector: "gmail-alt", for: "agents" } });
+    // Google refuses the first account's app here, and doesn't come back to say so.
+    await says(await start(signIn), "assistant", "gmail-alt needs an app first");
+    expect(await setUpGmail("gmail-alt", alt, { app: "other" })).toHaveProperty("authUrl");
+    await says(await start(signIn), "assistant", "gmail-alt needs an app first");
+    expect(await setUpGmail("gmail-alt", alt, {})).toMatchObject({ needsApp: { hasOther: true } });
+    const altApp = { ...app, id: "offline-alt" };
+    expect(await setUpGmail("gmail-alt", alt, { app: altApp })).toHaveProperty("authUrl");
     await worker.api("POST", `/agents/${id}/messages`, {
-      text: ask({ question, connect: { connector: "gmail-alt", for: "agents" } }),
+      text: signIn,
     });
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
@@ -1185,20 +1194,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "alt-card.png"), await chat.page.picture());
       }
+      // The page asks the Worker for real, but stays here instead of leaving for Google.
+      await chat.page.run(`(() => {
+        const real = window.fetch;
+        window.fetch = async (path, init) => {
+          const answer = await real(path, init);
+          if (!String(path).endsWith("/sign-in") || !answer.ok) return answer;
+          window.signIn = await answer.json();
+          return Response.json({ authUrl: "#to-google" });
+        };
+        [...document.querySelectorAll("button")].find((one) => one.innerText === "Sign in to Google").click();
+      })()`);
+      await chat.until(`location.hash === "#to-google"`);
+      const { value } = await chat.page.run("window.signIn.authUrl");
+      await signInGmail({ authUrl: String(value) }, "offline", altApp);
     });
     const press = async () => {
       const of = { agent: id, for: "agents" };
       const { json } = await worker.api("POST", "/connectors/gmail-alt/sign-in", of);
       return isJsonObject(json) ? json : {};
     };
-    await signInGmail(await press());
     await says(id, "assistant", "Gmail (alt) is connected.");
     await altIs({ state: "ready" });
     await worker.api("POST", `/agents/${id}/messages`, { text: labels });
     await says(id, "tool result", "- gmail-alt__list_labels");
     await vi.waitFor(async () => expect(await lastResult(id)).toContain("list_labels"), WAIT);
 
-    await signInGmail(await press(), "ended");
+    await signInGmail(await press(), "ended", altApp);
     await altIs({ state: "ready" });
     const late = await start(labels);
     await says(late, "tool error", "the service ended the sign-in");
@@ -1206,7 +1228,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
     await says(late, "tool result", "gmail-alt: Not working now: The service ended the sign-in");
     await settingsShow("Sign in again", "The service ended the sign-in", "alt-ended.png");
-    await signInGmail(await press());
+    await signInGmail(await press(), "offline", altApp);
     await altIs({ state: "ready" });
     await worker.api("POST", `/agents/${late}/messages`, { text: search("gmail-alt labels") });
     await says(late, "tool result", "- gmail-alt__list_labels");
@@ -3449,18 +3471,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await offered("xai")).toContain("xai/grok-4.7");
     await says(await start("Hello", { model: "xai/grok-4.7" }), "assistant", "Grok says hello");
 
-    const { json: asked } = await worker.api("POST", "/logins", {
-      provider: "opencode-go",
-      method: "api_key",
-    });
-    const login = isJsonObject(asked) ? String(asked["id"]) : "";
-    await worker.api("POST", `/logins/${login}`, { answer: "offline-key" });
+    const addGoKey = async (answer: string) => {
+      const { json } = await worker.api("POST", "/logins", {
+        provider: "opencode-go",
+        method: "api_key",
+      });
+      const id = isJsonObject(json) ? String(json["id"]) : "";
+      await worker.api("POST", `/logins/${id}`, { answer });
+    };
+    await addGoKey("refused");
+    await vi.waitFor(async () => {
+      expect((await worker.api("GET", "/limits")).json).toMatchObject({ unread: ["opencode-go"] });
+    }, WAIT);
+    await addGoKey("offline-key");
     await vi.waitFor(async () => {
       expect((await worker.api("GET", "/limits")).json).toMatchObject({
         plans: {
           xai: { windows: [{ hours: 168, used: 0.36 }] },
           "opencode-go": { windows: [{ used: 0.08 }, { used: 0.27 }, { used: 0.41 }] },
         },
+        unread: [],
       });
     }, WAIT);
 
@@ -3713,7 +3743,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const opened = await openPage("/archive", size);
     await opened.press(".place .cloud-button");
     await opened.press('.place-menu a[href="/"]');
-    await opened.until(`location.pathname === "/" && document.querySelector(".place") === null`);
+    await opened.until(
+      `location.pathname === "/" && document.querySelector(".place") === null && document.querySelector("main > .list")?.getBoundingClientRect().left === 0`,
+    );
     return opened;
   };
 
@@ -3760,9 +3792,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
         window.starts = 0;
+        window.opened = [];
         window.fetch = (url, init) => {
           if (!String(url).endsWith('/desktop')) return request(url, init);
           window.starts++;
+          if (window.starts === 1) return new Promise(resolve => { window.release = () => resolve(Response.json({ok:true})); });
           return Promise.resolve(Response.json({ok:true}));
         };
         const Real = window.WebSocket;
@@ -3774,6 +3808,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           constructor(url, ...rest) {
             super();
             if (!String(url).includes('/desktop/')) return new Real(url, ...rest);
+            window.opened.push(new URL(url).pathname.split("/").at(-1) + new URL(url).search);
             this.readyState = 0;
             setTimeout(() => {
               if (this.readyState === 3) return;
@@ -3808,6 +3843,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await during(async () => {
       await page.enableTouch();
+      const finishStart = async () => {
+        await until(`typeof window.release === "function"`);
+        expect((await page.run("starts")).value).toBe(1);
+        expect((await page.run("opened")).value).toEqual([]);
+        await page.run("release()");
+        await until(`opened.length >= 2`);
+        expect((await page.run("opened.toSorted()")).value).toEqual([
+          "control?resume=1",
+          "stream?resume=1",
+        ]);
+      };
+      await finishStart();
       await until(
         'window.offered === true && document.querySelector(".desktop .screen:not([data-dim])") !== null',
       );
@@ -3878,7 +3925,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("clicks.length")).value).toBe(4);
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
-      await until(`!window.wasOpen && window.offered === true`);
+      await until(`!window.wasOpen && typeof window.release === "function"`);
+      await finishStart();
+      await until(`window.offered === true`);
       await page.run("window.initial = starts; window.offered = false; drop(1012)");
       await until("window.offered === true");
       expect((await page.run("starts === initial")).value).toBe(true);
@@ -3889,6 +3938,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("starts === initial")).value).toBe(true);
       await press(".desktop .note button");
       await until("window.offered === true && starts > initial");
+      expect((await page.run("starts")).value).toBe(2);
       expect(
         (
           await page.run(
@@ -4011,10 +4061,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await page.touch("touchStart", 20.8, 41);
       await page.touch("touchEnd");
-      await until(
-        `document.elementFromPoint(237.69, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
-      );
-      await page.touch("touchStart", 237.69, 41);
+      await until(`(() => {
+        const button = document.querySelector('${menu}');
+        if (button === null || button.ariaExpanded !== "true") return false;
+        const { left, width } = button.getBoundingClientRect();
+        return left > 60 && left + width < 300;
+      })()`);
+      const { value: midX } = await page.run(`(() => {
+        const { left, width } = document.querySelector('${menu}').getBoundingClientRect();
+        return left + width / 2;
+      })()`);
+      expect(
+        (
+          await page.run(
+            `document.elementFromPoint(${Number(midX)}, 41)?.closest('${menu}')?.ariaExpanded === "true"`,
+          )
+        ).value,
+      ).toBe(true);
+      await page.touch("touchStart", Number(midX), 41);
       await page.touch("touchEnd");
       await until(`document.querySelector('${menu}')?.ariaExpanded === "false"`);
     });
@@ -4050,6 +4114,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
 
       const scheduledY = await rowY("/scheduled");
+      await until(
+        `(() => { const box = document.querySelector(".list .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+      );
       const { value: btn } = await page.run(`(() => {
         const box = document.querySelector(".list .cloud-button").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -4073,10 +4140,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const settingsY = await rowY("/settings");
       const archiveY = await rowY("/archive");
       await until(
-        `(() => { const box = document.querySelector(".place .cloud-button")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
+        `(() => { const box = document.querySelector(".place [data-menu-button]")?.getBoundingClientRect(); return box !== undefined && box.left >= 0 && box.left < 20; })()`,
       );
       const { value: scheduledBtn } = await page.run(`(() => {
-        const box = document.querySelector(".place .cloud-button").getBoundingClientRect();
+        const box = document.querySelector(".place [data-menu-button]").getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
       })()`);
       if (!isJsonObject(scheduledBtn)) {
@@ -4085,6 +4152,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchStart", Number(scheduledBtn["x"]), Number(scheduledBtn["y"]));
       await page.touch("touchEnd");
       await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.run(`document.querySelector(".menu-cloud")?.click()`);
+      await page.run(`document.querySelector(".place-shade")?.click()`);
+      expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBe("open");
+      await until(`document.querySelector("main > .place").getBoundingClientRect().left > 120`);
       await page.touch("touchStart", 120, archiveY);
       for (const y of [archiveY + 40, (archiveY + settingsY) / 2, settingsY]) {
         await page.touch("touchMove", 120, y);
@@ -4849,7 +4920,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("has on a phone the files an agent sent one press from its chat", async () => {
+  it("keeps Chat and Files one press away on a phone, even while Desktop loads", async () => {
     const id = await start('/send_file {"content":"First test","name":"results.txt"}');
     await says(id, "assistant", "Uploaded file");
     const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
@@ -4864,9 +4935,82 @@ describe("the Worker and its page, without containers and with a stand-in model"
         })()`);
       await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
       await see("Files");
-      await phone.until(`document.querySelector(".sent a")?.download === "results.txt"`);
+      await phone.until(
+        `document.querySelector(".sent a")?.innerText.startsWith("results") === true`,
+      );
       await see("Chat");
       await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
+
+      const release = await phone.page.holdScripts();
+      await phone.press(".chat .tabs button:last-child");
+      await phone.shows("Loading desktop…");
+      expect((await phone.page.run(`${views}.map((one) => one.innerText)`)).value).toEqual([
+        "Chat",
+        "Files",
+        "Desktop",
+      ]);
+      await see("Chat");
+      await release();
+      await see("Desktop");
+      await phone.until(`document.querySelector(".desktop canvas")?.checkVisibility() === true`);
+    });
+  });
+
+  it("reads a sent file in the page on a phone, and sends comments on it", async () => {
+    const file = {
+      name: "plan.md",
+      content: "# Plan\n\nFirst we **measure**.\n\n## Later\n\nThen we build.",
+    };
+    const id = await start(`/send_file ${JSON.stringify(file)}`);
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      const dock = (name: string) =>
+        phone.until(`(() => {
+          const button = [...document.querySelectorAll(".file-dock button")].find(
+            (one) => one.innerText === "${name}" && !one.disabled,
+          );
+          button?.click();
+          return button !== undefined;
+        })()`);
+      const comment = async (paragraph: number, text: string) => {
+        await phone.until(
+          `(document.querySelectorAll(".file-text p")[${paragraph}].click(), true)`,
+        );
+        await dock("Comment");
+        await phone.until('document.activeElement?.matches(".file-dock textarea") === true');
+        await phone.page.type(text);
+        await dock("Add to message");
+      };
+      await phone.press(".made a");
+      await phone.until('document.querySelector(".file-text h2")?.innerText === "Later"');
+      await comment(0, "With what?");
+      await comment(1, "By when?");
+      await phone.until(
+        `document.querySelector(".file-dock")?.innerText.startsWith("2 comments added") === true`,
+      );
+      await phone.press('.file-page button[aria-label="Back"]');
+      await phone.until(`location.pathname === "/a/${id}"`);
+      await phone.press('button[aria-label="Send"]');
+      await says(
+        id,
+        "user",
+        "On `plan.md`, under “Plan”:\n> First we measure.\n\nWith what?\n\nOn `plan.md`, under “Later”:\n> Then we build.\n\nBy when?",
+      );
+    });
+  });
+
+  it("has a way back from a file that isn't text", async () => {
+    const id = await start(`/send_file ${JSON.stringify({ name: "tree.pdf", content: "a\0b" })}`);
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      await phone.press(".made a");
+      await phone.until('document.querySelector(".file-other .name")?.innerText === "tree.pdf"');
+      await phone.press('.file-page button[aria-label="Back"]');
+      await phone.until(
+        `location.pathname === "/a/${id}" && document.querySelector(".file-page") === null`,
+      );
     });
   });
 
@@ -4876,17 +5020,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
       writeFileSync(join(cwd, "log.txt"), lines.join("\n"));
       const id = await start(showLog({ lines: "3-5" }), { target: "runner:reads", cwd });
       await says(id, "assistant", "can read it in the conversation");
-      const page = await openPage(`/a/${id}`);
-      await page.during(async () => {
-        await page.until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
-        await page.until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
+      const { page, during, press, until, shows } = await openPage(
+        `/a/${id}`,
+        undefined,
+        `(() => {
+          const request = window.fetch;
+          window.reads = [];
+          window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/files/")) {
+              window.reads.push(url);
+              if (window.reads.length === 1) return new Promise(resolve => {
+                window.failRead = () => resolve(new Response(null, { status: 503 }));
+              });
+            }
+            return request(url, init);
+          };
+        })()`,
+      );
+      await during(async () => {
+        await until(`typeof window.failRead === "function"`);
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        expect((await page.run("reads.length")).value).toBe(1);
+        await page.run("failRead()");
+        await shows("This couldn’t be loaded.");
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        await until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await page.until(`document.querySelector(".view-earlier") !== null`);
-        await page.until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
-        await page.press(".view-more");
-        await page.until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        await until(`document.querySelector(".view-earlier") !== null`);
+        await until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await press(".view-more");
+        await until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        const before = await page.run("reads");
+        expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
+        await page.run(`window.dispatchEvent(new Event("online"))`);
+        expect((await page.run("reads")).value).toEqual(before.value);
+        expect((await page.run("reads.length")).value).toBe(3);
       });
       const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
       await says(refused, "assistant", "Could not read none.txt");
@@ -5270,8 +5441,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(`document.querySelector(${JSON.stringify(row)}) === null`);
     await press('.place-links a[href="/scheduled"]');
     const name = String((await listing(id))?.["name"]);
-    const line = `[aria-label="Coming up"] [aria-label=${JSON.stringify(name)}]`;
-    await press(`${line} .item-head`);
+    const line = `[aria-label="Later"] [aria-label=${JSON.stringify(name)}]`;
+    await press(`${line} .slot-head`);
     await until(
       `document.querySelector(${JSON.stringify(line)}).querySelector('[href="/a/${id}"]') !== null`,
     );
@@ -5617,7 +5788,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plants = `document.querySelector('.scheduled li:not([inert]) [aria-label="Water the plants"]')`;
     const endPlants = async () => {
       await until(
-        `(() => { const head = ${plants}?.querySelector(".item-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
+        `(() => { const head = ${plants}?.querySelector(".slot-head"); if (head?.ariaExpanded === "false") head.click(); return head !== undefined; })()`,
       );
       await until(
         `(() => { const end = [...(${plants}?.querySelectorAll(".buttons button") ?? [])].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
@@ -5625,8 +5796,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     await during(async () => {
       await shows("Water the plants");
-      await shows("10 hours");
-      await until(`!document.querySelector(".scheduled").innerText.includes("2 min")`);
+      await shows("Every 10 hours");
+      await until(`!document.querySelector(".scheduled").innerText.includes("Every 2 min")`);
       await endPlants();
       await until(`${plants} === null`);
       await press(".toast button");
@@ -6480,6 +6651,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
         );
+        const expand = ".change .side:last-child .whole-screen";
+        await page.run(`(() => {
+          const video = document.querySelector(".change .side:last-child video");
+          video.requestFullscreen = () => Promise.reject(new DOMException("Full screen refused", "NotAllowedError"));
+          window.pausedAt = video.currentTime;
+        })()`);
+        await press(expand);
+        await until(`(() => {
+          const video = document.querySelector(".recording:popover-open video");
+          return video?.paused && !video.controls && video.currentTime === window.pausedAt &&
+            video.offsetWidth === window.innerWidth && video.offsetHeight === window.innerHeight;
+        })()`);
+        await press('.recording [aria-label="Exit full screen"]');
+        await until(`document.querySelector(".recording[popover]") === null`);
+        await page.run(
+          `delete document.querySelector(".change .side:last-child video").requestFullscreen`,
+        );
+        await page.pressAt(expand, 20);
+        await until(`document.fullscreenElement?.controls === true`);
+        await page.run("document.exitFullscreen()");
+        await until(`document.querySelector(".recording video[controls]") === null`);
+        expect((await page.run(played)).value).toBe(source);
       });
     });
   });
@@ -7012,17 +7205,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
-      const right = (
-        await page.run(
-          `(${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect().right`,
-        )
+      const middle = (
+        await page.run(`(() => {
+          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
+          return mark.left + mark.width / 2;
+        })()`)
       ).value;
       await press('.group[data-section="sent"] h2 button');
       await until(`(() => {
         const head = document.querySelector('.group[data-section="sent"] .head');
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
-        return mark !== undefined && Math.abs(mark.right - ${right}) < 1 &&
+        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
       })()`);
       await press('[aria-label="Change where it went"]');
@@ -8621,7 +8815,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
     const open = async () => {
       await phone.page.run("history.forward()");
-      await phone.until(`document.querySelector(".chat pre") !== null`);
+      await phone.until(`document.querySelector(".chat pre") !== null &&
+        document.querySelector("main > .agent")?.contains(document.elementFromPoint(4, 400)) === true`);
     };
     const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
     const short: Array<[number, number]> = [
@@ -8655,6 +8850,64 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it.each(["cancelled", "caught"])(
+    "keeps the first frame of a phone slide and follows the animation until it is %s",
+    async (end) => {
+      const id = await start("A long chat");
+      await says(id, "assistant", "You said: A long chat");
+      const { page, during, openRow, until } = await openThreads();
+      await during(async () => {
+        await page.enableTouch();
+        await openRow(id);
+        await until(`document.querySelector(".chat .said") !== null`);
+        await page.run("history.back()");
+        await until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+        const row = `document.querySelector('a[data-agent="${id}"]${LIVE}')`;
+        await until(withDoneOpen(`${row} !== null`));
+        const slide = await page.run(`(async () => {
+          const style = document.createElement("style");
+          style.textContent = "html[data-nav] main > :is(.agent, .list) { " +
+            "animation-duration: 10s !important; animation-timing-function: linear !important; }";
+          document.head.append(style);
+          ${row}.click();
+          await new Promise(requestAnimationFrame);
+          const chat = document.querySelector("main > .agent");
+          const opening = chat.getAnimations().find(a => a.animationName === "enter-front");
+          const startsAtEdge = chat.getBoundingClientRect().left === chat.offsetWidth;
+          await new Promise(requestAnimationFrame);
+          await new Promise(resolve => setTimeout(resolve, 300));
+          const state = [startsAtEdge, opening.playState, document.documentElement.dataset.nav];
+          if (${end === "caught"}) {
+            opening.pause();
+            opening.currentTime = opening.effect.getTiming().duration / 2;
+          } else {
+            opening.cancel();
+          }
+          return state;
+        })()`);
+        expect(slide.value).toEqual([true, "running", "forward"]);
+        if (end === "caught") {
+          const began = Date.now();
+          await page.touch("touchStart", 240, 400, began);
+          await page.touch("touchMove", 270, 400, began + 100);
+          await page.touch("touchMove", 290, 400, began + 200);
+          expect(
+            await page.run(`(() => {
+              const chat = document.querySelector("main > .agent");
+              return chat.getBoundingClientRect().left - chat.offsetWidth / 2;
+            })()`),
+          ).toEqual({ value: 50 });
+          await page.touch("touchEnd", undefined, undefined, began + 300);
+        }
+        await until(`location.pathname === "/a/${id}" &&
+          document.querySelector("main").dataset.peek === undefined &&
+          document.documentElement.dataset.nav === undefined &&
+          document.documentElement.dataset.fromList === undefined &&
+          document.querySelector("main > .agent").getBoundingClientRect().left === 0`);
+      });
+    },
+  );
+
   it("goes back with a swipe from a chat that a link in it led to again", async () => {
     const id = await start("Hello");
     await says(id, "assistant", "You said: Hello");
@@ -8666,9 +8919,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await phone.during(async () => {
       await phone.openRow(id);
       await phone.until(`document.querySelector(${JSON.stringify(link)}) !== null`);
-      const { value: before } = await phone.page.run("history.length");
+      const { value: before } = await phone.page.run(`(() => {
+        const slide = document.querySelector("main > .agent").getAnimations().find(a => a.animationName === "enter-front");
+        if (slide) {
+          slide.pause();
+          slide.currentTime = 0;
+        }
+        return history.length;
+      })()`);
       await phone.press(link);
       expect(await phone.page.run("history.length")).toEqual({ value: before });
+      expect(
+        await phone.page.run(
+          `document.querySelector("main > .agent").getBoundingClientRect().left`,
+        ),
+      ).toEqual({ value: 0 });
       // An entry of its own for the same chat, as an older page left it.
       await phone.page.run(
         `history.pushState({ inside: true, from: location.pathname }, "", location.pathname)`,
