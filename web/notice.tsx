@@ -1,7 +1,9 @@
+import { useState } from "react";
 import type { Problem } from "./hooks.ts";
 import { AlertIcon, WeakSignalIcon } from "./icons.tsx";
 import { signInAgain } from "./shell.ts";
 
+/** A retry clears `problem` or replaces it with the new failure, even when its words are the same. */
 export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
   if (problem === undefined) {
     return null;
@@ -19,12 +21,25 @@ export function Notice({ problem, retry }: { problem: Problem | undefined; retry
           Sign in
         </button>
       ) : (
-        retry !== undefined && (
-          <button type="button" onClick={retry}>
-            Try again
-          </button>
-        )
+        retry !== undefined && <Retry problem={problem} retry={retry} />
       )}
     </div>
+  );
+}
+
+function Retry({ problem, retry }: { problem: Problem; retry: () => void }) {
+  const [tried, setTried] = useState<Problem>();
+  const pending = tried === problem;
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        setTried(problem);
+        retry();
+      }}
+    >
+      {pending ? "Trying…" : "Try again"}
+    </button>
   );
 }

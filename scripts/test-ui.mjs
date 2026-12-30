@@ -77,6 +77,13 @@ for (const block of said.split(/\n(?=\d+:\d\d\.\d{3} |\w+ was violated:)/)) {
   const key = `${rule}\n${found}`;
   broken.set(key, broken.get(key) ?? { rule, found, by: recent.slice(-LAST_ACTIONS) });
 }
+if (count > 0 && recent.every((action) => action.endsWith(" Waiting"))) {
+  broken.set("onlyWaited", {
+    rule: "aPageCanBeUsed",
+    found: "The explorer could only wait. Did the page finish opening?",
+    by: recent.slice(-LAST_ACTIONS),
+  });
+}
 for (const { rule, found, by } of broken.values()) {
   console.log(`\n✗ ${rule}\n${found}\n  after\n    ${by.join("\n    ")}`);
 }

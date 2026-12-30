@@ -1,4 +1,10 @@
-import { Button, ButtonLink, Input, SegmentedControl } from "@earendil-works/elanor-react";
+import {
+  Button,
+  ButtonLink,
+  CopyButton,
+  Input,
+  SegmentedControl,
+} from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
@@ -124,18 +130,18 @@ export function AccountForm({
 }
 
 function CopyAddress({ address }: { address: string }) {
-  const [isCopied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
   return (
     <li>
       Copy this address.
       <code>{address}</code>
-      <button
-        type="button"
-        className="plain"
-        onClick={() => void navigator.clipboard.writeText(address).then(() => setCopied(true))}
-      >
-        {isCopied ? "Copied" : "Copy"}
-      </button>
+      {manual ? (
+        <span role="status">Couldn’t copy. Select the address above and copy it manually.</span>
+      ) : (
+        <CopyButton className="plain" value={address} onCopyError={() => setManual(true)}>
+          Copy
+        </CopyButton>
+      )}
     </li>
   );
 }

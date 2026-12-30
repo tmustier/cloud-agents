@@ -873,15 +873,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     expect(await (await signIn("unticked")).text()).toContain("tick that box");
     await gmailIs({ sender: null });
-    if (PICTURES !== undefined) {
-      const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
-      await settings.during(async () => {
-        await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
-        await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
-        await settings.shows("Client secret");
+    const settings = await openPage("/settings/connections", { width: 390, height: 1100 });
+    await settings.during(async () => {
+      await settings.until(`(${settingsRow("Gmail")}.click(), true)`);
+      await settings.until(`(${settingsRow("Set up the Send button")}.click(), true)`);
+      await settings.shows("Client secret");
+      if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "own-setup.png"), await settings.page.picture());
-      });
-    }
+      }
+      await settings.page.run(`navigator.clipboard.writeText = async () => {
+        throw new DOMException("Clipboard denied", "NotAllowedError");
+      }`);
+      await settings.press(".how-to button[data-copy-state]");
+      await settings.shows("copy it manually");
+      await settings.shows(`${worker.url}/connectors/callback`);
+    });
     const back = await signIn("fine");
     expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?sends=gmail`);
     await gmailIs({ sender: "ada@example.com" });
@@ -1924,10 +1930,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect((await attempts(withdrawn))[0]).toMatchObject({ ok: false });
       }, WAIT);
       await worker.api("POST", `/agents/${stopped}/abort`);
-      await slackBot("offline-bot");
       await worker.stop();
       await startAgain(await freePort());
-      await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), WAIT);
+      await slackBot("offline-bot");
+      await vi.waitFor(async () => {
+        expect((await attempts(key)).filter((call) => call["ok"] === true)).toHaveLength(1);
+      }, WAIT);
       expect(await attempts(withdrawn)).toHaveLength(0);
       await worker.api("POST", `/approvals/${String(key)}`, {
         agentId: id,
@@ -6339,6 +6347,36 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
       await page.run("release()");
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
+    });
+  });
+
+  it("shows a retry in progress even when the projects fail to load twice", async () => {
+    const { page, until, press, during } = await openPage(
+      "/new",
+      { width: 402, height: 780 },
+      `(() => {
+        const ask = window.fetch;
+        let reads = 0;
+        window.fetch = async (path, init) => {
+          if (path === "/api/repositories") return Response.json([]);
+          if (path === "/api/projects" && ++reads <= 2) {
+            if (reads === 2) await new Promise(resolve => { window.release = resolve; });
+            return Response.json({ error: "Unavailable" }, { status: 503 });
+          }
+          return ask(path, init);
+        };
+      })()`,
+    );
+    const retry = ".start .notice button";
+    await during(async () => {
+      await press(retry);
+      await until(
+        `typeof window.release === "function" && document.querySelector("${retry}:disabled")?.innerText === "Trying…"`,
+      );
+      await page.run("release()");
+      await until(`document.querySelector("${retry}:enabled")?.innerText === "Try again"`);
+      await press(retry);
+      await until(`document.querySelector(".start .notice") === null`);
     });
   });
 

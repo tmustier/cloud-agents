@@ -188,7 +188,7 @@ async function agent(
           own("bash", obj({ command: str() })),
           own("read", obj({ path: str() }, { open: true })),
           own("edit", obj({ path: str() }, { open: true })),
-          own("write", obj({ path: str() }, { open: true })),
+          own("write", obj({ path: str(), content: str() })),
         ],
       }),
       steps,
@@ -474,7 +474,7 @@ describe("the Antigravity CLI as an agent's model", () => {
   });
 
   it("passes tool result images to agy and distinguishes file writes with unified patches", async () => {
-    const { say, seen, entries } = await agent();
+    const { say, seen, entries, ran } = await agent();
     const result = await say([
       { mcp: { name: "snap", arguments: {} } },
       {
@@ -489,11 +489,12 @@ describe("the Antigravity CLI as an agent's model", () => {
       { text: "All set." },
     ]);
     expect(result.status).toBe("done");
+    expect(ran).not.toContain("own write");
     expect(await seen()).toEqual([
       "snap {}",
       "gave: Captured\n[image]",
       "tool said: Captured | image:image/png:aW1hZ2U=",
-      'write {"path":"/w/hello.txt"}',
+      String.raw`write {"path":"/w/hello.txt","content":"hi\nthere"}`,
       "gave: @@ -0,0 +1,2 @@ /w/hello.txt\n+hi\n+there",
       "All set.",
     ]);
@@ -505,6 +506,29 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(writeResult?.type === "tool_result" ? writeResult.patch : undefined).toBe(
       "@@ -0,0 +1,2 @@ /w/hello.txt\n+hi\n+there",
     );
+  });
+
+  it("reports a failed native write without replaying it", async () => {
+    const { say, seen, ran } = await agent();
+    await say([
+      {
+        tool: {
+          id: "w2",
+          title: "Write blocked.txt",
+          kind: "edit",
+          input: { path: "/w/blocked.txt", content: "" },
+          failed: true,
+          output: "Permission denied",
+        },
+      },
+      { text: "No write." },
+    ]);
+    expect(ran).not.toContain("own write");
+    expect(await seen()).toEqual([
+      'write {"path":"/w/blocked.txt","content":""}',
+      "failed: Permission denied",
+      "No write.",
+    ]);
   });
 
   it("offers our tools without those the CLI has itself, and calls what a search loaded", async () => {

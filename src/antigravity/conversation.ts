@@ -360,11 +360,9 @@ export function shownStep(step: ToolEvent): ShownCall {
     return { name: "read", arguments: { path } };
   }
   if (step.kind === "edit" && path !== undefined) {
-    const isWrite =
-      firstText(step.input, WRITE_KEYS) !== undefined &&
-      EDIT_KEYS.every((key) => step.input[key] === undefined);
-    return isWrite
-      ? { name: "write", arguments: { path } }
+    const content = firstText(step.input, WRITE_KEYS);
+    return content !== undefined && EDIT_KEYS.every((key) => step.input[key] === undefined)
+      ? { name: "write", arguments: { path, content } }
       : { name: "edit", arguments: { path, edits: [] } };
   }
   return { name: STEP_TOOL, arguments: { title: step.title || step.kind, ...step.input } };

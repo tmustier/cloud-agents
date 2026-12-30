@@ -13,6 +13,7 @@ import {
   hook,
 } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { failedRun } from "../src/replies.ts";
 import { AfterFailedRun, HOLD_OUT_MS, ModelRetries, whyRetrying } from "../src/model-retry.ts";
 
 const LIMITED = {
@@ -241,8 +242,14 @@ describe("after a failed run", () => {
       },
       BACKGROUND_CONTEXT,
     );
+    const failed = new Set<number>();
     pi.observeCommits({
-      advance: ({ changes }) => afterFailedRun.observe(changes),
+      advance: ({ changes }) => {
+        afterFailedRun.observe(changes);
+        for (const id of failedRun(changes)?.inputs ?? []) {
+          failed.add(id);
+        }
+      },
       end: () => {},
     });
     const model = faux.getModel();
@@ -266,6 +273,7 @@ describe("after a failed run", () => {
 
     expect((await first.status(BACKGROUND_CONTEXT)).status).toBe("unanswered");
     expect((await next.status(BACKGROUND_CONTEXT)).status).toBe("done");
+    expect([...failed]).toEqual([first.id]);
     await pi.close(BACKGROUND_CONTEXT);
   });
 });
