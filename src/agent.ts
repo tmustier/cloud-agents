@@ -5456,7 +5456,7 @@ export class Agent extends DurableObject<Env> {
         images.carried(next);
       }
     }
-    return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES);
+    return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);
   }
 
   /** The stored images this agent's next model request would carry; `undefined` when it has no model yet. */
