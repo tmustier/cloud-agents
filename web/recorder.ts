@@ -387,7 +387,7 @@ export function record(): () => void {
       add("room", { ...measured(), isWriting: writes(), ...(!isTold && { isUntold: true }) });
     }
   };
-  const look = () => {
+  const look = (checkingAgain = false) => {
     lookAtRoom(false);
     if (document.visibilityState !== "visible" || viewport === null || viewport.scale !== 1) {
       return;
@@ -398,7 +398,11 @@ export function record(): () => void {
       odd("keyboard as high as the screen");
     } else if (!isWriting && document.activeElement?.localName !== "iframe") {
       if (left < root.clientHeight - 50) {
-        odd("keyboard that is not there");
+        if (checkingAgain) {
+          odd("keyboard that is not there");
+        } else {
+          looking = setTimeout(() => look(true), SETTLED_MS);
+        }
       }
     } else if (isWriting) {
       const given = Number.parseFloat(root.style.getPropertyValue("--page-height"));
@@ -569,6 +573,7 @@ export function record(): () => void {
 
   // Where the reader goes
 
+  let response: { went: boolean; clickedOn?: Element | null } | undefined;
   let path = location.pathname;
   let loading: ReturnType<typeof setTimeout> | undefined;
   stops.push(
@@ -577,6 +582,9 @@ export function record(): () => void {
       path = location.pathname;
       if (from === path) {
         return;
+      }
+      if (response) {
+        response.went = true;
       }
       add("went", { from });
       watchFrames(1000, "went");
@@ -716,8 +724,6 @@ export function record(): () => void {
         on: Element | null;
       }
     | undefined;
-  let clickedAt = Number.NEGATIVE_INFINITY;
-  let clickedOn: Element | null = null;
   let touchedAt = Number.NEGATIVE_INFINITY;
   let unheard: Array<number> = [];
   document.addEventListener(
@@ -733,6 +739,7 @@ export function record(): () => void {
         return;
       }
       const { clientX: x, clientY: y } = touch;
+      response = { went: false };
       finger = {
         x,
         y,
@@ -760,7 +767,7 @@ export function record(): () => void {
     heard,
   );
   const lifted = (event: TouchEvent) => {
-    if (finger === undefined || touchAt(event).fingers > 0) {
+    if (finger === undefined || response === undefined || touchAt(event).fingers > 0) {
       return;
     }
     const { x, y, toX, toY, at, late, fingers, on } = finger;
@@ -779,6 +786,7 @@ export function record(): () => void {
       ...(fingers > 1 && { fingers }),
     };
     if (event.type === "touchcancel" || Math.hypot(toX - x, toY - y) > TAP_PX) {
+      response = undefined;
       watchFrames(600, "finger");
       add("swiped", {
         ...said,
@@ -788,15 +796,23 @@ export function record(): () => void {
       return;
     }
     if (now - at > TAP_MS) {
+      response = undefined;
       add("held", said);
       return;
     }
+    const answer = response;
     // The press itself comes a moment after the finger has left, or never.
     setTimeout(() => {
-      const isHeard = clickedAt >= at || isOwn;
+      if (signal.aborted) {
+        return;
+      }
+      if (response === answer) {
+        response = undefined;
+      }
+      const { clickedOn, went } = answer;
+      const isHeard = clickedOn !== undefined || went || isOwn;
       add("tapped", { ...said, ...(!isHeard && { isUnheard: true }) });
       if (
-        clickedAt >= at &&
         pressed?.isConnected === true &&
         clickedOn?.isConnected === true &&
         !pressed.contains(clickedOn) &&
@@ -822,8 +838,10 @@ export function record(): () => void {
   window.addEventListener(
     "click",
     (event) => {
-      clickedAt = performance.now();
-      clickedOn = elementOf(event.target);
+      const clickedAt = performance.now();
+      if (response) {
+        response.clickedOn ??= elementOf(event.target);
+      }
       // iOS says "mouse" of a tap too.
       if (
         "pointerType" in event &&

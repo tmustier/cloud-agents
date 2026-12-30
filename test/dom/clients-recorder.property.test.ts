@@ -8,6 +8,7 @@ import { fc } from "../property.ts";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 const { record } = await import("../../web/recorder.ts");
+const { showInstead } = await import("../../web/hooks.ts");
 
 const online = (value: boolean) =>
   Object.defineProperty(navigator, "onLine", { configurable: true, value });
@@ -197,6 +198,101 @@ it("replays offline batches unchanged for the same sign-in only, dropping unprot
           );
           expect(localStorage.getItem("kept/recorded/1")).toBeNull();
           expect(JSON.stringify(events)).not.toContain("marzipan");
+        } finally {
+          stop();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
+const touch = (on: Element, type: "touchstart" | "touchend") => {
+  const point = { clientX: 25, clientY: 20 };
+  on.dispatchEvent(
+    Object.assign(new Event(type, { bubbles: true }), {
+      changedTouches: [point],
+      touches: type === "touchstart" ? [point] : [],
+    }),
+  );
+};
+
+it("attributes each tap to its own press or navigation, including actions on lift and surfaces that need no click", async () => {
+  await fc.assert(
+    fc.property(
+      fc.array(fc.constantFrom("nothing", "click", "went", "drag", "desktop", "other"), {
+        minLength: 1,
+        maxLength: 5,
+      }),
+      fc.integer({ min: 0, max: 250 }),
+      (actions, delay) => {
+        const { main, field, button, finish } = visit();
+        const stop = record();
+        try {
+          showInstead("/new");
+          for (const action of actions) {
+            main.className = action === "desktop" ? "desktop" : "";
+            button.className =
+              action === "desktop" ? "screen" : action === "drag" ? "drag-surface" : "";
+            touch(button, "touchstart");
+            vi.advanceTimersByTime(delay);
+            touch(button, "touchend");
+            if (action === "went") {
+              showInstead(location.pathname === "/" ? "/new" : "/");
+            } else if (action === "click" || action === "other") {
+              (action === "click" ? button : field).click();
+            }
+          }
+          vi.advanceTimersByTime(500);
+          const events = finish();
+          expect(
+            events
+              .filter(([, kind]) => kind === "tapped")
+              .map((event) => event[3]?.["isUnheard"] === true),
+          ).toEqual(actions.map((action) => action === "nothing"));
+          const reports = new Set(
+            events.filter(([, kind]) => kind === "odd").map((event) => event[3]?.["what"]),
+          );
+          expect(reports.has("press without effect")).toBe(actions.includes("nothing"));
+          expect(reports.has("press landed elsewhere")).toBe(actions.includes("other"));
+        } finally {
+          stop();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
+it("reports a persistently short viewport but not one still growing as the keyboard closes", async () => {
+  await fc.assert(
+    fc.property(
+      fc.integer({ min: 200, max: 650 }),
+      fc.integer({ min: 0, max: 1250 }),
+      fc.boolean(),
+      (height, delay, closes) => {
+        const { field, viewport, finish } = visit();
+        const stop = record();
+        try {
+          field.focus();
+          viewport.height = height;
+          viewport.dispatchEvent(new Event("resize"));
+          field.blur();
+          vi.advanceTimersByTime(delay);
+          if (closes) {
+            viewport.height = 800;
+          }
+          vi.advanceTimersByTime(3000);
+          const events = finish();
+          expect(
+            events.some(
+              ([, kind, , details]) =>
+                kind === "odd" && details?.["what"] === "keyboard that is not there",
+            ),
+          ).toBe(!closes);
+          expect(
+            events.some(([, kind, , details]) => kind === "room" && details?.["left"] === height),
+          ).toBe(true);
         } finally {
           stop();
           vi.useRealTimers();
