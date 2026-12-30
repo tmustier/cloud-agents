@@ -102,17 +102,72 @@ async function ready(expected?: string) {
   );
 }
 
-const empty = new Map([
-  ["/", /no agents/i],
-  ["/scheduled", /nothing scheduled/i],
-  ["/focus", /all clear/i],
-  ["/archive", /nothing is archived/i],
-  ["/a/works/agents", /none at the moment/i],
-  ["/a/works/changes", /no files/i],
-  ["/settings", /starting an agent/i],
+const lists = new Map([
+  ["/", { rows: ".list a[data-agent]", empty: /no agents/i }],
+  ["/scheduled", { rows: ".day .slot-head", empty: /nothing scheduled/i }],
+  ["/focus", { rows: ".focus-card", empty: /all clear/i }],
+  ["/archive", { rows: ".archived-link", empty: /nothing is archived/i }],
+  ["/a/works/agents", { rows: ".started-row", empty: /none at the moment/i }],
+  ["/a/works/changes", { rows: ".files details.file", empty: /no files/i }],
+  [
+    "/settings",
+    { rows: ".settings [data-part=projects] .item:not([data-add])", empty: /starting an agent/i },
+  ],
 ]);
+
+const count = (selector: string) =>
+  [...document.querySelectorAll(selector)].filter((node) =>
+    node.checkVisibility({ visibilityProperty: true }),
+  ).length;
+
+function checkExamples({ screen, answers, width }: Example, found: Array<string>) {
+  const list = lists.get(screen.path);
+  if (list && (answers === "empty" || answers === "one")) {
+    const n = count(list.rows);
+    if (n !== (answers === "empty" ? 0 : 1)) {
+      found.push(`Expected ${answers}, saw ${n} rows`);
+    }
+    if (answers === "empty" && !list.empty.test(document.body.innerText)) {
+      found.push("Missing empty message");
+    }
+  }
+  if (answers !== "varied" || screen.open !== undefined) {
+    return;
+  }
+  if (screen.path === "/" && !has(".list .group .row a[data-agent]")) {
+    found.push("The list of threads did not open");
+  }
+  if (screen.path === "/a/century/agents" && count(".started-row") < 200) {
+    found.push("Expected hundreds of agents");
+  }
+  if (
+    screen.path === "/a/asks" &&
+    (count(".questions .option") < 5 ||
+      !document.querySelector(".questions")?.textContent.includes("unbroken"))
+  ) {
+    found.push("The long question with five options did not open");
+  }
+  if (screen.path === "/a/forecast") {
+    const ratios = new Set(
+      [...document.querySelectorAll<HTMLImageElement>(".views img")].map(
+        (el) => el.naturalWidth / el.naturalHeight,
+      ),
+    );
+    if (!ratios.has(20) || !ratios.has(1 / 20)) {
+      found.push("The tall and wide pictures didn't load");
+    }
+  }
+  if (
+    screen.path === "/a/asks" &&
+    width >= 860 &&
+    document.querySelector(".ring > span")?.textContent !== "100"
+  ) {
+    found.push("Missing three-digit usage ring");
+  }
+}
+
 function check() {
-  const { screen, answers, keyboard } = one;
+  const { answers, keyboard } = one;
   const found: Array<string> = [];
   const root = document.documentElement;
   if (root.dataset["colorScheme"] !== one.scheme) {
@@ -124,9 +179,7 @@ function check() {
   if (keyboard && (window.visualViewport?.height ?? innerHeight) >= innerHeight) {
     found.push("Keyboard never opened");
   }
-  if (answers === "empty" && !empty.get(screen.path)?.test(document.body.innerText)) {
-    found.push("Missing empty message");
-  }
+  checkExamples(one, found);
   if (
     !["typical", "one", "empty", "varied"].includes(answers) &&
     ![...document.querySelectorAll('[role="alert"]')].some(

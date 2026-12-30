@@ -230,8 +230,8 @@ export async function answer(
       return Response.json({ error: `Cannot read ${"resource-".repeat(18)}now.` }, { status: 503 });
     }
   }
-  if (answers === "varied" && (path === "files/charts-light" || path === "files/charts-dark")) {
-    const [width, height] = path.endsWith("light") ? [80, 1600] : [1600, 80];
+  if (answers === "varied" && (path === "files/forecast-bars" || path === "files/forecast-line")) {
+    const [width, height] = path.endsWith("bars") ? [80, 1600] : [1600, 80];
     return new Response(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#56aaa8"/></svg>`,
       { headers: { "Content-Type": "image/svg+xml" } },

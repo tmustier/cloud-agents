@@ -79,12 +79,45 @@ export function checkRows(): Array<string> {
       errors.add(`Subtitle overlaps “${name.textContent.slice(0, 32)}”`);
     }
   }
-  for (const report of document.querySelectorAll(".scroll:has(> .rows.usage), .usage-body")) {
+  for (const report of document.querySelectorAll(".chat > .scroll, .list > .scroll, .usage-body")) {
     if (visible(report) && report.scrollWidth > report.clientWidth + 1) {
-      errors.add("Figures push the whole report off the side");
+      errors.add(
+        `Content pushes the whole ${report.parentElement?.className} page sideways (${report.scrollWidth} px in ${report.clientWidth} px)`,
+      );
+    }
+  }
+  const index = document.querySelector(".settings-index");
+  const current = index?.querySelector("[aria-current]");
+  if (index && current && visible(current)) {
+    const item = current.getBoundingClientRect();
+    const area = index.getBoundingClientRect();
+    if (item.top < area.top - 1 || item.bottom > Math.min(innerHeight, area.bottom) + 1) {
+      errors.add(`The Settings index lost the part being read: “${current.textContent}”`);
+    }
+  }
+  for (const link of document.querySelectorAll(".answer a[href]:not(.agent-chip)")) {
+    const parent = link.parentElement;
+    if (
+      parent &&
+      visible(link) &&
+      getComputedStyle(link).fontSize !== getComputedStyle(parent).fontSize
+    ) {
+      errors.add(
+        `Link “${link.textContent.slice(0, 32)}” and the words around it are different sizes`,
+      );
     }
   }
   const range = new Range();
+  for (const label of document.querySelectorAll(
+    ".item-head:has(> .switches) > .what, .switches button",
+  )) {
+    if (visible(label) && !/\s/.test(label.textContent.trim())) {
+      range.selectNodeContents(label);
+      if (range.getClientRects().length > 1) {
+        errors.add(`Switch label “${label.textContent}” breaks in the middle of a word`);
+      }
+    }
+  }
   for (const table of document.querySelectorAll("table")) {
     if (!visible(table) || !table.closest(".used")) {
       continue;

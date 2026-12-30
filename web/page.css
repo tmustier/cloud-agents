@@ -5369,6 +5369,7 @@ img[data-awaited] {
   box-sizing: border-box;
   inline-size: var(--wide);
   aspect-ratio: var(--ratio);
+  min-block-size: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--round-card);
@@ -5408,6 +5409,11 @@ img[data-awaited] {
   border-radius: inherit;
   object-fit: cover;
   object-position: top;
+}
+
+.view[data-wide] > img {
+  object-fit: contain;
+  object-position: center;
 }
 
 .views > .view::after,
@@ -9739,7 +9745,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     grid-column: 1 / -1;
   }
 
+  .settings-page > .scroll {
+    container-type: size;
+  }
+
   .settings-index {
+    max-block-size: calc(100cqh - 32px);
+    overflow-y: auto;
     position: sticky;
     inset-block-start: 16px;
     display: flex;
@@ -10256,6 +10268,19 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex-direction: column;
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.item-head:has(> .switches) {
+  flex-wrap: wrap;
+}
+
+.item-head:has(> .switches) > .what {
+  flex-basis: min-content;
+  overflow-wrap: normal;
+}
+
+.item-head > .switches button {
+  padding-inline: 0.25em;
 }
 
 .item-head > .what > .quiet {
