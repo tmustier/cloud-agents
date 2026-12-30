@@ -650,6 +650,66 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
   });
 
+  it.each(["idle", "new work", "active command", "backup failed", "unstable"] as const)(
+    "only ends a busy hold for consecutive unattended OOMs: %s",
+    async (scenario) => {
+      const { sandbox, state, restart } = setUp({ instance: "compact" });
+      await sandbox.ready();
+      state.files = "in progress";
+      let cpu = 0;
+      const probe = async (kills: number) => {
+        vi.setSystemTime(Date.now() + 60_000);
+        cpu += 30_000_000;
+        state.left = `programs\ncpu ${cpu}\noom_kill ${kills}`;
+        state.usage = `oom ${kills}`;
+        return (await restart()).rest();
+      };
+      vi.setSystemTime(Date.now() + 4 * 60_000);
+      for (const kills of [5, 10, 10, 11]) {
+        expect(await probe(kills)).toBeDefined();
+      }
+      state.packFails = scenario === "backup failed";
+      state.changedWhilePacked = scenario === "unstable";
+      if (scenario === "new work") {
+        (await restart()).noteWork();
+      }
+      if (scenario === "active command") {
+        state.whileUploading = () => {
+          state.left = "working";
+        };
+      }
+      const next = await probe(12);
+      if (scenario === "idle") {
+        expect(next).toBeUndefined();
+        expect(state.running).toBe(false);
+        expect(state.record?.r2Key).toBeDefined();
+        expect(state.notices.at(-1)).toContain("stopped the sandbox");
+      } else {
+        expect(state.running).toBe(true);
+        expect(next).toBeDefined();
+        expect(state.notices.join()).not.toContain("stopped the sandbox");
+      }
+    },
+  );
+
+  it("logs direct scans, refaults and kills while orphaned programs hold the machine", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    state.left = "programs\ncpu 1000\noom_kill 0";
+    await sandbox.rest();
+    vi.setSystemTime(Date.now() + 26 * 60_000);
+    state.left =
+      "programs\ncpu 500000000\noom_kill 1\nworkingset_refault_file 4422\npgscan_direct 3344";
+    const log = vi.spyOn(console, "log");
+    await sandbox.rest();
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '"why":"busy programs","oomKills":1,"fileRefaults":4422,"directScans":3344',
+      ),
+    );
+  });
+
   it("reports owner holds relative to the agent's work even after a restart", async () => {
     const { sandbox, restart } = setUp();
     await sandbox.ready();

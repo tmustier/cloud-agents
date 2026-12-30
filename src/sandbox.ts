@@ -395,6 +395,8 @@ function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms:
 
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
+type HeldMemory = { oomKills?: number; fileRefaults?: number; directScans?: number };
+
 export type SandboxActivity = {
   oomKills?: number;
   startedAt?: number;
@@ -403,7 +405,7 @@ export type SandboxActivity = {
   agentWorkedAt?: number;
   seenAt: number;
   shellUntil?: ShellDeadline;
-  cpu: { at: number; used: number } | undefined;
+  cpu: { at: number; used: number; oomKills?: number; newKill?: boolean } | undefined;
   instance: string;
 };
 
@@ -420,6 +422,8 @@ function isNearly(kept: SandboxActivity, next: SandboxActivity): boolean {
     kept.instance === next.instance &&
     kept.cpu?.at === next.cpu?.at &&
     kept.cpu?.used === next.cpu?.used &&
+    kept.cpu?.oomKills === next.cpu?.oomKills &&
+    kept.cpu?.newKill === next.cpu?.newKill &&
     isNear(kept.workedAt, next.workedAt) &&
     isNear(kept.agentWorkedAt, next.agentWorkedAt) &&
     isNear(kept.seenAt, next.seenAt)
@@ -443,6 +447,7 @@ const READ_LEFT = [
   `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
   `for d in /run/schedules/*; do ${scriptRunning("$d")} && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
+  `awk '$1 == "oom_kill" || $1 == "workingset_refault_file" || $1 == "pgscan_direct" {print $1, $2}' /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat 2>/dev/null || :`,
   `ps -eo times=,comm= | awk -v used="$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat)" '$2 ~ /${DESKTOP_PROGRAMS}/ { s += $1 } END { if (used != "") printf "cpu %.0f\\n", used - s * 1000000 }'`,
 ].join("\n");
 // agent-default (not a user rule): 2026-12-28 — programs that use a tenth of a vCPU, such as a test run left in the
@@ -463,7 +468,11 @@ export function parseNetworkWait(said: string): NetworkWait {
 
 /** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
 export function cpuOf(left: string): number | undefined {
-  const match = /^cpu (\d+)$/m.exec(left);
+  return counter(left, "cpu");
+}
+
+function counter(left: string, key: string): number | undefined {
+  const match = new RegExp(`^${key} ([0-9]+)$`, "m").exec(left);
   return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
@@ -536,7 +545,8 @@ export class Sandbox {
   #seenAt = 0;
   #shellUntil: ShellDeadline;
   /** The machine's CPU time, in microseconds, when `rest` last looked. */
-  #cpu: { at: number; used: number } | undefined;
+  #cpu: SandboxActivity["cpu"];
+  #heldMemory: HeldMemory = {};
   readonly #awake: () => Promise<void>;
   readonly #keepActivity: (activity: SandboxActivity) => void;
   #keptActivity: SandboxActivity | undefined;
@@ -1356,7 +1366,7 @@ export class Sandbox {
     if (!saved || saved.changedWhilePacked) {
       throw new Error("No stable workspace backup. Try again once files stop changing.");
     }
-    if ((await this.#read(READ_LEFT)).includes("working") || busy() || this.dirty) {
+    if ((await this.#read(READ_LEFT)).split("\n").includes("working") || busy() || this.dirty) {
       throw new Error("Sandbox still in use. Try again when the other work finishes.");
     }
     await this.#destroy("stopped by agent", "asked");
@@ -2327,6 +2337,7 @@ CHECK`);
   /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
   async rest(): Promise<number | undefined> {
     this.#heldBy = undefined;
+    this.#heldMemory = {};
     const again = await this.#restOnce();
     if (
       again !== undefined &&
@@ -2349,12 +2360,27 @@ CHECK`);
           event: "sandbox_held",
           agentId: this.#agentId,
           why: this.#heldBy,
+          ...this.#heldMemory,
           workedMinutesAgo: Math.round((Date.now() - this.#agentWorkedAt) / MINUTE_MS),
           seenMinutesAgo: Math.round((Date.now() - this.#seenAt) / MINUTE_MS),
         }),
       );
     }
     return again === undefined ? undefined : Math.min(again, this.#machine.renewAt ?? again);
+  }
+
+  #probe() {
+    return this.#read(READ_LEFT).catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "sandbox_probe_failed",
+          agentId: this.#agentId,
+          error: formatError(error),
+        }),
+      );
+      return undefined;
+    });
   }
 
   async #restOnce(): Promise<number | undefined> {
@@ -2381,17 +2407,8 @@ CHECK`);
           : "quiet";
       return this.restsAt;
     }
-    const left = await this.#read(READ_LEFT).catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(
-        JSON.stringify({
-          event: "sandbox_probe_failed",
-          agentId: this.#agentId,
-          error: formatError(error),
-        }),
-      );
-      return undefined;
-    });
+    const worked = this.#workedAt;
+    const left = await this.#probe();
     // agent-default (not a user rule): 2026-12-28 — retry an unavailable probe until the platform inactivity deadline.
     if (left === undefined && Date.now() < this.#workedAt + this.#inactivityMs) {
       this.#heldBy = "probe failed";
@@ -2399,7 +2416,18 @@ CHECK`);
     }
     const used = cpuOf(left ?? "");
     const before = this.#cpu;
-    this.#cpu = used === undefined ? undefined : { at: Date.now(), used };
+    const oomKills = counter(left ?? "", "oom_kill");
+    this.#heldMemory = {
+      oomKills,
+      fileRefaults: counter(left ?? "", "workingset_refault_file"),
+      directScans: counter(left ?? "", "pgscan_direct"),
+    };
+    const newKill =
+      before?.oomKills !== undefined &&
+      before.at > worked &&
+      oomKills !== undefined &&
+      oomKills > before.oomKills;
+    this.#cpu = used === undefined ? undefined : { at: Date.now(), used, oomKills, newKill };
     this.#rememberActivity();
     const isBusyByItself =
       left?.includes("programs") &&
@@ -2407,17 +2435,18 @@ CHECK`);
       before !== undefined &&
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
-    if (left?.includes("working")) {
+    if (left?.split("\n").includes("working")) {
       this.#heldBy = "command or script running";
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
-    if (isBusyByItself && Date.now() < this.#workedAt + BUSY_HOLD_MS) {
+    // agent-default (not a user rule): 2026-12-30 — new kernel kills in consecutive unattended intervals distinguish a loop from one failed batch.
+    const repeatedKills = isBusyByItself && newKill && before?.newKill && !this.#machine.pause;
+    if (isBusyByItself && !repeatedKills && Date.now() < this.#workedAt + BUSY_HOLD_MS) {
       this.#heldBy = "busy programs";
       this.#profile.active(this.#inactivityMs);
       return Date.now() + BUSY_LOOK_MS;
     }
-    const worked = this.#workedAt;
     const seen = this.#seenAt;
     const marks = this.#marks;
     const due =
@@ -2437,7 +2466,19 @@ CHECK`);
       return Date.now() + BUSY_LOOK_MS;
     }
     await this.#profile.saveWithWarning(true);
-    if (this.dirty) {
+    if (repeatedKills) {
+      const backup = await this.saveWorkspace().catch(() => undefined);
+      const after = await this.#probe();
+      if (
+        !backup ||
+        backup.changedWhilePacked ||
+        this.dirty ||
+        after === undefined ||
+        after.split("\n").includes("working")
+      ) {
+        return Date.now() + BUSY_LOOK_MS;
+      }
+    } else if (this.dirty) {
       await this.saveWorkspace().catch(() => {});
     }
     // Someone may have come meanwhile.
@@ -2451,6 +2492,13 @@ CHECK`);
     ) {
       this.#heldBy = "came back while saving";
       return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
+    }
+    if (repeatedKills) {
+      await this.#destroy("repeated out-of-memory kills during background work", "idle");
+      this.#tellAgent(
+        `The kernel repeatedly killed background processes for lack of memory. I saved ${SANDBOX_CWD} and stopped the sandbox. Check the output before rerunning the job.`,
+      );
+      return undefined;
     }
     return this.#destroy("nobody worked on it for a while", "idle");
   }
