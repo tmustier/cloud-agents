@@ -24,14 +24,15 @@ const FIELDS: ReadonlyArray<{
   { part: "country", label: "Country", fills: "country-name" },
 ];
 
+async function keep(change: Parameters<typeof api.setDetails>[0]): Promise<void> {
+  const saved = await api.setDetails(change);
+  answers.details.change(() => saved);
+}
+
 /** The owner's own details, which agents read when a form asks for them. */
 export function YourDetails({ details: read }: { details: Answered<ShownDetails> }) {
   const { value: details } = read;
   const addresses = details?.addresses ?? [];
-  const keep = async (change: Parameters<typeof api.setDetails>[0]) => {
-    const saved = await api.setDetails(change);
-    answers.details.change(() => saved);
-  };
   return (
     <>
       <Notice problem={read.problem} />
