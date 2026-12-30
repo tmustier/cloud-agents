@@ -231,6 +231,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
   });
 
+  it("checks sandbox provider requests before registering a new agent", async () => {
+    const path = "/sandbox-provider";
+    const pick = (provider: string) => worker.api("PUT", path, { provider });
+    const startWith = (sandboxProvider: string, extras: JsonObject = {}) =>
+      worker.api("POST", "/agents", { task: "hello", sandboxProvider, ...extras });
+    expect((await worker.api("GET", path)).json).toEqual({ provider: "cloudflare", hasKey: false });
+    await expect(pick("other")).rejects.toThrow("answered 400");
+    await expect(pick("e2b")).rejects.toThrow("answered 400");
+    await expect(startWith("other")).rejects.toThrow("answered 400");
+    await expect(startWith("e2b")).rejects.toThrow("answered 400");
+    await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
+    await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
+    expect(await listed()).toEqual([]);
+    expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
+  });
+
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
   });
@@ -3355,6 +3372,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await opened.until(`location.pathname === "/" && document.querySelector(".place") === null`);
     return opened;
   };
+
+  it("reads an agent's Chrome profile once while choosing, and again on reconnect", async () => {
+    const id = await start("Choosing a Chrome profile");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      `(() => {
+        delete window.VideoDecoder;
+        const request = window.fetch;
+        window.profileReads = 0;
+        window.fetch = (url, init) => {
+          if (url === '/api/agents/${id}/profile') window.profileReads++;
+          return request(url, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await press('.desktop [aria-label="Chrome profile"]');
+      await press('dialog input[value="new"]');
+      await until(`document.querySelector('dialog [aria-label="New profile name"]') !== null`);
+      expect((await page.run("window.profileReads")).value).toBe(1);
+      await page.run(`window.dispatchEvent(new Event('online'))`);
+      await until("window.profileReads >= 2");
+      expect((await page.run("window.profileReads")).value).toBe(2);
+    });
+  });
 
   it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
     const id = await start("Desktop phone");
@@ -7071,7 +7114,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await has("Claude Fable 5.2", "Low");
       await open();
-      await until(`document.querySelector(".picker")?.innerText.includes("Recent") === true`);
+      await until(`document.querySelector(".picker")?.innerText.includes("Your picks") === true`);
       expect((await page.run(`document.querySelector('.pick-row .from')?.textContent`)).value).toBe(
         "Anthropic",
       );

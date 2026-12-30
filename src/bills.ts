@@ -31,6 +31,9 @@ export type Bills = {
   cloudflare?: CloudflareBill;
   /** Absent until the owner gives Control a key to read it. */
   github?: GitHubBill;
+  /** Increases in the estimated allocation cost of E2B runs, on the UTC day sampled. */
+  e2b?: Array<{ day: string; agentId: string; cost: number }>;
+  e2bUnavailable?: true;
   keys: Array<KeyRow>;
   /**
    * What the agents used of models that a subscription covers, at the prices of the providers' APIs. This and the next

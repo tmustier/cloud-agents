@@ -1,0 +1,55 @@
+export type ProcessOptions = {
+  cwd?: string;
+  env?: Record<string, string>;
+  signal?: AbortSignal;
+  stdin?: ReadableStream<Uint8Array> | "pipe";
+  stderr?: "ignore";
+};
+
+export type MachineProcess = {
+  readonly stdin: WritableStream<Uint8Array> | null;
+  readonly stdout: ReadableStream<Uint8Array> | null;
+  readonly stderr: ReadableStream<Uint8Array> | null;
+  readonly exitCode: Promise<number>;
+  output(): Promise<{ stdout: ArrayBuffer; stderr: ArrayBuffer; exitCode: number }>;
+  kill(): void;
+};
+
+export const READY = "/run/sandbox-ready";
+export const IMAGE = "/run/sandbox-image";
+
+/** A private route to the same policy and credentials, whether intercepted by the host or tunneled from the guest. */
+export type MachineNetwork = {
+  egress: () => Fetcher;
+  routed: boolean;
+  allowedDomains?: ReadonlyArray<string>;
+};
+
+/** A managed Linux guest. A fresh start provides /workspace and pi-env; READY marks the end of network setup. */
+export interface SandboxMachine {
+  readonly running: boolean;
+  readonly paused?: boolean;
+  readonly renewAt?: number;
+  pause?(): Promise<void>;
+  readonly image: string;
+  readonly instance: string;
+  readonly network: "managed" | "offline";
+  readonly desktop: boolean;
+  readonly networkProbe?: string;
+  readonly shellEnv: Record<string, string>;
+  configure(network: MachineNetwork): Promise<void>;
+  start(instance: string, snapshotId?: string): Promise<"fresh" | "resumed">;
+  exec(argv: Array<string>, options?: ProcessOptions): Promise<MachineProcess>;
+  fetch?(port: number, request: Request): Promise<Response>;
+  snapshot?(name: string): Promise<{ id: string; size: number }>;
+  monitor?(): Promise<void>;
+  setInactivityTimeout(ms: number): Promise<void>;
+  destroy(reason: string): Promise<void>;
+  allocation(instance: string, ms: number): number | undefined;
+}
+
+export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
+/** Egress answers it at once, to say that the machine's requests reach it. */
+export const NETWORK_CHECK_PATH = "/network";
+
+export const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";

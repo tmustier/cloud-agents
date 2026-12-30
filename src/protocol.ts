@@ -1,3 +1,4 @@
+import type { SandboxProvider } from "./sandbox-provider.ts";
 import { isInPlay } from "../clients/pi-roam/agent-tree.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
 import type { Plan } from "./plan.ts";
@@ -173,6 +174,7 @@ export type AgentRecord = {
   task: string;
   model: string;
   target?: string;
+  sandboxProvider?: SandboxProvider;
   cwd?: string;
   allowedDomains?: Array<string>;
   createdAt: number;

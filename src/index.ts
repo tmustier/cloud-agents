@@ -1,3 +1,4 @@
+import { E2B_NO_KEY, E2B_UNSUPPORTED, isSandboxProvider } from "./sandbox-provider";
 import { queryDuringRollout, missingMethod } from "./session-queries";
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
@@ -1198,6 +1199,19 @@ async function answerApi(
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
     }
+    if (url.pathname === "/sandbox-provider") {
+      if (request.method === "GET") {
+        return json(await control.sandboxProvider());
+      }
+      if (request.method === "PUT") {
+        const provider = (await readJsonObject(request))?.["provider"];
+        if (!isSandboxProvider(provider)) {
+          return json({ error: "provider must be cloudflare or e2b" }, 400);
+        }
+        const settings = await control.setSandboxProvider(provider);
+        return json(settings, "error" in settings ? 400 : 200);
+      }
+    }
     if (parts[0] === "profiles") {
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.profiles());
@@ -1355,6 +1369,12 @@ async function answerApi(
           task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
         };
+        if (body["sandboxProvider"] !== undefined) {
+          if (!isSandboxProvider(body["sandboxProvider"])) {
+            return json({ error: "sandboxProvider must be cloudflare or e2b" }, 400);
+          }
+          spawnInput.sandboxProvider = body["sandboxProvider"];
+        }
         if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
           spawnInput.parentId = body["parentId"];
         }
@@ -1537,6 +1557,9 @@ async function answerApi(
           return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
+          if (agentRecord.sandboxProvider === "e2b") {
+            return json({ error: "E2B has no Chrome profiles" }, 409);
+          }
           const raw = (await readJsonObject(request))?.["profile"];
           const name = profileName(raw);
           const selected = name ? await control.profile(name) : null;
@@ -1560,6 +1583,9 @@ async function answerApi(
           return json(await control.network(id));
         }
         if (request.method === "PUT") {
+          if (agentRecord.sandboxProvider === "e2b") {
+            return json({ error: "E2B is offline and cannot route network requests" }, 409);
+          }
           const route = networkRoute((await readJsonObject(request))?.["route"]);
           return route
             ? json(await agent.setNetwork(route))
@@ -1569,6 +1595,7 @@ async function answerApi(
       if (request.method === "GET" && action === undefined) {
         return json({
           ...(await agent.status()),
+          sandboxProvider: agentRecord.sandboxProvider,
           status: agentRecord.status,
           pendingApprovals: agentRecord.pendingApprovals,
           needsYou: agentRecord.needsYou,
@@ -2033,6 +2060,9 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
+    if (formatError(error) === E2B_NO_KEY || formatError(error) === E2B_UNSUPPORTED) {
+      return json({ error: formatError(error) }, 400);
+    }
     if (formatError(error) === PROFILES_DISABLED) {
       return json({ error: PROFILES_DISABLED }, 412);
     }

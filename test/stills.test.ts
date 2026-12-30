@@ -1,4 +1,4 @@
-import { beforeAll, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { stillKey, stillOf } from "../src/stills.ts";
 
 const recording = { id: "f", r2Key: "files/ada/f", contentType: "video/mp4", size: 3 };
@@ -12,6 +12,10 @@ beforeAll(() => {
       }
     },
   );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function storage(cut: () => Promise<Response>) {
@@ -55,4 +59,14 @@ it("has none for a recording that Cloudflare refuses, without a binding, or for 
   expect(objects.has(stillKey(recording.r2Key))).toBe(false);
   expect(await stillOf({ FILES: env.FILES }, recording)).toBeUndefined();
   expect(await stillOf(env, { ...recording, contentType: "image/png" })).toBeUndefined();
+});
+
+it("asks for none of a WebM, and gives up on a recording that Cloudflare says nothing of", async () => {
+  vi.useFakeTimers();
+  const { env, input } = storage(() => new Promise(() => {}));
+  expect(await stillOf(env, { ...recording, contentType: "video/webm" })).toBeUndefined();
+  expect(input).not.toHaveBeenCalled();
+  const still = stillOf(env, recording);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await still).toBeUndefined();
 });

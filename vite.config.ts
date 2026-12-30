@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -96,6 +98,23 @@ export default defineConfig((run) => ({
   ssr: { optimizeDeps: inDependencies },
   plugins: [
     reader,
+    {
+      name: "linux-daemon",
+      apply: "build",
+      generateBundle() {
+        if (this.environment.name === "client") {
+          const executable = join(
+            import.meta.dirname,
+            "node_modules/@earendil-works/pi-env/bin/pi-env-linux-x64/pi-env",
+          );
+          this.emitFile({
+            type: "asset",
+            fileName: "machine/pi-env.gz",
+            source: gzipSync(readFileSync(executable)),
+          });
+        }
+      },
+    },
     namedFiles,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],

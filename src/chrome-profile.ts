@@ -1,3 +1,4 @@
+import type { SandboxMachine } from "./sandbox-machine";
 import browser from "../container/desktop/desktop-chrome.py?raw";
 import script from "./chrome-profile.py?raw";
 import { formatError } from "./parse";
@@ -25,15 +26,15 @@ const ARCHIVE = "/run/desktop-profile.tar.gz";
 const EVERY_MS = 2 * 60_000;
 
 export class SandboxProfile {
-  readonly #container: Container;
+  readonly #machine: SandboxMachine;
   readonly #access: ProfileAccess;
   readonly #tell: (notice: string) => void;
   #timer?: ReturnType<typeof setTimeout>;
   #saving?: Promise<void>;
   #until = 0;
 
-  constructor(container: Container, access: ProfileAccess, tell: (notice: string) => void) {
-    this.#container = container;
+  constructor(machine: SandboxMachine, access: ProfileAccess, tell: (notice: string) => void) {
+    this.#machine = machine;
     this.#access = access;
     this.#tell = tell;
   }
@@ -56,7 +57,7 @@ export class SandboxProfile {
       this.#access.select(undefined);
       return;
     }
-    const proc = await this.#container.exec(
+    const proc = await this.#machine.exec(
       ["python3", "-I", "-c", script, body ? "restore" : "create", DIRECTORY],
       body ? { stdin: body } : {},
     );
@@ -71,7 +72,7 @@ export class SandboxProfile {
   }
 
   #schedule(): void {
-    if (!this.selected || this.#timer || !this.#container.running || Date.now() >= this.#until) {
+    if (!this.selected || this.#timer || !this.#machine.running || Date.now() >= this.#until) {
       return;
     }
     this.#timer = setTimeout(() => {
@@ -95,7 +96,7 @@ export class SandboxProfile {
 
   async save(stopping = false): Promise<void> {
     const profile = this.selected;
-    if (!profile || !this.#container.running) {
+    if (!profile || !this.#machine.running) {
       return;
     }
     if (stopping) {
@@ -119,7 +120,7 @@ export class SandboxProfile {
     if (stopping) {
       // Chrome batches writes to its cookie store until shutdown.
       // agent-default (not a user rule): 2026-12-26 — don't let a hung browser prevent sandbox shutdown.
-      const close = await this.#container.exec([
+      const close = await this.#machine.exec([
         "sh",
         "-c",
         `if [ -d /run/desktop ]; then exec timeout 15 flock /run/desktop/lock python3 -I -c "$1" close "$2"; fi`,
@@ -131,7 +132,7 @@ export class SandboxProfile {
         this.#tell("Chrome did not finish closing. Recent profile changes may be missing.");
       }
     }
-    const proc = await this.#container.exec([
+    const proc = await this.#machine.exec([
       "python3",
       "-I",
       "-c",
@@ -149,7 +150,7 @@ export class SandboxProfile {
       return;
     }
     try {
-      const upload = await this.#container.exec(["cat", ARCHIVE]);
+      const upload = await this.#machine.exec(["cat", ARCHIVE]);
       if (upload.stdout === null) {
         throw new Error("Chrome profile is unreadable");
       }
@@ -158,7 +159,7 @@ export class SandboxProfile {
         this.#tell(`Chrome profile ${profile.name} was deleted. Its changes will not be saved.`);
       }
     } finally {
-      const clean = await this.#container.exec(["rm", "-f", ARCHIVE]);
+      const clean = await this.#machine.exec(["rm", "-f", ARCHIVE]);
       await clean.exitCode;
     }
   }

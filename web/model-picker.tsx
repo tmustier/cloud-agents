@@ -8,12 +8,14 @@ import { ChevronIcon } from "./icons.tsx";
 import { recentChoices } from "./last-choice.ts";
 import { MakerLogo } from "./maker-logo.tsx";
 import { byAge, FAMILIES, providerIn } from "./model-families.ts";
+import { byUsageThenName, mainPicks, orderOlder, usageFrom } from "./model-order.ts";
+import type { Choice, UsedAgent } from "./model-order.ts";
 import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { Picker, PickList, useClosePicker } from "./picker.tsx";
 import type { PickGroup, PickRow } from "./picker.tsx";
 import type { ModelOption, Speed } from "../src/protocol.ts";
 
-export type Choice = { model: string; thinking: string; speed: Speed };
+export type { Choice };
 
 export function fittingSpeed(model: ModelOption | undefined, speed: string | undefined): Speed {
   return model?.speeds?.find((one) => one === speed) ?? "standard";
@@ -33,6 +35,9 @@ const modeOf = ({ thinking, speed }: Choice) =>
     .map((mode) => capital(wordOf(mode)))
     .join(" · ");
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const NO_AGENTS: ReadonlyArray<UsedAgent> = [];
+// agent-default (not a user rule): 2026-12-30 — how many models of a large provider show in the all-providers view before a link opens that provider.
+const SHOW_IN_ALL = 6;
 
 /** `level`, or the nearest one below it that `model` takes. */
 export function fittingLevel(model: ModelOption | undefined, level: string): string {
@@ -43,8 +48,18 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
 
+const hasModes = (model: ModelOption | undefined) =>
+  (model?.thinking.length ?? 0) > 1 || (model?.speeds?.length ?? 0) > 1;
+
+const fitToValue = (model: ModelOption | undefined, id: string, value: Choice): Choice => ({
+  model: id,
+  thinking: fittingLevel(model, value.thinking),
+  speed: fittingSpeed(model, value.speed),
+});
+
 export type Picks = {
   models: ReadonlyArray<ModelOption>;
+  agents?: ReadonlyArray<UsedAgent> | undefined;
   value: Choice;
   onChange: (choice: Choice) => void;
 };
@@ -90,35 +105,65 @@ export function ModelPicker({
 
 type Listed = PickRow & { choice: Choice };
 
-/** The models picked last and the newest of each provider; all of one provider's once its name is pressed. */
-function Models({ models, value, onChange }: Picks) {
+/** The user's main picks up top and providers ordered by use, then alphabetically; all of one provider's once its pill is pressed. */
+function Models({ models, agents = NO_AGENTS, value, onChange }: Picks) {
   const close = useClosePicker();
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<string>();
-  const providers = useMemo(
-    () =>
-      listedProviders(rowsOf(models)).map((group) => {
-        const { newest, older } = byAge(group.models, ({ info }) => info.name);
-        const family = FAMILIES.get(group.provider) ?? group.providerLabel;
-        return { ...group, family, newest, older, models: [...newest, ...older] };
-      }),
-    [models],
+  const usage = useMemo(() => usageFrom(agents), [agents]);
+  const byId = useMemo(() => new Map(models.map((one) => [one.id, one])), [models]);
+  const providers = useMemo(() => {
+    const groups = listedProviders(rowsOf(models)).map((group) => {
+      const parted = byAge(group.models, ({ info }) => info.name);
+      const newest = byUsageThenName(
+        parted.newest,
+        ({ info }) => info.model,
+        ({ info }) => info.name,
+        usage.models,
+      );
+      const older = orderOlder(
+        parted.older,
+        ({ info }) => info.model,
+        ({ info }) => info.name,
+        usage.models,
+      );
+      const family = FAMILIES.get(group.provider) ?? group.providerLabel;
+      return { ...group, family, newest, older, models: [...newest, ...older] };
+    });
+    return byUsageThenName(
+      groups,
+      ({ provider }) => provider,
+      ({ family }) => family,
+      usage.providers,
+    );
+  }, [models, usage]);
+  const [recent] = useState(() => recentChoices(models));
+  const recentById = useMemo(() => new Map(recent.map((one) => [one.model, one])), [recent]);
+  const newestIds = useMemo(
+    () => new Set(providers.flatMap(({ newest }) => newest.map(({ info }) => info.model))),
+    [providers],
   );
-  const [recent] = useState(() => [
-    value,
-    ...recentChoices(models).filter(({ model }) => model !== value.model),
-  ]);
+  const top = useMemo(
+    () =>
+      mainPicks({
+        models,
+        newestIds,
+        value,
+        recent,
+        usage,
+        fitChoice: (model, id) => fitToValue(model, id, value),
+      }),
+    [models, newestIds, value, recent, usage],
+  );
   const rowOf = ({ info }: ListedModel, from?: string): Listed => {
-    const model = models.find((one) => one.id === info.model);
+    const model = byId.get(info.model);
+    const saved = info.model === value.model ? value : recentById.get(info.model);
     return {
       key: info.model,
       label: info.name,
       from,
-      choice: {
-        model: info.model,
-        thinking: fittingLevel(model, value.thinking),
-        speed: fittingSpeed(model, value.speed),
-      },
+      icon: <MakerLogo model={info.model} />,
+      choice: saved ?? fitToValue(model, info.model, value),
     };
   };
   const groups = (): Array<PickGroup<Listed>> => {
@@ -138,31 +183,43 @@ function Models({ models, value, onChange }: Picks) {
         ...(older.length === 0 ? [] : [{ label: "Older", rows: older.map((one) => rowOf(one)) }]),
       ];
     }
-    const isRecent = ({ info }: ListedModel) =>
-      recent.length > 1 && recent.some(({ model }) => model === info.model);
+    const topIds = new Set(top.map(({ choice }) => choice.model));
     return [
-      ...(recent.length > 1
+      ...(top.length > 0
         ? [
             {
-              label: "Recent",
-              rows: recent.map((choice) => {
-                const model = models.find((one) => one.id === choice.model);
-                return {
-                  key: choice.model,
-                  label: model?.name ?? modelName(choice.model),
-                  from: model?.provider,
-                  note: modeOf(choice),
-                  choice,
-                };
-              }),
+              label: "Your picks",
+              rows: top.map(({ model, choice, hasSavedMode }) => ({
+                key: choice.model,
+                label: model?.name ?? modelName(choice.model),
+                from: model?.provider,
+                icon: <MakerLogo model={choice.model} />,
+                ...(hasSavedMode && hasModes(model) && { note: modeOf(choice) }),
+                choice,
+              })),
             },
           ]
         : []),
-      ...providers.map(({ provider, family, newest }) => ({
-        label: family,
-        aside: <PlanLeft provider={provider} />,
-        rows: newest.flatMap((model) => (isRecent(model) ? [] : rowOf(model))),
-      })),
+      ...providers.map(({ provider, family, newest }) => {
+        const remaining = newest.filter(({ info }) => !topIds.has(info.model));
+        const isTrimmed = remaining.length > SHOW_IN_ALL;
+        const visible = isTrimmed ? remaining.slice(0, SHOW_IN_ALL) : remaining;
+        return {
+          label: family,
+          aside: <PlanLeft provider={provider} />,
+          rows: visible.map((model) => rowOf(model)),
+          ...(isTrimmed && {
+            footer: (
+              <button type="button" className="picker-more" onClick={() => setOnly(provider)}>
+                <span>
+                  All {newest.length} in {family}
+                </span>
+                <ChevronIcon />
+              </button>
+            ),
+          }),
+        };
+      }),
     ].filter(({ rows }) => rows.length > 0);
   };
   return (
@@ -171,6 +228,7 @@ function Models({ models, value, onChange }: Picks) {
       query={query}
       onQuery={setQuery}
       groups={groups()}
+      scrollKey={query === "" ? (only ?? "all") : "search"}
       value={value.model}
       onPick={({ choice }) => {
         if (choice.model !== value.model) {
@@ -182,14 +240,27 @@ function Models({ models, value, onChange }: Picks) {
         providers.length > 1 &&
         query === "" && (
           <div className="picker-tabs" role="group" aria-label="Whose models">
+            <button
+              type="button"
+              aria-pressed={only === undefined}
+              onClick={() => setOnly(undefined)}
+            >
+              All
+            </button>
             {providers.map(({ provider, family }) => (
               <button
                 key={provider}
+                ref={(button) => {
+                  if (provider === only) {
+                    button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  }
+                }}
                 type="button"
                 aria-pressed={provider === only}
                 onClick={() => setOnly(provider === only ? undefined : provider)}
               >
-                {family}
+                <MakerLogo provider={provider} />
+                <span>{family}</span>
               </button>
             ))}
           </div>

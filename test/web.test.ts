@@ -266,6 +266,9 @@ describe("what the page may ask for", () => {
   });
 
   it("manages Chrome profiles and attaches them to sandboxes", () => {
+    expect(ask("GET", "/api/sandbox-provider")).toBeUndefined();
+    expect(ask("PUT", "/api/sandbox-provider", own)).toBeUndefined();
+    expect(ask("PUT", "/api/sandbox-provider")).toBe("sent from another site");
     expect(ask("GET", "/api/profiles")).toBeUndefined();
     expect(ask("POST", "/api/profiles", own)).toBeUndefined();
     expect(ask("DELETE", "/api/profiles/claude", own)).toBeUndefined();
