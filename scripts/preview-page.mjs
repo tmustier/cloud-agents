@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
-import { APPS, directory } from "../src/connector-directory.ts";
+import { APPS, directory, SERVICES } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
@@ -743,6 +743,17 @@ const workspace = {
   ].map((member) => ({ ...member, disabled: member.owner === "old-laptop" })),
 };
 
+function memberRecord({ owner, displayName, role, email, disabled }) {
+  return {
+    owner,
+    displayName,
+    role,
+    createdAt: now,
+    ...(email && { email }),
+    ...(disabled && { disabledAt: now }),
+  };
+}
+
 function workspaceAnswer(method, kind, id, body, query) {
   if (kind === "projects" && method === "GET") {
     return {
@@ -809,17 +820,18 @@ function workspaceAnswer(method, kind, id, body, query) {
   }
   const member = workspace.members.find(({ owner }) => owner === (id ?? body.owner));
   if (method === "DELETE") {
-    return Object.assign(member, { disabled: true });
+    return memberRecord(Object.assign(member, { disabled: true }));
   }
   const { keepDisabled, email, ...details } = body;
   const saved = member ?? { displayName: body.owner, role: "member", email: null };
   if (member === undefined) {
     workspace.members.push(saved);
   }
-  return Object.assign(saved, details, {
+  Object.assign(saved, details, {
     disabled: keepDisabled === true && saved.disabled === true,
     email: email === undefined ? saved.email : email.trim().toLowerCase() || null,
   });
+  return memberRecord(saved);
 }
 
 let approvals = [
@@ -2545,6 +2557,17 @@ const READS = {
     };
   },
 };
+function changeFamily(one, change) {
+  const family = new Set([one]);
+  for (const head of family) {
+    Object.assign(head, change);
+    for (const child of agents.filter(({ parentId }) => parentId === head.id)) {
+      family.add(child);
+    }
+  }
+  return [...family].map(({ id }) => id);
+}
+
 const WRITES = {
   given: () => {},
   skip: (one, { ids }) => {
@@ -2574,10 +2597,12 @@ const WRITES = {
     hear(one, spoken);
   },
   project: (one, { project }) => {
-    const family = agents.filter((known) => known.id === one.id || known.parentId === one.id);
-    for (const member of family) {
-      Object.assign(member, { project: inProject(project) });
-    }
+    const sharing = projects.find((item) => item.id === project)?.sharing ?? workspace.sharing;
+    const moved = changeFamily(one, {
+      project: inProject(project),
+      sharing: sharing === "private" ? undefined : sharing,
+    });
+    return { agents: moved, project, sharing };
   },
   seen: (one, { through }) =>
     Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
@@ -2613,8 +2638,8 @@ const WRITES = {
     }
     return { stopped: [...family].map(({ id }) => id) };
   },
-  archive: (one) => Object.assign(one, { archivedAt: Date.now() }),
-  restore: (one) => Object.assign(one, { archivedAt: undefined }),
+  archive: (one) => ({ archived: changeFamily(one, { archivedAt: Date.now() }), warnings: [] }),
+  restore: (one) => ({ restored: changeFamily(one, { archivedAt: undefined }) }),
   watches: (one, { stop }) =>
     Object.assign(one, { watches: one.watches?.filter((url) => url !== stop) }),
   schedules: (one, { stop, run, pause, resume }) => {
@@ -2664,8 +2689,10 @@ const WRITES = {
       setTimeout(() => resolve({ ok: true }), 4000);
     });
   },
-  sharing: (one, { sharing }) =>
-    Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
+  sharing: (one, { sharing }) => ({
+    agents: changeFamily(one, { sharing: sharing === "private" ? undefined : sharing }),
+    sharing,
+  }),
 };
 
 function snapshotOf(one) {
@@ -2938,8 +2965,10 @@ function settingsAnswer(method, kind, id, body, query) {
         ask: undefined,
       };
     } else if (method === "POST" || login.polls > 3) {
-      login.step = { id, provider: login.step.provider, state: "done" };
-      signIn(login.step.provider, login.type);
+      const { provider } = login.step;
+      signIn(provider, login.type);
+      const row = settings.signIns.find((one) => one.provider === provider);
+      login.step = { id, provider, state: "done", row };
     }
     return login.step;
   }
@@ -2955,7 +2984,8 @@ function settingsAnswer(method, kind, id, body, query) {
         signedIn: stored(provider, "api_key", 0),
       };
       settings.signIns.push(added);
-      return { ...body, id: provider };
+      const { key: _, ...custom } = body;
+      return { ...custom, id: provider, row: added };
     }
     settings.signIns = settings.signIns.filter((one) => one.provider !== id);
     return { ok: true };
@@ -2994,10 +3024,14 @@ function settingsAnswer(method, kind, id, body, query) {
     if (row !== undefined) {
       delete row.signedIn;
     }
-    if (method === "PUT" && row !== undefined) {
-      signIn(id, "api_key");
-    } else if (method === "PUT") {
-      settings.keys.push(stored(id, "api_key", 0));
+    if (method === "PUT") {
+      const credential = stored(id, "api_key", 0);
+      if (row !== undefined) {
+        row.signedIn = credential;
+      } else {
+        settings.keys.push(credential);
+      }
+      return { ok: true, credential };
     }
     return { ok: true };
   }
@@ -3005,45 +3039,32 @@ function settingsAnswer(method, kind, id, body, query) {
     if (method === "GET" && id === "directory") {
       return directory();
     }
-    if (method === "PUT" && settings.connectors.some((one) => one.id === id)) {
-      return Object.assign(
-        settings.connectors.find((one) => one.id === id),
-        { access: body.access },
-      );
-    }
-    if (method === "PUT" && body.service !== undefined) {
-      settings.connectors.push({
-        id,
-        service: body.service,
-        account: body.account,
-        description: id,
-        auth: "oauth",
-        access: "write",
-        added: "https://mcp.example/mcp",
-        state: "not connected",
-        tools: 0,
-        offered: 0,
-        approval: 0,
-      });
-      return { id };
-    }
     if (method === "PUT") {
-      const { url, description, auth, access } = body;
+      const known = settings.connectors.find((one) => one.id === id);
+      const service = SERVICES.find((one) => one.id === (body.service ?? known?.service));
+      const url = known?.added ?? body.url ?? service?.url ?? "https://mcp.example/mcp";
+      if (known !== undefined) {
+        known.access = body.access;
+        const { access, auth, description, service, account } = known;
+        return { id, url, access, auth, description, service, account };
+      }
       const added = {
         id,
-        description: description || `MCP server at ${new URL(url).host}`,
-        auth,
-        access,
-        added: url,
+        description: body.description || service?.about || `MCP server at ${new URL(url).host}`,
+        auth: body.auth ?? (service?.client === undefined ? "oauth" : "client"),
+        access: body.access ?? "write",
+        service: body.service,
+        account: body.account,
       };
       settings.connectors.push({
         ...added,
+        added: url,
         state: "not connected",
         tools: 0,
         offered: 0,
         approval: 0,
       });
-      return added;
+      return { ...added, url };
     }
     const row = settings.connectors.find((one) => one.id === id);
     if (method === "GET" || row === undefined) {
@@ -3078,6 +3099,9 @@ function settingsAnswer(method, kind, id, body, query) {
     if (method === "PUT") {
       const { phone, ...others } = body;
       Object.assign(settings.details, others);
+      if (others.email === "") {
+        delete settings.details.email;
+      }
       if (phone !== undefined) {
         settings.details.phone = phone === "" ? undefined : { ...PHONE, international: phone };
       }
@@ -3122,6 +3146,7 @@ const PUSH_KEY =
   "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
 let notified = false;
 const drafts = new Map();
+const agentProfiles = new Map();
 const savedEdits = new Set();
 
 async function answer(method, path, body, query) {
@@ -3464,8 +3489,11 @@ const serve = async (request, response) => {
       return;
     }
     if (/^\/agents\/[\w-]+\/profile$/.test(path)) {
+      if (request.method === "PUT") {
+        agentProfiles.set(path, body.profile);
+      }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ profile: null }));
+      response.end(JSON.stringify({ profile: agentProfiles.get(path) ?? null }));
       return;
     }
     const asked = /^\/agents\/([\w-]+)\/since-asked$/.exec(path)?.[1];
