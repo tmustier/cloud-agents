@@ -29,6 +29,13 @@ describe("a sign-in on the page", () => {
     const logins = new Logins(async (provider, interaction) => {
       await byCode(interaction);
       kept.push(provider);
+      return {
+        provider,
+        name: "Anthropic",
+        signsIn: true,
+        takesKey: true,
+        signedIn: { provider, type: "oauth", updatedAt: 123 },
+      };
     });
     const first = await logins.start("anthropic");
     expect(first).toMatchObject({
@@ -41,6 +48,8 @@ describe("a sign-in on the page", () => {
     expect(logins.step(first.id)).toEqual(first);
     const last = await logins.answer(first.id, "right");
     expect(last).toMatchObject({ state: "done", note: "Exchanging" });
+    expect(last?.row?.signedIn).toEqual({ provider: "anthropic", type: "oauth", updatedAt: 123 });
+    expect(logins.step(first.id)?.row).toEqual(last?.row);
     expect(last?.ask).toBeUndefined();
     expect(kept).toEqual(["anthropic"]);
   });

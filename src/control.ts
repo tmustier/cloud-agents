@@ -197,7 +197,14 @@ import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
 import type { SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
+import {
+  customSignIn,
+  DEFAULT_MODEL,
+  DEFAULT_THINKING,
+  modelOptions,
+  modelProviders,
+  signIns,
+} from "./models";
 import type { SignInRow } from "./models";
 import { customProvider, withOwn } from "./own-providers";
 import type { CustomProvider, OwnProviders } from "./own-providers";
@@ -845,17 +852,18 @@ export class Control extends DurableObject<Env> {
       logins = new Logins(async (provider, interaction, type) => {
         if (provider === ANTIGRAVITY) {
           await this.#signInToAntigravity(owner, interaction);
-          return;
+        } else {
+          const known = this.#provider(provider);
+          if (known === undefined) {
+            throw new Error(`There is no model provider ${provider}`);
+          }
+          const models = createModels({ credentials: this.#store(owner) });
+          models.setProvider(known);
+          await models.login(provider, type, interaction, { getDeviceId: () => this.#deviceId() });
+          this.#forgetLimits(owner, provider);
+          await this.#listModels(owner, provider);
         }
-        const known = this.#provider(provider);
-        if (known === undefined) {
-          throw new Error(`There is no model provider ${provider}`);
-        }
-        const models = createModels({ credentials: this.#store(owner) });
-        models.setProvider(known);
-        await models.login(provider, type, interaction, { getDeviceId: () => this.#deviceId() });
-        this.#forgetLimits(owner, provider);
-        await this.#listModels(owner, provider);
+        return this.signIns(owner).find((row) => row.provider === provider);
       });
       this.#logins.set(owner, logins);
     }
@@ -991,7 +999,7 @@ export class Control extends DurableObject<Env> {
     owner: string,
     of: CustomProvider,
     key: string,
-  ): Promise<CustomProvider | { error: string }> {
+  ): Promise<(CustomProvider & { row: SignInRow }) | { error: string }> {
     const credential: Credential = { type: "api_key", key };
     const modelsStore = new InMemoryModelsStore();
     if (of.models === undefined) {
@@ -1014,8 +1022,8 @@ export class Control extends DurableObject<Env> {
       await this.#catalogues().write(of.id, listed);
     }
     this.ctx.storage.kv.put("customProviders", [...others, of]);
-    this.#write(owner, of.id, credential);
-    return of;
+    const signedIn = this.#write(owner, of.id, credential);
+    return { ...of, row: { ...customSignIn(of), signedIn } };
   }
 
   /** Removes a model provider of the owner's own, with its key. */

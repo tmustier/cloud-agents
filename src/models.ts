@@ -129,6 +129,10 @@ export type SignIn = {
 
 export type SignInRow = SignIn & { signedIn?: CredentialSummary };
 
+export function customSignIn({ id, name }: CustomProvider): SignIn {
+  return { provider: id, name, signsIn: false, takesKey: true, isCustom: true };
+}
+
 export function signIns(custom: ReadonlyArray<CustomProvider> = []): Array<SignIn> {
   return [
     ...modelProviders().map(({ id, name, auth }) => ({
@@ -139,13 +143,7 @@ export function signIns(custom: ReadonlyArray<CustomProvider> = []): Array<SignI
       takesKey: auth.apiKey?.login !== undefined,
     })),
     ANTIGRAVITY_SIGN_IN,
-    ...custom.map(({ id, name }) => ({
-      provider: id,
-      name,
-      signsIn: false,
-      takesKey: true,
-      isCustom: true as const,
-    })),
+    ...custom.map(customSignIn),
   ];
 }
 

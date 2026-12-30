@@ -1,4 +1,5 @@
 import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
+import type { SignInRow } from "./models";
 import { formatError } from "./parse";
 
 /** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
@@ -6,6 +7,8 @@ export type LoginStep = {
   id: string;
   provider: string;
   state: "waiting" | "done" | "failed";
+  /** The saved sign-in once this flow is done. */
+  row?: SignInRow;
   /** A page of the provider to open. */
   open?: { url: string; instructions?: string };
   /** A code to type on the page at `url`. */
@@ -30,7 +33,7 @@ export type RunLogin = (
   provider: string,
   interaction: AuthInteraction,
   type: AuthType,
-) => Promise<void>;
+) => Promise<SignInRow | void>;
 
 /** The method that asks for a provider's key, and whatever else it needs with one, rather than signing in. */
 export const BY_KEY = "api_key";
@@ -173,7 +176,7 @@ export class Logins {
     };
     this.#stayWhileWaiting();
     void this.#run(provider, interaction, method === BY_KEY ? "api_key" : "oauth").then(
-      () => change((step) => ({ ...step, state: "done" })),
+      (row) => change((step) => ({ ...step, state: "done", ...(row !== undefined && { row }) })),
       (error: unknown) => change((step) => ({ ...step, state: "failed", error: whyOf(error) })),
     );
     return this.#settled(session);

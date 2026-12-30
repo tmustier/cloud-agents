@@ -4057,7 +4057,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(first).toMatchObject({ state: "waiting", code: { text: "OFF-LINE" } });
       const id = isJsonObject(first) ? String(first["id"]) : "";
       await vi.waitFor(async () => {
-        expect((await worker.api("GET", `/logins/${id}`)).json).toMatchObject({ state: "done" });
+        expect((await worker.api("GET", `/logins/${id}`)).json).toMatchObject({
+          state: "done",
+          row: { provider, signedIn: { provider, type: "oauth" } },
+        });
       }, WAIT);
     };
     expect(await offered("xai")).toEqual([]);
@@ -4104,7 +4107,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       "House answered 401 when asked for its models.",
     );
     expect(await offered("custom-house")).toEqual([]);
-    await worker.api("POST", "/providers", { ...own, api, key: "offline-key" });
+    const { json: custom } = await worker.api("POST", "/providers", {
+      ...own,
+      api,
+      key: "offline-key",
+    });
+    expect(custom).toMatchObject({
+      row: { provider: "custom-house", isCustom: true, signedIn: { type: "api_key" } },
+    });
+    expect(JSON.stringify(custom)).not.toContain("offline-key");
     await expect(
       worker.api("POST", "/providers", { ...own, api, key: "offline-key" }),
     ).rejects.toThrow("There is already a provider called House.");
@@ -4133,7 +4144,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       for (const answer of answers) {
         ({ json } = await worker.api("POST", `/logins/${id}`, { answer }));
       }
-      expect(json).toMatchObject({ state: "done" });
+      expect(json).toMatchObject({
+        state: "done",
+        row: { provider, signedIn: { provider, type: "api_key" } },
+      });
     };
     await addKey("azure", "offline-key", "house", "gpt-6.2-sol=our-sol");
     await says(

@@ -767,7 +767,7 @@ export const api = {
   cancelLogin: (id: string) => remove(`/logins/${id}`),
   /** Adds a model provider that Pi doesn't know, once it has listed its models unless they are named. */
   addProvider: (of: Omit<CustomProvider, "id"> & { key: string }) =>
-    write<CustomProvider>("/providers", of, PROVIDER_TIMEOUT_MS),
+    write<CustomProvider & { row: SignInRow }>("/providers", of, PROVIDER_TIMEOUT_MS),
   removeProvider: (id: string) => remove(`/providers/${encodeURIComponent(id)}`),
   credentials: () => read<Array<CredentialSummary>>("/credentials"),
   setKey: (name: string, key: string) =>
