@@ -124,6 +124,22 @@ function DayCloud({ ref, isShown }: { ref: RefObject<HTMLSpanElement | null>; is
 
 type Sky = CSSProperties & { "--sky": string; "--sky-next"?: string };
 
+// agent-default (not a user rule): 2026-12-30 — how much of what comes next shows below the present time.
+const ROOM_BELOW = 80;
+
+/** Scrolls the page to an element below its end. `scrollIntoView` would also undo the slide of a screen on its way in. */
+function bringUp(element: HTMLElement): void {
+  const scroller = element.closest(".scroll");
+  if (scroller === null) {
+    return;
+  }
+  const hidden =
+    element.getBoundingClientRect().bottom + ROOM_BELOW - scroller.getBoundingClientRect().bottom;
+  if (hidden > 0) {
+    scroller.scrollTop += hidden;
+  }
+}
+
 /** Today along a line in the colours that the sky has at each time. */
 function Day({
   slots,
@@ -140,7 +156,9 @@ function Day({
 }) {
   const line = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
-    line.current?.scrollIntoView({ block: "nearest" });
+    if (line.current !== null) {
+      bringUp(line.current);
+    }
   }, []);
   const over = slots.filter(({ at = now }) => at <= now);
   const toCome = slots.slice(over.length);
