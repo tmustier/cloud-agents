@@ -1,6 +1,6 @@
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
-import { requestedFeature, TrialHandoff } from "./sandbox-trial";
+import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
 import type { RemoteLease } from "./remote-machine";
@@ -3179,6 +3179,40 @@ export class Agent extends DurableObject<Env> {
               },
             ],
           };
+        },
+      },
+      {
+        name: "sandbox_trial",
+        description:
+          "Read or change your owner's temporary sandbox experiment. While active, eligible new agents draw Cloudflare, E2B or Sailbox equally. Explicit choices win, Cloudflare-only tasks stay on Cloudflare and existing agents keep their machines. Both remote provider keys are needed. sandbox_report with scope trial compares results.",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            until: {
+              anyOf: [{ type: "string" }, { type: "null" }],
+              description:
+                "Omit to read. A future ISO timestamp with a time zone starts or reschedules the experiment until that instant. Null stops it now.",
+            },
+          },
+        },
+        replay: "unsafe",
+        execute: async (args) => {
+          const request = trialRequest(args);
+          if (!request) {
+            return toolSays(
+              "Omit until to read, give a future ISO timestamp with a time zone, or use null to stop.",
+              true,
+            );
+          }
+          const control = await this.#control();
+          const settings =
+            request.until === undefined
+              ? await control.sandboxProvider()
+              : await control.setSandboxTrial(request.until);
+          return "error" in settings
+            ? toolSays(settings.error, true)
+            : toolSays(JSON.stringify(trialState(settings)));
         },
       },
       sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),

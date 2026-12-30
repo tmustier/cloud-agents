@@ -451,6 +451,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
   });
 
+  it("lets an owner's agent read, start, reschedule and stop its trial without changing the default", async () => {
+    const state = async (args: object, expected: string, error = false) => {
+      const id = await start(`/sandbox_trial ${JSON.stringify(args)}`, {
+        sandboxProvider: "cloudflare",
+      });
+      await says(id, error ? "tool error" : "tool result", expected);
+    };
+    const off = JSON.stringify({ active: false, until: null });
+    const until = Date.now() + 120_000;
+    const iso = new Date(until).toISOString();
+    await state({}, off);
+    await state({ until: iso }, "Add an E2B API key", true);
+    for (const provider of ["e2b", "sailbox"]) {
+      await worker.api("PUT", `/credentials/${provider}`, { type: "api_key", key: "fixture" });
+    }
+    await state({ until: iso }, JSON.stringify({ active: true, until: iso }));
+    await state({ until: "2020-01-01T00:00:00Z" }, "future", true);
+    await state({}, JSON.stringify({ active: true, until: iso }));
+    const later = new Date(until + 60_000).toISOString();
+    await state({ until: later }, JSON.stringify({ active: true, until: later }));
+    expect((await worker.api("GET", "/sandbox-provider")).json).toMatchObject({
+      provider: "cloudflare",
+      trialUntil: Date.parse(later),
+    });
+    expect((await worker.api("GET", `/agents/${await start("hello")}`)).json).toHaveProperty(
+      "sandboxTrial",
+    );
+    await state({ until: null }, off);
+    await state({}, off);
+    expect((await worker.api("GET", `/agents/${await start("hello")}`)).json).not.toHaveProperty(
+      "sandboxTrial",
+    );
+  });
+
   it("assigns a trial agent once, turns off future draws and moves a skill request to Cloudflare", async () => {
     const path = "/sandbox-provider/trial";
     const from = Date.now() - 1000;
