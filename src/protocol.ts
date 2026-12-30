@@ -400,30 +400,29 @@ export function withoutFinished(
   tree: ReadonlyArray<FleetTreeEntry>,
   self: string,
 ): Array<FleetTreeEntry & { finished: number }> {
-  const agents = tree.map(({ agent }) => agent);
-  const inPlay = new Set(agents.flatMap((agent) => (isInPlay(agent) ? [agent.id] : [])));
   const shown: Array<FleetTreeEntry & { finished: number }> = [];
-  let hidden = new Set<string>();
-  for (const { agent, depth } of tree) {
-    if (hidden.has(agent.id)) {
-      continue;
-    }
-    const family = collectDescendants(agents, agent.id);
+  const kept = new Set<string>();
+  const counts = new Map<string, number>();
+  for (const { agent, depth } of tree.toReversed()) {
+    const { id, parentId } = agent;
+    const finished = counts.get(id) ?? 0;
     if (
-      depth > 0 &&
-      agent.parentId !== self &&
-      !family.some((id) => id === self || inPlay.has(id))
+      depth === 0 ||
+      parentId === undefined ||
+      parentId === self ||
+      id === self ||
+      isInPlay(agent) ||
+      kept.has(id)
     ) {
-      hidden = new Set([...hidden, ...family]);
-      const parent = shown.find((one) => one.agent.id === agent.parentId);
-      if (parent !== undefined) {
-        parent.finished += family.length;
+      shown.push({ agent, depth, finished });
+      if (depth > 0 && parentId !== undefined) {
+        kept.add(parentId);
       }
     } else {
-      shown.push({ agent, depth, finished: 0 });
+      counts.set(parentId, (counts.get(parentId) ?? 0) + finished + 1);
     }
   }
-  return shown;
+  return shown.reverse();
 }
 
 /**
@@ -477,6 +476,11 @@ export function collectDescendants(
   agents: ReadonlyArray<Pick<AgentRecord, "id" | "parentId">>,
   rootId: string,
 ): Array<string> {
+  return familiesOf(agents)(rootId);
+}
+
+/** Index the parent links once for any number of post-order family walks. */
+export function familiesOf(agents: ReadonlyArray<Pick<AgentRecord, "id" | "parentId">>) {
   const childrenByParent = new Map<string, Array<string>>();
   for (const agent of agents) {
     if (agent.parentId !== undefined && agent.parentId !== agent.id) {
@@ -485,20 +489,22 @@ export function collectDescendants(
       childrenByParent.set(agent.parentId, list);
     }
   }
-  const visited = new Set<string>();
-  const order: Array<string> = [];
-  const walk = (id: string): void => {
-    if (visited.has(id)) {
-      return;
-    }
-    visited.add(id);
-    for (const childId of childrenByParent.get(id) ?? []) {
-      walk(childId);
-    }
-    order.push(id);
+  return (rootId: string) => {
+    const visited = new Set<string>();
+    const order: Array<string> = [];
+    const walk = (id: string): void => {
+      if (visited.has(id)) {
+        return;
+      }
+      visited.add(id);
+      for (const childId of childrenByParent.get(id) ?? []) {
+        walk(childId);
+      }
+      order.push(id);
+    };
+    walk(rootId);
+    return order;
   };
-  walk(rootId);
-  return order;
 }
 
 export type RunFailure = { reason: string; detail?: string };

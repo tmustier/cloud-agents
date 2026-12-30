@@ -507,6 +507,8 @@ export class CloudflareLedger {
     const reads = this.#reads();
     const today = utcDay(now);
     const earliest = utcDay(now - REACH_DAYS * DAY_MS);
+    const names = this.#names();
+    const known = { agents, names, workerOf: this.resources.workerOf() };
     const readOne = async (dataset: Dataset) => {
       const good = reads.get(dataset.name)?.good_at ?? undefined;
       const after = good === undefined ? earliest : utcDay(good - REREAD_DAYS * DAY_MS);
@@ -515,9 +517,8 @@ export class CloudflareLedger {
       try {
         const rows = await readWindow(ask, dataset, account, start, today);
         if (dataset.field === OBJECTS) {
-          this.#name(rows);
+          this.#name(rows, names);
         }
-        const known = { agents, names: this.#names(), workerOf: this.resources.workerOf() };
         this.#keep(
           dataset.meters,
           start,
@@ -734,8 +735,7 @@ export class CloudflareLedger {
     }
   }
 
-  #name(rows: ReadonlyArray<JsonObject>): void {
-    const known = this.#names();
+  #name(rows: ReadonlyArray<JsonObject>, known: Map<string, string>): void {
     for (const row of rows) {
       const dimensions = part(row, "dimensions");
       const id = text(dimensions["objectId"]);
