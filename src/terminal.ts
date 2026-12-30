@@ -279,8 +279,8 @@ export class SandboxTerminal {
       if (viewer.live) {
         this.#shell?.resize(message.cols, message.rows);
       }
-    } else if (message?.type === "ack") {
-      viewer.unacked = Math.max(0, viewer.unacked - message.bytes);
+    } else if (message?.type === "ack" && message.bytes <= viewer.unacked) {
+      viewer.unacked -= message.bytes;
       this.#wake?.();
     } else if (message?.type === "ping") {
       send(viewer.socket, { type: "pong" });

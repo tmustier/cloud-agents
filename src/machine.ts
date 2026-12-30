@@ -19,6 +19,7 @@ type ClientSocket = Pick<WebSocket, "send" | "close">;
  */
 export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProcess>) {
   let input: WritableStreamDefaultWriter<Uint8Array> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let daemon: DaemonProcess | undefined;
   let left = false;
   let unacked = 0;
@@ -35,9 +36,14 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
   };
   const leave = () => {
     left = true;
+    early.length = 0;
     wake?.();
-    input?.close().catch(() => {});
-    daemon?.kill();
+    if (daemon !== undefined) {
+      input?.close().catch(() => {});
+      reader?.cancel().catch(() => {});
+      daemon.kill();
+      daemon = undefined;
+    }
   };
 
   const run = async () => {
@@ -48,13 +54,12 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
       }
       input = daemon.stdin.getWriter();
       if (left) {
-        leave();
         return;
       }
       for (const bytes of early.splice(0)) {
         write(bytes);
       }
-      const reader = daemon.stdout.getReader();
+      reader = daemon.stdout.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done || left) {
@@ -75,6 +80,8 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
       if (!left) {
         socket.close(TERMINAL_CLOSED.failed, closeReason(formatError(error)));
       }
+    } finally {
+      leave();
     }
   };
 
@@ -82,13 +89,16 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
     /** Settles once the daemon ended or its client left. */
     ended: run(),
     receive: (data: string | ArrayBuffer) => {
+      if (left) {
+        return;
+      }
       if (typeof data !== "string") {
         write(new Uint8Array(data));
         return;
       }
       const taken = Number(data);
-      if (Number.isSafeInteger(taken) && taken > 0) {
-        unacked = Math.max(0, unacked - taken);
+      if (Number.isSafeInteger(taken) && taken > 0 && taken <= unacked) {
+        unacked -= taken;
         wake?.();
       }
     },
