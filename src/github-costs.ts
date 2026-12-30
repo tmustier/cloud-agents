@@ -187,7 +187,15 @@ export class GitHubLedger {
             )
           : new Set<string>();
         for (const check of checks) {
-          if (!scheduled.has(check.run)) {
+          if (check.kind === "action" && scheduled.has(check.run)) {
+            this.#sql.exec(
+              `INSERT OR REPLACE INTO github_checks (id, kind, repo, day, agent_id, minutes)
+               VALUES (?, 'schedule', ?, ?, '', 0)`,
+              check.id,
+              repo,
+              utcDay(check.start),
+            );
+          } else {
             this.#keepCheck(repo, sha, check);
           }
         }
@@ -303,9 +311,12 @@ export class GitHubLedger {
       if (product.toLowerCase() !== ACTIONS || !unit.toLowerCase().startsWith("minute")) {
         return [{ day, product, ...ofRepo, cost }];
       }
+      if (quantity <= 0) {
+        return [{ day, product, ...ofRepo, cost, worth, minutes: quantity }];
+      }
       const { parts, rest } = splitBy(quantity, minutesByAgent(jobs.get(`${day} ${repo}`) ?? []));
       const rowOf = (minutes: number) => {
-        const share = quantity === 0 ? 0 : minutes / quantity;
+        const share = minutes / quantity;
         return { day, product, ...ofRepo, cost: cost * share, worth: worth * share, minutes };
       };
       return [
@@ -344,7 +355,10 @@ export class GitHubLedger {
     }
     const minutes = Math.max(0, end - start) / MINUTE_MS;
     this.#sql.exec(
-      "INSERT OR REPLACE INTO github_checks (id, kind, repo, day, agent_id, minutes) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT OR REPLACE INTO github_checks (id, kind, repo, day, agent_id, minutes)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+         SELECT 1 FROM github_checks WHERE id = ?1 AND kind = 'schedule'
+       )`,
       id,
       kind,
       repo,
