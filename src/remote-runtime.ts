@@ -32,7 +32,7 @@ export const RUNTIME_ASSETS = RUNTIME_PACKAGES.flatMap(({ name, size }) =>
 export const RUNTIME_READY = `test "$(node --version)" = v26.15.1 &&
 test "$(npm --version)" = 11.21.3 &&
 python3 -I -c 'import PIL, PIL.Image, sys; sys.exit(PIL.__version__ != "13.0.0")' &&
-zstd --version | grep -Fq 'v1.5.4 '`;
+zstd --version | grep -Fq 'v1.5.4,'`;
 
 const install = `sha256sum -c - <<'SHA'
 ${RUNTIME_PACKAGES.map(({ name, sha256 }) => `${sha256}  ${name}`).join("\n")}
