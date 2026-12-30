@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -111,7 +112,8 @@ export function useLasting(isOn: boolean, ms: number): boolean {
   if (hasLasted && !isOn) {
     setLasted(false);
   }
-  useEffect(() => {
+  // React may let timers run between a commit and the cleanup of its passive effects, but none before that of these.
+  useLayoutEffect(() => {
     if (!isOn) {
       return undefined;
     }
@@ -119,6 +121,19 @@ export function useLasting(isOn: boolean, ms: number): boolean {
     return () => clearTimeout(timer);
   }, [isOn, ms]);
   return isOn && hasLasted;
+}
+
+/** Whether `count` went up in the last `ms`. */
+export function useJustCounted(count: number, ms: number): boolean {
+  const [over, setOver] = useState(count);
+  useEffect(() => {
+    if (over === count) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setOver(count), ms);
+    return () => clearTimeout(timer);
+  }, [over, count, ms]);
+  return over !== count;
 }
 
 /** Whether the reader asks for reduced motion. */

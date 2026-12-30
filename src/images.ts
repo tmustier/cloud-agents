@@ -317,7 +317,8 @@ export class SqlImageStore implements ImageStore {
   }
 
   async warm(ids: Iterable<string>): Promise<void> {
-    const waiting = [...new Set(ids)].filter((id) => {
+    const asked = [...ids];
+    const waiting = [...new Set(asked)].filter((id) => {
       const place = this.#place(id);
       return place !== undefined && !place.hot && place.cold !== undefined;
     });
@@ -363,6 +364,18 @@ export class SqlImageStore implements ImageStore {
       return next();
     };
     await Promise.all(Array.from({ length: Math.min(WARMED_AT_ONCE, waiting.length) }, next));
+    for (const id of new Set(asked)) {
+      const place = this.#place(id);
+      const isHere =
+        place === undefined
+          ? this.#storage.sql
+              .exec("SELECT 1 AS found FROM image_chunks WHERE image_id = ? AND seq = 0", id)
+              .toArray().length > 0
+          : place.hot;
+      if (!isHere) {
+        throw new Error(`No stored image ${id}`);
+      }
+    }
   }
 
   #place(id: string): Place | undefined {
@@ -418,9 +431,11 @@ export class SqlImageStore implements ImageStore {
    * Notes the images a request carries. Those kept here from before it that it leaves out go to R2 once there are a
    * batch of them: the next request carries the same, and the ones that came since.
    */
-  carried(ids: Iterable<string>): void {
+  carried(ids: Iterable<string>, moveSoon = true): void {
     this.#carried = { through: this.#nextUse() - 1, ids: new Set(ids) };
-    this.#coolSoon();
+    if (moveSoon) {
+      this.#coolSoon();
+    }
   }
 
   /** Whether any image is kept here rather than in R2. */
@@ -535,21 +550,23 @@ export class SqlImageStore implements ImageStore {
    * request since the one `carried` names carries it.
    */
   #dropPieces(id: string, used: number, carried: Carried | undefined): void {
+    this.#storage.transactionSync(() => this.#dropPiecesNow(id, used, carried));
+  }
+
+  #dropPiecesNow(id: string, used: number, carried: Carried | undefined): void {
     if (this.#carried !== carried && this.#carried?.ids.has(id) === true) {
       return;
     }
-    this.#storage.transactionSync(() => {
-      const [row] = this.#storage.sql
-        .exec(
-          "UPDATE stored_images SET hot = 0 WHERE image_id = ? AND used <= ? RETURNING image_id",
-          id,
-          used,
-        )
-        .toArray();
-      if (row !== undefined) {
-        this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
-      }
-    });
+    const [row] = this.#storage.sql
+      .exec(
+        "UPDATE stored_images SET hot = 0 WHERE image_id = ? AND used <= ? RETURNING image_id",
+        id,
+        used,
+      )
+      .toArray();
+    if (row !== undefined) {
+      this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+    }
   }
 
   async #putCold(
@@ -595,19 +612,21 @@ export class SqlImageStore implements ImageStore {
     }
     const length = layout.reduce((sum, image) => sum + image.length, 0);
     await cold.put(key, length, body());
-    let start = 0;
-    for (const [index, image] of layout.entries()) {
-      this.#storage.sql.exec(
-        "UPDATE stored_images SET object = ?, start = ?, length = ?, text = ? WHERE image_id = ?",
-        key,
-        start,
-        image.length,
-        image.text ? 1 : 0,
-        image.id,
-      );
-      start += image.length;
-      this.#dropPieces(image.id, batch[index]?.used ?? Number.MIN_SAFE_INTEGER, carried);
-    }
+    this.#storage.transactionSync(() => {
+      let start = 0;
+      for (const [index, image] of layout.entries()) {
+        this.#storage.sql.exec(
+          "UPDATE stored_images SET object = ?, start = ?, length = ?, text = ? WHERE image_id = ?",
+          key,
+          start,
+          image.length,
+          image.text ? 1 : 0,
+          image.id,
+        );
+        start += image.length;
+        this.#dropPiecesNow(image.id, batch[index]?.used ?? Number.MIN_SAFE_INTEGER, carried);
+      }
+    });
   }
 
   /**
@@ -615,6 +634,9 @@ export class SqlImageStore implements ImageStore {
    * so that those a request may send stay here. Answers whether there were any.
    */
   async register(recent: AsyncIterable<EntryRecord>, keep: ImageLimits): Promise<boolean> {
+    if (this.#isRegistered) {
+      return false;
+    }
     const unplaced = new Set(
       this.#storage.sql
         .exec(
@@ -624,8 +646,8 @@ export class SqlImageStore implements ImageStore {
         .toArray()
         .flatMap(({ image_id: id }) => (typeof id === "string" ? [id] : [])),
     );
-    this.#isRegistered = true;
     if (unplaced.size === 0) {
+      this.#isRegistered = true;
       return false;
     }
     const order = new Map<string, number>();
@@ -659,6 +681,7 @@ export class SqlImageStore implements ImageStore {
         );
       }
     });
+    this.#isRegistered = true;
     return true;
   }
 
@@ -1098,6 +1121,31 @@ export function providerWithImages<TApi extends Api>(
             codexAudio((await options?.onPayload?.(payload, model)) ?? payload),
         }),
       });
+    },
+  };
+}
+
+/**
+ * `provider`, for a model that keeps its own context, as the Antigravity CLI does: a request sends only the images that
+ * came after the model's last answer, so those are all it carries.
+ */
+export function providerWithOwnContext<TApi extends Api>(
+  provider: Provider<TApi>,
+  store: ImageStore,
+): Provider<TApi> {
+  const note = (context: TranscriptContext) => {
+    const last = context.messages.findLastIndex((message) => message.role === "assistant");
+    store.carried(refsIn({ model: context.messages.slice(last + 1) }).map(({ id }) => id));
+  };
+  return {
+    ...provider,
+    stream: (model, context, options) => {
+      note(context);
+      return provider.stream(model, context, options);
+    },
+    streamSimple: (model, context, options) => {
+      note(context);
+      return provider.streamSimple(model, context, options);
     },
   };
 }

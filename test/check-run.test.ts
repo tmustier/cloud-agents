@@ -52,7 +52,7 @@ it("keeps a failing case when the next run passes, without recording test data o
     const log = readFileSync(join(cwd, ".wrangler/checks/test-e2e.log"), "utf8");
     expect(log).toContain("a".repeat(40));
     expect(log).toMatch(
-      /test:e2e .*failed \(7\).*test\/jobs.test.ts:32:9.*AssertionError\n.*test:e2e .*passed/,
+      /test:e2e .*failed \(7\).*test\/jobs.test.ts:32:9.*AssertionError "test\/jobs.test.ts"\n.*test:e2e .*passed/,
     );
     expect(log).not.toMatch(/private|fictional|unrelated/);
     expect(run(0).stderr).not.toContain(INVESTIGATE_FAILED_CHECK);
@@ -109,7 +109,7 @@ it.runIf(process.platform === "linux")(
       const saved = (name: string) => readFileSync(join(cwd, ".wrangler/hourly", name), "utf8");
       expect(saved("status")).toContain("passed");
       expect(saved("checks/test.log")).toMatch(
-        /b{40} test failed \(2\) test\/jobs.test.ts\n.*b{40} test passed/,
+        /b{40} test failed \(2\) test\/jobs.test.ts "test\/jobs.test.ts"\n.*b{40} test passed/,
       );
       expect(saved("latest.log")).toContain(INVESTIGATE_FAILED_CHECK);
     } finally {
