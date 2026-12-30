@@ -1354,6 +1354,7 @@ p.under {
   inset: 0;
 }
 
+.small-cloud > svg,
 .small-cloud > span > svg {
   display: block;
   inline-size: 100%;
@@ -1465,6 +1466,10 @@ p.under {
 
   .busy {
     --round: 1.2s;
+  }
+
+  .busy[data-simple] {
+    animation: bob 1.6s ease-in-out infinite var(--loops, running);
   }
 
   .busy:not([data-face="glad"]) > .eyes {
@@ -2547,16 +2552,21 @@ img[data-awaited] {
   max-block-size: 125cqi;
 }
 
-:is(.recording, .view, .side > button):has(> img[data-awaited]) {
+:is(.recording, .view, .side > button, .strip > button):has(> img[data-awaited]) {
   background: var(--semantic-color-background-skeleton);
 }
 
+.strip > button:has(> img[data-awaited]) {
+  min-inline-size: 96px;
+  border-radius: var(--round-small);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  :is(.recording, .view, .side > button):has(> img[data-awaited]) {
+  :is(.recording, .view, .side > button, .strip > button):has(> img[data-awaited]) {
     animation: awaited 1.2s ease-in-out infinite alternate;
   }
 
-  :is(.recording, .view, .side > button) > img {
+  :is(.recording, .view, .side > button, .strip > button) > img {
     transition: opacity var(--semantic-transition-fade);
   }
 }

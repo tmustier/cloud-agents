@@ -69,7 +69,7 @@ import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { NotificationsOffer } from "./notifications.tsx";
-import { AppLinks, CloudButton, MenuContext, PlaceLinks } from "./menu.tsx";
+import { AppLinks, CloudButton, MenuMoodContext, PlaceLinks } from "./menu.tsx";
 import type { MenuCounts } from "./menu.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { isOwnWork, nextWords } from "./scheduled.ts";
@@ -351,7 +351,7 @@ function List({
     ({ status, access, archivedAt }) =>
       status === "running" && access === undefined && archivedAt === undefined,
   );
-  const { mood } = useContext(MenuContext);
+  const mood = useContext(MenuMoodContext);
   const hasFilters = projects.length > 1;
   const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
   return (
@@ -1101,7 +1101,7 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       {mark === "done" ? (
         <DoneIcon />
       ) : mark === "working" ? (
-        <BusyCloud />
+        <BusyCloud simple />
       ) : (
         <PosingCloud pose={POSES[mark]} />
       )}
