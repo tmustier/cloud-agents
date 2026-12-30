@@ -302,7 +302,11 @@ it("keeps editing locally but holds network and cache writes during a sign-in ch
   expect(device.getItem("kept/models/1")).toBe(models);
   expect(device.getItem("unsent/message/m")).toContain("Waiting");
   expect(tab.getItem("draft/new")).toContain("Still typing");
-  expect(ask.mock.calls.map(([path]) => path)).toEqual(["/api/models", "/api/list", "/api/whoami"]);
+  expect(ask.mock.calls.map(([path]) => path)).toEqual([
+    "/api/models",
+    "/api/list?tasks=preview",
+    "/api/whoami",
+  ]);
   identity.resolve(Response.json({ owner: "ada" }));
   await saving;
   await reads;

@@ -345,7 +345,9 @@ export const api = {
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   list: (cursor?: string) =>
     read<ListUpdate<AgentRow> & { owner?: string; approvals?: Array<Approval> }>(
-      cursor === undefined ? "/list" : `/list?since=${encodeURIComponent(cursor)}`,
+      cursor === undefined
+        ? "/list?tasks=preview"
+        : `/list?tasks=preview&since=${encodeURIComponent(cursor)}`,
     ),
   snapshot: async (
     id: string,
@@ -422,8 +424,11 @@ export const api = {
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
-  search: (text: string, signal: AbortSignal) =>
-    read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`, signal),
+  search: (text: string, signal: AbortSignal, tasks: "only" | "include" | undefined) =>
+    read<Array<Found> | { found: Array<Found>; ids: Array<string> }>(
+      `/search?q=${encodeURIComponent(text)}${tasks === undefined ? "" : `&tasks=${tasks}`}`,
+      signal,
+    ),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (
     of: {
