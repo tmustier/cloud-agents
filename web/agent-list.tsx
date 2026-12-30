@@ -1316,7 +1316,7 @@ const Item = memo(function Item({
             }
           }}
         >
-          <Row
+          <AgentLine
             node={node}
             now={now}
             isSent={section === "sent"}
@@ -1385,7 +1385,7 @@ function Finished({
 }
 
 /** One agent in a line, and below it what it needs its owner for. */
-function Row({
+export function AgentLine({
   node,
   now,
   isSent,
@@ -1443,7 +1443,7 @@ function Row({
     goesOn !== undefined ||
     waits !== undefined;
   const line = says
-    ? (news === undefined ? parts : parts.slice(0, 1)).join(" · ")
+    ? (news === undefined ? parts : parts.slice(0, 1)).filter(Boolean).join(" · ")
     : isDone
       ? [isOneProject ? undefined : agent.project?.name, ...parts].filter(Boolean).join(" · ")
       : "";

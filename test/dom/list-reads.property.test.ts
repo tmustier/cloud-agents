@@ -19,6 +19,8 @@ import {
 } from "../../web/kept.ts";
 import { IDLE } from "../../src/timeline.ts";
 import { useChatsAhead } from "../../web/chats-ahead.ts";
+import { AgentLine } from "../../web/agent-list.tsx";
+import { answers } from "../../web/answers.ts";
 import { fc } from "../property.ts";
 
 vi.hoisted(() => {
@@ -536,4 +538,49 @@ it("does not let a slow prefetch swallow later list versions or overwrite an ope
       },
     ),
   );
+});
+
+it("tells the owner when a thread returns, without empty details or extra separators", async () => {
+  vi.spyOn(answers.workspace, "look").mockResolvedValue(undefined);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom(undefined, "", "Tickets ready", "朝の列車", "🚋"),
+        async (read, interrupted, done, activity) => {
+          const row = {
+            ...agent(1),
+            pendingApprovals: 0,
+            later: { at: 2, until: 4 },
+            seenAt: read ? 5 : undefined,
+            needsAt: interrupted ? 3 : undefined,
+            activity,
+          };
+          await act(async () =>
+            root.render(
+              createElement(AgentLine, {
+                node: { agent: row, children: [] },
+                now: 5,
+                isSent: false,
+                isDone: done,
+              }),
+            ),
+          );
+          const returned = !read && !interrupted;
+          expect(host.querySelector(".name")?.hasAttribute("data-unread")).toBe(returned);
+          const expected = [
+            ...(returned ? ["Back, as you asked"] : []),
+            ...((done || returned) && activity ? [activity] : []),
+          ];
+          expect(host.querySelector(".line")?.textContent?.split(" · ") ?? []).toEqual(expected);
+        },
+      ),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
