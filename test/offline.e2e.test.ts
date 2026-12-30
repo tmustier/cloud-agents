@@ -316,6 +316,67 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
   });
 
+  it("signs a test copy in to Anthropic through this Worker, which keeps the sign-in itself", async () => {
+    const port = Number(new URL(worker.url).port);
+    const origin = "https://cloud-agents.example.test";
+    await worker.stop();
+    worker = {
+      ...(await startOffline({ port, state: worker.state, build, origin })),
+      state: worker.state,
+    };
+    const expires = Date.now() + 86_400_000;
+    const own = { type: "oauth", access: "sk-ant-oat-owner", refresh: "again", expires };
+    await worker.api("PUT", "/credentials/anthropic", own);
+    await worker.api("POST", "/users", { owner: "copy" });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: "copy" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const lend = `/test-copies/cloud-agents-test-copy/model-login`;
+    const { json: lent } = await worker.api("POST", lend, { token });
+    expect(lent).toEqual({ ok: true, expires: expect.any(Number) });
+    const copy = async (method: string, path: string, body?: unknown): Promise<JsonObject> => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+      return { is: parseJsonObject(`{"is":${await response.text()}}`)["is"] ?? null };
+    };
+    expect(await copy("GET", "/credentials")).toMatchObject({
+      is: [
+        { provider: "anthropic", type: "oauth", expires: isJsonObject(lent) && lent["expires"] },
+      ],
+    });
+    const { is: agent } = await copy("POST", "/agents", { task: "Slowly, through the proxy" });
+    const id = isJsonObject(agent) ? String(agent["id"]) : "";
+    await vi.waitFor(async () => {
+      const said = JSON.stringify(await copy("GET", `/agents/${id}/transcript`));
+      expect(said).toContain("You said: Slowly, through the proxy");
+    }, WAIT);
+    const asked = await fetch(`${worker.url}/model-proxy/offline/api.anthropic.com/v1/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}` },
+      body: "{}",
+    });
+    expect(asked.status).toBe(401);
+  });
+
+  it("offers a test copy's sign-in only to agents in the repository of this Worker, without a card", async () => {
+    await worker.api("PUT", "/credentials/github", { type: "api_key", key: "t" });
+    const see = async (repo: string) => {
+      const id = await start("/offered test_copy_login", { repo });
+      await says(id, "assistant", "Offered: ");
+      return JSON.stringify(await rows(`/agents/${id}/transcript`));
+    };
+    expect(await see("offline/shop")).toContain("Offered: []");
+    expect(await see("tmustier/cloud-agents")).toContain("cloud-agents-test-…");
+    const id = await start(
+      '/test_copy_login {"worker":"cloud-agents-test-copy","token":"anything"}',
+      { repo: "tmustier/cloud-agents" },
+    );
+    await says(id, "tool error", "There is no Anthropic sign-in to lend");
+    expect(await rows("/approvals?all=1")).toEqual([]);
+  });
+
   it("checks sandbox provider requests before registering a new agent", async () => {
     const path = "/sandbox-provider";
     const pick = (provider: string) => worker.api("PUT", path, { provider });
@@ -8977,6 +9038,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await isOn("Count the pears", "2 of 2");
       expect((await rows("/agents")).filter(({ later }) => later !== undefined)).toEqual([]);
 
+      const pressCard = () =>
+        page.run(
+          `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+        );
+      await press(".reply-line");
+      await until(`document.querySelector(".reply-box") !== null`);
+      await pressCard();
+      await until(`document.querySelector(".reply-line")?.innerText === "Reply…"`);
       await press(".reply-line");
       await write("And the plums");
       await until(`document.querySelector(".focus-card footer") === null`);
@@ -9005,11 +9074,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `document.querySelector(".focus .hold-new .veil").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
       );
       await isStillOpen();
+      await pressCard();
+      await until(`document.querySelector(".focus-card footer") !== null`);
+      await isStillOpen();
+
+      await swipe(80, 320);
+      await isOn("Prune the vine?", "1 of 2");
+      await swipe(320, 80);
+      await isOn("Count the pears", "2 of 2");
+      await isStillOpen();
+      const caret = `getSelection().focusOffset`;
+      const isWriting = `document.activeElement?.matches(".reply-box [role=textbox]") === true`;
+      expect((await page.run(isWriting)).value).toBe(false);
+      await page.pressAt(".reply-box [role=textbox]", 14);
+      await until(`${isWriting} && document.querySelector(".focus-card footer") === null`);
+      expect((await page.run(caret)).value).toBeLessThan("And the plums".length);
       await page.run(
-        `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+        `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
       );
-      await until(`document.querySelector(".reply-line")?.innerText === "And the plums"`);
-      await press(".reply-line");
+      await until(`!(${isWriting}) && document.querySelector(".focus-card footer") !== null`);
+      await isStillOpen();
+
       await press('.reply-box button[aria-label="Send"]');
       await says(told, "user", "And the plums");
       await until(`location.pathname === "/focus"`);
@@ -9035,9 +9120,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await write("And the figs");
       await press('.reply-box button[aria-label="Send"]');
       await shows("wasn’t sent: No room. It’s back on its card.");
-      await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
+      await until(
+        `document.querySelector(".reply-box [role=textbox]")?.textContent === "And the figs"`,
+      );
     });
     expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
+  });
+
+  it("has a reply that was begun elsewhere open on its card in Focus, and what its thread made of it since", async () => {
+    const id = await start(
+      ask({ question: "Pick the plums?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitUntil(async () => (await listing(id))?.["asks"] !== undefined, WAIT);
+    await worker.api("POST", `/drafts/${id}`, { message: ["Only the ripe ones"], at: Date.now() });
+    const { page, until, press, during } = await openPage("/focus", { width: 390, height: 844 });
+    await during(async () => {
+      await until(
+        `document.querySelector(".reply-box [role=textbox]")?.textContent === "Only the ripe ones"`,
+      );
+      expect(
+        (
+          await page.run(
+            `[document.activeElement === document.body, document.querySelector(".focus-card footer") !== null]`,
+          )
+        ).value,
+      ).toEqual([true, true]);
+
+      await press(".focus-card footer button");
+      const inThread = `document.querySelector(".agent [role=textbox]")`;
+      await until(`${inThread}?.textContent === "Only the ripe ones"`);
+      await page.run(`(() => {
+        ${inThread}.focus();
+        getSelection().selectAllChildren(${inThread});
+      })()`);
+      await page.type("All of them");
+      await until(`${inThread}.textContent === "All of them"`);
+      await page.run(`history.back()`);
+      await until(
+        `location.pathname === "/focus" && document.querySelector(".reply-box [role=textbox]")?.textContent === "All of them"`,
+      );
+    });
   });
 
   it("composes a reply on a question card in Focus, closes the open ask, and shows a later question", async () => {
@@ -9899,6 +10021,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("closes a failed voice sample and cancels pending and playing samples on departure", async () => {
+    const { page, until, shows, during } = await openPage("/settings/voice");
+    const play = async () => {
+      await shows("Play a sample");
+      await page.run(`document.querySelector('.settings-part[data-part="voice"] button').focus()`);
+      await page.enter();
+    };
+    await during(async () => {
+      await shows("Play a sample");
+      await page.run(`(() => {
+        window.contexts = [];
+        window.AudioContext = class extends AudioContext {
+          constructor() { super(); contexts.push(this); }
+          async decodeAudioData() { return this.createBuffer(1, contexts.length === 2 ? 1 : 10 * this.sampleRate, this.sampleRate); }
+          createBufferSource() { window.heard = contexts.length; return super.createBufferSource(); }
+        };
+        const ask = window.fetch;
+        window.fetch = (url, init) => {
+          if (url !== '/api/voice/sample') return ask(url, init);
+          if (contexts.length === 1) return Promise.resolve(new Response('', { status: 503 }));
+          if (contexts.length <= 3) return Promise.resolve(new Response('audio'));
+          window.pending = init.signal;
+          return new Promise((resolve, reject) => pending.addEventListener('abort', () => reject(pending.reason)));
+        };
+      })()`);
+      await play();
+      await shows("The server answered 503");
+      expect((await page.run("contexts[0].state")).value).toBe("closed");
+      await play();
+      await until('window.heard === 2 && contexts[1]?.state === "closed"');
+      await play();
+      await until('window.heard === 3 && contexts[2]?.state === "running"');
+      await page.run(
+        `window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))`,
+      );
+      await until('contexts[2].state === "closed"');
+      await play();
+      await until("window.pending?.aborted === false");
+      await page.run(
+        `history.pushState({}, "", "/"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+      );
+      await until('pending.aborted && contexts[3].state === "closed"');
+    });
+  });
+
   const speechRoom = `(() => {
     window.contexts = [];
     const Audio = window.AudioContext;
@@ -9917,7 +10084,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         super();
         window.socket = this;
         this.url = String(url);
-        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        queueMicrotask(() => { if (this.readyState === 1) this.dispatchEvent(new Event("open")); });
       }
       said = [];
       receive(frame) {
@@ -9934,6 +10101,78 @@ describe("the Worker and its page, without containers and with a stand-in model"
       close() { this.readyState = 3; }
     };
   })()`;
+
+  it("waits for the room, keeps eight sentences in flight, and retires failed and late audio", async () => {
+    const id = await start("Check the sound");
+    const { page, during, until } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        `document.querySelector('.chat .rows')?.innerText.includes('You said: Check the sound')`,
+      );
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(speechRoom);
+      await page.run(`(() => {
+        window.sent = [];
+        window.stopped = 0;
+        window.made = 0;
+        window.analysed = 0;
+        window.WebSocket = class extends WebSocket {
+          readyState = 0;
+          send(raw) {
+            if (typeof raw === 'string' && JSON.parse(raw).type === 'speak') sent.push(JSON.parse(raw));
+          }
+          receive(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
+          say(type, i, fields = {}) { this.receive(JSON.stringify({ type, id: sent[i]?.id, ...fields })); }
+          audio(i) {
+            const bytes = new TextEncoder().encode(sent[i].id);
+            const frame = new Uint8Array(2 + bytes.length + (bytes.length % 2) + 32000);
+            frame.set([1, bytes.length, ...bytes]);
+            this.receive(frame.buffer);
+          }
+        };
+        const analyse = AnalyserNode.prototype.getByteTimeDomainData;
+        AnalyserNode.prototype.getByteTimeDomainData = function(data) { analysed++; analyse.call(this, data); };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) { if (this.buffer.length > 1) made++; start.apply(this, args); };
+        const stop = AudioBufferSourceNode.prototype.stop;
+        AudioBufferSourceNode.prototype.stop = function() { stopped++; stop.call(this); };
+      })()`);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      await until("window.socket !== undefined");
+      const sentences = Array.from({ length: 50 }, (_, n) => `Line ${n + 1}.`);
+      await worker.api("POST", `/agents/${id}/messages`, { text: sentences.join(" ") });
+      await until(`document.querySelector('.call-captions')?.innerText.includes('Line 50.')`);
+      expect((await page.run("sent.length")).value).toBe(0);
+      await page.run(`socket.readyState = 1; socket.dispatchEvent(new Event('open'))`);
+      expect((await page.run("sent.length")).value).toBe(8);
+      await page.run(`socket.say('tts_start', 0, {sampleRate:8000}); socket.audio(0)`);
+      await until("analysed > 0");
+      await page.run(
+        `socket.say('tts_error', 0); window.last = analysed; socket.say('tts_start', 0); socket.audio(0)`,
+      );
+      await page.run(
+        `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+      );
+      expect((await page.run("[analysed - last, stopped, made, sent.length]")).value).toEqual([
+        0, 1, 1, 9,
+      ]);
+      await page.run(`socket.say('tts_start', 1); socket.audio(0); socket.audio(1);
+        socket.say('tts_done', 1); socket.say('tts_start', 2); socket.audio(2); socket.say('tts_done', 2, { cancelled: true });
+        socket.say('error', 3, {code:'too_many_pending'}); socket.say('speak_ack', 4, {duplicate:true});
+        socket.say('error', -1, {code:'mic_rate'});
+        for (let i = 5; i < 50; i++) socket.say('tts_done', i)`);
+      expect((await page.run("[made, stopped, new Set(sent.map(s => s.id)).size]")).value).toEqual([
+        3, 2, 50,
+      ]);
+      expect((await page.run("sent.map(s => s.text)")).value).toEqual([
+        `You said: ${sentences[0]}`,
+        ...sentences.slice(1),
+      ]);
+      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
+      await page.run(`socket.say('tts_start', 49); socket.audio(49)`);
+      expect((await page.run("made")).value).toBe(3);
+    });
+  });
 
   it("follows work and speaks replies in a hidden chat until the pi-speech room closes", async () => {
     const id = await start("In the garden");

@@ -1,8 +1,6 @@
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { uploadArchive } from "../src/workspace-upload";
-
-const PART = 5 * 1024 * 1024;
+import { abortPendingUpload, PART_BYTES as PART, uploadArchive } from "../src/workspace-upload";
 const metadata = {
   httpMetadata: { contentType: "application/zstd" },
   customMetadata: { owner: "ada", agentId: "agent" },
@@ -13,6 +11,22 @@ function fakeBucket(parts: unknown): R2Bucket {
   return parts as R2Bucket;
 }
 
+type Upload = { key: string; uploadId: string };
+
+function notes(...noted: Array<Upload | undefined>) {
+  return { noted, get: () => noted.at(-1), set: (upload?: Upload) => void noted.push(upload) };
+}
+
+function forgotten() {
+  return {
+    abort: async () => {
+      throw new Error(
+        "abortMultipartUpload: The specified multipart upload does not exist. (10024)",
+      );
+    },
+  };
+}
+
 function bucket() {
   const put = vi.fn(async (_key: string, _data: Uint8Array, _options: R2PutOptions) => {});
   const abort = vi.fn(async () => {});
@@ -21,12 +35,18 @@ function bucket() {
     partNumber,
     etag: `part-${partNumber}`,
   }));
-  const createMultipartUpload = vi.fn(async () => ({ uploadPart, abort, complete }));
+  const createMultipartUpload = vi.fn(async () => ({
+    uploadId: "upload-1",
+    uploadPart,
+    abort,
+    complete,
+  }));
   const files = fakeBucket({ put, createMultipartUpload });
+  const pending = notes();
   function save(stream: ReadableStream<Uint8Array>, verified: Promise<number>) {
-    return uploadArchive(files, "archive", "ada", "agent", stream, verified);
+    return uploadArchive(files, "archive", "ada", "agent", stream, verified, pending);
   }
-  return { save, put, abort, complete, uploadPart, createMultipartUpload };
+  return { save, put, abort, complete, uploadPart, createMultipartUpload, noted: pending.noted };
 }
 
 function chunks(...data: Array<Uint8Array>) {
@@ -82,6 +102,7 @@ describe("workspace archive upload", () => {
     );
     expect(r2.put).not.toHaveBeenCalled();
     expect(r2.abort).not.toHaveBeenCalled();
+    expect(r2.noted).toEqual([{ key: "archive", uploadId: "upload-1" }, undefined]);
   });
 
   it("backpressures the producer and reuses one buffer for an archive larger than Worker memory", async () => {
@@ -239,5 +260,27 @@ describe("workspace archive upload", () => {
       r2.save(chunks(new Uint8Array(PART + 1)), Promise.resolve(PART + 1)),
     ).rejects.toThrow("commit failed");
     expect(r2.abort).toHaveBeenCalledOnce();
+  });
+
+  it("notes an upload until it ends, so that one cut off can be aborted later", async () => {
+    const r2 = bucket();
+    r2.uploadPart.mockImplementation(() => new Promise(() => {}));
+    const saving = r2.save(chunks(new Uint8Array(2 * PART)), new Promise(() => {}));
+    await vi.waitFor(() => expect(r2.uploadPart).toHaveBeenCalled());
+    expect(r2.noted).toEqual([{ key: "archive", uploadId: "upload-1" }]);
+    const abort = vi.fn(async () => {});
+    const resumeMultipartUpload = vi.fn(() => ({ abort }));
+    const pending = notes(...r2.noted);
+    await abortPendingUpload(fakeBucket({ resumeMultipartUpload }), pending);
+    expect(resumeMultipartUpload).toHaveBeenCalledWith("archive", "upload-1");
+    expect(abort).toHaveBeenCalledOnce();
+    expect(pending.get()).toBeUndefined();
+    void saving;
+  });
+
+  it("forgets an upload R2 no longer has", async () => {
+    const pending = notes({ key: "k", uploadId: "gone" });
+    await abortPendingUpload(fakeBucket({ resumeMultipartUpload: forgotten }), pending);
+    expect(pending.get()).toBeUndefined();
   });
 });

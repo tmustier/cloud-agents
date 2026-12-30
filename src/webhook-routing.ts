@@ -3,7 +3,8 @@ import type { UserRecord } from "./auth";
 
 const denied = () => Response.json({ error: "unauthorised" }, { status: 401 });
 
-export async function routeWebhook(
+/** Has `deliver` take a request whose address names an owner, if there is one of that name; it checks who asks. */
+export async function routeToOwner(
   segment: string,
   defaultOwner: string,
   lookup: (owner: string) => Promise<Pick<UserRecord, "owner" | "disabledAt"> | undefined>,

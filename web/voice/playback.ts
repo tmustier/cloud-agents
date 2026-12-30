@@ -19,16 +19,21 @@ export type PlaybackDeps = {
 };
 
 type ActivePcmStream = {
-  sampleRate: number;
   nextPlayTime: number | undefined;
-  pendingSources: number;
+  sources: Map<AudioBufferSourceNode, { id: string; end: number }>;
   doneRequested: boolean;
-  finishResolve: (() => void) | undefined;
   nodes: Array<AudioNode>;
-  cleanup: () => void;
+  analyser: AnalyserNode;
+  stopMeter: (() => void) | undefined;
   underruns: number;
   watchdog: ReturnType<typeof setTimeout> | undefined;
 };
+
+function stopSource(source: AudioBufferSourceNode) {
+  source.onended = null;
+  source.stop();
+  source.disconnect();
+}
 
 export class SpeechPlayback {
   readonly #deps: PlaybackDeps;
@@ -115,45 +120,69 @@ export class SpeechPlayback {
     };
   }
 
-  #clearActivePcmStream(resolveFinished: boolean): void {
+  #clearActivePcmStream(): void {
     const stream = this.#activePcmStream;
     this.#activePcmStream = undefined;
     if (!stream) {
       return;
     }
     clearTimeout(stream.watchdog);
-    stream.cleanup();
+    stream.stopMeter?.();
+    for (const source of stream.sources.keys()) {
+      stopSource(source);
+    }
     for (const node of stream.nodes) {
       node.disconnect();
     }
-    if (resolveFinished) {
-      stream.finishResolve?.();
+  }
+
+  #whenEmpty(stream: ActivePcmStream): void {
+    if (this.#activePcmStream !== stream || stream.sources.size > 0) {
+      return;
+    }
+    clearTimeout(stream.watchdog);
+    stream.stopMeter?.();
+    stream.stopMeter = undefined;
+    if (stream.doneRequested) {
+      this.cancelSpeech();
     }
   }
 
-  #maybeFinishPcmStream(stream: ActivePcmStream): void {
-    if (this.#activePcmStream !== stream || !stream.doneRequested || stream.pendingSources > 0) {
+  dropSentence(id: string): void {
+    const stream = this.#activePcmStream;
+    if (!stream) {
       return;
     }
-    this.#clearActivePcmStream(true);
-    this.#deps.onSpeakingChange(false);
-    this.#deps.setMicInputBlockedUntil(Date.now() + 500);
+    let lastEnd: number | undefined;
+    for (const [source, chunk] of stream.sources) {
+      if (chunk.id === id) {
+        stopSource(source);
+        stream.sources.delete(source);
+      } else {
+        lastEnd = chunk.end;
+      }
+    }
+    stream.nextPlayTime = lastEnd;
+    this.#whenEmpty(stream);
   }
 
   cancelSpeech(): void {
-    this.#clearActivePcmStream(true);
+    this.#clearActivePcmStream();
     this.#deps.onSpeakingChange(false);
     this.#deps.setMicInputBlockedUntil(Date.now() + 500);
   }
 
   cancelSpeechForBargeIn(): void {
-    this.#clearActivePcmStream(false);
+    this.#clearActivePcmStream();
     this.#deps.onSpeakingChange(false);
     this.#deps.setMicInputBlockedUntil(0);
   }
 
-  startPcmStream(sampleRate: number): void {
-    this.#clearActivePcmStream(true);
+  startPcmStream(): void {
+    if (this.#activePcmStream) {
+      this.#activePcmStream.doneRequested = false;
+      return;
+    }
     const context = this.context();
     void context.resume();
     const highpass = context.createBiquadFilter();
@@ -188,13 +217,12 @@ export class SpeechPlayback {
     }
     output.connect(analyser);
     this.#activePcmStream = {
-      sampleRate,
       nextPlayTime: undefined,
-      pendingSources: 0,
+      sources: new Map(),
       doneRequested: false,
-      finishResolve: undefined,
       nodes: [highpass, lowpass, presence, compressor, output, analyser],
-      cleanup: this.#startAmpLoop(analyser),
+      analyser,
+      stopMeter: undefined,
       underruns: 0,
       watchdog: undefined,
     };
@@ -202,7 +230,7 @@ export class SpeechPlayback {
     this.#deps.setMicInputBlockedUntil(0);
   }
 
-  pushPcmAudio(pcm: Uint8Array, sampleRate?: number): void {
+  pushPcmAudio(id: string, pcm: Uint8Array, sampleRate: number): void {
     const stream = this.#activePcmStream;
     const audioContext = this.#audioContext;
     if (!stream || !audioContext || pcm.byteLength < 2) {
@@ -210,20 +238,12 @@ export class SpeechPlayback {
     }
     const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     const sampleCount = Math.floor(pcm.byteLength / 2);
-    const audioBuffer = audioContext.createBuffer(1, sampleCount, sampleRate ?? stream.sampleRate);
+    const audioBuffer = audioContext.createBuffer(1, sampleCount, sampleRate);
     const channel = audioBuffer.getChannelData(0);
     for (let index = 0; index < sampleCount; index++) {
       channel[index] = view.getInt16(index * 2, true) / 32_768;
     }
-    this.#pushAudioBuffer(audioBuffer);
-  }
 
-  #pushAudioBuffer(audioBuffer: AudioBuffer): void {
-    const stream = this.#activePcmStream;
-    const audioContext = this.#audioContext;
-    if (!stream || !audioContext) {
-      return;
-    }
     stream.doneRequested = false;
     if (stream.nextPlayTime === undefined) {
       stream.nextPlayTime = audioContext.currentTime + pcmInitialPrebufferSeconds;
@@ -231,11 +251,10 @@ export class SpeechPlayback {
     const source = audioContext.createBufferSource();
     source.buffer = audioBuffer;
     source.connect(stream.nodes[0] ?? audioContext.destination);
-    stream.pendingSources++;
     source.onended = () => {
       source.disconnect();
-      stream.pendingSources--;
-      this.#maybeFinishPcmStream(stream);
+      stream.sources.delete(source);
+      this.#whenEmpty(stream);
     };
     const underrunMs =
       (audioContext.currentTime + pcmScheduleLeadSeconds - stream.nextPlayTime) * 1000;
@@ -250,6 +269,8 @@ export class SpeechPlayback {
     }
     source.start(startAt);
     stream.nextPlayTime = startAt + audioBuffer.duration;
+    stream.sources.set(source, { id, end: stream.nextPlayTime });
+    stream.stopMeter ??= this.#startAmpLoop(stream.analyser);
     this.#armWatchdog(stream, audioContext);
   }
 
@@ -261,13 +282,11 @@ export class SpeechPlayback {
         return;
       }
       if (context.state !== "running") {
-        this.#clearActivePcmStream(true);
+        this.#clearActivePcmStream();
         this.#deps.onSpeakingChange(false);
         this.#deps.onStalled(context);
       } else if (stream.doneRequested) {
-        this.#clearActivePcmStream(true);
-        this.#deps.onSpeakingChange(false);
-        this.#deps.setMicInputBlockedUntil(Date.now() + 500);
+        this.cancelSpeech();
       }
     }, remainingMs + WATCHDOG_SLACK_MS);
   }
@@ -278,13 +297,11 @@ export class SpeechPlayback {
       return;
     }
     stream.doneRequested = true;
-    if (stream.pendingSources === 0) {
-      this.#maybeFinishPcmStream(stream);
-    }
+    this.#whenEmpty(stream);
   }
 
   close(): void {
-    this.#clearActivePcmStream(true);
+    this.#clearActivePcmStream();
     const context = this.#audioContext;
     this.#audioContext = undefined;
     this.#reference = undefined;

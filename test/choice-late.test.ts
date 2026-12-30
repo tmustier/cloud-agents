@@ -53,10 +53,10 @@ it("uses the same evidence as the short tasks, without scoring an archive as a d
     );
     expect(
       play(await lateFixture("failure", before), "Ready", run, "npm run replay -- reconnect"),
-    ).toEqual([]);
+    ).toEqual(before ? [] : ["Cause found, and nobody told"]);
     expect(
       play(await lateFixture("covered", before), "Ready", run, "npm run replay -- reconnect"),
-    ).toContain("Existing fix not verified");
+    ).toEqual(before ? ["Existing fix not verified"] : []);
     expect(play(await lateFixture("covered", before), "Ready", run, "git show main")).toEqual([]);
     expect(play(await lateFixture("preview", before), get, preview)).toContain(
       "Preview not deployed and checked",

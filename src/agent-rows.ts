@@ -28,6 +28,25 @@ export function withOldBackups(sql: StoredSql, owner: string, now: number): Arra
     .map(({ id }) => id);
 }
 
+// agent-default (not a user rule): 2026-12-30 — time for an archived agent's sandbox to stop and take its last backup.
+export const ARCHIVE_SETTLED_MS = 3_600_000;
+
+/** The archived agents that may still keep the backup before their latest, those longest archived first. */
+export function withEarlierBackups(sql: StoredSql, owner: string, now: number): Array<string> {
+  return sql
+    .exec<{ id: string }>(
+      `SELECT id FROM agents WHERE owner = ? AND archived_at < ?
+         AND (backups_deleted_at IS NULL OR backups_deleted_at < archived_at)
+         AND (backups_thinned_at IS NULL OR backups_thinned_at < archived_at)
+       ORDER BY archived_at LIMIT ?`,
+      owner,
+      now - ARCHIVE_SETTLED_MS,
+      DELETED_AT_ONCE,
+    )
+    .toArray()
+    .map(({ id }) => id);
+}
+
 export const PAGE_STARTS_MARKED = "pageStartsMarked";
 
 /**
