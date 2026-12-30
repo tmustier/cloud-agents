@@ -54,6 +54,25 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const now = Date.now();
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** A time of day here, on the day so many days from today. */
+const clockAt = (hour, minute = 0, days = 0) => {
+  const day = new Date(now);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + days, hour, minute).getTime();
+};
+/** When something that is done every day at that time was done last and is next. */
+const everyDay = (hour, minute, result = "quiet") => {
+  const isOver = clockAt(hour, minute) <= now;
+  return {
+    time: {
+      at: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
+      timeZone: HERE,
+    },
+    nextAt: clockAt(hour, minute, isOver ? 1 : 0),
+    last: { at: clockAt(hour, minute, isOver ? 0 : -1) + MINUTE, result },
+    runs: { all: 23, woke: 5 },
+  };
+};
 const APP = "ada/weather-app";
 const SITE = "ada/website";
 const OTHER_REPOS = ["ada/analytical-engine", "ada/notes", "ada/bernoulli", "ada/flying-machine"];
@@ -81,11 +100,9 @@ const projectOfRepo = (repo) => inProject(projects.find((project) => project.rep
 const PULL = `https://github.com/${APP}/pull/41`;
 const MORNING = {
   id: "s1",
-  time: { at: "08:00", timeZone: "Europe/London", days: [1, 2, 3, 4, 5] },
   message: "Look for new sign-ups and sum them up.",
-  nextAt: now + 9 * HOUR,
-  last: { at: now - 15 * HOUR, result: "woke" },
-  runs: { all: 34, woke: 34 },
+  ...everyDay(8, 0, "woke"),
+  time: { at: "08:00", timeZone: HERE, days: [1, 2, 3, 4, 5] },
 };
 
 const PREVIEW_MODELS = [
@@ -462,12 +479,10 @@ const agents = [
     schedules: [
       {
         id: "s7",
-        time: { at: "07:50", timeZone: "Europe/London" },
         message: "Check the archives for new registers.",
         script: "python3 tools/archive_news.py",
-        nextAt: now + 18 * HOUR,
+        ...everyDay(7, 50),
         last: { at: now - 5 * HOUR, result: "failed", why: "HTTP Error 522" },
-        runs: { all: 1, woke: 0 },
       },
     ],
     activity: "Sent the enquiry to the Lozère archives",
@@ -529,7 +544,49 @@ const agents = [
     activity: "Drafted a route with five stops",
   }),
   agent("daily", "Morning sign-ups", 15 * HOUR, {
-    schedules: [MORNING],
+    schedules: [
+      MORNING,
+      {
+        id: "s10",
+        name: "Letters and leads",
+        message: "Read what came in overnight and say what is worth an answer.",
+        script: "node scripts/letters.mjs",
+        ...everyDay(9, 10),
+      },
+      {
+        id: "s11",
+        name: "Did the cost fixes hold?",
+        message: "Compare yesterday's bill with the week before, and say what stands out.",
+        ...everyDay(13, 0, "woke"),
+      },
+      {
+        id: "s12",
+        name: "What happened today",
+        message: "Sum up the day in five lines.",
+        ...everyDay(21, 30, "woke"),
+      },
+      {
+        id: "s13",
+        name: "Water the plants",
+        message: "Remind me to water the plants.",
+        isPaused: true,
+        ...everyDay(18, 0, "woke"),
+      },
+      {
+        id: "s14",
+        name: "Look over the launch checklist",
+        message: "Go through the launch checklist and say what is missing.",
+        time: { once: clockAt(10, 0, 1) },
+        nextAt: clockAt(10, 0, 1),
+      },
+      {
+        id: "s15",
+        name: "See if the new map helps",
+        message: "Compare how long people look at the new map with the old one.",
+        time: { once: clockAt(9, 0, 4) },
+        nextAt: clockAt(9, 0, 4),
+      },
+    ],
     activity: "12 new sign-ups since yesterday",
   }),
   agent("fares", "Lisbon fares", 9 * HOUR, {
