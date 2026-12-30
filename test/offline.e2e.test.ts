@@ -3806,6 +3806,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { value } = await page.run(`(() => {
         const canvas = document.querySelector('.desktop canvas');
+        window.touchEnds = [];
+        canvas.addEventListener('touchend', event => touchEnds.push(event.defaultPrevented));
         canvas.width = 1600;
         canvas.height = 900;
         const { left, top, width, height } = canvas.getBoundingClientRect();
@@ -3835,6 +3837,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits")).value).toEqual([]);
       await page.run("grant()");
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲");
+      await tap(value["x"], value["y"]);
+      expect((await page.run(focused)).value).toBe(true);
+      await page.run(`document.hasFocus = () => false`);
+      await tap(value["x"], value["y"]);
+      await page.run(`delete document.hasFocus`);
+      expect((await page.run("touchEnds")).value).toEqual([true, true, false]);
+      await until(focused);
       await page.run(`navigator.clipboard.readText = async () => { throw new Error('denied') }`);
       await press(".desktop-keys button:first-child");
       await until(`document.activeElement.matches('input[data-paste]')`);
@@ -3859,7 +3868,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("commits.join('')")).value).toBe("abp!£北🚲sample-Ù");
       expect((await page.run("copies")).value).toEqual([]);
       await tap(value["x"], 100);
-      expect((await page.run("clicks.length")).value).toBe(2);
+      expect((await page.run("clicks.length")).value).toBe(4);
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
       await until(`!window.wasOpen && window.offered === true`);
@@ -7752,6 +7761,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
         rows: [],
       });
+      // A phone opens the page it kept, which knows only what the last visit did: here that there is no such switch.
+      await until(`(async () => (await (await caches.open("page")).match("/")) !== undefined &&
+        navigator.serviceWorker.controller !== null)()`);
+      await page.run(`(() => {
+        const name = Object.keys(localStorage).find((one) => one.includes("workspace"));
+        const kept = JSON.parse(localStorage.getItem(name));
+        delete kept.me.recordsUse;
+        localStorage.setItem(name, JSON.stringify(kept));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(`window.isOld === undefined && document.querySelector("#boot") === null &&
+        performance.getEntriesByType("navigation")[0].workerStart > 0 &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
       await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
