@@ -55,14 +55,15 @@ it("moves every part forward in time, from the start of an act to its end", () =
   }
 });
 
+const twelfth = (rounds: number, at: number) => at / actOf(rounds).long;
+const place = (step: number) => `${ROUND[step % 12]?.[0]}% ${ROUND[step % 12]?.[1]}%`;
+
 it("juggles as many rounds as asked, each ball a third of a round behind the last", () => {
-  const twelfth = (rounds: number, at: number) => at / actOf(rounds).long;
   expect(actOf(1).long + 12).toBe(actOf(2).long);
   const act = actOf(2);
   const at = (ball: number, time: number) =>
     act.balls[ball]?.find(({ offset }) => Math.abs(Number(offset) - twelfth(2, time)) < 1e-9)
       ?.translate;
-  const place = (step: number) => `${ROUND[step % 12]?.[0]}% ${ROUND[step % 12]?.[1]}%`;
   for (let time = 6; time <= 30; time++) {
     expect(at(0, time)).toBe(place(time - 2));
     expect(at(1, time)).toBe(place(time - 6 + 8));

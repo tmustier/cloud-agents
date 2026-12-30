@@ -1,6 +1,6 @@
 import { prefersReducedMotion } from "./held.tsx";
 import { actOf } from "./juggling.ts";
-import type { Act } from "./juggling.ts";
+import type { Act, Frame } from "./juggling.ts";
 import { ownerSignal } from "./owner.ts";
 
 /**
@@ -20,6 +20,8 @@ const SKY_ROUNDS = 1;
 // agent-default (not a user rule): 2026-12-31 — how long it looks glad about its catch, and how far apart clouds begin, as no two jugglers are together.
 const GLAD_MS = 1600;
 const APART_MS = 180;
+// agent-default (not a user rule): 2026-12-31 — within how long those blink and drift that have nothing longer to do.
+const ALONE_MS = 4200;
 // agent-default (not a user rule): 2026-12-31 — how soon after the last time clouds that only now show may begin.
 const AGAIN_MS = 1500;
 // agent-default (not a user rule): 2026-12-30 — how a cloud blinks and waves.
@@ -38,15 +40,10 @@ const ACTING = "data-acting";
 const SEEN = ":is(.small-cloud, .napping)[data-seen], .flyer:has(> .small-cloud[data-seen])";
 
 const acts = new Map<number, Act>();
-type Juggling = {
-  parts: Array<Animation>;
-  /** When on the clock of its parts it shows its balls. */
-  showsAt: number;
-  glad?: ReturnType<typeof setTimeout>;
-};
-const juggling = new WeakMap<Element, Juggling>();
+const juggling = new WeakMap<Element, Array<Animation>>();
 const drifted = new WeakMap<Element, { at: number; isRight: boolean }>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let turn = 0;
 let rests = true;
 let restsSince = 0;
 
@@ -65,26 +62,13 @@ function isInSight(part: Element): boolean {
 const anyOf = <Kind>(all: ReadonlyArray<Kind>): Kind | undefined =>
   all[Math.floor(Math.random() * all.length)];
 
-function gladOnceItShows(cloud: Element, state: Juggling, rate: number): void {
-  clearTimeout(state.glad);
-  const [first] = state.parts;
-  const now = Number(first?.currentTime ?? 0);
-  if (now < state.showsAt) {
-    state.glad = setTimeout(
-      () => {
-        if (juggling.get(cloud) === state) {
-          cloud.setAttribute("data-tada", "");
-        }
-      },
-      (state.showsAt - now) / rate,
-    );
-  }
-}
-
-/** Has a cloud at work lower its balls, juggle, catch and show them; returns how long that takes. */
-export function juggle(cloud: Element, delay = 0): number {
+/**
+ * Has a cloud at work lower its balls, juggle, catch and show them. Returns what moves, which is over once it holds
+ * them again.
+ */
+export function juggle(cloud: Element, delay = 0): Array<Animation> {
   if (prefersReducedMotion()) {
-    return 0;
+    return [];
   }
   const sky = cloud.closest(".flyer");
   const place = sky === null ? -1 : [...(sky.parentElement?.children ?? [])].indexOf(sky);
@@ -93,115 +77,129 @@ export function juggle(cloud: Element, delay = 0): number {
   const act = acts.get(rounds) ?? actOf(rounds);
   acts.set(rounds, act);
   const duration = (act.long / 12) * roundMs;
-  const moved: Array<[Element | null | undefined, Array<Keyframe> | undefined]> = [
+  const moved: Array<[Element | null | undefined, Array<Frame> | undefined]> = [
     ...[...cloud.querySelectorAll(".balls > i")].map(
-      (ball, which): [Element, Array<Keyframe> | undefined] => [ball, act.balls[which]],
+      (ball, which): [Element, Array<Frame> | undefined] => [ball, act.balls[which]],
     ),
     ...[...cloud.querySelectorAll(".paws > i")].map(
-      (paw, which): [Element, Array<Keyframe> | undefined] => [paw, act.paws[which]],
+      (paw, which): [Element, Array<Frame> | undefined] => [paw, act.paws[which]],
     ),
     [cloud, act.body],
     [sky === null ? null : cloud.querySelector(".eyes"), act.eyes],
   ];
   stopJuggling(cloud);
-  const state: Juggling = {
-    parts: moved.flatMap(([part, way]) =>
+  // Moves nothing: it ends when the cloud shows its balls, on the clock of the others, whatever their speed.
+  const untilShown = cloud.animate(null, { duration: delay + (act.shows / 12) * roundMs });
+  const parts = [
+    ...moved.flatMap(([part, way]) =>
       part && way !== undefined ? [part.animate(way, { duration, delay })] : [],
     ),
-    showsAt: delay + (act.shows / 12) * roundMs,
-  };
-  juggling.set(cloud, state);
-  gladOnceItShows(cloud, state, 1);
-  void Promise.all(state.parts.map((part) => part.finished)).then(
-    () => {
-      if (juggling.get(cloud) === state) {
-        juggling.delete(cloud);
-        setTimeout(() => {
-          if (!juggling.has(cloud)) {
-            cloud.removeAttribute("data-tada");
-          }
-        }, GLAD_MS);
-      }
-    },
-    () => clearTimeout(state.glad),
-  );
-  return delay + duration;
+    untilShown,
+  ];
+  juggling.set(cloud, parts);
+  const isOn = () => juggling.get(cloud) === parts;
+  void untilShown.finished.then(() => {
+    if (isOn()) {
+      cloud.setAttribute("data-tada", "");
+    }
+  }, never);
+  void Promise.all(parts.map((part) => part.finished)).then(() => {
+    if (isOn()) {
+      juggling.delete(cloud);
+      setTimeout(() => {
+        if (!juggling.has(cloud)) {
+          cloud.removeAttribute("data-tada");
+        }
+      }, GLAD_MS);
+    }
+  }, never);
+  return parts;
 }
+
+function never(): void {}
 
 /** Whether it has its balls in the air. */
 export const isJuggling = (cloud: Element): boolean => juggling.has(cloud);
 
 /** Has it go on as many times as fast. */
 export function juggleAt(cloud: Element, rate: number): void {
-  const state = juggling.get(cloud);
-  if (state !== undefined) {
-    for (const part of state.parts) {
-      part.updatePlaybackRate(rate);
-    }
-    gladOnceItShows(cloud, state, rate);
+  for (const part of juggling.get(cloud) ?? []) {
+    part.updatePlaybackRate(rate);
   }
 }
 
 /** Ends what it does where it is, for one whose balls go elsewhere. */
 export function stopJuggling(cloud: Element): void {
-  const state = juggling.get(cloud);
+  const parts = juggling.get(cloud);
   juggling.delete(cloud);
-  clearTimeout(state?.glad);
   cloud.removeAttribute("data-tada");
-  for (const part of state?.parts ?? []) {
+  for (const part of parts ?? []) {
     part.cancel();
   }
 }
 
-function drift(flyer: HTMLElement, duration: number): void {
+const endOf = (one: Animation) => Number(one.effect?.getComputedTiming().endTime ?? 0);
+
+function drift(flyer: HTMLElement, duration: number): Animation {
   const { at, isRight } = drifted.get(flyer) ?? { at: 0, isRight: Math.random() < 0.5 };
   const [least, most] = DRIFTS_PX;
   const ahead = at + (isRight ? DRIFT_PX : -DRIFT_PX);
   const turns = ahead > most || ahead < least;
   const next = { at: turns ? 2 * at - ahead : ahead, isRight: turns ? !isRight : isRight };
   drifted.set(flyer, next);
-  flyer.animate([{ transform: `translateX(${at}px)` }, { transform: `translateX(${next.at}px)` }], {
-    duration,
-    easing: "ease-in-out",
-  });
   flyer.style.setProperty("--drift", `${next.at}px`);
+  return flyer.animate(
+    [{ transform: `translateX(${at}px)` }, { transform: `translateX(${next.at}px)` }],
+    { duration, easing: "ease-in-out" },
+  );
 }
 
+/** All clouds in sight do what they do, and rest once the last of it is over. */
 function act(): void {
   clearTimeout(timer);
+  turn += 1;
   if (document.hidden || prefersReducedMotion()) {
     rests = true;
     return;
   }
   const clouds = [...document.querySelectorAll<HTMLElement>(SEEN)].filter(shows);
-  let longest = 0;
+  const moving: Array<Animation> = [];
+  const others = clouds.filter((cloud) => cloud.matches("[data-pose], .napping"));
+  for (const cloud of others) {
+    cloud.setAttribute(ACTING, "");
+  }
+  for (const cloud of others) {
+    moving.push(...cloud.getAnimations({ subtree: true }));
+  }
   for (const cloud of clouds) {
-    if (cloud.matches(".flyer")) {
-      continue;
-    }
-    const delay = Math.random() * APART_MS;
-    if (cloud.matches(".busy")) {
-      if (cloud.getAttribute("data-face") === "busy") {
-        longest = Math.max(longest, juggle(cloud, delay));
-      }
-    } else if (cloud.matches("[data-pose], .napping")) {
-      cloud.setAttribute(ACTING, "");
+    if (cloud.matches('.busy[data-face="busy"]')) {
+      moving.push(...juggle(cloud, Math.random() * APART_MS));
     }
   }
-  const length = longest === 0 ? (actOf(ROUNDS).long / 12) * ROUND_MS : longest;
+  const length = Math.max(ALONE_MS, ...moving.map(endOf));
   for (const flyer of clouds) {
     if (flyer.matches(".flyer:not([data-flying], [data-held])")) {
-      drift(flyer, length);
+      moving.push(drift(flyer, length));
     }
   }
   for (const eyes of document.querySelectorAll(".blink")) {
     if (isInSight(eyes)) {
-      eyes.animate(BLINK, { duration: BLINK_MS, delay: Math.random() * (length - BLINK_MS) });
+      moving.push(
+        eyes.animate(BLINK, { duration: BLINK_MS, delay: Math.random() * (length - BLINK_MS) }),
+      );
     }
   }
-  anyOf([...document.querySelectorAll(".arm")].filter(isInSight))?.animate(WAVE, WAVE_MS);
+  const arm = anyOf([...document.querySelectorAll(".arm")].filter(isInSight));
+  if (arm !== undefined) {
+    moving.push(arm.animate(WAVE, WAVE_MS));
+  }
   rests = false;
-  timer = setTimeout(rest, length);
+  const mine = turn;
+  void Promise.allSettled(moving.map((one) => one.finished)).then(() => {
+    if (turn === mine) {
+      rest();
+    }
+  });
 }
 
 function rest(): void {
@@ -232,6 +230,7 @@ export function cloudShows(): void {
 
 function look(): void {
   clearTimeout(timer);
+  turn += 1;
   rests = true;
   restsSince = 0;
   if (!document.hidden) {

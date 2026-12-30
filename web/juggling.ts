@@ -71,15 +71,24 @@ const WATCHES: ReadonlyArray<Step> = [
   [10, [-5.6, -5]],
 ];
 
+/** A keyframe of the Web Animations API. */
+export type Frame = {
+  offset: number;
+  easing?: string;
+  translate?: string;
+  scale?: string;
+  transform?: string;
+};
+
 export type Act = {
   /** How many twelfths of a round it takes. */
   long: number;
   /** When it shows its balls. */
   shows: number;
-  balls: readonly [Array<Keyframe>, Array<Keyframe>, Array<Keyframe>];
-  paws: readonly [Array<Keyframe>, Array<Keyframe>];
-  eyes: Array<Keyframe>;
-  body: Array<Keyframe>;
+  balls: readonly [Array<Frame>, Array<Frame>, Array<Frame>];
+  paws: readonly [Array<Frame>, Array<Frame>];
+  eyes: Array<Frame>;
+  body: Array<Frame>;
 };
 
 /** The way of each part through an act of so many rounds. */
@@ -87,7 +96,10 @@ export function actOf(rounds: number): Act {
   const juggles = LOWERS + THROWS;
   const ends = juggles + 12 * rounds;
   const long = ends + ENDS;
-  const frames = (steps: ReadonlyArray<Step>, property: "translate" | "scale" | "transform") =>
+  const frames = (
+    steps: ReadonlyArray<Step>,
+    property: "translate" | "scale" | "transform",
+  ): Array<Frame> =>
     steps.map(([at, [x, y], easing]) => ({
       offset: at / long,
       [property]:

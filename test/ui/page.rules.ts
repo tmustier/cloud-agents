@@ -27,7 +27,7 @@ const movesElement = (effect: AnimationEffect | null): effect is KeyframeEffect 
 /** What the clouds do by themselves now and then (`web/cloud-acts.ts`), which is no sign that the page still settles. */
 const CLOUDS = ".small-cloud, .napping, .flyer";
 const isCloudsOwn = ({ effect }: Animation) =>
-  movesElement(effect) && effect.target?.closest(CLOUDS) != null;
+  movesElement(effect) && (effect.target?.closest(CLOUDS) ?? null) !== null;
 const settles = (one: Animation) =>
   one.effect?.getComputedTiming().iterations !== Infinity && !isCloudsOwn(one);
 
@@ -763,7 +763,7 @@ const restlessClouds = extract(({ document }) =>
         one.effect?.getComputedTiming().iterations === Infinity &&
         isCloudsOwn(one) &&
         movesElement(one.effect) &&
-        one.effect.target?.closest(".loading") == null,
+        (one.effect.target?.closest(".loading") ?? null) === null,
     )
     .map((one) => (movesElement(one.effect) ? one.effect.target?.className : "") ?? ""),
 );

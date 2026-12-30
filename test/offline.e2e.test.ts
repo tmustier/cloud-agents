@@ -4983,12 +4983,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       const cloud = `document.querySelector(".list .row .sign .busy")`;
       const moves = `${cloud}?.getAnimations({ subtree: true })`;
-      const juggles = `${moves}?.length >= 6 && ${moves}.every(a => a.playState === "running" && a.effect.getTiming().iterations === 1)`;
+      const juggles = `${moves}?.length >= 6 && ${moves}.every(a => a.effect.getTiming().iterations === 1)`;
       const places = `[...${cloud}.querySelectorAll(".balls > i, .paws > i")].map(one => getComputedStyle(one).translate).join()`;
       await until(`${moves}?.length === 0`);
       const { value: held } = await page.run(places);
       await until(juggles);
-      expect((await page.run(places)).value).not.toBe(held);
+      await until(`${places} !== ${JSON.stringify(held)}`);
       await until(`${cloud}.dataset.tada === ""`);
       await until(`${moves}.length === 0 && document.getAnimations().length === 0`);
       expect((await page.run(places)).value).toBe(held);
