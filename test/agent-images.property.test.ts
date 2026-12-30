@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
   AssistantEntry,
+  DEFAULT_COMPACTION_POLICY,
   createRegistry,
   Harness,
   MemoryStorage,
@@ -18,9 +19,38 @@ import {
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { carriedBy, fitImages, providerWithImages, storedBlock, uncompressed } from "../src/images";
 import type { ImageStore } from "../src/images";
-import { modelProviders } from "../src/models";
+import { compactionSettings, modelProviders } from "../src/models";
 import { chatGptSignIn } from "./chatgpt";
 import { fc } from "./property";
+
+it("leaves each model Pi's reserve or more, compacting by 500k except for CLI-managed context", async () => {
+  const reserve = DEFAULT_COMPACTION_POLICY.reserveTokens;
+  const edge = 500_000 + reserve;
+  const window = fc.oneof(
+    fc.integer({ min: reserve + 1, max: 2_000_000 }),
+    fc.constantFrom(edge - 1, edge, edge + 1),
+  );
+  await fc.assert(
+    fc.property(fc.array(fc.tuple(window, window), { minLength: 1 }), (pairs) => {
+      const models = pairs.flatMap(([a, b], i) => [
+        { provider: "fern", id: `plum/${i}`, contextWindow: a },
+        { provider: "moss", id: `plum/${i}`, contextWindow: b },
+        { provider: "antigravity", id: `plum/${i}`, contextWindow: a },
+      ]);
+      const { modelOverrides } = compactionSettings(models);
+      for (const { provider, id, contextWindow } of models) {
+        const override = modelOverrides?.[`${provider}/${id}`];
+        if (provider === "antigravity") {
+          expect(override).toBeUndefined();
+        } else {
+          expect(contextWindow - (override?.reserveTokens ?? reserve)).toBe(
+            Math.min(500_000, contextWindow - reserve),
+          );
+        }
+      }
+    }),
+  );
+});
 
 it("keeps the cache prefix until overflow and remembers exactly which images were shown", async () => {
   await fc.assert(
