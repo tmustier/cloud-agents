@@ -5084,14 +5084,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const delayBrief = `(() => {
       try { localStorage.clear(); } catch {}
       const realFetch = window.fetch.bind(window);
-      window.briefHeld = false;
+      const held = new Promise(resolve => { window.releaseBrief = resolve; });
       window.heroMissingWhileWaiting = false;
       window.fetch = (...args) => {
         const url = typeof args[0] === "string" ? args[0] : args[0] instanceof Request ? args[0].url : String(args[0]);
         if (url.includes("/since-asked")) {
-          window.briefHeld = true;
           window.heroMissingWhileWaiting = document.querySelector(".hero") === null;
-          return new Promise((resolve) => setTimeout(() => resolve(realFetch(...args)), 250));
+          return held.then(() => realFetch(...args));
         }
         return realFetch(...args);
       };
@@ -5104,9 +5103,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await page.enableTouch();
       const hero = `document.querySelector(".hero")`;
-      await until(`${hero}?.checkVisibility() && document.querySelector(".focus-card") !== null`);
-      expect((await page.run(`window.briefHeld && window.heroMissingWhileWaiting`)).value).toBe(
-        true,
+      await until(
+        `${hero}?.checkVisibility() && document.querySelector(".focus-card .what-cover") !== null`,
+      );
+      expect((await page.run(`window.heroMissingWhileWaiting`)).value).toBe(true);
+      await page.run(`window.releaseBrief()`);
+      await until(`document.querySelector(".focus-card .asked") !== null`);
+      await page.run(
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
       );
       const holdHero = async () => {
         await until(`${hero}.getAnimations().length === 0`);
