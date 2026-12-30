@@ -54,6 +54,28 @@ const ROOT = join(import.meta.dirname, "..");
 const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-29 — 30 s was too short on a machine that ran other suites too.
 const WAIT = { timeout: 90_000, interval: 40 };
+/** Has the time of a notice run out at the worst moment: as another has just taken its place, before React has cleared its timer. */
+const EXPIRES_AS_REPLACED = `
+  const { setTimeout: later, clearTimeout: forget } = window;
+  const notice = () => document.querySelector(".toasts")?.textContent ?? "";
+  const waiting = new Map();
+  let held = 0;
+  window.replaced = 0;
+  window.setTimeout = (run, ms, ...rest) => {
+    if (ms !== 5000 || notice() === "") return later(run, ms, ...rest);
+    waiting.set(--held, { run, of: notice() });
+    return held;
+  };
+  window.clearTimeout = (timer) => void (waiting.delete(timer) || forget(timer));
+  new MutationObserver(() => {
+    for (const [timer, { run, of }] of waiting) {
+      if (notice() === "" || notice() === of) continue;
+      waiting.delete(timer);
+      window.replaced++;
+      run();
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+`;
 /** One word that no part of repeats, as a model that repeats itself is stopped. */
 const longWord = (length: number) =>
   Array.from({ length: Math.ceil(length / 5) }, (_, at) => `rain${at}`)
@@ -7755,6 +7777,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.mics.push(...stream.getTracks());
           return stream;
         };
+        ${EXPIRES_AS_REPLACED}
       })()`);
 
       await pull();
@@ -7795,6 +7818,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await pull();
       await is("listening");
       await touch("pointerup", 200);
+      await until("window.replaced === 1");
       await shows("I didn’t hear anything, so no agent started.");
       await isGone();
 
