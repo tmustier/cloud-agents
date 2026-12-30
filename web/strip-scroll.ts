@@ -1,4 +1,5 @@
 import { KEPT, SPEED_MS, STILL, TAP_MS } from "./glide.ts";
+import { note } from "./note.ts";
 import { elementOf, SLOP } from "./swipe.ts";
 
 /** Moves `scroller` by parts of a pixel, which `scrollTop` rounds off, and along with what others scroll meanwhile. */
@@ -18,7 +19,10 @@ function movesOf(scroller: HTMLElement): (by: number) => boolean {
 }
 
 /** Presses what lies under `strip`, and leaves a text box as a press elsewhere does. */
-function pressUnder(strip: HTMLElement, { clientX, clientY }: Touch): void {
+function pressUnder(
+  strip: HTMLElement,
+  { clientX, clientY }: Pick<Touch, "clientX" | "clientY">,
+): void {
   const under = document
     .elementsFromPoint(clientX, clientY)
     .find((element) => !strip.contains(element));
@@ -127,6 +131,19 @@ export function scrollsFrom(strip: HTMLElement, scroller: HTMLElement): () => vo
     { passive: true, signal },
   );
   scroller.addEventListener("touchcancel", () => (from = undefined), { signal });
+  // iOS at times clicks without saying that the finger left.
+  scroller.addEventListener(
+    "click",
+    ({ target }) => {
+      if (from?.isTap === true && strip.contains(elementOf(target))) {
+        const { x: clientX, y: clientY } = from;
+        from = undefined;
+        note("lost lift", { by: "click" });
+        pressUnder(strip, { clientX, clientY });
+      }
+    },
+    { capture: true, signal },
+  );
   scroller.addEventListener("wheel", halt, { passive: true, signal });
   document.addEventListener(
     "selectionchange",
