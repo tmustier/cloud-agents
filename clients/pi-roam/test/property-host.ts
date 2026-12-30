@@ -22,3 +22,17 @@ export function piHost(fetchImpl: FetchLike) {
 		context,
 	);
 }
+
+export { sessionOf } from "@earendil-works/pi-roam/v1";
+export { Things } from "@earendil-works/pi-roam/v1/server";
+
+export async function configurePi(host: Awaited<ReturnType<typeof piHost>>) {
+	const admin = await host.person("Sam");
+	const connection = await host.thingIn(host.pi);
+	await host.role(host.pi, connection, { kind: "person", person: admin.person }, "admin");
+	await host.holding(admin, host.pi, connection, async (ref, ctx) => {
+		if (!ref.configure) throw new Error("Missing admin permission");
+		await ref.configure({ url: "https://worker.example", token: "test-token" }, ctx);
+	});
+	return { admin, connection };
+}
