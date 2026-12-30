@@ -28,6 +28,21 @@ export function withOldBackups(sql: StoredSql, owner: string, now: number): Arra
     .map(({ id }) => id);
 }
 
+export const PAGE_STARTS_MARKED = "pageStartsMarked";
+
+/**
+ * Marks the agents the page started before the Worker kept where a start came from. Since 22 December 2026 the page
+ * has named each of its starts with a request ID. So did only Slack threads and the Cloudflare costs alert, each with a
+ * prefix of its own, and `agent_start`, whose agents have a parent.
+ */
+export function markPageStartsByRequestId(sql: Sql): void {
+  sql.exec(
+    `UPDATE agents SET started_in = 'page'
+     WHERE started_in IS NULL AND parent_id IS NULL AND request_id IS NOT NULL
+       AND request_id NOT LIKE 'slack:%' AND request_id NOT LIKE 'cloudflare-jump:%'`,
+  );
+}
+
 /** What a running agent does now. */
 export function writeStep(
   sql: Sql,
