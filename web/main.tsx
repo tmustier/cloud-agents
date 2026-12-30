@@ -34,7 +34,7 @@ import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
-import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
+import { applyDecisions, applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import {
@@ -51,7 +51,8 @@ import {
 } from "./hooks.ts";
 import { focusOf } from "./focus.ts";
 import type { Item } from "./focus.ts";
-import { useMediaAhead } from "./media.ts";
+import { useCardsAhead } from "./cards-ahead.ts";
+import { MediaShown } from "./media.ts";
 import { BackIcon } from "./icons.tsx";
 import { focusInPlace, followKeyboard, resizeAboveKeyboard } from "./keyboard.ts";
 import { Menu, MenuCloud, MenuContext, MenuMoodContext, PlaceShade, useMenu } from "./menu.tsx";
@@ -253,6 +254,10 @@ function Page() {
       withoutAway === undefined ? undefined : applyPendingAnswers(withoutAway, pendingAnswers),
     [withoutAway, pendingAnswers],
   );
+  const withDecided = useMemo(
+    () => withAnswered && applyDecisions(withAnswered, rawApprovals.waiting, presses, sent),
+    [withAnswered, rawApprovals.waiting, presses, sent],
+  );
   const [liveBusy, setLiveBusy] = useState<LiveBusy & { leftAt?: number }>();
   if (liveBusy !== undefined && liveBusy.id !== route.id && liveBusy.leftAt === undefined) {
     setLiveBusy({ ...liveBusy, leftAt: listVersion });
@@ -263,24 +268,26 @@ function Page() {
       ? liveBusy
       : undefined;
   const agents = useMemo(
-    () => (withAnswered === undefined ? undefined : applyLiveBusy(withAnswered, currentLive)),
-    [withAnswered, currentLive],
+    () => (withDecided === undefined ? undefined : applyLiveBusy(withDecided, currentLive)),
+    [withDecided, currentLive],
   );
   useEffect(() => {
     if (
       liveBusy !== undefined &&
       liveBusy.id !== route.id &&
       liveBusy.leftAt === listVersion &&
-      agents !== withAnswered
+      agents !== withDecided
     ) {
       void refresh();
     }
-  }, [liveBusy, route.id, listVersion, agents, withAnswered, refresh]);
+  }, [liveBusy, route.id, listVersion, agents, withDecided, refresh]);
   const approvals = useMemo<Approvals>(() => {
     if (rawApprovals.waiting.length === 0 && rawApprovals.problem === undefined) {
       return rawApprovals;
     }
-    const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
+    const asking = new Set(
+      withAnswered?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])),
+    );
     return {
       waiting:
         rawApprovals.waiting.length === 0
@@ -292,7 +299,7 @@ function Page() {
             ),
       problem: asking.size > 0 ? rawApprovals.problem : undefined,
     };
-  }, [agents, rawApprovals, sent]);
+  }, [withAnswered, rawApprovals, sent]);
   const onLiveBusy = useCallback(
     (busy: boolean | undefined) => {
       if (busy === undefined || route.id === undefined) {
@@ -375,7 +382,7 @@ function Page() {
     listVersion,
   );
   const shown = opensOnFocus ? "focus" : route.place;
-  useMediaAhead(items, shown, focusAt);
+  useCardsAhead(items, shown, focusAt);
   const under = shown ?? (narrow ? lastPlace() : "threads");
   if (under !== "focus" && focusAt !== undefined) {
     setFocusAt(undefined);
@@ -524,7 +531,9 @@ function Page() {
           )}
           {under !== "threads" && (
             <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
-              <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              <MediaShown value={!isOver}>
+                <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>
+              </MediaShown>
             </div>
           )}
           {menu.isOpen && <PlaceShade onClose={() => menu.close()} />}
