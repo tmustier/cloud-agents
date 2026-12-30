@@ -255,6 +255,8 @@ const proxyEnv = {
   no_proxy: local,
   NODE_EXTRA_CA_CERTS: CA,
   NPM_CONFIG_CAFILE: CA,
+  NPM_CONFIG_HTTPS_PROXY: proxy,
+  NPM_CONFIG_PROXY: proxy,
   NODE_USE_ENV_PROXY: "1",
   SSL_CERT_FILE: CA,
   GIT_SSL_CAINFO: CA,

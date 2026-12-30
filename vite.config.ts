@@ -8,6 +8,7 @@ import type { CodeSplittingGroup } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
+import { testWorkers } from "./scripts/test-workers.ts";
 import { sailboxPackages } from "./scripts/sailbox-packages.ts";
 import { installedPage } from "./scripts/page-worker.ts";
 import { narrowUpsert } from "./patches/pi-durable-narrow-upsert.ts";
@@ -255,6 +256,7 @@ export default defineConfig((run) => ({
       }
     : {
         include: ["test/**/*.test.ts"],
+        maxWorkers: testWorkers("unit"),
         exclude: ["test/**/*.e2e.test.ts"],
         // agent-default (not a user rule): 2026-12-29 — some start real programs, which took over Vitest's 5 s on a
         // machine that ran another suite too. It only takes time from a test that hangs.

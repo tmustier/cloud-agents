@@ -597,6 +597,26 @@ describe("sandbox provider trial", () => {
     ]);
   });
 
+  it("includes active work begun before the window, without reviving stopped machines", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    for (const id of ["awake", "asleep"]) {
+      const text = rowsOf([said(1, 0, "started"), answer(2, 50, "done")]);
+      store.add(id, { ...text, through: 2 }, 50);
+      sql.exec("INSERT INTO sandbox_events VALUES (?, 1, 'started', 'e2b', '{}')", id);
+    }
+    sql.exec("INSERT INTO sandbox_events VALUES ('asleep', 8, 'stopped', 'e2b', '{}')");
+    sql.exec("INSERT INTO sandbox_events VALUES ('idle', 18, 'starting', 'sailbox', '{}')");
+    sql.exec("INSERT INTO sandbox_events VALUES ('later', 60, 'starting', 'sailbox', '{}')");
+    const window = store.trialMetrics(10, 60);
+    expect(window.active).toEqual([
+      { agentId: "asleep", activeMs: 40 },
+      { agentId: "awake", activeMs: 40 },
+      { agentId: "idle", activeMs: 0 },
+    ]);
+    expect(window.carryIn).toEqual([{ agentId: "awake", provider: "e2b" }]);
+  });
+
   it("keeps previous VM IDs and lifetime first starts while restricting event fields and dates", () => {
     const sql = nodeSql();
     const store = new SessionStore(sql);

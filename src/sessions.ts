@@ -99,6 +99,7 @@ type TrialEvent = {
 
 export type TrialMetrics = {
   e2bIds: Array<{ agentId: string; machineId: string }>;
+  carryIn: Array<{ agentId: string; provider: TrialEvent["provider"] }>;
   active: Array<{ agentId: string; activeMs: number }>;
   events: Array<TrialEvent>;
   tests: Array<{ agentId: string; at: number; command: string; ms: number; failed: boolean }>;
@@ -521,7 +522,17 @@ export class SessionStore {
   }
 
   /** Metrics from the last transcript copy, for the owner's selected trial agents in [from, to). */
-  trialMetrics(from: number, to: number, agentIds: Array<string>): TrialMetrics {
+  trialMetrics(from: number, to: number, agentIds?: Array<string>): TrialMetrics {
+    agentIds ??= this.#sql
+      .exec<{ agent_id: string }>(
+        `SELECT agent_id FROM turns WHERE started_at < ?2 AND ended_at > ?1
+       UNION SELECT agent_id FROM sandbox_events WHERE at >= ?1 AND at < ?2`,
+        from,
+        to,
+      )
+      .toArray()
+      .map(({ agent_id }) => agent_id);
+    const carry = new Map<string, TrialEvent["provider"]>();
     const active = new Map(agentIds.map((id) => [id, 0]));
     const events: TrialMetrics["events"] = [];
     const tests: TrialMetrics["tests"] = [];
@@ -571,14 +582,20 @@ export class SessionStore {
       if (provider === "e2b" && typeof machineId === "string") {
         e2b.set(machineId, agentId);
       }
+      const actual = provider === "e2b" || provider === "sailbox" ? provider : "cloudflare";
       if (at < from) {
+        if (event === "started") {
+          carry.set(agentId, actual);
+        } else if (event === "stopped") {
+          carry.delete(agentId);
+        }
         continue;
       }
       events.push({
         agentId,
         at,
         event,
-        provider: provider === "e2b" || provider === "sailbox" ? provider : "cloudflare",
+        provider: actual,
         ...(event === "started" && { first }),
         ...(typeof startedAt === "number" && { startedAt }),
         ...(typeof totalMs === "number" && { totalMs }),
@@ -612,6 +629,7 @@ export class SessionStore {
       }
     }
     return {
+      carryIn: Array.from(carry, ([agentId, provider]) => ({ agentId, provider })),
       e2bIds: Array.from(e2b, ([machineId, agentId]) => ({ agentId, machineId })),
       active: Array.from(active, ([agentId, activeMs]) => ({ agentId, activeMs })),
       events,

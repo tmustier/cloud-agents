@@ -1000,6 +1000,7 @@ function AnswerRow({
         landings={isLead ? NONE : landings}
         onQuote={onQuote}
       />
+      {row.cut === true && !isLead && <p className="aside">Cut off before it was finished</p>}
       {row.at !== undefined && !isLead && (
         <div className="acts" data-arrived={arrived ? "" : undefined}>
           <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />

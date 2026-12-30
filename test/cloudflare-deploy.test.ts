@@ -650,6 +650,38 @@ describe("Cloudflare test copy deployments", () => {
         },
       }),
     );
+    await refused("GET", "workers/observability/issues", undefined, "observability");
+    await refused(
+      "GET",
+      "workers/observability/issues/issue-1/occurrences",
+      undefined,
+      "observability",
+    );
+    await refused(
+      "GET",
+      "workers/observability/agents/traces/trace-1/events",
+      undefined,
+      "observability",
+    );
+    const serviceRepoIssues = await cloudflareRequest(
+      new Request(`${root}workers/observability/issues`, {
+        method: "GET",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      { allowProtectedLogs: async () => true },
+    );
+    expect("status" in serviceRepoIssues).toBe(false);
+    await refused(
+      "PUT",
+      "workers/scripts/other",
+      upload({
+        main_module: "index.js",
+        bindings: [{ name: "VISITS", type: "d1", id: "00000000-0000-4000-8000-000000000006" }],
+      }),
+      "VISITS",
+    );
     await refused(
       "PUT",
       "workers/scripts/other",
@@ -716,6 +748,60 @@ describe("Cloudflare test copy deployments", () => {
       },
     );
     expect("status" in activeDelete && activeDelete.status).toBe(403);
+    const read = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-test-named-sandbox" } }))
+      .mockResolvedValueOnce(Response.json({ result: { script: "cloud-agents-test-named" } }));
+    vi.stubGlobal("fetch", read);
+    const activeAppDelete = await cloudflareRequest(
+      new Request(`${root}containers/applications/${"a".repeat(32)}`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+      },
+    );
+    expect("status" in activeAppDelete && activeAppDelete.status).toBe(403);
+    const activeAppCreate = await cloudflareRequest(
+      new Request(`${root}containers/applications`, {
+        method: "POST",
+        headers: {
+          authorization: CLOUDFLARE_PLACEHOLDER,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "cloud-agents-test-named-sandbox",
+          scheduling_policy: "durable_object",
+          durable_objects: { namespace_id: "b".repeat(32) },
+        }),
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-attacker",
+        testCopyOwner: async () => ({ agentId: "agent-owner", deployedAt: now, active: true }),
+      },
+    );
+    expect("status" in activeAppCreate && activeAppCreate.status).toBe(403);
+    const lookupFailed = await cloudflareRequest(
+      new Request(`${root}workers/scripts/cloud-agents-test-named`, {
+        method: "DELETE",
+        headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+      }),
+      account,
+      "test-token",
+      {
+        agentId: "agent-cleaner",
+        testCopyOwner: async () => {
+          throw new Error("RPC unavailable");
+        },
+      },
+    );
+    expect("status" in lookupFailed && lookupFailed.status).toBe(403);
     const inactiveDelete = await cloudflareRequest(
       new Request(`${root}workers/scripts/cloud-agents-test-named`, {
         method: "DELETE",

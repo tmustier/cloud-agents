@@ -32,7 +32,7 @@ describe("what an owner gives for one use", () => {
     expect(store.ticket("b", "once:password", SITE, NOW)).toHaveProperty("error");
     expect(store.problem("a", "once:password", "example.com", NOW)).toContain(`for ${SITE}`);
     expect(store.problem("a", "once:password", `evil-${SITE}`, NOW)).toContain("isn't typed");
-    expect(store.problem("a", "once:password", `eu.${SITE}`, NOW)).toBeUndefined();
+    expect(store.problem("a", "once:password", `eu.${SITE}`, NOW)).toContain("isn't typed");
     expect(store.problem("a", "once:pin", SITE, NOW)).toContain("There still is once:password");
     const first = ticketOf(store.ticket("a", "once:password", SITE, NOW));
     const second = ticketOf(store.ticket("a", "once:password", SITE, NOW));

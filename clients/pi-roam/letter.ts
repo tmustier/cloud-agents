@@ -73,7 +73,7 @@ export function plain(html: string): string {
 	return html
 		.replaceAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
 		.replaceAll(
-			/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi,
+			/<a\b[^>]*?(?<![-\w:])href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi,
 			(
 				_link,
 				quoted: string | undefined,
@@ -86,9 +86,9 @@ export function plain(html: string): string {
 			},
 		)
 		.replaceAll(/<img\b[^>]*>/gi, (tag) => {
-			const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+			const src = /(?<![-\w:])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
 			const url = src?.[1] ?? src?.[2] ?? src?.[3] ?? "";
-			const alt = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+			const alt = /(?<![-\w:])alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
 			const label = (alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? "").trim() || "Image";
 			return url === "" ? `[${label}]` : `[${label}: ${url}]`;
 		})

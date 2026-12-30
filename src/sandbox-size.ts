@@ -88,9 +88,28 @@ export function needs(running: Size, usage: SandboxUsage) {
 export const OUTGROWN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const RECENT = { own: 3, child: 24, root: 24 };
 type Cohort = { repo: string; child: boolean };
-export type SizeSample = { run: string; size: Size; measured: boolean };
+export type SizeSample = { run: string; size: Size; measured: boolean; oom?: boolean };
+export type PreferredSize = {
+  own: Size;
+  measured?: boolean;
+  project?: Size;
+  repeatedOom?: boolean;
+};
+
+export function preferredSize({ own, measured, project, repeatedOom }: PreferredSize): Size {
+  if (!project) {
+    return own;
+  }
+  const diskOnly = shapes[dimensions(project).disk][2];
+  return larger(own, measured && !repeatedOom ? diskOnly : project);
+}
+
+// agent-default (not a user rule): 2026-12-30 — after two different runs run out of memory in three days, trust project warnings again.
+const MISSES = 2;
+const MISS_WINDOW = 3 * 24 * 60 * 60 * 1000;
 type Reading = { run: string; at: number; memory: Memory };
 type History = {
+  misses?: Array<{ run: string; at: number }>;
   memory: Partial<Record<Memory, number>>;
   disk: Partial<Record<Disk, number>>;
   recent: Partial<Record<keyof typeof RECENT, Array<Reading>>>;
@@ -103,7 +122,7 @@ function keys(cohort?: Cohort) {
   return { key: `sandboxNeeds${suffix}`, suffix, role } as const;
 }
 
-export function rememberedSize(kv: Pick<Store, "get">, cohort?: Cohort): Size {
+export function rememberedSize(kv: Pick<Store, "get">, cohort?: Cohort) {
   const { key, role, suffix } = keys(cohort);
   const history = kv.get<History>(key);
   const cutoff = Date.now() - OUTGROWN_FOR_MS;
@@ -131,18 +150,29 @@ export function rememberedSize(kv: Pick<Store, "get">, cohort?: Cohort): Size {
       : legacySmall || live(history?.disk[10])
         ? 10
         : 9;
-  return shapes[disk][ease ? DOWN[memory] : memory];
+  const misses = history?.misses ?? [];
+  return {
+    size: shapes[disk][ease ? DOWN[memory] : memory],
+    measured: recent.some((sample) => live(sample.at)),
+    repeatedOom: misses.length >= MISSES && misses.every(({ at }) => at > Date.now() - MISS_WINDOW),
+  };
 }
 
 export function rememberSize(
   kv: Store,
-  { run, size, measured }: SizeSample,
+  { run, size, measured, oom }: SizeSample,
   cohort?: Cohort,
 ): void {
   const { key, role } = keys(cohort);
   const { memory, disk } = dimensions(size);
   const history = kv.get<History>(key) ?? { memory: {}, disk: {}, recent: {} };
   const at = Date.now();
+  if (cohort && oom) {
+    history.misses = [{ run, at }, ...(history.misses ?? []).filter((m) => m.run !== run)].slice(
+      0,
+      MISSES,
+    );
+  }
   if (memory > 2) {
     history.memory[memory] = at;
   }

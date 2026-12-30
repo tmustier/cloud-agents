@@ -3011,6 +3011,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("reports only aggregated sandbox activity, including agents started before the interval", async () => {
+    const id = await start("Sensitive text not part of a report");
+    await says(id, "assistant", "You said:");
+    const from = Date.now() - 60_000;
+    const probe = await start(`/sandbox_report {"from":${from},"to":${Date.now()}}`);
+    await says(probe, "tool result", "cloudflare: 1 agents");
+    const trial = await start(
+      `/sandbox_report {"from":${from},"to":${Date.now()},"scope":"trial"}`,
+    );
+    await says(trial, "tool result", "cloudflare: 0 randomized");
+    const results = JSON.stringify(await rows(`/agents/${probe}/transcript`));
+    expect(results).not.toContain("Sensitive text");
+    expect(results).not.toContain(id);
+    expect((await worker.api("GET", "/sandbox-provider")).json).not.toHaveProperty("trialUntil");
+  });
+
   it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
     const id = await start('/sessions_sql {"query":"SELECT COUNT(*) AS n FROM turns"}');
     await says(id, "tool result", "n\n");
