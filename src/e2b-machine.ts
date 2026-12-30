@@ -63,7 +63,7 @@ ${this.daemonScript()}`,
     const span = Math.ceil(size / UPLOAD_LANES);
     const writes = Array.from({ length: UPLOAD_LANES }, async (_, index) => {
       const offset = index * span;
-      if (offset >= size) {
+      if (index !== 0 && offset >= size) {
         return;
       }
       const length = Math.min(span, size - offset);
