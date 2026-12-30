@@ -665,6 +665,7 @@ main > .place {
 
 .deck {
   position: relative;
+  container-type: size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -884,6 +885,20 @@ main > .place {
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
+}
+
+/* agent-default (not a user rule): 2026-12-30 — scroll the whole card where pinning both ends would crowd out its answers. */
+@container (height < 20em) {
+  .focus-card {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .focus-card > .what {
+    flex: none;
+    overflow: visible;
+    overscroll-behavior: auto;
+  }
 }
 
 .focus-card h2,
