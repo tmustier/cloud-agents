@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
 import {
+  withEarlierBackups,
   withOldBackups,
   writeAsked,
   writeLater,
@@ -232,6 +233,27 @@ it("deletes the backups of agents archived over a week ago, once each time one i
     stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?)", id, owner, archived, deleted);
   }
   expect(withOldBackups(stored, "ada", now)).toEqual(["again", "old"]);
+});
+
+it("finds archived agents whose backup before the latest may go, once each time one is archived", () => {
+  const stored = nodeSql();
+  stored.exec(
+    "CREATE TABLE agents (id TEXT, owner TEXT, archived_at INTEGER, backups_deleted_at INTEGER, backups_thinned_at INTEGER)",
+  );
+  const hour = 3_600_000;
+  const now = 1000 * hour;
+  for (const [id, owner, archived, deleted, thinned] of [
+    ["listed", "ada", null, null, null],
+    ["settling", "ada", now - hour / 2, null, null],
+    ["old", "ada", now - 3 * hour, null, null],
+    ["thinned", "ada", now - 4 * hour, null, now - 2 * hour],
+    ["again", "ada", now - 5 * hour, null, now - 9 * hour],
+    ["deleted", "ada", now - 6 * hour, now - hour, null],
+    ["others", "bob", now - 3 * hour, null, null],
+  ] as const) {
+    stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?, ?)", id, owner, archived, deleted, thinned);
+  }
+  expect(withEarlierBackups(stored, "ada", now)).toEqual(["again", "old"]);
 });
 
 it("writes nothing for a report that changes nothing, and the next change still", () => {

@@ -125,6 +125,7 @@ function setUp({
     usage: "",
     instances: new Array<unknown>(),
     events: new Array<SandboxEvent>(),
+    changedWhilePacked: false,
   };
   const run = async (command: string, stdin: ReadableStream | undefined, script?: string) => {
     if (state.scriptRoot && command.includes("/run/schedules/")) {
@@ -141,6 +142,9 @@ function setUp({
     if (command.includes("zstd -dc | tar -x -C /workspace")) {
       const packed = (await new Response(stdin).text()).replace("\0", "");
       state.files = state.unpackFails ? packed.slice(0, 2) : packed;
+    }
+    if (command.includes("&& echo whole")) {
+      return state.changedWhilePacked ? "" : "whole\n";
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "./a\nchecked\n" : "checked\n";
@@ -364,6 +368,7 @@ function setUp({
     saveWorkspaceRecord: async (record) => {
       state.record = record;
     },
+    pendingUpload: { get: () => undefined, set: () => {} },
     saveChanges: async () => {},
     keepAlive: async () => {},
     unsaved: { get: () => state.unsaved, set: (on) => void (state.unsaved = on) },
@@ -677,6 +682,37 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("");
     expect(state.problems.at(-1)).toBeUndefined();
+  });
+
+  it("keeps only the latest backup once stopped, unless files changed while it was packed", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    state.files = "two";
+    state.changedWhilePacked = true;
+    await sandbox.saveWorkspace();
+    expect(await sandbox.keepLatestBackup()).toBe(false);
+    await sandbox.stop();
+    expect(r2.size).toBe(2);
+    expect(state.record).toMatchObject({ r2Key: FIRST, changedWhilePacked: true });
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect(r2.size).toBe(2);
+
+    state.changedWhilePacked = false;
+    await sandbox.ready();
+    state.files = "three";
+    await sandbox.stop();
+    expect(state.record).toMatchObject({
+      r2Key: SECOND,
+      previous: { r2Key: FIRST, changedWhilePacked: true },
+    });
+    expect(state.record?.changedWhilePacked).toBeUndefined();
+    expect(await sandbox.keepLatestBackup()).toBe(true);
+    expect([...r2.keys()]).toEqual([SECOND]);
+    expect(state.record?.previous).toBeUndefined();
+    await sandbox.ready();
+    expect(state.files).toBe("three");
   });
 
   it("stops, and leaves the backup alone, when the files can't be restored", async () => {

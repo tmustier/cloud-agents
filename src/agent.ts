@@ -834,6 +834,16 @@ export class Agent extends DurableObject<Env> {
           }
           ctx.storage.kv.delete("backupWarning");
         },
+        pendingUpload: {
+          get: () => ctx.storage.kv.get("workspaceUpload"),
+          set: (upload) => {
+            if (upload) {
+              ctx.storage.kv.put("workspaceUpload", upload);
+            } else {
+              ctx.storage.kv.delete("workspaceUpload");
+            }
+          },
+        },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
           (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
@@ -4696,6 +4706,10 @@ export class Agent extends DurableObject<Env> {
 
   deleteBackups(): Promise<boolean> {
     return this.sandbox.deleteBackups();
+  }
+
+  keepLatestBackup(): Promise<boolean> {
+    return this.sandbox.keepLatestBackup();
   }
 
   async closePortals(port?: number): Promise<number> {
