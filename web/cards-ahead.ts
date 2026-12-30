@@ -1,0 +1,223 @@
+import { useEffect } from "react";
+import type { AgentAsk, ShownFile } from "../clients/pi-roam/agent-row.ts";
+import { filesIn } from "../clients/pi-roam/chat-model.ts";
+import type { Made } from "../clients/pi-roam/chat-model.ts";
+import type { TimelineFile } from "../src/timeline.ts";
+import { fileUrl } from "./api.ts";
+import type { Item } from "./focus.ts";
+import { onForget } from "./kept.ts";
+import { hearSeen, mediaNow, readMedia, seenComing, stillUrl } from "./media.ts";
+import type { Place } from "./places.ts";
+import { askedOf, hasShown } from "./shown.ts";
+import { briefNow, readSinceAsked } from "./since-asked.ts";
+
+// agent-default (not a user rule): 2026-12-30 — how many cards in Focus have their summaries read before they are looked at.
+const CARDS_AHEAD = 3;
+// agent-default (not a user rule): 2026-12-30 — a larger picture is only read when it is looked at.
+const MOST_AHEAD = 8_000_000;
+// agent-default (not a user rule): 2026-12-30 — how long nothing in view has been loading before the next card's pictures are read.
+const QUIET_MS = 300;
+// agent-default (not a user rule): 2026-12-30 — how long a card that was swiped to has to take over a picture on its way.
+const TAKE_OVER_MS = 1000;
+
+export function cardsAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): ReadonlyArray<Item> {
+  if (place !== "focus") {
+    return place === "threads" ? items.slice(0, 1) : [];
+  }
+  const from = Math.max(
+    items.findIndex(({ key }) => key === at),
+    0,
+  );
+  return items.slice(from, from + CARDS_AHEAD);
+}
+
+type Sent = Pick<TimelineFile | ShownFile, "id" | "contentType" | "size">;
+
+const madeFiles = (made: Made | undefined): Array<TimelineFile> => [
+  ...(made?.changes ?? []).flatMap(({ before, after }) => [before, after]),
+  ...(made?.files ?? []),
+];
+
+/** What a question shows, the agent's pick first, as that one is in the middle. */
+function shownBy(ask: AgentAsk): Array<ShownFile> {
+  const pick = ask.options.find(({ label }) => label === ask.pick)?.shows;
+  return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
+}
+
+/** The addresses of a card's pictures and of the stills of its recordings, in the order they are seen. */
+export function picturesOn({ agent, kind }: Item): Array<string> {
+  const brief = briefNow(agent.id);
+  const questions = kind === "questions" ? (agent.asks ?? []) : [];
+  const sent =
+    kind === "said" || kind === "result" || (kind === "questions" && !questions.some(hasShown));
+  const files: Array<Sent> = [
+    ...questions.flatMap(shownBy),
+    ...(sent ? madeFiles(brief?.before) : []),
+    ...(brief?.asked?.files ?? []),
+    ...(sent ? madeFiles(brief?.made) : []),
+  ];
+  const pictures = files.flatMap(({ id, contentType, size }) => {
+    const url = fileUrl(id, agent.access === undefined ? undefined : agent.id);
+    return contentType.startsWith("video/")
+      ? (stillUrl(url) ?? [])
+      : contentType.startsWith("image/") && size <= MOST_AHEAD
+        ? url
+        : [];
+  });
+  return [...new Set(pictures)];
+}
+
+/** Whether something in view loads or plays, which then has the connection to itself. */
+const isBusy = (): boolean =>
+  seenComing() > 0 || [...document.querySelectorAll("video")].some(({ paused }) => !paused);
+
+/** Calls `tell` when something in view starts or stops loading or playing. */
+function hearBusy(tell: () => void): () => void {
+  const left = new AbortController();
+  for (const type of ["play", "pause", "ended"]) {
+    document.addEventListener(type, tell, { capture: true, signal: left.signal });
+  }
+  const unhear = hearSeen(tell);
+  return () => {
+    left.abort();
+    unhear();
+  };
+}
+
+/** Resolves once nothing in view has loaded or played for a moment, or `signal` aborts. */
+function quiet(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      unhear();
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const wait = () => {
+      clearTimeout(timer);
+      if (!isBusy()) {
+        timer = setTimeout(done, QUIET_MS);
+      }
+    };
+    const unhear = hearBusy(wait);
+    signal.addEventListener("abort", done);
+    if (signal.aborted) {
+      done();
+    } else {
+      wait();
+    }
+  });
+}
+
+let underway: { src: string; stop: AbortController } | undefined;
+
+/** Ends the picture read ahead, unless it is one of `pictures`: then a card that shows it now has a moment to take it over. */
+export function handOver(pictures: ReadonlyArray<string>): void {
+  if (underway === undefined) {
+    return;
+  }
+  const { src, stop } = underway;
+  if (pictures.includes(src)) {
+    setTimeout(() => stop.abort(), TAKE_OVER_MS);
+  } else {
+    stop.abort();
+  }
+}
+
+function giveWay(): void {
+  if (isBusy()) {
+    underway?.stop.abort();
+  }
+}
+
+/** Reads `pictures` one at a time while nothing in view needs the connection. `signal` ends it after the one underway. */
+export async function readAhead(
+  pictures: ReadonlyArray<string>,
+  signal: AbortSignal,
+): Promise<void> {
+  const unhear = hearBusy(giveWay);
+  try {
+    for (const src of pictures) {
+      let wasStopped = true;
+      while (wasStopped && mediaNow(src) === undefined) {
+        await quiet(signal);
+        if (signal.aborted) {
+          return;
+        }
+        const stop = new AbortController();
+        underway = { src, stop };
+        await readMedia(src, stop.signal);
+        wasStopped = stop.signal.aborted;
+        if (underway?.stop === stop) {
+          underway = undefined;
+        }
+      }
+    }
+  } finally {
+    unhear();
+  }
+}
+
+/** Reads what the cards say, and the chat of the current one. */
+export async function readCards(
+  cards: ReadonlyArray<Item>,
+  inFocus: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const [index, card] of cards.entries()) {
+    if (signal.aborted) {
+      return;
+    }
+    if (card.kind !== "missed") {
+      await readSinceAsked(card.agent, inFocus && index === 0);
+    }
+  }
+}
+
+/** Has what the card `at` in Focus and those after it say ready before they are looked at, and the pictures of the next. */
+export function useCardsAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): void {
+  const cards = cardsAhead(items, place, at);
+  const key = cards.map((item) => `${item.key} ${item.agent.updatedAt}`).join("\n");
+  useEffect(() => {
+    if (!key) {
+      handOver([]);
+      return undefined;
+    }
+    let looking: AbortController | undefined;
+    const stop = () => looking?.abort();
+    const read = async () => {
+      stop();
+      if (document.visibilityState !== "visible") {
+        underway?.stop.abort();
+        return;
+      }
+      const { signal } = (looking = new AbortController());
+      const inFocus = place === "focus";
+      handOver(inFocus ? cards.slice(0, 2).flatMap(picturesOn) : []);
+      await readCards(cards, inFocus, signal);
+      const [, next] = cards;
+      if (inFocus && next !== undefined) {
+        await readAhead(picturesOn(next), signal);
+      }
+    };
+    const look = () => void read();
+    look();
+    const unsubscribe = onForget(stop);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      stop();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", look);
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` changes with what the cards show, and the list is new at each reading of it.
+  }, [key, place]);
+}

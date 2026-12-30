@@ -319,6 +319,16 @@ describe("images no request will send again", () => {
     expect(await whole(store, "a")).toBe(data);
   });
 
+  it("fail to come back for a request that names an image never stored, before it is sent", async () => {
+    const { storage } = chunkStorage();
+    const store = new SqlImageStore(storage, coldBucket().cold);
+    store.save("a", base64Of(30, 1));
+    await store.warm(["a"]);
+    await expect(store.warm(["a", "f".repeat(16)])).rejects.toThrow(
+      `No stored image ${"f".repeat(16)}`,
+    );
+  });
+
   it("are read on from R2 when they go there while being read", async () => {
     const { storage } = chunkStorage();
     const { cold } = coldBucket();
@@ -457,6 +467,30 @@ describe("a request whose images went to R2", () => {
     expect(sent.length).toBe(length);
     expect(sent).toContain(image);
     expect(hot(database)).toHaveLength(2);
+  });
+});
+
+describe("ImagePacking after images went to R2", () => {
+  it("waits until they did", async () => {
+    const sql = nodeSql();
+    sql.exec("CREATE TABLE agents (id TEXT PRIMARY KEY)");
+    sql.exec("INSERT INTO agents (id) VALUES ('a')");
+    const kept = new Map<string, unknown>();
+    const kv = {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As with SyncKvStorage, the caller names what is stored.
+      get: <T>(key: string) => kept.get(key) as T | undefined,
+      put: (key: string, value: unknown) => {
+        kept.set(key, value);
+      },
+    };
+    let isReady = false;
+    const pack = vi.fn(async () => null);
+    const packing = new ImagePacking(sql, kv, { pack }, () => isReady);
+    expect(await packing.onJob()).toMatchObject({ rescheduleAt: expect.any(Number) });
+    expect(pack).not.toHaveBeenCalled();
+    isReady = true;
+    expect(await packing.onJob()).toBeUndefined();
+    expect(pack).toHaveBeenCalledTimes(1);
   });
 });
 

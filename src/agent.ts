@@ -194,6 +194,7 @@ import {
   imagesOf,
   KEPT_IMAGES,
   providerWithImages,
+  providerWithOwnContext,
   r2ColdImages,
   readImagesSafely,
   SqlImageStore,
@@ -1284,7 +1285,7 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
-        this.#models.setProvider(this.#antigravityProvider(images));
+        this.#models.setProvider(providerWithOwnContext(this.#antigravityProvider(images), images));
         this.#wrapProvider = (provider) =>
           providerWithHeaders(
             providerWithImages(
@@ -5453,7 +5454,7 @@ export class Agent extends DurableObject<Env> {
     if (!all && images.holdsAny()) {
       const next = await this.#carriedNext();
       if (next !== undefined) {
-        images.carried(next);
+        images.carried(next, false);
       }
     }
     return await images.cool(all ? { count: 0, size: 0 } : KEPT_IMAGES, true);

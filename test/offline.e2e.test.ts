@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
+import { crc32, deflateSync } from "node:zlib";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Observation } from "everystate";
 import {
@@ -119,7 +120,37 @@ const askSignIn = (purpose: string) =>
 /** A script that an agent's sandbox runs. */
 const scriptNamed = (name: string) => readFileSync(join(ROOT, "src", name), "utf8");
 
+function pngChunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+  length.writeUInt32BE(data.length);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+}
+
+/** A picture of one shade of grey, of the size a phone's screenshot has. */
+function greyPng(width: number, height: number, shade: number): Buffer {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8;
+  const row = Buffer.alloc(width + 1, shade);
+  row[0] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", head),
+    pngChunk(
+      "IDAT",
+      deflateSync(Buffer.concat(Array.from({ length: height }, () => row)), { level: 0 }),
+    ),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const sendPair = (after: string, before: string) =>
+  `/send_file ${JSON.stringify({ path: after, before, note: after })}`;
+
 const dotted = (...labels: Array<string>) => ({
   options: labels.map((label) => ({ label, shows: "dot.png" })),
 });
@@ -154,6 +185,9 @@ const withDoneOpen = (expression: string) =>
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
+const pickDays = (count: number) =>
+  `[...document.querySelectorAll('[aria-label="Days"] button')].find((one) => one.textContent === "${count}d").click()`;
 
 const visibility = (hidden: boolean) => `(() => {
     Object.defineProperty(document, "hidden", {value: ${hidden}, configurable:true});
@@ -4804,6 +4838,164 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("keeps the way to sign in that was picked, whatever the one before it still answers", async () => {
+    const { page, until, shows, during } = await openPage("/settings/models", {
+      width: 390,
+      height: 844,
+    });
+    await during(async () => {
+      await shows("API key");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        const step = (id, more) => ({ id, provider: "openai-codex", state: "waiting", ...more });
+        const code = { code: { url: "https://code.example.com", text: "OLD-CODE" }, takesLink: true };
+        const waiting = [];
+        window.polls = () => waiting.length;
+        window.answerPolls = (isFailure) => waiting.splice(0).forEach((answer) => answer(
+          isFailure ? Response.json({ error: "No such sign-in" }, { status: 404 }) : Response.json(step("old", code)),
+        ));
+        window.fetch = (input, init) => {
+          const path = String(input);
+          if (path === "/api/logins" && init?.method === "POST") {
+            return Promise.resolve(Response.json(JSON.parse(init.body).method === undefined
+              ? step("old", code)
+              : step("new", { open: { url: "https://link.example.com" }, ask: { message: "Paste it", secret: false } })));
+          }
+          if (path === "/api/logins/old") {
+            return init?.method === "DELETE"
+              ? Promise.resolve(Response.json({}))
+              : new Promise((resolve) => waiting.push(resolve));
+          }
+          return ask(input, init);
+        };
+      })()`);
+      const codex = within("Models", "OpenAI");
+      const pressed = (label: string) =>
+        until(
+          `(() => { const button = [...(${codex})?.querySelectorAll("button") ?? []].find((one) => one.textContent === ${JSON.stringify(label)}); button?.click(); return button !== undefined; })()`,
+        );
+      await until(
+        `(() => { const row = ${codex}?.querySelector(".item-head"); if (row?.getAttribute("aria-expanded") === "false") row.click(); return row?.getAttribute("aria-expanded") === "true"; })()`,
+      );
+      for (const isFailure of [false, true]) {
+        await shows("OLD-CODE");
+        await until("polls() > 0");
+        await pressed("Use a link instead");
+        await shows("Open link.example.com");
+        await page.run(`answerPolls(${isFailure}); new Promise((done) => setTimeout(done, 200))`);
+        const { value } = await page.run("document.body.innerText");
+        expect(value).toContain("Open link.example.com");
+        expect(value).not.toContain("OLD-CODE");
+        expect(value).not.toContain("No such sign-in");
+        await pressed("Use a code instead");
+      }
+    });
+  });
+
+  it("says that it reads the use again only once that lasts, also when it did just before", async () => {
+    const { page, until, during } = await openPage("/settings/models", { width: 390, height: 844 });
+    await during(async () => {
+      const total = `document.querySelector(".models-page .total strong")?.textContent`;
+      await until(`${total} !== undefined`);
+      // The time of one read runs out as its answer is drawn, and other days are picked in the same moment.
+      await page.run(`(() => {
+        const { fetch: ask, setTimeout: later, clearTimeout: forget } = window;
+        const waiting = [];
+        window.reads = () => waiting.length;
+        window.letThrough = () => waiting.splice(0).forEach((send) => send());
+        let answers = 0;
+        window.fetch = async (input, init) => {
+          if (!String(input).startsWith("/api/usage-report")) return ask(input, init);
+          await new Promise((resolve) => waiting.push(resolve));
+          const report = await (await ask(input, init)).json();
+          const usage = { input: ++answers * 1000, output: 0, cacheRead: 0, cacheWrite: 0, cost: 1 };
+          return Response.json({ ...report, rows: [{ day: report.days.at(-1), model: "openai/gpt", agent: "none", ...usage }] });
+        };
+        const lasting = new Map();
+        let held = 0;
+        window.lasting = () => lasting.size;
+        window.setTimeout = (run, ms, ...rest) => {
+          if (ms !== 500) return later(run, ms, ...rest);
+          lasting.set(--held, run);
+          return held;
+        };
+        window.clearTimeout = (timer) => void (lasting.delete(timer) || forget(timer));
+        window.runsOutAsDrawn = (then) => {
+          const due = new Set(lasting.keys());
+          const before = ${total};
+          new MutationObserver((_, seen) => {
+            if (${total} === before) return;
+            seen.disconnect();
+            for (const timer of due) {
+              lasting.get(timer)?.();
+              lasting.delete(timer);
+            }
+            then();
+            window.pickedAgain = true;
+          }).observe(document.body, { subtree: true, childList: true, characterData: true });
+        };
+      })()`);
+      const at = `document.querySelector('[aria-label="Days"] [aria-pressed="true"]')?.textContent`;
+      await page.run(pickDays(14));
+      await until(`reads() > 0 && (letThrough(), true)`);
+      await until(`${total} === "1K tokens"`);
+      await page.run(pickDays(7));
+      await until("reads() > 0 && lasting() === 1");
+      await page.run(`runsOutAsDrawn(() => ${pickDays(14)}); letThrough()`);
+      await until("window.pickedAgain === true && reads() > 0");
+      await until(`${at} === "14d"`);
+      expect((await page.run(`document.querySelector(".updating") === null`)).value).toBe(true);
+      expect((await page.run("lasting()")).value).toBe(1);
+    });
+  });
+
+  it("lets the button to the end of a chat go for good when that is reached as it comes up", async () => {
+    const id = await start(Array.from({ length: 120 }, (_, at) => `Line ${at}.`).join("\n\n"));
+    await says(id, "assistant", "Line 119.");
+    const { page, during, until } = await openPage(`/a/${id}`, { width: 390, height: 600 });
+    await during(async () => {
+      const scroller = `document.querySelector(".chat > .scroll")`;
+      const button = `document.querySelector(".chat .to-end")`;
+      await until(
+        `${scroller}?.scrollHeight > 2000 && document.querySelector(".chat .spoken") !== null`,
+      );
+      await page.run(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+      await until(`${button} === null`);
+      // The second frame of its coming up arrives as its going away is drawn, before React has cleaned up after the first.
+      await page.run(`(() => {
+        const { requestAnimationFrame: next, cancelAnimationFrame: forget } = window;
+        const frames = new Map();
+        let held = 0;
+        window.frames = () => frames.size;
+        window.drawFrames = () => {
+          const due = [...frames.values()];
+          frames.clear();
+          due.forEach((run) => run(performance.now()));
+        };
+        window.requestAnimationFrame = (run) => (frames.set(--held, run), held);
+        window.cancelAnimationFrame = (frame) => void (frames.delete(frame) || forget(frame));
+        window.shownInert = false;
+        let isDrawn = false;
+        new MutationObserver(() => {
+          const one = ${button};
+          if (one?.inert !== true) return;
+          if (!isDrawn) {
+            isDrawn = true;
+            window.drawFrames();
+          }
+          window.shownInert ||= one.dataset.visible !== undefined;
+        }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      })()`);
+      await page.run(`${scroller}.scrollTop = 0`);
+      await until(`${button} !== null && frames() > 0`);
+      await page.run("drawFrames()");
+      expect((await page.run(`${button}.dataset.visible === undefined`)).value).toBe(true);
+      await page.run(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+      await until(`${button} === null`);
+      expect((await page.run("window.shownInert")).value).toBe(false);
+    });
+  });
+
   it("writes a new thread about the cost on screen, and starts it only once sent", async () => {
     const before = (await rows("/agents")).length;
     const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
@@ -5618,10 +5810,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `["Send this email?", "40 of us & a dog"].every((text) => ${card}.innerText.includes(text))`,
     );
     expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
+    const listed = (section: string) =>
+      until(
+        `document.querySelector('.group[data-section="${section}"] a[data-agent="${id}"]') !== null`,
+      );
+    await listed("needsYou");
     await pressed("Approve");
     await until(`${card}?.innerText.startsWith("Approved")`);
+    await until(
+      `(() => { const head = document.querySelector('.group[data-section="done"] .head button'); if (head?.ariaExpanded === "false") head.click(); return head !== null; })()`,
+    );
+    await listed("done");
     await pressed("Undo");
     await until(`${card}?.innerText.includes("Send this email?")`);
+    await listed("needsYou");
     expect(await approval(id)).toBeTypeOf("string");
     await pressed("Approve");
     await says(id, "assistant", "It returned: Sent draft1");
@@ -7151,7 +7353,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
         );
+        await until(
+          `document.querySelector('[role=dialog] [data-current] img')?.naturalWidth === 1`,
+        );
+        expect(
+          (
+            await page.run(`(() => {
+          const files = performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/"));
+          return {requests: files.length, bytes: files.reduce((sum,file) => sum + file.encodedBodySize, 0)};
+        })()`)
+          ).value,
+        ).toEqual({ requests: 2, bytes: 2 * DOT.byteLength });
+        await press('[role=dialog] button[aria-label="Close"]');
+        await until(`document.querySelector("[role=dialog]") === null`);
+        await page.run(
+          `history.pushState(null,"","/a/${id}/file/${before}"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+        await until(`document.querySelector(".file-picture")?.naturalWidth === 1`);
+        await page.run(`(() => {
+          const create = URL.createObjectURL;
+          URL.createObjectURL = (blob) => { window.saving = blob; return create(blob); };
+          HTMLAnchorElement.prototype.click = async function () {
+            const bytes = new Uint8Array(await window.saving.arrayBuffer());
+            window.saved = { name: this.download, bytes: btoa(String.fromCharCode(...bytes)) };
+          };
+        })()`);
+        await press('.file-page [aria-label="Download"]');
+        await until(`window.saved !== undefined`);
+        expect((await page.run("window.saved")).value).toEqual({
+          name: "before.png",
+          bytes: DOT.toString("base64"),
+        });
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(2);
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
+    });
+  });
+
+  it("reads on a phone only the pictures in view, each once, and in Focus then those of one more card", async () => {
+    await onRunner("unseen", async (cwd) => {
+      const names = Array.from({ length: 6 }, (_, at) => `tall-${at}.png`);
+      for (const [at, name] of names.entries()) {
+        writeFileSync(join(cwd, name), greyPng(402, 874, at * 40));
+      }
+      const size = greyPng(402, 874, 0).byteLength;
+      const [a = "", b = "", c = "", d = "", e = "", f = ""] = names;
+      for (const _card of ["now", "next", "later"]) {
+        const other = await start(sendPair(b, a), { target: "runner:unseen", cwd });
+        await says(other, "assistant", "Shown before and after");
+      }
+      const long = await start([sendPair(b, a), sendPair(d, c), sendPair(f, e)].join("\n"), {
+        target: "runner:unseen",
+        cwd,
+      });
+      await says(long, "assistant", f);
+
+      const phone = { width: 402, height: 780 };
+      const reads = `performance.getEntriesByType("resource").filter(({ name }) => name.includes("/api/files/")).map(({ name, encodedBodySize }) => [name, encodedBodySize])`;
+      const drawn = `[...document.querySelectorAll(".change img")].filter((image) => {
+        const { top, bottom } = image.getBoundingClientRect();
+        return bottom > 0 && top < innerHeight;
+      })`;
+      const settled = `(() => { const seen = ${drawn}; return seen.length > 0 && seen.every((image) => image.naturalWidth === 402); })()`;
+      const readNow = async (page: {
+        run: (expression: string) => Promise<{ value?: unknown }>;
+      }) => {
+        const { value } = await page.run(reads);
+        const list = Array.isArray(value) ? value : [];
+        const addresses = list.map(([name]) => String(name));
+        expect(new Set(addresses).size).toBe(addresses.length);
+        expect(list.every(([, bytes]) => bytes === size)).toBe(true);
+        return list.length;
+      };
+
+      const chat = await openPage(`/a/${long}`, phone);
+      await chat.during(async () => {
+        await chat.until(`document.querySelectorAll(".change img").length === 6`);
+        await chat.until(settled);
+        await setTimeout(500);
+        const seen = (await chat.page.run(`${drawn}.length`)).value;
+        expect(seen).toBeLessThan(6);
+        expect(await readNow(chat.page)).toBe(seen);
+        for (const end of ["0", "1e6", "0"]) {
+          await chat.page.run(
+            `document.querySelector(".change").closest(".scroll").scrollTop = ${end}`,
+          );
+          await chat.until(settled);
+        }
+        await setTimeout(300);
+        expect(await readNow(chat.page)).toBeLessThanOrEqual(6);
+      });
+
+      await worker.api("POST", `/agents/${long}/archive`);
+      const focus = await openPage("/focus", phone);
+      await focus.during(async () => {
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 4`);
+        await setTimeout(1500);
+        expect(await readNow(focus.page)).toBe(4);
+        await focus.press('.pager [aria-label="Next card"]');
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 6`);
+        await setTimeout(1000);
+        expect(await readNow(focus.page)).toBe(6);
       });
     });
   });
@@ -7166,14 +7476,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const lateStills = `document.addEventListener("error", (event) => {
-        const image = event.target;
-        if (event.isTrusted && image.matches?.(".change .recording img")) {
-          event.stopImmediatePropagation();
-          image.dataset.missing = "";
-          document.addEventListener("play", () => image.dispatchEvent(new Event("error")), { capture: true, once: true });
-        }
-      }, true);`;
+      const lateStills = `(() => {
+        const ask = window.fetch;
+        window.waiting = 0;
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("as=still")) {
+            window.waiting++;
+            await new Promise(resolve => document.addEventListener("play", resolve, { capture: true, once: true }));
+            return new Response(null, { status: 404 });
+          }
+          return ask(input, init);
+        };
+      })();`;
       const { page, until, press, during } = await openPage(`/a/${id}`, undefined, lateStills);
       await during(async () => {
         await until(
@@ -7188,10 +7502,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
             );
           })()`,
         );
-        await until(
-          `document.querySelectorAll(".change img[data-missing]").length === 2 &&
-            [...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
-        );
+        await until(`window.waiting === 2`);
+        expect(
+          (
+            await page.run(
+              `Array.from(document.querySelectorAll(".change video"), video => video.preload)`,
+            )
+          ).value,
+        ).toEqual(["none", "none"]);
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(0);
         const played = `document.querySelector(".change .side:last-child video").src`;
         const source = (await page.run(played)).value;
         await press(".change .side:last-child .plays");
@@ -8639,6 +8964,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await isShown("visible")).toEqual({ value: "488px" });
       // One that stays away gives the page its height back.
       await endsBy(741, 874);
+      // An iPhone that had been turned on its side and back took its open keyboard for the bar above the keys alone.
+      await leaves(488);
+      await endsBy(400, 488);
+      await until(`localStorage.getItem("keyboard/402x874") === "386"`);
+      await leaves(806);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await endsBy(400, 488);
+      // A height that iOS says on the way is not kept.
+      await leaves(48);
+      await page.run(`visualViewport.dispatchEvent(new Event("resize"))`);
+      await leaves(806);
+      await endsBy(400, 488);
+      expect(await page.run(`localStorage.getItem("keyboard/402x874")`)).toEqual({ value: "386" });
+      // A keyboard with keys of its own does show that bar alone.
+      await page.run(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta" }))`);
+      await endsBy(741, 806);
+      await leaves(488);
+      await endsBy(400, 488);
+      await leaves(806);
+      await endsBy(400, 488);
+      // Once turned, it may count with the lower keyboard of its other side.
+      await page.run(`window.dispatchEvent(new Event("orientationchange"))`);
+      await leaves(582);
+      await endsBy(400, 488);
+      await page.run(`sessionStorage.removeItem("keyboard/turned")`);
+      await endsBy(488, 582);
+      await leaves(874);
+      await endsBy(741, 874);
       // It moves the whole page to the caret at each key, unless something fixed holds it.
       expect(
         await page.run(`(() => {
@@ -8664,6 +9017,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard as high as the screen'",
       );
       expect(JSON.parse(String(details))).toMatchObject({ left: -62, page: [402, 874] });
+      await page.run(`(() => {
+        localStorage.setItem("keyboard/402x874", "386");
+        Object.defineProperty(visualViewport, "height", { configurable: true, value: 806 });
+        visualViewport.dispatchEvent(new Event("resize"));
+      })()`);
+      const [[overruled = ""] = []] = await found(
+        "SELECT details FROM app_events WHERE kind = 'odd' AND details ->> 'what' = 'keyboard not believed'",
+      );
+      expect(JSON.parse(String(overruled))).toMatchObject({
+        left: 806,
+        pageHeight: "488px",
+        kept: 386,
+        wasTurned: false,
+      });
       const events = await found("SELECT DISTINCT kind FROM app_events");
       expect(events.flat()).toEqual(expect.arrayContaining(["opened", "focused", "room", "odd"]));
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
