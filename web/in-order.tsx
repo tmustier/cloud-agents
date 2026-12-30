@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
+import { useLasting } from "./hooks.ts";
 import { isSettled } from "./question.ts";
 
 export type Part = {
@@ -11,9 +12,12 @@ export type Part = {
   content: ReactNode;
 };
 
+// agent-default (not a user rule): 2026-12-30 — how long parts wait for one above them, which may ask a server that hangs.
+const LATE_MS = 2500;
+
 /**
  * The parts of a screen from top to bottom, each drawn once all it and those above it need was answered: so nothing that
- * can be read already moves when an answer comes.
+ * can be read already moves when an answer comes. One that takes too long no longer holds up those below it.
  */
 export function InOrder({
   parts,
@@ -27,10 +31,11 @@ export function InOrder({
   wrap?: (key: string, drawn: ReactNode) => ReactNode;
 }) {
   const waiting = parts.findIndex(({ needs }) => !needs.every(isSettled));
+  const isLate = useLasting(waiting !== -1, LATE_MS);
   return (
     <>
-      {parts.map(({ key, cover, content }, index) =>
-        waiting === -1 || index < waiting ? (
+      {parts.map(({ key, needs, cover, content }, index) =>
+        waiting === -1 || index < waiting || (isLate && needs.every(isSettled)) ? (
           <Fragment key={key}>{wrap(key, content)}</Fragment>
         ) : (
           <Fragment key={`${key}, covered`}>

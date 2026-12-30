@@ -4132,6 +4132,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("draws the parts of Settings from the top down, but doesn't let one that never answers hold up the rest", async () => {
+    const part = (name: string) => `document.querySelector('[data-part="${name}"]')`;
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await page.run(`(() => {
+        const real = window.fetch;
+        window.fetch = (input, init) => String(input) === "/api/connectors"
+          ? new Promise(() => {})
+          : real(input, init);
+        localStorage.removeItem("kept/answer/connectors");
+        history.pushState(null, "", "/settings");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      await until(`${part("secrets")}?.querySelector("h2") === null`);
+      await until(`${part("secrets")}?.querySelector("h2") !== null`);
+      expect(
+        (await page.run(`${part("connections")}.querySelector(".part-cover") !== null`)).value,
+      ).toBe(true);
+    });
+  });
+
   it("writes a new thread about the cost on screen, and starts it only once sent", async () => {
     const before = (await rows("/agents")).length;
     const { page, until, during } = await openPage("/cost", { width: 390, height: 844 });
