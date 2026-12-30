@@ -54,6 +54,8 @@ import {
   useNotificationPresses,
   useNotificationsWhileSignedIn,
 } from "./notifications.tsx";
+import { note } from "./note.ts";
+import { followRecording } from "./recording.ts";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette } from "./palette.tsx";
 import { ignoreRounds, stirClouds } from "./stirring.ts";
@@ -554,6 +556,7 @@ sendWhatWaits();
 keepShell();
 ignoreRounds();
 stirClouds();
+followRecording();
 
 resizeAboveKeyboard();
 focusInPlace();
@@ -564,7 +567,8 @@ if (window.visualViewport !== null) {
 const root = document.querySelector("#root");
 if (root !== null) {
   createRoot(root, {
-    onUncaughtError: (error) => {
+    onUncaughtError: (error, { componentStack }) => {
+      note("page broke", { error: String(error), under: componentStack?.slice(0, 1500) ?? null });
       reportError(error);
       void loadNewest();
     },

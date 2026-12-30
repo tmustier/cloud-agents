@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { treesOf } from "./sections.ts";
+import { isRowUnread, treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
@@ -619,7 +619,7 @@ function AgentLines({
           ) : (
             <AgentLink agent={node.agent.id} className="sub">
               <Sign node={node} now={now} />
-              <span className="name" data-unread={node.agent.unread}>
+              <span className="name" data-unread={isRowUnread(node, now) || undefined}>
                 {node.agent.name}
               </span>
               <span className="line">{lineOf(node.agent).join(" · ")}</span>

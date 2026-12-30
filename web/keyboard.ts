@@ -4,10 +4,11 @@ import { elementOf } from "./swipe.ts";
 // agent-default (not a user rule): 2026-12-26 — how long the stand-in keeps the keyboard for the next screen's box.
 const HOLD_MS = 2000;
 
-// agent-default (not a user rule): 2026-12-29 — how often the page's height is measured again while something is written.
-const MEASURE_MS = 250;
-// agent-default (not a user rule): 2026-12-29 — how long it still is after that, while the keyboard goes.
-const CLOSING_MS = 1500;
+// agent-default (not a user rule): 2026-12-29 — how often the page's height is measured again while the keyboard comes or goes, and for how long.
+const MOVING_EVERY_MS = 250;
+const MOVING_MS = 1500;
+// agent-default (not a user rule): 2026-12-30 — how often it is while something is written and the keyboard rests.
+const RESTING_EVERY_MS = 1000;
 // agent-default (not a user rule): 2026-12-30 — the part of the page that a keyboard takes at least. The bar that iOS shows alone, with a keyboard on a table, takes less.
 const LEAST = 0.25;
 // agent-default (not a user rule): 2026-12-30 — the part it is given while iOS has never said how high it is here.
@@ -47,7 +48,7 @@ export function holdKeyboard(): void {
 }
 
 /** What a phone opens its keyboard for. */
-const WRITTEN =
+export const WRITTEN =
   "textarea, [contenteditable]:not([contenteditable='false']), input:not([type='button'], [type='checkbox'], [type='color'], [type='file'], [type='radio'], [type='range'], [type='reset'], [type='submit'])";
 
 const MESSAGE_BOX = ".field [contenteditable]";
@@ -58,7 +59,7 @@ const { documentElement: root } = document;
 const keptAs = () => `${KEPT}${root.clientWidth}x${root.clientHeight}`;
 
 /** How high the keyboard last was. */
-function keptHeight(): number | undefined {
+export function keptHeight(): number | undefined {
   const kept = Number(localStorage.getItem(keptAs()));
   return kept > 0 && kept < root.clientHeight ? kept : undefined;
 }
@@ -118,7 +119,7 @@ export function followKeyboard(viewport: VisualViewport): void {
       return undefined;
     }
     if (left > 0) {
-      if (isWriting && whole - left > whole * LEAST) {
+      if (isWriting && whole - left > whole * LEAST && whole - left !== keptHeight()) {
         localStorage.setItem(keptAs(), String(whole - left));
       }
       return left;
@@ -127,29 +128,34 @@ export function followKeyboard(viewport: VisualViewport): void {
   };
   const fit = () => {
     const height = room();
-    if (height === undefined) {
-      root.style.removeProperty("--page-height");
-    } else {
-      root.style.setProperty("--page-height", `${height}px`);
+    const wanted = height === undefined ? "" : `${height}px`;
+    if (root.style.getPropertyValue("--page-height") !== wanted) {
+      root.style.setProperty("--page-height", wanted);
     }
-    if (viewport.scale === 1) {
+    const isMoved = window.scrollX !== 0 || window.scrollY !== 0 || viewport.offsetTop !== 0;
+    if (isMoved && viewport.scale === 1) {
       window.scrollTo(0, 0);
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let closedBy = 0;
+  let movesUntil = 0;
   const measure = () => {
+    if (document.visibilityState === "hidden") {
+      return;
+    }
     fit();
-    if (document.activeElement?.matches(WRITTEN) === true || performance.now() < closedBy) {
-      timer = setTimeout(measure, MEASURE_MS);
+    if (performance.now() < movesUntil) {
+      timer = setTimeout(measure, MOVING_EVERY_MS);
+    } else if (document.activeElement?.matches(WRITTEN) === true) {
+      timer = setTimeout(measure, RESTING_EVERY_MS);
     }
   };
   const follow = () => {
     clearTimeout(timer);
-    closedBy = performance.now() + CLOSING_MS;
+    movesUntil = performance.now() + MOVING_MS;
     measure();
   };
-  viewport.addEventListener("resize", fit);
+  viewport.addEventListener("resize", follow);
   viewport.addEventListener("scroll", fit);
   document.addEventListener("focusin", follow);
   document.addEventListener("focusout", follow);
