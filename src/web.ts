@@ -15,7 +15,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:list|models|limits|usage-report|bills|search|repositories|projects(?:\/${NAMED}\/agents)?|profiles|sandbox-provider|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|since-asked|changes|files|usage|profile|entries(?:\/\d+(?:\/(?:images\/\d+|approvals))?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|bills|search|repositories|projects(?:\/${NAMED}\/agents)?|profiles|runners|sandbox-provider|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|since-asked|changes|files|usage|profile|entries(?:\/\d+(?:\/(?:images\/\d+|approvals))?)?))?)$`,
     ),
   ],
   [
@@ -107,7 +107,7 @@ export function webRequest(url: URL, hasPortals = false): WebRequest | undefined
 /**
  * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
  * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
- * members and its default for sharing. It reaches no tokens, runners, jobs, terminals or logs.
+ * members and its default for sharing. It reaches no tokens, jobs, terminals or logs, and cannot add or revoke runners.
  * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {
