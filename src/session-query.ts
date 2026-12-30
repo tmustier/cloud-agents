@@ -3,11 +3,12 @@ import { isJsonObject } from "./parse.ts";
 // agent-default (not a user rule): 2026-12-26 — rows one query answers with.
 export const MAX_ROWS = 1000;
 
-/** What a query answered: its columns, and its rows up to the limit. */
+/** What a query answered: its columns, its rows up to the limit, and how many rows of the database it read. */
 export type QueryResult = {
   columns: Array<string>;
   rows: Array<Array<string | number | null>>;
   truncated: boolean;
+  rowsRead?: number;
 };
 
 function cellOf(cell: unknown): string | number | null {
@@ -33,6 +34,7 @@ export function parseQueryResult(value: unknown): QueryResult {
       return row.map(cellOf);
     }),
     truncated: value["truncated"] === true,
+    ...(typeof value["rowsRead"] === "number" && { rowsRead: value["rowsRead"] }),
   };
 }
 
@@ -57,8 +59,9 @@ export const SESSIONS_SCHEMA = `Tables (times are Unix milliseconds; datetime(at
 - messages(agent_id, entry, seq, kind, at, role 'user'|'assistant'|'tool_result', source, author, model, text, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name, is_error, duration_ms). A user message's source says who sent it: user, agent, child_result, schedule, webhook and others. An assistant row's duration_ms is how long the model took, a tool_result's how long the tool ran.
 - tool_calls(agent_id, entry, call_id, name, arguments JSON, at); join messages on messages.agent_id = tool_calls.agent_id AND messages.tool_call_id = tool_calls.call_id for the result.
 - feedback(agent_id, entry, call_id, at, kind 'snag'|'blocker'|'missing', surface, note, wanted, context, repo, target, revision, model, thinking, speed, context_tokens, context_window): what got in agents' way, in their words. Until 29 December 2026 they could report snags alone, as papercuts. Entry is the tool result, revision the Worker build.
-- turns (a view): one row per message an agent received, until the next one: agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost.
+- turns: one row per message an agent received, until the next one: agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost.
 Every cost is in dollars at the prices of the providers' APIs, which a subscription doesn't charge.
 - sandbox_events(agent_id, at, event, instance, details JSON): each agent's sandbox, kept for good since 28 December 2026. Cloudflare instance prefixes: compact 2 GiB, small 3, medium 4, big 6. started: reason, from, totalMs, restoreMs, memoryMib, diskMb, preferred (own and project). ready: networkMs the machine waited for its network, projectMs after the start. kb: kbMs to load the knowledge base on first use and kbBytes downloaded (0 when the machine had it; older versions logged these in ready). usage, at each backup: peakAnon (most bytes programs held), diskUsed, oomKills, moveTo and causes when too small. stopped: why, lost when it ended by itself, with Cloudflare's reason; missing for those before 29 December 2026, or when the agent's object restarted meanwhile. Group by agent_id and details.startedAt, taking max oomKills and max allocationUsd (memory and disk up to that sample or stop).
 - app_events (a view; at, kind, path, details JSON, visit, device, build, release, received_at): what happened in the owner's page on their devices, each kept for 30 days since 30 December 2026, for finding out why the page misbehaved. It holds no text they wrote and no names. A visit is one opening of the page; path is its address; build is the page's script and release the Worker's. kind: opened (the device, how long loading took, the layout), brought back, put away, last visit was cut off (an app that was ended while in use), went and arrived (ms until the place was drawn), focused, left and wrote (keys, how many deleted, how many drawn slowly, the longest), room (the space the keyboard leaves: left is visualViewport.height, which iOS can misreport until the app ends once the device was turned: 0 or less, or all but the bar above the keys; pageHeight is what the page went by), turned (the device, on its side or back), page moved (iOS scrolled the page), odd (what looked wrong, with the whole layout), tapped (isUnheard when no press followed), swiped, held, clicked, slow frames, slow press, busy, slow answer, answers (for each request path: how many, mean ms, longest ms), refused, unreachable, stream ended, error, unhandled, page broke. Start with kind = 'odd' and 'error', then read all of that visit around that time.
+Indexes: messages by (agent_id, entry, seq), (agent_id, at), (at), (agent_id, tool_call_id) and user messages by at; tool_calls by (agent_id, entry, call_id) and (agent_id, call_id); turns by (agent_id, first_entry). Other filters, such as agent_id LIKE 'abc%', read every row, and a subquery read again for each row of the outer query reads them each time.
 Texts longer than 100,000 characters are cut.`;
