@@ -22,6 +22,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import { crc32, deflateSync } from "node:zlib";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Observation } from "everystate";
 import {
   afterAll,
@@ -12301,6 +12302,212 @@ describe("the Worker and its page, without containers and with a stand-in model"
         type: "api_key",
         key: "offline-key",
       });
+    }
+  });
+
+  it("serves MCP over Streamable HTTP (/mcp) with Bearer-only auth, Origin validation, RBAC, real DO tools, and approvals", async () => {
+    const mcpUrl = new URL("/mcp", worker.url);
+
+    // 1. Unauthenticated request rejected with 401 + WWW-Authenticate: Bearer
+    const unauth = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("www-authenticate")).toBe("Bearer");
+
+    // 2. Ambient Cloudflare Access / Cookie headers WITHOUT Bearer token rejected with 401
+    const accessOnly = await fetch(mcpUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: "CF_Authorization=fake.jwt.cookie",
+        "cf-access-jwt-assertion": "fake.jwt.assertion",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+    expect(accessOnly.status).toBe(401);
+
+    // 3. Cross-origin browser request rejected with 403 even with valid Bearer
+    const badOrigin = await fetch(mcpUrl, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${worker.token}`,
+        origin: "https://evil.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+    expect(badOrigin.status).toBe(403);
+
+    // 4. GET /mcp returns 405 Method Not Allowed with Allow: POST
+    const getMethod = await fetch(mcpUrl, {
+      method: "GET",
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    expect(getMethod.status).toBe(405);
+    expect(getMethod.headers.get("allow")).toBe("POST");
+
+    // 5. Connect via official @modelcontextprotocol/client StreamableHTTPClientTransport
+    const transport = new StreamableHTTPClientTransport(mcpUrl, {
+      requestInit: {
+        headers: {
+          authorization: `Bearer ${worker.token}`,
+        },
+      },
+    });
+    const client = new Client({ name: "offline-http-test", version: "1.0.0" });
+
+    try {
+      await client.connect(transport);
+
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(25);
+      expect(tools.some((t) => t.name.startsWith("onboarding_"))).toBe(false);
+      const approvalsTool = tools.find((t) => t.name === "approvals_decide");
+      expect(approvalsTool?.annotations?.destructiveHint).toBe(true);
+
+      const { resources } = await client.listResources();
+      expect(resources).toHaveLength(5);
+      const { prompts } = await client.listPrompts();
+      expect(prompts).toHaveLength(6);
+
+      const overview = await client.callTool({
+        name: "workspace_overview",
+        arguments: { sections: ["whoami", "revision"] },
+      });
+      expect(overview.isError).not.toBe(true);
+      const overviewText =
+        Array.isArray(overview.content) && overview.content[0]?.type === "text"
+          ? overview.content[0].text
+          : "";
+      expect(overviewText).toContain('"role": "admin"');
+
+      // Start a real agent through MCP and wait for it to finish
+      const started = await client.callTool({
+        name: "agent_start",
+        arguments: {
+          name: "MCP Offline Test",
+          task: "hello from mcp",
+          wait: true,
+          waitTimeoutMs: 30_000,
+        },
+      });
+      expect(started.isError).not.toBe(true);
+      const startedText =
+        Array.isArray(started.content) && started.content[0]?.type === "text"
+          ? started.content[0].text
+          : "";
+      const startedJson: unknown = JSON.parse(startedText);
+      expect(isJsonObject(startedJson)).toBe(true);
+      const agentId = isJsonObject(startedJson) ? String(startedJson["id"] ?? "") : "";
+      expect(agentId).not.toBe("");
+
+      // Inspect agent transcript & verify untrusted-data framing
+      const inspected = await client.callTool({
+        name: "agent_inspect",
+        arguments: { agentId, include: ["status", "transcript"] },
+      });
+      const inspectedText =
+        Array.isArray(inspected.content) && inspected.content[0]?.type === "text"
+          ? inspected.content[0].text
+          : "";
+      expect(inspectedText).toContain("cloud-agent-output");
+      expect(inspectedText).toContain("hello from mcp");
+
+      // Send a follow-up message through MCP
+      const sent = await client.callTool({
+        name: "agent_send",
+        arguments: {
+          agentId,
+          text: "second turn via mcp",
+          requestId: "offline-mcp-msg-1",
+          wait: true,
+          waitTimeoutMs: 30_000,
+        },
+      });
+      expect(sent.isError).not.toBe(true);
+
+      // Query real Sessions DO via sessions_sql
+      const sql = await client.callTool({
+        name: "sessions_sql",
+        arguments: {
+          query: `SELECT agent_id, name FROM agents WHERE agent_id = '${agentId.replaceAll("'", "")}'`,
+        },
+      });
+      expect(sql.isError).not.toBe(true);
+      const sqlText =
+        Array.isArray(sql.content) && sql.content[0]?.type === "text" ? sql.content[0].text : "";
+      expect(sqlText).toContain("MCP Offline Test");
+
+      // Exercise approvals_list + approvals_decide against a real gated email call
+      const mailAgentId = await start(mail("mcp-recipient@example.com"));
+      let pendingApproval: { key: string; agentId: string; taskId: string } | undefined;
+      await vi.waitFor(async () => {
+        const res = await client.callTool({ name: "approvals_list", arguments: {} });
+        const txt =
+          Array.isArray(res.content) && res.content[0]?.type === "text" ? res.content[0].text : "";
+        const parsed: unknown = JSON.parse(txt);
+        const list =
+          isJsonObject(parsed) && Array.isArray(parsed["approvals"]) ? parsed["approvals"] : [];
+        const match = list.find((item) => isJsonObject(item) && item["agentId"] === mailAgentId);
+        expect(match).toBeDefined();
+        if (isJsonObject(match)) {
+          pendingApproval = {
+            key: String(match["key"]),
+            agentId: String(match["agentId"]),
+            taskId: String(match["taskId"]),
+          };
+        }
+      }, WAIT);
+
+      const decided = await client.callTool({
+        name: "approvals_decide",
+        arguments: {
+          key: pendingApproval?.key ?? "",
+          agentId: pendingApproval?.agentId ?? "",
+          taskId: pendingApproval?.taskId ?? "",
+          allow: false,
+          reason: "Refused during MCP test",
+        },
+      });
+      expect(decided.isError).not.toBe(true);
+      await says(mailAgentId, "tool error", "Refused during MCP test");
+    } finally {
+      await client.close();
+    }
+
+    // 6. Verify member ca_* token RBAC over /mcp (non-admin cannot list_users)
+    await worker.api("POST", "/users", { owner: "mcp-member", role: "member" });
+    const memberTokenRes = await worker.api("POST", "/tokens", {
+      owner: "mcp-member",
+      label: "mcp-member-test",
+    });
+    const memberToken = isJsonObject(memberTokenRes.json)
+      ? String(memberTokenRes.json["token"] ?? "")
+      : "";
+    expect(memberToken).toMatch(/^ca_[0-9a-f]{48}$/);
+    const memberTransport = new StreamableHTTPClientTransport(mcpUrl, {
+      requestInit: { headers: { authorization: `Bearer ${memberToken}` } },
+    });
+    const memberClient = new Client({ name: "member-test", version: "1.0.0" });
+    try {
+      await memberClient.connect(memberTransport);
+      const listRes = await memberClient.callTool({ name: "agents_list", arguments: {} });
+      expect(listRes.isError).not.toBe(true);
+      const adminOnly = await memberClient.callTool({
+        name: "users_and_tokens_manage",
+        arguments: { action: "list_users" },
+      });
+      expect(adminOnly.isError).toBe(true);
+      const adminErr =
+        Array.isArray(adminOnly.content) && adminOnly.content[0]?.type === "text"
+          ? adminOnly.content[0].text
+          : "";
+      expect(adminErr).toContain("403");
+    } finally {
+      await memberClient.close();
     }
   });
 });

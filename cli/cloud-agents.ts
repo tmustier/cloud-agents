@@ -20,6 +20,8 @@ import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
 import { login } from "./login.ts";
+import { runMcpInstall } from "./mcp-install.ts";
+import { runMcpStdio } from "./mcp.ts";
 import { readCard, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -207,11 +209,23 @@ const USAGE = `cloud-agents <command>
   download <fileId> [outPath]   Download a file from R2 (prints to stdout if outPath omitted)
   slack-config --bot-token <xoxb-...> --signing-secret <hex>
                                 Store Slack Bot token & signing secret for Slack front end + approval buttons
+  mcp [--read-only] [--no-approvals] [--repo <dir>]
+                                Run the local stdio MCP server for coding agents
+  mcp install [--detect] [--client claude|codex|cursor|pi|antigravity] [--dry-run]
+                                Configure local MCP clients (writes zero tokens)
 `;
 
 export async function main(argv: Array<string>): Promise<void> {
   const [command, ...rest] = argv;
   switch (command) {
+    case "mcp": {
+      if (rest[0] === "install") {
+        runMcpInstall(rest.slice(1), join(import.meta.dirname, ".."));
+        return;
+      }
+      await runMcpStdio(rest);
+      return;
+    }
     case "config": {
       checkArgs(rest, 2);
       const [url, token] = rest;

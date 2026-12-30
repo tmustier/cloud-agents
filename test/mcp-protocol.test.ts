@@ -1,0 +1,359 @@
+import { describe, expect, it } from "vite-plus/test";
+import { McpServer, jsonResult, textResult } from "../src/mcp/protocol.ts";
+import {
+  assertNoRawSecretArgs,
+  frameUntrustedText,
+  redactText,
+  redactValue,
+  wrapUntrustedData,
+} from "../src/mcp/redaction.ts";
+import { createRemoteSurface } from "../src/mcp/remote-tools.ts";
+import type { ApiClient } from "../src/mcp/remote-tools.ts";
+import { handleMcpHttp, isAllowedMcpOrigin } from "../src/mcp/worker.ts";
+import { isJsonObject } from "../src/parse.ts";
+
+function fakeApi(): ApiClient {
+  return {
+    baseUrl: () => "https://cloud-agents.example.workers.dev",
+    isLocal: false,
+    request: async () => ({
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      body: new TextEncoder().encode("{}"),
+    }),
+  };
+}
+
+describe("MCP redaction and untrusted framing", () => {
+  it("redacts known token formats and dynamic secrets", () => {
+    const caToken = `ca_${"a1".repeat(24)}`;
+    const rnrToken = `rnr_${"b2".repeat(24)}`;
+    const raw = [
+      `token=${caToken}`,
+      `runner=${rnrToken}`,
+      `slack=xoxb-1234567890-abcdefghijkl`,
+      `anthropic=sk-ant-api03-1234567890abcdefghijklmnop`,
+      `gh=ghp_1234567890abcdefghijklmnop`,
+      `auth=Bearer supersecrettokenvalue1234567890`,
+      `env API_TOKEN=my_bootstrap_secret_value_12345`,
+      `custom=custom-runtime-secret-9999`,
+    ].join("\n");
+
+    const scrubbed = redactText(raw, ["custom-runtime-secret-9999"]);
+    expect(scrubbed).not.toContain(caToken);
+    expect(scrubbed).not.toContain(rnrToken);
+    expect(scrubbed).not.toContain("xoxb-1234567890-abcdefghijkl");
+    expect(scrubbed).not.toContain("sk-ant-api03-1234567890abcdefghijklmnop");
+    expect(scrubbed).not.toContain("ghp_1234567890abcdefghijklmnop");
+    expect(scrubbed).not.toContain("supersecrettokenvalue1234567890");
+    expect(scrubbed).not.toContain("my_bootstrap_secret_value_12345");
+    expect(scrubbed).not.toContain("custom-runtime-secret-9999");
+    expect(scrubbed).toContain("[REDACTED]");
+  });
+
+  it("deeply scrubs nested JSON values without mutating originals", () => {
+    const caToken = `ca_${"f0".repeat(24)}`;
+    const input = { nested: { list: ["ok", caToken] } };
+    const scrubbed = redactValue(input);
+    expect(JSON.stringify(scrubbed)).not.toContain(caToken);
+    expect(input.nested.list[1]).toBe(caToken);
+  });
+
+  it("wraps untrusted cloud-agent outputs and rejects raw secret arguments", () => {
+    const wrapped = wrapUntrustedData("transcript", { hello: "world" }, { agentId: "a1" });
+    expect(wrapped.source).toBe("cloud-agent-output");
+    expect(wrapped.trust).toBe("untrusted");
+    expect(wrapped.provenance).toEqual({ agentId: "a1" });
+
+    const framed = frameUntrustedText("diff", "+line", "agent=a1");
+    expect(framed).toContain("BEGIN UNTRUSTED CLOUD-AGENT OUTPUT: diff (agent=a1)");
+    expect(framed).toContain("END UNTRUSTED CLOUD-AGENT OUTPUT");
+
+    expect(() => assertNoRawSecretArgs({ key: "sk-ant-123" }, ["key", "token"])).toThrow(
+      /Raw secret parameter "key"/,
+    );
+    expect(() => assertNoRawSecretArgs({ provider: "anthropic" }, ["key", "token"])).not.toThrow();
+  });
+});
+
+describe("MCP protocol core", () => {
+  it("supports 2025-06-18 and 2024-11-05 negotiation, ping, notifications, and batches", async () => {
+    const surface = createRemoteSurface(fakeApi());
+    const server = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+    });
+
+    const initNew = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    });
+    expect(isJsonObject(initNew) && isJsonObject(initNew["result"])).toBe(true);
+    if (isJsonObject(initNew) && isJsonObject(initNew["result"])) {
+      expect(initNew["result"]["protocolVersion"]).toBe("2025-06-18");
+    }
+
+    const initOld = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    });
+    if (isJsonObject(initOld) && isJsonObject(initOld["result"])) {
+      expect(initOld["result"]["protocolVersion"]).toBe("2024-11-05");
+    }
+
+    const notif = await server.handlePayload({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    });
+    expect(notif).toBeUndefined();
+
+    const batch = await server.handlePayload([
+      { jsonrpc: "2.0", id: 3, method: "ping" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 4, method: "unknown/method" },
+    ]);
+    expect(Array.isArray(batch)).toBe(true);
+    if (Array.isArray(batch)) {
+      expect(batch).toHaveLength(2);
+      expect(batch[0]).toEqual({ jsonrpc: "2.0", id: 3, result: {} });
+      expect("error" in (batch[1] ?? {})).toBe(true);
+    }
+  });
+
+  it("exposes all 25 remote tools with approvals_decide enabled by default and destructiveHint true", async () => {
+    const surface = createRemoteSurface(fakeApi());
+    expect(surface.tools).toHaveLength(25);
+    expect(surface.resources).toHaveLength(5);
+    expect(surface.resourceTemplates).toHaveLength(3);
+    expect(surface.prompts).toHaveLength(6);
+
+    const approvalsDecide = surface.tools.find((t) => t.name === "approvals_decide");
+    expect(approvalsDecide).toBeDefined();
+    expect(approvalsDecide?.annotations.destructiveHint).toBe(true);
+    expect(approvalsDecide?.annotations.readOnlyHint).toBe(false);
+
+    const serverDefault = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+    });
+    const listRes = await serverDefault.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    });
+    const defaultTools =
+      isJsonObject(listRes) &&
+      isJsonObject(listRes["result"]) &&
+      Array.isArray(listRes["result"]["tools"])
+        ? listRes["result"]["tools"]
+        : [];
+    expect(defaultTools).toHaveLength(25);
+    expect(defaultTools.some((t) => isJsonObject(t) && t["name"] === "approvals_decide")).toBe(
+      true,
+    );
+
+    const serverNoApprovals = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+      noApprovals: true,
+    });
+    const noAppRes = await serverNoApprovals.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+    });
+    const noAppTools =
+      isJsonObject(noAppRes) &&
+      isJsonObject(noAppRes["result"]) &&
+      Array.isArray(noAppRes["result"]["tools"])
+        ? noAppRes["result"]["tools"]
+        : [];
+    expect(noAppTools).toHaveLength(24);
+    expect(noAppTools.some((t) => isJsonObject(t) && t["name"] === "approvals_decide")).toBe(false);
+
+    const serverReadOnly = new McpServer({
+      tools: surface.tools,
+      resources: surface.resources,
+      resourceTemplates: surface.resourceTemplates,
+      prompts: surface.prompts,
+      readOnly: true,
+    });
+    const roRes = await serverReadOnly.handlePayload({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+    });
+    const roTools =
+      isJsonObject(roRes) &&
+      isJsonObject(roRes["result"]) &&
+      Array.isArray(roRes["result"]["tools"])
+        ? roRes["result"]["tools"]
+        : [];
+    expect(roTools.length).toBeGreaterThan(0);
+    expect(
+      roTools.every(
+        (t) =>
+          isJsonObject(t) &&
+          isJsonObject(t["annotations"]) &&
+          t["annotations"]["readOnlyHint"] === true,
+      ),
+    ).toBe(true);
+  });
+
+  it("scrubs secrets from tool results and thrown errors", async () => {
+    const leaked = `ca_${"99".repeat(24)}`;
+    const server = new McpServer({
+      tools: [
+        {
+          name: "echo_leak",
+          description: "test",
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+          handler: async () => jsonResult({ token: leaked }),
+        },
+        {
+          name: "throw_leak",
+          description: "test",
+          inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+          handler: async () => {
+            throw new Error(`boom: ${leaked}`);
+          },
+        },
+      ],
+      resources: [
+        {
+          uri: "test://secret",
+          name: "secret",
+          description: "test",
+          mimeType: "text/plain",
+          read: async () => ({
+            uri: "test://secret",
+            mimeType: "text/plain",
+            text: `val=${leaked}`,
+          }),
+        },
+      ],
+      prompts: [],
+      extraSecrets: () => ["extra-dynamic-secret"],
+    });
+
+    const okRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "echo_leak", arguments: {} },
+    });
+    expect(JSON.stringify(okRes)).not.toContain(leaked);
+    expect(JSON.stringify(okRes)).toContain("[REDACTED]");
+
+    const errRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "throw_leak", arguments: {} },
+    });
+    expect(JSON.stringify(errRes)).not.toContain(leaked);
+    expect(JSON.stringify(errRes)).toContain("[REDACTED]");
+
+    const readRes = await server.handlePayload({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "resources/read",
+      params: { uri: "test://secret" },
+    });
+    expect(JSON.stringify(readRes)).not.toContain(leaked);
+    expect(JSON.stringify(readRes)).toContain("[REDACTED]");
+
+    expect(textResult("ok").content[0]).toEqual({ type: "text", text: "ok" });
+  });
+});
+
+async function noopApi(): Promise<Response> {
+  return Response.json({});
+}
+
+describe("Worker HTTP MCP guards", () => {
+  const env = {
+    DOMAIN: "agents.example.com",
+    WORKER_ORIGIN: "https://cloud-agents.example.workers.dev",
+    API_TOKEN: "a".repeat(64),
+  };
+
+  it("validates Origin strictly", () => {
+    const url = new URL("https://cloud-agents.example.workers.dev/mcp");
+    expect(isAllowedMcpOrigin(null, url, env)).toBe(true);
+    expect(isAllowedMcpOrigin("https://cloud-agents.example.workers.dev", url, env)).toBe(true);
+    expect(isAllowedMcpOrigin("https://agents.example.com", url, env)).toBe(true);
+    expect(isAllowedMcpOrigin("https://evil.example.com", url, env)).toBe(false);
+    expect(isAllowedMcpOrigin("http://localhost:3000", url, env)).toBe(false);
+  });
+
+  it("returns 405 on GET, 403 on cross-origin, 415 on non-JSON, 202 on notifications", async () => {
+    const url = new URL("https://cloud-agents.example.workers.dev/mcp");
+    const principal = { owner: "alice", role: "admin" as const };
+
+    const getRes = await handleMcpHttp(
+      new Request(url, { method: "GET" }),
+      url,
+      principal,
+      env,
+      noopApi,
+    );
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get("allow")).toBe("POST");
+
+    const badOrigin = await handleMcpHttp(
+      new Request(url, {
+        method: "POST",
+        headers: { origin: "https://evil.example", "content-type": "application/json" },
+        body: "{}",
+      }),
+      url,
+      principal,
+      env,
+      noopApi,
+    );
+    expect(badOrigin.status).toBe(403);
+
+    const badType = await handleMcpHttp(
+      new Request(url, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" }),
+      url,
+      principal,
+      env,
+      noopApi,
+    );
+    expect(badType.status).toBe(415);
+
+    const notif = await handleMcpHttp(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      }),
+      url,
+      principal,
+      env,
+      noopApi,
+    );
+    expect(notif.status).toBe(202);
+  });
+});
