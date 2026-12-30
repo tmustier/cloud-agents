@@ -30,7 +30,7 @@ import {
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import { letCloudOut, takeCloudBack } from "./menu-cloud.ts";
-import { followSwipes, rowClosed, scrollsBack, SLOP } from "./swipe.ts";
+import { elementOf, followSwipes, rowClosed, scrollsBack, SLOP } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
 /** Slide-to-select control for the phone menu, shared with the menu buttons and the menu itself. */
@@ -272,8 +272,27 @@ export function Menu({
 
 /** The one cloud while the menu opens: it leaves its place on the screen that moves aside for the top of the menu. */
 export function MenuCloud({ needs, onPress }: { needs: number; onPress: () => void }) {
+  const pressedAt = useRef(-Infinity);
   return (
-    <button type="button" className="menu-cloud" aria-hidden="true" tabIndex={-1} onClick={onPress}>
+    <button
+      type="button"
+      className="menu-cloud"
+      aria-hidden="true"
+      tabIndex={-1}
+      onPointerDown={() => {
+        pressedAt.current = performance.now();
+      }}
+      onClick={(event) => {
+        if (
+          performance.now() - menuButtonSettledAt < CLICK_MS &&
+          pressedAt.current < menuButtonSettledAt
+        ) {
+          event.preventDefault();
+          return;
+        }
+        onPress();
+      }}
+    >
       <Cloud mood={use(MenuContext).mood} />
       {needs > 0 && <i />}
     </button>
@@ -290,6 +309,8 @@ const NEAR_PX = 16;
 // agent-default (not a user rule): 2026-12-30 — how soon after a press the browser's click of it may come.
 const CLICK_MS = 500;
 
+let menuButtonSettledAt = -Infinity;
+
 const isNear = (box: DOMRect, x: number, y: number): boolean =>
   x > box.left - NEAR_PX &&
   x < box.right + NEAR_PX &&
@@ -303,20 +324,37 @@ function useMenuButton(onPress: () => void) {
   const pressing = useRef<AbortController>(undefined);
   const haptics = useRef<HeldTicks>(undefined);
   const settledAt = useRef(-Infinity);
+  const handledTouch = useRef(false);
 
   useEffect(() => () => pressing.current?.abort(), []);
   useEffect(() => {
-    if (button.current === null) {
+    const element = button.current;
+    if (element === null) {
       return undefined;
     }
-    haptics.current = ticksWhileHeld(button.current);
-    return haptics.current.stop;
+    haptics.current = ticksWhileHeld(element);
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!handledTouch.current) {
+        return;
+      }
+      handledTouch.current = false;
+      // Leave iOS's switch tap haptic intact; MenuCloud's click guard handles a late synthetic click there.
+      if (elementOf(event.target)?.matches(".tick-held") !== true && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    element.addEventListener("touchend", onTouchEnd, { passive: false });
+    return () => {
+      element.removeEventListener("touchend", onTouchEnd);
+      haptics.current?.stop();
+    };
   }, []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary || picker === undefined) {
       return;
     }
+    handledTouch.current = false;
     const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
     const wasOpen = isOpen;
@@ -376,7 +414,12 @@ function useMenuButton(onPress: () => void) {
       const picked = isPicking;
       isPicking = false;
       ended.abort();
-      settledAt.current = performance.now();
+      const now = performance.now();
+      settledAt.current = now;
+      menuButtonSettledAt = now;
+      if (pointerType === "touch") {
+        handledTouch.current = true;
+      }
       if (picked) {
         if (picker.finishAt(clientY)) {
           haptics.current?.tick();
@@ -389,6 +432,7 @@ function useMenuButton(onPress: () => void) {
       }
     });
     hear("pointercancel", () => {
+      handledTouch.current = false;
       ended.abort();
     });
   };
@@ -403,6 +447,8 @@ function useMenuButton(onPress: () => void) {
 
   return { button, onPointerDown, onClick };
 }
+
+const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
 
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
 export function CloudButton({
@@ -426,7 +472,7 @@ export function CloudButton({
       type="button"
       className="cloud-button only-narrow"
       data-menu-button=""
-      aria-label={needs === 0 ? "Menu" : `Menu, ${needs} for you`}
+      aria-label={menuLabel(needs)}
       aria-expanded={isOpen}
       onPointerDown={onPointerDown}
       onClick={onClick}
@@ -444,23 +490,30 @@ export function PlaceBar({
   title,
   needs,
   isShown,
+  hasCloudElsewhere = false,
   onMenu,
 }: {
   title: string;
   needs: number;
   isShown: boolean;
+  /** Whether the cloud has a place of its own on this screen. */
+  hasCloudElsewhere?: boolean;
   onMenu: () => void;
 }) {
   return (
     <header className="bar place-bar">
-      <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      {hasCloudElsewhere ? (
+        <PlainMenuButton needs={needs} onPress={onMenu} />
+      ) : (
+        <CloudButton needs={needs} isShown={isShown} onPress={onMenu} />
+      )}
       <h1 className="shown">{title}</h1>
     </header>
   );
 }
 
 /** The same button where the cloud is elsewhere on screen. */
-export function PlainMenuButton({ onPress }: { onPress: () => void }) {
+export function PlainMenuButton({ needs = 0, onPress }: { needs?: number; onPress: () => void }) {
   const { button, onPointerDown, onClick } = useMenuButton(onPress);
   return (
     <button
@@ -468,12 +521,13 @@ export function PlainMenuButton({ onPress }: { onPress: () => void }) {
       type="button"
       className="icon only-narrow"
       data-menu-button=""
-      aria-label="Menu"
+      aria-label={menuLabel(needs)}
       aria-expanded={use(MenuContext).isOpen}
       onPointerDown={onPointerDown}
       onClick={onClick}
     >
       <MenuIcon />
+      {needs > 0 && <span className="dot" />}
     </button>
   );
 }

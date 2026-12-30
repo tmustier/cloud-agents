@@ -424,7 +424,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         FAST_STARTS: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
-        // No test uses the knowledge base, which each sandbox would otherwise download, 492 MB on 29 December.
+        // No test uses the knowledge base, which agents mount on first use.
         KNOWLEDGE_BASE: "off",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
@@ -678,7 +678,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     try {
       if (deployed) {
         const starts = await api("POST", "/sessions/sql", {
-          query: `SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready') AND at >= ${suiteStart}`,
+          query: `SELECT count(*) starts, max(json_extract(details, '$.totalMs')) longest_start_ms, max(json_extract(details, '$.kbMs')) longest_kb_ms, max(json_extract(details, '$.kbBytes')) kb_bytes FROM sandbox_events WHERE event IN ('started', 'ready', 'kb') AND at >= ${suiteStart}`,
         });
         const [columns, rows] = isJsonObject(starts.json)
           ? [starts.json["columns"], starts.json["rows"]]

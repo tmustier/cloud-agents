@@ -42,7 +42,7 @@ const placesOf = (row: SummaryRow, all: ReadonlyArray<SummaryRow>): Array<string
   all.flatMap((one) => (isSameSecret(one, row) ? [one.repo] : []));
 
 /** Of two rows with one name, the project's comes last and stays. */
-function byName<Row extends SummaryRow>(rows: ReadonlyArray<Row>): Array<Row> {
+function byName<Row extends { name: string }>(rows: ReadonlyArray<Row>): Array<Row> {
   return [...new Map(rows.map((row) => [row.name, row])).values()];
 }
 
@@ -63,6 +63,9 @@ export class SecretStore {
     if (!columns.some(({ name }) => name === "shared")) {
       sql.exec("ALTER TABLE secrets ADD COLUMN shared TEXT");
     }
+    sql.exec(
+      `CREATE INDEX IF NOT EXISTS secrets_sharing ON secrets (shared, name, repo) WHERE shared IS NOT NULL`,
+    );
     sql.exec(`CREATE TABLE IF NOT EXISTS typed_tickets (
       ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, part TEXT, until INTEGER NOT NULL)`);
   }
@@ -89,14 +92,36 @@ export class SecretStore {
         repo ?? EVERY,
       )
       .toArray();
-    const all = this.#rows();
-    return byName(rows).map((row) => summaryOf(row, placesOf(row, all)));
+    return byName(rows).map((row) => this.#summary(row));
   }
 
   /** Nothing for an agent that is not one of this owner's. */
   forAgent(agentId: string): Array<SecretSummary> {
     const agent = this.#agent(agentId);
     return agent === undefined ? [] : this.forRepo(agent.repo ?? undefined);
+  }
+
+  /** A stamp of the exports a command needs, not of credentials held outside its machine. */
+  environmentVersion(agentId: string): string {
+    const agent = this.#agent(agentId);
+    if (agent === undefined) {
+      return "";
+    }
+    const rows = this.#sql
+      .exec<{ name: string; repo: string; kind: string; updated_at: number }>(
+        `SELECT name, repo, json_extract(how, '$.kind') AS kind, updated_at
+        FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo`,
+        agent.repo ?? EVERY,
+      )
+      .toArray();
+    return byName(rows)
+      .flatMap(({ name, repo, kind, updated_at }) => {
+        if (kind === "typed") {
+          return [];
+        }
+        return [kind === "proxy" ? name : `${name}:${repo}:${updated_at}`];
+      })
+      .join(",");
   }
 
   /** The same with their values. */
@@ -111,8 +136,7 @@ export class SecretStore {
         agent.repo ?? EVERY,
       )
       .toArray();
-    const all = this.#rows();
-    return byName(rows).map((row) => ({ ...summaryOf(row, placesOf(row, all)), value: row.value }));
+    return byName(rows).map((row) => ({ ...this.#summary(row), value: row.value }));
   }
 
   /** The repository whose secrets an agent gets. */
@@ -207,7 +231,7 @@ export class SecretStore {
       first && { use: parseSecretUse(JSON.parse(first.how)), value: first.value },
     );
     const how = JSON.stringify(use);
-    const updated_at = Date.now();
+    const updated_at = Math.max(Date.now(), (first?.updated_at ?? 0) + 1);
     const shared = places.length > 1 ? crypto.randomUUID() : null;
     for (const { repo } of before) {
       this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name);
@@ -233,6 +257,23 @@ export class SecretStore {
         this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo, name).rowsWritten,
     );
     return removed.some((count) => count > 0);
+  }
+
+  #summary(row: SummaryRow): SecretSummary {
+    if (row.shared === null) {
+      return summaryOf(row, [row.repo]);
+    }
+    const places = this.#sql
+      .exec<{ repo: string }>(
+        "SELECT repo FROM secrets WHERE shared = ? AND name = ?",
+        row.shared,
+        row.name,
+      )
+      .toArray();
+    return summaryOf(
+      row,
+      places.map(({ repo }) => repo),
+    );
   }
 
   #rows(): Array<SummaryRow> {

@@ -1,31 +1,24 @@
-import base64
-import contextlib
-import json
 import os
-from pathlib import Path
-import select
-import signal
-import socket
 import sys
-import urllib.request
 
 PORT = 9222
 
 
 def owner(profile):
     # Linux Chrome's SingletonLock is a symlink to hostname-pid. A restored lock can name a reused PID.
-    lock = profile / 'SingletonLock'
-    if not lock.is_symlink():
+    lock = f'{profile}/SingletonLock'
+    if not os.path.islink(lock):
         return None
     number = os.readlink(lock).rpartition('-')[2]
     if not number.isdecimal() or not 0 < int(number) < 2**31:
         return None
-    process = Path('/proc') / number
+    process = f'/proc/{number}'
     handle = os.pidfd_open(int(number))
-    if Path(os.readlink(process / 'exe')).name != 'chrome':
+    if os.path.basename(os.readlink(f'{process}/exe')) != 'chrome':
         return None
     # Chrome rewrites argv as one space-separated process title after startup.
-    args = (process / 'cmdline').read_bytes().replace(b'\0', b' ').split()
+    with open(f'{process}/cmdline', 'rb') as cmdline:
+        args = cmdline.read().replace(b'\0', b' ').split()
     if (os.fsencode(f'--user-data-dir={profile}') not in args or
             os.fsencode(f'--remote-debugging-port={PORT}') not in args or any(a.startswith(b'--type=') for a in args)):
         return None
@@ -37,9 +30,9 @@ def listening(process):
     with open('/proc/net/tcp') as sockets:
         for fields in map(str.split, sockets):
             if fields[1] == f'0100007F:{PORT:04X}' and fields[3] == '0A':
-                for fd in (process / 'fd').iterdir():
+                for fd in os.listdir(f'{process}/fd'):
                     try:
-                        if os.readlink(fd) == f'socket:[{fields[9]}]':
+                        if os.readlink(f'{process}/fd/{fd}') == f'socket:[{fields[9]}]':
                             return True
                     except FileNotFoundError:
                         continue
@@ -47,6 +40,11 @@ def listening(process):
 
 
 def ask_to_close():
+    import base64
+    import json
+    import socket
+    import urllib.request
+
     # On SIGTERM Chrome quits as if the computer were shutting down, without waiting for its cookie store: on a busy
     # machine, 4 times out of 5 a cookie set just before was lost. Browser.close waits for it.
     local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -70,6 +68,10 @@ def ask_to_close():
 
 
 def close(process, handle):
+    import contextlib
+    import select
+    import signal
+
     stopped = select.poll()
     stopped.register(handle, select.POLLIN)
     if listening(process):
@@ -101,4 +103,4 @@ def main(action, profile):
     return 1 if action == 'ready' else 0
 
 
-sys.exit(main(sys.argv[1], Path(sys.argv[2])))
+sys.exit(main(sys.argv[1], sys.argv[2]))

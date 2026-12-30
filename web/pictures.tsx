@@ -1,9 +1,12 @@
-import { ImageGrid, ImageViewer } from "@earendil-works/elanor-react";
+import { IconButton, ImageGrid, ImageViewer } from "@earendil-works/elanor-react";
 import type { ImageViewerItem } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ComponentProps, CSSProperties, MouseEvent } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
+import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { ShareIcon } from "./icons.tsx";
 import { mediaNow, useHeld, useMedia } from "./media.ts";
+import { fetchFile, useSaving } from "./save-file.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
 
@@ -17,6 +20,22 @@ function Place() {
   return picture.place ?? `${index + 1} of ${count}`;
 }
 
+function SharePicture() {
+  const { picture } = ImageViewer.usePicture<Viewed>();
+  const { state, problem, save } = useSaving(() => fetchFile(picture.src, picture.alt));
+  return (
+    <IconButton
+      hierarchy="tertiary"
+      semantic={problem === undefined ? "neutral" : "negative"}
+      aria-label={problem?.text ?? (state === "ready" ? "Press again to share" : "Share")}
+      disabled={state === "reads"}
+      onClick={save}
+    >
+      <ShareIcon />
+    </IconButton>
+  );
+}
+
 /** The one viewer that every picture in a chat opens in. */
 export function PictureViewer() {
   return (
@@ -25,7 +44,7 @@ export function PictureViewer() {
         <ImageViewer.Picture />
         <ImageViewer.Count>{() => <Place />}</ImageViewer.Count>
         <ImageViewer.Actions>
-          <ImageViewer.Download />
+          {isIPhoneOrIPad ? <SharePicture /> : <ImageViewer.Download />}
         </ImageViewer.Actions>
         <ImageViewer.Close />
         <ImageViewer.Previous />

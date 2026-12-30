@@ -97,7 +97,7 @@ export function scheduleLabel(
 
 let clock: { language: string; timeZone: string | undefined; format: Intl.DateTimeFormat } | undefined;
 
-/** A day and time on the reader's clock. */
+/** A day and time on the reader's clock. Safari puts a word between the two, as in "30 Dec at 17:27". */
 export function moment(at: number, language: string, timeZone?: string): string {
 	if (clock?.language !== language || clock.timeZone !== timeZone) {
 		const format = new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
@@ -110,7 +110,7 @@ export function moment(at: number, language: string, timeZone?: string): string 
 		});
 		clock = { language, timeZone, format };
 	}
-	return clock.format.format(at);
+	return clock.format.format(at).replace(/ (?:at|um) /, ", ");
 }
 
 // agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.

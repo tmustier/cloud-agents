@@ -3,16 +3,17 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import {
   amissWords,
+  countdown,
   gistOf,
+  lineOf,
   nextWords,
-  nextChange,
   scheduledCount,
   oftenWords,
   timelineOf,
   titleOf,
   whenOf,
 } from "../web/scheduled.ts";
-import type { Entry } from "../web/scheduled.ts";
+import type { Entry, Slot } from "../web/scheduled.ts";
 
 const NOW = new Date(2026, 11, 28, 12).getTime();
 const HOUR = 3_600_000;
@@ -45,8 +46,29 @@ const job = (more: Partial<ScheduleRow>): Entry => ({
   row: row("a", { message: "Compare the two days (UTC). Then report.", ...more }),
 });
 
+const ownOf = (entry: Entry): Partial<AgentRow> =>
+  entry.kind === "job" ? { schedules: [entry.row] } : {};
+
+const slot = (entry: Entry): Slot => {
+  const found = timelineOf([{ ...entry.agent, ...ownOf(entry) }], NOW)[0]?.slots[0];
+  if (found === undefined) {
+    throw new Error("It isn't scheduled");
+  }
+  return found;
+};
+
+const inDays = (days: number) => {
+  const at = new Date(2026, 11, 28 + days, 9).getTime();
+  return { time: { once: at }, nextAt: at };
+};
+
+const said = (more: Partial<ScheduleRow>) => {
+  const one = slot(job({ name: "Bills", ...more }));
+  return [whenOf(one, NOW), lineOf(one, NOW)?.text];
+};
+
 describe("what runs by itself", () => {
-  it("puts what repeats by how often it does, then what comes once, without an agent's checks on its own work", () => {
+  it("follows the day, then what is ahead and what has no one time, without an agent's checks on its own work", () => {
     const at = (hours: number) => ({
       time: { once: NOW + hours * HOUR },
       nextAt: NOW + hours * HOUR,
@@ -56,8 +78,13 @@ describe("what runs by itself", () => {
         updatedAt: NOW,
         schedules: [
           row("evening", { nextAt: NOW + 9 * HOUR }),
-          // Due tomorrow, and still the first of the day.
-          row("morning", { nextAt: NOW + 20 * HOUR }),
+          // It ran today, so that its place is there and not in tomorrow.
+          row("morning", {
+            nextAt: NOW + 20 * HOUR,
+            last: { at: NOW - 4 * HOUR + 60_000, result: "quiet" },
+          }),
+          row("new", { nextAt: NOW + 21 * HOUR }),
+          row("missed", { nextAt: NOW - 3 * HOUR }),
           row("check", often(3)),
           row("again", at(1)),
           row("hourly", { time: { everyMinutes: 60 }, nextAt: NOW + 1 }),
@@ -85,16 +112,17 @@ describe("what runs by itself", () => {
       agent("gone", { schedules: [row("archived")], archivedAt: 1 }),
       agent("theirs", { schedules: [row("shared")], access: "view" }),
     ];
-    const parts = timelineOf(agents, NOW).map(({ heading, entries }) => [
+    const parts = timelineOf(agents, NOW).map(({ heading, slots }) => [
       heading,
-      entries.map((entry) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
+      slots.map(({ entry }) => (entry.kind === "job" ? entry.row.id : entry.agent.id)),
     ]);
     expect(parts).toEqual([
+      ["Today", ["morning", "missed", "weekly", "daily", "putOff", "evening"]],
+      ["Tomorrow", ["new"]],
+      ["Later", ["report", "one", "someDay"]],
       ["Through the day", ["kept", "hourly"]],
-      ["Every day", ["morning", "off", "daily", "evening"]],
-      ["Some days", ["weekly"]],
-      ["Coming up", ["putOff", "report", "one", "someDay"]],
       ["When something fails", ["keeper"]],
+      ["Paused", ["off"]],
       ["Agents’ own checks", ["retry", "back"]],
     ]);
     expect(timelineOf(agents, NOW).filter(({ isFolded }) => isFolded)).toHaveLength(1);
@@ -109,19 +137,37 @@ describe("what runs by itself", () => {
     expect(gistOf("Now, look at release 1.2 of it: all")).toBe("Now, look at release 1.2 of it");
     expect(gistOf("Delete the test Worker, if it is there")).toBe("Delete the test Worker");
     expect(gistOf("One line\nand more")).toBe("One line");
+  });
 
-    expect(whenOf(job(once), NOW)).toEqual({ time: "18:00", days: "Tomorrow" });
-    expect(whenOf(job({ nextAt: NOW }), NOW)).toEqual({ time: "12:00" });
-    expect(whenOf(job({ time: { everyMinutes: 120 } }), NOW)).toEqual({ time: "2 hours" });
-    expect(whenOf(job({ time: { everyMinutes: 2880 }, nextAt: NOW }), NOW)).toEqual({
-      time: "12:00",
-      days: "Every 2 days",
+  it("says when in one short word, and the rest in one line", () => {
+    expect(said({ nextAt: NOW + HOUR })).toEqual(["13:00", "Every day"]);
+    expect(said({ nextAt: NOW })).toEqual(["12:00", "Due now · every day"]);
+    expect(said(inDays(1))).toEqual(["09:00", "Costs"]);
+    expect(said(inDays(5))).toEqual(["Sat", "09:00 · Costs"]);
+    expect(said(inDays(7))).toEqual(["4 Jan", "09:00 · Costs"]);
+    expect(said({ time: { everyMinutes: 120 }, nextAt: NOW + HOUR })).toEqual([
+      "13:00",
+      "Every 2 hours",
+    ]);
+    const ran = (result: string) => ({
+      nextAt: NOW + 21 * HOUR,
+      last: { at: NOW - 3 * HOUR + 60_000, result },
     });
-    const inDays = (days: number) => {
-      const at = new Date(2026, 11, 28 + days, 9).getTime();
-      return whenOf(job({ time: { once: at }, nextAt: at }), NOW)?.days;
-    };
-    expect([0, 1, 6, 7].map(inDays)).toEqual(["Today", "Tomorrow", "Sun", "4 Jan"]);
+    expect(said(ran("quiet"))).toEqual(["09:00", "Nothing new · every day"]);
+    expect(said(ran("woke"))).toEqual(["09:00", "Done · every day"]);
+    expect(said(ran("failed"))).toEqual(["09:00", "Failed today"]);
+    expect(said({ nextAt: NOW - 24 * HOUR })).toEqual(["Sun", "Did not run yesterday"]);
+    expect(said({ isPaused: true, nextAt: NOW - HOUR })).toEqual(["11:00", "Every day"]);
+    expect(said({ name: undefined })[1]).toBe("Every day · Compare the two days");
+  });
+
+  it("counts down to the next one", () => {
+    expect([1, 60_000, 74 * 60_000, 2 * HOUR].map((ms) => countdown(NOW + ms, NOW))).toEqual([
+      "1 min",
+      "1 min",
+      "1 h 14 min",
+      "2 h",
+    ]);
   });
 
   it("says how often, when next and what came of it", () => {
@@ -167,6 +213,7 @@ it("reuses the formatter for the same reader clock, switching zones without stal
     const noon = Date.UTC(2026, 10, 12, 12);
     expect(clockOf(noon, noon, "Asia/Tokyo")).toBe("21:00");
     expect(clockOf(noon + HOUR, noon, "Asia/Tokyo")).toBe("22:00");
+    expect(clockOf(noon + 24 * HOUR, noon, "Asia/Tokyo")).toBe("Fri 13 Nov, 21:00");
     expect(make).toHaveBeenCalledTimes(1);
     expect(clockOf(noon, noon, "UTC")).toBe("12:00");
     expect(make).toHaveBeenCalledTimes(2);
@@ -175,7 +222,7 @@ it("reuses the formatter for the same reader clock, switching zones without stal
   }
 });
 
-it("wakes Scheduled for a snooze, a missed job and midnight, not for every second in between", () => {
+it("counts in the menu what Scheduled shows, without a helper's own checks", () => {
   const agents = [
     agent("a", { later: { at: NOW, until: NOW + 500 } }),
     agent("b", { schedules: [row("b", { nextAt: NOW })] }),
@@ -184,10 +231,19 @@ it("wakes Scheduled for a snooze, a missed job and midnight, not for every secon
       schedules: [row("c", { time: { everyMinutes: 90 }, nextAt: NOW + 1000 })],
     }),
   ];
-  const parts = timelineOf(agents, NOW);
   expect(scheduledCount(agents, NOW)).toBe(2);
-  expect(nextChange(parts, NOW)).toBe(NOW + 500);
   expect(scheduledCount(agents, NOW + 500)).toBe(1);
-  expect(nextChange(parts, NOW + 500)).toBe(NOW + HOUR / 2 + 1);
-  expect(nextChange(parts, NOW + HOUR)).toBe(NOW + 12 * HOUR);
+});
+
+it("says a day and time alike where the browser puts a word between them, as Safari does", async () => {
+  const { clockOf } = await import("../clients/pi-roam/schedule-label.ts");
+  const DateTimeFormat = vi.fn(function SafariFormat() {
+    return { format: () => "Wed 30 Dec at 17:27" };
+  });
+  vi.stubGlobal("Intl", { DateTimeFormat });
+  try {
+    expect(clockOf(NOW, NOW, "Asia/Seoul")).toBe("17:27");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -83,7 +83,7 @@ import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { withoutTyped } from "./typed-secrets";
 import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 import type { PortalRow } from "./portals";
-import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
+import { askGitHub, listRepositories, openProject, parseRepo, resolveRepository } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { LandingBook } from "./landing";
@@ -356,6 +356,7 @@ const PLAN_WAIT_MS = 2000;
  */
 export class Control extends DurableObject<Env> {
   readonly #askedLimits = new Map<string, number>();
+  readonly #unreadLimits = new Set<string>();
   /** When each provider was last asked to list its models. */
   readonly #askedForModels = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
@@ -1082,8 +1083,16 @@ export class Control extends DurableObject<Env> {
     if (known !== undefined) {
       return { repo: known };
     }
-    const opened = await this.openProject(asked);
-    return "error" in opened ? opened : { repo: opened.project.repo };
+    const ref = parseRepo(asked);
+    if (ref === undefined) {
+      return { error: "Name a GitHub repository as owner/name or owner/name@branch." };
+    }
+    try {
+      const { repo } = await resolveRepository(ref, this.#gitHub());
+      return { repo };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
   }
 
   takeSecret(name: string, repos?: Array<string>): boolean {
@@ -1145,6 +1154,10 @@ export class Control extends DurableObject<Env> {
   /** What the agent may know of its secrets. */
   agentSecrets(agentId: string): Array<SecretSummary> {
     return this.#secrets.forAgent(agentId);
+  }
+
+  agentEnvironmentVersion(agentId: string): string {
+    return this.#secrets.environmentVersion(agentId);
   }
 
   /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
@@ -3311,7 +3324,8 @@ export class Control extends DurableObject<Env> {
       return left === undefined ? [] : [[provider, left] as const];
     });
     const plans = Object.fromEntries(kept);
-    return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
+    const unread = ASKED.filter((provider) => this.#unreadLimits.has(`${provider}:${owner}`));
+    return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans, unread };
   }
 
   async #askLimits(
@@ -3334,10 +3348,13 @@ export class Control extends DurableObject<Env> {
     try {
       const secret = await this.renewedSecret(owner, provider);
       const heard = secret === undefined ? undefined : await USAGE_READERS[provider](secret, now);
-      if (heard !== undefined) {
-        this.keepPlanLimits(owner, { [provider]: heard });
+      if (heard === undefined) {
+        throw new Error("The answer has no usage in it");
       }
+      this.keepPlanLimits(owner, { [provider]: heard });
+      this.#unreadLimits.delete(key);
     } catch (error) {
+      this.#unreadLimits.add(key);
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.error(
         JSON.stringify({ event: "plan_usage_unread", provider, error: formatError(error) }),
@@ -3371,6 +3388,7 @@ export class Control extends DurableObject<Env> {
   #forgetLimits(owner: string, provider: string): void {
     this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
     this.#askedLimits.delete(`${provider}:${owner}`);
+    this.#unreadLimits.delete(`${provider}:${owner}`);
   }
 
   setAgentStep(owner: string, id: string, step: string | undefined): void {

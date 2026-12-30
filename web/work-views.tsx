@@ -9,6 +9,7 @@ import { desktopSocket, fileUrl } from "./api.ts";
 import { Loading } from "./cloud.tsx";
 import { timeOf } from "./days.ts";
 import { Diff } from "./diff.tsx";
+import { FileLink } from "./file-link.tsx";
 import { go, useReadFor } from "./hooks.ts";
 import { ChevronIcon, DesktopIcon, FilesIcon } from "./icons.tsx";
 import { LiveDesktopContext } from "./live-desktop.ts";
@@ -24,14 +25,18 @@ export type Shown = {
 
 export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
   const url = fileUrl(id, shared);
-  const { value: view, problem } = useReadFor(url, async () => {
-    const response = await fetch(url);
-    const read = response.ok ? parse(await response.json()) : undefined;
-    if (read === undefined) {
-      throw new Error("This couldn’t be loaded.");
-    }
-    return read;
-  });
+  const { value: view, problem } = useReadFor(
+    url,
+    async (signal) => {
+      const response = await fetch(url, { signal });
+      const read = response.ok ? parse(await response.json()) : undefined;
+      if (read === undefined) {
+        throw new Error("This couldn’t be loaded.");
+      }
+      return read;
+    },
+    { immutable: true },
+  );
   return { view, problem };
 }
 
@@ -176,7 +181,15 @@ export function FileShown({ agent, ...shown }: Shown & { agent: string }) {
           <ChevronIcon />
         </button>
       ) : (
-        <div className="view-head">{head}</div>
+        <FileLink
+          className="view-head"
+          agent={agent}
+          file={shown.id}
+          aria-label={`Read ${view.path}`}
+        >
+          {head}
+          <ChevronIcon />
+        </FileLink>
       )}
       <div className="view-text" data-cut={isWhole || !isLong ? undefined : ""}>
         {view.kind === "changes" ? (
