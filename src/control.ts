@@ -273,6 +273,8 @@ function credentialSummary(
   };
 }
 
+export const NO_PARENT_AGENT = "no such parent agent";
+
 export type SpawnAgentInput = {
   id?: string;
   owner: string;
@@ -3282,6 +3284,11 @@ export class Control extends DurableObject<Env> {
         return this.#registration(kept, false);
       }
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    if (input.parentId !== undefined && parent === undefined) {
+      throw new Error(NO_PARENT_AGENT);
+    }
     const { sandboxProvider, sandboxTrial } = this.#providerFor(input);
     const now = Date.now();
     const record: AgentRecord = {
@@ -3324,8 +3331,6 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
-    const parent =
-      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
     const own = parent === undefined ? this.#projectOfNew(input) : undefined;
     const project = own ?? parent?.project;
     if (project !== undefined) {

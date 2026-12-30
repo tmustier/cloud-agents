@@ -29,6 +29,7 @@ import {
   searchNameForOwner,
   timingSafeEqualStrings,
 } from "./auth";
+import { NO_PARENT_AGENT } from "./control";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import type { Search } from "./said";
@@ -1691,8 +1692,18 @@ async function answerApi(
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
-        if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
+        if (body["parentId"] !== undefined) {
+          if (typeof body["parentId"] !== "string" || body["parentId"].trim() === "") {
+            return json({ error: "a parent agent id is required" }, 400);
+          }
           spawnInput.parentId = body["parentId"];
+        }
+        if (body["sharing"] !== undefined) {
+          const sharing = parseSharing(body["sharing"]);
+          if (sharing === undefined) {
+            return json({ error: "sharing must be private, view or prompt" }, 400);
+          }
+          spawnInput.sharing = sharing;
         }
         if (typeof body["requestId"] === "string" && body["requestId"] !== "") {
           spawnInput.requestId = body["requestId"];
@@ -1764,10 +1775,6 @@ async function answerApi(
           }
           project = opened.project;
           spawnInput.repo = project.repo;
-        }
-        const sharing = parseSharing(body["sharing"]);
-        if (sharing !== undefined) {
-          spawnInput.sharing = sharing;
         }
         if (task === undefined) {
           if (project === undefined) {
@@ -2450,6 +2457,9 @@ async function answerApi(
       )
     ) {
       return json({ error: formatError(error) }, 400);
+    }
+    if (formatError(error) === NO_PARENT_AGENT) {
+      return json({ error: NO_PARENT_AGENT }, 404);
     }
     if (formatError(error) === PROFILES_DISABLED) {
       return json({ error: PROFILES_DISABLED }, 412);
