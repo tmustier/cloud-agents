@@ -346,6 +346,7 @@ function Manage({
   onClose: () => void;
 }) {
   const access = useAction();
+  const [requested, setRequested] = useState<ConnectorStatusRow["access"]>();
   const [isNaming, setNaming] = useState(false);
   const isBuiltIn = row.added === undefined;
   return (
@@ -353,8 +354,10 @@ function Manage({
       {!isBuiltIn && (
         <AccessPicker
           value={row.access}
+          saving={access.pending ? requested : undefined}
           onPick={(picked) =>
             void access.run(async () => {
+              setRequested(picked);
               await api.addConnector(row.id, { access: picked });
               await refresh();
             })

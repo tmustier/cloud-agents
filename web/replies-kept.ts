@@ -35,7 +35,7 @@ export function changeReplies(agent: string, change: (before: Replies) => Replie
   const isEmpty = [next.picked, next.looks, next.words].every(
     (part) => Object.keys(part).length === 0,
   );
-  if (isEmpty) {
+  if (isEmpty && next.at === undefined) {
     known().delete(agent);
     dropUnsent(KIND + agent);
   } else {

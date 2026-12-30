@@ -257,8 +257,6 @@ export function PlainMenuButton({ onPress }: { onPress: () => void }) {
 const FAR = 0.35;
 // agent-default (not a user rule): 2026-12-29 — how much further a finger's speed carries the screen it lets go of.
 const CARRY_MS = 200;
-// agent-default (not a user rule): 2026-12-29 — how soon after a press put a row back a swipe is still about that row.
-const CLOSED_MS = 400;
 
 const NOT_FROM =
   "input, textarea, [contenteditable='true'], .filters, .slippy, .hold-new, .flyer, .focus[data-flips-back], dialog, [role='dialog']";
@@ -302,8 +300,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean) {
         const isIn =
           latest.current ||
           (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
-        const isAboutRow = Date.now() - rowClosed.at < CLOSED_MS;
-        return screen !== null && isIn && !isAboutRow ? { screen, target } : undefined;
+        return screen !== null && isIn && !rowClosed.byPress ? { screen, target } : undefined;
       },
       goes: ({ screen, target }, by) =>
         latest.current ? by < 0 : by > 0 && !scrollsBack(target, screen),

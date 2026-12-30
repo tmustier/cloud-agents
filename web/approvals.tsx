@@ -1,7 +1,7 @@
 import { KeyboardArrowDownIcon } from "@earendil-works/elanor-icons-react/keyboard-arrow-down";
 import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full";
 import { Button } from "@earendil-works/elanor-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -129,7 +129,7 @@ async function keyboardGone(): Promise<void> {
 const gap = (by: number) => `${Math.max(0, by)}px`;
 
 /** Moves a card between its place among the others, `small`, and the whole screen, in which it lies already. */
-async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Promise<void> {
+function grow(card: HTMLElement, small: DOMRect, isOpening: boolean) {
   if (prefersReducedMotion()) {
     return;
   }
@@ -165,18 +165,20 @@ async function grow(card: HTMLElement, small: DOMRect, isOpening: boolean): Prom
     card.animate([{ backgroundColor: "var(--small-card)" }, {}], timing),
     card.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, pseudoElement: "::backdrop" }),
   ];
-  await Promise.allSettled(moves.map(({ finished }) => finished));
-  moves.forEach((move) => move.cancel());
+  const finished = Promise.allSettled(moves.map((move) => move.finished)).then(() => {
+    moves.forEach((move) => move.cancel());
+  });
+  return { finished, reverse: () => moves.forEach((move) => move.reverse()) };
 }
 
 /** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
 function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => void) {
   const card = useRef<HTMLElement>(null);
-  const isMoving = useRef(false);
+  const opening = useRef<ReturnType<typeof grow>>(undefined);
   const [isFull, setFull] = useState(false);
   const fill = () => {
     const { current } = card;
-    if (current === null || isFull || isMoving.current) {
+    if (current === null || isFull) {
       return;
     }
     const small = current.getBoundingClientRect();
@@ -188,9 +190,12 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
     if (!current.contains(document.activeElement)) {
       current.focus({ preventScroll: true });
     }
-    isMoving.current = true;
-    void grow(current, small, true).then(() => {
-      isMoving.current = false;
+    const move = grow(current, small, true);
+    opening.current = move;
+    void move?.finished.then(() => {
+      if (opening.current === move) {
+        opening.current = undefined;
+      }
     });
     requestAnimationFrame(() => {
       const chosen = document.getSelection()?.anchorNode ?? null;
@@ -202,20 +207,30 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
       }
     });
   };
-  const shrink = async () => {
+  const shrink = async (then?: () => void) => {
     const { current } = card;
-    if (current === null || !isFull || isMoving.current) {
+    if (current === null || current.inert) {
       return;
     }
-    isMoving.current = true;
+    if (!isFull) {
+      then?.();
+      return;
+    }
     beforeSmall();
     current.querySelector<HTMLElement>(":focus")?.blur();
+    current.inert = true;
     await keyboardGone();
     const small = shell.current?.getBoundingClientRect();
-    if (small !== undefined) {
-      await grow(current, small, false);
+    if (opening.current !== undefined) {
+      opening.current.reverse();
+      await opening.current.finished;
+    } else if (small !== undefined) {
+      await grow(current, small, false)?.finished;
     }
-    isMoving.current = false;
+    if (card.current !== current) {
+      return;
+    }
+    current.inert = false;
     current.hidePopover();
     current.removeAttribute("popover");
     shell.current?.style.removeProperty("min-block-size");
@@ -227,8 +242,9 @@ function useFullScreen(shell: RefObject<HTMLElement | null>, beforeSmall: () => 
       current.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], timing);
       current.querySelector(".approval-rest")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
     }
+    then?.();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isFull) {
       return undefined;
     }
@@ -314,7 +330,7 @@ export function ApprovalCard({
       }
     }
     setRefused(undefined);
-    void shrink().then(() =>
+    void shrink(() =>
       press(key, {
         said: !allow
           ? "Refused"

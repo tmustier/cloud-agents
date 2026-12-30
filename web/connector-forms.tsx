@@ -36,16 +36,19 @@ const MAY: ReadonlyArray<{ access: Access; about: string }> = [
 /** What agents may do with a connection. */
 export function AccessPicker({
   value,
+  saving,
   onPick,
 }: {
   value: Access;
+  saving?: Access | undefined;
   onPick: (access: Access) => void;
 }) {
   return (
     <>
       <SegmentedControl.Root
         aria-label="What agents may do there"
-        value={[value]}
+        value={[saving ?? value]}
+        disabled={saving !== undefined}
         onValueChange={([next]) => {
           const picked = MAY.find((one) => one.access === next);
           if (picked !== undefined) {
@@ -59,7 +62,11 @@ export function AccessPicker({
           </SegmentedControl.Item>
         ))}
       </SegmentedControl.Root>
-      <p className="quiet">{MAY.find((one) => one.access === value)?.about}</p>
+      <p className="quiet" role="status">
+        {saving === undefined
+          ? MAY.find((one) => one.access === value)?.about
+          : `Saving “${ACCESS_LABELS[saving]}”…`}
+      </p>
     </>
   );
 }

@@ -131,6 +131,11 @@ body {
     cursor: pointer;
   }
 
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   a,
   button,
   summary {
@@ -2173,7 +2178,6 @@ a.sub:active {
 .started-find .filters {
   margin-inline: -16px;
   padding-inline: 16px;
-  touch-action: pan-x;
 }
 
 .started-find .count {
@@ -4182,6 +4186,14 @@ button.view-head:active,
   background: var(--semantic-color-background-canvas);
 }
 
+/* A popover’s backdrop lets presses through even where the clip hides it. */
+[data-covered] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
+
 /* A phone would go on drawing the clouds of a chat that nobody sees, which leaves it less time for what is typed. */
 @media (width < 860px) {
   [data-covered] :is(.small-cloud, .small-cloud *) {
@@ -4366,7 +4378,7 @@ button.view-head:active,
   overflow-wrap: anywhere;
 }
 
-.letter a[href] {
+.letter a {
   color: var(--accent-text);
 }
 
@@ -9473,6 +9485,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 12px;
   inline-size: 100%;
   min-block-size: 44px;
+}
+
+fieldset.does {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .does {

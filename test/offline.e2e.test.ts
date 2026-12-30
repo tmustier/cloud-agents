@@ -104,6 +104,18 @@ const question = (name: string) =>
 /** Ends the selector of a thing to press: a person can't press the copy of a row or heading that fades out of the list. */
 const LIVE = ":not([inert] *)";
 
+/** Holds a write to the Worker until the test has seen what showed up without its answer. */
+const holdWrite = (part: string) => `(() => {
+  const ask = window.fetch;
+  window.fetch = async (path, init) => {
+    if (init?.method && init.method !== "GET" && String(path).includes(${JSON.stringify(part)})) {
+      window.fetch = ask;
+      await new Promise((resume) => { window.resumeWrite = resume; });
+    }
+    return ask(path, init);
+  };
+})()`;
+
 const rowNamed = (text: string) =>
   `[...document.querySelectorAll(".list .row")].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(text)})`;
 
@@ -1166,6 +1178,60 @@ describe("the Worker and its page, without containers and with a stand-in model"
       "Nothing was pressed",
     );
     service.close();
+  });
+
+  it("takes Back or Send as the email opens, never Send as it closes", async () => {
+    await signInGmail(await setUpGmail("gmail", {}, { app }));
+    const id = await gmailCall("send_message", {
+      to: ["info@example.com"],
+      subject: "Dinner",
+      body: "See the menu",
+      htmlBody: '<p>See the <a href="https://example.com/menu">menu</a></p>',
+    });
+    await asked(id);
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    const preview = `document.querySelector(".letter-preview")`;
+    const held = `document.querySelector(".approval.held")`;
+    const uncovered = `!document.documentElement.hasAttribute("data-covered")`;
+    await during(async () => {
+      await until(`document.querySelector(".letter-preview a[data-leads]") !== null`);
+      expect((await page.run(`${preview}.querySelector("a")?.hasAttribute("href")`)).value).toBe(
+        false,
+      );
+      const early = await page.run(`(() => {
+        ${preview}.querySelector("a").click();
+        const full = document.querySelector(".approval[data-full]");
+        const opening = full.getAnimations().length > 0;
+        const below = document.querySelector('.chat [aria-label="Archive"]').getBoundingClientRect();
+        const hit = document.elementFromPoint(below.x + below.width / 2, below.y + below.height / 2);
+        full.querySelector('[aria-label="Back to the small card"]').click();
+        return {opening, leaked: hit?.closest('[aria-label="Archive"]') !== null};
+      })()`);
+      expect(early.value).toEqual({ opening: true, leaked: false });
+      await until(`${preview} !== null && ${uncovered}`);
+      await press(".letter-preview");
+      await until(`document.querySelector(".approval[data-full]")?.getAnimations().length === 0`);
+      const leaving = await page.run(`(() => {
+        const full = document.querySelector(".approval[data-full]");
+        const send = full.querySelector("header button:last-child");
+        const {x,y,width,height} = send.getBoundingClientRect();
+        full.querySelector('[aria-label="Back to the small card"]').click();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        hit?.closest("button")?.click();
+        return send.contains(hit);
+      })()`);
+      expect(leaving.value).toBe(false);
+      await until(`${preview} !== null && ${uncovered}`);
+      expect((await page.run(`${held} === null`)).value).toBe(true);
+      await page.run(`(() => {
+        ${preview}.click();
+        document.querySelector(".approval[data-full] header button:last-child").click();
+      })()`);
+      await until(`${held} !== null`);
+      expect((await page.run(uncovered)).value).toBe(true);
+      await press(".approval.held button");
+      await until(`${preview} !== null`);
+    });
   });
 
   it("sends an email as its owner edited it on the card, and tells the agent", async () => {
@@ -4307,6 +4373,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows a change of access as pending and keeps the old access on failure", async () => {
+    const { page, during, until, press } = await openPage(
+      "/settings/connections",
+      { width: 390, height: 844 },
+      `(() => {
+      const real = window.fetch;
+      window.fetch = async (path, init) => {
+        if (path === "/api/connectors") return Response.json([
+          {id:"leaves",state:"ready",auth:"bearer",access:"read",tools:12,offered:12,approval:2,added:"https://leaves.example"},
+        ]);
+        if (path === "/api/connectors/leaves") return Response.json({error:"Could not save"},{status:400});
+        return real(path,init);
+      };
+    })()`,
+    );
+    await during(async () => {
+      await press(`${connection("leaves")} .item-head`);
+      const choices = '[aria-label="What agents may do there"]';
+      await page.run(holdWrite("/connectors/leaves"));
+      await press(`${choices} button:last-child`);
+      await until(`typeof window.resumeWrite === "function"`);
+      expect(
+        (await page.run(`document.querySelector('${choices}').parentElement.innerText`)).value,
+      ).toContain("Saving");
+      expect(
+        (await page.run(`document.querySelector('${choices} button').ariaDisabled`)).value,
+      ).toBe("true");
+      await page.run("window.resumeWrite()");
+      await until(`document.querySelector('${connection("leaves")} .notice') !== null`);
+      expect(
+        (await page.run(`document.querySelector('${choices} [aria-pressed=true]').innerText`))
+          .value,
+      ).toBe("Read only");
+    });
+  });
+
   it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
     const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
     await during(async () => {
@@ -4518,7 +4620,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run('document.querySelector(".chat .question") === null')).value).toBe(
         true,
       );
+      await page.run(holdWrite("/restore"));
       await press(restore);
+      await until(`typeof window.resumeWrite === "function"`);
+      expect(
+        (await page.run(`getComputedStyle(document.querySelector('${restore}')).opacity`)).value,
+      ).not.toBe("1");
+      await page.run("window.resumeWrite()");
       await until(`document.querySelector(".chat .question")?.innerText.includes("Release?")`);
     });
   });
@@ -4683,12 +4791,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     await page.run(`(${form}).querySelector("input").focus()`);
     await page.type(` ${value} `);
+    await page.run(holdWrite("/secrets/"));
     await until(`(() => {
       const save = (${form}).querySelector('button[type="submit"]');
       if (save.disabled) return false;
       save.click();
       return true;
     })()`);
+    await until(`typeof window.resumeWrite === "function"`);
+    expect((await page.run(`(${form}).querySelector(".skip").matches(":disabled")`)).value).toBe(
+      true,
+    );
+    await page.run("window.resumeWrite()");
     await says(id, "user", "Add a Limrun key?\n→ Saved as LIMRUN_API_KEY");
     await until(`${form} === undefined && ${question("Which phone?")} !== undefined`);
     expect(await rows("/secrets")).toContainEqual(
@@ -5804,11 +5918,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(`document.querySelector(".view img").naturalWidth === 1`);
         await press(".view[aria-current=true]");
         await until(`document.querySelector(".whole b")?.textContent === "Tabs"`);
+        const size = `document.querySelector(".whole .large img").offsetWidth`;
+        await until(`${size} === 1`);
+        await press(".whole .large");
+        await until(`${size} > 1`);
+        await press(".whole .large");
+        await until(`${size} === 1`);
         await press('.whole [aria-label="Next option"]');
         await until(`document.querySelector(".whole b")?.textContent === "Drawer"`);
         await press('.whole [aria-label="Next option"]');
         await until(`document.querySelectorAll(".whole .live-page").length === 1`);
-        await press(".whole .less");
+        const remaining = await page.run(`(() => {
+          const dialog = document.querySelector(".whole");
+          const back = dialog.querySelector('[aria-label="Option before"]');
+          const {x, y, width, height} = back.getBoundingClientRect();
+          dialog.querySelector(".less").click();
+          const target = document.elementFromPoint(x + width / 2, y + height / 2);
+          target?.closest("button")?.click();
+          return target?.closest("button")?.ariaLabel;
+        })()`);
+        expect(remaining.value).toBeUndefined();
         await until(
           `document.querySelector(".whole") === null && ${looked} === "Sheet, full size"`,
         );
@@ -5900,6 +6029,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const field = `document.querySelector(".own-words textarea")`;
       const words = "Tasmania, but no fireworks";
       await during(async () => {
+        await press(".questions .skip");
+        const second = `document.querySelector(".place-of")?.textContent === "2 of 2"`;
+        await until(second);
+        await page.run("location.reload()");
+        await until(`performance.getEntriesByType("navigation")[0].type === "reload" && ${second}`);
+        await press('[aria-label="Question before"]');
+        await until(`document.querySelector(".place-of")?.textContent === "1 of 2"`);
         await press(".more-words");
         await until(`document.activeElement === ${field}`);
         await page.type(words);
@@ -6478,10 +6614,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         window.dispatchEvent(new PointerEvent("pointerup", at(to.x + 40, to.y + 20)));
       })()`);
       await newAgentHas("", "Garden");
-      // Right after a drag, the + takes a click for the one a browser makes of it.
-      await until(
-        `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
-      );
+      await page.run(`document.querySelector('button[aria-label="New agent"]').click()`);
       await newAgentHas("", "No project");
     });
   });
@@ -6524,7 +6657,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       await press('[aria-label="Change where it went"]');
       await pressed(".said-parts button", "Mend the kite");
+      await page.run(holdWrite("/said/"));
       await pressed("[role=option]", "Take it back");
+      await until(`typeof window.resumeWrite === "function"`);
+      expect((await page.run(`document.querySelector(".picker").innerText`)).value).toContain(
+        "Taking it back…",
+      );
+      await page.run("window.resumeWrite()");
       await says(beans, "assistant", "leave it out: “Mend the kite.”");
       expect(
         (await page.run(`document.querySelector(".problem")?.textContent`)).value,
@@ -6581,6 +6720,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${item} !== undefined`);
       await touch("pointerup", plus, -700);
       await until(`location.pathname === "/" && ${isShut}`);
+
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus);
+      await page.run(`${plus}.dispatchEvent(new MouseEvent("click", {detail:1, bubbles:true}))`);
+      expect((await page.run(`${plus}.ariaExpanded`)).value).toBe("true");
+      await page.run(`${plus}.focus()`);
+      await page.enter();
+      await until(isShut);
 
       await touch("pointerdown", plus);
       await touch("pointermove", plus, -14);
@@ -7710,6 +7858,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${parent}/archive`, { stops: true, ends: [] });
   });
 
+  it("spends the touch that closed a swiped row, not the next tap or menu swipe", async () => {
+    const id = await start("A row to swipe");
+    await says(id, "assistant", "You said: A row to swipe");
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    const { page, until, during, press } = await openThreads();
+    await during(async () => {
+      await page.enableTouch();
+      const row = `document.querySelector('.list a[data-agent="${id}"]${LIVE}')`;
+      const menu = `document.querySelector("main").hasAttribute("data-menu")`;
+      await until(`${row} !== null && ${row}.getBoundingClientRect().top > 0`);
+      const y = Number(
+        (await page.run(`${row}.getBoundingClientRect().top + ${row}.offsetHeight / 2`)).value,
+      );
+      const finger = async (...xs: Array<number>) => {
+        for (const [i, x] of xs.entries()) {
+          await page.touch(i === 0 ? "touchStart" : "touchMove", x, y);
+        }
+        await page.touch("touchEnd");
+      };
+      const putBack = async () => {
+        await finger(290, 240, 150, 55);
+        await until(`document.querySelector(".row[data-open]") !== null`);
+        await finger(98);
+        await until(`document.querySelector(".row[data-open]") === null`);
+        expect((await page.run("location.pathname")).value).toBe("/");
+      };
+      await putBack();
+      await finger(90, 135, 210, 300);
+      await until(menu);
+      await press('.place-menu a[href="/"]');
+      await until(`!${menu} && ${row}.getBoundingClientRect().left < 30`);
+      await putBack();
+      await finger(98);
+      await until(`location.pathname === "/a/${id}"`);
+    });
+  });
+
   it("leads to a page of many agents, which keeps its search on the way back from one of them", async () => {
     // Each waits for its owner: the report of one that ends would take the place of the calls still to come.
     const parent = await start(
@@ -7745,6 +7930,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('.chat .bar [aria-label^="All agents"]');
       await until(`location.pathname === "/a/${parent}/agents"`);
       await until(`document.querySelector(".started-find input")?.value === "reader 7"`);
+      const { key, taskId } = await asked(String(seventh));
+      await worker.api("POST", `/approvals/${String(key)}`, {
+        agentId: seventh,
+        taskId,
+        allow: false,
+      });
+      await until(`document.querySelectorAll(".started-find .filters button").length > 2`);
+      const tapped = await page.run(`(async () => {
+        const row = document.querySelector(".started-find .filters");
+        row.style.inlineSize = "220px";
+        row.scrollLeft = 28;
+        const button = row.querySelector("button:nth-child(2)");
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const at = {clientX:x+width/2, clientY:y+height/2, pointerId:1, pointerType:"touch", bubbles:true};
+        button.dispatchEvent(new PointerEvent("pointerdown", at));
+        button.dispatchEvent(new PointerEvent("pointerup", at));
+        await Promise.resolve();
+        return button.ariaPressed;
+      })()`);
+      expect(tapped.value).toBe("true");
       await press('.started-page [aria-label="Back"]');
       await until(`location.pathname === "/a/${parent}"`);
     });

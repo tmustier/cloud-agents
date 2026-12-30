@@ -128,6 +128,7 @@ export function PickList<Row extends PickRow>({
   onQuery,
   groups,
   value,
+  disabled = false,
   onPick,
   above,
   scrollKey,
@@ -140,6 +141,7 @@ export function PickList<Row extends PickRow>({
   groups: ReadonlyArray<PickGroup<Row>>;
   /** The key of what is picked, or a list of them when several can be. */
   value: string | ReadonlyArray<string> | undefined;
+  disabled?: boolean;
   onPick: (row: Row) => void;
   above?: ReactNode;
   /** Changing this scrolls the list back to the top. */
@@ -168,6 +170,7 @@ export function PickList<Row extends PickRow>({
   );
   return (
     <SearchableDropdown.Root
+      disabled={disabled}
       inline
       open
       items={rows}

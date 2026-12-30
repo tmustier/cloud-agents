@@ -214,12 +214,12 @@ export function SaveForm({
     >
       {children}
       <Notice problem={action.problem} />
-      <div className="does">
+      <fieldset className="does" disabled={action.pending}>
         <Button type="submit" disabled={action.pending || !isReady}>
           {label}
         </Button>
         {beside}
-      </div>
+      </fieldset>
     </form>
   );
 }
