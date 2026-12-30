@@ -590,9 +590,17 @@ export function storeUsage(days: number, report: UsageReport): void {
   }
 }
 
+const forgets = new Set<() => void>();
+
+/** Has `forget` run too when the person is signed out. */
+export const onForget = (forget: () => void): Set<() => void> => forgets.add(forget);
+
 /** Forgets the list, every chat, cached metadata and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
   dropWarm();
+  for (const forget of forgets) {
+    forget();
+  }
   for (const timer of pendingPersist.values()) {
     clearTimeout(timer);
   }

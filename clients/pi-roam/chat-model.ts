@@ -65,6 +65,8 @@ export type Row =
 	| {
 			readonly kind: "answer";
 			readonly interim?: boolean;
+			/** A second reader had the agent give it again, so the one that came of it stands for both. */
+			readonly sentBack?: boolean;
 			readonly key: string;
 			readonly text: string;
 			readonly writing: boolean;
@@ -116,6 +118,8 @@ export type Row =
 			readonly at: number | undefined;
 			/** What the platform shows with it. */
 			readonly files?: readonly TimelineFile[];
+			/** It sent the agent back to the answer it had just given, so both belong to one turn. */
+			readonly within?: boolean;
 	  }
 	| Call;
 
@@ -196,7 +200,7 @@ export function rowsOf(
 	const interim = new Set<number>();
 	let assistant: number | undefined;
 	for (const entry of entries) {
-		if (entry.role === "user") assistant = undefined;
+		if (entry.role === "user" && entry.source !== "check") assistant = undefined;
 		if (entry.role === "assistant") {
 			if (assistant !== undefined) interim.add(assistant);
 			assistant = entry.id;
@@ -248,8 +252,20 @@ export function rowsOf(
 				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
 				continue;
 			}
-			if (entry.source === "webhook" || entry.source === "schedule" || entry.source === "watchdog") {
+			if (
+				entry.source === "webhook" ||
+				entry.source === "schedule" ||
+				entry.source === "watchdog" ||
+				entry.source === "check"
+			) {
 				const news = newsOf(text, entry.source);
+				if (entry.source === "check") {
+					for (let index = rows.length - 1; index >= 0; index--) {
+						const row = rows[index];
+						if (row?.kind !== "answer") break;
+						rows[index] = { ...row, sentBack: true };
+					}
+				}
 				rows.push({
 					kind: "event",
 					key: `${entry.id}`,
@@ -257,6 +273,7 @@ export function rowsOf(
 					...news,
 					at: entry.at,
 					...(entry.files !== undefined && entry.files.length > 0 && { files: entry.files }),
+					...(entry.source === "check" && { within: true }),
 				});
 				continue;
 			}
@@ -494,7 +511,7 @@ export function withTurns(rows: readonly Row[], running: boolean): (Shown | Turn
 }
 
 function wakes(row: Row): boolean {
-	return row.kind === "message" || row.kind === "report" || row.kind === "event";
+	return row.kind === "message" || row.kind === "report" || (row.kind === "event" && row.within !== true);
 }
 
 function folded(rows: readonly Row[]): (Shown | Turn)[] {
@@ -522,7 +539,7 @@ function folded(rows: readonly Row[]): (Shown | Turn)[] {
 
 /** Notes on how the work goes are one paragraph; what has more is an answer, a draft or a report. */
 const isAtLength = (row: Row): row is Extract<Row, { kind: "answer" }> =>
-	row.kind === "answer" && /\n\s*\n/.test(row.text.trim());
+	row.kind === "answer" && row.sentBack !== true && /\n\s*\n/.test(row.text.trim());
 
 /** The work after `start` as one fold, or as several around what was said at length during it. */
 function foldedWork(work: readonly Row[], start: Row | undefined, ended: number | undefined): (Shown | Turn)[] {
@@ -583,11 +600,17 @@ function madeRow(key: string, things: Omit<Made, "kind" | "key">): Made[] {
 
 /** A file as the Worker's `formatSentFile` names it. */
 function namedFile(text: string | undefined): TimelineFile | undefined {
-	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(text ?? "");
-	const [, name, bytes, contentType, id] = sent ?? [];
+	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)(?: (\d+)×(\d+) px)?/.exec(text ?? "");
+	const [, name, bytes, contentType, id, width, height] = sent ?? [];
 	return name === undefined || contentType === undefined || id === undefined
 		? undefined
-		: { id, name, contentType, size: Number(bytes) };
+		: {
+				id,
+				name,
+				contentType,
+				size: Number(bytes),
+				...(width !== undefined && height !== undefined && { width: Number(width), height: Number(height) }),
+			};
 }
 
 /** What a finished `send_file` adds for a file it showed after another, from the Worker's `formatSentBefore`. */

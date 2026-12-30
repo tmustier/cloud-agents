@@ -42,7 +42,7 @@ import { Questions } from "./questions.tsx";
 import type { InProject } from "./sections.ts";
 import { hasShown } from "./shown.ts";
 import { poke, Sky } from "./sky.tsx";
-import { readSinceAsked, useBrief } from "./since-asked.ts";
+import { useBrief } from "./since-asked.ts";
 import type { Brief } from "./since-asked.ts";
 import { followSwipes, scrollsBack } from "./swipe.ts";
 
@@ -88,6 +88,7 @@ export function FocusView({
   problem,
   isShown,
   isReady,
+  onLook,
   dismiss,
   beginReply,
   refresh,
@@ -107,6 +108,8 @@ export function FocusView({
   isShown: boolean;
   /** Whether the agents were read. */
   isReady: boolean;
+  /** Told which card is looked at. */
+  onLook: (key: string | undefined) => void;
   /** Takes a card away until its agent says something new; without `isGone` it is back. */
   dismiss: (key: string, isGone?: boolean) => void;
   beginReply: BeginReply;
@@ -156,12 +159,8 @@ export function FocusView({
       settled: last.settled + Number(items.length < last.count),
     });
   }
-  const after = items[at + 1]?.agent;
-  useEffect(() => {
-    if (after !== undefined) {
-      void readSinceAsked(after);
-    }
-  }, [after]);
+  const looked = item?.key;
+  useEffect(() => onLook(looked), [onLook, looked]);
   const [pokes, setPokes] = useState(0);
   const isGlad = useGlad(last.settled + pokes);
   const isNarrow = useNarrow();
@@ -405,7 +404,7 @@ function useArriving(
 }
 
 const NOT_FROM =
-  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code, .hold-new, .flyer, [data-base-ui-swipe-ignore]";
 
 /**
  * Swipes to the card after this one, or back to the one before, from anywhere on the screen, as the card may still be on

@@ -27,6 +27,10 @@ export type ChromePage = {
     at?: number,
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
+  /** Has the page's scripts, styles and layout take this many times as long. */
+  slowDown: (times: number) => Promise<void>;
+  /** What Chrome counted of the page's work since it opened: https://chromedevtools.github.io/devtools-protocol/tot/Performance/ */
+  work: () => Promise<ReadonlyMap<string, number>>;
   picture: () => Promise<Buffer>;
   /**
    * What went wrong in the page so far, where it went, and which of its requests failed or still wait: an error can leave
@@ -174,7 +178,12 @@ function trouble(method: string, params: JsonObject): string | undefined {
  * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` runs before the
  * page's own scripts each time it loads, such as an answer to a request that the page makes at once.
  */
-export async function openInChrome(url: string, size: Size, first = ""): Promise<ChromePage> {
+export async function openInChrome(
+  url: string,
+  size: Size,
+  first = "",
+  isHurried = true,
+): Promise<ChromePage> {
   shared ??= startChrome();
   const browser = await shared;
   const { browserContextId } = await browser.send("Target.createBrowserContext");
@@ -223,7 +232,9 @@ export async function openInChrome(url: string, size: Size, first = ""): Promise
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: `${HURRIED};${first}` });
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `${isHurried ? HURRIED : ""};${first}`,
+  });
   await resize(size);
   await send("Page.navigate", { url });
   const run = async (expression: string): Promise<{ value: unknown }> => {
@@ -271,6 +282,19 @@ export async function openInChrome(url: string, size: Size, first = ""): Promise
       });
     },
     resize,
+    slowDown: async (times) => {
+      await send("Emulation.setCPUThrottlingRate", { rate: times });
+    },
+    work: async () => {
+      await send("Performance.enable");
+      const { metrics } = await send("Performance.getMetrics");
+      return new Map(
+        (Array.isArray(metrics) ? metrics.filter(isJsonObject) : []).map((one) => [
+          String(one["name"]),
+          Number(one["value"]),
+        ]),
+      );
+    },
     picture: async () => {
       const { data } = await send("Page.captureScreenshot");
       return Buffer.from(String(data), "base64");

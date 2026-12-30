@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { createServer as createWebServer } from "node:http";
@@ -5934,6 +5942,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows two recordings in their size before they are there, and plays them together without a browser's controls", async () => {
+    await onRunner("films", async (cwd) => {
+      for (const name of ["before", "after"]) {
+        copyFileSync(`scripts/preview-films/${name}.mp4`, join(cwd, `${name}.mp4`));
+      }
+      const id = await start(
+        `/send_file ${JSON.stringify({ path: "after.mp4", before: "before.mp4", note: "Typing" })}`,
+        { target: "runner:films", cwd },
+      );
+      await says(id, "assistant", "402×874 px");
+      const { until, press, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await until(
+          `(() => {
+            const films = [...document.querySelectorAll(".change .recording")];
+            return (
+              films.length === 2 &&
+              films.every((film) => {
+                const { width, height } = film.getBoundingClientRect();
+                return Math.abs(width / height - 402 / 874) < 0.02 && !film.querySelector("video").controls;
+              })
+            );
+          })()`,
+        );
+        await until(
+          `[...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
+        );
+        await press(".change .side:last-child .plays");
+        await until(
+          `[...document.querySelectorAll(".change .recording")].every(({ dataset }) => dataset.state === "playing")`,
+        );
+        await press(".change .side:first-child .plays");
+        await until(
+          `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
+        );
+      });
+    });
+  });
+
   it("loads a newer page as its reader comes back, unless they wrote something or press first", async () => {
     const { page, until, write, shows, during } = await openPage("/new?project=none");
     const comeBack = `(() => {
@@ -6074,6 +6121,60 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(said.some(({ text }) => String(text).includes("typo"))).toBe(false);
       await until(`!Object.keys(localStorage).some((name) => name.startsWith("unsent/"))`);
       expect((await page.run(`${BOX}.textContent`)).value).toBe("Half a thought");
+    });
+  });
+
+  it("reads an answer before its owner does, and sends the agent back once over what it lacks", async () => {
+    await worker.api("PUT", "/credentials/github", { type: "api_key", key: "t" });
+    const id = await start("The button is broken", { repo: "offline/site" });
+    await says(id, "assistant", "The cable was loose. I was asked: Say why it broke.");
+    const done = await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === id && row["unread"] === true),
+      WAIT,
+    );
+    const lines = await rows(`/agents/${id}/transcript`);
+    expect(lines.map(({ role }) => role)).toEqual([
+      "user",
+      "assistant",
+      "message (check:Second reader)",
+      "assistant",
+    ]);
+    const { json: kept } = await worker.api(
+      "GET",
+      `/agents/${id}/entries?through=${String(done["saidThrough"])}`,
+    );
+    const entries = isJsonObject(kept) && Array.isArray(kept["entries"]) ? kept["entries"] : [];
+    expect(entries.at(-1)).toMatchObject({ id: done["saidThrough"], role: "assistant" });
+    const elsewhere = await start("The door is broken", { repo: "offline/shop" });
+    const fine = await start("Paint the door", { repo: "offline/site" });
+    for (const [one, text] of [
+      [elsewhere, "The door is broken"],
+      [fine, "Paint the door"],
+    ] as const) {
+      await says(one, "assistant", `You said: ${text}`);
+      await vi.waitUntil(
+        async () => (await rows("/agents")).some((row) => row["id"] === one && row["unread"]),
+        WAIT,
+      );
+      expect(JSON.stringify(await rows(`/agents/${one}/transcript`))).not.toContain("source=check");
+    }
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector(".chat details.fold") !== null`);
+      const seen = async () =>
+        String((await page.run(`document.querySelector(".chat").innerText`)).value);
+      expect(await seen()).toContain("sent back once");
+      expect(await seen()).not.toContain("You said: The button is broken");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "check-folded.png"), await page.picture());
+      }
+      await page.run(`document.querySelector(".chat details.fold").open = true`);
+      await until(
+        `document.querySelector(".chat details.fold").innerText.includes("Second reader: Say why it broke.")`,
+      );
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "check-open.png"), await page.picture());
+      }
     });
   });
 

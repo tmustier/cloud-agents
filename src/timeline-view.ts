@@ -6,6 +6,7 @@ import type {
   JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
+import { checkerOf } from "./answer-check";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
 import { picturesOf, withoutSender } from "./pi-session/input";
@@ -157,6 +158,7 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       result.parts = withoutFiles(result.parts, files);
     }
   }
+  Object.assign(result, checkerOf(entry));
   if (
     result.parts.some(
       (part) =>

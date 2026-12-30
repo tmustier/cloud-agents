@@ -41,7 +41,8 @@ import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
 import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { addedSince } from "./archive";
-import { fileAnswer, noSuchPart, partOf } from "./downloads";
+import { fileAnswer, noSuchPart, partOf, pictureAnswer } from "./downloads";
+import { stillKey, stillOf } from "./stills";
 import { routeWebhook } from "./webhook-routing";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
@@ -1171,6 +1172,12 @@ async function answerApi(
             ? json({ error: "file missing from storage" }, 404)
             : livePageAnswer(await page.text());
         }
+        if (url.searchParams.get("as") === "still") {
+          const still = await stillOf(env, meta);
+          return still === undefined
+            ? json({ error: "no still of this file" }, 404)
+            : pictureAnswer(still, "image/jpeg");
+        }
         const part = partOf(request.headers.get("range"), meta.size);
         if (part === "none") {
           return noSuchPart(meta.size);
@@ -1186,7 +1193,7 @@ async function answerApi(
         if (removed === undefined) {
           return json({ error: "no such file" }, 404);
         }
-        await env.FILES.delete(removed.r2Key);
+        await env.FILES.delete([removed.r2Key, stillKey(removed.r2Key)]);
         return json({ deleted: removed.id });
       }
     }

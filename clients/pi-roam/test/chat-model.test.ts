@@ -407,6 +407,7 @@ it("keeps files, pictures and started agents out of the fold", () => {
 			"ui",
 			'Uploaded file "sydney.map.json" (99 bytes, application/vnd.cloud-agents.map+json). fileId=m-1\nPhotos: 1/1 places.',
 		),
+		...used(10, "send_file", 'Uploaded file "after.mp4" (7 bytes, video/mp4). fileId=v-1 402×874 px'),
 		said(4, "assistant", "Sent it."),
 		...used(5, "agent_start", 'Started child agent k-1 ("Kid", model m).', { task: "help", name: "Kid" }),
 		...read,
@@ -419,6 +420,7 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	assert.deepEqual(made.files, [
 		{ id: "f-1", name: "a (1).png", contentType: "image/png", size: 12, note: "The north entrance" },
 		{ id: "m-1", name: "sydney.map.json", contentType: "application/vnd.cloud-agents.map+json", size: 99 },
+		{ id: "v-1", name: "after.mp4", contentType: "video/mp4", size: 7, width: 402, height: 874 },
 	]);
 	assert.deepEqual(made.agents, [{ callId: "c5", name: "Kid" }]);
 	assert.deepEqual(made.pictures, [
@@ -427,6 +429,25 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	]);
 	const running = withTurns(rowsOf(entries.slice(0, -1), IDLE), true);
 	assert.deepEqual(kinds(running), ["message", "steps", "made", "answer", "steps", "made"]);
+});
+
+it("folds an answer that a second reader sent back into the turn of the one that came of it", () => {
+	const note =
+		"[source=check author=Second reader requester=check]\n\nSay why it broke.\n\nA second reader went over it.";
+	const entries: TimelineEntry[] = [
+		said(1, "user", "fix it"),
+		said(2, "assistant", "Fixed.\n\n**Checked:** the page."),
+		{ ...said(3, "user", note), source: "check", author: "Second reader" },
+		said(4, "assistant", "Fixed. The cache was stale."),
+	];
+	const rows = withTurns(rowsOf(entries, IDLE), false);
+	assert.deepEqual(kinds(rows), ["message", "turn", "answer"]);
+	const [, turn, answer] = rows;
+	assert.equal(answer?.kind === "answer" && answer.text, "Fixed. The cache was stale.");
+	const inside = turn?.kind === "turn" ? turn.rows : [];
+	assert.deepEqual(kinds(inside), ["answer", "event"]);
+	const [, event] = inside;
+	assert.deepEqual(event?.kind === "event" && [event.from, event.title], ["Second reader", "Say why it broke."]);
 });
 
 it("shows news as one line with its address, which starts a turn of its own", () => {

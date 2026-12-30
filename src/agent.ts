@@ -74,6 +74,7 @@ import {
 } from "./approvals";
 import type { ApprovalDecision, ApprovedCall } from "./approvals";
 import {
+  asksText,
   formatShown,
   namedIn,
   QUESTION_CLOSED,
@@ -92,6 +93,9 @@ import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
+import { pictureSize } from "./picture-size";
+import type { PictureSize } from "./picture-size";
+import { stillOf } from "./stills";
 import { parseMapView } from "./map-view";
 import type { PlaceEnrichQuery } from "./map-media";
 import {
@@ -145,6 +149,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
+import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
 import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
@@ -946,6 +951,22 @@ export class Agent extends DurableObject<Env> {
               .catch(() => {}),
           );
         this.registry.install(
+          answerCheck({
+            isDue: async (conversation) =>
+              conversation === ROOT_CONVERSATION_ID && (await this.#isCheckDue()),
+            read: async (signal) => {
+              showStep("Checking the answer");
+              return await this.#checkAnswer(signal);
+            },
+            onError: (error) => {
+              // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+              console.log(
+                JSON.stringify({ event: "answer_check_failed", error: formatError(error) }),
+              );
+            },
+          }),
+        );
+        this.registry.install(
           defineExtension({
             name: "cloud-agent",
             sections: [
@@ -1519,7 +1540,7 @@ export class Agent extends DurableObject<Env> {
     file: Pick<FileRecord, "name" | "contentType" | "note" | "partOf" | "targetAgentId"> & {
       bytes: Uint8Array;
     },
-  ): Promise<FileRecord> {
+  ): Promise<FileRecord & Partial<PictureSize>> {
     const owner = await this.#owner();
     const { bytes, ...named } = file;
     const r2Key = `files/${owner}/${id}`;
@@ -1538,7 +1559,10 @@ export class Agent extends DurableObject<Env> {
       createdAt: Date.now(),
     };
     await this.#controlFor(owner).registerFile(record);
-    return record;
+    if (file.contentType.startsWith("video/")) {
+      this.ctx.waitUntil(stillOf(this.env, record));
+    }
+    return { ...record, ...pictureSize(bytes, file.contentType) };
   }
 
   /** The files that the arguments of `ask_owner` name, by those names; the same file keeps its id when it is asked again. */
@@ -1571,14 +1595,20 @@ export class Agent extends DurableObject<Env> {
       if (problem !== undefined) {
         return new Error(problem);
       }
-      const { id, name, size } =
+      const { id, name, size, width, height }: Shown =
         sent ??
         (await this.#keepFile(self, await sameFileId(self, read), {
           bytes: read.bytes,
           name: read.name,
           contentType,
         }));
-      files.set(named, { id, name, contentType, size });
+      files.set(named, {
+        id,
+        name,
+        contentType,
+        size,
+        ...(width !== undefined && height !== undefined && { width, height }),
+      });
     }
     return files;
   }
@@ -5749,6 +5779,56 @@ export class Agent extends DurableObject<Env> {
     return answerText(message);
   }
 
+  async #isCheckDue(): Promise<boolean> {
+    const { kv } = this.ctx.storage;
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    return isChecked(
+      this.env.ANSWER_CHECK_REPOS,
+      record,
+      kv.get<Project>("project"),
+      kv.get<Asked>("asked"),
+      kv.get<number>("answerChecked"),
+    );
+  }
+
+  /** What a second reader, the agent's own model, sends it back with over the answer it just gave, once for each time it was woken. */
+  async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
+    const { kv } = this.ctx.storage;
+    const { answer } = await this.#lastSaid();
+    const asked = kv.get<Asked>("asked");
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (answer === undefined || asked === undefined || record === undefined) {
+      return undefined;
+    }
+    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const context = await readingOf(this.#entriesBack(), asksText(asks));
+    const model = this.#models.getModel(answer.message.provider, answer.message.model);
+    if (context === undefined || model === undefined || model.provider === ANTIGRAVITY) {
+      return undefined;
+    }
+    kv.put("answerChecked", asked.at);
+    const message = await this.#models.completeSimple(model, context, {
+      reasoning: "low",
+      cacheRetention: "none",
+      signal,
+    });
+    await this.#bookUsage(model, message.usage);
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
+      throw new Error(message.errorMessage ?? message.stopReason);
+    }
+    const gap = parseGap(answerText(message));
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "answer_checked",
+        agentId: record.id,
+        sentBack: gap !== undefined,
+        ms: message.durationMs,
+      }),
+    );
+    return gap === undefined ? undefined : noteOf(gap, record.owner, asks.length > 0);
+  }
+
   /** The model that says what `answer` came to: its maker's small one, or where none is known, as for the Antigravity CLI, the watchdog's. */
   async #judgeOf(answer: AssistantMessage, record: AgentRecord): Promise<typeof LUNA | undefined> {
     const small = judgeModelFor(answer);
@@ -6295,10 +6375,13 @@ function renderChildSignal(
 }
 
 function render(entry: EntryRecord): Array<TranscriptLine> {
+  const sender =
+    checkerOf(entry) ??
+    (entry.kind === "cloud.message" && isJsonObject(entry.data) ? entry.data : undefined);
   const header =
-    entry.kind === "cloud.message" && isJsonObject(entry.data)
-      ? `${String(entry.data["source"] ?? "user")}:${String(entry.data["author"] ?? "")}`
-      : undefined;
+    sender === undefined
+      ? undefined
+      : `${String(sender["source"] ?? "user")}:${String(sender["author"] ?? "")}`;
   return (entry.model ?? []).flatMap((message): Array<TranscriptLine> => {
     switch (message.role) {
       case "user": {

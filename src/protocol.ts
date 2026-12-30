@@ -24,6 +24,7 @@ export const MESSAGE_SOURCES = [
   "schedule",
   "webhook",
   "watchdog",
+  "check",
 ] as const;
 
 /** The id of the message that gives the agent `id` its first task. */
@@ -40,6 +41,9 @@ export type FileRef = {
   size: number;
   fromAgent?: string;
   note?: string;
+  /** Of a picture or a recording, in pixels. */
+  width?: number;
+  height?: number;
 };
 
 export type FileRecord = {
@@ -344,7 +348,9 @@ export function formatChildResultMessage(
 /** `send_file`'s answer. Clients read the file from it, so old transcripts keep this form. */
 export function formatSentFile(file: FileRef, toAgent?: string): string {
   const told = toAgent === undefined ? "" : ` (notified agent ${toAgent})`;
-  return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${told}`;
+  const across =
+    file.width === undefined || file.height === undefined ? "" : ` ${file.width}×${file.height} px`;
+  return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${across}${told}`;
 }
 
 /** Whether a file of `type` is a picture or a recording; undefined for anything else. */

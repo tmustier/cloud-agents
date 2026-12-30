@@ -1,4 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { checkerOf } from "./answer-check";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
@@ -88,7 +89,7 @@ export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "
   const toolCalls: Array<ToolCallRow> = [];
   for (const entry of entries) {
     const data = isJsonObject(entry.data) ? entry.data : {};
-    const sender = {
+    const sender = checkerOf(entry) ?? {
       source: typeof data["source"] === "string" ? data["source"] : null,
       author: typeof data["author"] === "string" ? data["author"] : null,
     };

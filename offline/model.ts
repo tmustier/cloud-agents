@@ -34,6 +34,7 @@ export async function answerModel(request: Request): Promise<Response> {
   const turn =
     observed(body["messages"]) ??
     judged(body["messages"]) ??
+    checked(body["messages"]) ??
     sorted(body["messages"]) ??
     told(body) ??
     nextTurn(body["messages"], body["tools"]);
@@ -118,6 +119,15 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   const first = /<first_message>\n([\s\S]*)\n<\/first_message>/.exec(asked)?.[1];
   const title = /^This is about (.+?)\./.exec(first ?? "")?.[1];
   return { text: JSON.stringify({ title, status: answer, needsAnswer, replies, stillOpen: true }) };
+}
+
+/** What a model that reads an answer before its owner does finds missing: why, where the owner asked for something broken. */
+function checked(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  if (!asked.includes("<answer_to_check>")) {
+    return undefined;
+  }
+  return { text: asked.includes("is broken") ? "GAP: Say why it broke." : "OK" };
 }
 
 /**
@@ -223,6 +233,10 @@ export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Tur
   const reply = /^\/reply (".*")$/m.exec(asked)?.[1];
   if (reply !== undefined) {
     return { text: String(JSON.parse(reply)) };
+  }
+  const gap = /^\[source=check [^\n]*\]\n+(.+)$/m.exec(asked)?.[1];
+  if (gap !== undefined) {
+    return { text: `The cable was loose. I was asked: ${gap}` };
   }
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };

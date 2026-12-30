@@ -41,7 +41,7 @@ import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
-import { BeforeAfter } from "./before-after.tsx";
+import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
@@ -61,7 +61,8 @@ import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
 import { NONE_ASKED, shownFor } from "./shown.ts";
 import type { AskedNow } from "./shown.ts";
-import { open, Pictures, PictureStrip, Recording } from "./pictures.tsx";
+import { open, Pictures, PictureStrip } from "./pictures.tsx";
+import { Recording } from "./recording.tsx";
 
 const DesktopShown = lazy(() =>
   import("./work-views.tsx").then((m) => ({ default: m.DesktopShown })),
@@ -364,7 +365,12 @@ function workedFor(turn: Turn): string {
   const { failed } = didOf(steps);
   const title =
     turn.ms === undefined || turn.ms < 1000 ? didWords(steps) : `Worked for ${spanWords(turn.ms)}`;
-  return failed > 0 ? `${title} · ${failed} failed` : title;
+  const isSentBack = turn.rows.some((row) => row.kind === "event" && row.within === true);
+  return [
+    title,
+    ...(failed > 0 ? [`${failed} failed`] : []),
+    ...(isSentBack ? ["sent back once"] : []),
+  ].join(" · ");
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -879,13 +885,15 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
   const others = files.filter((file) => !pictures.includes(file) && !recordings.includes(file));
   return (
     <>
-      <Pictures shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name }))} />
+      <Pictures
+        shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name, size: sizeIn(file) }))}
+      />
       {pictures.map((file) => (
         <FileNote key={file.id} file={file} named={pictures.length > 1} />
       ))}
       {recordings.map((file) => (
         <Fragment key={file.id}>
-          <Recording src={urlOf(file)} label={file.name} />
+          <Recording src={urlOf(file)} label={file.name} weight={file.size} size={sizeIn(file)} />
           <FileNote file={file} />
         </Fragment>
       ))}

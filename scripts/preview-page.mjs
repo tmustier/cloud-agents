@@ -1,6 +1,8 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
+// PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
+// PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,6 +11,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
+import { partOf } from "../src/downloads.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
 import { sinceAsked } from "../src/since-asked.ts";
@@ -20,7 +23,8 @@ const port = Number(process.argv[2] ?? 4173);
 const folder = join(tmpdir(), `cloud-agents-page-${port}`);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
-execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
+const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
+execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir", ...readable], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
   stdio: "inherit",
@@ -120,6 +124,13 @@ const READERS = Array.from({ length: 337 }, (_, at) => {
       landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
     }),
   });
+});
+
+/** A recording of 402 by 874, and the still that Cloudflare would cut from it. */
+const film = (name) => ({
+  type: "video/mp4",
+  body: readFileSync(join(import.meta.dirname, "preview-films", `${name}.mp4`)),
+  still: readFileSync(join(import.meta.dirname, "preview-films", `${name}.jpg`)),
 });
 
 const only = process.env.PREVIEW_ONLY?.split(",");
@@ -270,6 +281,12 @@ const agents = [
         pick: "Release them",
       },
     ],
+  }),
+  agent("films", "Message box above the keyboard", 7 * MINUTE, {
+    repo: APP,
+    unread: true,
+    saidThrough: 4,
+    activity: "The message box stays above the keyboard",
   }),
   agent("failed", "Upgrade the map library", 25 * MINUTE, {
     repo: APP,
@@ -793,6 +810,8 @@ const chart = (paper, ink, bar) => ({
 });
 
 const PREVIEW_FILES = new Map([
+  ["film-before", film("before")],
+  ["film-after", film("after")],
   ["charts-light", chart("#ffffff", "#c4c8d4", "#4d7cff")],
   ["charts-dark", chart("#181a30", "#f3e9e2", "#8fb0ff")],
   [
@@ -1326,6 +1345,30 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
     ];
   }
+  if (id === "films") {
+    const sized = (name) => `${sentAs(`film-${name}`, `${name}.mp4`, "video/mp4")} 402×874 px`;
+    return [
+      said(1, "The keyboard covers the message box when I type.", start, {
+        files: [
+          {
+            id: "film-before",
+            name: "ScreenRecording.mp4",
+            contentType: "video/mp4",
+            size: 25_596,
+          },
+        ],
+      }),
+      calls(2, "sent", "send_file", { path: "after.mp4" }, start + 2 * MINUTE),
+      results(
+        3,
+        "sent",
+        "send_file",
+        `${sized("after")}\nBefore it: ${sized("before")}\nShown before and after: Typing a message on an iPhone`,
+        start + 2 * MINUTE,
+      ),
+      answered(4, "The box now stays above the keyboard while you type.", updatedAt),
+    ];
+  }
   if (id === "merged") {
     const steps = Array.from({ length: 30 }, (_, step) => [
       calls(8 + step * 2, `look-${step}`, "bash", { command: "npm test" }, start + 3 * MINUTE),
@@ -1539,6 +1582,44 @@ const queuedByAgent = new Map([
   ],
 ]);
 let nextQueuedId = 1;
+const many = Number(process.env.PREVIEW_MANY ?? 0);
+/** As in a list of its owner's: a third is archived, and most others were started by a few that hand out work. */
+if (many > 0) {
+  agents.push(agent("long", "A long chat", 2 * MINUTE, { repo: APP }));
+  for (let at = 0; agents.length < many; at++) {
+    const name = `${TOWNS[at % TOWNS.length]} ${at}`;
+    agents.push(
+      agent(`many-${at}`, name, (at + 1) * 7 * MINUTE, {
+        activity: FOUND[at % FOUND.length],
+        ...(at % 12 !== 0 && { parentId: `many-${at - (at % 60)}`, requestId: `start:many:${at}` }),
+        ...(at < 34 && { status: "running" }),
+        ...(at >= 34 && at % 3 === 1 && { archivedAt: now - at * MINUTE }),
+      }),
+    );
+  }
+}
+let timesRead = 0;
+const goOn = () => {
+  timesRead += 1;
+  for (const one of agents) {
+    if (one.id.startsWith("many-") && one.status === "running") {
+      Object.assign(one, { updatedAt: Date.now(), activity: `Reading page ${timesRead}` });
+    }
+  }
+};
+/** A few hundred steps with answers between them, as after a day's work. */
+const longChat = (at) =>
+  Array.from({ length: 60 }, (_, turn) => [
+    said(0, `And what about ${TOWNS[turn % TOWNS.length]}?`, at),
+    ...[0, 1, 2, 3].flatMap((step) => [
+      calls(0, `long-${turn}-${step}`, "bash", { command: `rg -n rain logs/${turn}-${step}` }, at),
+      results(0, `long-${turn}-${step}`, "bash", "14 mm at noon\n".repeat(30), at),
+    ]),
+    answered(0, REPORT, at),
+  ])
+    .flat()
+    .map((entry, index) => ({ ...entry, id: index + 1 }));
+
 /** Entries are numbered from 1. */
 const withEnd = (one) => ({
   ...one,
@@ -1561,7 +1642,7 @@ const live = (id) => ({
 });
 const entriesOf = (one) => {
   if (!chats.has(one.id)) {
-    chats.set(one.id, chatOf(one));
+    chats.set(one.id, one.id === "long" ? longChat(one.updatedAt) : chatOf(one));
   }
   return chats.get(one.id);
 };
@@ -1603,6 +1684,27 @@ function stopWork(one, status) {
   }
 }
 
+const BIT = 12;
+const BIT_MS = 50;
+function answerInBits(one) {
+  const whole = `${REPORT}\n\n`.repeat(2);
+  const part = { type: "text", text: "" };
+  tell(one.id, { type: "update", entries: [], live: { ...live(one.id), partial: [part] } });
+  let written = 0;
+  const timer = setInterval(() => {
+    if (written < whole.length) {
+      const text = whole.slice(written, written + BIT);
+      written += BIT;
+      tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+      return;
+    }
+    clearInterval(timer);
+    one.status = "idle";
+    add(one, (id) => answered(id, whole, Date.now()));
+  }, BIT_MS);
+  replies.set(one.id, timer);
+}
+
 /** The agent works for three seconds, then asks something. */
 function hear(one, text) {
   Object.assign(one, {
@@ -1615,6 +1717,10 @@ function hear(one, text) {
   });
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
   add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
+  if (one.id === "long") {
+    answerInBits(one);
+    return;
+  }
   replies.set(
     one.id,
     setTimeout(() => {
@@ -2534,6 +2640,7 @@ async function answer(method, path, body, query) {
     return ofSettings;
   }
   if (kind === "list") {
+    goOn();
     return { agents: agents.map(withEnd), approvals };
   }
   if (kind === "approvals") {
@@ -2720,8 +2827,23 @@ const serve = async (request, response) => {
     const previewFileId = /^\/files\/([\w-]+)$/.exec(path)?.[1];
     const previewFile = previewFileId === undefined ? undefined : PREVIEW_FILES.get(previewFileId);
     if (previewFile !== undefined && request.method === "GET") {
-      response.writeHead(200, { "content-type": previewFile.type, "cache-control": "no-store" });
-      response.end(previewFile.body);
+      const { type, body: whole, still } = previewFile;
+      if (searchParams.get("as") === "still") {
+        response.writeHead(still === undefined ? 404 : 200, { "content-type": "image/jpeg" });
+        response.end(still);
+        return;
+      }
+      const part = partOf(request.headers.range ?? null, whole.length);
+      const isPart = typeof part === "object";
+      response.writeHead(isPart ? 206 : 200, {
+        "content-type": type,
+        "cache-control": "no-store",
+        ...(isPart && {
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${part.offset}-${part.offset + part.length - 1}/${whole.length}`,
+        }),
+      });
+      response.end(isPart ? whole.subarray(part.offset, part.offset + part.length) : whole);
       return;
     }
     const read = /^\/agents\/([\w-]+)\/snapshot$/.exec(path)?.[1];

@@ -45,7 +45,7 @@ stateDiagram-v2
 | **Before and after** | a `send_file` call with `before` has finished (its result ends "Before it: Uploaded file … / Shown before and after: *what*"); also old conversations' `show_change` calls | A caption (the call's `note`, with runs of white space made single spaces), then two halves labelled "Before" and "After" in 13 px grey. Each half is a picture (a button; bordered, corners rounded, at most 480 px high) or a recording. The pair is at most 960 px wide. |
 | **Tool pictures** | any tool result that carried pictures: a `read` of an image file, a screenshot a tool returned | A single low strip: each picture scaled to 96 px high (a 1280×800 screenshot is 152×96), in one row that scrolls sideways however many there are. A picture more than 1.875 times as wide as high is cut at its sides to 180 px; a tall one is not cut and becomes a sliver (a 1280×5000 full-page capture would be 25 px wide; from the style sheet, not seen). No caption, no tool name, no time. |
 | **Sent pictures** | a finished `send_file` without `before` whose type is `image/…` | A grid of pictures at reading size (one picture: about 290 px wide on a wide page, the column's width on a phone). |
-| **Sent recordings** | the same, type `video/…` | A player with the browser's controls, muted, showing its first frame; at most 640 px wide and 480 px high. |
+| **Sent recordings** | the same, type `video/…` | A player of the page's own, muted: a still of its first frame with a play button, and while it plays only a line that says how far it is. At most 640 px wide and 480 px high. The still is cut by Cloudflare when the recording is sent, or when one is first looked at (`src/stills.ts`); without one, such as on a test copy, the browser draws the first frame where it does so by itself. |
 | **Live page** | HTML sent by the agent | The page itself, sized to its contents. A selection can put a chip in the message box. |
 | **Map** | a native map view from `ui` or an older map call | Places, pins and optional photos, filters and routes. A newer version can replace the expanded view with an “Updated below” line. |
 | **The desktop** | `ui` with kind `desktop` | The agent’s screen as it was at the call, with its time and the agent’s note. While the agent works, the newest one in sight is live. A press opens the Desktop. A member sees the picture only. |
@@ -57,7 +57,7 @@ Inside one made row the order is fixed by kind, not by when things were made: ev
 
 **The shape of a pair.** A pair is laid out by the shape of its pictures: a *strip* (at least three times as wide as high) is always one above the other; *wide* (wider than high) is side by side on a wide page and one above the other on a narrow one; *tall* is always side by side. The shape is unknown until a picture has loaded, and starts as tall; each picture that loads sets it, so the last to load decides. Seen: an 800×600 pair side by side at 1440 px and stacked at 390 px; a 1500×300 pair stacked at both; a 390×844 pair side by side at both.
 
-**Recordings in a pair** play together: starting one starts the other from the same moment, pausing one pauses the other (unless it had ended). Seen: both at 1.5 s after starting "Before"; both paused at 2.0 s after pausing "After". A recording outside a pair plays alone. All recordings are muted.
+**Recordings in a pair** play together: starting one starts the other from the same moment, pausing one pauses the other (unless it had ended), and dragging along the line of one moves both. The button in the corner of a paused one opens the browser's own player over the whole screen, with sound. Seen: both at 1.5 s after starting "Before"; both paused at 2.0 s after pausing "After". A recording outside a pair plays alone. All recordings are muted.
 
 **Notes.** A note on a single sent file, picture, recording or live page appears with it, even after the work folds. [A file with its note](../pictures/current/file-note.png), from the offline Worker. A before-and-after pair retains its own joint caption. A tool screenshot does not gain a caption by inference. A file sent to another agent (`toAgent`) shows in the sender's made row like any other; the receiving agent's conversation gets a message bubble from the sender, "Sent file "*name*": *note*", with the file inside it. Nothing is de-duplicated: a file sent twice shows twice.
 
@@ -134,7 +134,7 @@ Source: `web/chat-rows.tsx` (`Brought`, `Files`, `Said`), `src/timeline-view.ts`
 | --- | --- |
 | A file card (the agent's or a person's) | Press the name: the browser downloads it under that name. |
 | A picture | Open it, then "Download" in the viewer. |
-| A recording | Only through the browser's own player menu. |
+| A recording | Only through the browser's own player menu, over the whole screen. |
 | A tool picture | The viewer; the file is called "Picture". |
 
 Files are read from `/api/files/<id>`; for a member reading someone else's agent, by way of that agent. Tool pictures are read from the entry that carried them. Files are never deleted. There is no place that lists every file an agent has sent: a file from an old turn is found by scrolling to that turn (or loading earlier pages until it appears).
@@ -157,7 +157,7 @@ Source: `web/api.ts` (`fileUrl`, `imageUrl`), `web/chat-rows.tsx` (`useFileUrl`)
 | --- | --- | --- |
 | Stop | No effect. | Files sent so far stay. A `send_file` cut off makes nothing. A started child keeps working after a run-only Stop and its line keeps its spinner (seen). An `agent_start` cut off before its result is dropped from the row. |
 | Sending another message meanwhile | No effect on existing rows. | If the agent takes it mid-turn, the turn splits ([transcript.md](transcript.md#folding)): things made before the message are gathered into the first half's row. |
-| Going elsewhere in the page | The viewer closes; recordings stop. Coming back, pictures load again. | The same. |
+| Going elsewhere in the page | The viewer closes; recordings stop. Coming back, pictures load again, except those the page still has in memory (`web/media.ts`): what the first three cards in Focus show is read ahead. | The same. |
 | The agent finishes, asks or fails while the owner is in the middle of this | Not applicable. | The turn folds: rows the reader was looking at move and merge into one; a recording that was playing is re-created and stops (inference from the row being re-made; not tried). An open viewer stays open (it is outside the rows). |
 | An approval or another agent's question arrives | No effect. | No effect. |
 | The agent is woken by something else | A new turn starts below; existing rows do not move. | As "sending another message". |
