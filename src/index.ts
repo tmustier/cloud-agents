@@ -1584,7 +1584,10 @@ async function answerApi(
         }
         if (request.method === "PUT") {
           if (agentRecord.sandboxProvider === "e2b") {
-            return json({ error: "E2B is offline and cannot route network requests" }, 409);
+            return json(
+              { error: "E2B cannot route network requests through a paired runner" },
+              409,
+            );
           }
           const route = networkRoute((await readJsonObject(request))?.["route"]);
           return route

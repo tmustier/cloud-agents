@@ -350,37 +350,49 @@ export function problemOf(error: unknown): Problem {
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
 }
 
-/**
- * What `read` answers, read again when it changes and when the page shows again; the last answer stays until then, and
- * what is `stored` from an earlier visit until the first.
- */
+/** Reads once and when the page shows again, keeping the last answer or what was stored until then. */
 export function useRead<T>(read: () => Promise<T>, stored?: () => T | undefined) {
+  return useReadFor(undefined, read, stored);
+}
+
+/** Reads again when the resource `key` changes. A new closure for the same key does not start a request. */
+export function useReadFor<T>(
+  key: string | number | undefined,
+  read: () => Promise<T>,
+  stored?: () => T | undefined,
+) {
   const [found, setFound] = useState<{ value: T } | undefined>(() => {
     const value = stored?.();
     return value === undefined ? undefined : { value };
   });
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(read);
+  useEffect(() => {
+    latest.current = read;
+  }, [read]);
+  const request = useRef(0);
   const refresh = useCallback(async () => {
-    const asked = latest.current;
+    const mine = ++request.current;
     try {
-      const value = await asked();
-      if (latest.current === asked) {
+      const value = await latest.current();
+      if (request.current === mine) {
         setFound({ value });
         setProblem(undefined);
       }
     } catch (error) {
-      if (latest.current === asked) {
+      if (request.current === mine) {
         setProblem(problemOf(error));
       }
     }
   }, []);
   useShown(() => void refresh());
   useEffect(() => {
-    latest.current = read;
     const first = setTimeout(() => void refresh());
-    return () => clearTimeout(first);
-  }, [read, refresh]);
+    return () => {
+      clearTimeout(first);
+      request.current += 1;
+    };
+  }, [key, refresh]);
   return { value: found?.value, problem, refresh };
 }
 

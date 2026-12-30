@@ -1,7 +1,9 @@
+import { GuestNetwork } from "./guest-network";
+import { E2B_BOOTSTRAP } from "./e2b-bootstrap";
 import { e2bExec } from "./e2b-process";
 import type { E2bCall } from "./e2b-api";
 import { parseJsonObject } from "./parse";
-import { IMAGE, READY } from "./sandbox-machine";
+import { IMAGE, READY, CA } from "./sandbox-machine";
 import type { MachineNetwork, ProcessOptions, SandboxMachine } from "./sandbox-machine";
 import { E2B_UNSUPPORTED } from "./sandbox-provider";
 import zstd from "./e2b-zstd.py?raw";
@@ -12,6 +14,7 @@ type E2bOptions = {
   save: (lease: E2bLease | undefined) => void;
   call: (call: E2bCall) => Promise<Response>;
   daemon: () => Promise<Response>;
+  proxy?: boolean;
 };
 
 // agent-default (not a user rule): 2026-12-30 — renew the crash backstop from the durable idle check, not every command.
@@ -21,14 +24,30 @@ const RENEW_BEFORE_MS = (LEASE_SECONDS * 1000) / 2;
 export class E2bMachine implements SandboxMachine {
   readonly instance = "e2b";
   readonly image = "e2b/base";
-  readonly network = "offline";
+  #proxy?: GuestNetwork;
+  readonly network: "proxy" | "offline";
+  readonly builtInSkills = false;
+  readonly antigravity = false;
   readonly desktop = false;
-  readonly shellEnv = { HOME: "/root", LANG: "C.UTF-8" };
+  get shellEnv(): SandboxMachine["shellEnv"] {
+    const root = { HOME: "/root", LANG: "C.UTF-8" };
+    if (this.network === "offline") {
+      return root;
+    }
+    return {
+      ...root,
+      ...proxyEnv,
+      BASH_ENV: "/run/agent-environment",
+      GH_TOKEN: "added-by-egress",
+      GIT_TERMINAL_PROMPT: "0",
+    };
+  }
   readonly #options: E2bOptions;
   #lease: E2bLease | undefined;
   #rate = 0;
   constructor(options: E2bOptions) {
     this.#options = options;
+    this.network = options.proxy ? "proxy" : "offline";
     this.#lease = options.load();
     if (this.#lease) {
       this.#rate = hourly(this.#lease);
@@ -50,9 +69,26 @@ export class E2bMachine implements SandboxMachine {
     }
     this.#options.save(lease);
   }
-  async configure({ routed, allowedDomains }: MachineNetwork) {
-    if (routed || allowedDomains !== undefined) {
+  async configure({ egress, routed, allowedDomains }: MachineNetwork) {
+    if (routed || (this.network === "offline" && allowedDomains !== undefined)) {
       throw new Error(E2B_UNSUPPORTED);
+    }
+    if (this.network === "proxy") {
+      this.#proxy ??= new GuestNetwork(async (id) => {
+        const binding = egress();
+        if (!binding.guestTunnel) {
+          throw new Error("This Worker cannot tunnel a guest network");
+        }
+        return binding.guestTunnel({ provider: "e2b", id });
+      });
+    }
+  }
+  async ensureNetwork() {
+    if (this.#lease && this.running && this.network === "proxy") {
+      if (!this.#proxy) {
+        throw new Error("Guest network not configured");
+      }
+      await this.#proxy.ensure(this.#lease.id);
     }
   }
   async start(): Promise<"fresh" | "resumed"> {
@@ -78,7 +114,7 @@ export class E2bMachine implements SandboxMachine {
       if (!daemon.ok || !daemon.body) {
         throw new Error("Missing Linux pi-env daemon");
       }
-      const install = await this.exec(
+      const install = await this.#process(
         [
           "sh",
           "-ec",
@@ -91,6 +127,7 @@ ${zstd}
 PY
 chmod +x /usr/local/bin/zstd
 fi
+${this.network === "proxy" ? E2B_BOOTSTRAP : ""}
 printf '%s' '${this.image}' > ${IMAGE}
 touch ${READY}`,
         ],
@@ -107,6 +144,12 @@ touch ${READY}`,
     }
   }
   async exec(argv: Array<string>, options?: ProcessOptions) {
+    return this.#process(
+      argv,
+      this.network === "proxy" ? { ...options, env: { ...proxyEnv, ...options?.env } } : options,
+    );
+  }
+  async #process(argv: Array<string>, options?: ProcessOptions) {
     const lease = this.#lease;
     if (!lease || !this.running) {
       throw new Error("The E2B sandbox is asleep");
@@ -139,6 +182,7 @@ touch ${READY}`,
     }
   }
   async pause() {
+    await this.#proxy?.disconnect();
     const lease = this.#lease;
     if (lease) {
       const response = await this.#options.call({ action: "pause", id: lease.id });
@@ -146,6 +190,7 @@ touch ${READY}`,
     }
   }
   async destroy() {
+    await this.#proxy?.disconnect();
     if (this.#lease) {
       await this.#options.call({ action: "remove", id: this.#lease.id });
       this.#keep(undefined);
@@ -160,3 +205,21 @@ touch ${READY}`,
 function hourly({ cpu, memory }: E2bLease) {
   return cpu * 0.0504 + (memory / 1024) * 0.0162;
 }
+
+// agent-default (not a user rule): 2026-12-30 — the guest proxy listens on loopback; local services stay local.
+const proxy = "http://127.0.0.1:18443";
+const local = "localhost,127.0.0.1,::1";
+const proxyEnv = {
+  HTTP_PROXY: proxy,
+  HTTPS_PROXY: proxy,
+  http_proxy: proxy,
+  https_proxy: proxy,
+  NO_PROXY: local,
+  no_proxy: local,
+  NODE_EXTRA_CA_CERTS: CA,
+  NODE_USE_ENV_PROXY: "1",
+  SSL_CERT_FILE: CA,
+  GIT_SSL_CAINFO: CA,
+  REQUESTS_CA_BUNDLE: CA,
+  CURL_CA_BUNDLE: CA,
+};

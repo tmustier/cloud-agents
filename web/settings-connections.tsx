@@ -1,5 +1,5 @@
 import { ButtonLink } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
@@ -16,7 +16,7 @@ import {
   ServerForm,
 } from "./connector-forms.tsx";
 import { isListed } from "./connector-rows.ts";
-import { go, useAction, useRead } from "./hooks.ts";
+import { go, useAction, useReadFor } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { GitHub } from "./settings-keys.tsx";
 import { Act, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
@@ -437,7 +437,7 @@ function Sender({
 
 /** The accounts one connection reaches, and signing in to one more. */
 function Accounts({ id, title }: { id: string; title: string }) {
-  const { value: accounts, problem, refresh } = useRead(useCallback(() => api.accounts(id), [id]));
+  const { value: accounts, problem, refresh } = useReadFor(id, () => api.accounts(id));
   const [added, setAdded] = useState<{ link: string; beside: number }>();
   const link = added !== undefined && accounts?.length === added.beside ? added.link : undefined;
   return (

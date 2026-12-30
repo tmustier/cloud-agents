@@ -1,0 +1,380 @@
+import { isFromBrowser } from "./egress-policy";
+import { parseJsonObject } from "./parse";
+
+const DATA = 256 * 1024;
+const BATCH = 1024 * 1024;
+const HEADER = 9;
+
+async function* frames(input: ReadableStreamDefaultReader<Uint8Array>) {
+  const header = Buffer.alloc(HEADER);
+  let target = header;
+  let filled = 0;
+  while (true) {
+    const { done, value } = await input.read();
+    if (done) {
+      if (filled || target !== header) {
+        throw new Error("Truncated guest frame");
+      }
+      return;
+    }
+    for (let offset = 0; offset < value.length;) {
+      const n = Math.min(value.length - offset, target.length - filled);
+      target.set(value.subarray(offset, offset + n), filled);
+      filled += n;
+      offset += n;
+      if (filled !== target.length) {
+        break;
+      }
+      filled = 0;
+      const id = header.readUInt32BE(4);
+      const type = header.toString("latin1", 8);
+      if (target === header) {
+        const size = header.readUInt32BE() - 5;
+        const max = type === "Q" ? BATCH - HEADER : type === "D" ? DATA : 0;
+        if (
+          !["Y", "Q", "D", "E", "X"].includes(type) ||
+          size < 0 ||
+          size > max ||
+          (id === 0) !== (type === "Y")
+        ) {
+          throw new Error("Invalid guest frame");
+        }
+        target = Buffer.alloc(size);
+        if (size) {
+          continue;
+        }
+      }
+      yield { id, type, payload: target };
+      target = header;
+    }
+  }
+}
+
+function batches(writer: WritableStreamDefaultWriter<Uint8Array>, fail: (error: unknown) => void) {
+  const pending = Buffer.alloc(BATCH);
+  let size = 0;
+  let flushing: Promise<void> | undefined;
+  async function flush() {
+    // Each envd write costs a full HTTP round trip. Collect frames until the next I/O turn.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    if (size) {
+      const bytes = Buffer.from(pending.subarray(0, size));
+      size = 0;
+      await writer.write(bytes);
+    }
+    flushing = size ? flush().catch(fail) : undefined;
+  }
+  return async (
+    id: number,
+    type: "H" | "D" | "X" | "E",
+    signal: AbortSignal,
+    payload?: Uint8Array,
+  ) => {
+    const length = HEADER + (payload?.length ?? 0);
+    if (length > BATCH) {
+      throw new Error("Oversized guest response header");
+    }
+    while (size + length > BATCH) {
+      if (signal.aborted) {
+        return;
+      }
+      await flushing;
+    }
+    if (signal.aborted) {
+      return;
+    }
+    pending.writeUInt32BE(length - 4, size);
+    pending.writeUInt32BE(id, size + 4);
+    pending[size + 8] = type.charCodeAt(0);
+    if (payload) {
+      pending.set(payload, size + HEADER);
+    }
+    size += length;
+    flushing ??= flush().catch(fail);
+  };
+}
+
+function strip(headers: Headers) {
+  const connection = headers.get("connection")?.split(",") ?? [];
+  for (const key of [
+    "connection",
+    "proxy-connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "content-length",
+    ...connection,
+  ]) {
+    if (key.trim()) {
+      headers.delete(key.trim());
+    }
+  }
+}
+
+function requestHead(payload: Uint8Array) {
+  const {
+    url,
+    method,
+    headers: fields,
+    body,
+  } = parseJsonObject(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(payload));
+  if (
+    typeof url !== "string" ||
+    typeof method !== "string" ||
+    !Array.isArray(fields) ||
+    typeof body !== "boolean"
+  ) {
+    throw new Error("Invalid guest request");
+  }
+  const destination = new URL(url);
+  if (
+    !["http:", "https:"].includes(destination.protocol) ||
+    destination.username ||
+    destination.password ||
+    /^(connect|trace|track)$/i.test(method)
+  ) {
+    throw new Error("Invalid guest destination or method");
+  }
+  const headers = new Headers();
+  for (const field of fields) {
+    if (
+      !Array.isArray(field) ||
+      field.length !== 2 ||
+      typeof field[0] !== "string" ||
+      typeof field[1] !== "string"
+    ) {
+      throw new Error("Invalid guest header");
+    }
+    headers.append(field[0], field[1]);
+  }
+  const browser = isFromBrowser(headers);
+  strip(headers);
+  if (browser && !isFromBrowser(headers)) {
+    throw new Error("Invalid guest browser headers");
+  }
+  for (const key of [
+    "host",
+    "expect",
+    "x-browser-connect",
+    "x-agent-id",
+    "x-runner-id",
+    "x-runner-owner",
+    "x-host",
+    "x-port",
+  ]) {
+    headers.delete(key);
+  }
+  return { destination, method, headers, body };
+}
+
+function responseHead(response: Response) {
+  const headers = new Headers(response.headers);
+  strip(headers);
+  headers.delete("content-encoding");
+  const cookies = headers.getSetCookie();
+  headers.delete("set-cookie");
+  return Buffer.from(
+    JSON.stringify({
+      status: response.status,
+      headers: [...headers, ...cookies.map((value) => ["set-cookie", value])],
+    }),
+  );
+}
+
+function upload() {
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  let resume: (() => void) | undefined;
+  let ended = false;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(sink) {
+        controller = sink;
+      },
+      pull() {
+        resume?.();
+      },
+      cancel() {
+        ended = true;
+        resume?.();
+      },
+    },
+    { highWaterMark: DATA, size: (chunk) => Math.max(1, chunk.length) },
+  );
+  return {
+    stream,
+    async write(bytes: Uint8Array) {
+      if (!ended && (controller.desiredSize ?? 0) <= 0) {
+        await new Promise<void>((resolve) => {
+          resume = resolve;
+        });
+      }
+      if (!ended) {
+        controller.enqueue(bytes);
+      }
+    },
+    end() {
+      if (!ended) {
+        controller.close();
+      }
+      ended = true;
+    },
+    stop() {
+      if (!ended) {
+        controller.error(new Error("Guest request stopped"));
+      }
+      ended = true;
+      resume?.();
+    },
+  };
+}
+
+type Exchange = { abort: AbortController; upload?: ReturnType<typeof upload>; ended?: boolean };
+
+export function guestTunnel(
+  input: ReadableStream<Uint8Array>,
+  output: WritableStream<Uint8Array>,
+  send: (request: Request) => Promise<Response>,
+) {
+  const ready = Promise.withResolvers<void>();
+  const reader = input.getReader();
+  const writer = output.getWriter();
+  const active = new Map<number, Exchange>();
+  const disconnected = new AbortController();
+  let eof = false;
+  function stop(id: number) {
+    const exchange = active.get(id);
+    active.delete(id);
+    exchange?.abort.abort();
+    exchange?.upload?.stop();
+  }
+  function fail(error: unknown) {
+    if (disconnected.signal.aborted) {
+      return;
+    }
+    disconnected.abort(error);
+    for (const id of active.keys()) {
+      stop(id);
+    }
+    void reader.cancel(error).catch(fail);
+    void writer.abort(error).catch(fail);
+  }
+  const reply = batches(writer, fail);
+  async function serve(id: number, payload: Uint8Array, exchange: Exchange) {
+    const { signal } = exchange.abort;
+    try {
+      const { destination, method, headers, body } = requestHead(payload);
+      if (body) {
+        exchange.upload = upload();
+      }
+      const init = {
+        method,
+        headers,
+        body: exchange.upload?.stream,
+        duplex: "half",
+        redirect: "manual" as const,
+        signal,
+      };
+      const response = await send(new Request(destination, init));
+      const stream: ReadableStreamDefaultReader<Uint8Array> | undefined =
+        response.body?.getReader();
+      const cancel = () => {
+        void stream?.cancel().catch(() => exchange.abort.abort());
+      };
+      if (signal.aborted) {
+        cancel();
+        return;
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      await reply(id, "H", signal, responseHead(response));
+      if (stream) {
+        while (true) {
+          const { done, value } = await stream.read();
+          if (done) {
+            break;
+          }
+          for (let offset = 0; offset < value.length; offset += DATA) {
+            await reply(id, "D", signal, value.subarray(offset, offset + DATA));
+          }
+        }
+      }
+      await reply(id, "E", signal);
+      signal.removeEventListener("abort", cancel);
+      if (active.get(id) === exchange) {
+        active.delete(id);
+        exchange.upload?.stop();
+      }
+    } catch {
+      if (!signal.aborted) {
+        await reply(id, "X", signal);
+      }
+    } finally {
+      if (active.get(id) === exchange) {
+        stop(id);
+      }
+    }
+  }
+  async function run() {
+    let listening = false;
+    try {
+      for await (const { id, type, payload } of frames(reader)) {
+        if (!listening) {
+          if (type !== "Y") {
+            throw new Error("Missing guest handshake");
+          }
+          listening = true;
+          ready.resolve();
+          continue;
+        }
+        const exchange = active.get(id);
+        if (type === "Y" || (type === "Q" && exchange)) {
+          throw new Error("Duplicate guest frame");
+        }
+        if (type === "Q") {
+          const next = { abort: new AbortController() };
+          active.set(id, next);
+          void serve(id, payload, next).catch(fail);
+        } else if (type === "X") {
+          stop(id);
+        } else if (exchange) {
+          if (exchange.ended || (type === "D" && !exchange.upload)) {
+            throw new Error("Unexpected guest body frame");
+          }
+          if (type === "D") {
+            if (!eof) {
+              await exchange.upload?.write(payload);
+            }
+          } else {
+            exchange.ended = true;
+            exchange.upload?.end();
+          }
+        }
+      }
+      disconnected.signal.throwIfAborted();
+      if (!listening) {
+        throw new Error("Guest disconnected before handshake");
+      }
+      for (const id of active.keys()) {
+        stop(id);
+      }
+      await writer.close();
+    } catch (error) {
+      fail(error);
+      ready.reject(error);
+      throw error;
+    }
+  }
+  void writer.closed.catch(fail);
+  void reader.closed.then(() => {
+    eof = true;
+    for (const exchange of active.values()) {
+      exchange.upload?.stop();
+    }
+  }, fail);
+  return { ready: ready.promise, closed: run() };
+}

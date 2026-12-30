@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Run with python3 test/guest-proxy.py; requires curl, Git and OpenSSL."""
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import socket
+from urllib.parse import urlsplit
+
+
+source = (Path(__file__).parents[1] / 'src/guest-proxy.py').read_text()
+with socket.socket() as sock:
+    sock.bind(('127.0.0.1', 0))
+    port = sock.getsockname()[1]
+proxy = f'http://127.0.0.1:{port}'
+
+
+def start():
+    process = subprocess.Popen([sys.executable, '-I', '-c', source], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, cwd=root)
+    assert process.stdout.read(9) == struct.pack('!IIc', 5, 0, b'Y')
+    return process
+
+
+def run(*args, data=None, env=None):
+    return subprocess.run(args, input=data, stdout=subprocess.PIPE, check=True, cwd=root,
+                          env=env or client, timeout=20).stdout
+
+
+def send(number, kind, data=b''):
+    process.stdin.write(struct.pack('!IIc', len(data) + 5, number, kind) + data)
+    process.stdin.flush()
+
+
+def worker():
+    pending = {}
+    while header := process.stdout.read(9):
+        length, number, kind = struct.unpack('!IIc', header)
+        payload = process.stdout.read(length - 5)
+        if kind == b'Q':
+            pending[number] = json.loads(payload), bytearray()
+        elif kind == b'D':
+            assert len(payload) <= 256 * 1024
+            pending[number][1].extend(payload)
+        elif kind == b'X':
+            del pending[number]
+        else:
+            assert kind == b'E'
+            request, body = pending.pop(number)
+            target = urlsplit(request['url'])
+            headers = [['Set-Cookie', 'x=1'], ['Set-Cookie', 'y=2']]
+            if target.path.startswith('/repo.git/'):
+                env = dict(client, GIT_PROJECT_ROOT=root, GIT_HTTP_EXPORT_ALL='1',
+                           PATH_INFO=target.path, REQUEST_METHOD=request['method'],
+                           CONTENT_TYPE=dict(request['headers']).get('Content-Type', ''),
+                           CONTENT_LENGTH=str(len(body)), QUERY_STRING=target.query)
+                raw = run('git', 'http-backend', data=body, env=env)
+                fields, body = raw.split(b'\r\n\r\n', 1)
+                headers = [line.split(': ', 1) for line in fields.decode().splitlines()]
+            elif target.path == '/echo':
+                assert request['body'] and request['method'] == 'POST'
+                assert [v for k, v in request['headers'] if k == 'X-Test'] == ['a', 'b']
+                assert dict(request['headers'])['Transfer-Encoding'] == 'chunked'
+            elif target.path == '/fixed':
+                assert request['body'] and int(dict(request['headers'])['Content-Length']) == len(body)
+            elif target.path == '/fail':
+                send(number, b'X')
+                continue
+            else:
+                assert not request['body'] and not body
+                body = request['url'].encode()
+            send(number, b'H', json.dumps(dict(status=200, headers=headers)).encode())
+            for offset in range(0, len(body), 65536):
+                send(number, b'D', body[offset:offset + 65536])
+            send(number, b'E')
+    assert not pending
+
+
+with tempfile.TemporaryDirectory() as root:
+    ca = Path(root) / 'certs/ca.crt'
+    for old, new in [('/etc/cloudflare/certs/cloudflare-containers-ca.crt', str(ca)),
+                     ('/var/lib/guest-proxy', root + '/private'), ('18443', str(port))]:
+        assert source.count(old) == 1
+        source = source.replace(old, new)
+    client = dict(PATH=os.environ['PATH'], HOME=root, CURL_CA_BUNDLE=str(ca), GIT_SSL_CAINFO=str(ca),
+                  http_proxy=proxy, https_proxy=proxy, GIT_CONFIG_NOSYSTEM='1')
+    stale = start()
+    original = ca.read_bytes()
+    process = start()
+    assert stale.wait(timeout=5) < 0 and ca.read_bytes() == original
+    assert (Path(root) / 'private/ca.key').stat().st_mode & 0o077 == 0
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        tunnel = pool.submit(worker)
+        try:
+            urls = ['http://one.test/a', 'https://two.test:8443/b?foo=bar', 'https://127.0.0.2/c']
+            calls = [pool.submit(run, 'curl', '-fsS', url) for url in urls]
+            for url, call in zip(urls, calls):
+                assert call.result().decode().replace(':443/', '/') == url
+            data = os.urandom(1024 * 1024)
+            reply = run('curl', '-fsiS', '-H', 'Transfer-Encoding: chunked', '-H', 'X-Test: a',
+                        '-H', 'X-Test: b', '-H', 'Expect: 100-continue', '--data-binary', '@-',
+                        'https://two.test/echo', data=data)
+            assert reply.endswith(data) and reply.count(b'Set-Cookie:') == 2
+            assert run('curl', '-fsS', '--data-binary', '@-', 'http://one.test/fixed', data=data) == data
+            assert run('curl', '-sS', '-w', '%{http_code}', 'http://one.test/fail') == b'502'
+            run('git', 'init', '-q', '--bare', 'repo.git')
+            run('git', '--git-dir=repo.git', 'config', 'http.receivepack', 'true')
+            run('git', 'init', '-q', 'work')
+            (Path(root) / 'work/file').write_bytes(data)
+            run('git', '-C', 'work', 'add', 'file')
+            run('git', '-C', 'work', '-c', 'user.name=test', '-c', 'user.email=test@example.org',
+                'commit', '-qm', 'test')
+            run('git', '-C', 'work', '-c', 'http.postBuffer=65536', 'push', '-q',
+                'https://git.test/repo.git', 'HEAD:refs/heads/test')
+            run('git', 'clone', '-qb', 'test', 'https://git.test/repo.git', 'copy')
+            assert (Path(root) / 'copy/file').read_bytes() == data
+        finally:
+            process.stdin.close()
+            assert process.wait(timeout=5) == 0
+            tunnel.result()

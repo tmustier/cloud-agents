@@ -514,6 +514,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "updated_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "sandbox_provider", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "sandbox_egress", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
@@ -2387,9 +2388,7 @@ export class Control extends DurableObject<Env> {
     const runner = input.target?.startsWith("runner:");
     const incompatible =
       runner ||
-      input.repo !== undefined ||
       input.profile !== undefined ||
-      input.allowedDomains !== undefined ||
       (input.network !== undefined && input.network !== "off") ||
       input.model.startsWith(`${ANTIGRAVITY}/`);
     if (incompatible) {
@@ -2428,6 +2427,7 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     const record: AgentRecord = {
       ...(sandboxProvider !== undefined && { sandboxProvider }),
+      ...(sandboxProvider === "e2b" && { sandboxEgress: "proxy" }),
       id: input.id ?? crypto.randomUUID(),
       owner: input.owner,
       requester: input.requester,
@@ -2486,8 +2486,8 @@ export class Control extends DurableObject<Env> {
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
-				project, sandbox_provider
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				project, sandbox_provider, sandbox_egress
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -2512,6 +2512,7 @@ export class Control extends DurableObject<Env> {
         record.sharing ?? null,
         record.project?.id ?? null,
         record.sandboxProvider ?? null,
+        record.sandboxEgress ?? null,
       );
     });
     return this.#registration(record, true);
@@ -4018,6 +4019,7 @@ type AgentSqlRow = {
   repo: string | null;
   allowed_domains: string | null;
   sandbox_provider: SandboxProvider | null;
+  sandbox_egress: "proxy" | null;
   created_at: number;
   status: string | null;
   activity: string | null;
@@ -4117,6 +4119,7 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
     id: row.id,
     owner: row.owner,
     ...(row.sandbox_provider !== null && { sandboxProvider: row.sandbox_provider }),
+    ...(row.sandbox_egress === "proxy" && { sandboxEgress: row.sandbox_egress }),
     requester: row.requester ?? row.owner,
     name: row.name,
     task: row.task,
