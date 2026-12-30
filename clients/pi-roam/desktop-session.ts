@@ -136,7 +136,8 @@ export class DesktopSession {
 		this.#keyboard?.attached();
 		this.#session.input.setSwapCommandControl(/Mac/.test(navigator.platform));
 		const tell = ({ video, input }: WaymoteSessionState) => {
-			if (this.#stopped || this.#asleep) return;
+			if (this.#stopped) return;
+			if (input.state !== "active" && input.state !== "requesting") this.#touch.controlLost();
 			this.#keyboard?.state(input);
 			const nextSticky = input.stickyModifiers ?? [];
 			if (
@@ -146,6 +147,7 @@ export class DesktopSession {
 				this.#sticky = nextSticky;
 				callbacks.onModifiers?.(nextSticky);
 			}
+			if (this.#asleep) return;
 			if (video.state === "connected") this.#shown = true;
 			if (video.state === "connected") onState({ kind: "live" });
 			else if (problem !== undefined) onState({ kind: "failed", reason: problem });
@@ -234,6 +236,7 @@ export class DesktopSession {
 }
 
 type TouchController = {
+	controlLost(): void;
 	setMode(mode: TouchMode): void;
 	setDragHold(held: boolean): void;
 	resetZoom(): void;
@@ -387,7 +390,7 @@ function createTouchController(
 	};
 
 	const handlePad = (act: PadAct) => {
-		acquire();
+		if (act.do !== "release" && act.do !== "leave") acquire();
 		cursorVisible = true;
 		switch (act.do) {
 			case "by": {
@@ -413,10 +416,8 @@ function createTouchController(
 					notifyPointer();
 					return;
 				}
-				for (let i = 0; i < act.clicks; i++) {
-					mouse("pointerdown", at, act.button);
-					mouse("pointerup", at, act.button);
-				}
+				mouse("pointerdown", at, act.button);
+				mouse("pointerup", at, act.button);
 				if (act.button === 0) tapped(cursor);
 				notifyPointer();
 				return;
@@ -561,13 +562,30 @@ function createTouchController(
 	const types = ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const;
 	for (const type of types) canvas.addEventListener(type, listeners[type], { capture: true });
 
+	const cancel = () => {
+		clearHold();
+		if (rafId !== 0) cancelAnimationFrame(rafId);
+		rafId = 0;
+		directFingers.clear();
+		directStart = undefined;
+		trackpad.cancel();
+		if (dragLock) {
+			dragLock = false;
+			mouse("pointerup", cursorClient(), 0);
+		}
+	};
+
 	return {
+		controlLost() {
+			const held = dragging || dragLock;
+			dragLock = false;
+			dragging = false;
+			cancel();
+			if (held) notifyPointer();
+		},
 		setMode(next: TouchMode) {
 			if (mode === next) return;
-			clearHold();
-			trackpad.cancel();
-			directFingers.clear();
-			directStart = undefined;
+			cancel();
 			mode = next;
 			notifyPointer();
 		},
@@ -588,13 +606,7 @@ function createTouchController(
 		dispose() {
 			size.disconnect();
 			canvas.setPointerCapture = capture;
-			clearHold();
-			cancelAnimationFrame(rafId);
-			trackpad.cancel();
-			if (dragLock) {
-				dragLock = false;
-				mouse("pointerup", cursorClient(), 0);
-			}
+			cancel();
 			for (const type of types) canvas.removeEventListener(type, listeners[type], { capture: true });
 		},
 	};

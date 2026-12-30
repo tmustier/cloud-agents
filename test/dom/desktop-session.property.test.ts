@@ -234,3 +234,132 @@ it("sends each password fill exactly once across delayed input control, replacem
     }),
   );
 });
+function records(wire: Array<string | ArrayBuffer>, tag: number) {
+  return wire.flatMap((frame) => {
+    if (typeof frame === "string") {
+      return [];
+    }
+    const data = new DataView(frame);
+    return data.getUint8(1) === tag ? [data] : [];
+  });
+}
+
+it("sends one button press per trackpad tap, and releases a held button on leaving the trackpad", async () => {
+  const action = fc.constantFrom("tap", "hold", "release", "direct");
+  await fc.assert(
+    fc.asyncProperty(fc.array(action, { minLength: 1 }), async (steps) => {
+      const { canvas, session, wire, ready, stop } = desktop();
+      try {
+        await ready();
+        session.setTouchMode("trackpad");
+        let held = false;
+        let presses = 0;
+        for (const step of steps) {
+          if (step === "tap") {
+            for (const type of ["pointerdown", "pointerup"]) {
+              canvas.dispatchEvent(
+                new PointerEvent(type, {
+                  pointerType: "touch",
+                  pointerId: 1,
+                  clientX: 70,
+                  clientY: 300,
+                }),
+              );
+            }
+            if (!held) {
+              presses++;
+            }
+            held = false;
+          } else if (step === "direct") {
+            session.setTouchMode("direct");
+            session.setTouchMode("trackpad");
+            held = false;
+          } else {
+            const next = step === "hold";
+            if (next && !held) {
+              presses++;
+            }
+            session.setDragHold(next);
+            held = next;
+          }
+          const buttons = records(wire, 2);
+          expect(buttons.filter((b) => b.getUint8(2) === 1)).toHaveLength(presses);
+          expect(buttons.filter((b) => b.getUint8(2) === 0)).toHaveLength(presses - Number(held));
+        }
+      } finally {
+        stop();
+      }
+    }),
+  );
+});
+
+it("leaves no drag, tap, key or sticky modifier from an interrupted desktop on the next connection", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.constantFrom("drop", "pause", "sleep"),
+      fc.constantFrom("hold", "touch"),
+      fc.subarray([29, 42, 56]),
+      fc.subarray(["KeyQ", "KeyA", "KeyZ"]),
+      async (lost, gesture, modifiers, keys) => {
+        const { canvas, session, wire, ready, control, stop } = desktop();
+        const touch = (type: string) =>
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch",
+              pointerId: 1,
+              clientX: 80,
+              clientY: 300,
+            }),
+          );
+        try {
+          await ready();
+          if (gesture === "hold") {
+            session.setTouchMode("trackpad");
+            session.setDragHold(true);
+          } else {
+            touch("pointerdown");
+          }
+          for (const code of keys) {
+            canvas.dispatchEvent(new KeyboardEvent("keydown", { code, key: code.slice(-1) }));
+          }
+          for (const code of modifiers) {
+            session.toggleModifier(code);
+          }
+          const old = control();
+          if (lost === "pause") {
+            window.dispatchEvent(new Event("offline"));
+            window.dispatchEvent(new Event("online"));
+          } else if (lost === "sleep") {
+            old.dispatchEvent(new MessageEvent("message", { data: DESKTOP_ASLEEP }));
+            session.wake();
+          } else {
+            old.close();
+            old.dispatchEvent(new CloseEvent("close", { code: 1012 }));
+            vi.advanceTimersByTime(10_000);
+          }
+          if (lost !== "drop") {
+            expect(records(wire, 5).length).toBeGreaterThan(0);
+          }
+          await ready();
+          expect(control()).not.toBe(old);
+          wire.length = 0;
+          touch("pointerup");
+          expect(records(wire, 2)).toHaveLength(0);
+          touch("pointerdown");
+          touch("pointerup");
+          expect(records(wire, 2).map((frame) => frame.getUint8(2))).toEqual([1, 0]);
+          canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ", key: "q" }));
+          canvas.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyQ", key: "q" }));
+          expect(
+            records(wire, 4).map((frame) => [frame.getUint32(4, true), frame.getUint8(2)]),
+          ).toEqual([
+            [16, 1],
+            [16, 0],
+          ]);
+        } finally {
+          stop();
+        }
+      },
+    ),
+  );
+});
