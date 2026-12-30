@@ -1,6 +1,23 @@
 // R2 requires uniform parts of at least 5 MiB except the last, and allows 10,000 parts.
 const PART_BYTES = 5 * 1024 * 1024;
 
+/** Lets the runtime fill whole parts, as a container's output otherwise arrives here in some 100,000 pieces per GB. */
+function wholeParts(stream: ReadableStream<Uint8Array>): ReadableStreamBYOBReader | undefined {
+  let reader: ReadableStreamBYOBReader;
+  try {
+    reader = stream.getReader({ mode: "byob" });
+  } catch {
+    // Only byte streams can; E2B's output is a stream of our own.
+    return undefined;
+  }
+  if (Reflect.has(reader, "readAtLeast")) {
+    return reader;
+  }
+  // Node's byte streams, in tests, have no such method of workerd's.
+  reader.releaseLock();
+  return undefined;
+}
+
 /** The caller drains stderr concurrently. verified resolves to the compressed byte count on process success and rejects on failure. */
 export async function uploadArchive(
   files: R2Bucket,
@@ -14,30 +31,46 @@ export async function uploadArchive(
     httpMetadata: { contentType: "application/zstd" },
     customMetadata: { owner, agentId },
   };
-  const buffer = new Uint8Array(PART_BYTES);
+  let buffer = new Uint8Array(PART_BYTES);
   let used = 0;
   const parts: Array<R2UploadedPart> = [];
   let upload: R2MultipartUpload | undefined;
-  // In workerd, aborting pipeTo with a pending stdout read can leave the pipe stalled.
-  const reader = stream.getReader();
   let cancelled = false;
-  async function drain() {
+  async function sendFull() {
+    if (parts.length + 1 === 10_000) {
+      throw new Error("Workspace archive exceeds R2's 10,000 part limit");
+    }
+    upload ??= await files.createMultipartUpload(key, metadata);
+    if (!cancelled) {
+      parts.push(await upload.uploadPart(parts.length + 1, buffer));
+      used = 0;
+    }
+  }
+  async function drainWhole(from: ReadableStreamBYOBReader) {
     while (!cancelled) {
-      const { done, value: chunk } = await reader.read();
+      // Fewer bytes than asked for arrive only at the end of the stream.
+      const { value } = await from.readAtLeast(PART_BYTES, buffer);
+      used = value?.byteLength ?? 0;
+      if (value === undefined || used < PART_BYTES) {
+        buffer = value ?? new Uint8Array();
+        return;
+      }
+      buffer = value;
+      await sendFull();
+    }
+  }
+  async function drainChunks(from: ReadableStreamDefaultReader<Uint8Array>) {
+    while (!cancelled) {
+      const { done, value: chunk } = await from.read();
       if (done) {
         return;
       }
       for (let offset = 0; !cancelled && offset < chunk.length;) {
         if (used === PART_BYTES) {
-          if (parts.length + 1 === 10_000) {
-            throw new Error("Workspace archive exceeds R2's 10,000 part limit");
-          }
-          upload ??= await files.createMultipartUpload(key, metadata);
+          await sendFull();
           if (cancelled) {
             return;
           }
-          parts.push(await upload.uploadPart(parts.length + 1, buffer));
-          used = 0;
         }
         const count = Math.min(chunk.length - offset, PART_BYTES - used);
         buffer.set(chunk.subarray(offset, offset + count), used);
@@ -46,10 +79,19 @@ export async function uploadArchive(
       }
     }
   }
-  const draining = drain();
+  // In workerd, aborting pipeTo with a pending stdout read can leave the pipe stalled.
+  const read = () => {
+    const whole = wholeParts(stream);
+    if (whole !== undefined) {
+      return { reader: whole, draining: drainWhole(whole) };
+    }
+    const reader = stream.getReader();
+    return { reader, draining: drainChunks(reader) };
+  };
+  const { reader, draining } = read();
   try {
     const [, expected] = await Promise.all([draining, verified]);
-    if (!used) {
+    if (!used && !parts.length) {
       throw new Error("Empty workspace archive");
     }
     const size = parts.length * PART_BYTES + used;
@@ -60,7 +102,9 @@ export async function uploadArchive(
     }
     const last = buffer.subarray(0, used);
     if (upload) {
-      parts.push(await upload.uploadPart(parts.length + 1, last));
+      if (used) {
+        parts.push(await upload.uploadPart(parts.length + 1, last));
+      }
       await upload.complete(parts);
     } else {
       await files.put(key, last, metadata);

@@ -1185,13 +1185,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "alt-card.png"), await chat.page.picture());
       }
+      // The page asks the Worker for real, but stays here instead of leaving for Google.
+      await chat.page.run(`(() => {
+        const real = window.fetch;
+        window.fetch = async (path, init) => {
+          const answer = await real(path, init);
+          if (!String(path).endsWith("/sign-in") || !answer.ok) return answer;
+          window.signIn = await answer.json();
+          return Response.json({ authUrl: "#to-google" });
+        };
+        [...document.querySelectorAll("button")].find((one) => one.innerText === "Sign in to Google").click();
+      })()`);
+      await chat.until(`location.hash === "#to-google"`);
+      const { value } = await chat.page.run("window.signIn.authUrl");
+      await signInGmail({ authUrl: String(value) });
     });
     const press = async () => {
       const of = { agent: id, for: "agents" };
       const { json } = await worker.api("POST", "/connectors/gmail-alt/sign-in", of);
       return isJsonObject(json) ? json : {};
     };
-    await signInGmail(await press());
     await says(id, "assistant", "Gmail (alt) is connected.");
     await altIs({ state: "ready" });
     await worker.api("POST", `/agents/${id}/messages`, { text: labels });
