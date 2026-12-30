@@ -277,7 +277,10 @@ printf 'export PATH=%q\\n' "$HOME/.local/bin:$(bash -lic 'printf %s "$PATH"' 2>/
 printf %s "$problem" > ${RESULT}.tmp
 mv ${RESULT}.tmp ${RESULT}
 `;
-  return `[ ! -e ${FOLDER}/start ] || exit 0
+  return `if [ -e ${FOLDER}/start ]; then
+  [ ! -e ${RESULT} ] || echo reused
+  exit 0
+fi
 rm -rf ${FOLDER} && mkdir -p ${FOLDER} && cat > ${FOLDER}/start <<'PROJECT_START'\n${work}\nPROJECT_START
 { setsid env -u BASH_ENV bash ${FOLDER}/start "$PROJECT_REPO" "$PROJECT_BRANCH" "$GIT_NAME" "$GITHUB_NOREPLY_EMAIL" "$GITHUB_ACTOR" "$BASH_ENV" "\${PROJECT_HOLD:-0}" < /dev/null > ${LOG} 2>&1 & }`;
 }

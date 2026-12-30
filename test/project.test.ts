@@ -233,6 +233,7 @@ describe.runIf(isLinux)("setting up a machine", () => {
     start({ PROJECT_HOLD: "60" });
     expect(run(AWAIT_HELD).trim()).toBe(first);
     expect([has("run/ready"), has("run/project/result")]).toEqual([false, false]);
+    expect(run(startProject("/run/ready"))).toBe("");
     expect(run(RELEASE)).toBe("held\n");
     expect(run(AWAIT_PROJECT)).toBe("");
     expect(has("run/ready")).toBe(true);
@@ -245,6 +246,8 @@ describe.runIf(isLinux)("setting up a machine", () => {
     start({ PROJECT_HOLD: "60" });
     expect(run(AWAIT_PROJECT)).toBe(".agents/setup failed with code 3");
     expect(run(AWAIT_HELD)).toBe("");
+    expect(run(startProject("/run/ready"))).toBe("reused\n");
+    expect(run(AWAIT_PROJECT)).toBe(".agents/setup failed with code 3");
     commit("true");
     start({ FROM: "a snapshot", PROJECT_HOLD: "1" });
     expect(run(AWAIT_PROJECT)).toBe("");

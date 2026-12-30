@@ -953,6 +953,36 @@ describe("workspace backups", () => {
     expect(JSON.stringify(state.events)).not.toContain(state.cloneProblem);
   });
 
+  it("warns about a previous setup failure but counts only new failures on memory resumes", async () => {
+    const { sandbox, state, machine } = setUp();
+    state.project = PROJECT;
+    state.projectProblem = ".agents/setup failed with code 1";
+    await sandbox.ready();
+    const start = machine.start.bind(machine);
+    vi.spyOn(machine, "start").mockImplementation(async (instance) => {
+      await start(instance);
+      return "resumed";
+    });
+    for (const reused of [true, true, false]) {
+      state.running = false;
+      state.reusedResult = reused;
+      await sandbox.ready();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(
+      state.events.filter(({ event }) => event === "sandbox_failed" || event === "sandbox_ready"),
+    ).toMatchObject([
+      { event: "sandbox_failed", stage: "project", from: "image" },
+      { event: "sandbox_ready", from: "memory" },
+      { event: "sandbox_ready", from: "memory" },
+      { event: "sandbox_failed", stage: "project", from: "memory" },
+    ]);
+    expect(state.notices).toContain(
+      `Project preparation: Earlier attempt: ${state.projectProblem}. See /run/project/log.`,
+    );
+    expect(JSON.stringify(state.events)).not.toContain(state.projectProblem);
+  });
+
   it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
     const { sandbox, state, restart } = setUp();
     const ends = () => state.events.filter((event) => event.event === "sandbox_stopped");

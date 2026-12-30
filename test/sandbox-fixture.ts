@@ -201,6 +201,8 @@ export function setUp({
     kbReplace: "",
     secrets: "",
     cloneProblem: "",
+    projectProblem: "",
+    reusedResult: false,
     checkedOut: new Array<boolean>(),
     entrypoint: "",
     left: "",
@@ -242,7 +244,7 @@ export function setUp({
     }
     if (command.includes("PROJECT_START")) {
       await state.whileStarting();
-      return "";
+      return state.reusedResult ? "reused\n" : "";
     }
     if (command.includes("echo held")) {
       return state.isHeld ? "held\n" : "";
@@ -251,10 +253,10 @@ export function setUp({
       await state.whileSettingUp();
       return state.setUp;
     }
-    if (
-      command.endsWith("cat /run/project/cloned") ||
-      command.endsWith("cat /run/project/result")
-    ) {
+    if (command.endsWith("cat /run/project/result")) {
+      return state.projectProblem || state.cloneProblem;
+    }
+    if (command.endsWith("cat /run/project/cloned")) {
       return state.cloneProblem;
     }
     if (command.includes("/run/commands/*")) {
@@ -554,6 +556,7 @@ export function setUp({
   const sandbox = new Sandbox(options);
   return {
     sandbox,
+    machine: options.machine,
     state,
     r2,
     uploads,

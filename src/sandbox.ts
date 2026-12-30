@@ -505,8 +505,7 @@ export class Sandbox {
   #loading: Promise<void> | undefined;
   /** Names the machine for as long as nobody could have left something of their own on it. */
   #untouched: symbol | undefined;
-  /** Whether the running machine is known to prepare its project by itself. */
-  #isLaunched = false;
+  #projectLaunch: "started" | "reused" | undefined;
   #launching: Promise<void> | undefined;
   #checkout: Promise<void> | undefined;
   #setup: Promise<string> | undefined;
@@ -1987,7 +1986,7 @@ CHECK`);
       });
       const run = (async () => {
         this.#isPrepared = false;
-        this.#isLaunched = false;
+        this.#projectLaunch = undefined;
         this.#checkout = undefined;
         this.#setup = undefined;
         this.#loadedSecrets = undefined;
@@ -2174,11 +2173,15 @@ CHECK`);
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
+        const reused = this.#projectLaunch === "reused";
         const project =
           this.#project.get() === undefined
             ? Promise.resolve({ failed: false, projectMs: undefined })
             : this.#awaitProject().then(
-                (problem) => ({ failed: Boolean(problem), projectMs: Date.now() - begun }),
+                (problem) => ({
+                  failed: !reused && Boolean(problem),
+                  projectMs: Date.now() - begun,
+                }),
                 () => ({ failed: true, projectMs: Date.now() - begun }),
               );
         const network =
@@ -2233,7 +2236,7 @@ CHECK`);
       throw new Error("Sandbox was stopped while starting");
     }
     // The object may have restarted, or failed, between the container's start and this.
-    if (!this.#isLaunched) {
+    if (this.#projectLaunch === undefined) {
       if (this.#machine.network === "proxy") {
         await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
       }
@@ -2500,8 +2503,7 @@ CHECK`);
   #launch(isShared = false): Promise<void> {
     this.#launching ??= (async () => {
       await this.#refreshSecrets();
-      await this.#startProject(isShared);
-      this.#isLaunched = true;
+      this.#projectLaunch = await this.#startProject(isShared);
     })().finally(() => {
       this.#launching = undefined;
     });
@@ -2589,7 +2591,9 @@ CHECK`);
       }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
-        const problem = await this.#awaitProject();
+        const result = await this.#awaitProject();
+        const problem =
+          result && this.#projectLaunch === "reused" ? `Earlier attempt: ${result}` : result;
         if (!this.#isPrepared) {
           this.#project.prepared(problem);
         }
@@ -2676,10 +2680,10 @@ CHECK`);
     return proc.exitCode;
   }
 
-  async #startProject(isShared: boolean): Promise<void> {
+  async #startProject(isShared: boolean): Promise<"started" | "reused"> {
     const project = this.#project.get();
     if (project === undefined) {
-      return;
+      return "started";
     }
     const proc = await this.#machine.exec(["sh", "-c", startProject(READY)], {
       env: {
@@ -2688,9 +2692,11 @@ CHECK`);
         PROJECT_HOLD: String(isShared ? HOLD_SECONDS : 0),
       },
     });
-    if ((await proc.exitCode) !== 0) {
+    const { exitCode, stdout } = await proc.output();
+    if (exitCode !== 0) {
       throw new Error(`Could not start preparing ${project.repo}`);
     }
+    return new TextDecoder().decode(stdout).trim() === "reused" ? "reused" : "started";
   }
 
   /** Makes the folder a workspace moves to lead to it until it has moved. */
