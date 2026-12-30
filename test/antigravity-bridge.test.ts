@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { bridge, folder, received, TOKEN } from "./antigravity/run-bridge.ts";
+import { bridge, folder, freePort, received } from "./antigravity/run-bridge.ts";
 
 function without(events: Array<JsonObject>): Array<JsonObject> {
   return events.map(({ seq: _seq, turn: _turn, ...rest }) => rest);
@@ -14,10 +14,23 @@ const TOOL = {
   inputSchema: { type: "object", properties: { path: { type: "string" } } },
 };
 
+describe("the bridge that tests run", () => {
+  it("is their own, also when another test took its port first", async () => {
+    const other = await bridge(folder());
+    const ports = [Number(new URL(other.url).port)];
+    const own = await bridge(folder(), {}, async () => ports.shift() ?? (await freePort()));
+    expect(own.url).not.toBe(other.url);
+    await own.turn("one", "hi");
+    await own.untilEnd();
+    expect(await other.events()).toEqual([]);
+    expect((await other.call("GET", "/health", undefined, own.token)).status).toBe(401);
+  });
+});
+
 describe("the Antigravity bridge", () => {
   it("runs a whole turn: text, thoughts, a tool of agy's, a permission, usage, the end", async () => {
     const dir = folder();
-    const { turn, untilEnd, call } = await bridge(dir);
+    const { turn, untilEnd, call, token } = await bridge(dir);
     expect((await call("GET", "/health")).json).toEqual({
       agy: "0.0.0-stand-in",
       session: null,
@@ -97,7 +110,7 @@ describe("the Antigravity bridge", () => {
         headers: [{ name: "Authorization", value: expect.stringMatching(/^Bearer [0-9a-f]{48}$/) }],
       },
     ]);
-    expect(JSON.stringify(made?.params["mcpServers"])).not.toContain(`Bearer ${TOKEN}`);
+    expect(JSON.stringify(made?.params["mcpServers"])).not.toContain(`Bearer ${token}`);
     expect(received(dir, "session/set_config_option").map((entry) => entry.params)).toEqual([
       { sessionId: "session-1", configId: "model", value: "deep" },
       { sessionId: "session-1", configId: "thought_level", value: "High" },

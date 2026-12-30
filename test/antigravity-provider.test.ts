@@ -32,13 +32,7 @@ import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { rowsOf } from "../src/sessions.ts";
 import { toTimelineEntries } from "../src/timeline-view.ts";
-import {
-  bridge as runBridge,
-  folder,
-  received,
-  TOKEN,
-  memoryStore,
-} from "./antigravity/run-bridge.ts";
+import { bridge as runBridge, folder, received, memoryStore } from "./antigravity/run-bridge.ts";
 
 vi.stubGlobal("scheduler", {
   wait: (ms: number) =>
@@ -85,7 +79,7 @@ async function agent(
       }
       return fetch(`${to.url}${path}`, {
         ...init,
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${to.token}`, "content-type": "application/json" },
       }).catch((error: unknown) => {
         if (init.signal?.aborted === true) {
           throw error;
