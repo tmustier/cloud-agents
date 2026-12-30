@@ -2360,11 +2360,12 @@ const WRITES = {
     }
   },
   messages: (one, { text, answers, steer, id }) => {
-    const said = (answers ?? []).map(({ id, text: answer }) => {
-      const ask = one.asks.find((other) => other.id === id);
-      return `${ask.question}\n→ ${answer}`;
+    // An answer sent twice finds its question gone.
+    const said = (answers ?? []).flatMap(({ id, text: answer }) => {
+      const ask = one.asks?.find((other) => other.id === id);
+      return ask === undefined ? [] : [`${ask.question}\n→ ${answer}`];
     });
-    one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
+    one.asks = answers && one.asks?.filter(({ id }) => answers.every((other) => other.id !== id));
     const spoken = answers ? said.join("\n\n") : text;
     if (live(one.id).busy) {
       const list = queuedByAgent.get(one.id) ?? [];

@@ -3922,9 +3922,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.touch("touchMove", x + step * 25, y + step * 20);
       }
       await until(`${flyer}.dataset.held === "" && ${flyer}.dataset.flying === ""`);
+      const gaze = `document.querySelector(".hero .look").style.getPropertyValue("--look-x")`;
+      await until(`${gaze} !== ""`);
       await page.touch("touchEnd");
       await until(`${flyer}.dataset.held === undefined && ${flyer}.dataset.flying === ""`);
       await until(`${flyer}.dataset.flying === undefined && ${flyer}.style.translate === ""`);
+      expect((await page.run(gaze)).value).toBe("");
       expect(
         (
           await page.run(
@@ -3961,9 +3964,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const [x, y] = [Number(from["x"]), Number(from["y"])];
       await page.touch("touchStart", x, y);
       await until(`${hero}.dataset.squish === "" && ${hero}.dataset.mood === "squish"`);
+      const button = `${hero}.querySelector("button")`;
+      const shivering = `${button}.getAnimations().some(a => a.effect.getTiming().iterations === Infinity)`;
+      await until(shivering);
       await page.touch("touchMove", x + 36, y + 6);
+      await until(`new DOMMatrixReadOnly(${button}.style.transform).m12 > 0`);
       await page.touch("touchEnd");
       await until(`${hero}.dataset.mood === "glad" && ${flyer}.dataset.flying === ""`);
+      expect((await page.run(shivering)).value).toBe(false);
       await until(
         `${hero}.dataset.squish === undefined && ${hero}.querySelector("button").style.transform === ""`,
       );
@@ -7753,6 +7761,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(await sql("SELECT 1 FROM app_batches WHERE events LIKE '%marzipan%'")).toMatchObject({
         rows: [],
       });
+      // A phone opens the page it kept, which knows only what the last visit did: here that there is no such switch.
+      await until(`(async () => (await (await caches.open("page")).match("/")) !== undefined &&
+        navigator.serviceWorker.controller !== null)()`);
+      await page.run(`(() => {
+        const name = Object.keys(localStorage).find((one) => one.includes("workspace"));
+        const kept = JSON.parse(localStorage.getItem(name));
+        delete kept.me.recordsUse;
+        localStorage.setItem(name, JSON.stringify(kept));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(`window.isOld === undefined && document.querySelector("#boot") === null &&
+        performance.getEntriesByType("navigation")[0].workerStart > 0 &&
+        performance.getEntriesByType("resource").some(({ name }) => name.includes("/recorder-"))`);
       await page.run(`location.assign("/settings")`);
       await until(`document.querySelector('[aria-label="Record how the app runs"]') !== null`);
       const refused = () => worker.api("POST", "/app-events", {}).then(() => "", String);
