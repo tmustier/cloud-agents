@@ -2,6 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { updateRows } from "../clients/pi-roam/list-update.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
 import { ListChanges } from "../src/list-changes.ts";
+import { PublishedList } from "../src/published-list.ts";
+import type { AgentRecord } from "../src/protocol.ts";
+import { forMember } from "../src/sharing.ts";
 import { focusOf } from "../web/focus.ts";
 import { sectionsOf } from "../web/sections.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
@@ -110,6 +113,109 @@ it("drops only expired approvals from the cards, the list and the badge in the s
           expect((await active.pageList(owner, true, update.cursor)).agents).toEqual([]);
         } finally {
           clock.mockRestore();
+        }
+      },
+    ),
+  );
+});
+
+function rowOf(index: number): AgentRecord {
+  return {
+    id: `thread-${index}`,
+    owner,
+    requester: owner,
+    model: "m",
+    status: "idle",
+    sandbox: false,
+    task: "task",
+    name: "test",
+    sharing: "view",
+    usageInput: 0,
+    usageOutput: 0,
+    usageCost: 0,
+    pendingApprovals: 0,
+    createdAt: index,
+    updatedAt: index,
+  };
+}
+
+it("rebuilds the same own or shared list from any earlier poll, across restarts and missed changes", async () => {
+  const edits = fc.array(
+    fc.record({ index: fc.nat(70), action: fc.constantFrom("remove", "pin", "rename", "restore") }),
+    { maxLength: 6 },
+  );
+  const polls = fc.array(fc.record({ edits, restart: fc.boolean(), earlier: fc.nat() }), {
+    minLength: 1,
+    maxLength: 12,
+  });
+  await fc.assert(
+    fc.property(
+      fc.constantFrom("own", "shared"),
+      fc.constantFrom(0, 3, 31, 32, 33, 65),
+      polls,
+      (scope, size, reads) => {
+        const { storage } = nodeState("control");
+        const rows = new Map<string, AgentRecord>();
+        for (let i = 0; i < size; i++) {
+          const agent = rowOf(i);
+          rows.set(agent.id, agent);
+        }
+        let published = new PublishedList(scope);
+        let writes = new ListChanges();
+        const whole = () =>
+          Array.from(rows.values(), (row) =>
+            scope === "shared" ? forMember(row, "view") : row,
+          ).sort((a, b) => b.createdAt - a.createdAt);
+        const first = published.since(storage, owner, rows, writes);
+        const history = [{ cursor: first.cursor, agents: whole() }];
+        for (const { edits, restart, earlier } of reads) {
+          for (const { index, action } of edits) {
+            const original = rowOf(index);
+            const id = original.id;
+            const row = rows.get(id) ?? original;
+            if (action === "remove") {
+              rows.delete(id);
+            } else {
+              rows.set(
+                id,
+                action === "restore"
+                  ? original
+                  : action === "pin"
+                    ? { ...row, pinned: true }
+                    : { ...row, name: "renamed" },
+              );
+            }
+            writes.change(id);
+          }
+          if (restart) {
+            published = new PublishedList(scope);
+            writes = new ListChanges();
+          }
+          const before = history[earlier % history.length];
+          if (before === undefined) {
+            throw new Error("No earlier poll");
+          }
+          const { cursor, ids } = published.since(storage, owner, rows, writes, before.cursor);
+          if (ids === undefined) {
+            throw new Error("Lost a published cursor");
+          }
+          expect(ids.length).toBe(new Set(ids).size);
+          const expected = whole();
+          const byId = new Map(expected.map((agent) => [agent.id, agent]));
+          const update = {
+            delta: true,
+            agents: ids.flatMap((id) => byId.get(id) ?? []),
+            removed: ids.filter((id) => !rows.has(id)),
+          };
+          const agents = updateRows(before.agents, update);
+          expect(agents).toEqual(expected);
+          expect(updateRows(agents, update)).toEqual(expected);
+          const last = history.at(-1);
+          if (JSON.stringify(last?.agents) === JSON.stringify(expected)) {
+            expect(cursor).toBe(last?.cursor);
+          }
+          expect(published.since(storage, owner, rows, writes, cursor).ids).toEqual([]);
+          history.push({ cursor, agents });
         }
       },
     ),
