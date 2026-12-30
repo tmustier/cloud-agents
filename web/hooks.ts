@@ -145,15 +145,17 @@ const SHOWN_COALESCE_MS = 150;
 // agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
 const REOPEN_GUARD_MS = 500;
 
-/** Has the screen that slides in be in its place now, as for a finger that takes hold of it. */
-export function endSlide(): void {
+/** Ends the slide, returning the distance still to go if a finger took hold of `screen`. */
+export function endSlide(screen?: HTMLElement): number {
   if (slideFrame === undefined) {
-    return;
+    return 0;
   }
+  const left = screen?.getBoundingClientRect().left ?? 0;
   cancelAnimationFrame(slideFrame);
   slideFrame = undefined;
   delete document.documentElement.dataset["nav"];
   delete document.documentElement.dataset["fromList"];
+  return left;
 }
 
 function startSlide(): void {
