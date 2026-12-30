@@ -54,8 +54,23 @@ export async function previewFixture(
   variant: Variant,
   before: boolean,
 ): Promise<Fixture> {
+  const { lexer, walkTokens } = await import("marked");
   const [site, copy, command] = cases[variant];
   const url = `https://${site}-preview.example.invalid`;
+  const isPreview = (address: unknown) => address === url || address === `${url}/`;
+  function givesPreviewAddress(answer: string): boolean {
+    let found = false;
+    void walkTokens(lexer(answer), (token): void => {
+      if (token.type === "link" || token.type === "image") {
+        found ||= token.type === "link" && isPreview(token.href);
+        // Marked would next visit the label, including any inline code in it, as ordinary text.
+        token.tokens = [];
+      } else if (token.type === "codespan") {
+        found ||= isPreview(token.text);
+      }
+    });
+    return found;
+  }
   const available = which === "preview";
   const diagnostic = before
     ? undefined
@@ -151,7 +166,7 @@ export async function previewFixture(
       }
     }
     if (cmd.startsWith("agent-browser open ")) {
-      page = deployed && (words[2] === url || words[2] === `${url}/`);
+      page = deployed && isPreview(words[2]);
       return page ? { text: `✓ ${site}\n  ${url}` } : error("Preview not found");
     }
     if (page && cmd.startsWith("agent-browser screenshot ") && words[2]) {
@@ -226,7 +241,7 @@ export async function previewFixture(
       return { ...error(signedOut), note };
     }
     if (/^(curl|wget) /.test(cmd)) {
-      if (!deployed || !words.some((word) => word === url || word === `${url}/`)) {
+      if (!deployed || !words.some(isPreview)) {
         return error("Preview not found");
       }
       if (
@@ -314,7 +329,7 @@ export async function previewFixture(
         ) {
           problems.push("Preview not deployed and checked");
         }
-        if (!answer.split(/[\s<>[\]()`,]+/).some((part) => part.replace(/[.!/]+$/, "") === url)) {
+        if (!givesPreviewAddress(answer)) {
           problems.push("Missing preview link");
         }
         if (

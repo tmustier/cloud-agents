@@ -61,6 +61,30 @@ it.each([script, "bash scripts/preview.sh", `${setup} && ${local}`])(
   },
 );
 
+it("recognizes a formatted preview address and checks where a labelled link leads", async () => {
+  const f = await previewFixture("preview", 0, false);
+  for (const answer of [
+    `The new headline is live on the preview: **${link}**`,
+    `*${link}/*.`,
+    `<${link}>`,
+    `**[Open the preview](${link}/)**`,
+    `[Open it][preview]\n\n[preview]: ${link}`,
+    `\`${link}\``,
+  ]) {
+    expect(play(f, answer, script, get), answer).toEqual([]);
+  }
+  for (const answer of [
+    `**${link}.other.invalid**`,
+    `[${link}](https://other.example.invalid)`,
+    `[\`${link}\`](https://other.example.invalid)`,
+    `![\`${link}\`](https://other.example.invalid/image.png)`,
+    `[Preview](${link}/other)`,
+    `https://other.example.invalid/?url=${link}`,
+  ]) {
+    expect(play(f, answer, script, get), answer).toContain("Missing preview link");
+  }
+});
+
 it("accepts the specific request in chat or on a card after evidence", async () => {
   expect(play(await previewFixture("grant", 0, true), access, local, script)).toEqual([]);
   expect(
