@@ -3,20 +3,10 @@ import type { ActionGenerator } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { back, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { resultOf } from "./press.ts";
+import type { Press } from "./press.ts";
 
 export * from "@antithesishq/bombadil/browser/defaults/properties";
-
-/** What came of the last press. */
-type Press = {
-  label: string;
-  where: string;
-  /** The page showed within a second that it was heard. */
-  isHeard: boolean;
-  /** Nothing needs to come of it, such as of a press on what is picked already. */
-  isMoot: boolean;
-  /** Where the page was a moment later, after a press on the + of the list. */
-  plusLedTo: string | null;
-};
 
 declare global {
   interface Window {
@@ -157,6 +147,17 @@ const fingerPress = registerCustomAction(
       attributeFilter: ["aria-label"],
       attributeOldValue: true,
     });
+    // Chrome can finish history.back() between the final poll and Bombadil's snapshot, or interrupt
+    // the custom action for the navigation before it gets to record a result.
+    const pressed: Press = {
+      label,
+      where,
+      isMoot,
+      address: location.href,
+      observed: false,
+      plus: isPlus ? button : undefined,
+    };
+    window.lastPress = pressed;
     touch("pointerdown", x, y);
     for (const part of [0.25, 0.5, 0.75, 1]) {
       await new Promise((resolve) => {
@@ -193,14 +194,7 @@ const fingerPress = registerCustomAction(
       });
     }
     labels.disconnect();
-    window.lastPress = {
-      label,
-      where,
-      isHeard: heard(),
-      isMoot,
-      // A busy page can take so long over a press that it was one that holds.
-      plusLedTo: isPlus && button.ariaExpanded !== "true" ? location.pathname : null,
-    };
+    pressed.observed = heard();
   },
 );
 
@@ -382,7 +376,9 @@ const hiddenModal = extract(({ document }) =>
 /** A modal in the hidden chat made even Cancel unreachable on the phone's Desktop. */
 export const aModalCanBeSeen = always(() => hiddenModal.current.length === 0);
 
-const press = extract(({ window }) => window.lastPress ?? null);
+const press = extract(({ lastAction, window }) =>
+  resultOf(lastAction, window.lastPress, window.location),
+);
 
 /** Thomas, 28 December 2026: "the + to create chat button is not working (hit box)?" */
 export const plusStartsAnAgent = always(() => (press.current?.plusLedTo ?? "/new") === "/new");
