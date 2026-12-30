@@ -196,9 +196,9 @@ async function measure(screen) {
       name === "UpdateLayoutTree" && args?.beginData?.frame === frameTree.frame.id,
   );
   const threads = new Map(
-    events
-      .filter(({ name }) => name === "thread_name")
-      .map(({ pid, tid, args }) => [`${pid} ${tid}`, args.name]),
+    events.flatMap(({ name, pid, tid, args }) =>
+      name === "thread_name" ? [[`${pid} ${tid}`, args.name]] : [],
+    ),
   );
   const pid =
     ours?.pid ??
@@ -208,9 +208,11 @@ async function measure(screen) {
   );
   const named = (...names) => main.filter(({ name }) => names.includes(name));
   const installs = new Map(
-    main
-      .filter(({ name }) => name === "TimerInstall" || name === "RequestAnimationFrame")
-      .map(({ args }) => [args.data.timerId ?? args.data.id, from(args.data.stackTrace?.[0])]),
+    main.flatMap(({ name, args }) =>
+      name === "TimerInstall" || name === "RequestAnimationFrame"
+        ? [[args.data.timerId ?? args.data.id, from(args.data.stackTrace?.[0])]]
+        : [],
+    ),
   );
   return {
     screen: path + (script === undefined ? "" : " => …"),
