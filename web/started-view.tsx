@@ -9,6 +9,7 @@ import { dayOf } from "./days.ts";
 import { useNow } from "./hooks.ts";
 import { SearchIcon } from "./icons.tsx";
 import { PanelHead } from "./panel.tsx";
+import { glideRow } from "./row-glide.ts";
 import { byKind, KINDS } from "./started.ts";
 import type { StartedKind } from "./started.ts";
 
@@ -93,7 +94,7 @@ export function StartedView({ of, agents }: { of: string; agents: ReadonlyArray<
           />
         </label>
         {all.size > 1 && (
-          <div className="filters" role="group" aria-label="Show">
+          <div ref={glideRow} className="filters" role="group" aria-label="Show">
             {chip("All", undefined, count)}
             {KINDS.filter((one) => all.has(one.kind)).map((one) =>
               chip(one.heading, one.kind, kinds.get(one.kind)?.length ?? 0),

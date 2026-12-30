@@ -88,7 +88,7 @@ import {
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { childOrder, FEW, startedPath, startedWords } from "./started.ts";
 import { isSpoken, isStarting, rowIdOf, useStartWaits } from "./starting.ts";
-import { followSwipes, rowClosed } from "./swipe.ts";
+import { elementOf, followSwipes, rowClosed } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
 const FOLDED: ReadonlySet<string> = new Set(["done"]);
@@ -101,8 +101,6 @@ const FLICK = 0.5;
 const EDGE = 24;
 // agent-default (not a user rule): 2026-12-26 — how much more sideways than up or down a row's swipe has to start.
 const SIDEWAYS = 1.5;
-// agent-default (not a user rule): 2026-12-26 — how soon after a swiped row closes a press on it opens the agent again.
-const CLOSED_MS = 400;
 
 /** The row a finger moved aside, and whether its buttons stay in view. */
 type Swiped = { id: string; isOpen: boolean };
@@ -118,14 +116,11 @@ const SwipedContext = createContext<{
   actsOf: (agent: AgentRow) => Array<RowAct>;
   changes: ReadonlyMap<string, Problem | "pending">;
   act: (id: string, act: RowAct) => void;
-  /** Whether a press on a row is the one that just closed another's buttons. */
-  justClosed: () => boolean;
 }>({
   swiped: undefined,
   actsOf: () => [],
   changes: new Map(),
   act: () => {},
-  justClosed: () => false,
 });
 
 /** Whether the list shows one project only, which its rows then needn't name. */
@@ -486,7 +481,7 @@ function Projects({
     if (row.current === null) {
       return undefined;
     }
-    const gliding = glidesUnderFinger(row.current);
+    const gliding = glidesUnderFinger(row.current, "nearest");
     glide.current = gliding;
     return gliding.stop;
   }, []);
@@ -546,7 +541,6 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
     setSwiped(undefined);
   }
   const [changes, setChanges] = useState<ReadonlyMap<string, Problem | "pending">>(new Map());
-  const closedAt = useRef(0);
   const latest = useRef({ agents, swiped });
   useEffect(() => {
     latest.current = { agents, swiped };
@@ -618,8 +612,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
               ask: () => archive([archivePlan(agents, agent)]),
             },
           ];
-    const justClosed = () => Date.now() - closedAt.current < CLOSED_MS;
-    return { swiped, actsOf, act, justClosed, changes };
+    return { swiped, actsOf, act, changes };
   }, [agents, swiped, changes, refresh, archive, news]);
   const latestContext = useRef(context);
   useEffect(() => {
@@ -690,22 +683,20 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
     });
   }, []);
 
-  const isOpen = swiped?.isOpen === true;
   useEffect(() => {
-    if (!isOpen) {
-      return undefined;
-    }
-    const close = ({ clientX, clientY }: PointerEvent) => {
-      const pressed = document.elementFromPoint(clientX, clientY);
-      if (pressed === null || pressed.closest(".behind") === null) {
-        closedAt.current = Date.now();
-        rowClosed.at = closedAt.current;
+    const close = ({ target }: PointerEvent) => {
+      rowClosed.byPress =
+        latest.current.swiped?.isOpen === true && elementOf(target)?.closest(".behind") === null;
+      if (rowClosed.byPress) {
         setSwiped(undefined);
       }
     };
     document.addEventListener("pointerdown", close, { capture: true });
-    return () => document.removeEventListener("pointerdown", close, { capture: true });
-  }, [isOpen]);
+    return () => {
+      rowClosed.byPress = false;
+      document.removeEventListener("pointerdown", close, { capture: true });
+    };
+  }, []);
 
   return { scroller, context, narrow };
 }
@@ -1178,7 +1169,7 @@ function RowsByDay({
 function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
   const { agent, children } = node;
   const { section, selected, now, onLayoutChange } = of;
-  const { swiped, actsOf, justClosed, changes } = useContext(SwipedContext);
+  const { swiped, actsOf, changes } = useContext(SwipedContext);
   const change = changes.get(agent.id);
   const warm = isStarting(agent.id) ? undefined : () => warmStream(agent.id);
   const key = `started/${markOf(agent.id)}`;
@@ -1198,6 +1189,12 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
         className="row"
         aria-busy={change === "pending" || undefined}
         data-open={swiped?.id === agent.id && swiped.isOpen ? "" : undefined}
+        onClickCapture={(event) => {
+          if (event.detail !== 0 && rowClosed.byPress) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
         style={actsStyle(actsOf(agent).length)}
       >
         {swiped?.id === agent.id && <Behind agent={agent} />}
@@ -1208,9 +1205,7 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
           onPointerDown={warm}
           onPointerEnter={warm}
           onClick={(event) => {
-            if (justClosed()) {
-              event.preventDefault();
-            } else if (!event.metaKey && !event.ctrlKey) {
+            if (!event.metaKey && !event.ctrlKey) {
               event.preventDefault();
               go(`/a/${agent.id}`, selected !== undefined && window.innerWidth >= 860);
             }
@@ -1228,9 +1223,6 @@ function Item({ node, isBelow = false, ...of }: RowsOf & { node: AgentNode }) {
             below={inPlay}
             isOpen={shows}
             onToggle={() => {
-              if (justClosed()) {
-                return;
-              }
               toggle();
               onLayoutChange();
             }}

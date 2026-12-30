@@ -8,6 +8,7 @@ import { measureView, ViewCover } from "./view-cover.tsx";
 import { fileUrl } from "./api.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { open as openPicture } from "./pictures.tsx";
+import { glideRow } from "./row-glide.ts";
 import { pinColor, SlippyMap } from "./slippy-map.tsx";
 import type { CenterTarget, UserLocation } from "./slippy-map.tsx";
 
@@ -479,7 +480,7 @@ export function MapView({
   const renderFilters = () => (
     <>
       {spec.days !== undefined && spec.days.length > 0 && (
-        <div className="map-pills" role="tablist" aria-label="Days">
+        <div ref={glideRow} className="map-pills" role="tablist" aria-label="Days">
           <button
             type="button"
             role="tab"
@@ -526,7 +527,7 @@ export function MapView({
         <p className="map-day-summary quiet">{activeDayObj.summary}</p>
       )}
       {tags.length > 0 && (
-        <div className="map-pills" role="group" aria-label="Filter places">
+        <div ref={glideRow} className="map-pills" role="group" aria-label="Filter places">
           <button
             type="button"
             className="map-pill"

@@ -480,7 +480,7 @@ export function Whole({
   const shownNow = () => row.current?.children[at]?.querySelector("img, .live-page");
   useSnapped(row, at, (index) => {
     const [first] = leaves[index]?.at ?? [];
-    if (first !== undefined) {
+    if (first !== undefined && !isLeaving.current) {
       onLook(first);
     }
   });
@@ -509,6 +509,7 @@ export function Whole({
       then();
       return;
     }
+    element.inert = true;
     element.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], {
       ...GROW,
       fill: "forwards",
@@ -518,7 +519,7 @@ export function Whole({
   };
   const option = options[look];
   const step = (by: number) => {
-    if (options[look + by] !== undefined) {
+    if (!isLeaving.current && options[look + by] !== undefined) {
       onLook(look + by);
     }
   };

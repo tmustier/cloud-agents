@@ -121,9 +121,9 @@ export function Act({
 }) {
   const action = useAction();
   const [isAsking, setAsking] = useState(false);
-  const buttons = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
-    if (!isAsking) {
+    if (!isAsking || action.pending) {
       return undefined;
     }
     const leave = (event: PointerEvent) => {
@@ -142,10 +142,10 @@ export function Act({
       document.removeEventListener("pointerdown", leave);
       document.removeEventListener("keydown", escape);
     };
-  }, [isAsking]);
+  }, [isAsking, action.pending]);
   if (isAsking) {
     return (
-      <div ref={buttons} className="does">
+      <fieldset ref={buttons} className="does" disabled={action.pending}>
         {warning !== undefined && <div className="quiet">{warning}</div>}
         <Button
           hierarchy="secondary"
@@ -158,7 +158,7 @@ export function Act({
           Keep
         </button>
         <Notice problem={action.problem} />
-      </div>
+      </fieldset>
     );
   }
   return (
@@ -189,7 +189,7 @@ export function SaveForm({
   label?: string;
   isReady: boolean;
   save: () => Promise<void>;
-  onSaved: () => void;
+  onSaved?: () => void;
   beside?: ReactNode;
   children: ReactNode;
 }) {
@@ -199,17 +199,17 @@ export function SaveForm({
       className="fields"
       onSubmit={(event) => {
         event.preventDefault();
-        void action.run(save).then((isSaved) => isSaved && onSaved());
+        void action.run(save).then((isSaved) => isSaved && onSaved?.());
       }}
     >
       {children}
       <Notice problem={action.problem} />
-      <div className="does">
+      <fieldset className="does" disabled={action.pending}>
         <Button type="submit" disabled={action.pending || !isReady}>
           {label}
         </Button>
         {beside}
-      </div>
+      </fieldset>
     </form>
   );
 }

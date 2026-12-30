@@ -17,6 +17,7 @@ import {
   VoiceIcon,
 } from "./icons.tsx";
 import { InOrder, RowsCover } from "./in-order.tsx";
+import { glideRow } from "./row-glide.ts";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
 import { RecordingSettings } from "./settings-recording.tsx";
@@ -378,6 +379,7 @@ function Strip({
   linkTo: (part: SettingsPart) => ComponentProps<"a">;
 }) {
   const strip = useRef<HTMLElement>(null);
+  useEffect(() => glideRow(strip.current), []);
   useEffect(() => {
     const element = strip.current;
     const current = element?.querySelector<HTMLElement>("[aria-current]");
