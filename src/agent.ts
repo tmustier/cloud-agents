@@ -60,7 +60,7 @@ import type {
   SubmissionId,
   Wake,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, FileError, Result } from "@earendil-works/pi-durable/env";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
@@ -99,6 +99,7 @@ import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf, isHeaderValue } from "./content-type";
+import { isLivePage } from "./live-page";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { pictureSize } from "./picture-size";
@@ -2114,31 +2115,60 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  /** The file at `path` on the agent's machine, or why there is none to send. */
-  async #fileAt(
+  async #readFile<T>(
     path: string,
     context: Parameters<ToolRegistration["execute"]>[2],
-    api?: Parameters<ToolRegistration["execute"]>[1],
-  ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
+    api: Parameters<ToolRegistration["execute"]>[1] | undefined,
+    read: (env: ExecutionEnv) => Promise<Result<T, FileError>>,
+  ): Promise<Result<T, FileError>> {
     await this.#sandboxReady();
     await this.#bringAttachments(path, context);
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
     const env = this.#executionEnv();
-    let read = await env.readBinaryFile(path, context);
+    const result = await read(env);
     if (
-      !read.ok &&
-      read.error.code === "not_found" &&
+      !result.ok &&
+      result.error.code === "not_found" &&
       api &&
       (await appearedAfterWriters(path, api, context))
     ) {
-      read = await env.readBinaryFile(path, context);
+      return read(env);
     }
+    return result;
+  }
+
+  /** The file at `path` on the agent's machine, or why there is none to send. */
+  async #fileAt(
+    path: string,
+    context: Parameters<ToolRegistration["execute"]>[2],
+    api?: Parameters<ToolRegistration["execute"]>[1],
+  ): Promise<{ bytes: Uint8Array; name: string } | { error: string }> {
+    const read = await this.#readFile(path, context, api, (env) =>
+      env.readBinaryFile(path, context),
+    );
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
     }
     return { bytes: read.value, name: path.split("/").findLast(Boolean) ?? "artifact.bin" };
+  }
+
+  async #checkLaterFiles(
+    paths: Array<string>,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<string | undefined> {
+    for (const path of [...new Set(paths)].slice(1)) {
+      const reader = await this.#readFile(path, context, api, (env) =>
+        env.openBinaryReader(path, undefined, context),
+      );
+      if (!reader.ok) {
+        return `Could not read ${path}: ${reader.error.message}`;
+      }
+      await reader.value.close(context);
+    }
+    return undefined;
   }
 
   /** Keeps a file of this agent's for its owner. A call that runs again must give the `id` it had. */
@@ -2184,33 +2214,47 @@ export class Agent extends DurableObject<Env> {
     const owner = await this.#owner();
     const shared = new Set(sharedIn(args));
     const files = new Map<string, Shown>();
+    const local = new Map<string, string>();
     for (const named of namedIn(args)) {
       const sent = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(named)
         ? await this.#controlFor(owner).getFile(owner, named)
         : undefined;
-      const read =
-        sent === undefined
-          ? await this.#fileAt(named, context, api)
-          : {
-              bytes: shared.has(named) ? await this.#bytesOf(sent) : new Uint8Array(),
-              name: sent.name,
-            };
-      if ("error" in read) {
-        return new Error(read.error);
+      const name = sent?.name ?? named;
+      const contentType = sent?.contentType ?? contentTypeOf(name) ?? "";
+      let text: string | undefined;
+      if (shared.has(named) && isLivePage(contentType)) {
+        const read = sent
+          ? { bytes: await this.#bytesOf(sent) }
+          : await this.#fileAt(named, context, api);
+        if ("error" in read) {
+          return new Error(read.error);
+        }
+        text = new TextDecoder().decode(read.bytes);
       }
-      const contentType = sent?.contentType ?? contentTypeOf(read.name) ?? "";
-      const text = shared.has(named) ? new TextDecoder().decode(read.bytes) : undefined;
-      const problem = unshowable({ name: read.name, contentType }, text);
+      const problem = unshowable({ name, contentType }, text);
       if (problem !== undefined) {
         return new Error(problem);
       }
-      const { id, name, size, width, height }: Shown =
-        sent ??
-        (await this.#keepFile(self, await sameFileId(self, read), {
-          bytes: read.bytes,
-          name: read.name,
-          contentType,
-        }));
+      if (sent) {
+        files.set(named, { id: sent.id, name, contentType, size: sent.size });
+      } else {
+        local.set(named, contentType);
+      }
+    }
+    const missing = await this.#checkLaterFiles([...local.keys()], api, context);
+    if (missing) {
+      return new Error(missing);
+    }
+    for (const [named, contentType] of local) {
+      const read = await this.#fileAt(named, context, api);
+      if ("error" in read) {
+        return new Error(read.error);
+      }
+      const { id, name, size, width, height } = await this.#keepFile(
+        self,
+        await sameFileId(self, read),
+        { ...read, contentType },
+      );
       files.set(named, {
         id,
         name,
@@ -2348,6 +2392,10 @@ export class Agent extends DurableObject<Env> {
     api: Parameters<ToolRegistration["execute"]>[1],
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ReturnType<ToolRegistration["execute"]>> {
+    const input = parseMapView(data);
+    if ("error" in input) {
+      return failed(`${input.error}\nCall ui({ kind: "map" }) without data to read the schema.`);
+    }
     const rawPlaces = Array.isArray(data["places"]) ? data["places"] : undefined;
     const owner = await this.#owner();
     const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
@@ -2445,6 +2493,18 @@ export class Agent extends DurableObject<Env> {
       caption?: string;
     }> = [];
 
+    const byPlace =
+      rawPlaces?.map((place) => (isJsonObject(place) ? collectPhotoSlots(place) : [])) ?? [];
+    const local = byPlace.flat().flatMap((slot) => (slot.kind === "path" ? [slot.path] : []));
+    for (const path of local) {
+      if (!/^image\/(?:png|jpeg|webp|gif)$/.test(contentTypeOf(path) ?? "")) {
+        return failed(`photo ${path}: must be png, jpg, webp or gif.`);
+      }
+    }
+    const missing = await this.#checkLaterFiles(local, api, context);
+    if (missing) {
+      return failed(missing);
+    }
     if (rawPlaces !== undefined) {
       for (const [placeIndex, rawPlace] of rawPlaces.entries()) {
         if (!isJsonObject(rawPlace)) {
@@ -2456,7 +2516,7 @@ export class Agent extends DurableObject<Env> {
           typeof rawPlace["name"] === "string" && rawPlace["name"].trim() !== ""
             ? rawPlace["name"].trim()
             : `place ${placeIndex + 1}`;
-        const slots = collectPhotoSlots(rawPlace);
+        const slots = byPlace[placeIndex] ?? [];
         const uploaded: Array<{ fileId: string; caption?: string }> = [];
         for (const [photoIndex, slot] of slots.entries()) {
           if (slot.kind === "fileId") {
@@ -2473,18 +2533,7 @@ export class Agent extends DurableObject<Env> {
                 isError: true,
               };
             }
-            const mime = contentTypeOf(read.name) ?? "";
-            if (!/^image\/(?:png|jpeg|webp|gif)$/.test(mime)) {
-              return {
-                output: [
-                  {
-                    type: "text",
-                    text: `photo ${slot.path}: must be png, jpg, webp or gif.`,
-                  },
-                ],
-                isError: true,
-              };
-            }
+            const mime = contentTypeOf(slot.path) ?? "";
             const photoId = await api.memo(
               `map.photo.${api.callId}.${placeIndex}.${photoIndex}`,
               crypto.randomUUID(),
@@ -3880,17 +3929,21 @@ export class Agent extends DurableObject<Env> {
             );
           }
           const before = () => kv.get<Array<Ask>>("asks") ?? [];
-          const checked = readAsks(rawArgs, before(), Date.now());
-          const files =
-            checked instanceof Error
-              ? checked
-              : await this.#shownFiles(self, rawArgs, api, context);
+          const checked = await this.#withServices(readAsks(rawArgs, before(), Date.now()));
+          if (checked instanceof Error) {
+            return toolSays(`${checked.message}. Nothing was asked.`, true);
+          }
+          const files = await this.#shownFiles(self, rawArgs, api, context);
           const asks =
-            files instanceof Error
-              ? files
-              : await this.#withServices(readAsks(rawArgs, before(), Date.now(), files));
+            files instanceof Error ? files : readAsks(rawArgs, before(), Date.now(), files);
           if (asks instanceof Error) {
             return toolSays(`${asks.message}. Nothing was asked.`, true);
+          }
+          for (const [index, ask] of asks.entries()) {
+            const connect = checked[index]?.connect;
+            if (connect) {
+              ask.connect = connect;
+            }
           }
           kv.put<Array<Ask>>("asks", asks);
           kv.delete("question");

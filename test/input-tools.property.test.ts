@@ -12,6 +12,8 @@ import { Agent, fake, nodeState, objects } from "./node-worker.ts";
 import { NO_PROVIDERS } from "../src/own-providers.ts";
 import { SERVICE_REPO } from "../src/test-copy.ts";
 import { isJsonObject } from "../src/parse.ts";
+import type { Ask } from "../src/asks.ts";
+import { parseMapView } from "../src/map-view.ts";
 import type { FileRecord } from "../src/protocol.ts";
 import { fc } from "./property.ts";
 
@@ -126,8 +128,15 @@ async function setup() {
     canonicalPath: samePath,
     exists: async () => ok(true),
     fileInfo: async () => ok({ kind: "file" }),
+    openBinaryReader: async (name: string) =>
+      name === "missing.png"
+        ? { ok: false, error: { code: "not_found", message: "File missing" } }
+        : ok({ close: async () => {} }),
     readTextFile: async () => ok("abc"),
-    readBinaryFile: async () => ok(new TextEncoder().encode("abc")),
+    readBinaryFile: async (name: string) =>
+      name === "missing.png"
+        ? { ok: false, error: { code: "not_found", message: "File missing" } }
+        : ok(new TextEncoder().encode("abc")),
     writeFile: async () => {
       effects.push("write");
       return ok(undefined);
@@ -412,6 +421,59 @@ it("send_file accepts exactly one source; the saved file reads back and has usab
         block?.type === "text" &&
           block.text.endsWith(`\n\n${(input.content ?? "abc").toWellFormed()}`),
       ).toBe(true);
+    }),
+  );
+});
+
+it("a rejected list of questions or map leaves no pictures or questions behind", async () => {
+  const { named, files, saved, kv } = await setup();
+  const initial = [{ question: "Keep?", id: "before", options: [], at: 1 }];
+  const photo = fc.constantFrom<string>("a.png", "b.jpg", "c.webp");
+  const others = fc.array(photo, { minLength: 1, maxLength: 4 });
+  const invalid = fc.constantFrom("bad.txt", "bad.pdf", "missing.png");
+  await fc.assert(
+    fc.asyncProperty(others, invalid, fc.boolean(), async (images, bad, service) => {
+      files.clear();
+      saved.clear();
+      kv.put("asks", initial);
+      const questions = images.map((shows, i) => ({ question: `Question ${i}?`, shows }));
+      const last = service
+        ? { question: "Sign in?", connect: { connector: "missing", for: "agents" } }
+        : { question: "More?", shows: bad };
+      const answer = await named("ask_owner", { questions: [...questions, last] });
+      expect(answer.isError).toBe(true);
+      expect(kv.get("asks")).toEqual(initial);
+      expect([files.size, saved.size]).toEqual([0, 0]);
+      const places = images.map((image, i) => ({
+        name: `Place ${i}`,
+        lat: 1,
+        lng: 1,
+        photo: image,
+      }));
+      places.push({ name: "Last", lat: service ? 91 : 0, lng: 1, photo: service ? "z.png" : bad });
+      const map = await named("ui", { kind: "map", data: { title: "Walk", places } });
+      expect(map.isError).toBe(true);
+      expect([files.size, saved.size]).toEqual([0, 0]);
+
+      expect((await named("ask_owner", { questions })).isError).not.toBe(true);
+      const asks = kv.get<Array<Ask>>("asks") ?? [];
+      expect(asks.map(({ shows }) => files.get(shows?.id ?? "")?.name)).toEqual(images);
+      files.clear();
+      saved.clear();
+      places.pop();
+      expect(
+        (await named("ui", { kind: "map", data: { title: "Walk", places } })).isError,
+      ).not.toBe(true);
+      const view = [...files.values()].find((file) => !file.partOf);
+      const parsed = parseMapView(
+        JSON.parse(new TextDecoder().decode(saved.get(view?.r2Key ?? ""))),
+      );
+      if ("error" in parsed) {
+        throw new Error(parsed.error);
+      }
+      expect(
+        parsed.spec.places.map(({ photos }) => files.get(photos?.[0]?.fileId ?? "")?.name),
+      ).toEqual(images);
     }),
   );
 });
