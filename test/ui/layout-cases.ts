@@ -1,6 +1,7 @@
 import process from "node:process";
 import { fc } from "../property.ts";
 import { SCREENS } from "./screens.ts";
+import { lists } from "./layout-data.ts";
 import type { Screen } from "./screens.ts";
 
 export type Answers =
@@ -149,17 +150,7 @@ export async function examples(): Promise<Array<Example>> {
     if (screen.open !== undefined) {
       continue;
     }
-    if (
-      [
-        "/",
-        "/scheduled",
-        "/archive",
-        "/focus",
-        "/a/works/changes",
-        "/a/works/agents",
-        "/settings",
-      ].includes(screen.path)
-    ) {
+    if (lists.has(screen.path)) {
       all.push({ ...narrow, answers: "empty" }, { ...large, answers: "one" });
     }
     if (

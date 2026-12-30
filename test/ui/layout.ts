@@ -3,7 +3,7 @@ import { checkRows } from "./layout-rows.ts";
 import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
-import { answer } from "./layout-data.ts";
+import { answer, lists } from "./layout-data.ts";
 import { checkNames } from "./layout-names.ts";
 
 let one: Example;
@@ -101,19 +101,6 @@ async function ready(expected?: string) {
     `Waiting for ${expected ?? "the app"} (${pending} unanswered): ${document.body.innerText.slice(0, 80)}`,
   );
 }
-
-const lists = new Map([
-  ["/", { rows: ".list a[data-agent]", empty: /no agents/i }],
-  ["/scheduled", { rows: ".day .slot-head", empty: /nothing scheduled/i }],
-  ["/focus", { rows: ".focus-card", empty: /all clear/i }],
-  ["/archive", { rows: ".archived-link", empty: /nothing is archived/i }],
-  ["/a/works/agents", { rows: ".started-row", empty: /none at the moment/i }],
-  ["/a/works/changes", { rows: ".files details.file", empty: /no files/i }],
-  [
-    "/settings",
-    { rows: ".settings [data-part=projects] .item:not([data-add])", empty: /starting an agent/i },
-  ],
-]);
 
 const count = (selector: string) =>
   [...document.querySelectorAll(selector)].filter((node) =>
