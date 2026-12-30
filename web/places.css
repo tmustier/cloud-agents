@@ -1128,10 +1128,6 @@ main > .place {
   white-space: nowrap;
 }
 
-.reply-line[data-begun] {
-  color: var(--semantic-color-text-primary);
-}
-
 .reply-box {
   flex: none;
   margin-block-start: 8px;
