@@ -22,6 +22,7 @@ function asked<T>(options?: ConstructorParameters<typeof Question<T>>[2], name =
   return { question, read, at };
 }
 
+const whole = (value: string) => value;
 const withoutAgents = ({ name }: { name: string; agents?: number }) => ({ name });
 const settled = () =>
   new Promise<void>((resolve) => {
@@ -128,8 +129,22 @@ it("begins with what the device kept of the last answer", async () => {
   expect(after.question.known()).toMatchObject({ value: { name: "a" }, isWhole: false });
 });
 
+it("keeps the newest answers about single things on the device, and no more than it has room for", async () => {
+  const text = "x".repeat(250_000);
+  for (const name of ["of/a", "of/b", "of/c"]) {
+    const { question, at } = asked<string>({ device: whole }, name);
+    void question.refresh();
+    at(0).give(text);
+    await settled();
+  }
+  const kept = ["of/a", "of/b", "of/c"].map(
+    (name) => asked<string>({ device: whole }, name).question.known().value !== undefined,
+  );
+  expect(kept).toEqual([false, true, true]);
+});
+
 it("shows nothing of one person to the next, an answer on its way included", async () => {
-  const { question, at } = asked<string>({ device: (value) => value }, "of-a-person");
+  const { question, at } = asked<string>({ device: whole }, "of-a-person");
   void question.refresh();
   at(0).give("theirs");
   await settled();
@@ -138,7 +153,5 @@ it("shows nothing of one person to the next, an answer on its way included", asy
   at(1).give("theirs");
   await settled();
   expect(question.known().value).toBeUndefined();
-  expect(asked<string>({ device: (value) => value }, "of-a-person").question.known().value).toBe(
-    undefined,
-  );
+  expect(asked<string>({ device: whole }, "of-a-person").question.known().value).toBe(undefined);
 });

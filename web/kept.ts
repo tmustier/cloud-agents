@@ -525,11 +525,38 @@ export function onDevice<T>(name: string): T | undefined {
 }
 
 export function storeOnDevice(name: string, value: unknown): void {
-  if (JSON.stringify(value).length > DEVICE_ANSWER_CHARS) {
+  if (!hasDevice()) {
+    return;
+  }
+  const { length } = JSON.stringify(value);
+  const isTooLong = length > DEVICE_ANSWER_CHARS;
+  if (isTooLong) {
     localStorage.removeItem(ANSWER_PREFIX + name);
   } else {
     writeJson(ANSWER_PREFIX + name, value);
   }
+  if (name.includes("/")) {
+    makeRoom(name, isTooLong ? undefined : length);
+  }
+}
+
+// agent-default (not a user rule): 2026-12-30 — what the device keeps in all of answers about one agent, file or page each; there is no end to those.
+const DEVICE_EACH_CHARS = 600_000;
+const DEVICE_EACH = `${PREFIX}each/1`;
+
+/** Drops the answers about single things that were stored longest ago, once `name` leaves them too little room. */
+function makeRoom(name: string, length: number | undefined): void {
+  const others = (readJson<Array<[string, number]>>(DEVICE_EACH) ?? []).filter(
+    ([one]) => one !== name,
+  );
+  const held: Array<[string, number]> = length === undefined ? others : [...others, [name, length]];
+  let taken = held.reduce((sum, [, one]) => sum + one, 0);
+  while (taken > DEVICE_EACH_CHARS) {
+    const [oldest, size] = held.shift() ?? ["", taken];
+    localStorage.removeItem(ANSWER_PREFIX + oldest);
+    taken -= size;
+  }
+  writeJson(DEVICE_EACH, held);
 }
 
 /**

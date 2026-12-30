@@ -4,18 +4,27 @@ import { onDevice, storeOnDevice } from "./kept.ts";
 /** A view whose first drawing will size the chat waits here until it has a size, before the chat is placed. */
 export const Sizing = createContext<(() => () => void) | undefined>(undefined);
 
+// agent-default (not a user rule): 2026-12-30 — how long a chat waits to be shown for the size of its views, some of which may never come.
+const SIZING_MS = 1500;
+
 export function useSizing() {
   const [waiting, setWaiting] = useState(false);
   const [views] = useState(() => {
     let count = 0;
+    let isOver = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     return {
-      hasPending: () => count > 0,
+      hasPending: () => count > 0 && !isOver,
       hold: () => {
         count += 1;
-        setWaiting(true);
+        setWaiting(!isOver);
+        timer ??= setTimeout(() => {
+          isOver = true;
+          setWaiting(false);
+        }, SIZING_MS);
         return () => {
           count -= 1;
-          setWaiting(count > 0);
+          setWaiting(count > 0 && !isOver);
         };
       },
     };
