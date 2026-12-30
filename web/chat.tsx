@@ -792,7 +792,8 @@ export function Chat({
   };
   const project = isMine ? agent?.project : undefined;
   const nodes = useMemo(() => nodesOf(agents), [agents]);
-  const started = useMemo(() => nodes.get(id)?.children.flatMap(familyOf) ?? [], [nodes, id]);
+  const ownNode = nodes.get(id);
+  const started = useMemo(() => ownNode?.children.flatMap(familyOf) ?? [], [ownNode]);
   useOffered([
     ...commands,
     ...(agent === undefined || !isMine
@@ -1114,8 +1115,7 @@ export function Chat({
           <div className="tools">
             {isMine && live !== undefined && !narrow && (
               <PlanRing
-                provider={providerIn(choice.model)}
-                readAgain={busy}
+                plan={subscription}
                 context={`${percentText(shareOf(figures))} full`}
                 onUsage={figures.onUsage}
               />

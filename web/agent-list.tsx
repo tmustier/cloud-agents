@@ -1,3 +1,4 @@
+import { useMinute } from "./minute.ts";
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
@@ -1167,20 +1168,9 @@ function useKept(
 /** The words that each agent in Just sent got. */
 const WordsContext = createContext<ReturnType<typeof useWordsSent>>(new Map());
 
-export function useSections(
-  agents: ReadonlyArray<AgentRow> | undefined,
-  kept?: Kept,
-  sent?: ReturnType<typeof useWordsSent>,
-) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const sections = useMemo(
-    () => sectionsOf(agents ?? [], now, kept, sent),
-    [agents, now, kept, sent],
-  );
+export function useSections(agents: ReadonlyArray<AgentRow> | undefined) {
+  const now = useMinute();
+  const sections = useMemo(() => sectionsOf(agents ?? [], now), [agents, now]);
   return { sections, now };
 }
 

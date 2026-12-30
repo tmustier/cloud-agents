@@ -59,7 +59,7 @@ import { Palette } from "./palette.tsx";
 import { ignoreRounds, stirClouds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
-import { timelineOf } from "./scheduled.ts";
+import { scheduledCount } from "./scheduled.ts";
 import { projectsIn } from "./sections.ts";
 import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { wasBootedFresh } from "./kept.ts";
@@ -376,10 +376,7 @@ function Page() {
       threads: sections
         .filter(({ name }) => name !== "done" && name !== "shared")
         .reduce((sum, { nodes }) => sum + nodes.length, 0),
-      scheduled: timelineOf(agents ?? [], now).reduce(
-        (sum, { entries, isFolded }) => sum + (isFolded ? 0 : entries.length),
-        0,
-      ),
+      scheduled: scheduledCount(agents ?? [], now),
     }),
     [items.length, sections, agents, now],
   );

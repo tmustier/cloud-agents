@@ -117,8 +117,13 @@ export function moment(at: number, language: string, timeZone?: string): string 
 const LATE_MS = 30 * 60_000;
 
 /** Whether a run that was due has not come to anything: no result was kept, long after it should have one. */
-export function isMissed({ nextAt, maxMinutes = 0, isPaused }: ScheduleRow, now: number): boolean {
-	return isPaused !== true && now - nextAt > LATE_MS + maxMinutes * 60_000;
+export function isMissed(row: ScheduleRow, now: number): boolean {
+	return now >= missedAt(row);
+}
+
+/** The first millisecond when the schedule is reported as missed. */
+export function missedAt({ nextAt, maxMinutes = 0, isPaused }: ScheduleRow): number {
+	return isPaused === true ? Infinity : nextAt + LATE_MS + maxMinutes * 60_000 + 1;
 }
 
 /** The time alone on the day it is, with the day on any other. */

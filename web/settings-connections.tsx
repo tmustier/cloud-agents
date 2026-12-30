@@ -92,7 +92,11 @@ export function Connections({
     if (!isWaiting) {
       return undefined;
     }
-    const timer = setInterval(() => void refresh(), AGAIN_MS);
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        void refresh();
+      }
+    }, AGAIN_MS);
     return () => clearInterval(timer);
   }, [isWaiting, refresh]);
 

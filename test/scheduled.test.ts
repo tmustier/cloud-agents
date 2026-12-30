@@ -5,6 +5,8 @@ import {
   amissWords,
   gistOf,
   nextWords,
+  nextChange,
+  scheduledCount,
   oftenWords,
   timelineOf,
   titleOf,
@@ -171,4 +173,21 @@ it("reuses the formatter for the same reader clock, switching zones without stal
   } finally {
     make.mockRestore();
   }
+});
+
+it("wakes Scheduled for a snooze, a missed job and midnight, not for every second in between", () => {
+  const agents = [
+    agent("a", { later: { at: NOW, until: NOW + 500 } }),
+    agent("b", { schedules: [row("b", { nextAt: NOW })] }),
+    agent("c", {
+      parentId: "b",
+      schedules: [row("c", { time: { everyMinutes: 90 }, nextAt: NOW + 1000 })],
+    }),
+  ];
+  const parts = timelineOf(agents, NOW);
+  expect(scheduledCount(agents, NOW)).toBe(2);
+  expect(nextChange(parts, NOW)).toBe(NOW + 500);
+  expect(scheduledCount(agents, NOW + 500)).toBe(1);
+  expect(nextChange(parts, NOW + 500)).toBe(NOW + HOUR / 2 + 1);
+  expect(nextChange(parts, NOW + HOUR)).toBe(NOW + 12 * HOUR);
 });

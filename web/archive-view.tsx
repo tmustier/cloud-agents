@@ -1,5 +1,6 @@
+import { useMinute } from "./minute.ts";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
-import { useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
@@ -18,7 +19,7 @@ import { archivedAtOf, archivedIn } from "./sections.ts";
 const FIRST = 60;
 
 /** Every thread that was put away, the last one first, to look up or bring back. */
-export function ArchiveView({
+function ArchiveViewScreen({
   agents,
   refresh,
   needs,
@@ -34,7 +35,8 @@ export function ArchiveView({
   const [text, setText] = useState("");
   const [showsAll, setShowsAll] = useState(false);
   const nodes = useMemo(() => archivedIn(agents), [agents]);
-  const query = text.trim();
+  const query = useDeferredValue(text.trim());
+  const { restore } = useBringBack(agents);
   const found = useMemo(() => {
     if (query === "") {
       return nodes;
@@ -43,7 +45,8 @@ export function ArchiveView({
     return nodes.filter((node) => familyOf(node).some(({ id }) => ids.has(id)));
   }, [agents, nodes, query]);
   const shown = showsAll ? found : found.slice(0, FIRST);
-  const days = Map.groupBy(shown, (node) => dayOf(archivedAtOf(node), new Date()));
+  const today = new Date(useMinute());
+  const days = Map.groupBy(shown, (node) => dayOf(archivedAtOf(node), today));
   return (
     <section className="chat" aria-label="Archive">
       <PlaceBar title="Archive" needs={needs} isShown={isShown} onMenu={onMenu} />
@@ -69,7 +72,7 @@ export function ArchiveView({
               <h2>{day}</h2>
               <ul>
                 {inIt.map((node) => (
-                  <Archived key={node.agent.id} node={node} agents={agents} refresh={refresh} />
+                  <Archived key={node.agent.id} node={node} restore={restore} refresh={refresh} />
                 ))}
               </ul>
             </section>
@@ -85,16 +88,17 @@ export function ArchiveView({
   );
 }
 
-function Archived({
+export const ArchiveView = memo(ArchiveViewScreen, (a, b) => !a.isShown && !b.isShown);
+
+const Archived = memo(function Archived({
   node: { agent, ...node },
-  agents,
+  restore,
   refresh,
 }: {
   node: AgentNode;
-  agents: ReadonlyArray<AgentRow>;
+  restore: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
 }) {
-  const bringBack = useBringBack(agents);
   const { pending, problem, run } = useAction();
   const below = node.children.length;
   return (
@@ -116,7 +120,7 @@ function Archived({
         disabled={pending}
         onClick={() =>
           void run(async () => {
-            await bringBack.restore(agent.id);
+            await restore(agent.id);
             await refresh();
           })
         }
@@ -126,4 +130,4 @@ function Archived({
       <Notice problem={problem} />
     </li>
   );
-}
+});
