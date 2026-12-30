@@ -110,6 +110,35 @@ describe("workspace archive upload", () => {
     expect(sent).toBe(32);
   });
 
+  it.each([
+    ["a tail", 3 * PART + 7, [PART, PART, PART, 7]],
+    ["whole parts only", 2 * PART, [PART, PART]],
+  ])("asks a byte stream once for each part, with %s", async (_, size, sizes) => {
+    const r2 = bucket();
+    const sent: Array<number> = [];
+    r2.uploadPart.mockImplementation(async (partNumber, data) => {
+      sent.push(data.length);
+      return { partNumber, etag: `p${partNumber}` };
+    });
+    let left = size;
+    // Node's byte streams have no readAtLeast, which workerd's do.
+    const readAtLeast = vi.fn(async (_least: number, view: Uint8Array) => {
+      const count = Math.min(left, view.byteLength);
+      left -= count;
+      return count === 0
+        ? { done: true, value: undefined }
+        : { done: false, value: view.subarray(0, count) };
+    });
+    const stream = new ReadableStream<Uint8Array>();
+    vi.spyOn(stream, "getReader").mockReturnValue(
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
+      { readAtLeast, cancel: async () => {}, releaseLock: () => {} } as never,
+    );
+    await expect(r2.save(stream, Promise.resolve(size))).resolves.toBe(size);
+    expect(sent).toEqual(sizes);
+    expect(readAtLeast).toHaveBeenCalledTimes(Math.floor(size / PART) + 1);
+  });
+
   it("refuses empty output and failed small archives", async () => {
     const r2 = bucket();
     await expect(r2.save(chunks(), Promise.resolve(0))).rejects.toThrow("Empty workspace");

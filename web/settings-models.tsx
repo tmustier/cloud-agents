@@ -13,7 +13,7 @@ import { signInsChanged, useAction } from "./hooks.ts";
 import { RowsCover } from "./in-order.tsx";
 import { MakerLogo } from "./maker-logo.tsx";
 import { Notice } from "./notice.tsx";
-import { leftText, PlanBar, PlanBarCover, saidText } from "./plan-limits.tsx";
+import { leftText, PlanBar, PlanBarCover, PlanUnread, saidText } from "./plan-limits.tsx";
 import { Act, dayOf, Group, Item, SaveForm } from "./settings-part.tsx";
 import type { usePlansLeft } from "./plan-limits.tsx";
 import type { Answered } from "./question.ts";
@@ -126,10 +126,10 @@ export function SignInsCover() {
 /** The model providers you use or are likely to, signing in to or out of each, and the way to add others. */
 export function ModelSignIns({
   signIns,
-  planOf,
+  plans,
 }: {
   signIns: Answered<Array<SignInRow>>;
-  planOf: ReturnType<typeof usePlansLeft>["planOf"];
+  plans: Pick<ReturnType<typeof usePlansLeft>, "planOf" | "isUnread">;
 }) {
   const { value: rows, refresh: read } = signIns;
   const [adding, setAdding] = useState<"known" | "custom">();
@@ -140,6 +140,7 @@ export function ModelSignIns({
   const toggle = (one: "known" | "custom") => () =>
     setAdding((open) => (open === one ? undefined : one));
   const radius = rows?.find(({ provider }) => provider === RADIUS);
+  const { planOf, isUnread } = plans;
   const rowOf = (row: SignInRow, icon: ReactNode = <MakerLogo provider={row.provider} />) => {
     const hasPlan = row.signedIn !== undefined && mayHavePlan(row.provider, row.signedIn.type);
     const plan = hasPlan ? planOf(row.provider) : undefined;
@@ -154,7 +155,18 @@ export function ModelSignIns({
         icon={icon}
         value={plan === undefined ? stateOf(row) : leftText(plan.limits)}
         since={plan && saidText(plan.limits, plan.now)}
-        below={plan !== undefined && <PlanBar {...plan} />}
+        below={
+          hasPlan &&
+          (plan !== undefined ? (
+            <PlanBar limits={plan.limits} isUnread={isUnread(row.provider)} />
+          ) : (
+            isUnread(row.provider) && (
+              <div className="plan-bar">
+                <PlanUnread />
+              </div>
+            )
+          ))
+        }
         isToDo={row.signedIn === undefined}
       >
         {(close) => <Provider row={row} refresh={refresh} onClose={close} />}

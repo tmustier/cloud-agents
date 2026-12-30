@@ -18,7 +18,7 @@ export function ModelsPage({
   list: Pick<Known<ReadonlyArray<AgentRow>>, "value" | "problem">;
 }) {
   const signIns = useAnswer(answers.signIns);
-  const { planOf, read: limits } = usePlansLeft();
+  const plans = usePlansLeft();
   const use = useModelUse();
   return (
     <section className="chat" aria-label="Models">
@@ -45,9 +45,9 @@ export function ModelsPage({
             parts={[
               {
                 key: "providers",
-                needs: [signIns, limits],
+                needs: [signIns, plans.read],
                 cover: <SignInsCover />,
-                content: <ModelSignIns signIns={signIns} planOf={planOf} />,
+                content: <ModelSignIns signIns={signIns} plans={plans} />,
               },
               {
                 key: "use",

@@ -27,6 +27,8 @@ export type ChromePage = {
     at?: number,
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
+  /** Pauses new script requests until the returned function lets them through. */
+  holdScripts: () => Promise<() => Promise<void>>;
   /** Has the page's scripts, styles and layout take this many times as long. */
   slowDown: (times: number) => Promise<void>;
   /** What Chrome counted of the page's work since it opened: https://chromedevtools.github.io/devtools-protocol/tot/Performance/ */
@@ -298,6 +300,14 @@ export async function openInChrome(
       });
     },
     resize,
+    holdScripts: async () => {
+      await send("Network.setBypassServiceWorker", { bypass: true });
+      await send("Fetch.enable", { patterns: [{ resourceType: "Script" }] });
+      return async () => {
+        await send("Fetch.disable");
+        await send("Network.setBypassServiceWorker", { bypass: false });
+      };
+    },
     slowDown: async (times) => {
       await send("Emulation.setCPUThrottlingRate", { rate: times });
     },
