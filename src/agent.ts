@@ -826,11 +826,21 @@ export class Agent extends DurableObject<Env> {
             rememberSize(ctx.storage.kv, sample);
             const project = ctx.storage.kv.get<Project>("project");
             if (project !== undefined) {
-              const control = await this.#control();
-              await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
-                ...sample,
-                child: of?.parentId !== undefined,
-              });
+              try {
+                const control = await this.#control();
+                await control.noteOutgrownSandbox(project.repo, legacySize(sample.size), {
+                  ...sample,
+                  child: of?.parentId !== undefined,
+                });
+              } catch (error) {
+                // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+                console.log(
+                  JSON.stringify({
+                    event: "project_size_update_failed",
+                    error: formatError(error),
+                  }),
+                );
+              }
             }
           },
         },
