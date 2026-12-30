@@ -119,7 +119,22 @@ export async function swipeWhileLoading(url: string): Promise<string> {
     await until(`document.querySelector('main > .agent')`);
     await page.touch("touchEnd");
     await until(`document.querySelector('main:not([data-peek]) > .agent')`);
-    return "Archive lets go when the chat replaces its loading screen under the finger";
+    await page.run(
+      `history.pushState(null, '', '/a/century-6'); dispatchEvent(new PopStateEvent('popstate'))`,
+    );
+    const desktopTab = `[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Desktop')`;
+    await until(desktopTab);
+    const releaseDesktop = await page.holdScripts();
+    await page.run(`${desktopTab}.click()`);
+    await until(`document.querySelector('section.desktop .pad')`);
+    await page.touch("touchStart", 100, 480);
+    await page.touch("touchMove", 160, 480);
+    await until(`document.querySelector('main[data-peek]')`);
+    await releaseDesktop();
+    await until(`document.querySelector('section.desktop canvas')`);
+    await page.touch("touchEnd");
+    await until(`document.querySelector('main:not([data-peek]) > .agent')?.style.translate === ''`);
+    return "Swipes let go when a loading screen or child panel is replaced under the finger";
   } finally {
     await page.close();
   }

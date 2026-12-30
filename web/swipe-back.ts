@@ -129,6 +129,9 @@ export function useSwipeBack(
       goes: ({ screen, target }, by) => by > 0 && !scrollsBack(target, screen),
       move: (grip, by) => {
         const { screen, target } = grip;
+        if (!screen.isConnected) {
+          return;
+        }
         if (grip.caughtAt === undefined) {
           grip.caughtAt =
             settling?.screen === screen ? screen.getBoundingClientRect().left : endSlide(screen);

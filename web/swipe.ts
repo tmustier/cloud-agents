@@ -57,6 +57,10 @@ export function elementOf(target: EventTarget | null): Element | null {
   return hasParentElement(target) ? target.parentElement : null;
 }
 
+function isTouchEvent(event: Event): event is TouchEvent {
+  return "touches" in event && "changedTouches" in event;
+}
+
 /** Follows one finger's sideways swipes on `element`, leaving scrolling alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
   const { edge = 0, sideways = 1 } = swipes;
@@ -64,86 +68,58 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   let trail: Array<{ x: number; at: number }> = [];
   let isSwiping = false;
   const ended = new AbortController();
-  const listen = <K extends "touchstart" | "touchmove" | "touchend" | "touchcancel">(
-    type: K,
-    heard: (event: TouchEvent) => void,
-    passive: boolean,
-  ) => element.addEventListener(type, heard, { passive, signal: ended.signal });
-
-  listen(
-    "touchstart",
-    (event) => {
-      const touch = event.touches[0];
-      if (from !== undefined && isSwiping) {
+  let touchEnded: AbortController | undefined;
+  const release = () => {
+    touchEnded?.abort();
+    touchEnded = undefined;
+    from = undefined;
+    isSwiping = false;
+  };
+  const move = (event: Event) => {
+    if (!isTouchEvent(event)) {
+      return;
+    }
+    const touch = event.touches[0];
+    if (from === undefined || touch === undefined) {
+      return;
+    }
+    trail = [
+      ...trail.filter(({ at }) => event.timeStamp - at < SPEED_MS),
+      { x: touch.clientX, at: event.timeStamp },
+    ];
+    // A finger that held a word is selecting text, and goes on to the words beside it.
+    if (event.touches.length !== 1 || getSelection()?.isCollapsed === false) {
+      if (isSwiping) {
         swipes.end(from.what, 0, 0, undefined);
       }
-      from = undefined;
-      isSwiping = false;
-      const target = elementOf(event.target);
-      if (event.touches.length !== 1 || touch === undefined || target === null) {
+      release();
+      return;
+    }
+    const by = touch.clientX - from.x;
+    const down = touch.clientY - from.y;
+    if (!isSwiping) {
+      if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
         return;
       }
-      if (touch.clientX < edge || touch.clientX > window.innerWidth - edge) {
+      if (
+        Math.abs(by) < Math.abs(down) * sideways ||
+        event.timeStamp - from.at > from.within ||
+        !swipes.goes(from.what, by)
+      ) {
+        release();
         return;
       }
-      const what = swipes.start(target);
-      if (what !== undefined) {
-        from = {
-          x: touch.clientX,
-          y: touch.clientY,
-          at: event.timeStamp,
-          within: swipes.within?.(target, touch.clientX) ?? Infinity,
-          what,
-        };
-        trail = [{ x: touch.clientX, at: event.timeStamp }];
-      }
-    },
-    true,
-  );
-  listen(
-    "touchmove",
-    (event) => {
-      const touch = event.touches[0];
-      if (from === undefined || touch === undefined) {
-        return;
-      }
-      trail = [
-        ...trail.filter(({ at }) => event.timeStamp - at < SPEED_MS),
-        { x: touch.clientX, at: event.timeStamp },
-      ];
-      // A finger that held a word is selecting text, and goes on to the words beside it.
-      if (event.touches.length !== 1 || getSelection()?.isCollapsed === false) {
-        if (isSwiping) {
-          swipes.end(from.what, 0, 0, undefined);
-        }
-        from = undefined;
-        isSwiping = false;
-        return;
-      }
-      const by = touch.clientX - from.x;
-      const down = touch.clientY - from.y;
-      if (!isSwiping) {
-        if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
-          return;
-        }
-        if (
-          Math.abs(by) < Math.abs(down) * sideways ||
-          event.timeStamp - from.at > from.within ||
-          !swipes.goes(from.what, by)
-        ) {
-          from = undefined;
-          return;
-        }
-        isSwiping = true;
-      }
-      if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
-        event.preventDefault();
-      }
-      swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY });
-    },
-    false,
-  );
-  const end = (event: TouchEvent) => {
+      isSwiping = true;
+    }
+    if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
+      event.preventDefault();
+    }
+    swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY });
+  };
+  const end = (event: Event) => {
+    if (!isTouchEvent(event)) {
+      return;
+    }
     const touch = event.changedTouches[0];
     if (from !== undefined && isSwiping) {
       const isLetGo =
@@ -160,12 +136,49 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         isLetGo ? { x: touch.clientX, y: touch.clientY } : undefined,
       );
     }
-    from = undefined;
-    isSwiping = false;
+    release();
   };
-  listen("touchend", end, true);
-  listen("touchcancel", end, true);
-  return () => ended.abort();
+
+  element.addEventListener(
+    "touchstart",
+    (event) => {
+      const touch = event.touches[0];
+      if (from !== undefined && isSwiping) {
+        swipes.end(from.what, 0, 0, undefined);
+      }
+      release();
+      const origin = event.target;
+      const target = elementOf(origin);
+      if (event.touches.length !== 1 || touch === undefined || origin === null || target === null) {
+        return;
+      }
+      if (touch.clientX < edge || touch.clientX > window.innerWidth - edge) {
+        return;
+      }
+      const what = swipes.start(target);
+      if (what !== undefined) {
+        from = {
+          x: touch.clientX,
+          y: touch.clientY,
+          at: event.timeStamp,
+          within: swipes.within?.(target, touch.clientX) ?? Infinity,
+          what,
+        };
+        trail = [{ x: touch.clientX, at: event.timeStamp }];
+        const current = new AbortController();
+        touchEnded = current;
+        // Detached touch targets keep receiving move, end and cancel directly, but stop bubbling them to element.
+        origin.addEventListener("touchmove", move, { passive: false, signal: current.signal });
+        origin.addEventListener("touchend", end, { passive: true, signal: current.signal });
+        origin.addEventListener("touchcancel", end, { passive: true, signal: current.signal });
+      }
+    },
+    { passive: true, signal: ended.signal },
+  );
+  return () => {
+    release();
+    ended.abort();
+  };
 }
 
 /**
