@@ -1,10 +1,13 @@
+/*
+ * Room queue adapted from badlogic/pi-roam-voice at 528bc0ed (MIT; see LICENSE).
+ */
 import { isJsonObject, parseJsonObject } from "../../src/parse.ts";
 import type { TimelineEntry, TimelineLive, TimelinePart } from "../../src/timeline.ts";
 import { BargeInDetector, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, echoCancellationFor } from "./policy.ts";
-import { AGENT_AUDIO, MAX_SPEAK_TEXT, parseRoomFrame } from "./protocol.ts";
+import { AGENT_AUDIO, parseRoomFrame, sendMicrophone, speechParts } from "./protocol.ts";
 import type { RoomCommand } from "./protocol.ts";
 import { isStopCommand, SpeechChunker } from "./speech-text.ts";
 import type { VoicePrefs } from "./prefs.ts";
@@ -22,7 +25,6 @@ export type SpeechPhase =
 export type SpeechState = {
   phase: SpeechPhase;
   muted: boolean;
-  level: number;
   audioBlocked: boolean;
   captions: { user: string; assistant: string };
   error?: string;
@@ -34,7 +36,13 @@ export type SpeechSessionCallbacks = {
   send: (text: string, key: string) => Promise<void>;
   stopAgent: () => Promise<void>;
   onState: (state: SpeechState) => void;
+  onLevel: (level: number) => void;
 };
+
+// pi-roam-voice's window stays inside pi-speech's 32 pending utterances per room.
+const MAX_IN_ROOM = 8;
+// pi-roam-voice's deadline for a missing end event.
+const SPEAK_TIMEOUT_MS = 120_000;
 
 const MIC_CONSTRAINTS_BASE: MediaTrackConstraints = {
   noiseSuppression: true,
@@ -85,20 +93,22 @@ export class SpeechSession {
   #hearing = false;
   #busy = false;
   #speaking = false;
-  #preparing = false;
   #audioBlocked = false;
   #micBlockedUntil = 0;
   #lastSpokeAt = 0;
-  #level = 0;
+  #micLevel = 0;
   #captions = { user: "", assistant: "" };
   #error: string | undefined;
   #throughEntryId = 0;
   #partialChunker = new SpeechChunker();
-  #partialRunKey = 0;
+  readonly #callId = crypto.randomUUID();
   #partialSpokenCount = 0;
   #speakIndex = 0;
-  #pendingSpeakIds = new Set<string>();
-  #currentTtsSampleRate = 44_100;
+  readonly #unsent: Array<string> = [];
+  readonly #outstanding = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; rate?: number }
+  >();
   readonly #recentSaid: Array<string> = [];
   #sending = Promise.resolve();
   readonly #lifetime = new AbortController();
@@ -113,21 +123,16 @@ export class SpeechSession {
       },
       onSpeakingChange: (speaking) => {
         this.#speaking = speaking;
+        this.#micLevel = 0;
         if (!speaking) {
           this.#lastSpokeAt = Date.now();
-          this.#preparing = false;
         }
         this.#emit();
       },
       onPlaybackAudio: (samples, sampleRate) => {
         this.#bargeIn.handlePlaybackAudio(samples, sampleRate);
       },
-      onLevel: (level) => {
-        if (this.#speaking) {
-          this.#level = level;
-          this.#emit();
-        }
-      },
+      onLevel: callbacks.onLevel,
       onStalled: () => {
         this.#audioBlocked = true;
         this.#emit();
@@ -140,7 +145,7 @@ export class SpeechSession {
     this.#interruption = new Interruption({
       state: () => ({
         busy: this.#busy,
-        speaking: this.#speaking || this.#preparing,
+        speaking: this.#speaking || this.#waiting,
         echoing: Date.now() - this.#lastSpokeAt < ECHO_TAIL_MS,
         said: () => this.#recentSaid,
       }),
@@ -255,14 +260,12 @@ export class SpeechSession {
   }
 
   interruptSpeech(forBargeIn = false): void {
-    this.#pendingSpeakIds.clear();
-    this.#preparing = false;
+    this.#clearSpeech();
     if (forBargeIn) {
       this.#playback.cancelSpeechForBargeIn();
     } else {
       this.#playback.cancelSpeech();
     }
-    this.#sendCommand({ type: "cancel" });
     this.#emit();
   }
 
@@ -295,15 +298,14 @@ export class SpeechSession {
           }
         }
         this.#partialChunker = new SpeechChunker();
-        this.#partialRunKey++;
         this.#partialSpokenCount = 0;
       }
     }
     if (wasBusy && !this.#busy && this.#partialSpokenCount > 0) {
       this.#partialChunker = new SpeechChunker();
-      this.#partialRunKey++;
       this.#partialSpokenCount = 0;
     }
+    this.#sendSentences();
     this.#emit();
   }
 
@@ -320,7 +322,7 @@ export class SpeechSession {
     this.#lifetime.abort();
     void this.#wakeLock?.release().catch(() => {});
     this.#wakeLock = undefined;
-    this.#sendCommand({ type: "cancel" });
+    this.#clearSpeech();
     this.#socket?.close(1000, "ended");
     this.#socket = undefined;
     this.#micNode?.disconnect();
@@ -359,6 +361,7 @@ export class SpeechSession {
         language: this.#prefs.language,
       });
       this.#sendCommand({ type: "vad", silence: this.#prefs.pause });
+      this.#sendSentences();
       this.#emit();
     });
     ws.addEventListener("message", (event) => {
@@ -406,13 +409,12 @@ export class SpeechSession {
       if (pcm.length === 0) {
         return;
       }
-      let energy = 0;
-      for (const sample of input) {
-        energy += sample * sample;
-      }
-      const rms = Math.sqrt(energy / Math.max(1, input.length));
       if (!this.#speaking) {
-        this.#level = Math.min(1, rms * 8);
+        let energy = 0;
+        for (const sample of input) {
+          energy += sample * sample;
+        }
+        this.#micLevel = Math.min(1, Math.sqrt(energy / input.length) * 8);
       }
       this.#interruption.tick();
       if (Date.now() < this.#micBlockedUntil) {
@@ -420,7 +422,7 @@ export class SpeechSession {
       }
       const phase = bargeInPhase({
         hearing: this.#hearing || this.#interruption.pending,
-        playing: this.#speaking || this.#preparing,
+        playing: this.#speaking || this.#waiting,
       });
       const result = this.#bargeIn.observeMic(input, rate, pcm, phase, this.#speaking);
       if (result.triggered && result.preroll) {
@@ -443,8 +445,7 @@ export class SpeechSession {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       return;
     }
-    const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-    ws.send(bytes.slice());
+    sendMicrophone(ws, pcm);
   }
 
   #sendCommand(command: RoomCommand): void {
@@ -455,26 +456,71 @@ export class SpeechSession {
     ws.send(JSON.stringify(command));
   }
 
+  get #waiting(): boolean {
+    return this.#outstanding.size > 0 || this.#unsent.length > 0;
+  }
+
   #queueSpeak(sentence: string): void {
-    const trimmed = sentence.slice(0, MAX_SPEAK_TEXT).trim();
-    if (!trimmed) {
+    const text = sentence.trim();
+    if (!text) {
       return;
-    }
-    this.#recentSaid.push(trimmed);
-    if (this.#recentSaid.length > 20) {
-      this.#recentSaid.shift();
     }
     this.#captions = {
       ...this.#captions,
-      assistant: this.#captions.assistant ? `${this.#captions.assistant} ${trimmed}` : trimmed,
+      assistant: this.#captions.assistant ? `${this.#captions.assistant} ${text}` : text,
     };
-    const id = `ca-${this.#partialRunKey}-${++this.#speakIndex}`;
-    this.#pendingSpeakIds.add(id);
-    if (!this.#speaking) {
-      this.#preparing = true;
+    for (const part of speechParts(text)) {
+      this.#unsent.push(part);
     }
-    this.#sendCommand({ type: "speak", id, text: trimmed });
+  }
+
+  #sendSentences(): void {
+    if (this.#socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    while (this.#outstanding.size < MAX_IN_ROOM) {
+      const text = this.#unsent.shift();
+      if (!text) {
+        return;
+      }
+      const id = `${this.#callId}-${++this.#speakIndex}`;
+      const timer = setTimeout(() => {
+        this.#sendCommand({ type: "cancel", id });
+        this.#endSentence(id, true);
+      }, SPEAK_TIMEOUT_MS);
+      this.#outstanding.set(id, { timer });
+      this.#sendCommand({ type: "speak", id, text });
+      this.#recentSaid.push(text);
+      if (this.#recentSaid.length > 20) {
+        this.#recentSaid.shift();
+      }
+    }
+  }
+
+  #endSentence(id: string, failed: boolean): void {
+    const sentence = this.#outstanding.get(id);
+    if (!sentence) {
+      return;
+    }
+    clearTimeout(sentence.timer);
+    this.#outstanding.delete(id);
+    if (failed && sentence.rate !== undefined) {
+      this.#playback.dropSentence(id);
+    }
+    this.#sendSentences();
+    if (!this.#waiting) {
+      this.#playback.finishPcmStream();
+    }
     this.#emit();
+  }
+
+  #clearSpeech(): void {
+    this.#unsent.length = 0;
+    for (const [id, sentence] of this.#outstanding) {
+      clearTimeout(sentence.timer);
+      this.#sendCommand({ type: "cancel", id });
+    }
+    this.#outstanding.clear();
   }
 
   #handleEvent(raw: string): void {
@@ -487,6 +533,7 @@ export class SpeechSession {
     if (!isJsonObject(event)) {
       return;
     }
+    const id = event["id"];
     switch (event["type"]) {
       case "speech_start":
         this.#hearing = true;
@@ -522,31 +569,36 @@ export class SpeechSession {
         this.#emit();
         return;
       }
-      case "tts_start": {
-        const sampleRate =
-          typeof event["sampleRate"] === "number" && Number.isFinite(event["sampleRate"])
-            ? event["sampleRate"]
-            : 44_100;
-        this.#currentTtsSampleRate = sampleRate;
-        this.#preparing = false;
-        if (!this.#playback.speaking) {
-          this.#playback.startPcmStream(sampleRate);
+      case "speak_ack":
+        if (event["duplicate"] === true && typeof id === "string") {
+          this.#endSentence(id, true);
         }
-        this.#emit();
+        return;
+      case "tts_start": {
+        const sentence = typeof id === "string" ? this.#outstanding.get(id) : undefined;
+        if (!sentence) {
+          return;
+        }
+        const rate = event["sampleRate"];
+        sentence.rate =
+          typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : 44_100;
+        this.#playback.startPcmStream();
         return;
       }
       case "tts_error":
       case "tts_done":
-        if (typeof event["id"] === "string") {
-          this.#pendingSpeakIds.delete(event["id"]);
+        if (typeof id === "string") {
+          this.#endSentence(id, event["type"] === "tts_error" || event["cancelled"] === true);
         }
-        if (this.#pendingSpeakIds.size === 0) {
-          this.#preparing = false;
-          this.#playback.finishPcmStream();
-        }
-        this.#emit();
         return;
       case "error":
+        if (typeof id === "string") {
+          this.#endSentence(id, true);
+          return;
+        }
+        if (event["code"] === "mic_rate") {
+          return;
+        }
         this.#fail(
           typeof event["message"] === "string" && event["message"] !== ""
             ? event["message"]
@@ -563,10 +615,10 @@ export class SpeechSession {
     if (!frame || frame.kind !== AGENT_AUDIO) {
       return;
     }
-    if (!this.#pendingSpeakIds.has(frame.id) && !this.#playback.speaking) {
-      return;
+    const rate = this.#outstanding.get(frame.id)?.rate;
+    if (rate !== undefined) {
+      this.#playback.pushPcmAudio(frame.id, frame.pcm, rate);
     }
-    this.#playback.pushPcmAudio(frame.pcm, this.#currentTtsSampleRate);
   }
 
   #deliverTranscript(text: string): void {
@@ -579,7 +631,9 @@ export class SpeechSession {
         if (this.#busy) {
           await this.#cb.stopAgent().catch(() => {});
         }
-        await this.#cb.send(text, key);
+        if (!this.#stopped) {
+          await this.#cb.send(text, key);
+        }
       })
       .catch((error: unknown) => {
         if (!this.#stopped) {
@@ -653,7 +707,7 @@ export class SpeechSession {
     if (this.#speaking) {
       return "speaking";
     }
-    if (this.#preparing) {
+    if (this.#waiting) {
       return "preparing";
     }
     if (this.#busy) {
@@ -666,10 +720,12 @@ export class SpeechSession {
     if (this.#stopped) {
       return;
     }
+    if (!this.#speaking || this.#error) {
+      this.#cb.onLevel(this.#muted || this.#error ? 0 : this.#micLevel);
+    }
     this.#cb.onState({
       phase: this.#phase(),
       muted: this.#muted,
-      level: this.#level,
       audioBlocked: !this.#error && (this.#audioBlocked || this.#micContext?.state === "suspended"),
       captions: this.#captions,
       ...(this.#error !== undefined && { error: this.#error }),

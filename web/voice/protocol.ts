@@ -10,7 +10,32 @@ export type RoomCommand =
   | { type: "speak"; id: string; text: string }
   | { type: "cancel"; id?: string };
 
-export const MAX_SPEAK_TEXT = 2000;
+const MAX_SPEAK_TEXT = 2000;
+// pi-speech accepts at most 16,000 bytes of PCM16 per microphone frame.
+const MAX_MIC_SAMPLES = 8000;
+
+export function sendMicrophone(socket: Pick<WebSocket, "send">, pcm: Int16Array): void {
+  for (let at = 0; at < pcm.length; at += MAX_MIC_SAMPLES) {
+    socket.send(pcm.slice(at, at + MAX_MIC_SAMPLES));
+  }
+}
+
+/** Parts of one speakable sentence, each within the Worker's UTF-16 limit. */
+export function* speechParts(text: string): Generator<string> {
+  for (let at = 0; at < text.length;) {
+    let end = at + MAX_SPEAK_TEXT;
+    if (end < text.length) {
+      const space = text.lastIndexOf(" ", end);
+      if (space > at) {
+        end = space;
+      } else if (text.charCodeAt(end) >= 0xdc_00 && text.charCodeAt(end) <= 0xdf_ff) {
+        end--;
+      }
+    }
+    yield text.slice(at, end).trim();
+    at = end + (text[end] === " " ? 1 : 0);
+  }
+}
 
 export type RoomMember = { id: string; name: string; role: "owner" | "guest"; connections: number };
 
