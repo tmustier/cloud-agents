@@ -2631,7 +2631,7 @@ async function dispatchSlackMessage(
 
   const replyTo = { slack: { channel: event.channel, threadTs: event.threadTs } };
   const message = {
-    id: `slack:${event.messageTs}`,
+    id: `slack:${event.channel}:${event.messageTs}`,
     author: `slack:${event.user}`,
     text: command.text,
     steer: command.steer,

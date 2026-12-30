@@ -4825,7 +4825,7 @@ export class Agent extends DurableObject<Env> {
     }
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
-    const envelope = { ...sent, text };
+    const envelope = { ...sent, id: this.#messageId(sent), text };
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -6243,6 +6243,20 @@ export class Agent extends DurableObject<Env> {
       .session()
       .entries({ minEntryId: entryId, maxEntryId: entryId }, 1);
     return items[0];
+  }
+
+  #messageId({ id, replyTo }: MessageEnvelope): string | undefined {
+    const slack = replyTo?.slack;
+    if (slack === undefined || id === undefined) {
+      return id;
+    }
+    const legacy = id.replace(`slack:${slack.channel}:`, "slack:");
+    const [previous] = this.ctx.storage.sql.exec(
+      "SELECT 1 FROM pending_replies WHERE operation_id = ? AND slack_channel = ?",
+      legacy,
+      slack.channel,
+    );
+    return previous ? legacy : id;
   }
 
   #recordPendingReply(operationId: string, replyTo: ReplyTarget): void {

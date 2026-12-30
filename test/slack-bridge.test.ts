@@ -78,8 +78,8 @@ it.each(["ada", "bob"])(
         .map(([input]) => input)
         .sort((a, b) => String(a.id).localeCompare(String(b.id))),
     ).toMatchObject([
-      { ...toAgent, id: "slack:10.2", text: "First", steer: true },
-      { ...toAgent, id: "slack:10.4", text: "Next", steer: false },
+      { ...toAgent, id: "slack:C1:10.2", text: "First", steer: true },
+      { ...toAgent, id: "slack:C1:10.4", text: "Next", steer: false },
     ]);
   },
 );
