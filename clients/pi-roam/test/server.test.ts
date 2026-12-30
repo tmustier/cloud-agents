@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until } from "@earendil-works/pi-roam/v1";
@@ -14,6 +13,7 @@ import { cloudPlugin } from "../plugin.ts";
 import { connectionServer } from "../server.ts";
 import { SessionList } from "../session-list.ts";
 import { relay } from "../socket-relay.ts";
+import { relayEnds } from "./relay-ends.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -403,42 +403,9 @@ it("answers the sessions of the agents at work, for Pi to keep connected, and no
 	}, context);
 });
 
-/** A page's end of the terminal relay, and the Worker's behind it. */
-function terminalEnds() {
-	const page = Object.assign(new EventEmitter(), {
-		OPEN: 1 as const,
-		readyState: 1 as 0 | 1 | 2 | 3,
-		bufferedAmount: 0,
-		sent: [] as unknown[],
-		closed: undefined as number | undefined,
-		send: (data: unknown) => void page.sent.push(data),
-		close: (code?: number) => {
-			if (page.closed !== undefined) return;
-			page.closed = code;
-			page.readyState = 3;
-			page.emit("close");
-		},
-	});
-	const upstream = Object.assign(new EventTarget(), {
-		readyState: 0,
-		sent: [] as unknown[],
-		closed: false,
-		send: (data: unknown) => void upstream.sent.push(data),
-		close: () => {
-			upstream.closed = true;
-		},
-	});
-	const asked: string[] = [];
-	const connect = (url: URL, token: string) => {
-		asked.push(`${url} ${token}`);
-		return upstream as unknown as WebSocket;
-	};
-	return { page: page as typeof page & Parameters<typeof relay>[0], upstream, asked, connect };
-}
-
 it("relays a desktop, and drops a viewer that falls too far behind", async () => {
 	const { ann, connection } = await as("participant");
-	const { page, upstream, asked, connect } = terminalEnds();
+	const { page, upstream, asked, connect } = relayEnds();
 	const request = {
 		params: { workspace: k.pi, connection, agent: "a1", channel: "stream" },
 	};
@@ -478,7 +445,7 @@ it("knows the agent of a session that runs in the cloud", async () => {
 
 it("opens no desktop for someone who may only read", async () => {
 	const { ann, connection } = await as("viewer");
-	const { page, asked, connect } = terminalEnds();
+	const { page, asked, connect } = relayEnds();
 	const request = { params: { workspace: k.pi, connection, agent: "a1", channel: "stream" } };
 	await k.host.root((ctx) => relay(page, request, ctx, connect), context, { principal: ann });
 	assert.equal(page.closed, 4403);

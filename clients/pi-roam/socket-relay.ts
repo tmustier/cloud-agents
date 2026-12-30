@@ -41,7 +41,12 @@ export function serveSockets(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
-type Connect = (url: URL, token: string) => WebSocket;
+type Viewer = Pick<WebSocketHandle, "send" | "close" | "readyState" | "OPEN" | "bufferedAmount"> & {
+	on(event: "message", receive: (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => void): void;
+	once(event: "close", end: () => void): void;
+};
+type Upstream = Pick<WebSocket, "addEventListener" | "send" | "close" | "readyState" | "binaryType">;
+type Connect = (url: URL, token: string) => Upstream;
 
 const connectToWorker: Connect = (url, token) => {
 	// Node's WebSocket takes headers here; the DOM's types know only the protocols.
@@ -50,16 +55,16 @@ const connectToWorker: Connect = (url, token) => {
 };
 
 export async function relay(
-	socket: Pick<WebSocketHandle, "on" | "once" | "send" | "close" | "readyState" | "OPEN" | "bufferedAmount">,
+	socket: Viewer,
 	request: Pick<HttpRequest, "params">,
 	ctx: Ctx,
 	connect: Connect = connectToWorker,
 ): Promise<void> {
 	const early: (string | Uint8Array<ArrayBuffer>)[] = [];
-	let upstream: WebSocket | undefined;
-	socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => {
-		const bytes = new Uint8Array(Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data as Buffer)]));
-		const frame = binary ? bytes : new TextDecoder().decode(bytes);
+	let upstream: Upstream | undefined;
+	socket.on("message", (data, binary) => {
+		const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+		const frame = binary ? new Uint8Array(bytes) : bytes.toString("utf8");
 		if (upstream?.readyState === WebSocket.OPEN) upstream.send(frame);
 		else early.push(frame);
 	});
