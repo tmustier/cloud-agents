@@ -40,7 +40,7 @@ it.each(["e2b", "sailbox"])(
         transfers++;
         const result = spawnSync(
           "sh",
-          ["-ec", script.replace(/(?<!\w)\/(opt|usr|etc)\b/g, `${root}/$1`)],
+          ["-ec", script.replaceAll(/(?<!\w)\/(opt|usr|etc)\b/g, `${root}/$1`)],
           {
             input: Buffer.from(await asset.arrayBuffer()),
           },
