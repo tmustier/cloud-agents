@@ -184,6 +184,56 @@ describe("E2B envd processes", () => {
       "/process.Process/CloseStdin",
     ]);
   });
+  it("sends the next block of a large archive only after envd accepts the last", async () => {
+    const { request, stream } = envd();
+    const bytes = Buffer.alloc(1024 * 1024);
+    const values: Array<number> = [];
+    let sent = 0;
+    const stdin = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const block = Buffer.from(bytes);
+        block[block.length - 1] = ++sent;
+        controller.enqueue(block);
+        if (sent === 65) {
+          controller.close();
+        }
+      },
+    });
+    let uploads = 0;
+    let active = false;
+    const pending = e2bExec(
+      async (path, init) => {
+        expect(active).toBe(false);
+        if (!path.endsWith("/StreamInput")) {
+          return request(path, init);
+        }
+        active = true;
+        uploads++;
+        const body = new Response(init.body).body;
+        if (!body) {
+          throw new Error("No uploaded bytes");
+        }
+        let first = true;
+        for await (const part of body) {
+          if (first) {
+            expect(part).toEqual(Buffer.of(0, 0, 0, 0, 6, 10, 4, 10, 2, 8, 42));
+            first = false;
+          } else {
+            expect(part.length).toBe(bytes.length + 17);
+            values.push(part[part.length - 1] ?? -1);
+          }
+        }
+        active = false;
+        return new Response(Buffer.concat([frame(""), trailer]));
+      },
+      ["cat"],
+      { stdin },
+    );
+    await stream.write(start);
+    expect((await (await pending).output()).exitCode).toBe(0);
+    expect(uploads).toBe(2);
+    expect(values).toEqual(Array.from({ length: 65 }, (_, i) => i + 1));
+  });
   it("propagates a Connect error instead of closing a partial upload", async () => {
     const { request, stream, calls } = envd();
     const pending = e2bExec(
