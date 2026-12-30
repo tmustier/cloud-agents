@@ -6493,6 +6493,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `[...document.querySelectorAll(".change video")].every(({ paused, currentTime }) => paused && currentTime > 0)`,
         );
+        const expand = ".change .side:last-child .whole-screen";
+        await page.run(`(() => {
+          const video = document.querySelector(".change .side:last-child video");
+          video.requestFullscreen = () => Promise.reject(new DOMException("Full screen refused", "NotAllowedError"));
+          window.pausedAt = video.currentTime;
+        })()`);
+        await press(expand);
+        await until(`(() => {
+          const video = document.querySelector(".recording:popover-open video");
+          return video?.paused && !video.controls && video.currentTime === window.pausedAt &&
+            video.offsetWidth === window.innerWidth && video.offsetHeight === window.innerHeight;
+        })()`);
+        await press('.recording [aria-label="Exit full screen"]');
+        await until(`document.querySelector(".recording[popover]") === null`);
+        await page.run(
+          `delete document.querySelector(".change .side:last-child video").requestFullscreen`,
+        );
+        await page.pressAt(expand, 20);
+        await until(`document.fullscreenElement?.controls === true`);
+        await page.run("document.exitFullscreen()");
+        await until(`document.querySelector(".recording video[controls]") === null`);
+        expect((await page.run(played)).value).toBe(source);
       });
     });
   });
@@ -7025,17 +7047,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const kite = (await rows("/agents")).find(({ name }) => name === "Mend the kite")?.["id"];
       expect(kite).toBeTypeOf("string");
-      const right = (
-        await page.run(
-          `(${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect().right`,
-        )
+      const middle = (
+        await page.run(`(() => {
+          const mark = (${sentRow("Mend the kite")}).querySelector(".sign").getBoundingClientRect();
+          return mark.left + mark.width / 2;
+        })()`)
       ).value;
       await press('.group[data-section="sent"] h2 button');
       await until(`(() => {
         const head = document.querySelector('.group[data-section="sent"] .head');
         const mark = head.querySelector(".marks .sign:last-child")?.getBoundingClientRect();
         const change = head.querySelector(".sweep").getBoundingClientRect();
-        return mark !== undefined && Math.abs(mark.right - ${right}) < 1 &&
+        return mark !== undefined && Math.abs(mark.left + mark.width / 2 - ${middle}) < 1 &&
           Math.abs(mark.top + mark.height / 2 - change.top - change.height / 2) < 1 && change.right < mark.left;
       })()`);
       await press('[aria-label="Change where it went"]');
