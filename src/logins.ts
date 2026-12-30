@@ -111,15 +111,24 @@ export class Logins {
       changed.resolve();
       this.#stayWhileWaiting();
     };
+    const answers = new Set<string>();
+    const withoutAnswers = (text: string) => {
+      for (const answer of answers) {
+        text = text.replaceAll(answer, "[hidden]");
+      }
+      return text;
+    };
     const ask = (prompt: AuthPrompt, options?: Array<{ id: string; label: string }>) =>
       new Promise<string>((resolve, reject) => {
         const asked: NonNullable<LoginStep["ask"]> = {
-          message: prompt.message,
+          message: withoutAnswers(prompt.message),
           secret: prompt.type === "secret",
           // Pi says it in words alone: "GitHub Enterprise URL/domain (blank for github.com)".
           ...(/\(blank for /.test(prompt.message) && { isOptional: true }),
           ...("placeholder" in prompt &&
-            prompt.placeholder !== undefined && { placeholder: prompt.placeholder }),
+            prompt.placeholder !== undefined && {
+              placeholder: withoutAnswers(prompt.placeholder),
+            }),
           ...(options !== undefined && { options }),
         };
         const over = () => {
@@ -128,6 +137,9 @@ export class Logins {
           change(({ ask: _, ...rest }) => rest);
         };
         session.answer = (text) => {
+          if ((prompt.type === "secret" || prompt.type === "manual_code") && text !== "") {
+            answers.add(text);
+          }
           over();
           resolve(text);
         };
@@ -148,7 +160,10 @@ export class Logins {
         if (prompt.type !== "select") {
           return ask(prompt);
         }
-        const options = prompt.options.map(({ id, label }) => ({ id, label }));
+        const options = prompt.options.map(({ id, label }) => ({
+          id,
+          label: withoutAnswers(label),
+        }));
         if (options.some(({ id }) => id === "browser")) {
           change((step) => ({ ...step, takesLink: true }));
         }
@@ -161,7 +176,9 @@ export class Logins {
         if (event.type === "auth_url") {
           const open = {
             url: event.url,
-            ...(event.instructions !== undefined && { instructions: event.instructions }),
+            ...(event.instructions !== undefined && {
+              instructions: withoutAnswers(event.instructions),
+            }),
           };
           change((step) => ({ ...step, open }));
         } else if (event.type === "device_code") {
@@ -171,14 +188,19 @@ export class Logins {
           };
           change((step) => ({ ...step, code }));
         } else {
-          change((step) => ({ ...step, note: event.message }));
+          change((step) => ({ ...step, note: withoutAnswers(event.message) }));
         }
       },
     };
     this.#stayWhileWaiting();
     void this.#run(provider, interaction, method === BY_KEY ? "api_key" : "oauth").then(
       (row) => change((step) => ({ ...step, state: "done", ...(row !== undefined && { row }) })),
-      (error: unknown) => change((step) => ({ ...step, state: "failed", error: whyOf(error) })),
+      (error: unknown) =>
+        change((step) => ({
+          ...step,
+          state: "failed",
+          error: whyOf(withoutAnswers(formatError(error))),
+        })),
     );
     return this.#settled(session);
   }

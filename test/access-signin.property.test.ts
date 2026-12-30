@@ -61,6 +61,41 @@ it("answers only the current sign-in and only until its deadline, even without p
   );
 });
 
+it("a provider can explain a refusal without repeating keys and codes in sign-in messages", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.uuid(), fc.uuid(), fc.boolean(), async (key, code, quoted) => {
+      const received: Array<string> = [];
+      const logins = new Logins(async (_, { prompt, notify }) => {
+        const first = await prompt({ type: "secret", message: "Key" });
+        received.push(first);
+        notify({ type: "progress", message: `Checking ${first}` });
+        const second = await prompt({
+          type: "manual_code",
+          message: `Code for ${first}`,
+          placeholder: `Issued to ${first}`,
+        });
+        received.push(second);
+        const refusal = `Not accepted: ${second}, ${first}`;
+        throw new Error(quoted ? JSON.stringify({ error_description: refusal }) : refusal);
+      });
+      const { id } = await logins.start("service");
+      try {
+        const next = await logins.answer(id, key);
+        expect(next?.ask?.message).toContain("Code for");
+        expect(JSON.stringify(next)).not.toContain(key);
+        const failed = await logins.answer(id, code);
+        expect(failed?.error).toContain("Not accepted");
+        expect(logins.step(id)).toEqual(failed);
+        expect(JSON.stringify(failed)).not.toContain(key);
+        expect(JSON.stringify(failed)).not.toContain(code);
+        expect(received).toEqual([key, code]);
+      } finally {
+        logins.cancel(id);
+      }
+    }),
+  );
+});
+
 it("ending an earlier prompt cannot withdraw a later question", async () => {
   await fc.assert(
     fc.asyncProperty(
