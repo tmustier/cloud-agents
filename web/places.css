@@ -716,14 +716,6 @@ main > .place {
   will-change: transform;
 }
 
-.puff-ring {
-  position: absolute;
-  inset: 10% 8%;
-  border: 3px solid var(--cloud);
-  border-radius: var(--round-full);
-  pointer-events: none;
-}
-
 .hero button > span,
 .hero svg {
   display: block;

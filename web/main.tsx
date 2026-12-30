@@ -74,6 +74,7 @@ import { dropDeviceAnswers, noteSignedIn, storedList, wasBootedFresh } from "./k
 import { answers, askAhead } from "./answers.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
+import { elementOf } from "./swipe.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
 /** A screen whose code comes by itself, drawn at once when that is there: a lazy component shows its fallback first even then. */
@@ -178,7 +179,11 @@ function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersi
   }, [listVersion]);
   useEffect(() => {
     // Once its owner does something, the page stays where they are, however late the list comes.
-    const stay = () => {
+    const stay = (event: Event) => {
+      const target = elementOf(event.target);
+      if (target !== null && target.closest("#opening") !== null) {
+        return;
+      }
       isOpening.current = false;
     };
     const kinds = ["pointerdown", "keydown", "wheel"];
