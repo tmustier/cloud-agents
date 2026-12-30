@@ -7103,6 +7103,95 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("pauses a hidden chat and resumes only the missing replies from the kept cursor", async () => {
+    const id = await start("On the tree");
+    await says(id, "assistant", "You said: On the tree");
+    const { page, until, shows, during } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const request = window.fetch;
+        window.streams = [];
+        window.drafts = [];
+        window.fetch = async (input, init) => {
+          const url = new URL(input, location.href);
+          if (url.pathname === "/api/agents/${id}/stream") {
+            streams.push({ signal: init.signal, cursor: Object.fromEntries(url.searchParams) });
+            if (window.hold) await window.hold;
+          }
+          if (url.pathname === "/api/drafts/${id}" && init.method !== "POST") {
+            drafts.push(init.signal);
+            if (drafts.length === 1) {
+              await new Promise(resolve => init.signal.addEventListener("abort", resolve));
+            }
+          }
+          return request(input, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await shows("You said: On the tree");
+      await until("window.streams.length === 1 && drafts.length === 1");
+      const answer = 'document.querySelector(".chat .answer")';
+      await until(`${answer}?.textContent.includes("On the tree")`);
+      await page.run(
+        `window.keptAnswer = ${answer}; void (window.hold = new Promise(resolve => { window.show = resolve; }))`,
+      );
+      await page.run(visibility(true));
+      expect((await page.run("streams[0].signal.aborted && drafts[0].aborted")).value).toBe(true);
+      const saved = `JSON.parse(localStorage.getItem("kept/chat/${id}"))`;
+      await page.run(`window.before = ${saved}; window.dispatchEvent(new Event("focus"))`);
+      await worker.api("POST", `/agents/${id}/messages`, { text: "Pick the apples" });
+      await says(id, "assistant", "You said: Pick the apples");
+      await worker.api("POST", `/drafts/${id}`, { message: ["From my desk"], at: Date.now() });
+      const hidden = await page.run(`({
+        streams: streams.length, drafts: drafts.length,
+        held: keptAnswer.isConnected && !document.body.innerText.includes("Pick the apples"),
+        saved: !!before.revision && JSON.stringify(before) === JSON.stringify(${saved}),
+        reconnecting: document.body.innerText.includes("Reconnecting…")
+      })`);
+      expect(hidden.value).toEqual({
+        streams: 1,
+        drafts: 1,
+        held: true,
+        saved: true,
+        reconnecting: false,
+      });
+      await page.run(visibility(false));
+      await page.run(visibility(false));
+      await page.run(`window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}))`);
+      expect((await page.run(`streams.map(({signal}) => signal.aborted)`)).value).toEqual([
+        true,
+        false,
+      ]);
+      const cursor = await page.run(`({
+        deltas: "1", after: String(before.entries.at(-1).id), revision: before.revision
+      })`);
+      expect((await page.run("streams[1].cursor")).value).toEqual(cursor.value);
+      expect((await page.run(`keptAnswer.isConnected && drafts.length === 1`)).value).toBe(true);
+      await page.run("window.show()");
+      await shows("You said: Pick the apples");
+      await until(`${BOX}.textContent === "From my desk"`);
+      expect((await page.run("keptAnswer.isConnected")).value).toBe(true);
+      expect((await page.run('document.querySelectorAll(".chat .answer").length')).value).toBe(2);
+      await page.run('window.dispatchEvent(new Event("offline"))');
+      expect((await page.run("streams[1].signal.aborted")).value).toBe(true);
+      await shows("Showing the saved chat");
+      await page.run(visibility(true));
+      await page.run('window.dispatchEvent(new Event("online"))');
+      expect((await page.run("streams.length")).value).toBe(2);
+      await page.run(visibility(false));
+      await until(
+        `streams.length === 3 && !document.body.innerText.includes("Showing the saved chat")`,
+      );
+      await page.run('window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}))');
+      expect((await page.run("streams[2].signal.aborted")).value).toBe(true);
+      await page.run('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}))');
+      await until("streams.length === 4 && !streams[3].signal.aborted");
+      await shows("You said: Pick the apples");
+    });
+  });
+
   it("waits for the chat before recovering an interrupted send, keeping new words typed offline", async () => {
     const id = await start("A chat without a connection");
     await says(id, "assistant", "You said: A chat without a connection");
@@ -8406,12 +8495,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("delivers a Focus voice task to its card's agent and carries the call and typed draft into chat", async () => {
+  it("delivers a Focus voice task to its card's agent while hidden and carries the call and typed draft into chat", async () => {
     const { page, during, reply, write, call, agent, other, until, press } = await openVoiceCard();
     await during(async () => {
       await reply();
       await write("Half written");
       await call();
+      await page.run(visibility(true));
       await page.run('speak("And the plums")');
       await until(
         `window.receipts.length > 1 || window.answers.length > 0 || window.microphone.readyState === "ended"`,
@@ -8425,6 +8515,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await page.run("window.answers")).value).toEqual([
         ["And the plums", "You said: And the plums"],
       ]);
+      await page.run(visibility(false));
       await until(`document.querySelector(".focus-card[inert]") === null`);
       expect(
         (
@@ -8561,10 +8652,63 @@ describe("the Worker and its page, without containers and with a stand-in model"
         this.url = String(url);
         queueMicrotask(() => this.dispatchEvent(new Event("open")));
       }
-      send() {}
+      said = [];
+      receive(frame) {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+      }
+      send(data) {
+        if (typeof data !== "string") return;
+        const { type, text, id } = JSON.parse(data);
+        if (type === "speak") {
+          this.said.push(text);
+          queueMicrotask(() => this.receive({ type: "tts_done", id }));
+        }
+      }
       close() { this.readyState = 3; }
     };
   })()`;
+
+  it("follows work and speaks replies in a hidden chat until the pi-speech room closes", async () => {
+    const id = await start("In the garden");
+    await says(id, "assistant", "You said: In the garden");
+    const { page, until, during, shows } = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 844 },
+      `(() => {
+        const request = window.fetch;
+        window.chatSignals = [];
+        window.fetch = (url, init) => {
+          if (String(url).split("?")[0] === "/api/agents/${id}/stream") chatSignals.push(init.signal);
+          return request(url, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await shows("You said: In the garden");
+      await page.run(speechRoom);
+      await page.pressAt(VOICE_MODE_BUTTON, 12);
+      const phase = (name: string) =>
+        until(`document.querySelector('[data-voice-phase="${name}"]') !== null`);
+      await phase("listening");
+      await page.run(visibility(true));
+      const task = `${mail("garden@example.com")}\n/reply "The beds are ready. Plant the herbs."`;
+      await page.run(`socket.receive({ type: "final", text: ${JSON.stringify(task)} })`);
+      const key = await approval(id);
+      await phase("working");
+      await decline(key);
+      await until('socket.said.includes("Plant the herbs.")');
+      await phase("listening");
+      expect((await page.run("socket.said.slice(-2)")).value).toEqual([
+        "The beds are ready.",
+        "Plant the herbs.",
+      ]);
+      const following = "chatSignals.filter(signal => !signal.aborted).length";
+      expect((await page.run(following)).value).toBe(1);
+      await page.run(`socket.close(); socket.dispatchEvent(new CloseEvent('close'))`);
+      await phase("error");
+      await until(`microphone.readyState === "ended" && ${following} === 0`);
+    });
+  });
 
   it("resumes live voice after a late mic unmute and releases the mic and both contexts on room failure", async () => {
     const id = await start("Hello voice");
@@ -8628,7 +8772,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("starts an agent with the first task of a call, which goes on in its chat until it is left", async () => {
+  it("starts an agent with the first task of a hidden call, which goes on in its chat until it is left", async () => {
     const before = await listed();
     const { page, press, until, write, during } = await openPage("/new", {
       width: 390,
@@ -8638,12 +8782,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await write("Half written");
       await page.run(LIVE_VOICE);
       await press(CALL_BUTTON);
-      await until("window.speak !== undefined");
+      await until("window.speak !== undefined && window.microphone.enabled");
+      await page.run(visibility(true));
       await page.run('speak("first"); speak("second")');
       await until(`location.pathname.startsWith("/a/")`);
       await until("window.answers.length >= 2");
       await page.run('speak("third")');
       await until("window.answers.length >= 3");
+      await page.run(visibility(false));
       expect((await page.run("window.answers")).value).toEqual([
         ["first", "You said: first"],
         ["second", "You said: second"],
@@ -9412,7 +9558,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const followUp =
       "Also add a storm-arrival filter and cluster nearby pins on narrow phone screens.";
     const manyCalls = Array.from({ length: 28 }, () => "/agents_list {}").join("\n");
-    await worker.api("POST", `/agents/${id}/messages`, { text: `${followUp}\n${manyCalls}` });
+    const sent = crypto.randomUUID();
+    await worker.api("POST", `/agents/${id}/messages`, {
+      id: sent,
+      text: `${followUp}\n${manyCalls}`,
+    });
     const snapshot = await vi.waitUntil(async () => {
       const { json } = await worker.api("GET", `/agents/${id}/snapshot`);
       return isJsonObject(json) &&
@@ -9436,10 +9586,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }),
     });
 
-    const chat = await openPage(`/a/${id}`, { width: 390, height: 780 });
+    const chat = await openPage(
+      `/a/${id}`,
+      { width: 390, height: 780 },
+      `sessionStorage.setItem("draft/${id}", JSON.stringify({
+      message: [], isSaved: false, pending: [
+        { key: "task:${id}", message: ["Opening already delivered"] },
+        { key: "${sent}", message: ["Prompt already delivered"] },
+      ]
+    }))`,
+    );
     await chat.during(async () => {
       await chat.until(`document.querySelector('.earlier-preview[data-kind="opening"]') !== null`);
       await chat.until(`document.querySelector('.earlier-preview[data-kind="prompt"]') !== null`);
+      await chat.until(
+        `!JSON.parse(sessionStorage.getItem("draft/${id}"))?.pending && ${BOX} !== null`,
+      );
+      expect((await chat.page.run(`${BOX}.textContent`)).value).toBe("");
       await chat.shows("Started this chat");
       await chat.shows("Show earlier messages");
       await chat.shows(opening);

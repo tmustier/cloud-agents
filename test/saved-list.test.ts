@@ -96,6 +96,46 @@ it("saves one snapshot with its cursor when hidden, not once per poll, then drop
   expect((await page()).storedList()).toBeUndefined();
 });
 
+it("flushes the last chat on disconnection or the end of a hidden call and cancels pending saves", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const { isReading, readDuringCall } = await import("../web/reading.ts");
+  const chat = tab.chatFrom({ entries: [{ id: 1, role: "user", parts: [] }], live: IDLE });
+  vi.useFakeTimers();
+  try {
+    tab.keep("first", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    tab.screen.dispatchEvent(new Event("offline"));
+    expect(device.has("kept/chat/first")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const call = new AbortController();
+    readDuringCall(call.signal);
+    tab.hide();
+    expect(isReading(true)).toBe(false);
+    tab.screen.dispatchEvent(new Event("online"));
+    expect(isReading()).toBe(false);
+    expect(isReading(true)).toBe(true);
+    tab.keep("second", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    call.abort();
+    expect(device.has("kept/chat/second")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const next = new AbortController();
+    readDuringCall(next.signal);
+    tab.keep("third", chat);
+    expect(vi.getTimerCount()).toBe(1);
+    tab.forgetAll();
+    next.abort();
+    expect(isReading(true)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(device.size).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reads legacy rows without a cursor, and a full device doesn't displace live boot rows", async () => {
   device.set("kept/signed-in-at", String(Date.now()));
   device.set("kept/agents/2", JSON.stringify([first]));
