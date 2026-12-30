@@ -6,6 +6,35 @@ import { go } from "./hooks.ts";
 import { cachedShare, tokensOf } from "./usage-model.ts";
 import type { Share } from "./usage-model.ts";
 
+function showMoreFigures(table: HTMLTableElement | null) {
+  const scroll = table?.parentElement;
+  if (!table || !scroll) {
+    return;
+  }
+  const edges = () => {
+    const { scrollLeft, scrollWidth, clientWidth } = scroll;
+    scroll.toggleAttribute("data-left", scrollLeft > 1);
+    scroll.toggleAttribute("data-right", scrollWidth - clientWidth - scrollLeft > 1);
+  };
+  const observer = new ResizeObserver(edges);
+  observer.observe(table);
+  observer.observe(scroll);
+  scroll.addEventListener("scroll", edges);
+  return () => {
+    observer.disconnect();
+    scroll.removeEventListener("scroll", edges);
+  };
+}
+
+/** Wide figures scroll without displacing the rest of the page. */
+export function Figures({ children, isCover }: { children: ReactNode; isCover?: boolean }) {
+  return (
+    <div className="used" aria-hidden={isCover}>
+      <table ref={showMoreFigures}>{children}</table>
+    </div>
+  );
+}
+
 /** What each of `rows` used of models, named by `nameOf`. */
 export function UsageTable({
   title,
@@ -20,7 +49,7 @@ export function UsageTable({
 }) {
   const total = rows.reduce((sum, { cost }) => sum + cost, 0);
   return (
-    <table className="used">
+    <Figures>
       <thead>
         <tr>
           <th scope="col">{title}</th>
@@ -51,7 +80,7 @@ export function UsageTable({
           </tr>
         ))}
       </tbody>
-    </table>
+    </Figures>
   );
 }
 
@@ -94,7 +123,7 @@ export function AgentTable<Row extends { key: string }>({
   const shown = isWhole ? byTop : byTop.slice(0, DEAREST);
   return (
     <>
-      <table className="used">
+      <Figures>
         <thead>
           <tr>
             <th scope="col">Agent</th>
@@ -162,7 +191,7 @@ export function AgentTable<Row extends { key: string }>({
             </tr>
           </tbody>
         )}
-      </table>
+      </Figures>
       {!isWhole && byTop.length > DEAREST && (
         <button type="button" className="plain" onClick={() => setWhole(true)}>
           Show all {byTop.length} agents

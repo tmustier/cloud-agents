@@ -7,6 +7,7 @@ import { costText } from "./figure-text.ts";
 import { ProjectDialog } from "./project-move.tsx";
 import { projectRows, sourceRows, withCostProject } from "./usage-model.ts";
 import type { Charge, Places, ProjectRow, Covered } from "./usage-model.ts";
+import { Figures } from "./usage-table.tsx";
 
 // agent-default (not a user rule): 2026-12-29 — rows before "Show all".
 const DEAREST = 6;
@@ -50,7 +51,7 @@ export function ProjectTable({
   );
   return (
     <>
-      <table className="used">
+      <Figures>
         <thead>
           <tr>
             <th scope="col">Project</th>
@@ -71,7 +72,7 @@ export function ProjectTable({
             {(isWhole ? others : others.slice(0, DEAREST)).map(line)}
           </tbody>
         )}
-      </table>
+      </Figures>
       <ShowAll of={others.length} isWhole={isWhole} onPress={() => setWhole(true)} />
       {hasWorth && (
         <p className="quiet">
@@ -94,7 +95,7 @@ export function SourceTable({
   const rows = sourceRows(charges);
   return rows.length === 0 ? null : (
     <>
-      <table className="used">
+      <Figures>
         <thead>
           <tr>
             <th scope="col">Not by an agent</th>
@@ -112,7 +113,7 @@ export function SourceTable({
             </tr>
           ))}
         </tbody>
-      </table>
+      </Figures>
       <ShowAll of={rows.length} isWhole={isWhole} onPress={() => setWhole(true)} />
     </>
   );

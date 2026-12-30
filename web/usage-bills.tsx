@@ -17,7 +17,7 @@ import { chargedBy, chargesOf, isIn, placesOf, pressed, totalOf } from "./usage-
 import type { Charge, Charged, Places, Span } from "./usage-model.ts";
 import { ReadAgain } from "./usage-read.tsx";
 import { ProjectTable, SourceTable } from "./usage-projects.tsx";
-import { AgentTable } from "./usage-table.tsx";
+import { AgentTable, Figures } from "./usage-table.tsx";
 import type { BillsRead } from "./use-bills.ts";
 
 // agent-default (not a user rule): 2026-12-28 — months offered, the latest.
@@ -244,7 +244,7 @@ function ServiceTable({
     return null;
   }
   return (
-    <table className="used">
+    <Figures>
       <thead>
         <tr>
           <th scope="col">Service</th>
@@ -292,7 +292,7 @@ function ServiceTable({
           </tr>
         </tbody>
       )}
-    </table>
+    </Figures>
   );
 }
 

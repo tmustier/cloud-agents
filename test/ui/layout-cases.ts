@@ -127,6 +127,9 @@ export async function examples(): Promise<Array<Example>> {
       scheme,
       scale: 1.25,
     });
+    if (screen.path === "/focus") {
+      all.push({ ...narrow, width: 390, height: 320, scale: 1.25 });
+    }
     if (screen.open !== undefined) {
       continue;
     }

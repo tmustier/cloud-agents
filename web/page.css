@@ -415,8 +415,8 @@ p.under {
 }
 
 .ring svg:has(circle) {
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: max(30px, 3.5ch);
+  block-size: max(30px, 3.5ch);
   rotate: -90deg;
 }
 
@@ -937,6 +937,27 @@ p.under {
 }
 
 .used {
+  overflow-x: auto;
+}
+
+.used[data-left] {
+  --fade-left: 24px;
+}
+
+.used[data-right] {
+  --fade-right: 24px;
+}
+
+.used:is([data-left], [data-right]) {
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--fade-left, 0px) calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
+}
+
+.used table {
   inline-size: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -952,6 +973,8 @@ p.under {
 
 .used th:first-child {
   inline-size: 100%;
+  /* agent-default (not a user rule): 2026-12-30 — the space for a name before scrolling the figures instead. */
+  min-inline-size: 8ch;
   padding-inline-start: 0;
   overflow-wrap: anywhere;
   text-align: start;
