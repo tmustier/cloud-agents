@@ -56,7 +56,6 @@ find . "\${prune[@]}" -cnewer ${marker} -print -quit`;
 export function packWorkspace(
   folder: string,
   marker: string,
-  archive: string,
   project: boolean,
   slot: number,
 ): string {
@@ -66,8 +65,12 @@ mkdir -p ${folder} && cd ${folder} && touch ${marker}.start || exit
 ${workspaceExclusions(project)}
 excluded=$(exclusions) || exit
 { echo ${slot} && if [[ -n "$excluded" ]]; then printf '%s\\n' "$excluded"; fi; } > ${marker}.new && touch -r ${marker}.start ${marker}.new || exit
-nice -n 10 tar --anchored --no-wildcards --exclude-from=<(printf '%s\\n' "$excluded") -cf - . | nice -n 10 zstd -1 -q > ${archive}
+exec 3> >(bytes=$(wc -c) && printf '\\narchive-bytes:%s\\n' "$bytes" >&2) || exit
+counter=$!
+nice -n 10 tar --anchored --no-wildcards --exclude-from=<(printf '%s\\n' "$excluded") -cf - . | nice -n 10 zstd -1 -q | tee /dev/fd/3
 codes=("\${PIPESTATUS[@]}")
+exec 3>&-
+wait "$counter" || exit
 if [ "\${codes[0]}" = 1 ]; then rm -f ${marker}.new; fi
-[ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && stat -c %s ${archive}`;
+[ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && [ "\${codes[2]}" = 0 ]`;
 }
