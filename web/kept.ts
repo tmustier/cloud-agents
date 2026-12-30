@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
 import type { Bills } from "../src/bills.ts";
@@ -329,21 +330,14 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents)) {
-      const agents = boot.agents.filter(isRow);
-      const complete = agents.length === boot.agents.length && Array.isArray(boot.approvals);
       startSession(
         boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
       );
-      storeList({
-        agents,
-        approvals: Array.isArray(boot.approvals) ? boot.approvals : [],
-        cursor: complete ? boot.cursor : undefined,
-      });
+      const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
+      storeList(snapshot);
       noteSignedIn();
-      if (complete) {
+      if (listMiss === undefined) {
         bootedAt = Date.now();
-      } else {
-        listMiss = { why: "partial bootstrap", skipped: boot.agents.length - agents.length };
       }
     }
     if (boot.models !== undefined) {
@@ -571,29 +565,39 @@ export function claimWarmStream(id: string, current?: Timeline): WarmStream | un
   return claimed;
 }
 
-/** Required fields of a row decoded from JSON, checked before showing a saved snapshot. */
+function record(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const TEXTS = ["id", "name", "task", "model", "status"] as const;
+const NUMBERS = ["pendingApprovals", "usageCost", "createdAt", "updatedAt"] as const;
 function isRow(row: unknown): row is AgentRow {
   return (
-    typeof row === "object" &&
-    row !== null &&
-    "id" in row &&
-    typeof row.id === "string" &&
-    "name" in row &&
-    typeof row.name === "string" &&
-    "task" in row &&
-    typeof row.task === "string" &&
-    "model" in row &&
-    typeof row.model === "string" &&
-    "status" in row &&
-    typeof row.status === "string" &&
-    "pendingApprovals" in row &&
-    typeof row.pendingApprovals === "number" &&
-    "usageCost" in row &&
-    typeof row.usageCost === "number" &&
-    "createdAt" in row &&
-    typeof row.createdAt === "number" &&
-    "updatedAt" in row &&
-    typeof row.updatedAt === "number"
+    record(row) &&
+    TEXTS.every((name) => typeof row[name] === "string") &&
+    NUMBERS.every((name) => typeof row[name] === "number")
+  );
+}
+
+function isApproval(value: unknown): value is Approval {
+  if (!record(value)) {
+    return false;
+  }
+  const { key, agentId, taskId, tool, until, prompts, draft } = value;
+  return (
+    typeof key === "string" &&
+    typeof agentId === "string" &&
+    typeof taskId === "string" &&
+    typeof tool === "string" &&
+    typeof until === "number" &&
+    record(value["arguments"]) &&
+    (draft === undefined || record(draft)) &&
+    (prompts === undefined ||
+      (Array.isArray(prompts) &&
+        prompts.every(
+          (p: unknown) =>
+            record(p) && typeof p["author"] === "string" && typeof p["entry"] === "number",
+        )))
   );
 }
 
@@ -615,48 +619,51 @@ export function takeListMiss() {
   return miss;
 }
 
+function restoreRows(rows: ReadonlyArray<unknown>, waiting: unknown, cursor: unknown): SavedList {
+  const agents = rows.filter(isRow);
+  const approvals = Array.isArray(waiting) ? waiting.filter(isApproval) : [];
+  const skipped =
+    rows.length - agents.length + (Array.isArray(waiting) ? waiting.length - approvals.length : 0);
+  if (skipped > 0 || !Array.isArray(waiting)) {
+    listMiss = { why: skipped > 0 ? "invalid rows" : "incomplete", skipped };
+    return { agents, approvals, cursor: undefined };
+  }
+  return { agents, approvals, cursor: typeof cursor === "string" ? cursor : undefined };
+}
+
 function readList(): void {
   try {
     const current = localStorage.getItem(LIST);
     const raw = current ?? localStorage.getItem(FULL_TASK_LIST);
-    if (raw !== null) {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As in readJson, the stored shape is checked below.
-      const saved = JSON.parse(raw) as { session?: string; list?: SavedList } | null;
-      if (saved?.session === undefined || saved.session !== session?.id) {
-        listMiss = { why: "session" };
-      } else if (!Array.isArray(saved.list?.agents)) {
-        listMiss = { why: "format" };
-      } else {
-        const { agents, approvals, cursor } = saved.list;
-        const kept = agents.filter(isRow);
-        const skipped = agents.length - kept.length;
-        const complete = skipped === 0 && Array.isArray(approvals) && typeof cursor === "string";
-        if (!complete) {
-          listMiss = { why: skipped > 0 ? "invalid rows" : "incomplete", skipped };
-        }
-        savedList = {
-          agents: current === null ? kept.map(compactTask) : kept,
-          approvals: Array.isArray(approvals) ? approvals : [],
-          cursor: complete ? cursor : undefined,
-        };
-        if (current === null) {
-          changedListAt = Date.now();
-        }
-      }
-    } else {
+    if (raw === null) {
       listMiss = { why: "absent" };
-      if (session === undefined) {
-        const agents = readJson<Array<AgentRow>>(AGENTS);
-        if (Array.isArray(agents)) {
-          const approvals = readJson<Array<Approval>>(APPROVALS);
-          savedList = {
-            agents: agents.filter(isRow).map(compactTask),
-            approvals: Array.isArray(approvals) ? approvals : [],
-            cursor: undefined,
-          };
-          changedListAt = Date.now();
-        }
+      if (session !== undefined) {
+        return;
       }
+      const rows = readJson<unknown>(AGENTS);
+      if (!Array.isArray(rows)) {
+        return;
+      }
+      savedList = restoreRows(rows, readJson(APPROVALS), undefined);
+    } else {
+      const saved: unknown = JSON.parse(raw);
+      if (!record(saved) || session === undefined || saved["session"] !== session.id) {
+        listMiss = { why: "session" };
+        return;
+      }
+      const list = saved["list"];
+      if (!record(list) || !Array.isArray(list["agents"])) {
+        listMiss = { why: "format" };
+        return;
+      }
+      savedList = restoreRows(list["agents"], list["approvals"], list["cursor"]);
+      if (savedList.cursor === undefined) {
+        listMiss ??= { why: "no cursor" };
+      }
+    }
+    if (current === null) {
+      savedList.agents = savedList.agents.map(compactTask);
+      changedListAt = Date.now();
     }
   } catch (error) {
     listMiss = { why: error instanceof SyntaxError ? "invalid JSON" : "unavailable" };
@@ -669,7 +676,11 @@ export function storedList(): SavedList | undefined {
   if (!readDeviceList && savedList === undefined && hasDevice()) {
     readDeviceList = true;
     readList();
+    const unbound = session === undefined && savedList !== undefined;
     beginListRead();
+    if (unbound) {
+      flushList();
+    }
   }
   return savedList;
 }
@@ -696,28 +707,50 @@ function isQuota(error: unknown): boolean {
 }
 
 function writeList(raw: string): void {
-  let byAge: Array<string> | undefined;
-  for (;;) {
-    try {
-      localStorage.setItem(LIST, raw);
-      return;
-    } catch (error) {
-      if (!isQuota(error) || !canPersist()) {
-        throw error;
-      }
-      if (byAge === undefined) {
-        removeEarlierLists();
-        const index = readJson<Array<string>>(CHAT_INDEX);
-        byAge = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
-        continue;
-      }
-      const oldest = byAge.shift();
-      if (oldest === undefined) {
-        throw error;
-      }
-      localStorage.removeItem(CHAT_PREFIX + oldest);
-      writeJson(CHAT_INDEX, byAge);
+  try {
+    localStorage.setItem(LIST, raw);
+    return;
+  } catch (error) {
+    if (!isQuota(error) || !canPersist()) {
+      throw error;
     }
+  }
+  const index = readJson<Array<string>>(CHAT_INDEX);
+  const byAge = Array.isArray(index) ? index.filter((id) => typeof id === "string") : [];
+  const removed = new Map<string, string>();
+  const free = (name: string) => {
+    const value = localStorage.getItem(name);
+    if (value !== null) {
+      removed.set(name, value);
+      localStorage.removeItem(name);
+    }
+  };
+  try {
+    for (const name of [AGENTS, APPROVALS, FULL_TASK_LIST]) {
+      free(name);
+    }
+    for (;;) {
+      try {
+        localStorage.setItem(LIST, raw);
+        if (byAge.length !== index?.length && index !== undefined) {
+          writeJson(CHAT_INDEX, byAge);
+        }
+        return;
+      } catch (error) {
+        const oldest = byAge.shift();
+        if (!isQuota(error) || oldest === undefined || !canPersist()) {
+          throw error;
+        }
+        free(CHAT_PREFIX + oldest);
+      }
+    }
+  } catch (error) {
+    for (const [name, value] of removed) {
+      if (canPersist() && localStorage.getItem(name) === null) {
+        localStorage.setItem(name, value);
+      }
+    }
+    throw error;
   }
 }
 
@@ -730,6 +763,7 @@ function flushList(): void {
   if (!canPersist() || (current !== undefined && current > savedAt)) {
     return;
   }
+  const rows = savedList.agents.length;
   let chars = 0;
   try {
     const list = { ...savedList, agents: savedList.agents.map(compactTask) };
@@ -743,7 +777,7 @@ function flushList(): void {
     note("list save failed", {
       why: isQuota(error) ? "quota" : "storage",
       chars,
-      rows: savedList.agents.length,
+      rows,
     });
   }
 }

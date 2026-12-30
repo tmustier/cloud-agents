@@ -240,12 +240,12 @@ it("keeps the good rows while repairing a damaged device or bootstrap list witho
     "kept/list/2",
     JSON.stringify({
       session: session.id,
-      list: { ...fresh, agents: [first, null, { name: "private" }] },
+      list: { ...fresh, agents: [first, null, { name: "private" }], approvals: [null] },
     }),
   );
   const reopened = await page();
   expect(reopened.storedList()).toEqual({ agents: [first], approvals: [], cursor: undefined });
-  expect(reopened.takeListMiss()).toEqual({ why: "invalid rows", skipped: 2 });
+  expect(reopened.takeListMiss()).toEqual({ why: "invalid rows", skipped: 3 });
   expect(reopened.takeListMiss()).toBeUndefined();
   const damaged = await page({ ...fresh, agents: [first, { ...other, createdAt: Number.NaN }] });
   expect(damaged.storedList()?.agents).toEqual([first]);
@@ -520,4 +520,32 @@ it("shortens older workers' long tasks on disk while retaining the matching curs
     task: "a".repeat(300),
     taskVersion: expect.any(Number),
   });
+});
+
+it("binds an old list immediately on an offline first opening", async () => {
+  vi.stubGlobal("navigator", { onLine: false });
+  device.set("kept/signed-in-at", String(Date.now()));
+  device.set("kept/agents/2", JSON.stringify([first]));
+  const tab = await page();
+  expect(tab.storedList()?.agents).toEqual([first]);
+  expect((await page()).storedList()?.agents).toEqual([first]);
+});
+
+it("leaves the prior list and chats in place if a growing list cannot fit even alone", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const session = JSON.parse(device.get("kept/list-session") ?? "null");
+  const old = JSON.stringify({ session: session.id, list: fresh });
+  device.set("kept/list/1", old);
+  device.set("kept/chat/a", "saved");
+  device.set("kept/chats/1", '["a"]');
+  storage.setItem.withImplementation((key, value) => {
+    if (key === "kept/list/2") {
+      throw new DOMException("", "QuotaExceededError");
+    }
+    device.set(key, value);
+  }, tab.hide);
+  expect(device.get("kept/list/1")).toBe(old);
+  expect(device.get("kept/chat/a")).toBe("saved");
+  expect(device.get("kept/chats/1")).toBe('["a"]');
 });
