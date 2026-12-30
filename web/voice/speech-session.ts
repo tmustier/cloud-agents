@@ -101,7 +101,6 @@ export class SpeechSession {
   #throughEntryId = 0;
   #partialChunker = new SpeechChunker();
   readonly #callId = crypto.randomUUID();
-  #partialSpokenCount = 0;
   #speakIndex = 0;
   readonly #unsent: Array<string> = [];
   readonly #outstanding = new Map<
@@ -273,34 +272,31 @@ export class SpeechSession {
     }
     const wasBusy = this.#busy;
     this.#busy = live?.busy === true;
-    const partialText = live ? textOfParts(live.partial) : "";
-    if (partialText && partialText !== "NO_REPLY") {
-      const sentences = this.#partialChunker.push(partialText, false);
-      for (const sentence of sentences) {
-        this.#partialSpokenCount++;
-        this.#queueSpeak(sentence);
-      }
-    }
     for (const entry of entries) {
       if (entry.id <= this.#throughEntryId) {
         continue;
       }
       this.#throughEntryId = entry.id;
-      if (entry.role === "assistant" && entry.error === undefined) {
+      if (entry.role === "assistant") {
         const text = textOfParts(entry.parts);
-        if (text && text !== "NO_REPLY") {
+        if (entry.error === undefined && text && text !== "NO_REPLY") {
           const rest = this.#partialChunker.push(text, true);
           for (const sentence of rest) {
             this.#queueSpeak(sentence);
           }
         }
         this.#partialChunker = new SpeechChunker();
-        this.#partialSpokenCount = 0;
       }
     }
-    if (wasBusy && !this.#busy && this.#partialSpokenCount > 0) {
+    if (wasBusy && !this.#busy) {
       this.#partialChunker = new SpeechChunker();
-      this.#partialSpokenCount = 0;
+    }
+    const partialText = live ? textOfParts(live.partial) : "";
+    if (partialText && partialText !== "NO_REPLY") {
+      const sentences = this.#partialChunker.push(partialText, false);
+      for (const sentence of sentences) {
+        this.#queueSpeak(sentence);
+      }
     }
     this.#sendSentences();
     this.#emit();
