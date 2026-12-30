@@ -5187,6 +5187,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
   });
 
+  it("shows list controls on a phone without boot data while the first list is pending", async () => {
+    const { during, until, press } = await openPage(
+      "/",
+      { width: 402, height: 780 },
+      `(() => {
+      const query = document.querySelector.bind(document);
+      document.querySelector = (selector) => selector === "#boot" ? null : query(selector);
+      const read = window.fetch;
+      window.fetch = (url, ...args) => String(url).startsWith("/api/list") ? new Promise(() => {}) : read(url, ...args);
+    })()`,
+    );
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [aria-label="Search"]')?.checkVisibility({visibilityProperty:true})`,
+      );
+      await press(".list .cloud-button");
+      await until(`document.querySelector("main").hasAttribute("data-menu")`);
+    });
+  });
+
+  it("reveals remote archives on a swipe and skips them when moving to the next chat", async () => {
+    const next = await start("Next to read");
+    const second = await start("Archived before the key");
+    const first = await start("Archived before the swipe");
+    const current = await start("Reading now");
+    for (const id of [next, second, first, current]) {
+      await says(id, "assistant", "You said:");
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    }
+    const { page, until, during } = await openPage(`/a/${current}`, { width: 402, height: 780 });
+    const remotely = async (id: string, name: string) => {
+      await worker.api("POST", `/agents/${id}/archive`);
+      await worker.api("POST", `/agents/${current}/name`, { name });
+      await until(
+        `(window.dispatchEvent(new Event("online")), document.title === ${JSON.stringify(name)})`,
+      );
+    };
+    await during(async () => {
+      await until(
+        `document.querySelector('.list [data-agent="${first}"]') !== null && document.querySelector('.chat .rows') !== null`,
+      );
+      await remotely(first, "Before swipe");
+      await page.enableTouch();
+      await page.touch("touchStart", 30, 340);
+      await page.touch("touchMove", 120, 340);
+      await until(`document.querySelector("main").dataset.peek === "list"`);
+      expect(
+        (await page.run(`document.querySelector('.list [data-agent="${first}"]') === null`)).value,
+      ).toBe(true);
+      await page.touch("touchMove", 30, 340);
+      await page.touch("touchEnd");
+      await until(`document.querySelector("main").dataset.peek === undefined`);
+      await remotely(second, "Before key");
+      await page.run(
+        `document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent("keydown", {key:"j"}))`,
+      );
+      await until(`location.pathname === "/a/${next}"`);
+    });
+    for (const id of [current, next]) {
+      await worker.api("POST", `/agents/${id}/pin`, { pinned: false });
+    }
+  });
+
   it("leaves Threads unmounted behind the Archive on a phone until a key needs its rows", async () => {
     const id = await start(drinkQuestion("What to drink with lunch?"));
     await vi.waitFor(async () => {

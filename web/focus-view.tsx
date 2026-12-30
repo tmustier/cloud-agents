@@ -1,14 +1,7 @@
+import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { Button } from "@earendil-works/elanor-react";
-import {
-  createContext,
-  memo,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
@@ -278,7 +271,7 @@ function FocusViewScreen({
   );
 }
 
-export const FocusView = memo(FocusViewScreen, (a, b) => !a.isShown && !b.isShown);
+export const FocusView = deferCovered("focus", FocusViewScreen, (a, b) => !a.isShown && !b.isShown);
 
 const startNew = () => go("/new");
 

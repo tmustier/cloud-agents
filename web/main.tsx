@@ -386,7 +386,7 @@ function Page() {
   useMediaAhead(items, focusAt);
   const under = route.place ?? (narrow ? lastPlace() : "threads");
   const isReady = agents !== undefined || problem !== undefined;
-  const listNeeded = useListNeeded(!narrow || (under === "threads" && isReady));
+  const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
   const isOver = route.place === undefined;
   const isInside = route.path !== "/";
   useOpening(isReady);
@@ -487,7 +487,7 @@ function Page() {
             <MenuCloud needs={items.length} onPress={menu.toggle} />
           </>
         )}
-        {listNeeded && (
+        {(keepList || !isInside) && (
           <AgentList
             agents={agents}
             approvals={approvals}

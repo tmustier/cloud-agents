@@ -1,3 +1,4 @@
+import { deferCovered } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
@@ -461,7 +462,8 @@ function List({
   );
 }
 
-export const AgentList = memo(
+export const AgentList = deferCovered(
+  "threads",
   List,
   (before, next) =>
     !before.isInSight &&
