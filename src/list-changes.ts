@@ -33,7 +33,7 @@ export class ListChanges {
   }
 
   /** No `ids` means take a fresh snapshot, including after a restart or a move to a different owner. */
-  since(cursor?: string): { cursor: string; ids?: Array<string> } {
+  since(cursor?: string) {
     const current = this.#epoch + this.#revision;
     const revision = Number(cursor?.slice(this.#epoch.length));
     if (

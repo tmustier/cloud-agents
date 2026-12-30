@@ -5,9 +5,13 @@ import { Control, fake, nodeState } from "./node-worker.ts";
 it("keeps only the latest change per agent, including for a reader asleep since the start", () => {
   const changes = new ListChanges();
   const start = changes.since().cursor;
-  for (const id of ["a", "b", "c", "d"]) changes.change(id);
+  for (const id of ["a", "b", "c", "d"]) {
+    changes.change(id);
+  }
   const middle = changes.since(start).cursor;
-  for (const id of ["b", "a", "a", "b"]) changes.change(id);
+  for (const id of ["b", "a", "a", "b"]) {
+    changes.change(id);
+  }
   const latest = changes.since(middle);
   expect(latest.ids).toEqual(["b", "a"]);
   expect(changes.since(start).ids).toEqual(["b", "a", "d", "c"]);
