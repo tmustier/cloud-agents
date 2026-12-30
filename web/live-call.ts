@@ -1,6 +1,7 @@
 import { ownerSignal } from "./owner.ts";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
+import { loadChat } from "./chat-screen.tsx";
 import type { useMicrophoneOwner } from "./microphone-owner.ts";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -148,9 +149,11 @@ class LiveCall {
     box.current.report(undefined);
     try {
       const analyse = micAnalyser(signal);
-      await startCall(signal, {
+      const destination = loadChat();
+      const talking = startCall(signal, {
         task: async (text, reply, lifetime) => {
           try {
+            await destination;
             if (call.next !== undefined || signal.aborted) {
               throw new Error("Agent unavailable");
             }
@@ -171,6 +174,7 @@ class LiveCall {
         captions: (captions) => show({ captions }),
         playback: (play) => show({ play }),
       });
+      await Promise.all([destination, talking]);
     } catch (error) {
       if (!signal.aborted) {
         call.box.current.report(problemOf(error));

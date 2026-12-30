@@ -7,14 +7,14 @@ import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import { api } from "./api.ts";
-import { fetchAhead, kept } from "./kept.ts";
+import { fetchAhead, kept, onForget } from "./kept.ts";
 import { shownFor } from "./shown.ts";
 
-type Read = { since: SinceAsked; updatedAt: number };
+type Read = { since: SinceAsked | undefined; updatedAt: number | undefined; work?: Promise<void> };
 type About = Pick<AgentRow, "id" | "updatedAt" | "parentId">;
 
 const known = new Map<string, Read>();
-const reading = new Map<string, Promise<void>>();
+onForget(() => known.clear());
 
 /** What of it is on the device, for a page without a connection. */
 async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined> {
@@ -28,33 +28,28 @@ async function fromKept({ id, parentId }: About): Promise<SinceAsked | undefined
   return await sinceAsked(newestFirst(), parentId !== undefined);
 }
 
-/** Reads what an agent was last asked and what came of it, and its chat too, as that is where its reader may go next. */
-export function readSinceAsked(agent: About): Promise<void> {
+/** Reads what the card shows, and its chat too when this is the card being looked at. */
+export function readSinceAsked(agent: About, withChat = false): Promise<void> {
   const { id, updatedAt } = agent;
-  const underway = reading.get(id);
-  if (underway !== undefined) {
-    return underway;
+  const chat = withChat ? fetchAhead(id, updatedAt) : undefined;
+  const old = known.get(id);
+  if (old?.updatedAt === updatedAt) {
+    return old.work ?? Promise.resolve();
   }
-  const chat = fetchAhead(id, updatedAt);
-  if (known.get(id)?.updatedAt === updatedAt) {
-    return Promise.resolve();
-  }
-  const read = (async () => {
+  const current: Read = { since: old?.since, updatedAt };
+  known.set(id, current);
+  current.work = (async () => {
     try {
-      known.set(id, { since: await api.sinceAsked(id), updatedAt });
+      current.since = await api.sinceAsked(id);
     } catch {
-      // The page says by itself that it has no connection, and the next look asks again.
       await chat;
-      const since = await fromKept(agent);
-      if (since !== undefined && !known.has(id)) {
-        known.set(id, { since, updatedAt: 0 });
-      }
+      current.since ??= await fromKept(agent);
+      current.updatedAt = undefined;
     } finally {
-      reading.delete(id);
+      delete current.work;
     }
   })();
-  reading.set(id, read);
-  return read;
+  return current.work;
 }
 
 type Asked = Extract<Row, { kind: "message" }>;

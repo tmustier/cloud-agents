@@ -1,12 +1,11 @@
 import "./page.css";
 import "./places.css";
-import "@earendil-works/elanor-fonts/niphra-sans.css";
+import "./list-motion.css";
 import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";
 import "@earendil-works/elanor-markdown/markdown.css";
 import {
-  lazy,
   StrictMode,
   Suspense,
   useCallback,
@@ -17,7 +16,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
+import { Chat, loadChat, screen } from "./chat-screen.tsx";
 import { createRoot } from "react-dom/client";
 import { AgentList, useSections } from "./agent-list.tsx";
 import { callOf } from "./call-key.ts";
@@ -74,24 +74,9 @@ import { lastPlace, PLACE_PATHS, placePath } from "./places.ts";
 import { noteSignedIn, storedList, wasBootedFresh } from "./kept.ts";
 import { keepShell } from "./shell.ts";
 import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
+import { elementOf } from "./swipe.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
-/** A screen whose code comes by itself, drawn at once when that is there: a lazy component shows its fallback first even then. */
-function screen<Props extends object>(read: () => Promise<ComponentType<Props>>) {
-  let loaded: ComponentType<Props> | undefined;
-  const load = async () => {
-    loaded = await read();
-    return { default: loaded };
-  };
-  const Lazy: ComponentType<Props> = lazy(load);
-  function Screen(props: Props) {
-    const [View] = useState(() => loaded ?? Lazy);
-    return <View {...props} />;
-  }
-  return [Screen, load] as const;
-}
-
-const [Chat, loadChat] = screen(async () => (await import("./chat.tsx")).Chat);
 const [Settings, loadSettings] = screen(async () => (await import("./settings.tsx")).Settings);
 const [ModelsPage, loadModels] = screen(async () => (await import("./models-page.tsx")).ModelsPage);
 const [Cost, loadCost] = screen(async () => (await import("./cost.tsx")).Cost);
@@ -151,26 +136,35 @@ function LoadingView({ title, children }: { title: string; children?: ReactNode 
 const AWAY_MS = 10 * 60_000;
 
 /** Goes to Focus as the page is opened on the list while something needs its owner. The answer he picked: "Focus if needed". */
-function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersion: number): void {
-  const isOpening = useRef(location.pathname === "/");
-  const [readAt, setReadAt] = useState(() => (wasBootedFresh() ? -1 : 0));
+function useOpensOnFocus(
+  isHome: boolean,
+  items: ReadonlyArray<Item>,
+  isReady: boolean,
+  listVersion: number,
+): boolean {
+  const [readAt, setReadAt] = useState(() => (!isHome ? undefined : wasBootedFresh() ? -1 : 0));
   useEffect(() => {
     let hiddenAt = Infinity;
     const look = () => {
       if (document.visibilityState === "hidden") {
         hiddenAt = Date.now();
       } else if (Date.now() - hiddenAt > AWAY_MS) {
-        isOpening.current = true;
-        setReadAt(listVersion);
+        setReadAt(location.pathname === "/" ? listVersion : undefined);
       }
     };
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   }, [listVersion]);
   useEffect(() => {
+    if (readAt === undefined) {
+      return undefined;
+    }
     // Once its owner does something, the page stays where they are, however late the list comes.
-    const stay = () => {
-      isOpening.current = false;
+    const stay = (event: Event) => {
+      const onOpening = elementOf(event.target)?.closest("#opening") ?? null;
+      if (onOpening === null) {
+        setReadAt(undefined);
+      }
     };
     const kinds = ["pointerdown", "keydown", "wheel"];
     for (const kind of kinds) {
@@ -181,18 +175,18 @@ function useOpensOnFocus(items: ReadonlyArray<Item>, isReady: boolean, listVersi
         window.removeEventListener(kind, stay, { capture: true });
       }
     };
-  }, []);
-  const needs = items.some(({ kind }) => kind !== "result");
+  }, [readAt]);
+  const opens =
+    isHome && readAt !== undefined && isReady && items.some(({ kind }) => kind !== "result");
+  if (readAt !== undefined && (!isHome || (isReady && !opens && listVersion > readAt))) {
+    setReadAt(undefined);
+  }
   useLayoutEffect(() => {
-    if (!isOpening.current || !isReady) {
-      return;
-    }
-    // What was kept from before may not know yet of what came since.
-    isOpening.current = !needs && listVersion <= readAt;
-    if (needs && location.pathname === "/") {
+    if (opens && location.pathname === "/") {
       showInstead("/focus");
     }
-  }, [needs, isReady, listVersion, readAt]);
+  }, [opens]);
+  return opens;
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
@@ -333,19 +327,6 @@ function Page() {
   useEffect(() => {
     document.title = title;
   }, [title]);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      void loadChat();
-      void loadNewAgent();
-      void loadFocus();
-      void loadScheduled();
-      void loadArchive();
-      void loadModels();
-      void loadCost();
-      void loadSettings();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
   useLayoutEffect(() => liveCall.arrived(), [route.id]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
@@ -387,19 +368,28 @@ function Page() {
     }),
     [items.length, sections, agents, now],
   );
-  useOpensOnFocus(items, agents !== undefined, listVersion);
-  useMediaAhead(items, focusAt);
-  const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const opensOnFocus = useOpensOnFocus(
+    route.path === "/",
+    items,
+    agents !== undefined,
+    listVersion,
+  );
+  const shown = opensOnFocus ? "focus" : route.place;
+  useMediaAhead(items, shown, focusAt);
+  const under = shown ?? (narrow ? lastPlace() : "threads");
+  if (under !== "focus" && focusAt !== undefined) {
+    setFocusAt(undefined);
+  }
   const isReady = agents !== undefined || problem !== undefined;
   const keepList = useListNeeded(!narrow || (under === "threads" && isReady));
-  const isOver = route.place === undefined;
-  const isInside = route.path !== "/";
+  const isOver = shown === undefined;
+  const isInside = shown !== "threads";
   useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {
-    if (hasAgents) {
-      // Without a connection, opening a chat asks for it again.
-      loadChat().catch(() => {});
+    if (hasAgents && navigator.serviceWorker?.controller !== null) {
+      // Safari can fetch the same module twice if it is being installed by a new service worker.
+      Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
     }
   }, [hasAgents]);
   const main = useRef<HTMLElement>(null);
@@ -417,6 +407,23 @@ function Page() {
         : undefined,
   );
   const menu = useMenu(main, narrow && !isOver, under);
+  const hasLinks = !narrow || menu.isOpen;
+  useEffect(() => {
+    if (!hasLinks) {
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      Promise.all([
+        loadFocus(),
+        loadScheduled(),
+        loadArchive(),
+        loadModels(),
+        loadCost(),
+        loadSettings(),
+      ]).catch(() => {});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasLinks]);
   const working = useMemo(
     () =>
       sections

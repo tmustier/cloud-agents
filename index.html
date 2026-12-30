@@ -22,6 +22,231 @@
           document.documentElement.dataset.colorScheme = kept;
         }
       } catch {}
+      (() => {
+        const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+        let press,
+          frame,
+          before = 0,
+          charge = 0,
+          gladTimer;
+        let x = 0,
+          y = 0,
+          vx = 0,
+          vy = 0,
+          sx = 1,
+          sy = 1,
+          vsx = 0,
+          vsy = 0,
+          skew = 0,
+          rot = 0,
+          vrot = 0;
+        let mood = "open",
+          active = false;
+        const rings = new Set();
+        const parts = () => {
+          const opening = document.getElementById("opening");
+          const cloud = opening?.querySelector("div");
+          return opening && cloud ? { opening, cloud } : null;
+        };
+        const setMood = (cloud, next) => {
+          if (mood === next) return;
+          mood = next;
+          const show = (sel, on) => {
+            const el = cloud.querySelector(sel);
+            if (el) el.style.display = on ? "" : "none";
+          };
+          show(".blink", next === "open");
+          show(".lids-squish", next === "squish");
+          show(".lids-glad", next === "glad");
+        };
+        const draw = (cloud) => {
+          cloud.style.transform =
+            `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) ` +
+            `rotate(${rot.toFixed(2)}deg) skewX(${skew.toFixed(2)}deg) ` +
+            `scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+        };
+        const rest = (keepMood = false) => {
+          if (frame !== undefined) {
+            cancelAnimationFrame(frame);
+            frame = undefined;
+          }
+          charge = x = y = vx = vy = vsx = vsy = skew = rot = vrot = 0;
+          sx = sy = 1;
+          const p = parts();
+          if (p) {
+            delete p.opening.dataset.squish;
+            p.cloud.style.removeProperty("transform");
+            if (!keepMood) setMood(p.cloud, "open");
+          }
+        };
+        const step = (now) => {
+          const p = parts();
+          if (!p || "off" in p.opening.dataset) {
+            stop(true);
+            return;
+          }
+          const dt = Math.min(Math.max(now - before, 0) / 1000, 0.032);
+          before = now;
+          if (press) {
+            const dx = press.lx - press.sx;
+            const dy = press.ly - press.sy;
+            charge = Math.min(1, charge + dt * 1.25);
+            const damp = 1 - Math.exp(-dt * 18);
+            const tremble =
+              charge > 0.72 ? Math.sin(now * 0.085) * 2.2 * ((charge - 0.72) / 0.28) : 0;
+            x += (clamp(dx * 0.22, -24, 24) + tremble - x) * damp;
+            y += (14 * charge + clamp(dy * 0.14, -8, 14) - y) * damp;
+            vx = vy = vsx = vsy = vrot = 0;
+            sx += (1 + 0.34 * charge - sx) * damp;
+            sy += (1 - 0.34 * charge - sy) * damp;
+            skew += (clamp(dx * 0.08, -9, 9) - skew) * damp;
+            rot += (clamp(dx * 0.06, -8, 8) - rot) * damp;
+            if (charge >= 0.18) setMood(p.cloud, "squish");
+            draw(p.cloud);
+            frame = requestAnimationFrame(step);
+            return;
+          }
+          vx += (-x * 150 - vx * 10.5) * dt;
+          vy += (-y * 150 - vy * 10.5) * dt;
+          x += vx * dt;
+          y += vy * dt;
+          vsx += ((1 - sx) * 210 - vsx * 11.5) * dt;
+          vsy += ((1 - sy) * 210 - vsy * 11.5) * dt;
+          sx = clamp(sx + vsx * dt, 0.62, 1.42);
+          sy = clamp(sy + vsy * dt, 0.62, 1.42);
+          skew += (0 - skew) * (1 - Math.exp(-dt * 14));
+          vrot += ((0 - rot) * 140 - vrot * 12) * dt;
+          rot += vrot * dt;
+          const energy =
+            Math.hypot(x, y) +
+            Math.hypot(vx, vy) * 0.04 +
+            (Math.abs(sx - 1) + Math.abs(sy - 1)) * 45 +
+            (Math.abs(vsx) + Math.abs(vsy)) * 2 +
+            Math.abs(skew) +
+            Math.abs(rot);
+          if (energy > 0.35) {
+            draw(p.cloud);
+            frame = requestAnimationFrame(step);
+          } else {
+            rest(mood === "glad");
+          }
+        };
+        const run = () => {
+          if (frame === undefined) {
+            before = performance.now();
+            frame = requestAnimationFrame(step);
+          }
+        };
+        const smile = (cloud) => {
+          setMood(cloud, "glad");
+          clearTimeout(gladTimer);
+          gladTimer = setTimeout(() => {
+            const p = parts();
+            if (p && !press && mood === "glad" && !("off" in p.opening.dataset)) {
+              setMood(p.cloud, "open");
+            }
+          }, 900);
+        };
+        const onMove = (e) => {
+          if (!press || e.pointerId !== press.id) return;
+          press.lx = e.clientX;
+          press.ly = e.clientY;
+          if (!press.moved && Math.hypot(press.lx - press.sx, press.ly - press.sy) >= 6) {
+            press.moved = true;
+          }
+        };
+        const onUp = (e) => {
+          if (!press || e.pointerId !== press.id) return;
+          const cur = press;
+          press = undefined;
+          cur.over.abort();
+          const p = parts();
+          if (!p || "off" in p.opening.dataset) {
+            stop(true);
+            return;
+          }
+          const power = charge;
+          charge = 0;
+          if (e.type === "pointercancel") {
+            setMood(p.cloud, "open");
+            run();
+            return;
+          }
+          const isTap = !cur.moved && performance.now() - cur.at < 190 && power < 0.18;
+          if (isTap) {
+            vy = -260;
+            vsx = 2.0;
+            vsy = -1.8;
+            smile(p.cloud);
+            run();
+            return;
+          }
+          vsx = 2.8 * power + 1.2;
+          vsy = 3.6 * power + 1.5;
+          vy = -310 * Math.max(power, 0.42);
+          if (power >= 0.15) {
+            const ring = document.createElement("span");
+            ring.className = "puff-ring";
+            ring.ariaHidden = "true";
+            p.opening.append(ring);
+            rings.add(ring);
+            const anim = ring.animate(
+              [
+                { scale: "0.72", opacity: 0.55 },
+                { scale: String((1.45 + power * 0.55).toFixed(2)), opacity: 0 },
+              ],
+              { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+            );
+            const done = () => {
+              ring.remove();
+              rings.delete(ring);
+            };
+            anim.addEventListener("finish", done);
+            anim.addEventListener("cancel", done);
+          }
+          smile(p.cloud);
+          run();
+        };
+        const onDown = (e) => {
+          if (e.button !== 0 || !e.isPrimary || press) return;
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          const p = parts();
+          if (!p || "off" in p.opening.dataset || !p.cloud.contains(e.target)) return;
+          active = true;
+          const over = new AbortController();
+          press = {
+            id: e.pointerId,
+            sx: e.clientX,
+            sy: e.clientY,
+            lx: e.clientX,
+            ly: e.clientY,
+            at: performance.now(),
+            moved: false,
+            over,
+          };
+          charge = Math.max(charge, 0.04);
+          p.opening.dataset.squish = "";
+          window.addEventListener("pointermove", onMove, { signal: over.signal, passive: true });
+          window.addEventListener("pointerup", onUp, { signal: over.signal });
+          window.addEventListener("pointercancel", onUp, { signal: over.signal });
+          run();
+        };
+        const stop = (keepGlad = false) => {
+          press?.over.abort();
+          press = undefined;
+          clearTimeout(gladTimer);
+          for (const ring of rings) ring.remove();
+          rings.clear();
+          const p = parts();
+          rest(keepGlad && active);
+          if (keepGlad && active && p) setMood(p.cloud, "glad");
+          document.removeEventListener("pointerdown", onDown);
+          document.removeEventListener("opening-off", onOff);
+        };
+        const onOff = () => stop(true);
+        document.addEventListener("pointerdown", onDown);
+        document.addEventListener("opening-off", onOff, { once: true });
+      })();
     </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="agents" />
@@ -29,29 +254,92 @@
     <link rel="apple-touch-icon" href="/icon.png?v=3c6b9de3" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <title>Agents</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --cloud: light-dark(#ffffff, #f6d9c9);
+        --cloud-edge: light-dark(#b3cbea, #f6d9c9);
+        --cloud-eyes: #2b2f55;
+      }
+      :root:root:root {
+        --semantic-color-background-canvas: light-dark(#f8fafe, #171930);
+      }
+      :root[data-color-scheme="light"] {
+        color-scheme: light;
+      }
+      :root[data-color-scheme="dark"] {
+        color-scheme: dark;
+      }
+      #opening {
+        display: none;
+      }
+      @media (display-mode: standalone) {
+        #opening {
+          position: fixed;
+          z-index: 10;
+          inset: 0;
+          display: grid;
+          place-items: center;
+          background: var(--semantic-color-background-canvas);
+          pointer-events: none;
+        }
+        #opening > div {
+          grid-area: 1 / 1;
+          display: grid;
+          inline-size: 132px;
+          pointer-events: auto;
+          transform-origin: 50% 82%;
+          touch-action: none;
+          user-select: none;
+          -webkit-user-select: none;
+          -webkit-touch-callout: none;
+          cursor: pointer;
+          -webkit-tap-highlight-color: transparent;
+        }
+        #opening :is(img, svg) {
+          grid-area: 1 / 1;
+          inline-size: 100%;
+          block-size: auto;
+          pointer-events: none;
+        }
+      }
+    </style>
   </head>
   <body data-text-context="ui">
     <div id="root"></div>
     <div id="opening" aria-hidden="true">
-      <svg viewBox="15 19 71 60">
-        <g fill="var(--cloud)">
-          <circle cx="50" cy="51" r="21" />
-          <circle cx="28" cy="53" r="13" />
-          <circle cx="37" cy="36" r="13.5" />
-          <circle cx="57" cy="33" r="14" />
-          <circle cx="73" cy="46" r="13" />
-          <circle cx="66" cy="63" r="13" />
-          <circle cx="43" cy="66" r="13" />
-        </g>
-        <g class="blink" fill="var(--cloud-eyes)">
-          <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
-          <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
-          <g fill="var(--cloud)">
-            <circle cx="47.8" cy="43.5" r="2" />
-            <circle cx="67.8" cy="43.5" r="2" />
+      <div>
+        <img src="/web/opening.svg?inline" width="132" height="112" decoding="sync" alt="" />
+        <svg viewBox="15 19 71 60">
+          <g class="blink" fill="var(--cloud-eyes)">
+            <ellipse cx="46" cy="46" rx="5.6" ry="6.8" />
+            <ellipse cx="66" cy="46" rx="5.6" ry="6.8" />
+            <g fill="var(--cloud)">
+              <circle cx="47.8" cy="43.5" r="2" />
+              <circle cx="67.8" cy="43.5" r="2" />
+            </g>
           </g>
-        </g>
-      </svg>
+          <path
+            class="lids-squish"
+            d="M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5"
+            fill="none"
+            stroke="var(--cloud-eyes)"
+            stroke-width="4.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="display: none"
+          />
+          <path
+            class="lids-glad"
+            d="M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0"
+            fill="none"
+            stroke="var(--cloud-eyes)"
+            stroke-width="4.8"
+            stroke-linecap="round"
+            style="display: none"
+          />
+        </svg>
+      </div>
     </div>
     <script type="module" src="/web/main.tsx"></script>
   </body>

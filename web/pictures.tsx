@@ -5,7 +5,7 @@ import type { ComponentProps, CSSProperties, MouseEvent } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { ShareIcon } from "./icons.tsx";
-import { mediaNow, useHeld, useMedia } from "./media.ts";
+import { mediaNow, useMedia } from "./media.ts";
 import { fetchFile, useSaving } from "./save-file.ts";
 
 export type Shot = { src: string; alt: string; size?: PictureSize | undefined };
@@ -173,12 +173,23 @@ function InGrid({
   size: PictureSize | undefined;
   onSize: (size: PictureSize) => void;
 }) {
-  // The grid takes a picture without an address for a broken one, so one on its way here is read once more.
-  const [at] = useState(() => mediaNow(src)?.url ?? src);
-  useHeld(src, at !== src);
+  const media = useMedia(src);
+  if (media === undefined) {
+    // ImageGrid.Image takes a missing src for an error, even with a read in progress.
+    return (
+      <img
+        className="grid-wait"
+        data-src={src}
+        data-awaited=""
+        alt={alt}
+        width={size?.width}
+        height={size?.height}
+      />
+    );
+  }
   return (
     <ImageGrid.Image
-      src={at}
+      src={media.url}
       alt={alt}
       width={size?.width}
       height={size?.height}
