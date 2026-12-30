@@ -6,6 +6,7 @@ type Press = {
   start: Point;
   last: Point;
   origin: Point;
+  height: number;
   downAt: number;
   moved: boolean;
   over: AbortController;
@@ -45,6 +46,7 @@ export class HeroPuff {
   readonly #isBehindCard: () => boolean;
   readonly #onPhase: (phase: PuffPhase) => void;
   readonly #onPop: (origin: Point, power: number) => void;
+  readonly #target: () => HTMLElement | null;
   readonly #over = new AbortController();
 
   #press: Press | undefined;
@@ -72,11 +74,13 @@ export class HeroPuff {
     isBehindCard: () => boolean,
     onPhase: (phase: PuffPhase) => void,
     onPop: (origin: Point, power: number) => void,
+    target: () => HTMLElement | null = () => hero.querySelector<HTMLElement>("button"),
   ) {
     this.#hero = hero;
     this.#isBehindCard = isBehindCard;
     this.#onPhase = onPhase;
     this.#onPop = onPop;
+    this.#target = target;
     const { signal } = this.#over;
     hero.addEventListener("pointerdown", this.#down, { signal });
     // The click after a squished press is no tap.
@@ -95,7 +99,7 @@ export class HeroPuff {
   }
 
   #button(): HTMLElement | null {
-    return this.#hero.querySelector<HTMLElement>("button");
+    return this.#target();
   }
 
   #setPhase(next: PuffPhase): void {
@@ -126,6 +130,7 @@ export class HeroPuff {
       start: { x: event.clientX, y: event.clientY },
       last: { x: event.clientX, y: event.clientY },
       origin: { x: left + width / 2, y: top + height / 2 },
+      height,
       downAt: performance.now(),
       moved: false,
       over,
@@ -251,7 +256,9 @@ export class HeroPuff {
             ((this.#charge - TREMBLE_AT) / (1 - TREMBLE_AT))
           : 0;
       const targetX = clamp(dx * 0.22, -ROLL_PX, ROLL_PX) + tremble;
-      const sink = this.#isBehindCard() ? SINK_CARD_PX : SINK_CLEAR_PX;
+      const sink = this.#isBehindCard()
+        ? SINK_CARD_PX
+        : Math.min(SINK_CLEAR_PX, press.height * 0.12);
       const targetY = sink * this.#charge + clamp(dy * 0.14, -8, 14);
       this.#x = follow(this.#x, targetX);
       this.#y = follow(this.#y, targetY);

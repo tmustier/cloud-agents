@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { HEART, PUFFS } from "./cloud-shape.ts";
 import { ticks } from "./haptics.ts";
+import { HeroPuff } from "./hero-puff.ts";
 import { useReducedMotion } from "./hooks.ts";
 
 export type Mood = "open" | "glad" | "asleep" | "squish";
@@ -393,22 +394,42 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   );
 }
 
-/** The cloud to play with while something loads: it looks at what points at the page, and hops when it is poked. */
+/** The cloud to play with while something loads: it looks at what points at the page, hops when poked, and squishes when held. */
 function PokedCloud() {
   const ref = useRef<HTMLButtonElement>(null);
+  const isStill = useReducedMotion();
   const [pokes, setPokes] = useState(0);
+  const [pops, setPops] = useState(0);
   const [isGlad, setGlad] = useState(false);
+  const [isSquished, setSquished] = useState(false);
   useEffect(() => {
-    if (pokes === 0) {
+    if (pokes === 0 && pops === 0) {
       return undefined;
     }
     const timer = setTimeout(() => setGlad(false), GLAD_MS);
     return () => clearTimeout(timer);
-  }, [pokes]);
+  }, [pokes, pops]);
+  useEffect(() => {
+    const cloud = ref.current;
+    if (cloud === null || isStill) {
+      return undefined;
+    }
+    const puff = new HeroPuff(
+      cloud,
+      () => false,
+      (phase) => setSquished(phase === "squish"),
+      () => {
+        setPops((before) => before + 1);
+        setGlad(true);
+      },
+      () => cloud.querySelector<HTMLElement>(":scope > span"),
+    );
+    return () => puff.stop();
+  }, [isStill]);
   useEffect(() => {
     const lookAt = ({ clientX, clientY }: PointerEvent) => {
       const cloud = ref.current;
-      if (cloud === null) {
+      if (cloud === null || "squish" in cloud.dataset) {
         return;
       }
       const { left, top, width, height } = cloud.getBoundingClientRect();
@@ -426,11 +447,13 @@ function PokedCloud() {
     };
   }, []);
   useEffect(() => ticks(ref.current), []);
+  const mood: Mood = isSquished ? "squish" : isGlad ? "glad" : "open";
   return (
     <button
       ref={ref}
       type="button"
       className="poked"
+      data-mood={mood}
       aria-hidden="true"
       tabIndex={-1}
       onClick={() => {
@@ -439,7 +462,7 @@ function PokedCloud() {
       }}
     >
       <span key={pokes} data-hop={pokes > 0 ? "" : undefined}>
-        <Cloud mood={isGlad ? "glad" : "open"} />
+        <Cloud mood={mood} />
       </span>
     </button>
   );
@@ -492,6 +515,7 @@ export function useOpening(isReady: boolean): void {
     if (!isReady || opening === null) {
       return;
     }
+    document.dispatchEvent(new Event("opening-off"));
     opening.dataset["off"] = "";
     void Promise.allSettled(
       opening
