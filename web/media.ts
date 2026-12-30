@@ -1,35 +1,40 @@
-import { useEffect, useState } from "react";
-import type { AgentAsk, AgentRow, ShownFile } from "../clients/pi-roam/agent-row.ts";
-import { filesIn } from "../clients/pi-roam/chat-model.ts";
-import type { Made } from "../clients/pi-roam/chat-model.ts";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
+import type { RefObject } from "react";
 import type { PictureSize } from "../src/picture-size.ts";
 import type { TimelineFile } from "../src/timeline.ts";
-import { fileUrl } from "./api.ts";
 import { fetchForOwner } from "./owner.ts";
 import type { Item } from "./focus.ts";
 import { onForget } from "./kept.ts";
-import { askedOf } from "./shown.ts";
-import { briefNow, readSinceAsked } from "./since-asked.ts";
+import type { Place } from "./places.ts";
+import { readSinceAsked } from "./since-asked.ts";
 
 /** A picture or a recording that this page has read. Only the page's memory has it: the Worker lets no browser keep one. */
 export type Media = { url: string; size: PictureSize | undefined };
 
 // agent-default (not a user rule): 2026-12-30 — how much of what agents sent stays in the page's memory.
 const MOST_KEPT = 60_000_000;
-// agent-default (not a user rule): 2026-12-30 — a larger file is only read when it is looked at, as it comes.
-export const MOST_AHEAD = 8_000_000;
-// agent-default (not a user rule): 2026-12-30 — how many cards in Focus have their pictures read before they are looked at.
+// agent-default (not a user rule): 2026-12-30 — how many cards in Focus have their summaries read before they are looked at.
 const CARDS_AHEAD = 3;
-// agent-default (not a user rule): 2026-12-30 — how many files are read ahead at the same time.
-const AT_ONCE = 3;
 
-type Kept = { media: Media; bytes: number; users: number; image: HTMLImageElement | undefined };
-
+type Kept = {
+  media: Media;
+  bytes: number;
+  users: number;
+  /** What it was read as, to save it without reading it again: the page's policy lets nothing fetch a blob's address. */
+  blob?: Blob;
+  file?: { name: string; contentType: string };
+};
+type Pending = { result: Promise<Media | undefined>; stop: AbortController; users: number };
 const held = new Map<string, Kept>();
-const coming = new Map<string, Promise<Media | undefined>>();
-let wanted: Array<string> = [];
-let reading = 0;
+const coming = new Map<string, Pending>();
 let signedIn = 0;
+
+export function keptPicture(src: string) {
+  const one = held.get(src);
+  return one?.file?.contentType.startsWith("image/") ? { ...one.file, size: one.bytes } : undefined;
+}
+
+export const blobNow = (src: string): Blob | undefined => held.get(src)?.blob;
 
 export const mediaNow = (src: string): Media | undefined => held.get(src)?.media;
 
@@ -37,13 +42,13 @@ export const mediaNow = (src: string): Media | undefined => held.get(src)?.media
 export const stillUrl = (src: string): string | undefined =>
   src.startsWith("blob:") ? undefined : `${src}${src.includes("?") ? "&" : "?"}as=still`;
 
-function makeRoom(): void {
+function makeRoom(newest?: string): void {
   let bytes = [...held.values()].reduce((sum, one) => sum + one.bytes, 0);
   for (const [src, one] of held) {
     if (bytes <= MOST_KEPT) {
       return;
     }
-    if (one.users === 0) {
+    if (one.users === 0 && src !== newest) {
       bytes -= one.bytes;
       held.delete(src);
       URL.revokeObjectURL(one.media.url);
@@ -56,57 +61,100 @@ export function keepUpload(
   src: string,
   url: string,
   bytes: number,
-  { width, height }: TimelineFile,
+  { width, height, name, contentType }: TimelineFile,
+  blob?: Blob,
 ): void {
   if (held.has(src) || coming.has(src)) {
     URL.revokeObjectURL(url);
     return;
   }
   const size = width === undefined || height === undefined ? undefined : { width, height };
-  held.set(src, { media: { url, size }, bytes, users: 0, image: undefined });
-  makeRoom();
+  held.set(src, {
+    media: { url, size },
+    bytes,
+    users: 0,
+    file: { name, contentType },
+    ...(blob && { blob }),
+  });
+  makeRoom(src);
 }
 
-async function read(src: string): Promise<Media | undefined> {
+async function read(src: string, signal: AbortSignal): Promise<Media | undefined> {
   const during = signedIn;
-  const response = await fetchForOwner(src);
+  const response = await fetchForOwner(src, { signal });
   if (!response.ok) {
     return undefined;
   }
   const blob = await response.blob();
+  signal.throwIfAborted();
   const url = URL.createObjectURL(blob);
-  let image: HTMLImageElement | undefined;
-  if (!blob.type.startsWith("video/")) {
-    image = new Image();
-    image.src = url;
+  const image = new Image();
+  image.src = url;
+  try {
     await image.decode();
-  }
-  if (during !== signedIn) {
+  } catch {
     URL.revokeObjectURL(url);
     return undefined;
   }
-  const size = image && { width: image.naturalWidth, height: image.naturalHeight };
+  if (during !== signedIn || signal.aborted) {
+    URL.revokeObjectURL(url);
+    return undefined;
+  }
+  const size = { width: image.naturalWidth, height: image.naturalHeight };
   const media = { url, size };
-  held.set(src, { media, bytes: blob.size, users: 0, image });
-  makeRoom();
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(
+    response.headers.get("content-disposition") ?? "",
+  )?.[1];
+  held.set(src, {
+    media,
+    blob,
+    bytes: blob.size,
+    users: 0,
+    ...(encoded !== undefined && {
+      file: { name: decodeURIComponent(encoded), contentType: blob.type },
+    }),
+  });
+  makeRoom(src);
   return media;
 }
 
-/** Reads `src` into the page's memory; undefined when that fails, and then an element that asks for it says so. */
-export function readMedia(src: string): Promise<Media | undefined> {
-  const now = mediaNow(src);
-  if (now !== undefined) {
-    return Promise.resolve(now);
+/** Shares a read until its last reader leaves, even when several places show the same picture. */
+export function readMedia(src: string, signal?: AbortSignal): Promise<Media | undefined> {
+  if (signal?.aborted) {
+    return Promise.resolve(undefined);
   }
-  const underway = coming.get(src);
-  if (underway !== undefined) {
-    return underway;
+  const kept = held.get(src);
+  if (kept !== undefined) {
+    held.delete(src);
+    held.set(src, kept);
+    return Promise.resolve(kept.media);
   }
-  const next = read(src)
-    .catch(() => undefined)
-    .finally(() => coming.delete(src));
-  coming.set(src, next);
-  return next;
+  let work = coming.get(src);
+  if (work === undefined) {
+    const stop = new AbortController();
+    const result = read(src, stop.signal)
+      .catch(() => undefined)
+      .finally(() => {
+        if (coming.get(src)?.stop === stop) {
+          coming.delete(src);
+        }
+      });
+    work = { stop, result, users: 0 };
+    coming.set(src, work);
+  }
+  const pending = work;
+  pending.users++;
+  const leave = () => {
+    pending.users--;
+    queueMicrotask(() => {
+      if (pending.users === 0 && coming.get(src) === pending) {
+        coming.delete(src);
+        pending.stop.abort();
+      }
+    });
+  };
+  signal?.addEventListener("abort", leave, { once: true });
+  return pending.result.finally(() => signal?.removeEventListener("abort", leave));
 }
 
 /** Keeps `src` in memory for as long as an element draws it. */
@@ -119,124 +167,162 @@ export function useHeld(src: string, isDrawn: boolean): void {
     kept.users += 1;
     return () => {
       kept.users -= 1;
+      makeRoom();
     };
   }, [src, isDrawn]);
 }
 
-/** Where to draw `src` from: this page's memory, or its own address, and nowhere yet while it is on its way here. */
-export function useMedia(src: string): Media | undefined {
-  const own = { url: src, size: undefined };
-  const [media, setMedia] = useState(() => mediaNow(src) ?? (coming.has(src) ? undefined : own));
-  useEffect(() => {
-    let isLeft = false;
-    // It can have arrived between the first drawing and now.
-    void (coming.get(src) ?? Promise.resolve(mediaNow(src))).then((found) => {
-      if (!isLeft) {
-        setMedia((before) => before ?? found ?? { url: src, size: undefined });
+export const MediaShown = createContext(true);
+const watching = new Map<Element, (inView: boolean) => void>();
+let observer: IntersectionObserver | undefined;
+
+function watchPage() {
+  if (document.hidden || !navigator.onLine) {
+    observer?.disconnect();
+    observer = undefined;
+    for (const tell of watching.values()) {
+      tell(false);
+    }
+  } else if (observer === undefined) {
+    observer = new IntersectionObserver((entries, source) => {
+      if (observer === source) {
+        for (const entry of entries) {
+          watching.get(entry.target)?.(entry.isIntersecting);
+        }
       }
     });
+    for (const element of watching.keys()) {
+      observer.observe(element);
+    }
+  }
+}
+
+/** Visible through every enclosing scroller, on an uncovered screen of the active page. */
+export function useVisible(box: RefObject<Element | null>): boolean {
+  const shown = useContext(MediaShown);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || !shown) {
+      return undefined;
+    }
+    watching.set(element, setVisible);
+    if (watching.size === 1) {
+      document.addEventListener("visibilitychange", watchPage);
+      window.addEventListener("offline", watchPage);
+      window.addEventListener("online", watchPage);
+      watchPage();
+    } else {
+      observer?.observe(element);
+    }
     return () => {
-      isLeft = true;
+      observer?.unobserve(element);
+      watching.delete(element);
+      if (watching.size === 0) {
+        document.removeEventListener("visibilitychange", watchPage);
+        window.removeEventListener("offline", watchPage);
+        window.removeEventListener("online", watchPage);
+        observer?.disconnect();
+        observer = undefined;
+      }
     };
-  }, [src]);
-  useHeld(src, media !== undefined && media.url !== src);
-  return media;
+  }, [box, shown]);
+  return shown && visible;
 }
 
-/** Reads these ahead a few at a time, in this order, instead of any that were still to come. */
-function readEachAhead(next: ReadonlyArray<string>): void {
-  wanted = [...new Set(next)].filter((src) => !held.has(src) && !coming.has(src));
-  while (reading < AT_ONCE && wanted.length > 0) {
-    void readNext();
+/** The original in this document's memory, undefined while waiting, null after a failed read. */
+export function useMedia(src: string, visible: boolean): Media | undefined | null {
+  const [result, setResult] = useState<{ src: string; failed: boolean }>();
+  const local = src.startsWith("blob:") || src.startsWith("data:");
+  const media = local ? { url: src, size: undefined } : mediaNow(src);
+  const needsRead = visible && media === undefined;
+  useEffect(() => {
+    if (!needsRead) {
+      return undefined;
+    }
+    const request = new AbortController();
+    void readMedia(src, request.signal).then((found) => {
+      if (!request.signal.aborted) {
+        setResult({ src, failed: found === undefined });
+      }
+    });
+    return () => request.abort();
+  }, [src, needsRead]);
+  useHeld(src, visible && media !== undefined);
+  return media ?? (result?.src === src && result.failed ? null : undefined);
+}
+
+export function cardsAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): ReadonlyArray<Item> {
+  if (place !== "focus") {
+    return place === "threads" ? items.slice(0, 1) : [];
   }
-}
-
-async function readNext(): Promise<void> {
-  reading += 1;
-  for (let next = wanted.shift(); next !== undefined; next = wanted.shift()) {
-    await readMedia(next);
-  }
-  reading -= 1;
-}
-
-type Sent = Pick<TimelineFile | ShownFile, "id" | "contentType" | "size">;
-
-/** What to read of `files` ahead: each still before any recording, as it is seen first. */
-export function aheadOf(files: ReadonlyArray<Sent>, agent?: string): Array<string> {
-  const isRecording = ({ contentType }: Sent) => contentType.startsWith("video/");
-  const isSmall = ({ size }: Sent) => size <= MOST_AHEAD;
-  const url = ({ id }: Sent) => fileUrl(id, agent);
-  return [
-    ...files.flatMap((file) =>
-      isRecording(file)
-        ? (stillUrl(url(file)) ?? [])
-        : file.contentType.startsWith("image/") && isSmall(file)
-          ? url(file)
-          : [],
-    ),
-    ...files.flatMap((file) => (isRecording(file) && isSmall(file) ? url(file) : [])),
-  ];
-}
-
-const madeFiles = (made: Made | undefined): Array<TimelineFile> => [
-  ...(made?.changes ?? []).flatMap(({ before, after }) => [before, after]),
-  ...(made?.files ?? []),
-];
-
-/** What a question shows, the agent's pick first, as that one is in the middle. */
-function shownBy(ask: AgentAsk): Array<ShownFile> {
-  const pick = ask.options.find(({ label }) => label === ask.pick)?.shows;
-  return [...(pick === undefined ? [] : [pick]), ...filesIn(askedOf(ask))];
-}
-
-function filesOn({ agent, kind }: Pick<Item, "agent" | "kind">): Array<string> {
-  const brief = briefNow(agent.id);
-  const asked = kind === "questions" ? (agent.asks ?? []).flatMap(shownBy) : [];
-  return aheadOf(
-    [
-      ...asked,
-      ...madeFiles(brief?.before),
-      ...madeFiles(brief?.made),
-      ...(brief?.asked?.files ?? []),
-    ],
-    agent.access === undefined ? undefined : agent.id,
-  );
-}
-
-const next = (items: ReadonlyArray<Item>, at: string | undefined): ReadonlyArray<Item> => {
   const from = Math.max(
     items.findIndex(({ key }) => key === at),
     0,
   );
   return items.slice(from, from + CARDS_AHEAD);
-};
+}
+
+/** Warms just the summaries and the current chat. Pictures are requested by their visible elements. */
+export async function readCards(
+  cards: ReadonlyArray<Item>,
+  inFocus: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const [index, card] of cards.entries()) {
+    if (signal.aborted) {
+      return;
+    }
+    if (card.kind !== "missed") {
+      await readSinceAsked(card.agent, inFocus && index === 0);
+    }
+  }
+}
 
 /** Has what the card `at` in Focus and those after it show ready before they are looked at. */
-export function useMediaAhead(items: ReadonlyArray<Item>, at?: string): void {
-  const cards = next(items, at);
+export function useCardsAhead(
+  items: ReadonlyArray<Item>,
+  place: Place | undefined,
+  at?: string,
+): void {
+  const cards = cardsAhead(items, place, at);
   const key = cards.map((item) => `${item.key} ${item.agent.updatedAt}`).join("\n");
   useEffect(() => {
-    let isLeft = false;
+    if (!key) {
+      return undefined;
+    }
+    let looking: AbortController | undefined;
+    const stop = () => looking?.abort();
     const look = () => {
-      if (!isLeft) {
-        readEachAhead(cards.flatMap(filesOn));
+      stop();
+      if (document.visibilityState === "visible") {
+        looking = new AbortController();
+        void readCards(cards, place === "focus", looking.signal);
       }
     };
     look();
-    const agents = new Map<string, AgentRow>(cards.map(({ agent }) => [agent.id, agent]));
-    for (const agent of agents.values()) {
-      void readSinceAsked(agent).then(look);
-    }
+    const unsubscribe = onForget(stop);
+    document.addEventListener("visibilitychange", look);
     return () => {
-      isLeft = true;
+      stop();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", look);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `key` changes with what the cards show, and the list is new at each reading of it.
-  }, [key]);
+  }, [key, place]);
 }
 
 onForget(() => {
   signedIn += 1;
-  wanted = [];
+  for (const { stop } of coming.values()) {
+    stop.abort();
+  }
+  coming.clear();
+
   for (const { media } of held.values()) {
     URL.revokeObjectURL(media.url);
   }

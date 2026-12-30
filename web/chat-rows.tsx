@@ -61,7 +61,7 @@ import { LivePage } from "./live-page.tsx";
 import { takeBack } from "./outbox.ts";
 import { NONE_ASKED, shownFor } from "./shown.ts";
 import type { AskedNow } from "./shown.ts";
-import { ChipPicture, open, Pictures, PictureStrip } from "./pictures.tsx";
+import { VisibleImage, open, Pictures, PictureStrip } from "./pictures.tsx";
 import { Recording } from "./recording.tsx";
 
 const DesktopShown = lazy(() =>
@@ -841,7 +841,7 @@ function MarkedWords({
         aria-label={`View ${piece.name}`}
       >
         <span className="chip-picture">
-          <ChipPicture key={piece.id} src={urlOf(piece)} alt={piece.name} />
+          <VisibleImage draggable={false} key={piece.id} src={urlOf(piece)} alt={piece.name} />
         </span>
         <Chip.Label>Photo</Chip.Label>
       </Chip.Root>
@@ -913,7 +913,7 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
       ))}
       {recordings.map((file) => (
         <Fragment key={file.id}>
-          <Recording src={urlOf(file)} label={file.name} weight={file.size} size={sizeIn(file)} />
+          <Recording src={urlOf(file)} label={file.name} size={sizeIn(file)} />
           <FileNote file={file} />
         </Fragment>
       ))}
