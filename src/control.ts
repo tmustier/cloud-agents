@@ -197,7 +197,14 @@ import { legacySize, rememberedSize, rememberSize } from "./sandbox-size";
 import type { SizeSample } from "./sandbox-size";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
+import {
+  customSignIn,
+  DEFAULT_MODEL,
+  DEFAULT_THINKING,
+  modelOptions,
+  modelProviders,
+  signIns,
+} from "./models";
 import type { SignInRow } from "./models";
 import { customProvider, withOwn } from "./own-providers";
 import type { CustomProvider, OwnProviders } from "./own-providers";
@@ -251,6 +258,19 @@ export type DecidedApproval = {
 };
 
 export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
+
+function credentialSummary(
+  provider: string,
+  credential: Credential,
+  updatedAt: number,
+): CredentialSummary {
+  return {
+    provider,
+    type: credential.type,
+    updatedAt,
+    ...(credential.type === "oauth" && { expires: credential.expires }),
+  };
+}
 
 export type SpawnAgentInput = {
   id?: string;
@@ -742,8 +762,8 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  putCredential(owner: string, provider: string, credential: Credential): void {
-    this.#write(owner, provider, credential);
+  putCredential(owner: string, provider: string, credential: Credential): CredentialSummary {
+    const summary = this.#write(owner, provider, credential);
     if (provider === CLOUDFLARE_KEY) {
       this.#cloudflare.invalidate();
     } else if (provider === GITHUB_BILLING_KEY) {
@@ -751,6 +771,7 @@ export class Control extends DurableObject<Env> {
     }
     this.#forgetLimits(owner, provider);
     this.ctx.waitUntil(this.#listModels(owner, provider));
+    return summary;
   }
 
   putInstructions(owner: string, source: keyof Instructions, text: string): void {
@@ -802,18 +823,9 @@ export class Control extends DurableObject<Env> {
         owner,
       )
       .toArray()
-      .map((row) => {
-        const credential = parseStoredCredential(row.credential);
-        const summary: CredentialSummary = {
-          provider: row.provider,
-          type: credential.type,
-          updatedAt: row.updated_at,
-        };
-        if (credential.type === "oauth") {
-          summary.expires = credential.expires;
-        }
-        return summary;
-      });
+      .map((row) =>
+        credentialSummary(row.provider, parseStoredCredential(row.credential), row.updated_at),
+      );
   }
 
   /** The providers `owner` can sign in to, and which they are signed in to. */
@@ -840,17 +852,18 @@ export class Control extends DurableObject<Env> {
       logins = new Logins(async (provider, interaction, type) => {
         if (provider === ANTIGRAVITY) {
           await this.#signInToAntigravity(owner, interaction);
-          return;
+        } else {
+          const known = this.#provider(provider);
+          if (known === undefined) {
+            throw new Error(`There is no model provider ${provider}`);
+          }
+          const models = createModels({ credentials: this.#store(owner) });
+          models.setProvider(known);
+          await models.login(provider, type, interaction, { getDeviceId: () => this.#deviceId() });
+          this.#forgetLimits(owner, provider);
+          await this.#listModels(owner, provider);
         }
-        const known = this.#provider(provider);
-        if (known === undefined) {
-          throw new Error(`There is no model provider ${provider}`);
-        }
-        const models = createModels({ credentials: this.#store(owner) });
-        models.setProvider(known);
-        await models.login(provider, type, interaction, { getDeviceId: () => this.#deviceId() });
-        this.#forgetLimits(owner, provider);
-        await this.#listModels(owner, provider);
+        return this.signIns(owner).find((row) => row.provider === provider);
       });
       this.#logins.set(owner, logins);
     }
@@ -986,7 +999,7 @@ export class Control extends DurableObject<Env> {
     owner: string,
     of: CustomProvider,
     key: string,
-  ): Promise<CustomProvider | { error: string }> {
+  ): Promise<(CustomProvider & { row: SignInRow }) | { error: string }> {
     const credential: Credential = { type: "api_key", key };
     const modelsStore = new InMemoryModelsStore();
     if (of.models === undefined) {
@@ -1009,8 +1022,8 @@ export class Control extends DurableObject<Env> {
       await this.#catalogues().write(of.id, listed);
     }
     this.ctx.storage.kv.put("customProviders", [...others, of]);
-    this.#write(owner, of.id, credential);
-    return of;
+    const signedIn = this.#write(owner, of.id, credential);
+    return { ...of, row: { ...customSignIn(of), signedIn } };
   }
 
   /** Removes a model provider of the owner's own, with its key. */
@@ -1782,7 +1795,8 @@ export class Control extends DurableObject<Env> {
     return row === undefined ? undefined : parseStoredCredential(row.credential);
   }
 
-  #write(owner: string, provider: string, credential: Credential): void {
+  #write(owner: string, provider: string, credential: Credential): CredentialSummary {
+    const updatedAt = Date.now();
     if (provider === CLOUDFLARE_KEY || provider === GITHUB_BILLING_KEY || provider === "github") {
       this.#nextCostCheck = 0;
     }
@@ -1792,8 +1806,9 @@ export class Control extends DurableObject<Env> {
       owner,
       provider,
       JSON.stringify(credential),
-      Date.now(),
+      updatedAt,
     );
+    return credentialSummary(provider, credential, updatedAt);
   }
 
   async #locked<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -2620,7 +2635,8 @@ export class Control extends DurableObject<Env> {
 
   /** The number that the app's icon shows. */
   #needing(): number {
-    return countNeeding(this.#activeAgents(this.#owner()), Date.now());
+    const { rows } = this.#currentList(this.#owner());
+    return countNeeding(Array.from(rows.values()), Date.now());
   }
 
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
@@ -2931,7 +2947,10 @@ export class Control extends DurableObject<Env> {
         Date.now(),
       )
       .toArray()[0];
-    const count = row?.count ?? 0;
+    this.#setAgentApprovalCount(agentId, row?.count ?? 0, status);
+  }
+
+  #setAgentApprovalCount(agentId: string, count: number, status: AgentRunState): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
       count,
@@ -3479,7 +3498,7 @@ export class Control extends DurableObject<Env> {
       : undefined;
     const github = this.#hasKey(GITHUB_BILLING_KEY) ? this.#github.bill(owner, shown) : undefined;
     const { true: byKey = [], false: covered = [] } = Object.groupBy(
-      this.#usage.rowsOn(owner, days),
+      this.#usage.rowsOn(owner, days, "utc"),
       ({ model }) => (keyed.has(model.split("/")[0] ?? "") ? "true" : "false"),
     );
     return {
@@ -4127,6 +4146,23 @@ export class Control extends DurableObject<Env> {
     return matching([...this.#rowsById(owner).values()], query).map(({ id }) => id);
   }
 
+  #currentList(owner: string) {
+    const now = Date.now();
+    if (this.#pending === undefined || this.#pending.some(({ until }) => until <= now)) {
+      const pending = this.#pending?.filter(({ until }) => until > now) ?? this.approvals(true);
+      const byAgent = Map.groupBy(pending, ({ agentId }) => agentId);
+      for (const { id, pendingApprovals } of this.#rowsById(owner).values()) {
+        const count = byAgent.get(id)?.length ?? 0;
+        if (pendingApprovals !== count) {
+          this.#setAgentApprovalCount(id, count, "running");
+        }
+      }
+      this.#pending = pending;
+      this.#pendingRevision = pending.length === 0 ? "-" : listDigest(pending);
+    }
+    return { rows: this.#rowsById(owner), approvals: this.#pending };
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(owner: string, includeArchived = true, since?: string, compact = false) {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
@@ -4134,7 +4170,7 @@ export class Control extends DurableObject<Env> {
       this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const [from, approvalsAt] = since?.split("/") ?? [];
-    const rows = this.#rowsById(owner);
+    const { rows, approvals } = this.#currentList(owner);
     const { cursor, ids: changed } = includeArchived
       ? this.#published.since(this.ctx.storage, owner, rows, this.#listChanges, from)
       : this.#listChanges.since();
@@ -4143,18 +4179,10 @@ export class Control extends DurableObject<Env> {
       ids === undefined
         ? this.listAgents(owner, includeArchived)
         : ids.flatMap((id) => rows.get(id) ?? []);
-    const now = Date.now();
-    if (this.#pending === undefined) {
-      this.#pending = this.approvals(true);
-      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
-    } else if (this.#pending.some(({ until }) => until <= now)) {
-      this.#pending = this.#pending.filter(({ until }) => until > now);
-      this.#pendingRevision = this.#pending.length === 0 ? "-" : listDigest(this.#pending);
-    }
     const sameApprovals = ids !== undefined && this.#pendingRevision === approvalsAt;
     return {
       agents: compact ? agents.map(compactTask) : agents,
-      approvals: sameApprovals ? [] : this.#pending,
+      approvals: sameApprovals ? [] : approvals,
       cursor: `${cursor}/${this.#pendingRevision}`,
       delta: ids !== undefined,
       sameApprovals,

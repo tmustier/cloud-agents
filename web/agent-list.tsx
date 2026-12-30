@@ -39,7 +39,7 @@ import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { missedIn, needsOwner } from "../clients/pi-roam/needs-owner.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
-import { api } from "./api.ts";
+import { useListWrites } from "./list-writes.ts";
 import type { Models } from "./api.ts";
 import { NappingCloud, BusyCloud, PosingCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
 import type { Pose } from "./cloud.tsx";
@@ -241,7 +241,7 @@ function List({
 }) {
   const mouse = useSyncExternalStore(listenMouse, () => fine.matches);
   const reducedMotion = useReducedMotion();
-  const swipes = useRowSwipes(incomingAgents ?? [], refresh);
+  const swipes = useRowSwipes(incomingAgents ?? []);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
   const { agents, approvals } = useDeferredListData(
     incomingAgents,
@@ -565,8 +565,9 @@ function Projects({
  * Swipes to the left on the list's rows, for a row's buttons. One row at a time; a press anywhere else puts it back. A
  * swipe to the right brings out the menu (`menu.tsx`).
  */
-function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
-  const archive = useAskArchive(refresh);
+function useRowSwipes(agents: ReadonlyArray<AgentRow>) {
+  const writes = useListWrites();
+  const archive = useAskArchive();
   const scroller = useRef<HTMLDivElement>(null);
   const [swiped, setSwiped] = useState<Swiped>();
   const narrow = useNarrow();
@@ -604,31 +605,28 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         return;
       }
       setChanges((previous) => new Map(previous).set(id, "pending"));
-      void one
-        .run()
-        .then(refresh)
-        .then(
-          () => {
-            setChanges((previous) => {
-              const next = new Map(previous);
-              next.delete(id);
-              return next;
-            });
-          },
-          (error: unknown) => setChanges((previous) => new Map(previous).set(id, problemOf(error))),
-        );
+      void one.run().then(
+        () => {
+          setChanges((previous) => {
+            const next = new Map(previous);
+            next.delete(id);
+            return next;
+          });
+        },
+        (error: unknown) => setChanges((previous) => new Map(previous).set(id, problemOf(error))),
+      );
     };
     const markOf = (agent: AgentRow): Array<RowAct> => {
       const target = agent.unread === true ? agent : news.get(agent.id);
       if (target === undefined) {
         return agent.status === "running" || agent.saidThrough === undefined
           ? []
-          : [{ name: "mark", label: "Unread", run: () => api.seen(agent.id, 0) }];
+          : [{ name: "mark", label: "Unread", run: () => writes.seen(agent.id, 0) }];
       }
       const through = target.saidThrough;
       return through === undefined
         ? []
-        : [{ name: "mark", label: "Read", run: () => api.seen(target.id, through) }];
+        : [{ name: "mark", label: "Read", run: () => writes.seen(target.id, through) }];
     };
     const actsOf = (agent: AgentRow): Array<RowAct> =>
       agent.access !== undefined || isStarting(agent.id)
@@ -639,8 +637,8 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
               ? []
               : [{ name: "later", label: "Later", ask: () => askLater(agent) }]),
             agent.pinned === true
-              ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
-              : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
+              ? { name: "pin", label: "Unpin", run: () => writes.pin(agent.id, false) }
+              : { name: "pin", label: "Pin", run: () => writes.pin(agent.id, true) },
             {
               name: "archive",
               label: "Archive",
@@ -648,7 +646,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
             },
           ];
     return { swiped, actsOf, act, changes };
-  }, [agents, swiped, changes, refresh, archive, news]);
+  }, [agents, swiped, changes, writes, archive, news]);
   const latestContext = useRef(context);
   useEffect(() => {
     latestContext.current = context;
@@ -918,9 +916,7 @@ function Group({
             Focus
           </button>
         )}
-        {id === "done" && (
-          <Sweep agents={agents} nodes={[...nodes, ...resting]} refresh={refresh} />
-        )}
+        {id === "done" && <Sweep agents={agents} nodes={[...nodes, ...resting]} />}
       </div>
       {!folded && (
         <Listed
@@ -951,13 +947,11 @@ function Group({
 function Sweep({
   agents,
   nodes,
-  refresh,
 }: {
   agents: ReadonlyArray<AgentRow>;
   nodes: ReadonlyArray<AgentNode>;
-  refresh: () => Promise<void>;
 }) {
-  const archive = useAskArchive(refresh);
+  const archive = useAskArchive();
   const archivable = nodes.flatMap((node) =>
     canArchive(agents, node.agent.id) ? [node.agent] : [],
   );

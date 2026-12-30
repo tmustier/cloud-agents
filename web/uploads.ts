@@ -148,6 +148,7 @@ export async function startUpload(
       if (!isLatest()) {
         throw new DOMException("The upload was stopped.", "AbortError");
       }
+      checkOwner();
       placeFile(draft, id, file);
       if (url !== undefined) {
         if (source !== fitted) {
@@ -158,6 +159,7 @@ export async function startUpload(
           source === fitted ? url : URL.createObjectURL(fitted),
           fitted.size,
           file,
+          fitted,
         );
       }
       receipt.file = file;
@@ -284,10 +286,17 @@ async function fitting(file: File, signal: AbortSignal): Promise<File> {
     return file;
   }
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(picture.width * scale);
-  canvas.height = Math.round(picture.height * scale);
-  canvas.getContext("2d")?.drawImage(picture, 0, 0, canvas.width, canvas.height);
-  picture.close();
+  canvas.width = Math.max(1, Math.round(picture.width * scale));
+  canvas.height = Math.max(1, Math.round(picture.height * scale));
+  try {
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      return file;
+    }
+    context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  } finally {
+    picture.close();
+  }
   const jpeg = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, "image/jpeg", 0.85);
   });

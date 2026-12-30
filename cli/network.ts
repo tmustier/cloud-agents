@@ -103,8 +103,13 @@ export class SharedNetwork {
   control(ws: WebSocket, message: NetworkMessage): void {
     const { id } = message;
     if ((message.type === "request" || message.type === "connect") && !this.#requests.has(id)) {
-      const stream = new NetworkStream(ws, id, () => this.#close(id));
       const abort = new AbortController();
+      const close = () => {
+        if (!abort.signal.aborted) {
+          this.#close(id);
+        }
+      };
+      const stream = new NetworkStream(ws, id, close);
       this.#requests.set(id, { stream, abort });
       const task =
         message.type === "connect"
@@ -116,7 +121,7 @@ export class SharedNetwork {
             stream.send({ type: "failed", id });
           }
         })
-        .finally(() => this.#close(id));
+        .finally(close);
     } else if (message.type === "cancel") {
       this.#close(id);
     } else if (message.type === "credit") {
@@ -157,15 +162,16 @@ export class SharedNetwork {
       return;
     }
     const address = await publicDestination(destination.host.replaceAll(/^\[|\]$/g, ""));
+    signal.throwIfAborted();
     if (!address) {
       stream.send({ type: "denied", id });
       return;
     }
-    signal.throwIfAborted();
     const socket = connect({ host: address, port: destination.port, signal });
     socket.setTimeout(IDLE_MS, () => socket.destroy(new Error("Upstream idle")));
     socket.once("close", () => stream.stopSending());
     await once(socket, "connect");
+    signal.throwIfAborted();
     stream.send({ type: "response", id, status: 200, headers: [] });
     void stream.body
       .pipeTo(
@@ -207,11 +213,11 @@ export class SharedNetwork {
     }
     const host = url.hostname.replaceAll(/^\[|\]$/g, "");
     const address = await publicDestination(host);
+    signal.throwIfAborted();
     if (!address) {
       stream.send({ type: "denied", id });
       return;
     }
-    signal.throwIfAborted();
     const headers = upstreamHeaders(method, url.host, message.headers);
     const open = url.protocol === "https:" ? https : http;
     const request = open({
@@ -247,6 +253,12 @@ export class SharedNetwork {
       )
       .catch(() => request.destroy(new Error("Upload interrupted")));
     const result = await response;
+    signal.throwIfAborted();
+    result.once("close", () => {
+      if (!result.complete) {
+        stream.stopSending();
+      }
+    });
     const fields: Array<[string, string]> = [];
     for (let i = 0; i < result.rawHeaders.length; i += 2) {
       const name = result.rawHeaders[i];

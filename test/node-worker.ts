@@ -1,3 +1,5 @@
+import type { Sessions } from "../src/sessions-db.ts";
+import type { PiHarnessOptions } from "agents/harness/pi";
 import { vi } from "vite-plus/test";
 import { nodeSql } from "./node-sql.ts";
 import worker, { Agent, Control, Directory, Egress } from "../src/index.ts";
@@ -7,6 +9,8 @@ export { worker, Agent, Control, Directory, Egress };
 const objects = vi.hoisted(() => ({
   Agent: { getByName: vi.fn<(name: string) => Agent>() },
   Control: { getByName: vi.fn<(name: string) => Control>() },
+  Sessions: { getByName: vi.fn<(name: string) => Sessions>() },
+  Egress: vi.fn<() => Egress>(),
   Directory: { getByName: vi.fn<(name: string) => Directory>() },
 }));
 export { objects };
@@ -36,6 +40,7 @@ vi.mock("agents/mcp/client", () => ({
 }));
 vi.mock("agents/harness/pi", () => ({
   PiHarness: class {
+    constructor(readonly options: PiHarnessOptions) {}
     signal = vi.fn();
   },
 }));

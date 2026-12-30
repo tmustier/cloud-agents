@@ -1,5 +1,36 @@
-import type { SandboxProvider } from "./sandbox-provider";
+import type { SandboxProvider, SandboxProviderSettings } from "./sandbox-provider";
 import { isJsonObject } from "./parse";
+
+export function trialRequest(args: unknown): { until?: number | null } | undefined {
+  if (!isJsonObject(args) || Object.keys(args).some((key) => key !== "until")) {
+    return undefined;
+  }
+  const value = args["until"];
+  if (value === undefined) {
+    return {};
+  }
+  if (value === null) {
+    return { until: null };
+  }
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  try {
+    return { until: Temporal.Instant.from(value).epochMilliseconds };
+  } catch {
+    return undefined;
+  }
+}
+
+export function trialState(settings: SandboxProviderSettings) {
+  const until = settings.trialUntil;
+  const missing = !settings.hasKey ? "E2B" : !settings.hasSailboxKey ? "Sailbox" : undefined;
+  return {
+    active: until !== undefined && !missing,
+    until: until === undefined ? null : new Date(until).toISOString(),
+    ...(until !== undefined && missing && { paused: `Missing ${missing} key` }),
+  };
+}
 
 export type TrialFeature = "desktop" | "skills" | "preview" | "routing" | "antigravity" | "profile";
 

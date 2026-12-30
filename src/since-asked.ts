@@ -52,9 +52,17 @@ class Sends {
   #isWhole = false;
 
   add(entry: TimelineEntry): void {
+    if (this.#isWhole) {
+      return;
+    }
     if (isRunsEnd(entry)) {
-      this.#isWhole = this.entries.length > 0;
-    } else if (!this.#isWhole) {
+      if (this.entries.length > 0 && madeIn(this.entries) !== undefined) {
+        this.#isWhole = true;
+      } else {
+        this.entries.length = 0;
+        this.#shownIn.clear();
+      }
+    } else {
       const parts = entry.parts.filter((part) => this.#isSend(part));
       if (parts.length > 0) {
         this.entries.unshift({ ...entry, parts });
@@ -75,9 +83,19 @@ class Sends {
 
 /** The entry among `entries` that holds the last answer to a person. */
 function answerIn(entries: ReadonlyArray<TimelineEntry>): TimelineEntry | undefined {
-  const answers = rowsOf(entries, IDLE).flatMap((row) => (row.kind === "answer" ? [row] : []));
-  const found = answers.findLast(({ to }) => to === undefined) ?? answers.at(-1);
-  return entries.find(({ id }) => found?.key.startsWith(`${id}-`) === true);
+  const answers = rowsOf(entries, IDLE).flatMap((row) =>
+    row.kind === "answer" && !row.sentBack ? [row] : [],
+  );
+  let person: number | undefined;
+  let last: number | undefined;
+  for (const { key, to } of answers) {
+    const id = Number(key.split("-")[0]);
+    if (id !== last && to === undefined) {
+      person = id;
+    }
+    last = id;
+  }
+  return entries.find(({ id }) => id === (person ?? last));
 }
 
 /**

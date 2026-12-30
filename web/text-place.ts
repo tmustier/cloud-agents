@@ -67,3 +67,15 @@ export const isAt = (range: Range, x: number, y: number): boolean =>
   [...range.getClientRects()].some(
     ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
   );
+
+/** Which heading or spreadsheet row a comment quotes. */
+export function locationIn(body: Element, place: TextPlace): string {
+  const range = rangeOf(body, place);
+  const heading = [...body.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].findLast(
+    (one) => range !== undefined && range.comparePoint(one, 0) < 0,
+  );
+  const under = heading === undefined ? "" : `, under “${heading.innerText.trim()}”`;
+  const row =
+    range?.startContainer.parentElement?.closest<HTMLElement>("[data-row]")?.dataset["row"];
+  return row === undefined ? under : `${under}, row ${row}`;
+}

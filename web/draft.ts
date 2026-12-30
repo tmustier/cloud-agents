@@ -1,6 +1,7 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 import { fileMark, imageMark } from "../src/image-marks.ts";
+import { isDraftKey } from "../src/drafts.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
 import { api } from "./api.ts";
 import { ownerSignal, stillSignedInHere } from "./owner.ts";
@@ -8,6 +9,8 @@ import { wordsAfter } from "./shown.ts";
 import {
   dropUnsent,
   inTab,
+  hasUnsent,
+  isStoredObject,
   parkWriting,
   pickUpWriting,
   putDraft,
@@ -65,6 +68,50 @@ export type Message = ComposerValue<MessageChip>;
 export type FileChip = Extract<MessageChip, { kind: "file" }>;
 
 export type Written = { text: string; files: Array<string> };
+
+function isChip(chip: unknown): chip is MessageChip {
+  if (!isStoredObject(chip) || typeof chip.id !== "string" || typeof chip.label !== "string") {
+    return false;
+  }
+  const { file, place } = chip;
+  switch (chip.kind) {
+    case "file":
+      return (
+        (chip.type === undefined || typeof chip.type === "string") &&
+        (chip.voice === undefined || typeof chip.voice === "boolean") &&
+        (file === undefined ||
+          (isStoredObject(file) &&
+            typeof file.id === "string" &&
+            typeof file.name === "string" &&
+            typeof file.contentType === "string" &&
+            typeof file.size === "number"))
+      );
+    case "comment":
+      return (
+        typeof chip.on === "string" &&
+        typeof chip.code === "string" &&
+        typeof chip.text === "string" &&
+        (place === undefined ||
+          (isStoredObject(place) &&
+            typeof place.file === "string" &&
+            typeof place.start === "number" &&
+            typeof place.end === "number"))
+      );
+    case "quote":
+      return typeof chip.text === "string";
+    case "answer":
+      return typeof chip.text === "string" && typeof chip.page === "string";
+    case "path":
+      return typeof chip.path === "string";
+    case "reply":
+      return typeof chip.question === "string" && typeof chip.option === "string";
+    default:
+      return false;
+  }
+}
+
+export const isMessage = (value: unknown): value is Message =>
+  Array.isArray(value) && value.every((part: unknown) => typeof part === "string" || isChip(part));
 
 export const fileChipsOf = (message: Message): Array<FileChip> =>
   message.flatMap((part) => (typeof part !== "string" && part.kind === "file" ? [part] : []));
@@ -229,12 +276,31 @@ const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
 const UNSENT = "draft/";
+const REVISION = "draft-edit/";
+const competing = new Map<string, { key: string; kept: Kept; saving: boolean }>();
 const flying = new Map<string, Set<string>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
 const held = new Map<string, number>();
 
 const boxes = new Map<string, { take: (message: Message) => void; latest?: Kept | undefined }>();
+
+const isPending = (value: unknown): value is ReadonlyArray<Pending> =>
+  Array.isArray(value) &&
+  value.every(
+    (one: unknown) => isStoredObject(one) && typeof one.key === "string" && isMessage(one.message),
+  );
+
+const isKeptDraft = (value: unknown, key: string): value is Kept =>
+  isDraftKey(key) &&
+  isStoredObject(value) &&
+  isMessage(value.message) &&
+  typeof value.isSaved === "boolean" &&
+  (value.edit === undefined || typeof value.edit === "string") &&
+  (value.revision === undefined || typeof value.revision === "string") &&
+  (value.leaving === undefined || isMessage(value.leaving)) &&
+  (value.pending === undefined || isPending(value.pending)) &&
+  (value.offered === undefined || isPending(value.offered));
 
 function read(key: string): Kept | undefined {
   const latest = boxes.get(key)?.latest;
@@ -243,43 +309,69 @@ function read(key: string): Kept | undefined {
   }
   try {
     const kept: unknown = JSON.parse(inTab(PREFIX + key) ?? "null");
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `write` puts these keys there.
-    return kept === null ? undefined : (kept as Kept);
+    return isKeptDraft(kept, key) ? kept : undefined;
   } catch {
     return undefined;
   }
+}
+
+function unsavedName(key: string, kept: Kept | undefined): string | undefined {
+  if (!kept || kept.isSaved) {
+    return undefined;
+  }
+  return kept.edit === undefined ? UNSENT + key : `${REVISION}${key}/${kept.edit}`;
 }
 
 function write(key: string, kept: Kept | undefined): void {
   if (!stillSignedInHere()) {
     return;
   }
+  const previous = unsavedName(key, read(key));
+  const next = unsavedName(key, kept);
   const box = boxes.get(key);
   if (box) {
     box.latest = kept;
   }
-  if (kept === undefined) {
-    putDraft(PREFIX + key, undefined);
-    dropUnsent(UNSENT + key);
-    return;
-  }
-  const json = writtenJson(kept);
+  const json = kept && writtenJson(kept);
   putDraft(PREFIX + key, json);
-  if (kept.isSaved) {
-    dropUnsent(UNSENT + key);
-  } else if (kept.pending === undefined) {
-    putUnsentJson(UNSENT + key, json);
-  } else {
-    const { pending: _, ...draft } = kept;
-    putUnsentJson(UNSENT + key, writtenJson(draft));
+  if (previous !== undefined && previous !== next) {
+    dropUnsent(previous);
+  }
+  if (kept && next && json) {
+    if (kept.pending === undefined) {
+      putUnsentJson(next, json);
+    } else {
+      const { pending: _, ...draft } = kept;
+      putUnsentJson(next, writtenJson(draft));
+    }
   }
 }
 
-/** Takes in the drafts that the last page here could not give the Worker. */
+function isDraftEdit(value: unknown, path: string): value is Kept {
+  const [key] = path.split("/");
+  return (
+    key !== undefined && isKeptDraft(value, key) && unsavedName(key, value) === REVISION + path
+  );
+}
+
+/** Takes in the drafts that earlier pages could not give the Worker, including independent edits from other tabs. */
 export function adoptUnsentDrafts(): void {
-  for (const [key, kept] of unsentOf<Kept>(UNSENT)) {
-    if (read(key) === undefined) {
+  for (const [key, kept] of unsentOf(UNSENT, isKeptDraft)) {
+    const name = unsavedName(key, kept);
+    if (name && kept.edit !== undefined) {
+      putUnsentJson(name, writtenJson(kept));
+      dropUnsent(UNSENT + key);
+    } else if (!read(key)) {
       write(key, kept);
+    }
+  }
+  for (const [path, kept] of unsentOf(REVISION, isDraftEdit)) {
+    const [key = ""] = path.split("/");
+    const current = read(key);
+    if (current === undefined) {
+      write(key, kept);
+    } else if (kept.edit !== current.edit) {
+      competing.set(REVISION + path, { key, kept, saving: false });
     }
   }
 }
@@ -306,6 +398,44 @@ function countCopies(key: string, count: number) {
 
 export const draftRevision = (key: string) => read(key)?.revision ?? "";
 
+function editOf(kept: Kept) {
+  return {
+    message: messageOf(kept),
+    base: kept.revision ?? "",
+    revision: kept.edit ?? crypto.randomUUID(),
+  };
+}
+
+function sendEdit(key: string, body: ReturnType<typeof editOf>) {
+  const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+  return api.keepDraft(key, body, bytes <= MOST_AFTER_PAGE);
+}
+
+function saveCompetingDrafts(): void {
+  for (const [name, one] of competing) {
+    if (one.saving) {
+      continue;
+    }
+    if (!hasUnsent(name)) {
+      competing.delete(name);
+      continue;
+    }
+    one.saving = true;
+    void sendEdit(one.key, editOf(one.kept)).then(
+      ({ count }) => {
+        if (competing.get(name) === one && stillSignedInHere()) {
+          dropUnsent(name);
+          competing.delete(name);
+          countCopies(one.key, Math.max(copiesOf(one.key), count));
+        }
+      },
+      () => {
+        one.saving = false;
+      },
+    );
+  }
+}
+
 /** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
   clearTimeout(due.get(key));
@@ -321,14 +451,9 @@ function save(key: string): Promise<void> {
   if (kept === undefined || kept.isSaved) {
     return Promise.resolve();
   }
-  const body = {
-    message: messageOf(kept),
-    base: kept.revision ?? "",
-    revision: kept.edit ?? crypto.randomUUID(),
-  };
+  const body = editOf(kept);
   reads.delete(key);
-  const work = api
-    .keepDraft(key, body, JSON.stringify(body).length <= MOST_AFTER_PAGE)
+  const work = sendEdit(key, body)
     .then(
       ({ count }) => {
         const now = read(key);
@@ -623,6 +748,7 @@ export function forgetSavedDrafts(owner?: string, leavesDevice = true): void {
   flying.clear();
   held.clear();
   saving.clear();
+  competing.clear();
   for (const key of keysHere()) {
     const kept = read(key);
     if (
@@ -646,6 +772,7 @@ export function resumeDrafts(owner?: string): void {
 
 /** Gives the Worker every draft it lacks, at once. */
 export function saveDrafts(): void {
+  saveCompetingDrafts();
   for (const key of keysHere()) {
     if ((held.get(key) ?? 0) === 0) {
       void save(key);
@@ -657,16 +784,13 @@ export function saveDrafts(): void {
 export function adoptOldDrafts(): void {
   for (const name of namesIn(localStorage)) {
     const [kind, key] = name.split("/");
-    if ((kind === "draft" || kind === "leaving") && key !== undefined) {
+    if ((kind === "draft" || kind === "leaving") && key !== undefined && isDraftKey(key)) {
       try {
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only that release's page wrote these keys.
-        const old = JSON.parse(localStorage.getItem(name) ?? "[]") as Message;
-        const kept = read(key)?.message ?? [];
-        write(key, {
-          message: kind === "leaving" ? before(old, kept) : before(kept, old),
-          edit: crypto.randomUUID(),
-          isSaved: false,
-        });
+        const old: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
+        if (isMessage(old)) {
+          const kept = storedDraft(key);
+          storeDraft(key, kind === "leaving" ? before(old, kept) : before(kept, old));
+        }
       } catch {
         // What can't be read was no draft.
       }

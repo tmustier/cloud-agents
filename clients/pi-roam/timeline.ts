@@ -70,6 +70,16 @@ export type TimelineEntry = {
   clipped?: boolean;
 };
 
+/** Whether `entry` is a message from a person (or from the parent agent for a helper). */
+export const isPersonEntry = (entry: TimelineEntry, isHelper: boolean): boolean =>
+  entry.role === "user" &&
+  (entry.source === undefined || entry.source === "user" || (isHelper && entry.source === "agent"));
+
+/** Whether `entry` begins a standalone turn, so nothing before it prompted the work that follows. */
+export const startsCleanTurn = (entry: TimelineEntry): boolean =>
+  isPersonEntry(entry, true) ||
+  (entry.role === "user" && (entry.source === "schedule" || entry.source === "webhook"));
+
 export type LiveTool = {
   callId: string;
   name: string;
@@ -181,24 +191,31 @@ export type Known = {
 };
 
 /** Keeps connected history even when the snapshot's cursor points at an omitted bookkeeping entry. */
-export function joinKnown(known: Known | undefined, feed: Known): Known {
+export function joinKnown(known: Known | undefined, feed: Known, coveredThrough?: number): Known {
   const through = feed.earlier;
   if (
     known === undefined ||
     through === undefined ||
     (known.earlier !== undefined && known.earlier >= through) ||
-    (known.entries.at(-1)?.id ?? -1) < through
+    Math.max(known.entries.at(-1)?.id ?? -1, coveredThrough ?? -1) < through
   ) {
     return feed;
   }
   const older = known.entries.filter((entry) => entry.id <= through);
+  const context = older.length === 0 ? feed : known;
+  const gaps = [
+    ...(known.gaps ?? []).flatMap((gap) =>
+      gap.after >= through ? [] : [{ after: gap.after, through: Math.min(through, gap.through) }],
+    ),
+    ...(feed.gaps ?? []),
+  ];
   return {
     entries: [...older, ...feed.entries],
     ...(known.earlier !== undefined && { earlier: known.earlier }),
-    ...(known.opening !== undefined && { opening: known.opening }),
-    ...(known.prompt !== undefined && { prompt: known.prompt }),
-    ...(known.beforePrompt !== undefined && { beforePrompt: known.beforePrompt }),
-    ...(known.gaps !== undefined && known.gaps.length > 0 && { gaps: known.gaps }),
+    ...(context.opening !== undefined && { opening: context.opening }),
+    ...(context.prompt !== undefined && { prompt: context.prompt }),
+    ...(context.beforePrompt !== undefined && { beforePrompt: context.beforePrompt }),
+    ...(gaps.length > 0 && { gaps }),
   };
 }
 
@@ -240,11 +257,17 @@ export function applyTimelineEvent(
   }
   const newest = current.entries.at(-1)?.id ?? -1;
   const added = (event.entries ?? []).filter((entry) => entry.id > newest);
-  return {
+  const next = {
     ...current,
     entries: added.length === 0 ? current.entries : [...current.entries, ...added],
     live: (event.append ?? []).reduce(appendToLive, event.live ?? current.live),
   };
+  if (current.entries.length === 0 && current.prompt && added[0] && startsCleanTurn(added[0])) {
+    next.opening ??= current.prompt;
+    delete next.prompt;
+    delete next.beforePrompt;
+  }
+  return next;
 }
 
 function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive {

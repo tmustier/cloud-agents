@@ -6,7 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { useSections } from "./agent-list.tsx";
 import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
-import { answers } from "./answers.ts";
+import { answers, keepProject } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
 import { useAnswer } from "./hooks.ts";
@@ -38,7 +38,7 @@ export function Projects({
 }) {
   const { sections } = useSections(agents);
   const counts = new Map(projectsIn(sections).map(({ id, count }) => [id, count]));
-  const { value: projects, refresh } = read;
+  const { value: projects } = read;
   const shares = hasOthers(useWorkspace());
   return (
     <>
@@ -70,7 +70,6 @@ export function Projects({
                   <ProjectForm
                     project={project}
                     shares={shares}
-                    refresh={refresh}
                     onSaved={close}
                     beside={
                       <Act
@@ -80,7 +79,10 @@ export function Projects({
                         warning={<Affected project={project} removing />}
                         run={async () => {
                           await api.removeProject(project.id);
-                          await refresh();
+                          answers.projects.change((all) =>
+                            all.filter(({ id }) => id !== project.id),
+                          );
+                          void answers.projects.refresh();
                         }}
                       />
                     }
@@ -90,7 +92,7 @@ export function Projects({
             );
           })}
           <Item name="New project" isAdd>
-            {(close) => <ProjectForm shares={shares} refresh={refresh} onSaved={close} />}
+            {(close) => <ProjectForm shares={shares} onSaved={close} />}
           </Item>
         </Group>
       )}
@@ -142,14 +144,12 @@ function Affected({ project, removing = false }: { project: ProjectRow; removing
 function ProjectForm({
   project,
   shares,
-  refresh,
   onSaved,
   beside,
 }: {
   project?: ProjectRow;
   /** Whether there is anyone to share with. */
   shares: boolean;
-  refresh: () => Promise<void>;
   onSaved: () => void;
   beside?: ReactNode;
 }) {
@@ -175,10 +175,11 @@ function ProjectForm({
             sharing: sharing === USUAL ? null : sharing,
           }),
         };
-        await (project === undefined
-          ? api.addProject(change)
-          : api.changeProject(project.id, change));
-        await refresh();
+        const saved =
+          project === undefined
+            ? await api.addProject(change)
+            : await api.changeProject(project.id, change);
+        keepProject(saved);
       }}
       onSaved={onSaved}
       beside={beside}

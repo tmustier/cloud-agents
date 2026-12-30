@@ -42,6 +42,7 @@ import {
   useReducedMotion,
 } from "./hooks.ts";
 import { BackIcon, ChevronIcon } from "./icons.tsx";
+import { useListWrites } from "./list-writes.ts";
 import { askLater, useAskArchive } from "./later-dialog.tsx";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -512,7 +513,8 @@ function Card({
 }) {
   const { agent, head } = item;
   const card = useRef<HTMLElement>(null);
-  const archive = useAskArchive(refresh);
+  const writes = useListWrites();
+  const archive = useAskArchive();
   useLeaving(card, going);
   useArriving(card, came);
   useHeroOn(card, hero);
@@ -562,7 +564,7 @@ function Card({
     const through = agent.saidThrough;
     dismiss(key);
     if (through !== undefined) {
-      api.seen(agent.id, through).then(refresh, (error: unknown) => {
+      writes.seen(agent.id, through).catch((error: unknown) => {
         dismiss(key, false);
         report(problemOf(error));
       });
@@ -676,7 +678,7 @@ function What({
   const isLate = useLasting(!isRead, BRIEF_MS);
   const isTold = item.kind === "said" || item.kind === "result";
   if (item.kind === "missed") {
-    return <Missed agent={agent} row={item.row} done={() => dismiss(key)} refresh={refresh} />;
+    return <Missed agent={agent} row={item.row} done={() => dismiss(key)} />;
   }
   if (!isRead && (isTold || !isLate)) {
     return <WhatCover />;
@@ -786,24 +788,14 @@ function Failure({
   );
 }
 
-function Missed({
-  agent,
-  row,
-  done,
-  refresh,
-}: {
-  agent: AgentRow;
-  row: ScheduleRow;
-  done: () => void;
-  refresh: Refresh;
-}) {
+function Missed({ agent, row, done }: { agent: AgentRow; row: ScheduleRow; done: () => void }) {
+  const writes = useListWrites();
   const now = useMinute();
   const { pending, problem, run } = useAction();
   const act = (what: "run" | "pause" | "stop") =>
     void run(async () => {
-      await api.schedule(agent.id, what, row.id);
+      await writes.schedule(agent.id, what, row.id);
       done();
-      await refresh();
     });
   return (
     <>

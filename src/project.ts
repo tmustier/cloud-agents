@@ -1,3 +1,4 @@
+import { shortened } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 import type { RepositoryOption } from "./protocol";
@@ -114,7 +115,7 @@ export async function openProject(request: RepoRef, ask: AskGitHub): Promise<Pro
       : [],
   };
   if (agentsMd.ok) {
-    project.agentsMd = (await agentsMd.text()).slice(0, MAX_AGENTS_MD);
+    project.agentsMd = shortened(await agentsMd.text(), MAX_AGENTS_MD);
   }
   return project;
 }
@@ -292,21 +293,23 @@ export function projectEnv({ repo, branch, author }: Project) {
   };
 }
 
+const quoted = (text: string) => text.replaceAll("<", "&lt;");
+
 export function projectText(
   { repo, branch, agentsMd, skills }: Project,
   problem: string | undefined,
 ): string {
   return [
-    `Your project is the GitHub repository ${repo}, branch ${branch}. The sandbox prepares your working directory before your first command: it checks out the project, runs .agents/setup on a fresh checkout and .agents/resume on each start if present. The log is in ${LOG}. Commits are by your owner unless you set another author.`,
+    `Your project is the GitHub repository ${quoted(repo)}, branch ${quoted(branch)}. The sandbox prepares your working directory before your first command: it checks out the project, runs .agents/setup on a fresh checkout and .agents/resume on each start if present. The log is in ${LOG}. Commits are by your owner unless you set another author.`,
     problem === undefined
       ? ""
-      : `Preparing the machine went wrong: ${problem}. Read the log, and mention it to your owner if it matters to the task.`,
+      : `Preparing the machine went wrong: ${quoted(problem)}. Read the log, and mention it to your owner if it matters to the task.`,
     skills.length === 0
       ? ""
-      : `The repository has skills for some tasks in .agents/skills: ${skills.join(", ")}. Read a skill's SKILL.md before doing what it is about.`,
+      : `The repository has skills for some tasks in .agents/skills: ${skills.map(quoted).join(", ")}. Read a skill's SKILL.md before doing what it is about.`,
     agentsMd === undefined
       ? ""
-      : `Its AGENTS.md, as it was when you started:\n<agents_md>\n${agentsMd.trim()}\n</agents_md>`,
+      : `Its AGENTS.md, as it was when you started:\n<agents_md>\n${quoted(agentsMd.trim())}\n</agents_md>`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");

@@ -16,6 +16,7 @@ const READS: ReadonlySet<string | undefined> = new Set([
   undefined,
   "transcript",
   "stream",
+  "snapshot",
   "usage",
   "changes",
   "entries",
@@ -55,6 +56,14 @@ export function mayCall(access: AgentAccess, method: string, action: string | un
   return access === "owner" || need === "read" || (need === "prompt" && access === "prompt");
 }
 
+/** The run state is visible to everyone who can read a chat. Only its owner has actions to take. */
+export function attentionFor(
+  { pendingApprovals, needsYou }: Pick<AgentRecord, "pendingApprovals" | "needsYou">,
+  access: AgentAccess,
+) {
+  return access === "owner" ? { pendingApprovals, needsYou } : { pendingApprovals: 0 };
+}
+
 /** `record` as a member who is not its owner gets it: without what is the owner's alone to see or to answer. */
 export function forMember(record: AgentRecord, access: SharedAccess): AgentRecord {
   const {
@@ -72,5 +81,5 @@ export function forMember(record: AgentRecord, access: SharedAccess): AgentRecor
     portals: _portals,
     ...rest
   } = record;
-  return { ...rest, pendingApprovals: 0, access };
+  return { ...rest, ...attentionFor(record, access), access };
 }

@@ -29,7 +29,7 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
 /** Exact actions from a log, or the first available tap with a given label, in order. */
 export function replay(steps: ReadonlyArray<string>) {
   const pressed = extract(({ lastAction, window }) => ({
-    back: lastAction === "Back",
+    acted: lastAction !== null && lastAction !== "Wait",
     finger: isFingerPress(lastAction),
     landed: window.lastPress !== undefined,
     documentStarted: window.performance.timeOrigin,
@@ -38,11 +38,11 @@ export function replay(steps: ReadonlyArray<string>) {
   let next = 0;
   let previousDocument: number | undefined;
   return actions(() => {
-    const { back, finger, landed, documentStarted } = pressed.current;
+    const { acted, finger, landed, documentStarted } = pressed.current;
     // A full navigation, even to the same URL after sign-in, replaces the window that recorded the press.
     const navigated = previousDocument !== undefined && previousDocument !== documentStarted;
     previousDocument = documentStarted;
-    if (back || (finger && (landed || navigated))) {
+    if (acted && (!finger || landed || navigated)) {
       next++;
     }
     if (next === steps.length) {

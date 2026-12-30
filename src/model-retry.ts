@@ -1,6 +1,7 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Provider } from "@earendil-works/pi-ai";
 import { CompactionTask } from "@earendil-works/pi-durable";
-import type { CommitChange, LiveState, TaskId } from "@earendil-works/pi-durable";
+import type { CommitChange, LiveState, TaskId, TaskRecord } from "@earendil-works/pi-durable";
+import { isSummaryRequest } from "./brief-summaries.ts";
 import { failureLine } from "./outcome.ts";
 import { isJsonObject } from "./parse.ts";
 
@@ -29,6 +30,8 @@ type Refusals = {
   until?: number;
 };
 
+type RetryHint = { retryAt?: number | undefined };
+
 type RetryPolicy = {
   enabled: boolean;
   maxRetries: number;
@@ -42,16 +45,44 @@ type RetryPolicy = {
  */
 export class ModelRetries {
   readonly #kv: Pick<SyncKvStorage, "get" | "put" | "delete">;
-  #retryAt: number | undefined;
+  #request: RetryHint = {};
 
   constructor(kv: Pick<SyncKvStorage, "get" | "put" | "delete">) {
     this.#kv = kv;
   }
 
-  /** Every HTTP response of a provider, which says when to come back only in its headers. */
+  /** Only the generation's response sets its delay. Pi can ask for a summary alongside it. */
+  wrap<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+    return {
+      ...provider,
+      streamSimple: (model, context, options) => {
+        if (isSummaryRequest(options)) {
+          return provider.streamSimple(model, context, options);
+        }
+        const request = {};
+        this.#request = request;
+        return provider.streamSimple(model, context, {
+          ...options,
+          onResponse: (response, of) => {
+            if (this.#request === request) {
+              this.heard(response, Date.now());
+            }
+            return options?.onResponse?.(response, of);
+          },
+        });
+      },
+    };
+  }
+
   heard({ headers }: { headers: { [name: string]: string } }, now: number): void {
-    const seconds = Number.parseFloat(headers["retry-after"] ?? "");
-    this.#retryAt = Number.isFinite(seconds) ? now + seconds * 1000 : undefined;
+    const value = headers["retry-after"]?.trim() ?? "";
+    // https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
+    const at = /^\d+(?:\.\d+)?$/.test(value)
+      ? now + Number(value) * 1000
+      : /^[a-z]{3}/i.test(value)
+        ? Date.parse(value)
+        : Number.NaN;
+    this.#request.retryAt = Number.isFinite(at) ? at : undefined;
   }
 
   /** What a request of generation `task` came to. */
@@ -61,19 +92,20 @@ export class ModelRetries {
     now: number,
     random = Math.random(),
   ): void {
+    const { retryAt } = this.#request;
+    this.#request = {};
     const before = this.#kv.get<Refusals>("refusals");
     const error = message.stopReason === "error" ? (message.errorMessage ?? "") : undefined;
     const known = before?.task === task ? before : { task, since: now, times: 0 };
     if (error !== undefined && isRefusal(error)) {
-      const asked =
-        this.#retryAt === undefined ? FIRST_WAIT_MS * 2 ** known.times : this.#retryAt - now;
+      const asked = retryAt === undefined ? FIRST_WAIT_MS * 2 ** known.times : retryAt - now;
       const wait = Math.min(Math.max(asked, FIRST_WAIT_MS), LONGEST_WAIT_MS);
       this.#kv.put<Refusals>("refusals", {
         task,
         since: known.since,
         times: known.times + 1,
         waitMs: Math.round(wait * (1 + random * SPREAD)),
-        ...(this.#retryAt !== undefined && { until: this.#retryAt }),
+        ...(retryAt !== undefined && { until: retryAt }),
       });
     } else if (error !== undefined && known.times > 0) {
       const { since, times } = known;
@@ -115,6 +147,30 @@ export function whyRetrying(error: string): string {
   return OVERLOADED.test(error) ? "Model overloaded" : failureLine(error);
 }
 
+type StoredTask = TaskRecord<unknown, unknown, unknown>;
+
+function isTaskId(value: unknown): value is TaskId {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+function blockedOwner(task: StoredTask): TaskId | undefined {
+  if (task.kind !== CompactionTask.definition.name || task.state.status !== "terminal") {
+    return undefined;
+  }
+  const { outcome } = task.state;
+  if (outcome.status !== "completed") {
+    return task.owner;
+  }
+  if (
+    isJsonObject(task.input) &&
+    task.input["reason"] === "overflow" &&
+    !(isJsonObject(outcome.result) && outcome.result["entryId"] !== undefined)
+  ) {
+    return task.owner;
+  }
+  return undefined;
+}
+
 /**
  * Whether a failed run continues to the next queued message or keeps the inbox intact.
  * A run whose blocking compaction failed leaves the context above its threshold, so continuing
@@ -123,38 +179,47 @@ export function whyRetrying(error: string): string {
 export class AfterFailedRun {
   #blockedRun: TaskId | undefined;
 
-  initialize(live: Readonly<LiveState> | undefined): void {
-    if (live?.run !== undefined && live.compactionFailure !== undefined) {
+  async initialize(
+    live: Readonly<LiveState> | undefined,
+    read: (id: TaskId) => Promise<StoredTask | undefined>,
+  ): Promise<void> {
+    this.#blockedRun = undefined;
+    if (live?.run === undefined) {
+      return;
+    }
+    // Pi's live.compactionFailure includes background and earlier failures, but not an empty overflow summary.
+    const generation = await read(live.run.taskId);
+    const checkpoint = generation?.state.checkpoint;
+    if (
+      !isJsonObject(checkpoint) ||
+      checkpoint["phase"] !== "prepare" ||
+      !isTaskId(checkpoint["compacted"])
+    ) {
+      return;
+    }
+    const summary = await read(checkpoint["compacted"]);
+    if (summary !== undefined && blockedOwner(summary) === live.run.taskId) {
       this.#blockedRun = live.run.taskId;
     }
   }
 
   observe(changes: ReadonlyArray<CommitChange>): void {
     for (const change of changes) {
-      if (change.type !== "task") {
-        continue;
+      if (change.type === "task") {
+        this.#blockedRun = blockedOwner(change.value) ?? this.#blockedRun;
       }
-      const task = change.value;
-      if (
-        task.kind === CompactionTask.definition.name &&
-        task.owner !== undefined &&
-        task.state.status === "terminal" &&
-        (task.state.outcome.status !== "completed" ||
-          (isJsonObject(task.input) &&
-            task.input["reason"] === "overflow" &&
-            !(
-              isJsonObject(task.state.outcome.result) &&
-              task.state.outcome.result["entryId"] !== undefined
-            )))
-      ) {
-        this.#blockedRun = task.owner;
-      } else if (
-        this.#blockedRun !== undefined &&
-        task.id === this.#blockedRun &&
-        task.state.status === "terminal"
-      ) {
-        this.#blockedRun = undefined;
-      }
+    }
+    // Pi doesn't specify the order of changes within a commit.
+    if (
+      this.#blockedRun !== undefined &&
+      changes.some(
+        (change) =>
+          change.type === "task" &&
+          change.value.id === this.#blockedRun &&
+          change.value.state.status === "terminal",
+      )
+    ) {
+      this.#blockedRun = undefined;
     }
   }
 

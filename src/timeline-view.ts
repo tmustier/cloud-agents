@@ -1,3 +1,4 @@
+import { head, tail } from "./clip.ts";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AgentState,
@@ -10,6 +11,7 @@ import type {
   JsonObject,
   LiveState,
 } from "@earendil-works/pi-durable";
+import { writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { checkerOf } from "./answer-check";
 import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
@@ -93,7 +95,9 @@ function shorten(text: string): string {
     return text;
   }
   const half = MAX_TEXT / 2;
-  return `${text.slice(0, half)}\n… ${text.length - MAX_TEXT} characters left out …\n${text.slice(-half)}`;
+  const first = head(text, half);
+  const last = tail(text, half);
+  return `${first}\n… ${text.length - first.length - last.length} characters left out …\n${last}`;
 }
 
 /** `full` keeps every character; otherwise long tool text is shortened and the entry marked `clipped`. */
@@ -299,7 +303,8 @@ export type UnreadMessage = { text: string; files: Array<TimelineFile> };
 
 export function toUnread(text: string, data: JsonObject): UnreadMessage {
   const files = filesOf({ kind: "cloud.withdrawn", data });
-  return { text: plainText(withoutFiles([{ type: "text", text }], files)), files };
+  const author = typeof data["author"] === "string" ? data["author"] : undefined;
+  return { text: writtenBy(author, files.length === 0 ? text : withoutFileList(text)), files };
 }
 
 /** The files a message brought, as `Agent.deliver` recorded them. */

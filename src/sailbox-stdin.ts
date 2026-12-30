@@ -15,6 +15,7 @@ export function sailboxInput(open: OpenInput, exec: string) {
   let closed = false;
   let finish: (() => void) | undefined;
   let disabled = false;
+  let sentThrough = 0;
   function disconnect() {
     const current = socket;
     socket = undefined;
@@ -46,6 +47,9 @@ export function sailboxInput(open: OpenInput, exec: string) {
     return next;
   }
   return {
+    get sentThrough() {
+      return sentThrough;
+    },
     close() {
       closed = true;
       disconnect();
@@ -89,6 +93,7 @@ export function sailboxInput(open: OpenInput, exec: string) {
             packet.writeBigUInt64BE(BigInt(start + pos));
             packet.set(data, 9);
             current.send(packet);
+            sentThrough = start + pos + data.length;
           }
           await done.promise;
         } catch {

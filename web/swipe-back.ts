@@ -49,9 +49,14 @@ export function afterSwipe(run: () => void): void {
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
  * or another place shows under a chat that is leaving, and takes presses from the moment the finger lets go. `to` is
- * undefined in a place itself, where a swipe brings out the menu (`menu.tsx`).
+ * undefined in a place itself, where a swipe brings out the menu (`menu.tsx`). A new `screenKey` drops the old grip
+ * even when Back would still lead to the same place.
  */
-export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | undefined): void {
+export function useSwipeBack(
+  main: RefObject<HTMLElement | null>,
+  to: string | undefined,
+  screenKey: string,
+): void {
   const narrow = useNarrow();
   useEffect(() => {
     const element = main.current;
@@ -152,5 +157,5 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       rest(shown());
       settled();
     };
-  }, [main, to, narrow]);
+  }, [main, to, narrow, screenKey]);
 }

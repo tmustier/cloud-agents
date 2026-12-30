@@ -32,6 +32,7 @@ import { Notice } from "./notice.tsx";
 import { ChatCover, Loading, useOpening } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
+import { ListWrites } from "./list-writes.ts";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyDecisions, applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
@@ -232,6 +233,7 @@ function Page() {
     approvals: rawApprovals,
     problem,
     refresh,
+    writes,
     markRead,
     beginReply,
     listVersion,
@@ -398,6 +400,7 @@ function Page() {
       Promise.all([loadChat(), loadNewAgent()]).catch(() => {});
     }
   }, [hasAgents]);
+  const newKey = `${route.fresh} ${route.project ?? ""}`;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -411,6 +414,7 @@ function Page() {
       : isOver
         ? PLACE_PATHS[under]
         : undefined,
+    route.fresh ? newKey : route.path,
   );
   const menu = useMenu(main, narrow && !isOver, under);
   const hasLinks = !narrow || menu.isOpen;
@@ -476,7 +480,6 @@ function Page() {
         return (
           <ScheduledView
             agents={agents}
-            refresh={refresh}
             needs={items.length}
             isShown={!isOver}
             onMenu={menu.toggle}
@@ -486,7 +489,6 @@ function Page() {
         return (
           <ArchiveView
             agents={agents ?? []}
-            refresh={refresh}
             needs={items.length}
             isShown={!isOver}
             onMenu={menu.toggle}
@@ -494,7 +496,7 @@ function Page() {
         );
     }
   };
-  return (
+  const page = (
     <MenuMoodContext value={mood}>
       <MenuContext value={menuState}>
         <main
@@ -506,7 +508,7 @@ function Page() {
           data-menu-cut={menu.isAtOnce ? "" : undefined}
         >
           <Palette agents={agents ?? []} selected={route.id} />
-          <LaterDialog refresh={refresh} />
+          <LaterDialog />
           {narrow && (
             <>
               <Menu counts={counts} place={under} isOpen={menu.isOpen} onClose={menu.close} />
@@ -582,7 +584,7 @@ function Page() {
           ) : route.fresh || (!narrow && under === "threads") ? (
             <Suspense fallback={<LoadingView title="New agent" />}>
               <NewAgent
-                key={`${route.fresh} ${route.project ?? ""}`}
+                key={newKey}
                 models={models}
                 agents={agents ?? []}
                 checkedStarts={listVersion > 0 && agents !== undefined}
@@ -595,6 +597,7 @@ function Page() {
       </MenuContext>
     </MenuMoodContext>
   );
+  return <ListWrites value={writes}>{page}</ListWrites>;
 }
 
 function SignedOutPage({ reason }: { reason: SignedOut }) {

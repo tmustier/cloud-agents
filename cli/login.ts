@@ -1,6 +1,6 @@
-import { createInterface } from "node:readline/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../src/parse.ts";
+import { askLine } from "./secrets.ts";
 
 type Ask = (method: string, path: string, body?: unknown) => Promise<JsonObject>;
 
@@ -39,11 +39,10 @@ export async function login(ask: Ask, provider: string, method: string | undefin
       if (!process.stdin.isTTY) {
         throw new Error("Run login in a terminal to answer the provider’s prompt");
       }
-      const lines = createInterface({ input: process.stdin, output: process.stderr });
-      const answer = await lines.question(
+      const answer = await askLine(
         `${text(asked["message"]) ?? ""}${choices === "" ? "" : ` (${choices})`} `,
+        asked["secret"] === true,
       );
-      lines.close();
       step = await ask("POST", `/logins/${id}`, { answer: answer.trim() });
     } else {
       await new Promise((resolve) => {

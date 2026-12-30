@@ -1,0 +1,18 @@
+# Which provider charges belong to whom
+
+`npm run test:properties -- money-charges` exercises the ledgers with Node’s SQLite and stand-ins for provider replies. A second read replaces a statement; separate lines **within** a statement can both count. Tests compare dollar amounts before presentation rounding.
+
+- [Cloudflare](../../test/money-charges-cloudflare.property.test.ts): across two UTC months, the fixed plan stays separate. CPU, Durable Object duration, non-tail Worker requests and build minutes add to the bill only past each meter’s allowance. Through each day with storage readings, the R2 total is the price of excess GB-days divided by that month’s length, including downward corrections. The test reconciles sandbox, job, test copy and build shares, masks other owners’ agent IDs and compares all months with per-agent spend. It retracts readings, then replays the correction in reverse order.
+- [GitHub](../../test/money-charges-github.property.test.ts): after repeated pushes, checks and usage reads, the bill still adds up to the reported minutes, list price and net charge. Actions round each job up to a whole minute; Workers Builds retain fractional minutes. The checks of scheduled workflows do not count towards a pusher’s share, even when the run appears late or disappears from a later page. If checks exceed metered minutes, the agents share those minutes proportionally.
+- [Sailbox](../../test/money-charges-sailbox.property.test.ts): sum nanodollars by agent over all pages, only for the owner’s Sailbox agents and completed minutes. Adjacent months do not overlap, even at leap day. Moving a trial to Cloudflare leaves its earlier spend intact.
+- [Sandbox measurements](../../test/money-charges-sandboxes.property.test.ts): replayed backups and stops add only increases in the E2B estimate for each agent and start, on the UTC day sampled. Separately, each completed E2B execution contributes its overlap with the trial window once, including when read in two halves. Cloudflare reservations agree with memory and disk byte-seconds. Sampled anonymous RAM is at least the current anonymous usage regardless of file cache size or counter order.
+
+## What the tests caught
+
+- One Sailbox charge disappeared after a switch if the ledger used only the current provider. Even after including the original trial assignment, an unchanged app total kept the old omission cached. The next provider refresh now rebuilds those shares.
+- GitHub dropped a credit with no minutes to divide. Nonpositive-minute adjustments now stay with the repository. A scheduled check seen before its workflow label also stayed on an agent’s bill; remembering the scheduled check corrects the earlier attribution and prevents a later partial page undoing it.
+- Reverting [2139188b](https://github.com/tmustier/cloud-agents/commit/2139188b) made a test copy deployed during the analytics request look like a job. In separate mutations, adding a corrected Cloudflare total instead of replacing it broke reconciliation; replacing the E2B daily maximum with a sum or counting the same VM ID twice doubled a charge.
+
+## Outside these properties
+
+These are accounting checks, not comparisons against live invoices. They assume stable provider IDs and consistent prices. They do not establish completeness beyond provider retention or page limits, infer missing events, or detect a reallocation between Sailboxes that leaves the app’s daily total unchanged. The Cloudflare storage model stops at the last positive reading; it does not infer whether a later missing day was zero or not yet reported. A scheduled workflow that GitHub never identifies cannot be distinguished here from a push.

@@ -100,7 +100,7 @@ export class SailboxLedger {
   ) {
     const agents = this.#sql
       .exec<{ id: string; created_at: number }>(
-        "SELECT id,created_at FROM agents WHERE owner=? AND sandbox_provider='sailbox' ORDER BY created_at",
+        "SELECT id,created_at FROM agents WHERE owner=? AND (sandbox_provider='sailbox' OR sandbox_trial='sailbox') ORDER BY created_at",
         owner,
       )
       .toArray();
@@ -181,6 +181,7 @@ export class SailboxLedger {
     if (!app) {
       throw new Error("Missing Sailbox app");
     }
+    const attributionKey = `including-trials:${app}`;
     const days = to > from ? await sailboxGroups(key, app, "day", from, to, send) : [];
     const previous = new Map(
       this.#sql
@@ -201,7 +202,7 @@ export class SailboxLedger {
       }
       const kept = previous.get(day);
       previous.delete(day);
-      if (kept?.app === app && kept.nanos === nanos) {
+      if (kept?.app === attributionKey && kept.nanos === nanos) {
         continue;
       }
       const charges = new Map<string, number>();
@@ -227,7 +228,7 @@ export class SailboxLedger {
         "INSERT OR REPLACE INTO sailbox_days VALUES (?,?,?,?,?)",
         owner,
         day,
-        app,
+        attributionKey,
         nanos,
         charges,
       );

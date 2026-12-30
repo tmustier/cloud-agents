@@ -1,4 +1,6 @@
 import { watchFilter } from "./sql";
+import type { Sql } from "./sql";
+import { deliverToAll } from "./watch-delivery";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
@@ -40,6 +42,12 @@ export type Watch = {
   createdAt: number;
 };
 
+type Registration = Watch & { current: () => boolean };
+
+function keyOf({ agentId, url }: Watch) {
+  return JSON.stringify([agentId, url]);
+}
+
 type News = { text: string; key: string; final: boolean };
 
 type WatchRow = {
@@ -57,17 +65,17 @@ type WatchRow = {
  */
 export class GitHubWatches extends LifecycleCapability {
   readonly #changed: ((id: string) => void) | undefined;
-  readonly #sql: SqlStorage;
+  readonly #sql: Sql;
   readonly #token: (repo?: string) => string | undefined;
   /** Where GitHub sends deliveries. */
   readonly #address: () => string;
   readonly #closed: (repo: string, number: number, closure: PullClosure) => Promise<void>;
   readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
-  /** One change of a repository's webhook at a time. */
+  readonly #active = new Map<string, symbol>();
   readonly #turns = new Map<string, Promise<void>>();
 
   constructor(
-    sql: SqlStorage,
+    sql: Sql,
     token: (repo?: string) => string | undefined,
     address: () => string,
     closed: (repo: string, number: number, closure: PullClosure) => Promise<void>,
@@ -95,7 +103,7 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
-    const watches = this.#all();
+    const watches = this.#all().map((watch) => this.#capture(watch));
     for (const repo of new Set(watches.map((watch) => watch.repo))) {
       await this.#attempt(repo, () =>
         this.#inTurn(repo, async () => {
@@ -119,12 +127,17 @@ export class GitHubWatches extends LifecycleCapability {
       );
       const sha = String(commit["sha"]);
       const url = targetUrl(target.repo, { sha });
-      const watch = { agentId, repo: target.repo, sha, url, createdAt: Date.now() };
-      await this.#insert(watch);
+      const watch = await this.#insert({
+        agentId,
+        repo: target.repo,
+        sha,
+        url,
+        createdAt: Date.now(),
+      });
       const now = await this.#checks(target.repo, sha);
       const news = await this.#settled(target.repo, sha, now);
       if (news?.isOver === true) {
-        await this.remove(agentId, url);
+        await this.#end(watch);
         return `Not watching ${url}, as its checks have already finished. ${news.text}.`;
       }
       this.#keep(watch, news);
@@ -138,8 +151,7 @@ export class GitHubWatches extends LifecycleCapability {
     if (issue["state"] !== "open") {
       return `Not watching ${url}, as it is already closed.`;
     }
-    const watch = { agentId, repo, number, url, createdAt: Date.now() };
-    await this.#insert(watch);
+    const watch = await this.#insert({ agentId, repo, number, url, createdAt: Date.now() });
     if (!isPull) {
       return `Watching ${url}. You will be woken by comments and when it is closed.`;
     }
@@ -166,6 +178,7 @@ export class GitHubWatches extends LifecycleCapability {
   async remove(agentId: string, url?: string): Promise<Array<Watch>> {
     const ended = this.list(agentId).filter((watch) => url === undefined || watch.url === url);
     for (const watch of ended) {
+      this.#active.delete(keyOf(watch));
       for (const table of ["github_watches", "github_heard"]) {
         this.#sql.exec(`DELETE FROM ${table} WHERE agent_id = ? AND url = ?`, agentId, watch.url);
       }
@@ -190,7 +203,9 @@ export class GitHubWatches extends LifecycleCapability {
 
   /** Tells the agents a delivery is news for. */
   async tell(repo: string, news: GitHubNews): Promise<void> {
-    const watches = this.#all().filter((watch) => watch.repo === repo);
+    const watches = this.#all().flatMap((watch) =>
+      watch.repo === repo ? [this.#capture(watch)] : [],
+    );
     if (news.kind === "checks") {
       await this.#tellChecks(repo, news.sha, await this.#watchingCommit(watches, news.sha));
       return;
@@ -198,13 +213,17 @@ export class GitHubWatches extends LifecycleCapability {
     if (news.closure !== undefined) {
       await this.#closed(repo, news.number, news.closure);
     }
-    for (const watch of watches.filter(({ number }) => number === news.number)) {
-      await this.#tell(watch, news);
-    }
+    await deliverToAll(
+      watches.filter(({ number }) => number === news.number),
+      (watch) => this.#tell(watch, news),
+    );
   }
 
   /** A pull request is concerned by the checks of its newest commit. Deliveries name none from forks. */
-  async #watchingCommit(watches: ReadonlyArray<Watch>, sha: string): Promise<Array<Watch>> {
+  async #watchingCommit(
+    watches: ReadonlyArray<Registration>,
+    sha: string,
+  ): Promise<Array<Registration>> {
     const heads = new Map<number, string>();
     for (const { number, url, repo } of watches) {
       if (number !== undefined && isPullUrl(url) && !heads.has(number)) {
@@ -218,7 +237,7 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   /** Tells an agent what its deliveries should have, had they all arrived. */
-  async #look(watch: Watch): Promise<void> {
+  async #look(watch: Registration): Promise<void> {
     const { repo, number, sha } = watch;
     if (sha !== undefined) {
       await this.#tellChecks(repo, sha, [watch]);
@@ -283,7 +302,11 @@ export class GitHubWatches extends LifecycleCapability {
     }
   }
 
-  async #tellChecks(repo: string, sha: string, watches: ReadonlyArray<Watch>): Promise<void> {
+  async #tellChecks(
+    repo: string,
+    sha: string,
+    watches: ReadonlyArray<Registration>,
+  ): Promise<void> {
     if (watches.length === 0) {
       return;
     }
@@ -300,37 +323,44 @@ export class GitHubWatches extends LifecycleCapability {
     if (settled === undefined) {
       return;
     }
-    for (const watch of watches) {
-      // A commit's checks are all there is to hear about it.
-      await this.#tell(watch, { ...settled, final: settled.isOver && watch.sha !== undefined });
-    }
+    await deliverToAll(watches, (watch) =>
+      this.#tell(watch, { ...settled, final: settled.isOver && watch.sha !== undefined }),
+    );
   }
 
   /** Ends the watches of a commit that nothing checks. */
   async #tellNone(
     sha: string,
     suites: ReadonlyArray<Suite>,
-    watches: ReadonlyArray<Watch>,
+    watches: ReadonlyArray<Registration>,
   ): Promise<void> {
-    for (const watch of watches.filter((one) => one.sha !== undefined)) {
-      const news = noChecksNews(sha, suites, Date.now() - watch.createdAt);
-      if (news !== undefined) {
-        await this.#tell(watch, { ...news, final: true });
-      }
-    }
+    await deliverToAll(
+      watches.filter((one) => one.sha !== undefined),
+      async (watch) => {
+        const news = noChecksNews(sha, suites, Date.now() - watch.createdAt);
+        if (news !== undefined) {
+          await this.#tell(watch, { ...news, final: true });
+        }
+      },
+    );
   }
 
-  async #tell(watch: Watch, { text, key, final }: News): Promise<void> {
+  async #tell(watch: Registration, { text, key, final }: News): Promise<void> {
     const { agentId, url } = watch;
-    const isWatched = this.list(agentId).some((other) => other.url === url);
-    if (!isWatched || this.#hasHeard(watch, key)) {
+    if (!watch.current() || this.#hasHeard(watch, key)) {
       return;
     }
     await this.#hear(agentId, `github:${url}:${key}`, watchMessage(url, text, final));
     if (final) {
-      await this.remove(agentId, url);
+      await this.#end(watch);
     } else {
       this.#keep(watch, { key });
+    }
+  }
+
+  async #end(watch: Registration): Promise<void> {
+    if (watch.current()) {
+      await this.remove(watch.agentId, watch.url);
     }
   }
 
@@ -348,8 +378,8 @@ export class GitHubWatches extends LifecycleCapability {
   }
 
   /** Remembers that the agent knows this. */
-  #keep({ agentId, url }: Watch, news: { key: string } | undefined): void {
-    if (news !== undefined) {
+  #keep({ agentId, url, current }: Registration, news: { key: string } | undefined): void {
+    if (news !== undefined && current()) {
       this.#sql.exec(
         "INSERT OR IGNORE INTO github_heard (agent_id, url, key) VALUES (?, ?, ?)",
         agentId,
@@ -454,8 +484,15 @@ export class GitHubWatches extends LifecycleCapability {
     }
   }
 
-  async #insert(watch: Watch): Promise<void> {
-    await this.#inTurn(watch.repo, async () => {
+  #capture(watch: Watch): Registration {
+    const key = keyOf(watch);
+    const token = this.#active.get(key) ?? Symbol();
+    this.#active.set(key, token);
+    return { ...watch, current: () => this.#active.get(key) === token };
+  }
+
+  async #insert(watch: Watch): Promise<Registration> {
+    const registered = await this.#inTurn(watch.repo, async () => {
       await this.#ensureHook(watch.repo);
       this.#sql.exec(
         "INSERT OR IGNORE INTO github_watches (agent_id, url, repo, number, sha, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -467,8 +504,10 @@ export class GitHubWatches extends LifecycleCapability {
         watch.createdAt,
       );
       this.#changed?.(watch.agentId);
+      return this.#capture(watch);
     });
     await this.#planLook();
+    return registered;
   }
 
   async #ensureHook(repo: string): Promise<void> {
@@ -524,13 +563,10 @@ export class GitHubWatches extends LifecycleCapability {
 
   async #dropUnusedHook(repo: string): Promise<void> {
     const hookId = this.#hookOf(repo);
-    const { watches } = this.#sql
-      .exec<{ watches: number }>(
-        "SELECT COUNT(*) AS watches FROM github_watches WHERE repo = ?",
-        repo,
-      )
-      .one();
-    if (hookId === undefined || watches > 0) {
+    const watches = this.#sql
+      .exec("SELECT 1 FROM github_watches WHERE repo = ? LIMIT 1", repo)
+      .toArray();
+    if (hookId === undefined || watches.length > 0) {
       return;
     }
     const gone = await this.#send("DELETE", `/repos/${repo}/hooks/${hookId}`);
@@ -546,11 +582,16 @@ export class GitHubWatches extends LifecycleCapability {
       .toArray()[0]?.hook_id;
   }
 
-  async #inTurn(repo: string, change: () => Promise<void>): Promise<void> {
+  #inTurn<T>(repo: string, change: () => Promise<T>): Promise<T> {
     const turn = (this.#turns.get(repo) ?? Promise.resolve()).then(change);
-    const settled = turn.catch(() => {});
-    this.#turns.set(repo, settled);
-    await turn;
+    this.#turns.set(
+      repo,
+      turn.then(
+        () => {},
+        () => {},
+      ),
+    );
+    return turn;
   }
 
   async #get(path: string): Promise<JsonObject> {

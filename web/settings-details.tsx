@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { addressLine } from "../src/addresses.ts";
 import type { Address, AddressPart, SavedAddress } from "../src/addresses.ts";
 import type { ShownDetails } from "../src/details.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { Notice } from "./notice.tsx";
 import { Act, Group, Item, SaveForm } from "./settings-part.tsx";
@@ -23,14 +24,15 @@ const FIELDS: ReadonlyArray<{
   { part: "country", label: "Country", fills: "country-name" },
 ];
 
+async function keep(change: Parameters<typeof api.setDetails>[0]): Promise<void> {
+  const saved = await api.setDetails(change);
+  answers.details.change(() => saved);
+}
+
 /** The owner's own details, which agents read when a form asks for them. */
 export function YourDetails({ details: read }: { details: Answered<ShownDetails> }) {
-  const { value: details, refresh } = read;
+  const { value: details } = read;
   const addresses = details?.addresses ?? [];
-  const keep = async (change: Parameters<typeof api.setDetails>[0]) => {
-    await api.setDetails(change);
-    await refresh();
-  };
   return (
     <>
       <Notice problem={read.problem} />

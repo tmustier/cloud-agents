@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
 import { generateBearerToken, hashToken } from "./auth";
 import type { AuthPrincipal, TokenRecord, UserRecord } from "./auth";
@@ -85,7 +86,7 @@ export class Directory extends DurableObject<Env> {
     return this.#members.upsert(input);
   }
 
-  disableUser(owner: string): UserRecord {
+  disableUser(owner: string): UserRecord | undefined {
     const now = Date.now();
     const disabled = this.#members.disable(owner, now);
     this.ctx.storage.sql.exec(
@@ -134,14 +135,14 @@ export class Directory extends DurableObject<Env> {
     };
   }
 
-  async createToken(owner: string, label: string): Promise<CreatedTokenResult> {
+  createToken(owner: string, label: string): CreatedTokenResult | undefined {
     const user = this.user(owner);
     if (user === undefined || user.disabledAt !== undefined) {
-      throw new Error(`User ${owner} does not exist or is disabled`);
+      return undefined;
     }
     const id = crypto.randomUUID().slice(0, 12);
     const token = generateBearerToken("ca");
-    const tokenHash = await hashToken(token);
+    const tokenHash = createHash("sha256").update(token).digest("hex");
     const now = Date.now();
     const cleanLabel = label.trim() || "cli";
     this.ctx.storage.sql.exec(
@@ -176,18 +177,15 @@ export class Directory extends DurableObject<Env> {
     return rows.map(toTokenRecord);
   }
 
-  revokeToken(id: string, actorOwner: string, isAdmin: boolean): TokenRecord {
+  revokeToken(id: string, actorOwner: string, isAdmin: boolean): TokenRecord | undefined {
     const row = this.ctx.storage.sql
       .exec<TokenSqlRow>(
         "SELECT id, owner, label, created_at, revoked_at, last_used_at FROM tokens WHERE id = ?",
         id,
       )
       .toArray()[0];
-    if (row === undefined) {
-      throw new Error(`No token ${id}`);
-    }
-    if (!isAdmin && row.owner !== actorOwner) {
-      throw new Error("Cannot revoke another user's token");
+    if (row === undefined || (!isAdmin && row.owner !== actorOwner)) {
+      return undefined;
     }
     const now = Date.now();
     this.ctx.storage.sql.exec(
@@ -267,7 +265,7 @@ export class Directory extends DurableObject<Env> {
       now - OAUTH_STATE_TTL_MS,
     );
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO oauth_states (state, owner, created_at) VALUES (?, ?, ?)",
+      "INSERT OR IGNORE INTO oauth_states (state, owner, created_at) VALUES (?, ?, ?)",
       state,
       owner,
       now,

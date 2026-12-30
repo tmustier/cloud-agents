@@ -4,15 +4,11 @@ import type { CostSource } from "../src/cost-sources.ts";
 import { api } from "./api.ts";
 import { costText } from "./figure-text.ts";
 import { ProjectDialog } from "./project-move.tsx";
-import { ACCOUNT, chargedBy, NO_PROJECT } from "./usage-model.ts";
-import type { Charge, Places } from "./usage-model.ts";
+import { projectRows, sourceRows } from "./usage-model.ts";
+import type { Charge, Places, ProjectRow, Covered } from "./usage-model.ts";
 
 // agent-default (not a user rule): 2026-12-29 — rows before "Show all".
 const DEAREST = 6;
-
-type Row = { key: string; billed: number; worth: number };
-
-type Covered = { agentId: string; cost: number };
 
 /**
  * What each project cost: billed, and what its models would have cost without the subscriptions that cover them. What
@@ -33,33 +29,15 @@ export function ProjectTable({
   refresh: () => Promise<void>;
 }) {
   const [isWhole, setWhole] = useState(false);
-  const { projects, others } = useMemo(() => {
-    const billed = new Map(
-      chargedBy(charges, places.projectOf).map(({ key, cost }) => [key, cost]),
-    );
-    const worth = new Map(
-      Array.from(Map.groupBy(covered ?? [], places.projectOf), ([key, own]) => [
-        key,
-        own.reduce((sum, { cost }) => sum + cost, 0),
-      ]),
-    );
-    const rows = [...new Set([...billed.keys(), ...worth.keys()])]
-      .flatMap((key) => {
-        const row = { key, billed: billed.get(key) ?? 0, worth: worth.get(key) ?? 0 };
-        return row.billed + row.worth > 0 ? [row] : [];
-      })
-      .toSorted((a, b) => b.billed + b.worth - (a.billed + a.worth));
-    const isOther = ({ key }: Row) => key === ACCOUNT || key === NO_PROJECT || isCostSource(key);
-    return {
-      projects: rows.filter((row) => !isOther(row)),
-      others: rows.filter(isOther).toSorted((a, b) => b.billed - a.billed),
-    };
-  }, [charges, covered, places]);
+  const { projects, others } = useMemo(
+    () => projectRows(charges, covered, places),
+    [charges, covered, places],
+  );
   if (projects.length + others.length === 0) {
     return null;
   }
   const hasWorth = [...projects, ...others].some(({ worth }) => worth > 0);
-  const line = ({ key, billed, worth }: Row) => (
+  const line = ({ key, billed, worth }: ProjectRow) => (
     <tr key={key}>
       <th scope="row">
         <button type="button" className="link" onClick={() => onPick(key)}>
@@ -116,9 +94,7 @@ export function SourceTable({
   refresh: () => Promise<void>;
 }) {
   const [isWhole, setWhole] = useState(false);
-  const rows = chargedBy(charges, ({ source = ACCOUNT }) => source).filter(
-    ({ key, cost, minutes }) => key !== ACCOUNT && (cost > 0 || minutes > 0),
-  );
+  const rows = sourceRows(charges);
   return rows.length === 0 ? null : (
     <>
       <table className="used">
@@ -175,7 +151,7 @@ function ChooseProject({
           act="Save"
           current={current}
           save={async (project) => {
-            await api.setCostProject(source, project);
+            await api.setCostProject(source, project?.id ?? null);
             await refresh();
           }}
           onClose={() => setOpen(false)}

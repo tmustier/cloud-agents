@@ -246,6 +246,7 @@ export class SqlImageStore implements ImageStore {
   readonly #background: (work: Promise<unknown>) => void;
   readonly #recent: (() => AsyncIterable<EntryRecord>) | undefined;
   #queue: Promise<unknown> = Promise.resolve();
+  readonly #warming = new Map<string, Promise<void>>();
   #isCooling = false;
   #isAskedAgain = false;
   #isRegistered = false;
@@ -338,37 +339,14 @@ export class SqlImageStore implements ImageStore {
       }
       const place = this.#place(id);
       if (place?.cold !== undefined && !place.hot) {
-        const clear = () =>
-          this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
-        clear();
-        let seq = 0;
-        let size = 0;
-        try {
-          for await (const piece of this.#readCold(id, place.cold, 0)) {
-            this.#storage.sql.exec(
-              "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
-              id,
-              seq++,
-              packed(piece),
-            );
-            size += piece.length;
-          }
-          if (size !== place.size) {
-            throw new Error(
-              `Image ${id} came back from R2 with ${size} of ${place.size} characters`,
-            );
-          }
-        } catch (error: unknown) {
-          if (this.#place(id)?.hot !== true) {
-            clear();
-          }
-          throw error;
+        let warming = this.#warming.get(id);
+        if (!warming) {
+          warming = this.#warmOne(id, place.cold, place.size).finally(() =>
+            this.#warming.delete(id),
+          );
+          this.#warming.set(id, warming);
         }
-        this.#storage.sql.exec(
-          "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
-          this.#nextUse(),
-          id,
-        );
+        await warming;
       }
       return next();
     };
@@ -385,6 +363,37 @@ export class SqlImageStore implements ImageStore {
         throw new Error(`No stored image ${id}`);
       }
     }
+  }
+
+  async #warmOne(id: string, cold: NonNullable<Place["cold"]>, expected: number): Promise<void> {
+    const clear = () => this.#storage.sql.exec("DELETE FROM image_chunks WHERE image_id = ?", id);
+    clear();
+    let seq = 0;
+    let size = 0;
+    try {
+      for await (const piece of this.#readCold(id, cold, 0)) {
+        this.#storage.sql.exec(
+          "INSERT OR REPLACE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+          id,
+          seq++,
+          packed(piece),
+        );
+        size += piece.length;
+      }
+      if (size !== expected) {
+        throw new Error(`Image ${id} came back from R2 with ${size} of ${expected} characters`);
+      }
+    } catch (error: unknown) {
+      if (this.#place(id)?.hot !== true) {
+        clear();
+      }
+      throw error;
+    }
+    this.#storage.sql.exec(
+      "UPDATE stored_images SET hot = 1, used = ? WHERE image_id = ?",
+      this.#nextUse(),
+      id,
+    );
   }
 
   #place(id: string): Place | undefined {
@@ -563,7 +572,10 @@ export class SqlImageStore implements ImageStore {
   }
 
   #dropPiecesNow(id: string, used: number, carried: Carried | undefined): void {
-    if (this.#carried !== carried && this.#carried?.ids.has(id) === true) {
+    if (
+      this.#warming.has(id) ||
+      (this.#carried !== carried && this.#carried?.ids.has(id) === true)
+    ) {
       return;
     }
     const [row] = this.#storage.sql
@@ -861,30 +873,54 @@ export function withStoredImages(storage: Storage, store: ImageStore): Storage {
   return wrapped;
 }
 
-/** Which images of a request to leave out: the oldest `leftOut`, of which the model saw those in `seen` before. */
+type MediaSize = number | { audio: number };
+
+/** Which attachments of a request to leave out: the oldest `leftOut`, of which the model saw those in `seen` before. */
 export type ImageWindow = { leftOut: number; seen: ReadonlySet<number> };
 
 /**
- * Fits a transcript's images into requests. `steps` holds the sizes of the images before each answer of the model, and
- * last those it has not answered yet. What an earlier request left out follows from the images before it alone, so the
- * start of a request, and the provider's prompt cache, only changes when a limit is passed again: then half goes.
+ * Fits a transcript's pictures (numbers) and audio into requests. `steps` holds sizes before each answer of the model, and
+ * last those it has not answered yet. What an earlier request left out follows from the attachments before it alone, so the
+ * start of a request, and the provider's prompt cache, only changes when a limit is passed again: then keep half, or at least the newest if it fits.
  */
 export function fitImages(
-  steps: ReadonlyArray<ReadonlyArray<number>>,
+  steps: ReadonlyArray<ReadonlyArray<MediaSize>>,
   limits: ImageLimits,
 ): ImageWindow {
-  const sizes: Array<number> = [];
+  const sizes: Array<MediaSize> = [];
+  let pictures = 0;
+  let audioSize = 0;
+  // agent-default (not a user rule): 2026-12-26 — leave room for images and text under the 100 MiB DO request limit.
+  const maxAudioSize = 70_000_000;
   const seen = new Set<number>();
   let leftOut = 0;
   let attached = 0;
   for (const [step, added] of steps.entries()) {
-    for (const size of added) {
-      sizes.push(size);
-      attached += size;
-      if (attached > limits.size || sizes.length - leftOut > limits.count) {
-        while (attached > limits.size / 2 || sizes.length - leftOut > limits.count / 2) {
-          attached -= sizes[leftOut] ?? 0;
-          leftOut++;
+    for (const item of added) {
+      sizes.push(item);
+      if (typeof item === "number") {
+        pictures++;
+        attached += item;
+      } else {
+        audioSize += item.audio;
+        attached += item.audio;
+      }
+      const overflow = attached > limits.size || pictures > limits.count;
+      while (
+        audioSize > maxAudioSize ||
+        attached > limits.size ||
+        pictures > limits.count ||
+        (overflow &&
+          sizes.length - leftOut > 1 &&
+          (attached > limits.size / 2 || pictures > limits.count / 2))
+      ) {
+        const first = sizes[leftOut++];
+        if (typeof first === "number") {
+          pictures--;
+          attached -= first;
+        } else if (first !== undefined) {
+          audioSize -= first.audio;
+          attached -= first.audio;
         }
       }
     }
@@ -916,8 +952,7 @@ function leaveOutImages(
   limits: ImageLimits,
   audio: boolean,
 ): Array<Message> {
-  const steps: Array<Array<number>> = [[]];
-  let audioSize = 0;
+  const steps: Array<Array<MediaSize>> = [[]];
   for (const message of messages) {
     if (message.role === "assistant") {
       steps.push([]);
@@ -926,7 +961,9 @@ function leaveOutImages(
         if (block.type === "image") {
           const size = parseRef(block.data)?.size ?? block.data.length;
           if (block.mimeType.startsWith("audio/")) {
-            audioSize += size;
+            if (audio) {
+              steps.at(-1)?.push({ audio: size });
+            }
           } else {
             steps.at(-1)?.push(size);
           }
@@ -935,8 +972,6 @@ function leaveOutImages(
     }
   }
   const { leftOut, seen } = fitImages(steps, limits);
-  // agent-default (not a user rule): 2026-12-26 — leave room for images and text under the 100 MiB DO request limit.
-  const maxAudioSize = 70_000_000;
   let next = 0;
   const attach = (block: Content): Content => {
     if (block.type !== "image") {
@@ -946,10 +981,9 @@ function leaveOutImages(
       if (!audio) {
         return { type: "text", text: "[Audio omitted: this model does not accept audio.]" };
       }
-      if (audioSize <= maxAudioSize) {
+      if (next++ >= leftOut) {
         return block;
       }
-      audioSize -= parseRef(block.data)?.size ?? block.data.length;
       return {
         type: "text",
         text: "[Audio omitted to fit the request. Use read_audio to hear it again.]",

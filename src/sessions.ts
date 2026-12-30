@@ -1,3 +1,4 @@
+import { head } from "./clip.ts";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { checkerOf } from "./answer-check";
 import type { AppBatch } from "./app-events";
@@ -29,8 +30,6 @@ const LOOK_ROWS = 2000;
 // agent-default (not a user rule): 2026-12-30 — how long what happened in the page is kept.
 const APP_BATCHES_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_BATCHES_FORGOTTEN = 10;
-// agent-default (not a user rule): 2026-12-30 — among how many of the last batches one that is sent again is looked for.
-const APP_BATCHES_AGAIN = 100;
 
 /** One message of an agent's transcript: what a person or agent sent, a model's answer, or a tool's result. */
 export type MessageRow = {
@@ -75,10 +74,10 @@ export type SessionPage = {
 
 type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
 
-const clip = (text: string) =>
-  text.length <= MAX_CELL_CHARS
-    ? text
-    : `${text.slice(0, MAX_CELL_CHARS)}\n… ${text.length - MAX_CELL_CHARS} characters left out`;
+function clip(text: string): string {
+  const kept = head(text, MAX_CELL_CHARS);
+  return kept === text ? text : `${kept}\n… ${text.length - kept.length} characters left out`;
+}
 
 function textOf(content: string | ReadonlyArray<{ type: string; text?: string }>): string {
   return typeof content === "string"
@@ -384,10 +383,11 @@ const SCHEMA = [
     agent_id TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL, instance TEXT NOT NULL, details TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS sandbox_events_at ON sandbox_events (at)",
   "CREATE INDEX IF NOT EXISTS e2b_at ON sandbox_events (at) WHERE instance = 'e2b' AND event IN ('usage', 'stopped')",
-  // Cloudflare bills each row written, so a batch is one, and the view has a row for each event.
+  // Cloudflare bills each row and index entry written, so we store and index batches rather than events.
   `CREATE TABLE IF NOT EXISTS app_batches (
     id INTEGER PRIMARY KEY, received_at INTEGER NOT NULL, visit TEXT NOT NULL, n INTEGER NOT NULL,
     device TEXT NOT NULL, build TEXT NOT NULL, release TEXT NOT NULL, events TEXT NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS app_batches_visit ON app_batches (visit, n)",
   `CREATE VIEW IF NOT EXISTS app_events AS
     SELECT json_extract(e.value, '$[0]') AS at, json_extract(e.value, '$[1]') AS kind,
       json_extract(e.value, '$[2]') AS path, json_extract(e.value, '$[3]') AS details,
@@ -439,7 +439,9 @@ const NOTE = (length: string, agentId: string, entry: string, seq: string) =>
 
 /** What `text` keeps of a long tool result once it is old: its start and end, and where the whole is. */
 export function keptOf(whole: string, { agentId, entry, seq }: TextRef): string {
-  return `${whole.slice(0, KEPT_HEAD_CHARS)}${NOTE(String(whole.length), agentId, String(entry), String(seq))}${whole.slice(-KEPT_TAIL_CHARS)}`;
+  // SQLite length and substr count code points, not UTF-16 units.
+  const points = Array.from(whole);
+  return `${points.slice(0, KEPT_HEAD_CHARS).join("")}${NOTE(String(points.length), agentId, String(entry), String(seq))}${points.slice(-KEPT_TAIL_CHARS).join("")}`;
 }
 
 /** `keptOf` in SQL, for a row of messages whose text is `whole`, of `length` characters. */
@@ -701,7 +703,7 @@ export class SessionStore {
     this.#sql.exec(
       `INSERT INTO app_batches (received_at, visit, n, device, build, release, events)
        SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-         SELECT 1 FROM (SELECT visit, n FROM app_batches ORDER BY id DESC LIMIT ?) WHERE visit = ? AND n = ?)`,
+         SELECT 1 FROM app_batches WHERE visit = ? AND n = ?)`,
       now,
       visit,
       n,
@@ -709,7 +711,6 @@ export class SessionStore {
       build,
       release,
       JSON.stringify(events),
-      APP_BATCHES_AGAIN,
       visit,
       n,
     );

@@ -1,11 +1,7 @@
 // Opens every screen with invented agents while each answer takes its own time, and says what moved on it or loaded twice:
 // npm run test:loads -- [words in the name of a screen]
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
-import { join } from "node:path";
 import process from "node:process";
+import { previewPage } from "./preview.ts";
 import { closeChrome, openInChrome } from "../test/chrome.ts";
 import type { ChromePage } from "../test/chrome.ts";
 import { SCREENS } from "../test/ui/screens.ts";
@@ -13,33 +9,10 @@ import type { Screen } from "../test/ui/screens.ts";
 import { WATCH } from "../test/ui/watch-loads.ts";
 import type { Seen } from "../test/ui/watch-loads.ts";
 
-const root = join(import.meta.dirname, "..");
 const PHONE = { width: 402, height: 874 };
 const WIDE = { width: 1440, height: 900 };
 
-const build = mkdtempSync(join(tmpdir(), "chat-loads-"));
-const preview = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
-  cwd: root,
-  env: { ...process.env, TMPDIR: build, PREVIEW_MANY: "1" },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-process.on("exit", () => {
-  preview.kill();
-  rmSync(build, { recursive: true, force: true });
-});
-async function listen(): Promise<string> {
-  let errors = "";
-  preview.stderr.on("data", (text: Buffer) => {
-    errors += text.toString();
-  });
-  for await (const line of createInterface({ input: preview.stdout })) {
-    if (/^http:\/\/localhost:\d+$/.test(line)) {
-      return line;
-    }
-  }
-  throw new Error(`The preview couldn't start: ${errors}`);
-}
-const origin = await listen();
+const origin = await previewPage();
 
 const seen = async (page: ChromePage, expected?: string): Promise<Seen> => {
   const { value } = await page.run(`window.watching.settled(${JSON.stringify(expected)})`);

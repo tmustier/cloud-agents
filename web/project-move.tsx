@@ -3,7 +3,8 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { Sharing } from "../src/sharing.ts";
-import { answers } from "./answers.ts";
+import { useListWrites } from "./list-writes.ts";
+import { answers, keepProject } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProjectRow, Workspace } from "./api.ts";
 import { useAction, useAnswer } from "./hooks.ts";
@@ -34,25 +35,21 @@ export function MoveDialog({
   agent,
   current,
   workspace,
-  onMoved,
   onClose,
 }: {
   agent: string;
   /** The id of the project it is in. */
   current: string | undefined;
   workspace: Workspace | undefined;
-  onMoved: () => Promise<void>;
   onClose: () => void;
 }) {
+  const writes = useListWrites();
   return (
     <ProjectDialog
       title="Move to a project"
       act="Move"
       current={current}
-      save={async (project) => {
-        await api.move(agent, project);
-        await onMoved();
-      }}
+      save={(project) => writes.move(agent, project)}
       onClose={onClose}
       note={(target, isChanged) => (
         <>
@@ -80,7 +77,7 @@ export function ProjectDialog({
   act: string;
   /** The id of the project it is in. */
   current: string | undefined;
-  save: (project: string | null) => Promise<void>;
+  save: (project: Pick<ProjectRow, "id" | "name"> | undefined) => Promise<void>;
   note: (target: ProjectRow | undefined, isChanged: boolean) => ReactNode;
   onClose: () => void;
 }) {
@@ -105,9 +102,14 @@ export function ProjectDialog({
           event.preventDefault();
           void action
             .run(async () => {
-              await save(
-                chosen === NEW ? (await api.addProject({ name })).id : (target?.id ?? null),
-              );
+              if (chosen === NEW) {
+                const project = await api.addProject({ name });
+                keepProject(project);
+                setChosen(project.id);
+                await save({ id: project.id, name: project.name });
+              } else {
+                await save(target && { id: target.id, name: target.name });
+              }
             })
             .then((saved) => saved && onClose());
         }}

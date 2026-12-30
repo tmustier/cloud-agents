@@ -82,7 +82,7 @@ function billedFacts({ cloudflare, github }: Billed): Facts {
               : costText(github.own),
           ] as const,
         ]),
-    ...(below > 0 ? [["Agents it started", costText(below)] as const] : []),
+    ...(below !== 0 ? [["Agents it started", costText(below)] as const] : []),
   ];
 }
 

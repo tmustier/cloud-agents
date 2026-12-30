@@ -8,6 +8,7 @@ import type { SentPart } from "../src/say.ts";
 import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { MailEdit } from "../src/mail-edit.ts";
 import type { UnreadMessage } from "../src/timeline-view.ts";
+import type { UserRecord } from "../src/auth.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -16,9 +17,10 @@ import type { AgentFiles } from "../src/changes.ts";
 import type {
   ConnectResult,
   ConnectorAccount,
-  ConnectorStatusRow,
+  Connector,
   OwnApp,
 } from "../src/connector-policy.ts";
+import type { Connection } from "./connector-rows.ts";
 import type { ClosedService } from "../src/connector-directory.ts";
 import type { LoginStep } from "../src/logins.ts";
 import type { CustomProvider } from "../src/own-providers.ts";
@@ -438,8 +440,6 @@ function resumeQuery(timeline: Timeline | undefined, separator: "?" | "&") {
 
 export const api = {
   sandboxProvider: () => read<SandboxProviderSettings>("/sandbox-provider"),
-  setSandboxTrial: (until: number | null) =>
-    write<SandboxProviderSettings>("/sandbox-provider/trial", { until }, TIMEOUT_MS, "PUT"),
   setSandboxProvider: (provider: SandboxProvider) =>
     write<SandboxProviderSettings>("/sandbox-provider", { provider }, TIMEOUT_MS, "PUT"),
   transcribe: async (file: File, signal: AbortSignal): Promise<string> => {
@@ -719,7 +719,7 @@ export const api = {
     change(`/agents/${id}/later`, { until, heldFor }),
   /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
   archive: (id: string, ends: ReadonlyArray<string>, stops: boolean) =>
-    write<{ warnings?: Array<string> }>(
+    write<{ archived: Array<string>; warnings?: Array<string> }>(
       `/agents/${id}/archive`,
       { ends, stops },
       TIMEOUT_MS,
@@ -733,7 +733,7 @@ export const api = {
   openPortal: (id: string, port: number) =>
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
   closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
-  restore: (id: string) => change(`/agents/${id}/restore`),
+  restore: (id: string) => write<{ restored: Array<string> }>(`/agents/${id}/restore`),
   whoami: async (signal?: AbortSignal) => {
     const me = await read<Person>("/whoami", signal);
     confirmOwner(me?.owner);
@@ -747,7 +747,7 @@ export const api = {
     return me;
   },
   workspace: () => read<Workspace>("/workspace"),
-  setRecordsUse: (on: boolean) => change("/app-events", { on }, "PUT"),
+  setRecordsUse: (on: boolean) => write<{ on: boolean }>("/app-events", { on }, TIMEOUT_MS, "PUT"),
   setDefaultSharing: (sharing: Sharing) =>
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
   projects: async (): Promise<Array<ProjectRow>> =>
@@ -755,7 +755,8 @@ export const api = {
   affectedAgents: (id: string) => read<Array<AffectedAgent>>(`/projects/${id}/agents`),
   addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
   /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
-  changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
+  changeProject: (id: string, of: ProjectChange) =>
+    write<AgentProject>(`/projects/${id}`, of, TIMEOUT_MS, "PUT"),
   /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
   profiles: () => read<Array<ProfileRow>>("/profiles"),
@@ -767,9 +768,11 @@ export const api = {
     write<{ profile: string | null }>(`/agents/${id}/profile`, { profile }, TIMEOUT_MS, "PUT"),
   stopSandbox: (id: string) => write<{ ok: true; warning?: string }>(`/agents/${id}/stop-sandbox`),
   /** Puts an agent and the agents it started in a project, or in none with null. */
-  move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
+  move: (id: string, project: string | null) =>
+    write<{ agents: Array<string>; sharing: Sharing }>(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */
-  share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
+  share: (id: string, sharing: Sharing) =>
+    write<{ agents: Array<string> }>(`/agents/${id}/sharing`, { sharing }),
   /** Adds a member, or changes the one with this id and lets them in again unless keepDisabled. What is left out stays. */
   setMember: (of: {
     owner: string;
@@ -777,8 +780,9 @@ export const api = {
     email?: string;
     role?: Person["role"];
     keepDisabled?: true;
-  }) => change("/users", of),
-  disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
+  }) => write<UserRecord>("/users", of),
+  disableMember: (owner: string) =>
+    write<UserRecord>(`/users/${encodeURIComponent(owner)}`, {}, TIMEOUT_MS, "DELETE"),
   signIns: () => read<Array<SignInRow>>("/logins"),
   /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
   startLogin: (provider: string, method?: string) =>
@@ -789,13 +793,18 @@ export const api = {
   cancelLogin: (id: string) => remove(`/logins/${id}`),
   /** Adds a model provider that Pi doesn't know, once it has listed its models unless they are named. */
   addProvider: (of: Omit<CustomProvider, "id"> & { key: string }) =>
-    write<CustomProvider>("/providers", of, PROVIDER_TIMEOUT_MS),
+    write<CustomProvider & { row: SignInRow }>("/providers", of, PROVIDER_TIMEOUT_MS),
   removeProvider: (id: string) => remove(`/providers/${encodeURIComponent(id)}`),
   credentials: () => read<Array<CredentialSummary>>("/credentials"),
   setKey: (name: string, key: string) =>
-    change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),
+    write<{ credential?: CredentialSummary }>(
+      `/credentials/${encodeURIComponent(name)}`,
+      { type: "api_key", key },
+      TIMEOUT_MS,
+      "PUT",
+    ),
   removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
-  connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
+  connectors: () => read<Array<Connection>>("/connectors"),
   directory: () => read<Directory>("/connectors/directory"),
   /** With `returns`, the sign-in ends on the settings instead of on a page that says how it went. */
   connect: (id: string, of: { key?: string; app?: OwnApp | "other"; returns: boolean }) =>
@@ -822,10 +831,10 @@ export const api = {
       | { url: string; description: string; auth: string; access: string }
       | { service: string; account?: string }
       | { access: string },
-  ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
+  ) => write<Connector>(`/connectors/${encodeURIComponent(id)}`, of, TIMEOUT_MS, "PUT"),
   details: () => read<ShownDetails>("/details"),
   /** Left out, a detail stays as it is; an empty phone or email is taken away. */
-  setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
+  setDetails: (of: Partial<Details>) => write<ShownDetails>("/details", of, TIMEOUT_MS, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Sets it for `repos`, or for every agent with `null`. Left out, `value`, `use` and who gets it (`moveTo`) stay. */
   setSecret: (
@@ -837,7 +846,7 @@ export const api = {
       createOnly?: true;
       moveTo?: ReadonlyArray<string> | null;
     },
-  ) => change(`/secrets/${name}${ofRepos(repos)}`, of, "PUT"),
+  ) => write<SecretRow>(`/secrets/${name}${ofRepos(repos)}`, of, TIMEOUT_MS, "PUT"),
   removeSecret: (name: string, repos: ReadonlyArray<string> | null) =>
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };

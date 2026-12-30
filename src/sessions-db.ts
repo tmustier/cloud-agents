@@ -108,7 +108,7 @@ export class Sessions extends DurableObject<Env> {
         await this.ctx.storage.setAlarm(Date.now());
       } catch (error) {
         this.#copying = undefined;
-        throw error;
+        copying.fail(error);
       }
       return copying.done;
     }

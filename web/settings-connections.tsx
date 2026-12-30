@@ -1,6 +1,6 @@
 import { ButtonLink } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
-import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
+import type { Connector, NeededApp, OwnApp } from "../src/connector-policy.ts";
 import type { SenderSetup } from "../src/gmail-sender.ts";
 import type { CredentialSummary } from "../src/protocol.ts";
 import { answers } from "./answers.ts";
@@ -16,7 +16,8 @@ import {
   SenderForm,
   ServerForm,
 } from "./connector-forms.tsx";
-import { isListed } from "./connector-rows.ts";
+import { addedConnection, isListed, withoutCounts, withState } from "./connector-rows.ts";
+import type { Connection } from "./connector-rows.ts";
 import { go, useAction, useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { GitHub } from "./settings-keys.tsx";
@@ -28,17 +29,17 @@ import { keepUnsentApp, unsentApp } from "./unsent-app.ts";
 const AGAIN_MS = 2000;
 const NO_SERVICES: Directory = { services: [], closed: [] };
 
-const serviceOf = (row: ConnectorStatusRow): string => row.service ?? row.id;
+const serviceOf = (row: Connection): string => row.service ?? row.id;
 /** What was typed into the form for its app before its owner left the page. */
 const typedFor = (id: string, purpose: "agents" | "send"): OwnApp | undefined => {
   const unsent = unsentApp();
   return unsent?.id === id && unsent.purpose === purpose ? unsent.app : undefined;
 };
-const isConnected = ({ state }: ConnectorStatusRow): boolean => state === "ready";
-const isSettled = ({ state }: ConnectorStatusRow): boolean =>
+const isConnected = ({ state }: Connection): boolean => state === "ready";
+const isSettled = ({ state }: Connection): boolean =>
   ["ready", "authenticating", "failed", "not connected"].includes(state);
 
-function stateOf(row: ConnectorStatusRow): string {
+function stateOf(row: Connection): string {
   switch (row.state) {
     case "ready":
       return ACCESS_LABELS[row.access];
@@ -52,7 +53,7 @@ function stateOf(row: ConnectorStatusRow): string {
   }
 }
 
-const problemOf = ({ auth, error }: ConnectorStatusRow): string =>
+const problemOf = ({ auth, error }: Connection): string =>
   error ??
   `Agents can’t use it yet: ${auth === "bearer" ? "it has no API key" : "its sign-in was never finished"}.`;
 
@@ -72,13 +73,33 @@ function accountId(service: string, account: string, taken: ReadonlySet<string>)
   }
 }
 
+function changed(
+  id: string,
+  change: (row: Connection) => Connection | undefined,
+  added?: Connector,
+) {
+  answers.connectors.change((rows) => {
+    const all =
+      added !== undefined && !rows.some((row) => row.id === id)
+        ? [...rows, addedConnection(added)]
+        : rows;
+    return all.flatMap((row) => (row.id === id ? (change(row) ?? []) : row));
+  });
+  void answers.connectors.refresh();
+}
+
+async function disconnect(id: string) {
+  await api.disconnect(id);
+  changed(id, (row) => (row.added === undefined ? withState(row, "not connected") : undefined));
+}
+
 /** The services agents reach through MCP: those connected, and a directory of the others. */
 export function Connections({
   connectors,
   directory: services,
   credentials,
 }: {
-  connectors: Answered<Array<ConnectorStatusRow>>;
+  connectors: Answered<Array<Connection>>;
   directory: Answered<Directory>;
   credentials: Answered<Array<CredentialSummary>>;
 }) {
@@ -119,7 +140,7 @@ export function Connections({
   }, [isWaiting, refresh]);
 
   const names = new Map(directory.services.map(({ id, name }) => [id, name]));
-  const nameOf = (row: ConnectorStatusRow) => names.get(serviceOf(row)) ?? serviceOf(row);
+  const nameOf = (row: Connection) => names.get(serviceOf(row)) ?? serviceOf(row);
   const isInDirectory = (id: string) => adding === "service" && needed?.id === id && names.has(id);
   const mine = rows?.filter((row) => isListed(row) && !isInDirectory(row.id));
   const taken = new Set(rows?.map(({ id }) => id));
@@ -128,17 +149,18 @@ export function Connections({
   const connect = async (
     row: { id: string; service: string },
     of?: { key?: string; app?: OwnApp | "other" },
+    added?: Connector,
   ) => {
-    const { authUrl, needsApp, error } = await api.connect(row.id, {
+    const { authUrl, needsApp, state, error } = await api.connect(row.id, {
       ...of,
       returns: canComeBack,
     });
     if (error !== undefined) {
       throw new Error(error);
     }
+    changed(row.id, (current) => withState(current, state), added);
     if (needsApp !== undefined) {
       setNeeded({ ...row, app: needsApp });
-      await refresh();
       return;
     }
     keepUnsentApp(undefined);
@@ -148,21 +170,23 @@ export function Connections({
     } else {
       setAdding(undefined);
     }
-    await refresh();
   };
 
   /** Adds a service first, unless it is built in; one that turns us away leaves nothing behind. */
   const connectService = async (service: string, account?: string) => {
     const id = account === undefined ? service : accountId(service, account, taken);
-    const isNew = !taken.has(id);
-    if (isNew) {
-      await api.addConnector(id, { service, ...(account !== undefined && { account }) });
-    }
+    const added = taken.has(id)
+      ? undefined
+      : await api.addConnector(id, { service, ...(account !== undefined && { account }) });
+    await start({ id, service }, added);
+  };
+
+  const start = async (row: { id: string; service: string }, added?: Connector) => {
     try {
-      await connect({ id, service });
+      await connect(row, undefined, added);
     } catch (error) {
-      if (isNew) {
-        await api.disconnect(id);
+      if (added !== undefined) {
+        await disconnect(row.id);
       }
       throw error;
     }
@@ -176,10 +200,10 @@ export function Connections({
         typed={typedFor(row.id, "agents")}
         onType={(app) => keepUnsentApp({ ...row, purpose: "agents", setup: needed.app, app })}
         give={(app) => connect(row, { app })}
-        onClose={() => {
+        onClose={async () => {
+          await disconnect(row.id);
           keepUnsentApp(undefined);
           setNeeded(undefined);
-          void api.disconnect(row.id).then(refresh);
         }}
       />
     );
@@ -214,7 +238,6 @@ export function Connections({
                 <Manage
                   row={row}
                   title={nameOf(row)}
-                  refresh={refresh}
                   addAccount={
                     row.takesAccounts !== true && names.has(serviceOf(row))
                       ? (account) => connectService(serviceOf(row), account)
@@ -233,10 +256,7 @@ export function Connections({
                         key === undefined ? {} : { key },
                       )
                     }
-                    remove={async () => {
-                      await api.disconnect(row.id);
-                      await refresh();
-                    }}
+                    remove={() => disconnect(row.id)}
                   />
                 </>
               )
@@ -282,17 +302,11 @@ export function Connections({
               <ServerForm
                 taken={taken}
                 add={async ({ id, ...of }) => {
-                  await api.addConnector(id, of);
+                  const added = await api.addConnector(id, of);
                   if (of.auth === "oauth") {
-                    try {
-                      await connect({ id, service: id });
-                    } catch (error) {
-                      await api.disconnect(id);
-                      await refresh();
-                      throw error;
-                    }
+                    await start({ id, service: id }, added);
                   } else {
-                    await refresh();
+                    changed(id, (row) => row, added);
                   }
                   close();
                 }}
@@ -311,7 +325,7 @@ function Unfinished({
   connect,
   remove,
 }: {
-  row: ConnectorStatusRow;
+  row: Connection;
   connect: (key?: string) => Promise<void>;
   remove: () => Promise<void>;
 }) {
@@ -340,19 +354,17 @@ function Unfinished({
 function Manage({
   row,
   title,
-  refresh,
   addAccount,
   onClose,
 }: {
-  row: ConnectorStatusRow;
+  row: Connection;
   title: string;
-  refresh: () => Promise<void>;
   /** Adds another connection to the same service. */
   addAccount?: (account: string) => Promise<void>;
   onClose: () => void;
 }) {
   const access = useAction();
-  const [requested, setRequested] = useState<ConnectorStatusRow["access"]>();
+  const [requested, setRequested] = useState<Connection["access"]>();
   const [isNaming, setNaming] = useState(false);
   const isBuiltIn = row.added === undefined;
   return (
@@ -364,22 +376,26 @@ function Manage({
           onPick={(picked) =>
             void access.run(async () => {
               setRequested(picked);
-              await api.addConnector(row.id, { access: picked });
-              await refresh();
+              const { access: saved } = await api.addConnector(row.id, { access: picked });
+              changed(row.id, (current) => ({ ...withoutCounts(current), access: saved }));
             })
           }
         />
       )}
       <Notice problem={access.problem} />
       <p className="quiet">
-        {row.offered === row.tools ? row.tools : `${row.offered} of ${row.tools}`} tools
-        {row.approval > 0 && ` · ${row.approval} ask first`}
-        {row.added !== undefined && row.service === undefined && ` · ${row.added}`}
+        {"tools" in row && (
+          <>
+            {row.offered === row.tools ? row.tools : `${row.offered} of ${row.tools}`} tools
+            {row.approval > 0 && ` · ${row.approval} ask first`}
+          </>
+        )}
+        {row.added !== undefined &&
+          row.service === undefined &&
+          `${"tools" in row ? " · " : ""}${row.added}`}
       </p>
       {row.takesAccounts === true && <Accounts id={row.id} title={title} />}
-      {row.sender !== undefined && (
-        <Sender id={row.id} address={row.sender ?? undefined} refresh={refresh} />
-      )}
+      {row.sender !== undefined && <Sender id={row.id} address={row.sender ?? undefined} />}
       {isNaming && addAccount !== undefined ? (
         <AccountForm
           title={title}
@@ -395,15 +411,7 @@ function Manage({
               Add another account
             </button>
           )}
-          <Act
-            label="Disconnect"
-            isRisky
-            run={async () => {
-              await api.disconnect(row.id);
-              onClose();
-              await refresh();
-            }}
-          />
+          <Act label="Disconnect" isRisky run={() => disconnect(row.id)} />
         </div>
       )}
     </div>
@@ -411,15 +419,7 @@ function Manage({
 }
 
 /** Whether an email that its owner approves goes out through their own sign-in to Gmail. */
-function Sender({
-  id,
-  address,
-  refresh,
-}: {
-  id: string;
-  address: string | undefined;
-  refresh: () => Promise<void>;
-}) {
+function Sender({ id, address }: { id: string; address: string | undefined }) {
   const [setup, setSetup] = useState<SenderSetup | undefined>(() => {
     const unsent = unsentApp();
     return unsent?.purpose === "send" && unsent.id === id ? unsent.setup : undefined;
@@ -470,7 +470,7 @@ function Sender({
           isRisky
           run={async () => {
             await api.disconnectSender(id);
-            await refresh();
+            changed(id, (current) => ({ ...current, sender: null }));
           }}
         />
       </div>
@@ -509,8 +509,8 @@ function Accounts({ id, title }: { id: string; title: string }) {
               if (authUrl === undefined) {
                 throw new Error(`${title} gave no link to sign in with`);
               }
-              await refresh();
               setAdded({ link: authUrl, beside: accounts.length });
+              void refresh();
             }}
           />
         </div>

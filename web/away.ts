@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useLayoutEffect, useRef } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { ancestorsOf } from "../clients/pi-roam/agent-tree.ts";
-import { api } from "./api.ts";
+import { useListWrites } from "./list-writes.ts";
 import type { ArchivePlan } from "./archive.ts";
 import { ARCHIVE, LATER, useHeld } from "./held.tsx";
 import { dueWords } from "./later.ts";
@@ -54,8 +54,9 @@ export function useWithoutAway(
 }
 
 /** Archives agents in one press, with a moment to take it back. */
-export function useArchive(refresh: () => Promise<void>) {
+export function useArchive() {
   const { press } = useHeld();
+  const writes = useListWrites();
   return useCallback(
     (agents: ReadonlyArray<ArchivePlan>) => {
       const [first] = agents;
@@ -66,31 +67,17 @@ export function useArchive(refresh: () => Promise<void>) {
         said: first.busy ? "Stopped and archived" : "Archived",
         about: agents.length === 1 ? first.name : `${agents.length} agents`,
         ms: HOLD_MS,
-        send: async () => {
-          const results = await Promise.allSettled(
-            agents.map(({ id, ends, busy }) => api.archive(id, ends, busy)),
-          );
-          await refresh();
-          const refused = results.find((result) => result.status === "rejected");
-          if (refused !== undefined) {
-            throw refused.reason;
-          }
-          const warnings = results.flatMap((result) =>
-            result.status === "fulfilled" ? (result.value.warnings ?? []) : [],
-          );
-          if (warnings.length > 0) {
-            throw new Error(warnings.join(" · "));
-          }
-        },
+        send: () => writes.archive(agents),
       });
     },
-    [press, refresh],
+    [press, writes],
   );
 }
 
 /** Puts an agent out of sight until a time, or without one until it has something new, with a moment to take it back. */
-export function usePutOff(refresh: () => Promise<void>) {
+export function usePutOff() {
   const { press } = useHeld();
+  const writes = useListWrites();
   return useCallback(
     ({ id, name }: Pick<AgentRow, "id" | "name">, until: number | undefined) => {
       const pressedAt = Date.now();
@@ -98,49 +85,46 @@ export function usePutOff(refresh: () => Promise<void>) {
         said: until === undefined ? "Back when new" : `Back ${dueWords(until, pressedAt)}`,
         about: name,
         ms: HOLD_MS,
-        send: async () => {
-          await api.later(id, until ?? "news", Date.now() - pressedAt);
-          await refresh();
-        },
+        send: () => writes.later(id, { at: pressedAt, until }),
       });
     },
-    [press, refresh],
+    [press, writes],
   );
 }
 
 /** Brings back what was archived or put off, also when that press is still held and would else go through later. */
 export function useBringBack(agents: ReadonlyArray<AgentRow>) {
-  const { presses, undo, sendNow } = useHeld();
-  const current = useRef(agents);
+  const { presses, sent, undo, sendNow } = useHeld();
+  const writes = useListWrites();
+  const current = useRef({ agents, presses, sent });
   useLayoutEffect(() => {
-    current.current = agents;
-  }, [agents]);
+    current.current = { agents, presses, sent };
+  }, [agents, presses, sent]);
   return useMemo(() => {
-    const restore = async (id: string) => {
-      const family = new Set([id, ...ancestorsOf(current.current, id)]);
-      const held = [...presses.keys()].find((key) =>
-        archivedBy(key).some((one) => family.has(one)),
+    const cancelOrWait = async (matches: (key: string) => boolean) => {
+      const { presses, sent } = current.current;
+      const changes = [...presses.keys(), ...sent].filter(matches);
+      const sending = changes.filter(
+        (key) => archivedBy(key).length > 1 || !presses.has(key) || !undo(key),
       );
-      if (held !== undefined && archivedBy(held).length === 1) {
-        undo(held);
-        return;
+      await Promise.all(sending.map(sendNow));
+      return changes.length > 0 && sending.length === 0;
+    };
+    const restore = async (id: string) => {
+      const family = new Set([id, ...ancestorsOf(current.current.agents, id)]);
+      const cancelled = await cancelOrWait((key) => archivedBy(key).some((one) => family.has(one)));
+      if (!cancelled) {
+        await writes.restore(id);
       }
-      if (held !== undefined) {
-        // The others that were archived with it stay so.
-        await sendNow(held);
-      }
-      await api.restore(id);
     };
     const show = async (id: string) => {
-      const held = [...presses.keys()].find(
+      const cancelled = await cancelOrWait(
         (key) => key.startsWith(LATER) && key.slice(LATER.length).split(" ")[0] === id,
       );
-      if (held === undefined) {
-        await api.later(id, null);
-      } else {
-        undo(held);
+      if (!cancelled) {
+        await writes.later(id, undefined);
       }
     };
     return { restore, show };
-  }, [presses, undo, sendNow]);
+  }, [undo, sendNow, writes]);
 }

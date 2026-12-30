@@ -110,3 +110,23 @@ export function packRest(folder: string, marker: string): string {
 cd ${folder} && pieces=$(cat) && excluded=$(cat ${marker}.excluded) || exit
 ${packArchive(marker, `printf '%s\\n' "$excluded" "$pieces" | grep -v '^$'`)}`;
 }
+
+/** Marks the backup reusable only if the tree stayed still from the start of the scan to the end of the archive. */
+export function finishBackup(
+  folder: string,
+  marker: string,
+  project: boolean,
+  id: string,
+  changed: boolean,
+): string {
+  return `bash <<'CHECK'
+rm -f ${marker}${changed ? ` ${marker}.new` : ""}
+if [[ -f ${marker}.new ]] && found=$(
+${workspaceChanges(folder, `${marker}.new`, project, id, false)}
+) && [[ -z "$found" ]]; then
+  mv ${marker}.new ${marker} && echo whole
+else
+  rm -f ${marker}.new
+fi
+CHECK`;
+}

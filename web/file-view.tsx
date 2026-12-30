@@ -23,15 +23,13 @@ import { PanelHead } from "./panel.tsx";
 import { Recording } from "./recording.tsx";
 import { fetchFile, useSaving } from "./save-file.ts";
 import type { Saving } from "./save-file.ts";
-import { elementOf } from "./swipe.ts";
-import { placeIn, rangeOf, rangesOf } from "./text-place.ts";
+import { locationIn, placeIn, rangeOf, rangesOf } from "./text-place.ts";
 
 const PdfView = lazy(() => import("./pdf-view.tsx").then((m) => ({ default: m.PdfView })));
 
 type TextFile = Extract<OpenedFile, { kind: "text" }>;
 
 const BLOCKS = "[data-line], tr, p, li, h1, h2, h3, h4, h5, h6, blockquote, pre";
-const HEADINGS = "h1, h2, h3, h4, h5, h6";
 
 /** A file in the page, with a way back whatever it is; one with text can be commented on. */
 export function FileView({
@@ -278,14 +276,7 @@ function aboutPlace(
       on: look.isAsWritten ? `\`${name}\` ${lines}` : `\`${name}\``,
     };
   }
-  const range = rangeOf(body, place);
-  const heading = [...body.querySelectorAll<HTMLElement>(HEADINGS)].findLast(
-    (one) => range !== undefined && range.comparePoint(one, 0) < 0,
-  );
-  const under = heading === undefined ? "" : `, under “${heading.innerText.trim()}”`;
-  const row = elementOf(range?.startContainer ?? null)?.closest<HTMLElement>("[data-row]");
-  const inRow = row?.dataset["a row"] === undefined ? "" : `, row ${row.dataset["a row"]}`;
-  return { code: said, on: `\`${name}\`${under}${inRow}` };
+  return { code: said, on: `\`${name}\`${locationIn(body, place)}` };
 }
 
 const AnswerLink = answerComponents.link;

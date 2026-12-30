@@ -1,4 +1,4 @@
-import { answerOnDevice, onForget, storeOnDevice } from "./kept.ts";
+import { answerOnDevice, onForget, stillSignedInHere, storeOnDevice } from "./kept.ts";
 import { problemOf } from "./problem.ts";
 import type { Problem } from "./problem.ts";
 
@@ -37,6 +37,7 @@ export class Question<T> {
   /** Counts what was asked, so that an answer to something older never takes the place of a newer one. */
   #asked = 0;
   #answered = 0;
+  #failed = 0;
   #isAgain = false;
 
   constructor(
@@ -81,19 +82,25 @@ export class Question<T> {
       this.#isAgain = true;
       queueMicrotask(() => {
         this.#isAgain = false;
-        void this.refresh();
+        if (!this.#isAnswered()) {
+          void this.refresh();
+        }
       });
     }
   };
 
   /** Asks the Worker for what is so from now on, as after a change. */
   readonly refresh = (): Promise<void> => {
+    if (!stillSignedInHere()) {
+      return Promise.resolve();
+    }
     this.#asked += 1;
     const turn = this.#asked;
     const note = (value: T) => this.#note(value, turn);
     const underway = this.#read(note)
       .then(note, (error: unknown) => {
-        if (turn >= this.#answered) {
+        if (turn >= this.#answered && turn >= this.#failed) {
+          this.#failed = turn;
           this.#tell({ problem: problemOf(error) });
         }
       })
@@ -120,8 +127,8 @@ export class Question<T> {
   #note(value: T, turn: number): void {
     if (turn >= this.#answered) {
       this.#answered = turn;
-      this.#tell({ value, isWhole: true, problem: undefined });
-      if (this.#device !== undefined) {
+      this.#tell({ value, isWhole: true, ...(turn >= this.#failed && { problem: undefined }) });
+      if (this.#device !== undefined && turn === this.#answered) {
         storeOnDevice(this.#name, this.#device(value));
       }
     }

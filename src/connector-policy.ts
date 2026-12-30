@@ -398,10 +398,13 @@ export function gate(
   connector: Connector,
   tool: Pick<McpTool, "name" | "annotations">,
 ): Gate | undefined {
+  if (connector.blocked?.includes(tool.name)) {
+    return undefined;
+  }
   if (isRead(connector, tool)) {
     return "run";
   }
-  if (connector.access === "read" || connector.blocked?.includes(tool.name)) {
+  if (connector.access === "read") {
     return undefined;
   }
   return connector.access === "open" || connector.free?.includes(tool.name) ? "run" : "approve";
@@ -444,7 +447,7 @@ export function agentCatalog(
 ): Array<CatalogTool> {
   return tools.flatMap((tool): Array<CatalogTool> => {
     const connector = connectors.find(({ id }) => id === tool.connector);
-    if (connector === undefined) {
+    if (connector === undefined || connector.blocked?.includes(tool.name)) {
       return [];
     }
     const mail = mailSend(connector, tool.name);

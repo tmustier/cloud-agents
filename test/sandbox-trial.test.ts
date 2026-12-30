@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { Control, fake, nodeState } from "./node-worker.ts";
-import { requestedFeature, TrialHandoff, trialArm, needsFullImage } from "../src/sandbox-trial.ts";
+import {
+  requestedFeature,
+  TrialHandoff,
+  trialArm,
+  needsFullImage,
+  trialRequest,
+  trialState,
+} from "../src/sandbox-trial.ts";
 import type { SpawnAgentInput } from "../src/control.ts";
 
 const owner = "ada";
@@ -133,4 +140,41 @@ it("finishes concurrent commands before one handoff, queues later commands, and 
   ).rejects.toThrow("save failed");
   await gate.move(finish);
   expect(finish).toHaveBeenCalledTimes(2);
+});
+
+it("distinguishes trial reads from stopping and requires a real instant to start", () => {
+  expect(trialRequest({})).toEqual({});
+  expect(trialRequest({ until: null })).toEqual({ until: null });
+  expect(trialRequest({ until: "2027-01-02T13:00:00+01:00" })).toEqual({
+    until: Date.parse("2027-01-02T12:00:00Z"),
+  });
+  for (const args of [
+    null,
+    [],
+    { until: false },
+    { until: 0 },
+    { until: "" },
+    { until: "2027-01-02T13:00:00" },
+    { until: "2027-02-29T12:00:00Z" },
+    { owner: "another", until: null },
+  ]) {
+    expect(trialRequest(args)).toBeUndefined();
+  }
+});
+
+it("only describes the trial for this owner, including a lost key and automatic expiry", () => {
+  vi.useFakeTimers();
+  const { c } = control();
+  const until = Date.now() + 1000;
+  const iso = new Date(until).toISOString();
+  c.setSandboxTrial(until);
+  expect(trialState(c.sandboxProvider())).toEqual({ active: true, until: iso });
+  c.deleteCredential(owner, "sailbox");
+  expect(trialState(c.sandboxProvider())).toEqual({
+    active: false,
+    until: iso,
+    paused: "Missing Sailbox key",
+  });
+  vi.setSystemTime(until);
+  expect(trialState(c.sandboxProvider())).toEqual({ active: false, until: null });
 });

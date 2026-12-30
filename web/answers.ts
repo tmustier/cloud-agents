@@ -1,9 +1,11 @@
+import type { AgentProject } from "../src/agent-projects.ts";
 import { parseMapView } from "../src/map-view.ts";
 import type { Bills } from "../src/bills.ts";
 import type { UsageReport } from "../src/usage.ts";
 import { parseSignedIn } from "../src/sign-in-view.ts";
 import { parseDesktopView, parseFileView } from "../src/work-views.ts";
 import { api } from "./api.ts";
+import type { ProfileRow, SecretRow } from "./api.ts";
 import { fetchForOwner } from "./owner.ts";
 import { Question } from "./question.ts";
 import { isReadOnce, usageWithoutAgents, withoutAgents } from "./usage-model.ts";
@@ -137,4 +139,55 @@ export function askAhead(): void {
   for (const ask of missing) {
     ask();
   }
+}
+
+/** Applies the project write to the shared list before fetching the agent counts. */
+export function keepProject(saved: AgentProject): void {
+  answers.projects.change((all) => {
+    const agents = all.find(({ id }) => id === saved.id)?.agents ?? 0;
+    return [...all.filter(({ id }) => id !== saved.id), { ...saved, agents }].toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  });
+  void answers.projects.refresh();
+}
+
+/** A read in flight may already have included the new profile. */
+export function keepProfile(saved: ProfileRow): void {
+  answers.profiles.change((all) =>
+    [...all.filter((one) => one.name.toLowerCase() !== saved.name.toLowerCase()), saved].toSorted(
+      (a, b) => a.name.localeCompare(b.name),
+    ),
+  );
+  void answers.profiles.refresh();
+}
+
+/** The same name may be used for different values in different repositories. */
+export function changedSecret(
+  name: string,
+  repos: ReadonlyArray<string> | null,
+  saved?: SecretRow,
+): void {
+  const matches = (one: SecretRow, sites: ReadonlyArray<string> | undefined) =>
+    one.name === name &&
+    (one.repos === undefined
+      ? sites === undefined
+      : one.repos.some((repo) => sites?.includes(repo)));
+  answers.secrets.change((all) => {
+    const others = all.filter(
+      (one) =>
+        !matches(one, repos ?? undefined) && (saved === undefined || !matches(one, saved.repos)),
+    );
+    return saved === undefined
+      ? others
+      : [...others, saved].toSorted((a, b) => a.name.localeCompare(b.name));
+  });
+  void answers.secrets.refresh();
+}
+
+/** Keeps only the summary returned after the write. */
+export async function saveSecret(
+  ...[name, repos, change]: Parameters<typeof api.setSecret>
+): Promise<void> {
+  changedSecret(name, repos, await api.setSecret(name, repos, change));
 }

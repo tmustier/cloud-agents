@@ -1,3 +1,4 @@
+import { shortened } from "../clip.ts";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import type { AgentRecord } from "../protocol";
 import type { SignIn } from "../models";
@@ -176,7 +177,7 @@ export function modelsIn(said: string): string | undefined {
 }
 
 function lastLine(text: string): string | undefined {
-  return text.trim().split("\n").at(-1)?.slice(0, 200) || undefined;
+  return shortened(text.trim().split("\n").at(-1) ?? "", 200) || undefined;
 }
 
 // agent-default (not a user rule): 2026-12-29 — how long the CLI may take to end by itself before it is killed.

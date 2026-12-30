@@ -25,5 +25,5 @@
     "vite.config.ts",
     ".cloudflare/types"
   ],
-  "exclude": ["test/ui"]
+  "exclude": ["test/ui", "test/dom"]
 }

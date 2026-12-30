@@ -32,7 +32,7 @@ function hasFile(value: Array<unknown>): boolean {
     /^[0-9a-f]{64}$/.test(value[2]) &&
     [value[3], value[4], value[5]].every(Number.isSafeInteger) &&
     typeof value[6] === "string" &&
-    /^\d+$/.test(value[6])
+    /^-?\d+$/.test(value[6])
   );
 }
 

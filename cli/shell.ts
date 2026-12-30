@@ -1,4 +1,4 @@
-import { isJsonObject } from "../src/parse.ts";
+import { parseJsonObject } from "../src/parse.ts";
 import { TERMINAL_CLOSED } from "../src/terminal.ts";
 import type { TerminalClientMessage } from "../src/terminal.ts";
 import { openAuthenticatedWebSocket } from "./runner.ts";
@@ -15,8 +15,9 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
     throw new Error("shell needs a terminal");
   }
   const address = new URL(`${url.replace(/^http/, "ws")}/agents/${agentId}/terminal`);
-  address.searchParams.set("cols", String(stdout.columns));
-  address.searchParams.set("rows", String(stdout.rows));
+  const { columns, rows } = stdout;
+  address.searchParams.set("cols", String(columns));
+  address.searchParams.set("rows", String(rows));
   const socket = openAuthenticatedWebSocket(address.href, token);
   socket.binaryType = "arraybuffer";
   const tell = (message: TerminalClientMessage) => {
@@ -33,6 +34,7 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
   const ping = setInterval(() => tell({ type: "ping" }), PING_MS);
   process.stderr.write("Starting the sandbox…\n");
   return new Promise((resolve) => {
+    let live = false;
     let finished = false;
     const finish = (code: number, reason?: string) => {
       if (finished) {
@@ -67,11 +69,19 @@ export function runShell(url: string, token: string, agentId: string): Promise<n
         stdout.write(bytes, () => tell({ type: "ack", bytes: bytes.byteLength }));
         return;
       }
-      const message: unknown = JSON.parse(data);
-      if (!isJsonObject(message)) {
+      let message;
+      try {
+        message = parseJsonObject(data);
+      } catch {
+        finish(1, "Invalid reply from the terminal.");
+        socket.close();
         return;
       }
-      if (message["type"] === "live") {
+      if (message["type"] === "live" && !live) {
+        live = true;
+        if (columns !== stdout.columns || rows !== stdout.rows) {
+          resize();
+        }
         stdin.setRawMode(true);
         stdin.on("data", type);
         stdin.resume();

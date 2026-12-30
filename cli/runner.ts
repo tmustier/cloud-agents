@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { RunnerControlMessage } from "../src/runner-protocol.ts";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,
@@ -78,11 +79,13 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
   }
   const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
   let stopping = false;
+  let cancelBackoff: (() => void) | undefined;
   let activeWs: WebSocket | undefined;
   let backoffMs = INITIAL_BACKOFF_MS;
 
   const stop = () => {
     stopping = true;
+    cancelBackoff?.();
     activeWs?.close(1000, "runner shutting down");
   };
   process.on("SIGINT", stop);
@@ -92,26 +95,38 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
     `[runner:${options.runnerId}] starting (cwd=${options.cwd}, capabilities=${capabilities.join(",")})`,
   );
 
-  while (!stopping) {
-    const connected = await connectOnce({
-      wsUrl,
-      piEnvBin,
-      capabilities,
-      options,
-      onSocket: (ws) => {
-        activeWs = ws;
-      },
-    });
-    activeWs = undefined;
-    if (stopping) {
-      return;
+  try {
+    while (!stopping) {
+      const connected = await connectOnce({
+        wsUrl,
+        piEnvBin,
+        capabilities,
+        options,
+        onSocket: (ws) => {
+          activeWs = ws;
+        },
+      });
+      activeWs = undefined;
+      if (stopping) {
+        return;
+      }
+      if (connected) {
+        backoffMs = INITIAL_BACKOFF_MS;
+      }
+      console.log(`[runner:${options.runnerId}] reconnecting in ${backoffMs}ms...`);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, backoffMs);
+        cancelBackoff = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      cancelBackoff = undefined;
+      backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
     }
-    if (connected) {
-      backoffMs = INITIAL_BACKOFF_MS;
-    }
-    console.log(`[runner:${options.runnerId}] reconnecting in ${backoffMs}ms...`);
-    await sleep(backoffMs);
-    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
   }
 }
 
@@ -172,7 +187,67 @@ async function connectOnce(input: {
       }, PING_INTERVAL_MS);
     });
 
+    const openSession = ({
+      sessionId,
+      cwd,
+      token,
+    }: Extract<RunnerControlMessage, { type: "open" }>) => {
+      if (sessions.has(sessionId)) {
+        return;
+      }
+      const notifyClosed = (reason: string) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "close", sessionId, reason }));
+        }
+      };
+      let child: ChildProcess;
+      try {
+        child = spawn(input.piEnvBin, ["serve", "--token", token], {
+          cwd: cwd ?? input.options.cwd,
+          stdio: ["pipe", "pipe", "pipe"],
+          env: process.env,
+        });
+      } catch {
+        notifyClosed("Could not start pi-env");
+        return;
+      }
+      sessions.set(sessionId, child);
+      const active = () => sessions.get(sessionId) === child && ws.readyState === WebSocket.OPEN;
+      const end = (reason: string) => {
+        if (sessions.get(sessionId) === child) {
+          sessions.delete(sessionId);
+          notifyClosed(reason);
+        }
+      };
+      child.once("spawn", () => {
+        if (active()) {
+          ws.send(JSON.stringify({ type: "opened", sessionId }));
+        }
+      });
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (active()) {
+          ws.send(encodeRunnerDataFrame(sessionId, chunk));
+        }
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        if (active()) {
+          ws.send(JSON.stringify({ type: "log", sessionId, line: chunk.toString("utf8") }));
+        }
+      });
+      child.on("close", (code) => end(`pi-env exited (${code ?? "signal"})`));
+      child.on("error", (err) => end(`pi-env error: ${err.message}`));
+      child.stdin?.on("error", (err) => {
+        if (sessions.get(sessionId) === child) {
+          end(`pi-env input error: ${err.message}`);
+          child.kill();
+        }
+      });
+    };
+
     ws.addEventListener("message", (event) => {
+      if (settled) {
+        return;
+      }
       if (typeof event.data === "string") {
         const msg = parseRunnerControlMessage(event.data);
         if (msg && "id" in msg) {
@@ -183,55 +258,7 @@ async function connectOnce(input: {
           return;
         }
         if (msg.type === "open") {
-          const cwd = msg.cwd ?? input.options.cwd;
-          const child = spawn(input.piEnvBin, ["serve", "--token", msg.token], {
-            cwd,
-            stdio: ["pipe", "pipe", "pipe"],
-            env: process.env,
-          });
-          sessions.set(msg.sessionId, child);
-          ws.send(JSON.stringify({ type: "opened", sessionId: msg.sessionId }));
-
-          child.stdout?.on("data", (chunk: Buffer) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(encodeRunnerDataFrame(msg.sessionId, new Uint8Array(chunk)));
-            }
-          });
-          child.stderr?.on("data", (chunk: Buffer) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: "log",
-                  sessionId: msg.sessionId,
-                  line: chunk.toString("utf8"),
-                }),
-              );
-            }
-          });
-          child.on("close", (code) => {
-            sessions.delete(msg.sessionId);
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: "close",
-                  sessionId: msg.sessionId,
-                  reason: `pi-env exited (${code ?? "signal"})`,
-                }),
-              );
-            }
-          });
-          child.on("error", (err) => {
-            sessions.delete(msg.sessionId);
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: "close",
-                  sessionId: msg.sessionId,
-                  reason: `pi-env error: ${err.message}`,
-                }),
-              );
-            }
-          });
+          openSession(msg);
           return;
         }
         if (msg.type === "close") {
@@ -294,10 +321,4 @@ function toUint8Array(value: unknown): Uint8Array | undefined {
     return new Uint8Array(value as ArrayBuffer);
   }
   return undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }

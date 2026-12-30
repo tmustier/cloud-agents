@@ -2,6 +2,8 @@
  * Adapted from badlogic/pi-roam-voice (MIT License).
  */
 
+import { HUMAN_RATE } from "./protocol.ts";
+
 export type BargeInPhase =
   | "inactive"
   | "listening"
@@ -214,7 +216,7 @@ export class BargeInDetector {
 /** Stateful box-filter resampler from microphone sample rate to 16 kHz mono PCM16. */
 export class Pcm16kResampler {
   #rest = new Float32Array(0);
-  #offset = 0;
+  #phase = 0;
   #rate = 0;
 
   push(input: Float32Array, rate: number): Int16Array {
@@ -222,17 +224,16 @@ export class Pcm16kResampler {
       this.reset();
       this.#rate = rate;
     }
-    const ratio = rate / 16_000;
     const samples = new Float32Array(this.#rest.length + input.length);
     samples.set(this.#rest);
     samples.set(input, this.#rest.length);
-    const length = Math.max(0, Math.floor((samples.length - this.#offset) / ratio));
+    const length = Math.max(0, Math.floor((samples.length * HUMAN_RATE - this.#phase) / rate));
     const output = new Int16Array(length);
     for (let index = 0; index < length; index++) {
-      const start = Math.floor(this.#offset + index * ratio);
+      const start = Math.floor((this.#phase + index * rate) / HUMAN_RATE);
       const end = Math.min(
         samples.length,
-        Math.max(start + 1, Math.floor(this.#offset + (index + 1) * ratio)),
+        Math.max(start + 1, Math.floor((this.#phase + (index + 1) * rate) / HUMAN_RATE)),
       );
       let sum = 0;
       for (let at = start; at < end; at++) {
@@ -241,15 +242,15 @@ export class Pcm16kResampler {
       const sample = Math.max(-1, Math.min(1, sum / (end - start)));
       output[index] = sample < 0 ? sample * 0x80_00 : sample * 0x7f_ff;
     }
-    const consumed = this.#offset + length * ratio;
-    const whole = Math.min(samples.length, Math.floor(consumed));
-    this.#offset = consumed - whole;
+    const consumed = this.#phase + length * rate;
+    const whole = Math.floor(consumed / HUMAN_RATE);
+    this.#phase = consumed % HUMAN_RATE;
     this.#rest = samples.slice(whole);
     return output;
   }
 
   reset(): void {
     this.#rest = new Float32Array(0);
-    this.#offset = 0;
+    this.#phase = 0;
   }
 }

@@ -206,10 +206,11 @@ const USAGE = `cloud-agents <command>
                                 Store Slack Bot token & signing secret for Slack front end + approval buttons
 `;
 
-async function main(argv: Array<string>): Promise<void> {
+export async function main(argv: Array<string>): Promise<void> {
   const [command, ...rest] = argv;
   switch (command) {
     case "config": {
+      checkArgs(rest, 2);
       const [url, token] = rest;
       if (!url || !token) {
         throw new Error("usage: cloud-agents config <url> <token>");
@@ -221,6 +222,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "whoami": {
+      checkArgs(rest);
       const me = await apiObject("GET", "/whoami");
       console.log(
         `${String(me["owner"])}\trole=${String(me["role"])}\tname=${String(me["displayName"])}\temail=${String(me["email"] ?? "-")}\tslack=${String(me["slackUserId"] ?? "-")}`,
@@ -228,6 +230,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "workspace": {
+      checkArgs(rest, 2);
       if (rest[0] === "sharing") {
         await api("PUT", "/workspace", { sharing: sharingOf(rest[1]) });
       } else if (rest[0] !== undefined) {
@@ -248,10 +251,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "projects": {
-      const repo = option(rest, "--repo");
-      const sharing = option(rest, "--sharing");
-      const newName = option(rest, "--name");
-      const [verb, name] = positional(rest);
+      const verb = rest[0];
       if (verb === undefined) {
         for (const project of await projects()) {
           console.log(
@@ -261,15 +261,20 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (verb === "rm") {
-        await api("DELETE", `/projects/${await projectId(need(name))}`);
+        const name = single(rest.slice(1));
+        await api("DELETE", `/projects/${await projectId(name)}`);
         console.log(`removed ${name}`);
         return;
       }
       if (verb !== "add" && verb !== "set") {
         throw new Error(USAGE);
       }
+      const repo = option(rest, "--repo");
+      const sharing = option(rest, "--sharing");
+      const newName = verb === "set" ? option(rest, "--name") : undefined;
+      const name = single(rest.slice(1));
       const change = {
-        ...(verb === "add" && { name: need(name) }),
+        ...(verb === "add" && { name }),
         ...(verb === "set" && newName !== undefined && { name: newName }),
         ...(repo !== undefined && { repo: repo === "none" ? null : repo }),
         ...(sharing !== undefined && {
@@ -279,7 +284,7 @@ async function main(argv: Array<string>): Promise<void> {
       const project =
         verb === "add"
           ? await apiObject("POST", "/projects", change)
-          : await apiObject("PUT", `/projects/${await projectId(need(name))}`, change);
+          : await apiObject("PUT", `/projects/${await projectId(name)}`, change);
       const changed = Array.isArray(project["changedAgents"]) ? project["changedAgents"].length : 0;
       console.log(
         `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}${changed > 0 ? `\t${changed} agent${changed === 1 ? "" : "s"} shared so now` : ""}`,
@@ -287,6 +292,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "mv": {
+      checkArgs(rest, 2);
       const to = need(rest[1]);
       const destination = to === "none" ? undefined : await findProject(to);
       const moved = await apiObject("POST", `/agents/${need(rest[0])}/project`, {
@@ -299,6 +305,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "share": {
+      checkArgs(rest, 2);
       const id = need(rest[0]);
       const shared = await apiObject("POST", `/agents/${id}/sharing`, {
         sharing: sharingOf(rest[1]),
@@ -313,7 +320,7 @@ async function main(argv: Array<string>): Promise<void> {
         const email = option(rest, "--email");
         const slackUserId = option(rest, "--slack");
         const admin = flag(rest, "--admin");
-        const owner = need(positional(rest)[1]);
+        const owner = single(rest.slice(1));
         const payload: CreateUserPayload = { owner };
         if (name) {
           payload.displayName = name;
@@ -334,11 +341,12 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "disable") {
-        const owner = need(rest[1]);
+        const owner = single(rest.slice(1));
         const updated = await apiObject("DELETE", `/users/${encodeURIComponent(owner)}`);
         console.log(`Disabled ${String(updated["owner"])}`);
         return;
       }
+      checkArgs(rest);
       for (const u of await apiArray("GET", "/users")) {
         const state = typeof u["disabledAt"] === "number" ? "disabled" : "active";
         console.log(
@@ -351,6 +359,7 @@ async function main(argv: Array<string>): Promise<void> {
       if (rest[0] === "create") {
         const owner = option(rest, "--owner");
         const label = option(rest, "--label");
+        checkArgs(rest, 1);
         const payload: CreateTokenPayload = {};
         if (owner) {
           payload.owner = owner;
@@ -368,12 +377,13 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "revoke") {
-        const id = need(rest[1]);
+        const id = single(rest.slice(1));
         await apiObject("DELETE", `/tokens/${encodeURIComponent(id)}`);
         console.log(`Revoked token ${id}`);
         return;
       }
       const owner = option(rest, "--owner");
+      checkArgs(rest);
       const query = owner ? `?owner=${encodeURIComponent(owner)}` : "";
       for (const t of await apiArray("GET", `/tokens${query}`)) {
         const state = typeof t["revokedAt"] === "number" ? "revoked" : "active";
@@ -387,16 +397,15 @@ async function main(argv: Array<string>): Promise<void> {
       }
       return;
     }
-    case "login":
-      await login(apiObject, need(rest[0]), rest.includes("--link") ? "browser" : undefined);
+    case "login": {
+      const link = flag(rest, "--link");
+      await login(apiObject, single(rest), link ? "browser" : undefined);
       return;
+    }
     case "creds": {
       if (rest[0] === "push") {
-        const provider = rest[1];
-        if (!provider) {
-          throw new Error("usage: cloud-agents creds push <provider> [--from <auth.json>]");
-        }
         const from = option(rest, "--from") ?? join(CONFIG_DIR, "auth.json");
+        const provider = single(rest.slice(1));
         const parsed: unknown = JSON.parse(readFileSync(from, "utf8"));
         if (!isJsonObject(parsed)) {
           throw new Error(`Invalid auth file ${from}`);
@@ -410,14 +419,15 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "rm") {
-        const provider = need(rest[1]);
+        const provider = single(rest.slice(1));
         await api("DELETE", `/credentials/${provider}`);
         console.log(`Deleted ${provider}`);
         return;
       }
       if (rest[0] === "key") {
-        const provider = need(rest[1]);
-        const key = await readSecretValue(provider, option(rest, "--value-cmd"));
+        const command = option(rest, "--value-cmd");
+        const provider = single(rest.slice(1));
+        const key = await readSecretValue(provider, command);
         if (key === undefined) {
           throw new Error(`No value given for ${provider}`);
         }
@@ -426,12 +436,14 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "github") {
+        checkArgs(rest, 1);
         const { execFileSync } = await import("node:child_process");
         const key = execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
         await api("PUT", "/credentials/github", { type: "api_key", key });
         console.log("Uploaded github (api_key)");
         return;
       }
+      checkArgs(rest);
       const rows = await apiArray("GET", "/credentials");
       for (const c of rows) {
         const expiry =
@@ -450,10 +462,12 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     case "instructions": {
       if (rest[0] === "push") {
-        await api("PUT", "/instructions", { text: readFileSync(need(rest[1]), "utf8") });
-        console.log(`${new Date().toISOString()} Stored ${need(rest[1])}`);
+        const file = single(rest.slice(1));
+        await api("PUT", "/instructions", { text: readFileSync(file, "utf8") });
+        console.log(`${new Date().toISOString()} Stored ${file}`);
         return;
       }
+      checkArgs(rest);
       const kept = await apiObject("GET", "/instructions");
       for (const part of ["shared", "personal"]) {
         console.log(`--- ${part}\n${String(kept[part] ?? "(none)").trim()}\n`);
@@ -475,8 +489,8 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "add" && !(rest[2] ?? "").startsWith("https:")) {
-        const service = need(rest[1]);
         const account = option(rest, "--account");
+        const service = single(rest.slice(1));
         const slug = account?.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
         const id = slug === undefined ? service : `${service}-${slug}`;
         await apiObject("PUT", `/connectors/${id}`, { service, ...optional("account", account) });
@@ -484,17 +498,22 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "add") {
+        const auth = option(rest, "--auth");
+        const access = option(rest, "--access");
+        const description = option(rest, "--description");
+        checkArgs(rest, 3);
         const added = await apiObject("PUT", `/connectors/${need(rest[1])}`, {
           url: need(rest[2]),
-          ...optional("auth", option(rest, "--auth")),
-          ...optional("access", option(rest, "--access")),
-          ...optional("description", option(rest, "--description")),
+          ...optional("auth", auth),
+          ...optional("access", access),
+          ...optional("description", description),
         });
         console.log(
           `Added ${String(added["id"])} (${String(added["access"])}). Connect it: cloud-agents connect ${String(added["id"])}`,
         );
         return;
       }
+      checkArgs(rest);
       for (const c of await apiArray("GET", "/connectors")) {
         const failure = typeof c["error"] === "string" ? `\t${c["error"]}` : "";
         const authSuffix = typeof c["authUrl"] === "string" ? `\tsign in: ${c["authUrl"]}` : "";
@@ -505,7 +524,9 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "approvals": {
-      const rows = await apiArray("GET", `/approvals${flag(rest, "--all") ? "?all=1" : ""}`);
+      const all = flag(rest, "--all");
+      checkArgs(rest);
+      const rows = await apiArray("GET", `/approvals${all ? "?all=1" : ""}`);
       if (rows.length === 0) {
         console.log("Nothing waiting.");
       }
@@ -535,6 +556,7 @@ async function main(argv: Array<string>): Promise<void> {
     case "approve":
     case "refuse": {
       const [call, ...reason] = rest;
+      checkArgs(command === "approve" ? rest : rest.slice(0, 1), 1);
       const [key, agentId, taskId, ...extra] = need(call).split("/");
       if (extra.length || (agentId !== undefined && (!agentId || !taskId))) {
         throw new Error("Copy key/agent/task from cloud-agents approvals");
@@ -551,6 +573,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "connector-tools": {
+      checkArgs(rest);
       const tools = await api("GET", "/connectors/tools");
       if (Array.isArray(tools)) {
         for (const t of tools) {
@@ -561,12 +584,16 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "connect": {
       const keyCommand = option(rest, "--key-cmd");
-      const id = need(rest[0]);
       const appId = option(rest, "--app-id");
+      const appSecret = option(rest, "--app-secret-cmd");
+      const id = single(rest);
+      if (Boolean(appId) !== Boolean(appSecret)) {
+        throw new Error("Use --app-id and --app-secret-cmd together");
+      }
       const result = await apiObject("POST", `/connectors/${id}`, {
         ...(keyCommand && { key: await printed(keyCommand) }),
         ...(appId && {
-          app: { id: appId, secret: await printed(need(option(rest, "--app-secret-cmd"))) },
+          app: { id: appId, secret: await printed(need(appSecret)) },
         }),
       });
       if (isJsonObject(result["needsApp"])) {
@@ -584,6 +611,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "accounts": {
+      checkArgs(rest, rest[1] === "add" ? 2 : 1);
       const path = `/connectors/${need(rest[0])}/accounts`;
       if (rest[1] === "add") {
         console.log(`Sign in: ${String((await apiObject("POST", path))["authUrl"])}`);
@@ -597,7 +625,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "disconnect": {
-      const id = need(rest[0]);
+      const id = single(rest);
       const result = await apiObject("DELETE", `/connectors/${id}`);
       console.log(`${id}: ${result["removed"] === true ? "removed" : "was not connected"}`);
       return;
@@ -681,6 +709,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "profiles": {
+      checkArgs(rest, rest[0] === "list" ? 1 : 2);
       if (rest[0] === "create") {
         console.log((await apiObject("POST", "/profiles", { name: need(rest[1]) }))["name"]);
       } else if (rest[0] === "delete") {
@@ -697,8 +726,10 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "profile": {
+      const none = flag(rest, "--none");
+      checkArgs(rest, none ? 1 : 2);
       const path = `/agents/${encodeURIComponent(need(rest[0]))}/profile`;
-      const profile = rest[1] === "--none" ? null : rest[1];
+      const profile = none ? null : rest[1];
       const current = await (profile === undefined
         ? apiObject("GET", path)
         : apiObject("PUT", path, { profile }));
@@ -706,6 +737,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "network": {
+      checkArgs(rest, 2);
       const path = `/agents/${encodeURIComponent(need(rest[0]))}/network`;
       const route = rest[1];
       console.log(
@@ -720,7 +752,7 @@ async function main(argv: Array<string>): Promise<void> {
         const name = option(rest, "--name");
         const cwd = option(rest, "--cwd");
         const save = flag(rest, "--save");
-        const id = need(positional(rest)[1]);
+        const id = single(rest.slice(1));
         const payload: RegisterRunnerPayload = { id };
         if (name) {
           payload.name = name;
@@ -756,11 +788,12 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       if (rest[0] === "revoke") {
-        const id = need(rest[1]);
+        const id = single(rest.slice(1));
         await apiObject("DELETE", `/runners/${encodeURIComponent(id)}`);
         console.log(`Revoked runner ${id}`);
         return;
       }
+      checkArgs(rest);
       const rows = await apiArray("GET", "/runners");
       if (rows.length === 0) {
         console.log("No runners paired.");
@@ -790,7 +823,8 @@ async function main(argv: Array<string>): Promise<void> {
       }
       const tokenOpt = option(rest, "--token");
       const cwdOpt = option(rest, "--cwd");
-      const id = need(positional(rest)[1]);
+      const shareNetwork = flag(rest, "--share-network");
+      const id = single(rest.slice(1));
       const savedPath = join(RUNNERS_DIR, `${id}.json`);
       let workerUrl = process.env["CLOUD_AGENTS_URL"];
       let token = tokenOpt ?? process.env["CLOUD_AGENTS_RUNNER_TOKEN"];
@@ -820,7 +854,7 @@ async function main(argv: Array<string>): Promise<void> {
       await runOutboundRunner({
         workerUrl,
         runnerId: id,
-        shareNetwork: flag(rest, "--share-network"),
+        shareNetwork,
         token,
         cwd: cwd ?? process.cwd(),
       });
@@ -834,6 +868,7 @@ async function main(argv: Array<string>): Promise<void> {
         ...(flag(rest, "--all") ? ["all=1"] : []),
         ...(flag(rest, "--shared") ? ["shared=1"] : []),
       ];
+      checkArgs(rest);
       const rows = (
         await apiArray("GET", `/agents${asked.length > 0 ? "?" : ""}${asked.join("&")}`)
       ).map(toCliAgentRecord);
@@ -858,10 +893,10 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "status":
-      console.log(JSON.stringify(await api("GET", `/agents/${need(rest[0])}`), null, 2));
+      console.log(JSON.stringify(await api("GET", `/agents/${single(rest)}`), null, 2));
       return;
     case "log": {
-      for (const line of await apiArray("GET", `/agents/${need(rest[0])}/transcript`)) {
+      for (const line of await apiArray("GET", `/agents/${single(rest)}/transcript`)) {
         const at = typeof line["at"] === "number" ? ` ${new Date(line["at"]).toISOString()}` : "";
         console.log(`\n[${String(line["role"])}${at}]\n${String(line["text"])}`);
       }
@@ -869,7 +904,7 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "shell": {
       const { url, token } = loadConfig();
-      return process.exit(await runShell(url, token, need(rest[0])));
+      return process.exit(await runShell(url, token, single(rest)));
     }
     case "sql": {
       const query = rest.join(" ");
@@ -886,7 +921,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "diff": {
-      const changes = await apiObject("GET", `/agents/${need(rest[0])}/changes`);
+      const changes = await apiObject("GET", `/agents/${single(rest)}/changes`);
       if (changes["state"] === "none" || changes["state"] === "runner") {
         console.log(
           changes["state"] === "none"
@@ -951,20 +986,20 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "wait":
+      checkArgs(rest, 2);
       await waitFor(need(rest[0]), need(rest[1]));
       return;
     case "abort":
-      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/abort`)));
+      console.log(JSON.stringify(await api("POST", `/agents/${single(rest)}/abort`)));
       return;
     case "stop": {
       const tree = flag(rest, "--tree");
-      const [id] = positional(rest);
-      console.log(JSON.stringify(await api("POST", `/agents/${need(id)}/stop`, { tree })));
+      console.log(JSON.stringify(await api("POST", `/agents/${single(rest)}/stop`, { tree })));
       return;
     }
     case "watches": {
       const stop = option(rest, "--stop");
-      const path = `/agents/${need(positional(rest)[0])}/watches`;
+      const path = `/agents/${single(rest)}/watches`;
       if (stop !== undefined) {
         console.log(JSON.stringify(await api("POST", path, { stop })));
         return;
@@ -979,7 +1014,10 @@ async function main(argv: Array<string>): Promise<void> {
         const schedule = option(rest, `--${name}`);
         return schedule === undefined ? [] : [[name, schedule] as const];
       });
-      const path = `/agents/${need(positional(rest)[0])}/schedules`;
+      if (asked.length > 1) {
+        throw new Error("Choose one of --stop, --run, --pause or --resume");
+      }
+      const path = `/agents/${single(rest)}/schedules`;
       const answer =
         asked.length === 0
           ? await api("GET", path)
@@ -988,6 +1026,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "setups": {
+      checkArgs(rest, rest[0] === "rm" ? 2 : 0);
       const answer =
         rest[0] === "rm"
           ? await api("DELETE", `/setups/${need(rest[1])}`)
@@ -997,15 +1036,15 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "archive":
     case "restore":
-      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/${command}`)));
+      console.log(JSON.stringify(await api("POST", `/agents/${single(rest)}/${command}`)));
       return;
     case "checkpoint-sandbox":
       console.log(
-        JSON.stringify(await api("POST", `/agents/${need(rest[0])}/checkpoint-sandbox`), null, 2),
+        JSON.stringify(await api("POST", `/agents/${single(rest)}/checkpoint-sandbox`), null, 2),
       );
       return;
     case "test-copy-login": {
-      const worker = need(rest[0]);
+      const worker = single(rest);
       const file = `.test-copy-${worker.replace(/^cloud-agents-test-/, "")}.env`;
       const token = /^API_TOKEN=(.+)$/m.exec(readFileSync(file, "utf8"))?.[1];
       console.log(
@@ -1015,15 +1054,16 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "use-previous-backup":
       console.log(
-        JSON.stringify(await api("POST", `/agents/${need(rest[0])}/use-previous-backup`), null, 2),
+        JSON.stringify(await api("POST", `/agents/${single(rest)}/use-previous-backup`), null, 2),
       );
       return;
     case "stop-sandbox":
-      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/stop-sandbox`)));
+      console.log(JSON.stringify(await api("POST", `/agents/${single(rest)}/stop-sandbox`)));
       return;
     case "egress": {
       const limit = option(rest, "--limit") ?? "100";
-      const [agentId] = positional(rest);
+      checkArgs(rest, 1);
+      const [agentId] = rest;
       const path =
         agentId !== undefined
           ? `/agents/${agentId}/egress?limit=${encodeURIComponent(limit)}`
@@ -1048,6 +1088,7 @@ async function main(argv: Array<string>): Promise<void> {
     case "slack-config": {
       const botToken = option(rest, "--bot-token");
       const signingSecret = option(rest, "--signing-secret");
+      checkArgs(rest);
       if (!botToken && !signingSecret) {
         throw new Error(
           "usage: cloud-agents slack-config --bot-token <xoxb-...> --signing-secret <hex>",
@@ -1067,6 +1108,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "files": {
+      checkArgs(rest);
       const rows = await apiArray("GET", "/files");
       if (rows.length === 0) {
         console.log("No files.");
@@ -1084,6 +1126,7 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "download": {
+      checkArgs(rest, 2);
       const [fileId, outPath] = rest;
       const config = loadConfig();
       const response = await fetch(`${config.url}/files/${need(fileId)}`, {
@@ -1128,15 +1171,19 @@ async function addressNamed(name: string): Promise<string> {
 }
 
 async function detailsCommand(args: Array<string>): Promise<void> {
-  const isDefault = flag(args, "--default");
+  const isAddress = args[0] === "address";
+  const isDefault = isAddress && flag(args, "--default");
   const parts: Record<string, string> = {};
-  for (const part of Object.keys(ADDRESS_PARTS)) {
-    const value = option(args, `--${part}`);
-    if (value !== undefined) {
-      parts[part] = value;
+  if (isAddress) {
+    for (const part of Object.keys(ADDRESS_PARTS)) {
+      const value = option(args, `--${part}`);
+      if (value !== undefined) {
+        parts[part] = value;
+      }
     }
   }
-  const [action, name, ...others] = args;
+  checkArgs(args, 2);
+  const [action, name] = args;
   let change: JsonObject | undefined;
   if (action === "phone" || action === "email") {
     change = { [action]: need(name) };
@@ -1169,9 +1216,6 @@ async function detailsCommand(args: Array<string>): Promise<void> {
   } else if (action !== undefined) {
     throw new Error("usage: cloud-agents details [phone|email|address|rm ...]");
   }
-  if (others.length > 0) {
-    throw new Error(`Put quotes around a value with spaces: ${[name, ...others].join(" ")}`);
-  }
   const details =
     change === undefined
       ? await apiObject("GET", "/details")
@@ -1189,20 +1233,10 @@ async function detailsCommand(args: Array<string>): Promise<void> {
 
 async function secretsCommand(args: Array<string>): Promise<void> {
   const repos = repeatedOption(args, "--repo");
-  const command = option(args, "--value-cmd");
-  const hosts = repeatedOption(args, "--host");
-  const header = option(args, "--header");
-  const basicUser = option(args, "--basic");
-  const isEnv = flag(args, "--env");
-  const isCard = flag(args, "--card");
-  const isText = flag(args, "--typed");
-  const isApprove = flag(args, "--approve");
-  const isNoApprove = flag(args, "--no-approve");
-  const billing = option(args, "--billing");
   if (repos.some((repo) => repo.trim() === "")) {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
   }
-  const [action, name] = args;
+  const action = args[0];
   const query =
     repos.length === 0
       ? ""
@@ -1218,19 +1252,27 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     return;
   }
   if (action === "rm") {
-    if (args.length > 2) {
-      throw new Error("usage: cloud-agents secrets rm <NAME> [--repo owner/name]...");
-    }
-    await api("DELETE", `/secrets/${encodeURIComponent(need(name))}${query}`);
+    const name = single(args.slice(1));
+    await api("DELETE", `/secrets/${encodeURIComponent(name)}${query}`);
     console.log(`Deleted ${name}`);
     return;
   }
+  const command = option(args, "--value-cmd");
+  const hosts = repeatedOption(args, "--host");
+  const header = option(args, "--header");
+  const basicUser = option(args, "--basic");
+  const isEnv = flag(args, "--env");
+  const isCard = flag(args, "--card");
+  const isText = flag(args, "--typed");
+  const isApprove = flag(args, "--approve");
+  const isNoApprove = flag(args, "--no-approve");
+  const billing = option(args, "--billing");
+  const name = single(args.slice(1));
   const isProxy = hosts.length > 0;
   const isTyped = isCard || isText;
   if (
     action !== "set" ||
-    name === undefined ||
-    args.length > 2 ||
+    (header !== undefined && basicUser !== undefined) ||
     [isEnv, isProxy, isCard, isText].filter(Boolean).length > 1 ||
     (!isProxy && (header !== undefined || basicUser !== undefined)) ||
     (!isCard && billing !== undefined) ||
@@ -1274,6 +1316,7 @@ function describeSecret(secret: JsonObject): string {
 
 async function jobsCommand(args: Array<string>): Promise<void> {
   const [action, target, runId] = args;
+  checkArgs(args, action === "log" ? 3 : action === "watches" ? 1 : 2);
   if (action === undefined) {
     for (const job of await apiArray("GET", "/jobs")) {
       console.log(describeJob(job));
@@ -1523,7 +1566,7 @@ function option(args: Array<string>, name: string): string | undefined {
     return undefined;
   }
   const value = args[index + 1];
-  if (value === undefined) {
+  if (value === undefined || value.startsWith("--")) {
     throw new Error(`${name} needs a value`);
   }
   args.splice(index, 2);
@@ -1550,8 +1593,16 @@ function flag(args: Array<string>, name: string): boolean {
   return true;
 }
 
-function positional(args: Array<string>): Array<string> {
-  return args.filter((arg) => !arg.startsWith("--"));
+function checkArgs(args: Array<string>, max = 0): void {
+  checkOptions(args.filter((arg) => arg.startsWith("--")));
+  if (args.length > max) {
+    throw new Error("Unexpected argument. Put quotes around a value with spaces.");
+  }
+}
+
+function single(args: Array<string>): string {
+  checkArgs(args, 1);
+  return need(args[0]);
 }
 
 function toCliAgentRecord(row: JsonObject): AgentRecord {
@@ -1649,9 +1700,11 @@ async function printed(shellCommand: string): Promise<string> {
   return execSync(shellCommand, { encoding: "utf8" }).trim();
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error: unknown) {
-  console.error(formatError(error));
-  process.exit(1);
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error: unknown) {
+    console.error(formatError(error));
+    process.exit(1);
+  }
 }

@@ -437,7 +437,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(startWith("e2b")).rejects.toThrow("answered 400");
     await expect(pick("sailbox")).rejects.toThrow("answered 400");
     await expect(startWith("sailbox")).rejects.toThrow("answered 400");
-    await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    const saved = await worker.api("PUT", "/credentials/e2b", { type: "api_key", key: "example" });
+    const listedKey = (await rows("/credentials")).find((key) => key["provider"] === "e2b");
+    expect(listedKey).toEqual({ provider: "e2b", type: "api_key", updatedAt: expect.any(Number) });
+    expect(saved.json).toEqual({ ok: true, credential: listedKey });
     expect((await pick("e2b")).json).toEqual({ provider: "e2b", hasKey: true });
     await expect(startWith("e2b", { network: "on" })).rejects.toThrow("answered 400");
     await worker.api("PUT", "/credentials/sailbox", { type: "api_key", key: "sample" });
@@ -449,6 +452,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(startWith("sailbox", { network: "on" })).rejects.toThrow("answered 400");
     expect(await listed()).toEqual([]);
     expect((await startWith("cloudflare")).json).toMatchObject({ sandboxProvider: "cloudflare" });
+  });
+
+  it("lets an owner's agent read, start, reschedule and stop its trial without changing the default", async () => {
+    const state = async (args: { until?: string | null }, expected: string, error = false) => {
+      const id = await start(`/sandbox_trial ${JSON.stringify(args)}`, {
+        sandboxProvider: "cloudflare",
+      });
+      await says(id, error ? "tool error" : "tool result", expected);
+    };
+    const off = JSON.stringify({ active: false, until: null });
+    const until = Date.now() + 120_000;
+    const iso = new Date(until).toISOString();
+    await state({}, off);
+    await state({ until: iso }, "Add an E2B API key", true);
+    for (const provider of ["e2b", "sailbox"]) {
+      await worker.api("PUT", `/credentials/${provider}`, { type: "api_key", key: "fixture" });
+    }
+    await state({ until: iso }, JSON.stringify({ active: true, until: iso }));
+    await state({ until: "2020-01-01T00:00:00Z" }, "future", true);
+    await state({}, JSON.stringify({ active: true, until: iso }));
+    const later = new Date(until + 60_000).toISOString();
+    await state({ until: later }, JSON.stringify({ active: true, until: later }));
+    expect((await worker.api("GET", "/sandbox-provider")).json).toMatchObject({
+      provider: "cloudflare",
+      trialUntil: Date.parse(later),
+    });
+    expect((await worker.api("GET", `/agents/${await start("hello")}`)).json).toHaveProperty(
+      "sandboxTrial",
+    );
+    await state({ until: null }, off);
+    await state({}, off);
+    expect((await worker.api("GET", `/agents/${await start("hello")}`)).json).not.toHaveProperty(
+      "sandboxTrial",
+    );
   });
 
   it("assigns a trial agent once, turns off future draws and moves a skill request to Cloudflare", async () => {
@@ -4020,7 +4057,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(first).toMatchObject({ state: "waiting", code: { text: "OFF-LINE" } });
       const id = isJsonObject(first) ? String(first["id"]) : "";
       await vi.waitFor(async () => {
-        expect((await worker.api("GET", `/logins/${id}`)).json).toMatchObject({ state: "done" });
+        expect((await worker.api("GET", `/logins/${id}`)).json).toMatchObject({
+          state: "done",
+          row: { provider, signedIn: { provider, type: "oauth" } },
+        });
       }, WAIT);
     };
     expect(await offered("xai")).toEqual([]);
@@ -4067,7 +4107,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       "House answered 401 when asked for its models.",
     );
     expect(await offered("custom-house")).toEqual([]);
-    await worker.api("POST", "/providers", { ...own, api, key: "offline-key" });
+    const { json: custom } = await worker.api("POST", "/providers", {
+      ...own,
+      api,
+      key: "offline-key",
+    });
+    expect(custom).toMatchObject({
+      row: { provider: "custom-house", isCustom: true, signedIn: { type: "api_key" } },
+    });
+    expect(JSON.stringify(custom)).not.toContain("offline-key");
     await expect(
       worker.api("POST", "/providers", { ...own, api, key: "offline-key" }),
     ).rejects.toThrow("There is already a provider called House.");
@@ -4096,7 +4144,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       for (const answer of answers) {
         ({ json } = await worker.api("POST", `/logins/${id}`, { answer }));
       }
-      expect(json).toMatchObject({ state: "done" });
+      expect(json).toMatchObject({
+        state: "done",
+        row: { provider, signedIn: { provider, type: "api_key" } },
+      });
     };
     await addKey("azure", "offline-key", "house", "gpt-6.2-sol=our-sol");
     await says(

@@ -32,7 +32,7 @@ export function Days({
   const { columns, most } = useMemo(() => {
     const byDay = Map.groupBy(rows, ({ day }) => day);
     const sum = (of: ReadonlyArray<Spent>) => of.reduce((all, { cost }) => all + cost, 0);
-    const totals = new Map(Array.from(byDay, ([day, own]) => [day, Math.max(0, sum(own))]));
+    const totals = new Map(Array.from(byDay, ([day, own]) => [day, sum(own)]));
     const most = Math.max(...totals.values(), 0);
     const columns = days.map((day) => {
       const own = byDay.get(day) ?? [];
@@ -98,7 +98,7 @@ export function Days({
             >
               <span
                 className="column"
-                style={{ blockSize: `${most === 0 ? 0 : (total / most) * 100}%` }}
+                style={{ blockSize: `${most === 0 ? 0 : (Math.max(0, total) / most) * 100}%` }}
               >
                 {parts.length === 0 ? (
                   <span style={{ blockSize: "100%" }} />

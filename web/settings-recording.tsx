@@ -13,18 +13,18 @@ const SWITCH = [
 
 /** Turns on or off what `recorder.ts` keeps of how the page ran. */
 export function RecordingSettings({ workspace }: { workspace: Workspace }) {
-  const { problem, run } = useAction();
+  const { problem, run, pending } = useAction();
   const set = (isOn: boolean) =>
     void run(async () => {
-      await api.setRecordsUse(isOn);
-      answers.workspace.change((now) => ({ ...now, me: { ...now.me, recordsUse: isOn } }));
+      const { on } = await api.setRecordsUse(isOn);
+      answers.workspace.change((now) => ({ ...now, me: { ...now.me, recordsUse: on } }));
     });
   return (
     <Group
       label="Record how the app runs"
       note="On all your devices. Your agents can read it for 30 days to find out why the app misbehaved: taps, the keyboard, slow moments and errors. Never what you write."
     >
-      <div className="item-head">
+      <div className="item-head" inert={pending}>
         <span className="what">Record how the app runs</span>
         <Choices
           label="Record how the app runs"

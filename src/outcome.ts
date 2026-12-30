@@ -1,3 +1,4 @@
+import { head, tail } from "./clip.ts";
 import { withoutLeadingMarks, withoutMarks } from "./image-marks";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -161,7 +162,7 @@ replies: up to ${MAX_REPLIES} short messages the owner would likely send next, i
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
 
 export function automaticName(task: string): string {
-  return withoutMarks(task.replace(/\n\n<user_voice_transcript>[^]*/, "")).slice(0, AUTOMATIC_NAME);
+  return head(withoutMarks(task.replace(/\n\n<user_voice_transcript>[^]*/, "")), AUTOMATIC_NAME);
 }
 
 /** Whether an agent still has the name it was started with, which nobody chose. */
@@ -172,7 +173,7 @@ export const isUnnamed = ({ name, task }: Pick<AgentRecord, "name" | "task">): b
 const quoted = (text: string) => text.replaceAll("<", "&lt;");
 
 const firstMessage = (text: string) =>
-  `<first_message>\n${quoted(text.slice(0, MAX_JUDGED))}\n</first_message>`;
+  `<first_message>\n${quoted(head(text, MAX_JUDGED))}\n</first_message>`;
 
 /** What a model gets to name an agent as it starts. Undefined when `first` is only files, which it doesn't see. */
 export function nameContext(first: string): Context | undefined {
@@ -193,8 +194,8 @@ export function judgeContext(
 ): Context {
   const text = [
     ...(first === undefined ? [] : [firstMessage(first)]),
-    `<last_message>\n${quoted(asked.slice(0, MAX_JUDGED))}\n</last_message>`,
-    `<answer>\n${quoted(answer.slice(-MAX_JUDGED))}\n</answer>`,
+    `<last_message>\n${quoted(head(asked, MAX_JUDGED))}\n</last_message>`,
+    `<answer>\n${quoted(tail(answer, MAX_JUDGED))}\n</answer>`,
     ...(open?.line === undefined
       ? []
       : [`<open_question>\n${quoted(open.line)}\n</open_question>`]),
@@ -216,7 +217,7 @@ function oneLine(value: unknown, most: number): string | undefined {
   if (line === "") {
     return undefined;
   }
-  return line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line;
+  return line.length > most ? `${head(line, most - 1).trimEnd()}…` : line;
 }
 
 export function textOf(message: Pick<AssistantMessage, "content">): string {
@@ -447,8 +448,8 @@ status: one line of at most 12 words and ${MAX_LINE} characters, no full stop. I
 
 export function refreshStatusContext(previous: string, update: string): Context {
   const text = [
-    `<previous_status>\n${quoted(previous.slice(0, MAX_LINE))}\n</previous_status>`,
-    `<update>\n${quoted(update.slice(0, MAX_JUDGED))}\n</update>`,
+    `<previous_status>\n${quoted(head(previous, MAX_LINE))}\n</previous_status>`,
+    `<update>\n${quoted(head(update, MAX_JUDGED))}\n</update>`,
   ].join("\n\n");
   return {
     systemPrompt: REFRESH_STATUS,
@@ -608,7 +609,7 @@ export function outcomeAlert(
   answer: string,
   asks: ReadonlyArray<Ask> = [],
 ): string {
-  const told = answer.length > MAX_TOLD ? `… ${answer.slice(-MAX_TOLD)}` : answer;
+  const told = answer.length > MAX_TOLD ? `… ${tail(answer, MAX_TOLD)}` : answer;
   const isSaid = line === undefined || asks.length > 0 || told.includes(line);
   return [isSaid ? "" : `**${line}**`, asksText(asks), told]
     .filter((part) => part !== "")

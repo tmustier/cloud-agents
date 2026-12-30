@@ -31,8 +31,8 @@ export function askLater(agent: Asked["agent"], onDone?: () => void): void {
 }
 
 /** Only irreversible side effects need a choice; a plain archive already has Undo. */
-export function useAskArchive(refresh: () => Promise<void>) {
-  const archive = useArchive(refresh);
+export function useAskArchive() {
+  const archive = useArchive();
   return useCallback(
     (plans: ReadonlyArray<ArchivePlan>, onDone?: () => void) => {
       const [agent] = plans;
@@ -50,7 +50,7 @@ export function useAskArchive(refresh: () => Promise<void>) {
   );
 }
 
-export function LaterDialog({ refresh }: { refresh: () => Promise<void> }) {
+export function LaterDialog() {
   const open = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
@@ -62,9 +62,9 @@ export function LaterDialog({ refresh }: { refresh: () => Promise<void> }) {
     ? null
     : createPortal(
         open.archive !== undefined ? (
-          <Ending key={open.agent.id} plans={open.archive} onDone={open.onDone} refresh={refresh} />
+          <Ending key={open.agent.id} plans={open.archive} onDone={open.onDone} />
         ) : (
-          <Choices key={open.agent.id} asked={open} refresh={refresh} />
+          <Choices key={open.agent.id} asked={open} />
         ),
         document.body,
       );
@@ -95,17 +95,9 @@ function Sheet({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Ending({
-  plans,
-  onDone,
-  refresh,
-}: {
-  plans: ReadonlyArray<ArchivePlan>;
-  onDone: Asked["onDone"];
-  refresh: () => Promise<void>;
-}) {
-  const archive = useArchive(refresh);
-  const putOff = usePutOff(refresh);
+function Ending({ plans, onDone }: { plans: ReadonlyArray<ArchivePlan>; onDone: Asked["onDone"] }) {
+  const archive = useArchive();
+  const putOff = usePutOff();
   const [first] = plans;
   if (first === undefined) {
     return null;
@@ -152,14 +144,8 @@ function Ending({
   );
 }
 
-function Choices({
-  asked: { agent, onDone },
-  refresh,
-}: {
-  asked: Asked;
-  refresh: () => Promise<void>;
-}) {
-  const putOff = usePutOff(refresh);
+function Choices({ asked: { agent, onDone } }: { asked: Asked }) {
+  const putOff = usePutOff();
   const [now] = useState(Date.now);
   const choices = untilChoices(now);
   const [own, setOwn] = useState<string>();

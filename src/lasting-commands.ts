@@ -187,9 +187,9 @@ export function withLastingCommands(
       ...tool,
       replay: "safe",
       execute: async (args, api, context) => {
-        const earlier = await api.memo<string>("command", context);
-        const id = earlier ?? (await api.memo("command", crypto.randomUUID(), context));
-        const env = envFor({ id, isRestarted: earlier !== undefined });
+        const candidate = crypto.randomUUID();
+        const id = await api.memo("command", candidate, context);
+        const env = envFor({ id, isRestarted: id !== candidate });
         let failed = true;
         try {
           const result = await tool.execute(args, { ...api, env }, context);

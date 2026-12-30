@@ -49,8 +49,18 @@ export function paragraphAt(boxes: ReadonlyArray<Box>, index: number) {
       return false;
     }
     const height = heightOf(before);
-    const isShort = right - before.right > Math.max(height * 4, (right - left) * 0.15);
-    const isIndented = next.left - left > height && before.left - left <= height;
+    let lineLeft = before.left;
+    let lineRight = before.right;
+    for (let i = at - 1; i >= first; i -= 1) {
+      const span = boxes[i];
+      if (span === undefined || !isOnLine(before, span)) {
+        break;
+      }
+      lineLeft = Math.min(lineLeft, span.left);
+      lineRight = Math.max(lineRight, span.right);
+    }
+    const isShort = right - lineRight > Math.max(height * 4, (right - left) * 0.15);
+    const isIndented = next.left - left > height && lineLeft - left <= height;
     return isShort || isIndented;
   };
   let start = index;

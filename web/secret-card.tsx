@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentAsk, AskedSecret } from "../clients/pi-roam/agent-row.ts";
 import { savedAs } from "./answered.ts";
+import { saveSecret } from "./answers.ts";
 import { api } from "./api.ts";
 import type { SecretRow } from "./api.ts";
 import { AskCard } from "./ask-card.tsx";
@@ -42,7 +43,7 @@ export function SecretCard(props: AskCardOf<SecretAsk>) {
             save={async (name, repos, of) => {
               const all = JSON.stringify([name, repos, of]);
               if (saved.current !== all) {
-                await api.setSecret(name, repos, {
+                await saveSecret(name, repos, {
                   ...of,
                   ...(saved.current !== undefined && { createOnly: undefined }),
                 });

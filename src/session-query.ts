@@ -1,3 +1,4 @@
+import { head } from "./clip.ts";
 import { isJsonObject } from "./parse.ts";
 
 // agent-default (not a user rule): 2026-12-26 — rows one query answers with.
@@ -50,10 +51,23 @@ export function asTable({ columns, rows, truncated }: QueryResult, maxCell = Inf
         : String(value)
             .replaceAll("\t", " ")
             .replaceAll("\n", String.raw`\n`);
-    return text.length > maxCell ? `${text.slice(0, maxCell)}…` : text;
+    return text.length > maxCell ? `${head(text, maxCell)}…` : text;
   };
   const lines = [columns.join("\t"), ...rows.map((row) => row.map(cell).join("\t"))];
   return `${lines.join("\n")}${truncated ? "\n(more rows; add LIMIT or narrow the query)" : ""}`;
+}
+
+// agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
+const MAX_TOOL_CELL = 2000;
+const MAX_TOOL_OUTPUT = 60_000;
+
+/** The tool's display of a query, whether of recent rows or of an archive. */
+export function toolTable(result: QueryResult): string {
+  const table = asTable(result, MAX_TOOL_CELL);
+  const first = head(table, MAX_TOOL_OUTPUT);
+  return first === table
+    ? table
+    : `${first}\n… cut at ${first.length} characters; aggregate or select fewer columns.`;
 }
 
 /** How the tables read, for the tool and the CLI. */

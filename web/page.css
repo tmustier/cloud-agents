@@ -134,6 +134,11 @@ body {
     font: inherit;
   }
 
+  ::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+
   button {
     border: 0;
     background: none;
@@ -2455,7 +2460,7 @@ a.sub:active {
 
 .started-find .count {
   font-variant-numeric: tabular-nums;
-  opacity: 0.7;
+  opacity: 0.9;
 }
 
 .started-page > .scroll {
@@ -3604,7 +3609,7 @@ img[data-awaited] {
   flex: none;
   padding: 2px 8px;
   border-radius: var(--round-full);
-  background: var(--semantic-color-background-fill-ghost-positive-active);
+  background: var(--semantic-color-background-fill-ghost-positive-hover);
   color: var(--semantic-color-text-positive);
   font-size: var(--text-label);
   font-weight: 600;
@@ -4244,42 +4249,23 @@ img[data-awaited] {
 }
 
 @media (pointer: coarse) {
-  .map-pill {
-    min-block-size: 34px;
-  }
-
+  .map-pill,
   .map-mode-btn,
   .map-expand-btn,
   .map-close-btn,
   .map-clear-btn,
-  .map-done-btn {
-    min-block-size: 36px;
-  }
-
-  .map-close-btn {
-    min-inline-size: 36px;
-  }
-
-  .place-act {
-    min-block-size: 36px;
-  }
-
-  .place-compact-body .place-act {
-    min-block-size: 34px;
-  }
-
-  .place-open-btn {
-    min-inline-size: 30px;
-    min-block-size: 30px;
-  }
-
-  .map-seg button {
-    min-block-size: 34px;
-  }
-
+  .map-done-btn,
+  .place-act,
+  .place-compact-body .place-act,
+  .place-open-btn,
+  .map-seg button,
   .map-ctrl {
-    inline-size: 38px;
-    block-size: 38px;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .slippy-controls {
+    gap: 2px;
   }
 }
 
@@ -5140,7 +5126,7 @@ img[data-awaited] {
   block-size: 32px;
   border-radius: var(--round-small);
   background: var(--pressed);
-  color: var(--quiet);
+  color: var(--semantic-color-text-primary);
   font: inherit;
   font-size: var(--text-dense);
 }
@@ -6521,16 +6507,14 @@ img[data-awaited] {
 }
 
 @media (pointer: coarse) {
-  .around .icon::after {
-    position: absolute;
-    inset: -9px -10px -9px -2px;
-    content: "";
+  .around li.aside {
+    align-items: baseline;
+    padding-block: 0;
   }
 
-  .around .aside:not(summary) .name::after {
-    position: absolute;
-    inset: -9px 0;
-    content: "";
+  .around li.aside :is(button.name, .icon) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
   }
 }
 
@@ -7217,8 +7201,8 @@ dialog.later {
     content: "";
   }
 
-  .footer .pick {
-    min-block-size: 40px;
+  .footer :is(.pick, .figures) {
+    min-block-size: 44px;
   }
 
   [role="option"][role="option"] {
@@ -8978,7 +8962,7 @@ button.number {
   }
 
   .bar > .tabs {
-    flex: none;
+    flex: 0 1 auto;
     gap: 0;
     margin-inline: clamp(4px, 3vw, 12px) auto;
     padding: 4px;
@@ -9006,19 +8990,25 @@ button.number {
     background: var(--semantic-color-background-fill-secondary-active);
   }
 
-  @media (width < 370px) {
+  .bar:has(> .tabs) {
+    container-type: inline-size;
+  }
+
+  /* agent-default (not a user rule): 2026-12-30 — the compact tabs also fit when text is enlarged. */
+  @container (width < 22em) {
     .bar > .tabs {
       margin-inline-start: 4px;
-      padding: 3px;
     }
 
     .bar > .tabs button {
       padding-inline: 5px;
       font-size: var(--text-label);
     }
+  }
 
-    .chat > .bar :is(.icon, .tools > .icon) {
-      inline-size: 40px;
+  @media (width < 370px) {
+    .chat > .bar {
+      padding-inline: 4px;
     }
   }
 
@@ -9478,7 +9468,7 @@ button.number {
 }
 
 .sheet {
-  max-block-size: calc(100% - env(safe-area-inset-top) - 24px);
+  max-block-size: calc(var(--page-height, 100dvh) - env(safe-area-inset-top) - 24px);
   padding: 8px 16px max(12px, env(safe-area-inset-bottom));
   border: 0;
   border-block-start: var(--semantic-dimension-border-width-small) solid
@@ -10933,10 +10923,9 @@ fieldset.does {
     padding-inline: 18px;
   }
 
-  /* The count of agents and the space above it, short of the row's time. */
   .started::after {
     position: absolute;
-    inset: -4px 0 0 -8px;
+    inset: 0 0 0 -8px;
     content: "";
   }
 
@@ -10946,34 +10935,37 @@ fieldset.does {
   .group .sweep,
   .approval-rest > a,
   .approval .agent-link,
-  .track a,
-  .used th > :is(a, button) {
+  .tracks a {
     position: relative;
   }
 
   .fold > summary::after,
   .aside.opens::after,
-  .filters button::after,
-  .group h2 button::after,
-  .group .sweep::after {
+  .filters button::after {
     position: absolute;
     inset: -6px 0;
     content: "";
   }
 
   .approval-rest > a::after,
-  .approval .agent-link::after,
-  .used th > :is(a, button)::after {
+  .approval .agent-link::after {
     position: absolute;
     inset: -12px 0;
     content: "";
   }
 
-  .used th > button + .choose::after {
-    inset: 0 0 -12px;
+  .used th:has(> :is(a, button)) {
+    padding-block: 0;
   }
 
-  .track a::after {
+  .used th > :is(a, button) {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    inline-size: 100%;
+  }
+
+  .tracks a::after {
     position: absolute;
     inset: -14px -10px;
     content: "";
@@ -10992,18 +10984,69 @@ fieldset.does {
     block-size: 44px;
   }
 
-  .usage .choices button {
-    min-block-size: 40px;
+  .group h2 button::after,
+  .group .sweep::after {
+    position: absolute;
+    inset: -12px 0 0;
+    content: "";
+  }
+
+  .rows > .fold + .fold {
+    margin-block-start: -8px;
+  }
+
+  .fold > summary a {
+    position: relative;
+    z-index: 1;
+  }
+
+  .steps {
+    padding-block-start: 4px;
+  }
+
+  .letter-line .plain,
+  .bar .tabs button,
+  .switches button,
+  .levels button {
+    min-inline-size: 44px;
+  }
+
+  @media (width >= 860px) {
+    .bar .tabs button {
+      min-block-size: 44px;
+    }
+  }
+
+  .picker .pick-row,
+  .picker .picker-new,
+  .picker .picker-more,
+  .again .pick,
+  .behind-lines .fold > summary,
+  .does button[data-hierarchy],
+  .all-clear button,
+  .list .bar .search,
+  .settings-index .item-head,
+  .letter-line .plain,
+  .made > article[data-status] {
+    min-block-size: 44px;
+  }
+
+  .setup > .levels {
+    padding-block: 5px;
+    margin-block: 0 6px;
+  }
+
+  .setup > .levels ~ .levels {
+    margin-block-start: -4px;
   }
 
   .levels button,
-  .usage .choices button {
+  .switches button {
     position: relative;
   }
 
-  .usage .choices button::after,
+  .switches button::after,
   .levels button::after,
-  .portal .bar [data-icon-button]::after,
   .acts .stamp::after {
     position: absolute;
     inset-block-start: 50%;
@@ -11017,33 +11060,9 @@ fieldset.does {
     inset-inline: -1px;
   }
 
-  .usage .choices button::after {
-    inset-inline: -4px;
-  }
-
-  .portal .bar [data-icon-button] {
-    z-index: 1;
-  }
-
-  .portal .bar [data-icon-button]::after {
-    inset-inline: -14px -6px;
-  }
-
-  .portal .bar .icon:has(+ [data-icon-button]),
-  .portal .bar [data-icon-button] + .icon {
-    position: relative;
-  }
-
-  .portal .bar .icon:has(+ [data-icon-button])::after {
-    position: absolute;
-    inset: 0 12px 0 -12px;
-    content: "";
-  }
-
-  .portal .bar [data-icon-button] + .icon::after {
-    position: absolute;
-    inset: 0 -4px 0 4px;
-    content: "";
+  :is(.portal, .file-page) [data-icon-button] {
+    inline-size: 44px;
+    block-size: 44px;
   }
 }
 

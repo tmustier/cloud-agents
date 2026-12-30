@@ -10,7 +10,11 @@ const dayName = new Intl.DateTimeFormat("en-GB", {
 export const countText = (value: number): string => count.format(value);
 
 export const costText = (spent: number): string =>
-  spent > 0 && spent < 0.005 ? "<$0.01" : dollars.format(spent);
+  spent !== 0 && Math.abs(spent) < 0.005
+    ? spent < 0
+      ? ">-$0.01"
+      : "<$0.01"
+    : dollars.format(spent);
 
 export const percentText = (share: number | undefined): string =>
   share === undefined ? "–" : `${share > 0 && share < 0.01 ? "<1" : Math.round(share * 100)}%`;

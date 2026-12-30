@@ -1,3 +1,4 @@
+import { shortened } from "./clip.ts";
 import type { Context } from "@earendil-works/pi-ai";
 import { imageMark } from "./image-marks.ts";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
@@ -41,16 +42,18 @@ files: the numbers of the attached files that go with the part. Where they put a
 about: for "ask", the numbers of the threads to look in, at most three, or [] if it is about them all. Otherwise [].`;
 
 /** Keeps what they wrote from closing the tag it stands in. */
-const quoted = (text: string) => text.replaceAll("<", "&lt;").replaceAll(/\s+/g, " ").trim();
+const quoted = (text: string) => text.replaceAll("<", "&lt;");
+const lineOf = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+const quotedLine = (text: string) => quoted(lineOf(text));
 
 // agent-default (not a user rule): 2026-12-29 — how much of a thread's first message tells what it is about.
 const MAX_SAID = 240;
 
 function threadLine({ name, project, task, line }: SortedThread, at: number): string {
   return [
-    `${at + 1}. ${quoted(name)}${project === undefined ? "" : ` (${quoted(project)})`}`,
-    `first: ${quoted(task).slice(0, MAX_SAID)}`,
-    ...(line === undefined ? [] : [`now: ${quoted(line)}`]),
+    `${at + 1}. ${quotedLine(name)}${project === undefined ? "" : ` (${quotedLine(project)})`}`,
+    `first: ${quoted(shortened(lineOf(task), MAX_SAID))}`,
+    ...(line === undefined ? [] : [`now: ${quotedLine(line)}`]),
   ].join(" | ");
 }
 
@@ -61,12 +64,14 @@ export function sortContext(
   projects: ReadonlyArray<string>,
 ): Context {
   const text = [
-    `<projects>\n${projects.map(quoted).join("\n")}\n</projects>`,
+    `<projects>\n${projects.map(quotedLine).join("\n")}\n</projects>`,
     `<threads>\n${threads.map(threadLine).join("\n")}\n</threads>`,
     ...(files.length === 0
       ? []
-      : [`<files>\n${files.map((name, at) => `${at + 1}. ${quoted(name)}`).join("\n")}\n</files>`]),
-    `<message>\n${said.replaceAll("<", "&lt;")}\n</message>`,
+      : [
+          `<files>\n${files.map((name, at) => `${at + 1}. ${quotedLine(name)}`).join("\n")}\n</files>`,
+        ]),
+    `<message>\n${quoted(said)}\n</message>`,
   ].join("\n\n");
   return {
     systemPrompt: SORT,
@@ -84,6 +89,11 @@ function objectIn(text: string): ReturnType<typeof parseJsonObject> | undefined 
 }
 
 const listOf = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
+
+function indexOfChoice(value: unknown): number {
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number - 1 : -1;
+}
 
 /** Where `begin` stands in `said`, however their spaces, capitals and quotation marks differ. */
 function placeOf(begin: string, said: string): number | undefined {
@@ -132,7 +142,7 @@ export function parseSorting(
   threads: ReadonlyArray<SortedThread>,
   projects: ReadonlyArray<string>,
 ): Array<Part> | undefined {
-  const idOf = (value: unknown) => threads[Number(value) - 1]?.id;
+  const idOf = (value: unknown) => threads[indexOfChoice(value)]?.id;
   const rows = listOf(objectIn(answer)?.["parts"]).filter(isJsonObject);
   const stretches = rows
     .flatMap((row, part) =>
@@ -160,13 +170,13 @@ export function parseSorting(
               : [],
           );
     const words = own.filter((one) => one !== "").join("\n\n");
-    const chosen = new Set(listOf(row["files"]).map((value) => Number(value) - 1));
+    const chosen = new Set(listOf(row["files"]).map(indexOfChoice));
     const taken = marks.flatMap((mark, at) =>
       (said.includes(mark) ? words.includes(mark) : chosen.has(at)) ? [at] : [],
     );
     taken.forEach((at) => placed.add(at));
     const thread = idOf(row["to"]);
-    const name = typeof row["name"] === "string" ? quoted(row["name"]).slice(0, 60) : "";
+    const name = typeof row["name"] === "string" ? shortened(lineOf(row["name"]), 60) : "";
     const project = projects.find((one) => one === row["project"]);
     return {
       words,
@@ -211,13 +221,11 @@ export type AskedThread = SortedThread & {
 
 export function answerContext(question: string, threads: ReadonlyArray<AskedThread>): Context {
   const text = [
-    `<threads>\n${threads.map((one, at) => `${threadLine(one, at)} | ${one.state}`).join("\n")}\n</threads>`,
+    `<threads>\n${threads.map((one, at) => `${threadLine(one, at)} | ${quotedLine(one.state)}`).join("\n")}\n</threads>`,
     ...threads.flatMap(({ said }, at) =>
-      said === undefined
-        ? []
-        : [`<said thread="${at + 1}">\n${said.replaceAll("<", "&lt;")}\n</said>`],
+      said === undefined ? [] : [`<said thread="${at + 1}">\n${quoted(said)}\n</said>`],
     ),
-    `<question>\n${question.replaceAll("<", "&lt;")}\n</question>`,
+    `<question>\n${quoted(question)}\n</question>`,
   ].join("\n\n");
   return {
     systemPrompt: ANSWER,
@@ -236,6 +244,8 @@ export function parseAnswer(
     ? undefined
     : {
         text: text.trim(),
-        about: listOf(object?.["threads"]).flatMap((value) => threads[Number(value) - 1]?.id ?? []),
+        about: listOf(object?.["threads"]).flatMap(
+          (value) => threads[indexOfChoice(value)]?.id ?? [],
+        ),
       };
 }

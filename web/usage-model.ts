@@ -322,6 +322,41 @@ export function placesOf(
 
 export type Places = ReturnType<typeof placesOf>;
 
+export type ProjectRow = { key: string; billed: number; worth: number };
+export type Covered = { agentId: string; cost: number };
+
+const isOther = ({ key }: ProjectRow) => key === ACCOUNT || key === NO_PROJECT || isCostSource(key);
+
+export function projectRows(
+  charges: ReadonlyArray<Charge>,
+  covered: ReadonlyArray<Covered> | undefined,
+  places: Places,
+) {
+  const billed = new Map(chargedBy(charges, places.projectOf).map(({ key, cost }) => [key, cost]));
+  const worth = new Map(
+    Array.from(Map.groupBy(covered ?? [], places.projectOf), ([key, own]) => [
+      key,
+      own.reduce((sum, { cost }) => sum + cost, 0),
+    ]),
+  );
+  const rows = [...new Set([...billed.keys(), ...worth.keys()])]
+    .flatMap((key) => {
+      const row = { key, billed: billed.get(key) ?? 0, worth: worth.get(key) ?? 0 };
+      return row.billed !== 0 || row.worth !== 0 ? [row] : [];
+    })
+    .toSorted((a, b) => b.billed + b.worth - (a.billed + a.worth));
+  return {
+    projects: rows.filter((row) => !isOther(row)),
+    others: rows.filter(isOther).toSorted((a, b) => b.billed - a.billed),
+  };
+}
+
+export function sourceRows(charges: ReadonlyArray<Charge>) {
+  return chargedBy(charges, ({ source = ACCOUNT }) => source).filter(
+    ({ key, cost, minutes }) => key !== ACCOUNT && (cost !== 0 || minutes > 0),
+  );
+}
+
 export type Span = { from: string; to: string };
 
 export const isIn = (span: Span | undefined, day: string): boolean =>

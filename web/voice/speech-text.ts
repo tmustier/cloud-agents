@@ -32,7 +32,7 @@ export function speakable(markdown: string): string {
 /** Splits growing Markdown text into completed speakable sentences, skipping fenced code blocks and tables. */
 export class SpeechChunker {
   #position = 0;
-  #fence = false;
+  #fence: string | undefined;
 
   push(text: string, final = false): Array<string> {
     const out: Array<string> = [];
@@ -49,21 +49,19 @@ export class SpeechChunker {
       const lineEnd = complete ? newline : text.length;
       if (position === 0 || text[position - 1] === "\n") {
         const line = text.slice(position, lineEnd).trim();
-        if (line.startsWith("```") || line.startsWith("~~~")) {
+        const fence = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
+        if (this.#fence || fence || line.startsWith("|")) {
           if (!complete && !final) {
             break;
           }
-          this.#fence = !this.#fence;
+          if (!this.#fence) {
+            this.#fence = fence;
+          } else if (fence === line && line.startsWith(this.#fence)) {
+            this.#fence = undefined;
+          }
           this.#position = complete ? newline + 1 : text.length;
           continue;
         }
-      }
-      if (this.#fence) {
-        if (!complete && !final) {
-          break;
-        }
-        this.#position = complete ? newline + 1 : text.length;
-        continue;
       }
       const end = this.#sentenceEnd(text, position, lineEnd);
       if (end !== undefined) {

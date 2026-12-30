@@ -1,4 +1,6 @@
+import { shortened } from "./clip.ts";
 import type { AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
+import type { SignInRow } from "./models";
 import { formatError } from "./parse";
 
 /** What a sign-in waits for, as the page shows it (`GET /logins/:id`). */
@@ -6,6 +8,8 @@ export type LoginStep = {
   id: string;
   provider: string;
   state: "waiting" | "done" | "failed";
+  /** The saved sign-in once this flow is done. */
+  row?: SignInRow;
   /** A page of the provider to open. */
   open?: { url: string; instructions?: string };
   /** A code to type on the page at `url`. */
@@ -30,7 +34,7 @@ export type RunLogin = (
   provider: string,
   interaction: AuthInteraction,
   type: AuthType,
-) => Promise<void>;
+) => Promise<SignInRow | void>;
 
 /** The method that asks for a provider's key, and whatever else it needs with one, rather than signing in. */
 export const BY_KEY = "api_key";
@@ -62,7 +66,7 @@ export function whyOf(error: unknown): string {
   const text = formatError(error);
   const said = /"error_description":\s*"([^"]+)"/.exec(text)?.[1];
   return said === undefined
-    ? (text.split("\n")[0] ?? "").slice(0, MOST_ERROR)
+    ? shortened(text.split("\n")[0] ?? "", MOST_ERROR)
     : `The provider said: ${said}`;
 }
 
@@ -119,6 +123,7 @@ export class Logins {
           ...(options !== undefined && { options }),
         };
         const over = () => {
+          prompt.signal?.removeEventListener("abort", withdrawn);
           delete session.answer;
           change(({ ask: _, ...rest }) => rest);
         };
@@ -126,14 +131,15 @@ export class Logins {
           over();
           resolve(text);
         };
-        prompt.signal?.addEventListener(
-          "abort",
-          () => {
-            over();
-            reject(new Error("No longer asked"));
-          },
-          { once: true },
-        );
+        const withdrawn = () => {
+          over();
+          reject(new Error("No longer asked"));
+        };
+        if (prompt.signal?.aborted) {
+          withdrawn();
+          return;
+        }
+        prompt.signal?.addEventListener("abort", withdrawn, { once: true });
         change((step) => ({ ...step, ask: asked }));
       });
     const interaction: AuthInteraction = {
@@ -171,7 +177,7 @@ export class Logins {
     };
     this.#stayWhileWaiting();
     void this.#run(provider, interaction, method === BY_KEY ? "api_key" : "oauth").then(
-      () => change((step) => ({ ...step, state: "done" })),
+      (row) => change((step) => ({ ...step, state: "done", ...(row !== undefined && { row }) })),
       (error: unknown) => change((step) => ({ ...step, state: "failed", error: whyOf(error) })),
     );
     return this.#settled(session);
@@ -184,6 +190,7 @@ export class Logins {
 
   /** Gives the sign-in what it asked for. Answers once it is over or waits for the person again. */
   async answer(id: string, text: string): Promise<LoginStep | undefined> {
+    this.#forgetOld();
     const session = this.#sessions.get(id);
     if (session?.answer === undefined) {
       return session?.step;

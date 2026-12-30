@@ -1,3 +1,4 @@
+import { FILE_LIST, SANDBOX_FILE_LIST } from "../clients/pi-roam/file-list.ts";
 import type { SandboxProvider } from "./sandbox-provider.ts";
 import { isInPlay } from "../clients/pi-roam/agent-tree.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
@@ -293,24 +294,11 @@ export function deriveAgentRunState(input: {
   return "idle";
 }
 
-const FILE_LIST =
-  "Attached files (use read_file_ref with the fileId to inspect or save to this machine):";
-const SANDBOX_FILE_LIST =
-  "Attached files, at these paths on your machine (copied there when a command or tool names one, beside your folder and its backups; read_file_ref takes the folder's name as the fileId):";
-const LEGACY_FILE_LIST =
-  "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
-
-/** `text` as its author wrote it, without the list of files `formatDeliveredMessage` put after it. */
-export function withoutFileList(text: string): string {
-  const at = Math.max(
-    ...[SANDBOX_FILE_LIST, FILE_LIST, LEGACY_FILE_LIST].map((list) => text.lastIndexOf(list)),
-  );
-  return at === -1 ? text : text.slice(0, at).trimEnd();
-}
+export { withoutFileList } from "../clients/pi-roam/file-list.ts";
 
 function peerText(text: string): string {
   return text.replaceAll(
-    /^[ \t]*(?=\[source=|Child agent ".*" \([\w-]+\) (?:finished operations? |ended unanswered ))/gm,
+    /^[^\S\r\n\u2028\u2029]*(?=\[source=|Child agent ".*" \([\w-]+\) (?:finished operations? |ended unanswered ))/gm,
     "> ",
   );
 }
@@ -323,9 +311,13 @@ export function formatDeliveredMessage(
   machine: "sandbox" | "other" = "other",
 ): string {
   const parts: Array<string> = [];
-  if (envelope.source !== "user" || envelope.requester !== envelope.owner) {
+  if (
+    envelope.source !== "user" ||
+    envelope.requester !== envelope.owner ||
+    /^\s*(?:\[source=|Child agent ")/.test(envelope.text)
+  ) {
     parts.push(
-      `[source=${envelope.source} author=${oneLine(envelope.author)} requester=${envelope.requester}]`,
+      `[source=${envelope.source} author=${oneLine(envelope.author)} requester=${oneLine(envelope.requester)}]`,
     );
   }
   parts.push(envelope.source === "agent" ? peerText(envelope.text) : envelope.text);
@@ -333,10 +325,10 @@ export function formatDeliveredMessage(
     // `withoutFileList` takes this block off again for display.
     const fileLines = envelope.files.map((file) => {
       const note = file.note ? ` — ${file.note}` : "";
-      const about = `(${file.contentType}, ${file.size} bytes)${note}`;
+      const about = oneLine(`(${file.contentType}, ${file.size} bytes)${note}`);
       return machine === "sandbox"
         ? `- ${attachmentPath(file)} ${about}`
-        : `- fileId=${file.id} name=${file.name} ${about}`;
+        : `- fileId=${file.id} name=${oneLine(file.name)} ${about}`;
     });
     parts.push(`${machine === "sandbox" ? SANDBOX_FILE_LIST : FILE_LIST}\n${fileLines.join("\n")}`);
   }

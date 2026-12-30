@@ -1,6 +1,7 @@
+import { head, shortened } from "./clip.ts";
 import { sandboxReportTool } from "./sandbox-report-tool";
 import { startAgent } from "./start-agent";
-import { requestedFeature, TrialHandoff } from "./sandbox-trial";
+import { requestedFeature, TrialHandoff, trialRequest, trialState } from "./sandbox-trial";
 import type { TrialFeature } from "./sandbox-trial";
 import { SailboxMachine } from "./sailbox-machine";
 import type { RemoteLease } from "./remote-machine";
@@ -97,7 +98,7 @@ import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
-import { contentTypeOf } from "./content-type";
+import { contentTypeOf, isHeaderValue } from "./content-type";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
 import { pictureSize } from "./picture-size";
@@ -175,7 +176,7 @@ import { gmailOnce, questionText, yesTo } from "./connector-question";
 import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { DraftFiles } from "./draft-files";
 import { saveAttachments } from "./gmail-attachments";
-import { hasSameFiles, mailArguments, mailSnapshot, sameMail, signedGmail } from "./mail";
+import { mailArguments, mailSnapshot, sameMail, sameMailContext, signedGmail } from "./mail";
 import {
   draftUpdate,
   editableMail,
@@ -272,7 +273,7 @@ import {
 } from "./session-archive";
 import { exportLines, LOADER } from "./session-export";
 import { missingMethod, queryDuringRollout } from "./session-queries";
-import { asTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
+import { toolTable, MAX_ROWS, parseQueryResult, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
 import { describeSchedule, parseNewSchedule } from "./schedule";
@@ -412,9 +413,6 @@ const STREAM_PING_MS = 15_000;
 const NOTHING_TO_COMPACT_MS = 1500;
 // agent-default (not a user rule): 2026-12-21 — transcript entries per page of older history.
 const TIMELINE_PAGE = 50;
-// agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
-const MAX_TOOL_CELL = 2000;
-const MAX_TOOL_OUTPUT = 60_000;
 // agent-default (not a user rule): 2026-12-30 — how long building the SQLite file of a sessions export may take.
 const EXPORT_BUILD_SECONDS = 30 * 60;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
@@ -1406,14 +1404,15 @@ export class Agent extends DurableObject<Env> {
             providerWithImages(
               providerWithoutSteps(
                 providerWithBriefSummaries(
-                  providerWithoutRambling(providerWithModes(provider, selected)),
+                  providerWithoutRambling(
+                    this.#retries.wrap(providerWithModes(provider, selected)),
+                  ),
                 ),
               ),
               images,
             ),
             (response) => {
               const now = Date.now();
-              this.#retries.heard(response, now);
               const heard = limitsIn(provider.id, response.headers, now);
               if (heard !== undefined) {
                 this.#plans[provider.id] = heard;
@@ -1488,7 +1487,7 @@ export class Agent extends DurableObject<Env> {
         });
         const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
         rememberFailure(live?.runFailure);
-        this.#afterFailedRun.initialize(live);
+        await this.#afterFailedRun.initialize(live, (id) => pi.getTask(id, context));
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -1690,7 +1689,7 @@ export class Agent extends DurableObject<Env> {
       const printed = await this.#antigravity.limits();
       const heard = agyLimits(printed, Date.now());
       if (heard === undefined) {
-        throw new Error(`It printed ${printed.length} characters: ${printed.slice(0, 200)}`);
+        throw new Error(`It printed ${printed.length} characters: ${shortened(printed, 200)}`);
       }
       this.#plans[ANTIGRAVITY] = heard;
       await (await this.#control()).keepPlanLimits(await this.#owner(), { [ANTIGRAVITY]: heard });
@@ -2011,11 +2010,7 @@ export class Agent extends DurableObject<Env> {
     if (!read.ok) {
       throw new Error(`Could not read ${resultPath}: ${read.error.message}`);
     }
-    const table = asTable(parseQueryResult(JSON.parse(read.value)), MAX_TOOL_CELL);
-    const text =
-      table.length > MAX_TOOL_OUTPUT
-        ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
-        : table;
+    const text = toolTable(parseQueryResult(JSON.parse(read.value)));
     const fetched =
       chunks.length === 0
         ? "nothing new to download"
@@ -2165,10 +2160,11 @@ export class Agent extends DurableObject<Env> {
   ): Promise<FileRecord & Partial<PictureSize>> {
     const owner = await this.#owner();
     const { bytes, ...named } = file;
+    named.name = file.name.toWellFormed();
     const r2Key = `files/${owner}/${id}`;
     await this.env.FILES.put(r2Key, bytes, {
       httpMetadata: { contentType: file.contentType },
-      customMetadata: { owner, requester: self, agentId: self, name: file.name },
+      customMetadata: { owner, requester: self, agentId: self, name: named.name },
     });
     const record: FileRecord = {
       ...named,
@@ -2336,9 +2332,8 @@ export class Agent extends DurableObject<Env> {
       if ("error" in excerpt) {
         return failed(`Could not show ${asked.path}. ${excerpt.error}`);
       }
-      const { text, from, lines } = excerpt;
       isCut = excerpt.isCut;
-      view = { ...about, kind: "text", text, from, lines };
+      view = { ...about, kind: "text", ...excerpt };
     }
     const kept = await this.#keepView("file", view, viewId, self, api, context);
     return {
@@ -3174,7 +3169,7 @@ export class Agent extends DurableObject<Env> {
           const page = lines.slice(start, start + limit);
           const body = page.map(
             (l, i) =>
-              `[${start + i}]${l.at === undefined ? "" : ` ${timeOf(l.at)}`} ${l.role}: ${l.text.length > 4000 ? `${l.text.slice(0, 4000)}… (${l.text.length} chars)` : l.text}`,
+              `[${start + i}]${l.at === undefined ? "" : ` ${timeOf(l.at)}`} ${l.role}: ${l.text.length > 4000 ? `${head(l.text, 4000)}… (${l.text.length} chars)` : l.text}`,
           );
           const more =
             start + page.length < lines.length
@@ -3188,6 +3183,40 @@ export class Agent extends DurableObject<Env> {
               },
             ],
           };
+        },
+      },
+      {
+        name: "sandbox_trial",
+        description:
+          "Read or change your owner's temporary sandbox experiment. While active, eligible new agents draw Cloudflare, E2B or Sailbox equally. Explicit choices win, Cloudflare-only tasks stay on Cloudflare and existing agents keep their machines. Both remote provider keys are needed. sandbox_report with scope trial compares results.",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            until: {
+              anyOf: [{ type: "string" }, { type: "null" }],
+              description:
+                "Omit to read. A future ISO timestamp with a time zone starts or reschedules the experiment until that instant. Null stops it now.",
+            },
+          },
+        },
+        replay: "unsafe",
+        execute: async (args) => {
+          const request = trialRequest(args);
+          if (!request) {
+            return toolSays(
+              "Omit until to read, give a future ISO timestamp with a time zone, or use null to stop.",
+              true,
+            );
+          }
+          const control = await this.#control();
+          const settings =
+            request.until === undefined
+              ? await control.sandboxProvider()
+              : await control.setSandboxTrial(request.until);
+          return "error" in settings
+            ? toolSays(settings.error, true)
+            : toolSays(JSON.stringify(trialState(settings)));
         },
       },
       sandboxReportTool(async (window) => (await this.#control()).sandboxReport(window)),
@@ -3263,11 +3292,7 @@ export class Agent extends DurableObject<Env> {
               notCopied.length === 0
                 ? ""
                 : `\n(Could not copy the newest entries of ${notCopied.length} agents: ${notCopied.join(", ")})`;
-            const table = asTable(result, MAX_TOOL_CELL);
-            const text =
-              table.length > MAX_TOOL_OUTPUT
-                ? `${table.slice(0, MAX_TOOL_OUTPUT)}\n… cut at ${MAX_TOOL_OUTPUT} characters; aggregate or select fewer columns.`
-                : table;
+            const text = toolTable(result);
             return { output: [{ type: "text", text: `${text}${read}${unfetched}${note}` }] };
           } catch (error) {
             return { output: [{ type: "text", text: formatError(error) }], isError: true };
@@ -4265,7 +4290,10 @@ export class Agent extends DurableObject<Env> {
               );
             }
           }
-          return { output: [{ type: "text", text: lines.join("\n") }], isError };
+          return {
+            output: [{ type: "text", text: lines.join("\n") || "No agents to archive." }],
+            isError,
+          };
         },
       },
       {
@@ -4312,11 +4340,11 @@ export class Agent extends DurableObject<Env> {
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const path = typeof args["path"] === "string" ? args["path"].trim() : undefined;
+          const path = typeof args["path"] === "string" ? args["path"].trim() : "";
           const content = typeof args["content"] === "string" ? args["content"] : undefined;
-          if ((path === undefined || path === "") && content === undefined) {
+          if (Boolean(path) === (content !== undefined)) {
             return {
-              output: [{ type: "text", text: "Provide either `path` or `content`." }],
+              output: [{ type: "text", text: "Provide either `path` or `content`, not both." }],
               isError: true,
             };
           }
@@ -4335,7 +4363,7 @@ export class Agent extends DurableObject<Env> {
           let bytes: Uint8Array;
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
-          if (path !== undefined && path !== "") {
+          if (path !== "") {
             const read = await this.#fileAt(path, context, api);
             if ("error" in read) {
               return { output: [{ type: "text", text: read.error }], isError: true };
@@ -4354,6 +4382,12 @@ export class Agent extends DurableObject<Env> {
             typeof args["contentType"] === "string" && args["contentType"].trim() !== ""
               ? args["contentType"].trim()
               : (contentTypeOf(name) ?? defaultContentType);
+          if (!isHeaderValue(contentType)) {
+            return toolSays(
+              "Give a contentType that can be sent as an HTTP header, such as text/plain.",
+              true,
+            );
+          }
           if (contentType.toLowerCase().startsWith(UI_VIEW_TYPES)) {
             return {
               output: [
@@ -4372,7 +4406,7 @@ export class Agent extends DurableObject<Env> {
           const beforePath = typeof args["before"] === "string" ? args["before"].trim() : "";
           let shownBefore = "";
           if (beforePath !== "") {
-            if (path === undefined || path === "") {
+            if (path === "") {
               const text = "`before` goes with `path`: the two are files on your machine.";
               return { output: [{ type: "text", text }], isError: true };
             }
@@ -4406,7 +4440,7 @@ export class Agent extends DurableObject<Env> {
             const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
             const fileRef: FileRef = {
               id: fileId,
-              name,
+              name: record.name,
               contentType,
               size: bytes.byteLength,
               fromAgent: self,
@@ -4559,7 +4593,7 @@ export class Agent extends DurableObject<Env> {
           const decoded = new TextDecoder().decode(bytes);
           const preview =
             decoded.length > MAX_INLINE_FILE_CHARS || meta.size > MAX_INLINE_FILE_BYTES
-              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
+              ? `${head(decoded, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${meta.size} bytes in all; pass saveTo to read the full file on this machine)`
               : decoded;
           return {
             output: [
@@ -4813,7 +4847,7 @@ export class Agent extends DurableObject<Env> {
     }
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
-    const envelope = { ...sent, text };
+    const envelope = { ...sent, id: this.#messageId(sent), text };
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -6233,6 +6267,20 @@ export class Agent extends DurableObject<Env> {
     return items[0];
   }
 
+  #messageId({ id, replyTo }: MessageEnvelope): string | undefined {
+    const slack = replyTo?.slack;
+    if (slack === undefined || id === undefined) {
+      return id;
+    }
+    const legacy = id.replace(`slack:${slack.channel}:`, "slack:");
+    const [previous] = this.ctx.storage.sql.exec(
+      "SELECT 1 FROM pending_replies WHERE operation_id = ? AND slack_channel = ?",
+      legacy,
+      slack.channel,
+    );
+    return previous ? legacy : id;
+  }
+
   #recordPendingReply(operationId: string, replyTo: ReplyTarget): void {
     this.ctx.storage.sql.exec(
       `INSERT OR IGNORE INTO pending_replies (
@@ -6290,7 +6338,7 @@ export class Agent extends DurableObject<Env> {
             }
           : asked?.unjudged;
     kv.put<Asked>("asked", {
-      text: text.slice(0, MAX_JUDGED),
+      text: shortened(text, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
       byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
@@ -6604,7 +6652,6 @@ export class Agent extends DurableObject<Env> {
           if (call.name !== tool.name) {
             tool = { ...tool, name: call.name };
           }
-          draft = await mailSnapshot(this.connectors, tool, args);
         } else {
           const saved = await this.connectors.call(tool.connector, update.name, update.args);
           if (saved.isError) {
@@ -6612,13 +6659,14 @@ export class Agent extends DurableObject<Env> {
               `Your owner edited this email on the card, but ${tool.connector} did not save it: ${textOf(saved.content)}\nNothing sent. ${editedNote(card.edit, true)}`,
             );
           }
-          draft = await mailSnapshot(this.connectors, tool, args);
+        }
+        draft = await mailSnapshot(this.connectors, tool, args);
+        if (!sameMailContext(shownDraft, draft, card.edit)) {
+          return askAgain(draft);
+        }
+        if (update !== undefined) {
           const now = editableMail(args, draft);
-          if (
-            now === undefined ||
-            !isEdited(shown, now, card.edit) ||
-            !hasSameFiles(shownDraft, draft)
-          ) {
+          if (now === undefined || !isEdited(shown, now, card.edit)) {
             return askAgain(draft);
           }
         }

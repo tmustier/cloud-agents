@@ -45,7 +45,6 @@ import type { SettingsPart } from "./settings-parts.ts";
 import { VoiceSettings } from "./settings-voice.tsx";
 import { Members } from "./settings-workspace.tsx";
 import { isListed } from "./connector-rows.ts";
-import { keepWorkspace } from "./workspace.ts";
 
 const ICONS: Record<SettingsPart, () => ReactNode> = {
   connections: ConnectionsIcon,
@@ -195,11 +194,6 @@ export function Settings({
   const sandbox = useAnswer(answers.sandbox);
   const profiles = useAnswer(answers.profiles);
   const workspace = useAnswer(answers.workspace);
-  useEffect(() => {
-    if (workspace.value !== undefined) {
-      keepWorkspace(workspace.value);
-    }
-  }, [workspace.value]);
 
   const reads = [
     signIns,
@@ -283,17 +277,7 @@ export function Settings({
       case "voice":
         return <VoiceSettings />;
       case "platform":
-        return (
-          <PlatformKeys
-            credentials={{
-              ...inPart(credentials),
-              refresh: async () => {
-                await Promise.all([credentials.refresh(), sandbox.refresh()]);
-              },
-            }}
-            signIns={inPart(signIns)}
-          />
-        );
+        return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
     }
   };
 

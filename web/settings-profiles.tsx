@@ -1,6 +1,7 @@
 import { Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import { PROFILES_DISABLED } from "../src/profile-archive.ts";
+import { answers, keepProfile } from "./answers.ts";
 import { api } from "./api.ts";
 import type { ProfileRow } from "./api.ts";
 import { Notice } from "./notice.tsx";
@@ -12,7 +13,7 @@ const NAME_HINT = "3 to 32 letters, digits or hyphens, e.g. claude";
 
 /** Saved sandbox Chrome profiles (cookies and site data encrypted in R2). */
 export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<ProfileRow>> }) {
-  const { value: profiles, problem, refresh } = read;
+  const { value: profiles, problem } = read;
   if (problem?.text === PROFILES_DISABLED) {
     return (
       <p className="quiet">
@@ -47,7 +48,10 @@ export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<Pr
                     warning="Deletes saved cookies and sign-ins for this profile."
                     run={async () => {
                       await api.deleteProfile(profile.name);
-                      await refresh();
+                      answers.profiles.change((all) =>
+                        all.filter(({ name }) => name !== profile.name),
+                      );
+                      void answers.profiles.refresh();
                     }}
                   />
                 </>
@@ -55,7 +59,7 @@ export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<Pr
             </Item>
           ))}
           <Item name="New profile" isAdd>
-            {(close) => <ProfileForm refresh={refresh} onSaved={close} />}
+            {(close) => <ProfileForm onSaved={close} />}
           </Item>
         </Group>
       )}
@@ -63,7 +67,7 @@ export function ChromeProfiles({ profiles: read }: { profiles: Answered<Array<Pr
   );
 }
 
-function ProfileForm({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved: () => void }) {
+function ProfileForm({ onSaved }: { onSaved: () => void }) {
   const [name, setName] = useState("");
   const trimmed = name.trim();
   const valid = PROFILE_NAME.test(trimmed) ? trimmed : undefined;
@@ -75,8 +79,8 @@ function ProfileForm({ refresh, onSaved }: { refresh: () => Promise<void>; onSav
         if (valid === undefined) {
           throw new Error(NAME_HINT);
         }
-        await api.createProfile(valid);
-        await refresh();
+        const saved = await api.createProfile(valid);
+        keepProfile(saved);
       }}
       onSaved={onSaved}
     >

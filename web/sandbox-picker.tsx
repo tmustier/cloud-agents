@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { RunnerRecord } from "../src/runner-protocol.ts";
 import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
+import { answers } from "./answers.ts";
 import { api } from "./api.ts";
 import { useAction } from "./hooks.ts";
 import { DesktopIcon, DoneIcon, SandboxIcon } from "./icons.tsx";
@@ -12,17 +13,12 @@ import { Notice } from "./notice.tsx";
 import { Picker, useClosePicker } from "./picker.tsx";
 import { isRunnerChoice, runnerIdOf } from "./sandbox-choice.ts";
 import type { MachineChoice, sandboxChoice } from "./sandbox-choice.ts";
-import { fieldTime } from "./later.ts";
-import { useMinute } from "./minute.ts";
-import { Group, Item } from "./settings-part.tsx";
+import { Group } from "./settings-part.tsx";
 import type { Answered } from "./question.ts";
 
 const names = { cloudflare: "Cloudflare", e2b: "E2B", sailbox: "Sailbox" };
 const name = (provider: SandboxProvider | "random" | undefined) =>
-  provider === undefined ? "Default" : provider === "random" ? "Random (trial)" : names[provider];
-
-const trialNote =
-  "Instead of your default, each new agent gets Cloudflare, E2B or Sailbox at random. Your pick overrides the draw. Cloudflare-only setups use Cloudflare. For desktop, skills, previews or runner routing, trial agents move to Cloudflare with only their workspace files.";
+  provider === undefined ? "Default" : provider === "random" ? "Automatic" : names[provider];
 
 function runnerMeta(runner: RunnerRecord): string {
   const parts = [
@@ -98,12 +94,10 @@ function Options({
       {selection !== undefined &&
         option(
           undefined,
-          selection.automatic === "random" ? "Random (trial)" : "Use my default",
-          selection.automatic === "random"
-            ? "Cloudflare, E2B or Sailbox. Choose below to skip the draw."
-            : selection.automatic === undefined
-              ? undefined
-              : name(selection.automatic),
+          selection.automatic === "random" ? "Automatic" : "Use my default",
+          selection.automatic === "random" || selection.automatic === undefined
+            ? undefined
+            : names[selection.automatic],
         )}
       {option("cloudflare", "Cloudflare", "Full sandbox with network access")}
       {(["e2b", "sailbox"] as const).map((provider) => {
@@ -153,63 +147,6 @@ function Options({
   );
 }
 
-function Trial({
-  settings,
-  save,
-  pending,
-}: {
-  settings: SandboxProviderSettings;
-  save: (until: number | null) => void;
-  pending: boolean;
-}) {
-  const now = useMinute();
-  const until = settings.trialUntil;
-  const active = until !== undefined && until > now;
-  const ready = settings.hasKey && settings.hasSailboxKey === true;
-  const [end, setEnd] = useState("");
-  const at = Date.parse(end);
-  return (
-    <Group title="Sandbox trial" note={trialNote}>
-      <Item
-        name="Random assignment"
-        value={active ? (ready ? "On" : "Paused") : "Off"}
-        detail={
-          !ready
-            ? "Add both E2B and Sailbox keys in Platform keys."
-            : active
-              ? `Ends ${new Date(until).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
-              : undefined
-        }
-      >
-        {ready || active
-          ? () =>
-              active ? (
-                <Button disabled={pending} onClick={() => save(null)}>
-                  End trial now
-                </Button>
-              ) : (
-                <>
-                  <label>
-                    Ends at (local time)
-                    <br />
-                    <input
-                      type="datetime-local"
-                      min={fieldTime(now)}
-                      value={end}
-                      onChange={(event) => setEnd(event.target.value)}
-                    />
-                  </label>
-                  <Button disabled={pending || !(at > now)} onClick={() => save(at)}>
-                    Start trial
-                  </Button>
-                </>
-              )
-          : undefined}
-      </Item>
-    </Group>
-  );
-}
-
 export function SandboxSettings({
   settings,
   showKeys,
@@ -242,26 +179,14 @@ export function SandboxSettings({
               onPick={(provider) => {
                 if (isSandboxProvider(provider)) {
                   void action.run(async () => {
-                    await api.setSandboxProvider(provider);
-                    await settings.refresh();
+                    const saved = await api.setSandboxProvider(provider);
+                    answers.sandbox.change(() => saved);
                   });
                 }
               }}
             />
           </div>
         </Group>
-      )}
-      {settings.value !== undefined && (
-        <Trial
-          settings={settings.value}
-          pending={action.pending}
-          save={(until) => {
-            void action.run(async () => {
-              await api.setSandboxTrial(until);
-              await settings.refresh();
-            });
-          }}
-        />
       )}
       <SandboxDetails />
     </>
@@ -320,12 +245,7 @@ export function SandboxPicker({
           onPick={onChange}
         />
         <SandboxDetails hasRunners={hasRunners} />
-        {selection.automatic === "random" ? (
-          <p className="quiet">
-            For desktop, skills, previews or runner routing, trial agents move to Cloudflare with
-            only their workspace files.
-          </p>
-        ) : (
+        {(value !== undefined || selection.automatic !== "random") && (
           <p className="quiet">
             {hasRunners
               ? "You can’t change where this agent runs after it starts."

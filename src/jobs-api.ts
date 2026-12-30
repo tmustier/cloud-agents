@@ -10,7 +10,16 @@ export async function answerJobs(
   owner: string,
   control: DurableObjectStub<Control>,
 ): Promise<Response> {
-  const [, name, action] = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  let path: Array<string>;
+  try {
+    path = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return Response.json({ error: "invalid job path" }, { status: 400 });
+  }
+  if (path.length > 3) {
+    return Response.json({ error: "not found" }, { status: 404 });
+  }
+  const [, name, action] = path;
   const { method } = request;
   if (name === undefined) {
     if (method !== "GET") {

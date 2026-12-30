@@ -15,6 +15,7 @@ import {
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { failedRun } from "../src/replies.ts";
 import { AfterFailedRun, HOLD_OUT_MS, ModelRetries, whyRetrying } from "../src/model-retry.ts";
+import { kv } from "./retry-storage.ts";
 
 const LIMITED = {
   stopReason: "error" as const,
@@ -28,16 +29,6 @@ const OVERLOADED = {
 const BROKEN = { stopReason: "error" as const, errorMessage: "500 Internal server error" };
 const ANSWERED = { stopReason: "stop" as const };
 const MINUTE = 60_000;
-
-function kv() {
-  const kept = new Map<string, unknown>();
-  return {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as the storage it stands in for
-    get: <T>(key: string) => kept.get(key) as T | undefined,
-    put: (key: string, value: unknown) => void kept.set(key, value),
-    delete: (key: string) => kept.delete(key),
-  };
-}
 
 describe("when a model is asked again", () => {
   let retries = new ModelRetries(kv());
@@ -68,6 +59,7 @@ describe("when a model is asked again", () => {
   it("comes back when the provider says, at most five minutes later, and not all at once", () => {
     retries.heard({ headers: { "retry-after": "40" } }, 0);
     expect(refuse(1)).toMatchObject({ baseDelayMs: 40_000, maxAgentDelayMs: 40_000 });
+    retries.heard({ headers: { "retry-after": "40" } }, 0);
     retries.answered("1", LIMITED, 0, 1);
     expect(retries.policy(0).baseDelayMs).toBe(48_000);
     retries.heard({ headers: { "retry-after": "9000" } }, 0);

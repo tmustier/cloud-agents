@@ -624,15 +624,20 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
     };
     let width = 1;
     let cloud: HTMLElement | null = null;
+    let sliding: HTMLElement | undefined;
+    const endPeek = () => {
+      delete element.dataset["menuPeek"];
+      sliding?.style.removeProperty("transition");
+      sliding?.style.removeProperty("translate");
+      sliding = undefined;
+      cloud?.style.removeProperty("--menu-out");
+      cloud = null;
+    };
     const engagePicking = (swipe: Swipe, y: number) => {
       clearHold(swipe);
       swipe.isPicking = true;
       picker.openForPick();
-      delete element.dataset["menuPeek"];
-      swipe.screen.style.removeProperty("transition");
-      swipe.screen.style.removeProperty("translate");
-      cloud?.style.removeProperty("--menu-out");
-      cloud = null;
+      endPeek();
       if (picker.moveTo(y)) {
         tickDrag(swipe.target);
       }
@@ -665,7 +670,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           cancelScreenSlide(element);
           element.dataset["menuPeek"] = "";
           letCloudOut(element);
-          swipe.screen.style.transition = "none";
+          sliding = swipe.screen;
+          sliding.style.transition = "none";
         }
         const from = swipe.wasOpen ? width : 0;
         const out = Math.min(Math.max(from + by, 0), width);
@@ -711,11 +717,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           return;
         }
         const to = by + speed * CARRY_MS;
-        delete element.dataset["menuPeek"];
-        swipe.screen.style.removeProperty("transition");
-        swipe.screen.style.removeProperty("translate");
-        cloud?.style.removeProperty("--menu-out");
-        cloud = null;
+        endPeek();
         const opens = swipe.wasOpen ? to > -width * FAR : to > width * FAR;
         setWants({ isOpen: opens, isAtOnce: false });
         if (!opens && !swipe.wasOpen) {
@@ -728,10 +730,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       clearHold();
       picker.clear();
       cancelScreenSlide(element);
-      delete element.dataset["menuPeek"];
-      element
-        .querySelector<HTMLElement>(":scope > .menu-cloud")
-        ?.style.removeProperty("--menu-out");
+      endPeek();
     };
   }, [main, isOn, picker]);
   const toggle = useCallback(

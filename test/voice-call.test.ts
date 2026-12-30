@@ -1,3 +1,4 @@
+import { voiceBrowser } from "./voice-browser.ts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { VoiceTask } from "../web/voice-replies.ts";
 import { VoiceReplies } from "../web/voice-replies.ts";
@@ -9,58 +10,7 @@ afterEach(() => {
 });
 
 function browser() {
-  const input = { enabled: true, stop: vi.fn(), muted: false, onmute: vi.fn(), onunmute: vi.fn() };
-  const stream = { getTracks: () => [input], getAudioTracks: () => [input] };
-  const permission = Promise.withResolvers<typeof stream>();
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => permission.promise } });
-  const fetch = vi.fn(async () => new Response("answer"));
-  vi.stubGlobal("fetch", fetch);
-  const channel = {
-    readyState: "open",
-    onopen: vi.fn(),
-    onmessage: vi.fn<(event: { data: string }) => void>(),
-    send: vi.fn(),
-  };
-  const remote = Promise.withResolvers<void>();
-  const close = vi.fn();
-  const gathering = Promise.withResolvers<() => void>();
-  let track: () => void;
-  const play = vi.fn(async () => {});
-  vi.stubGlobal("MediaStream", class {});
-  vi.stubGlobal(
-    "RTCPeerConnection",
-    class extends EventTarget {
-      constructor() {
-        super();
-        track = () => this.ontrack({ track: {} });
-      }
-      ontrack = vi.fn<(event: { track: object }) => void>();
-      localDescription = { sdp: "initial" };
-      iceGatheringState = "gathering";
-      addTrack = vi.fn();
-      createDataChannel = () => channel;
-      createOffer = async () => ({ sdp: "initial" });
-      setLocalDescription() {
-        gathering.resolve(() => {
-          this.localDescription = { sdp: "offer" };
-          this.iceGatheringState = "complete";
-          this.dispatchEvent(new Event("icegatheringstatechange"));
-        });
-      }
-      setRemoteDescription(answer: { sdp: string }) {
-        expect(answer.sdp).toBe("answer");
-        remote.resolve();
-      }
-      close = close;
-    },
-  );
-  vi.stubGlobal(
-    "Audio",
-    class {
-      play = play;
-      pause = vi.fn();
-    },
-  );
+  const room = voiceBrowser();
   const abort = new AbortController();
   const task = vi.fn<VoiceTask>().mockResolvedValue(undefined);
   const status = vi.fn();
@@ -74,27 +24,16 @@ function browser() {
     playback,
   });
   return {
-    input,
+    ...room,
     status,
     captions,
     playback,
-    play,
-    track: () => track(),
-    allow: () => permission.resolve(stream),
     abort,
     done,
-    gathered: gathering.promise,
-    get ready() {
-      return gathering.promise.then((complete) => {
-        complete();
-        return remote.promise;
-      });
-    },
     task,
-    channel,
-    close,
-    fetch,
-    event: (message: unknown) => channel.onmessage({ data: JSON.stringify(message) }),
+    get ready() {
+      return room.ready();
+    },
   };
 }
 

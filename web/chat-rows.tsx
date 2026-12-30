@@ -147,7 +147,7 @@ export const ChatRow = memo(function ChatRow({
             <div key={one.question} className="answered">
               <span className="quiet">{one.question}</span>
               <span className="chosen">
-                <AnsweredThumb agent={agent} answered={one} />
+                <AnsweredThumb agent={agent} entry={row.entry} answered={one} />
                 <b>{one.answer}</b>
               </span>
               {onChange !== undefined && (
@@ -461,8 +461,16 @@ type AnswerPart = "lead" | "rest";
 /** What the questions of a chat showed. */
 export const AskedContext = createContext<AskedNow>(NONE_ASKED);
 
-function AnsweredThumb({ agent, answered }: { agent: string; answered: Answered }) {
-  const asked = useContext(AskedContext).asked.get(answered.question);
+function AnsweredThumb({
+  agent,
+  entry,
+  answered,
+}: {
+  agent: string;
+  entry: number;
+  answered: Answered;
+}) {
+  const asked = useContext(AskedContext).byAnswer.get(entry)?.get(answered.question);
   const shared = useSharedAgent(agent);
   const shown = asked === undefined ? undefined : shownFor(asked, answered.answer);
   if (asked === undefined || shown === undefined) {
@@ -484,7 +492,7 @@ export function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const superseded = useContext(SupersededViewsContext);
   const { elsewhere, files: inQuestions } = useContext(AskedContext);
   const files = made.files.filter(({ id }) => !inQuestions.has(id));
-  const asked = made.asked.filter(({ question }) => !elsewhere.has(question));
+  const asked = made.asked.filter((one) => !elsewhere.has(one));
   const pages = files.filter((file) => isLivePage(file.contentType));
   const views = files.flatMap((file) => {
     const kind = uiViewKind(file.contentType);

@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Sharing } from "../src/sharing.ts";
-import { api } from "./api.ts";
+import { answers } from "./answers.ts";
 import type { Workspace } from "./api.ts";
 import { onForget, storedWorkspace, storeWorkspace, wasBootedFresh } from "./kept.ts";
 import { ownerSignal } from "./owner.ts";
@@ -16,25 +16,27 @@ onForget(() => {
   }
 });
 
-/** Tells every screen what the workspace is now. */
-export function keepWorkspace(workspace: Workspace): void {
-  storeWorkspace(workspace);
-  if (ownerSignal.aborted) {
+answers.workspace.listen(() => {
+  const { value, isWhole, problem } = answers.workspace.known();
+  if (problem !== undefined) {
+    isAsked = false;
+  }
+  if (!isWhole || value === undefined || value === known || ownerSignal.aborted) {
     return;
   }
-  known = workspace;
+  isAsked = true;
+  known = value;
+  storeWorkspace(value);
   for (const listener of listeners) {
     listener();
   }
-}
+});
 
 /** Reads the workspace, once for each opening of the page and not if that brought it. */
 export function askWorkspace(): void {
   if (!isAsked) {
     isAsked = true;
-    api.workspace().then(keepWorkspace, () => {
-      isAsked = false;
-    });
+    void answers.workspace.look();
   }
 }
 

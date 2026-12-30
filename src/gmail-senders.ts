@@ -69,9 +69,7 @@ export class GmailSenders implements DurableObjectCapability {
       return { needsApp: { redirectUri, setup: SENDER_SETUP } };
     }
     const { state, verifier, authUrl } = await askToSend(app, redirectUri);
-    for (const [key] of kv.list({ prefix: ASK })) {
-      kv.delete(key);
-    }
+    this.#cancelPending(connector);
     const ask: SenderAsk = {
       connector,
       app,
@@ -177,8 +175,18 @@ export class GmailSenders implements DurableObjectCapability {
     });
   }
 
+  #cancelPending(connector: string): void {
+    const { kv } = this.#keep;
+    for (const [key, ask] of kv.list<SenderAsk>({ prefix: ASK })) {
+      if (ask.connector === connector) {
+        kv.delete(key);
+      }
+    }
+  }
+
   /** Ends one, here and at Google. */
   async disconnect(connector: string): Promise<boolean> {
+    this.#cancelPending(connector);
     const sender = this.of(connector);
     if (sender === undefined) {
       return false;

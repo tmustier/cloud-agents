@@ -42,7 +42,11 @@ export async function wholeTexts(
       if (typeof whole === "string" && typeof cell === "string") {
         const kept = keptOf(whole, ref);
         if (cell.includes(kept)) {
-          rows[row]?.splice(column, 1, cell.replace(kept, whole));
+          rows[row]?.splice(
+            column,
+            1,
+            cell.replace(kept, () => whole),
+          );
           fetched += 1;
         }
       }

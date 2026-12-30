@@ -1,4 +1,5 @@
 /** What Cloudflare has recorded about failing Workers, put into words for an agent. Pure, so tests can use it. */
+import { head } from "./clip.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
@@ -93,7 +94,7 @@ function field(row: JsonObject, key: string): string {
   if (typeof value !== "string") {
     return "";
   }
-  return value.length > MAX_FIELD ? `${value.slice(0, MAX_FIELD)}… (cut)` : value;
+  return value.length > MAX_FIELD ? `${head(value, MAX_FIELD)}… (cut)` : value;
 }
 
 function time(value: unknown): string {

@@ -86,7 +86,7 @@ export function NextSteps({
       <div className="next-inner">
         <div className="next">
           <Notice problem={problem} />
-          <div className="steps" role="group" aria-label="Next steps">
+          <div key={about} className="steps" role="group" aria-label="Next steps">
             {view.offered.map((reply) => (
               <button
                 key={reply}

@@ -35,10 +35,11 @@ Steer ==
 
 Settle(result) ==
   /\ outcome = "running"
+  /\ (result = "withdrawn" => inputs > 1)
   /\ outcome' = result
   /\ UNCHANGED <<waiting, children, inputs, pending, retry, received, messages, signals, covered>>
 
-Settled == {"done", "aborted", "model_error"}
+Settled == {"done", "aborted", "model_error", "withdrawn"}
 Ready == outcome \in Settled /\ pending > 0
 
 RpcFailed ==
@@ -46,8 +47,8 @@ RpcFailed ==
   /\ retry' = TRUE
   /\ UNCHANGED <<waiting, children, inputs, outcome, pending, received, messages, signals, covered>>
 
-\* Pi commits steered inputs with one answer id. An unanswered operation has no answer id.
-Shared == ~waiting /\ outcome = "done"
+\* A steer shares the answer id or the failed run id, unless Stop withdrew it before placement.
+Shared == ~waiting /\ outcome \in {"done", "aborted", "model_error"}
 Key == IF Shared THEN 0 ELSE pending
 Batch == IF Shared THEN pending ELSE 1
 
@@ -71,7 +72,7 @@ Next ==
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Deliver(TRUE))
 
-Expected == IF outcome = "done" THEN 1 ELSE inputs
+Expected == IF Shared THEN 1 ELSE inputs
 
 OneReceiptPerAnswer ==
   /\ covered <= inputs

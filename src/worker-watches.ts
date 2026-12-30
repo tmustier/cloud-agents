@@ -1,15 +1,17 @@
 import { watchFilter } from "./sql";
+import type { Sql } from "./sql";
+import { deliverToAll } from "./watch-delivery";
 import { workerIssuesUrl } from "./worker-watch";
 import type { WorkerIssue } from "./worker-watch";
 
 /** Who is woken when a Worker of the owner's Cloudflare account fails. */
 export class WorkerWatches {
   readonly #changed: ((id: string) => void) | undefined;
-  readonly #sql: SqlStorage;
+  readonly #sql: Sql;
   readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
 
   constructor(
-    sql: SqlStorage,
+    sql: Sql,
     hear: (agentId: string, id: string, text: string) => Promise<void>,
     changed?: (id: string) => void,
   ) {
@@ -64,8 +66,6 @@ export class WorkerWatches {
         .filter(({ worker }) => workers.includes(worker))
         .map(({ agentId }) => agentId),
     );
-    for (const agentId of agents) {
-      await this.#hear(agentId, `cloudflare:${id}`, text);
-    }
+    await deliverToAll(agents, (agentId) => this.#hear(agentId, `cloudflare:${id}`, text));
   }
 }

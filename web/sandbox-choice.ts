@@ -48,12 +48,10 @@ export function sandboxChoice(
   };
   const provider = settings?.provider;
   const automatic =
-    settings?.trialUntil !== undefined &&
-    settings.trialUntil > now &&
-    settings.hasKey &&
-    settings.hasSailboxKey &&
-    requires === undefined
-      ? ("random" as const)
+    settings?.trialUntil !== undefined && settings.trialUntil > now
+      ? settings.hasKey && settings.hasSailboxKey && requires === undefined
+        ? ("random" as const)
+        : "cloudflare"
       : provider !== undefined && provider !== "cloudflare" && unavailable[provider] !== undefined
         ? "cloudflare"
         : provider;

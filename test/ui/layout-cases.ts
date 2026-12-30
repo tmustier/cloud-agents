@@ -1,0 +1,180 @@
+import process from "node:process";
+import { fc } from "../property.ts";
+import { SCREENS } from "./screens.ts";
+import type { Screen } from "./screens.ts";
+
+export type Answers =
+  | "typical"
+  | "varied"
+  | "empty"
+  | "one"
+  | "offline"
+  | "timeout"
+  | "denied"
+  | "broken"
+  | "refused"
+  | "signed-out";
+export type Example = {
+  screen: Screen;
+  width: number;
+  height: number;
+  scheme: "light" | "dark";
+  scale: number;
+  answers: Answers;
+  letters: number;
+  keyboard?: string;
+};
+
+const click = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).click()`;
+const phone: Array<Screen> = [
+  {
+    name: "Menu",
+    path: "/",
+    open: click(".list [data-menu-button]"),
+    shows: "main[data-menu] .place-menu",
+  },
+  {
+    name: "Search",
+    path: "/",
+    open: click('.list button[aria-label="Search"]'),
+    shows: ".palette input",
+  },
+  {
+    name: "Chat sheet",
+    path: "/a/merged",
+    open: click('.agent [aria-label="More"]'),
+    shows: ".sheet .setup",
+  },
+];
+const more: Array<Screen> = [
+  { name: "Chat with an agent's brief", path: "/a/child", shows: ".from-agent" },
+  { name: "Chat with a form", path: "/a/fill", shows: ".questions" },
+  { name: "Chat with a sign-in", path: "/a/connect", shows: ".questions" },
+  { name: "Chat about a failure", path: "/a/failed" },
+  { name: "Chat with recordings", path: "/a/films", shows: "video" },
+  { name: "Chat with before and after", path: "/a/merged" },
+  { name: "Files sent by an agent", path: "/a/parish/changes", shows: ".files .sent" },
+  { name: "File reader", path: "/a/parish/file/sent-notes", shows: ".file-page" },
+  { name: "Preview", path: "/a/pull/portal/5173", shows: ".portal iframe" },
+  { name: "Hundreds of agents", path: "/a/century/agents", shows: ".started-row" },
+  {
+    name: "Model picker",
+    path: "/new",
+    open: click('.setup button[aria-label="Model"]'),
+    shows: ".picker",
+  },
+  {
+    name: "Project picker",
+    path: "/new",
+    open: click(".setup button:has(.gist)"),
+    shows: ".picker",
+  },
+];
+
+// agent-default (not a user rule): 2026-12-30 — one extra size per screen, favouring the edges of the three layouts.
+const sample = fc.record({
+  width: fc.oneof(fc.constantFrom(859, 860, 1199, 1200), fc.integer({ min: 320, max: 1600 })),
+  height: fc.integer({ min: 320, max: 1000 }),
+  scheme: fc.constantFrom("light", "dark"),
+  letters: fc.integer({ min: 48, max: 160 }),
+});
+
+export async function examples(): Promise<Array<Example>> {
+  const all: Array<Example> = [];
+  const screens = [...SCREENS, ...more, ...phone];
+  const generated = (
+    await fc.sample(sample, {
+      numRuns: screens.length,
+      seed: Number(process.env["PROPERTY_SEED"] ?? 20_261_230),
+    })
+  ).values();
+  for (const screen of screens) {
+    const next = generated.next();
+    if (next.done) {
+      throw new Error("No layout drawn");
+    }
+    const { width, height, scheme, letters } = next.value;
+    const wideOnly = screen.open !== undefined && SCREENS.includes(screen);
+    const phoneOnly = phone.includes(screen);
+    const narrow: Example = {
+      screen,
+      width: 320,
+      height: 568,
+      scheme: "dark",
+      scale: 1,
+      answers: "varied",
+      letters,
+    };
+    const large: Example = {
+      ...narrow,
+      width: 402,
+      height: 874,
+      scale: 1.3,
+      scheme: "light",
+      answers: "typical",
+    };
+    const wide: Example = { ...narrow, width: 1600, height: 900, scheme: "light" };
+    if (!wideOnly) {
+      all.push(narrow, large);
+    }
+    if (!phoneOnly) {
+      all.push(wide);
+    }
+    all.push({
+      ...narrow,
+      width: wideOnly ? Math.max(860, width) : phoneOnly ? Math.min(859, width) : width,
+      height,
+      scheme,
+      scale: 1.25,
+    });
+    if (screen.open !== undefined) {
+      continue;
+    }
+    if (
+      [
+        "/",
+        "/scheduled",
+        "/archive",
+        "/focus",
+        "/a/works/changes",
+        "/a/works/agents",
+        "/settings",
+      ].includes(screen.path)
+    ) {
+      all.push({ ...narrow, answers: "empty" }, { ...large, answers: "one" });
+    }
+    if (
+      ["/new", "/archive", "/a/works/agents", "/a/asks", "/a/choice", "/a/works"].includes(
+        screen.path,
+      )
+    ) {
+      all.push({
+        ...large,
+        answers: "varied",
+        width: 375,
+        height: 740,
+        keyboard:
+          screen.path.endsWith("agents") || screen.path === "/archive"
+            ? 'input[type="search"]'
+            : '.field [contenteditable="true"]',
+      });
+    }
+    if (screen.path === "/") {
+      for (const answers of [
+        "offline",
+        "timeout",
+        "denied",
+        "broken",
+        "refused",
+        "signed-out",
+      ] as const) {
+        all.push({ ...narrow, answers });
+      }
+    } else if (
+      ["/settings", "/cost", "/settings/models", "/a/works/changes"].includes(screen.path)
+    ) {
+      all.push({ ...narrow, answers: "refused" });
+    }
+  }
+  return all;
+}

@@ -223,9 +223,11 @@ it("expires approvals without a write, and quietly archives after a week even wi
     expect(waiting.approvals).toHaveLength(1);
     expect((await get(waiting.cursor)).approvals).toBeUndefined();
     vi.setSystemTime(Date.now() + 1000);
-    expect((await get(waiting.cursor)).approvals).toEqual([]);
+    const expired = await get(waiting.cursor);
+    expect(expired.approvals).toEqual([]);
+    expect(expired.agents).toMatchObject([{ id: "b", pendingApprovals: 0, status: "running" }]);
     vi.setSystemTime(Date.now() + 8 * 86_400_000);
-    expect((await get(waiting.cursor)).agents).toMatchObject([{ id: "a", archivedAt: Date.now() }]);
+    expect((await get(expired.cursor)).agents).toMatchObject([{ id: "a", archivedAt: Date.now() }]);
   } finally {
     vi.useRealTimers();
   }

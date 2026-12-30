@@ -174,32 +174,41 @@ export function applyPendingAnswers(
   if (answers.length === 0) {
     return agents;
   }
-  const byAgent = new Map<string, { ids: Set<string>; at: number }>();
+  const byAgent = new Map<string, Map<string, number>>();
   for (const one of answers) {
-    const entry = byAgent.get(one.agentId);
-    if (entry === undefined) {
-      byAgent.set(one.agentId, { ids: new Set(one.ids), at: one.at });
-    } else {
-      for (const id of one.ids) {
-        entry.ids.add(id);
-      }
-      entry.at = Math.max(entry.at, one.at);
+    const times = byAgent.get(one.agentId) ?? new Map<string, number>();
+    for (const id of one.ids) {
+      times.set(id, Math.max(times.get(id) ?? one.at, one.at));
     }
+    byAgent.set(one.agentId, times);
   }
   let changed = false;
   const next = agents.map((agent) => {
     const pending = byAgent.get(agent.id);
-    if (pending === undefined || agent.asks === undefined || agent.asks.length === 0) {
+    if (
+      pending === undefined ||
+      agent.archivedAt !== undefined ||
+      agent.asks === undefined ||
+      agent.asks.length === 0
+    ) {
       return agent;
     }
-    const remaining = agent.asks.filter((ask) => !pending.ids.has(ask.id));
-    if (remaining.length === agent.asks.length) {
+    let at: number | undefined;
+    const remaining = agent.asks.filter(({ id }) => {
+      const pressed = pending.get(id);
+      if (pressed === undefined) {
+        return true;
+      }
+      at = Math.max(at ?? pressed, pressed);
+      return false;
+    });
+    if (at === undefined) {
       return agent;
     }
     changed = true;
     return remaining.length === 0
-      ? asWorking(agent, pending.at)
-      : { ...agent, asks: remaining, askedAt: Math.max(agent.askedAt ?? 0, pending.at) };
+      ? asWorking(agent, at)
+      : { ...agent, asks: remaining, askedAt: Math.max(agent.askedAt ?? 0, at) };
   });
   return changed ? next : agents;
 }

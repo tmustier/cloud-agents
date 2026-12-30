@@ -27,7 +27,6 @@ import { JobDetails } from "./standing.tsx";
 const EXIT_MS = 200;
 const MINUTE = 60_000;
 
-type Refresh = () => Promise<void>;
 type Of<Kind extends Entry["kind"]> = Extract<Entry, { kind: Kind }>;
 
 const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
@@ -36,14 +35,12 @@ const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-dig
 /** What starts by itself: today as it goes, with the cloud where the day has got to, and what comes after it. */
 function ScheduledViewScreen({
   agents,
-  refresh,
   needs,
   isShown,
   onMenu,
 }: {
   /** Undefined until they are read. */
   agents: ReadonlyArray<AgentRow> | undefined;
-  refresh: Refresh;
   needs: number;
   isShown: boolean;
   onMenu: () => void;
@@ -78,14 +75,14 @@ function ScheduledViewScreen({
               <h2>
                 Today <span>{today.format(now)}</span>
               </h2>
-              <Day slots={slots} agents={agents} now={now} refresh={refresh}>
+              <Day slots={slots} agents={agents} now={now}>
                 <DayCloud ref={cloud} isShown={isShown} />
               </Day>
             </section>
             {parts
               .filter(({ name }) => name !== "today")
               .map((part) => (
-                <PartOf key={part.name} part={part} agents={agents} now={now} refresh={refresh} />
+                <PartOf key={part.name} part={part} agents={agents} now={now} />
               ))}
           </div>
         )}
@@ -145,13 +142,11 @@ function Day({
   slots,
   agents,
   now,
-  refresh,
   children,
 }: {
   slots: ReadonlyArray<Slot>;
   agents: ReadonlyArray<AgentRow>;
   now: number;
-  refresh: Refresh;
   children: ReactNode;
 }) {
   const line = useRef<HTMLLIElement>(null);
@@ -171,14 +166,7 @@ function Day({
     ...(stops[index + 1] !== undefined && { "--sky-next": stops[index + 1] }),
   });
   const rowOf = (slot: Slot, index: number) => (
-    <Row
-      key={keyOf(slot.entry)}
-      slot={slot}
-      sky={skyOf(index)}
-      agents={agents}
-      now={now}
-      refresh={refresh}
-    />
+    <Row key={keyOf(slot.entry)} slot={slot} sky={skyOf(index)} agents={agents} now={now} />
   );
   return (
     <ul className="day">
@@ -197,12 +185,10 @@ function PartOf({
   part: { heading, slots, isFolded },
   agents,
   now,
-  refresh,
 }: {
   part: Part;
   agents: ReadonlyArray<AgentRow>;
   now: number;
-  refresh: Refresh;
 }) {
   const [chosen, setChosen] = useState<boolean>();
   const isOpen =
@@ -225,14 +211,7 @@ function PartOf({
       {isOpen && (
         <ul className={hasTimes ? undefined : "timeless"}>
           {slots.map((slot) => (
-            <Row
-              key={keyOf(slot.entry)}
-              slot={slot}
-              hasTime={hasTimes}
-              agents={agents}
-              now={now}
-              refresh={refresh}
-            />
+            <Row key={keyOf(slot.entry)} slot={slot} hasTime={hasTimes} agents={agents} now={now} />
           ))}
         </ul>
       )}
@@ -251,7 +230,6 @@ function Row({
   sky,
   agents,
   now,
-  refresh,
 }: {
   slot: Slot;
   /** Whether there is room for its time, also when it has none. */
@@ -260,11 +238,10 @@ function Row({
   sky?: Sky;
   agents: ReadonlyArray<AgentRow>;
   now: number;
-  refresh: Refresh;
 }) {
   const { entry } = slot;
   const [isOpen, setOpen] = useState(false);
-  const { keeps } = useEndings(entry.agent.id, refresh);
+  const { keeps } = useEndings(entry.agent.id);
   const isGone =
     entry.kind === "job"
       ? !keeps(entry.row.id)
@@ -304,7 +281,7 @@ function Row({
         {isOpen && (
           <div className="slot-body">
             <div>
-              <Details entry={entry} agents={agents} refresh={refresh} />
+              <Details entry={entry} agents={agents} />
             </div>
           </div>
         )}
@@ -347,29 +324,20 @@ function Mark({ slot: { entry }, now }: { slot: Slot; now: number }) {
   );
 }
 
-function Details({
-  entry,
-  agents,
-  refresh,
-}: {
-  entry: Entry;
-  agents: ReadonlyArray<AgentRow>;
-  refresh: Refresh;
-}) {
+function Details({ entry, agents }: { entry: Entry; agents: ReadonlyArray<AgentRow> }) {
   switch (entry.kind) {
     case "job":
       return (
         <JobDetails
           agent={entry.agent.id}
           row={entry.row}
-          refresh={refresh}
           thread={<AgentLink agent={entry.agent.id}>{entry.agent.name}</AgentLink>}
         />
       );
     case "watch":
-      return <WatchDetails entry={entry} refresh={refresh} />;
+      return <WatchDetails entry={entry} />;
     case "later":
-      return <LaterDetails entry={entry} agents={agents} refresh={refresh} />;
+      return <LaterDetails entry={entry} agents={agents} />;
   }
 }
 
@@ -377,11 +345,9 @@ function Details({
 function LaterDetails({
   entry: { agent },
   agents,
-  refresh,
 }: {
   entry: Of<"later">;
   agents: ReadonlyArray<AgentRow>;
-  refresh: Refresh;
 }) {
   const bringBack = useBringBack(agents);
   const { pending, problem, run } = useAction();
@@ -395,12 +361,7 @@ function LaterDetails({
         <Button
           hierarchy="secondary"
           disabled={pending}
-          onClick={() =>
-            void run(async () => {
-              await bringBack.show(agent.id);
-              await refresh();
-            })
-          }
+          onClick={() => void run(() => bringBack.show(agent.id))}
         >
           Bring back now
         </Button>
@@ -409,14 +370,8 @@ function LaterDetails({
   );
 }
 
-function WatchDetails({
-  entry: { agent, url },
-  refresh,
-}: {
-  entry: Of<"watch">;
-  refresh: Refresh;
-}) {
-  const { endWatch } = useEndings(agent.id, refresh);
+function WatchDetails({ entry: { agent, url } }: { entry: Of<"watch"> }) {
+  const { endWatch } = useEndings(agent.id);
   return (
     <div className="job-details">
       <p>

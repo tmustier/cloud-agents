@@ -14,9 +14,14 @@ export function answeredIn(text: string): Parts {
   const answered: Array<Answered> = [];
   const rest: Array<string> = [];
   for (const block of text.split("\n\n")) {
-    const [question = "", answer, ...more] = block.split("\n");
-    if (answer?.startsWith("→ ") === true && question !== "") {
-      answered.push({ question, answer: [answer.slice(2), ...more].join("\n") });
+    const split = block.indexOf("\n→ ");
+    const question = block.slice(0, split);
+    if (split > 0 && !/\n(?!│ )/.test(question)) {
+      const answer = block.slice(split + 3);
+      answered.push({
+        question: question.replaceAll("\n│ ", "\n"),
+        answer: answer.replaceAll(/\n│ (?=\n|│ )/g, "\n"),
+      });
     } else {
       rest.push(block);
     }

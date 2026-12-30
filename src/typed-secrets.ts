@@ -144,7 +144,7 @@ export function withoutTyped(output: string, secrets: ReadonlyArray<TypedSecret>
     } catch {
       return cleaned;
     }
-    const spaced = new RegExp(card.number.split("").join("[ -]?"), "g");
+    const spaced = new RegExp(card.number.split("").join(String.raw`[\s-]*`), "g");
     return without(
       without(cleaned, card.number, `${name} number`, spaced),
       card.code,

@@ -23,18 +23,22 @@ export type FileParts = {
 /** Fetches the file at `url` in parts, each once. `start` brings its first `STARTED` bytes. */
 export function partsOf(url: string, size: number, start: Promise<Uint8Array>): FileParts {
   let arrived = 0;
-  start.then(
+  const beginning = start.then(
     (bytes) => {
+      if (bytes.length !== Math.min(STARTED, size)) {
+        return undefined;
+      }
       arrived += bytes.length;
+      return bytes;
     },
-    () => {},
+    () => undefined,
   );
   const parts = new Map<number, Promise<Uint8Array>>();
   const fetchPart = async (index: number, signal: AbortSignal): Promise<Uint8Array> => {
     const from = index * PART;
     const to = Math.min(from + PART, size);
     // Someone who left before it was there comes back to a file without it.
-    const begun = to <= STARTED ? await start.catch(() => undefined) : undefined;
+    const begun = to <= STARTED ? await beginning : undefined;
     if (begun !== undefined) {
       return begun.subarray(from, to);
     }
@@ -46,8 +50,10 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
         });
         if (response.status === 206) {
           const bytes = new Uint8Array(await response.arrayBuffer());
-          arrived += bytes.length;
-          return bytes;
+          if (bytes.length === to - from) {
+            arrived += bytes.length;
+            return bytes;
+          }
         }
       } catch {
         // The connection went, and may come back.
@@ -75,6 +81,9 @@ export function partsOf(url: string, size: number, start: Promise<Uint8Array>): 
     size,
     arrived: () => arrived,
     read: async (begin, end, signal) => {
+      if (begin === end) {
+        return new Uint8Array();
+      }
       const first = Math.floor(begin / PART);
       const found = await Promise.all(
         Array.from({ length: Math.ceil(end / PART) - first }, (_, at) => part(first + at, signal)),
