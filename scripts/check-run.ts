@@ -139,7 +139,11 @@ try {
 }
 if (status !== 0 || previous?.includes(" failed (")) {
   const known = await lookUp(status === 0 ? casesIn(previous ?? "") : [...cases]);
+  const about =
+    status === 0
+      ? `This run passed. The one before it, whose cases are above: ${previous}`
+      : receipt;
   process.stderr.write(
-    `\n${status === 0 ? `This run passed. Previous result: ${previous}` : receipt}\n${path}: ${INVESTIGATE_FAILED_CHECK}\n${known.map((one) => `${one}\n`).join("")}`,
+    `\n${known.map((one) => `${one}\n`).join("")}${path}: ${INVESTIGATE_FAILED_CHECK}\n${about}\n`,
   );
 }

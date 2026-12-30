@@ -115,7 +115,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 it("has the first agent open an issue and start a thread, and tells the next who is on it", () => {
   const first = fails(ADA);
-  expect(first.stderr).toContain(`${CASE}\n  No issue yet`);
+  expect(first.stderr).toContain(`${CASE}\ntest/doors.test.ts\n  No issue yet`);
   expect(first.stderr).not.toContain("ada@example.org");
   const opened = failing(ADA, "softly");
   expect(opened.stdout).toContain("Start a thread with agent_start");
