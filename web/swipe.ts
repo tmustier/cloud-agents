@@ -145,3 +145,24 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   listen("touchcancel", end, true);
   return () => ended.abort();
 }
+
+/**
+ * Has the click that a browser still makes of the press that just acted do nothing. It goes to what lies under the
+ * finger by then, which may be something that the press brought there.
+ */
+export function spendClick(): void {
+  const over = new AbortController();
+  const heard = { capture: true, signal: over.signal };
+  window.addEventListener("pointerdown", () => over.abort(), heard);
+  window.addEventListener(
+    "click",
+    (event) => {
+      if (event.detail !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        over.abort();
+      }
+    },
+    heard,
+  );
+}

@@ -9,6 +9,7 @@ import { answers } from "./answers.ts";
 import type { Models } from "./api.ts";
 import { usePullToTalk } from "./pull-to-talk.tsx";
 import type { Pull } from "./pull-to-talk.tsx";
+import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-28 — how long the + is held before the projects show.
 const HOLD_MS = 260;
@@ -204,6 +205,7 @@ export function HoldNew({
     };
     const up = ({ clientX, clientY }: PointerEvent) => {
       ended.abort();
+      spendClick();
       if (pull !== undefined) {
         pull.release();
         return;

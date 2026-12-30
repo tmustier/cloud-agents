@@ -8045,6 +8045,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("records how the page ran for its reader's agents, never what was written, until that is turned off", async () => {
     const { page, until, write, during } = await openPage("/new", { width: 402, height: 874 });
     await during(async () => {
+      await until(
+        `performance.getEntriesByType("resource").some(({ name }) => name.includes("recorder"))`,
+      );
       await write("marzipan");
       await page.run(
         `Object.defineProperty(visualViewport, "height", { configurable: true, value: -62 })`,

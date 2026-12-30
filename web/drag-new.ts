@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { go } from "./hooks.ts";
+import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how far the + moves before it is dragged rather than pressed.
 const DRAG_PX = 8;
@@ -98,6 +99,9 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           return;
         }
         spent.current = isDragging || pointerType !== "mouse";
+        if (spent.current) {
+          spendClick();
+        }
         if (isDragging && address !== undefined) {
           go(address);
         } else if (spent.current && isAt(from, at.x, at.y)) {

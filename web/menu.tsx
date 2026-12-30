@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { MouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Cloud } from "./cloud.tsx";
 import type { Mood } from "./cloud.tsx";
@@ -30,7 +30,7 @@ import {
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import { letCloudOut, takeCloudBack } from "./menu-cloud.ts";
-import { followSwipes, rowClosed, scrollsBack, SLOP } from "./swipe.ts";
+import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
 /** Slide-to-select control for the phone menu, shared with the menu buttons and the menu itself. */
@@ -287,8 +287,6 @@ const BUTTON_SLIDE_PX = 8;
 const BUTTON_SLIDE_TOUCH_PX = 20;
 // agent-default (not a user rule): 2026-12-30 — how far beside the menu button a finger may lift and still have pressed it.
 const NEAR_PX = 16;
-// agent-default (not a user rule): 2026-12-30 — how soon after a press the browser's click of it may come.
-const CLICK_MS = 500;
 
 const isNear = (box: DOMRect, x: number, y: number): boolean =>
   x > box.left - NEAR_PX &&
@@ -302,7 +300,6 @@ function useMenuButton(onPress: () => void) {
   const button = useRef<HTMLButtonElement>(null);
   const pressing = useRef<AbortController>(undefined);
   const haptics = useRef<HeldTicks>(undefined);
-  const settledAt = useRef(-Infinity);
 
   useEffect(() => () => pressing.current?.abort(), []);
   useEffect(() => {
@@ -376,7 +373,7 @@ function useMenuButton(onPress: () => void) {
       const picked = isPicking;
       isPicking = false;
       ended.abort();
-      settledAt.current = performance.now();
+      spendClick();
       if (picked) {
         if (picker.finishAt(clientY)) {
           haptics.current?.tick();
@@ -393,15 +390,7 @@ function useMenuButton(onPress: () => void) {
     });
   };
 
-  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (performance.now() - settledAt.current < CLICK_MS) {
-      event.preventDefault();
-    } else {
-      onPress();
-    }
-  };
-
-  return { button, onPointerDown, onClick };
+  return { button, onPointerDown, onClick: onPress };
 }
 
 /** The button for the menu on a phone: the cloud, with a dot while something needs its owner. */
