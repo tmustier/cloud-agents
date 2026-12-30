@@ -724,13 +724,6 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         latest.current.swiped?.isOpen === true && elementOf(target)?.closest(".behind") === null;
       if (rowClosed.byPress) {
         setSwiped(undefined);
-        // The next press is one of its own, however soon it comes.
-        const pressAgain = () => {
-          closedAt.current = 0;
-        };
-        setTimeout(() =>
-          document.addEventListener("pointerdown", pressAgain, { capture: true, once: true }),
-        );
       }
     };
     document.addEventListener("pointerdown", close, { capture: true });
