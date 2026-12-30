@@ -6,7 +6,7 @@ import { back, forward, reload, scroll } from "@antithesishq/bombadil/browser/de
 import { noWayOut, strandedFocus, wrongScreen } from "./on-screen.ts";
 import { links, visit } from "./explore.ts";
 import { leftMoving, swipe } from "./swipe.ts";
-import { followFrames } from "./frames.ts";
+import { followFrames, onReaderInput } from "./frames.ts";
 import { isFingerPress, resultOf } from "./press.ts";
 import type { Press } from "./press.ts";
 
@@ -815,16 +815,9 @@ function watchForShaking(window: Window): Set<string> {
   const { document } = window;
   const found = new Set<string>();
   let tracks = new WeakMap<Element, { across: Track; down: Track }>();
-  // What turns round because a finger or the wheel did doesn't shake.
-  for (const touched of ["pointerdown", "touchstart", "wheel", "popstate"]) {
-    window.addEventListener(
-      touched,
-      () => {
-        tracks = new WeakMap();
-      },
-      { capture: true, passive: true },
-    );
-  }
+  onReaderInput(window, () => {
+    tracks = new WeakMap();
+  });
   const follow = (one: Track, at: number, now: number): Track => {
     const by = at - one.at;
     if (Math.abs(by) < STEP_PX) {

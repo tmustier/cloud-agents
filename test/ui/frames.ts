@@ -33,3 +33,20 @@ export function followFrames(
   };
   window.requestAnimationFrame(step);
 }
+
+/** Starts a fresh motion history when the reader intervenes, including taps outside the page. */
+export function onReaderInput(window: Window, restart: () => void): void {
+  for (const touched of ["pointerdown", "touchstart", "wheel", "popstate"]) {
+    window.addEventListener(touched, restart, { capture: true, passive: true });
+  }
+  window.navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+    if (
+      typeof data === "object" &&
+      data !== null &&
+      "open" in data &&
+      typeof data.open === "string"
+    ) {
+      restart();
+    }
+  });
+}
