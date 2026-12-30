@@ -9,7 +9,7 @@ import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { back, go, MODELS_PATH, problemOf, toList, useNarrow } from "./hooks.ts";
+import { back, go, MODELS_PATH, problemOf, toList, useNarrow, useRead } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { placePath } from "./places.ts";
 import { Notice } from "./notice.tsx";
@@ -23,6 +23,9 @@ import { ModelPicker } from "./model-picker.tsx";
 import { sendSaying } from "./just-sent.ts";
 import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
+import type { SandboxProvider } from "../src/sandbox-provider.ts";
+import { SandboxPicker } from "./sandbox-picker.tsx";
+import { sandboxChoice } from "./sandbox-choice.ts";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { ANYWHERE, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
@@ -96,6 +99,8 @@ export function NewAgent({
   );
   const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
   const [profiles, setProfiles] = useState<Array<ProfileRow>>();
+  const sandbox = useRead(api.sandboxProvider);
+  const [provider, setProvider] = useState<SandboxProvider>();
   const [profile, setProfile] = useState<string>();
   const [picks, setPicks] = useState<Place>();
   const [problem, setProblem] = useState<Problem>();
@@ -179,8 +184,19 @@ export function NewAgent({
     (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
   const missing = isFinding && places !== undefined;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
+  const selection = sandboxChoice(
+    sandbox.value,
+    provider,
+    "repo" in place ? place.repo : undefined,
+    profile,
+    choice?.model,
+  );
   const pickPlace = (next: Place) => {
     setPicks(next);
+    if (next.kind === "any") {
+      setProvider(undefined);
+      setProfile(undefined);
+    }
     rememberPlace(next);
   };
   const pickChoice = (all: Models, next: Choice) => {
@@ -263,7 +279,11 @@ export function NewAgent({
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
+    if (selection.conflict !== undefined) {
+      throw new Error(selection.conflict);
+    }
     const settings = {
+      ...(provider !== undefined && { sandboxProvider: provider }),
       task: text,
       sendsDraft,
       ...choice,
@@ -348,6 +368,9 @@ export function NewAgent({
           </p>
         )}
         <Notice problem={problem} retry={() => retry(attempt + 1)} />
+        {selection.conflict !== undefined && (
+          <p role="alert">{selection.conflict} Choose another sandbox.</p>
+        )}
         {missing && <p>Choose a project or No project before starting.</p>}
         <div className="setup-room">
           <PeekingCloud isOff={busy} />
@@ -380,6 +403,14 @@ export function NewAgent({
                 models={models.models}
                 value={choice}
                 onChange={(next) => pickChoice(models, next)}
+              />
+            )}
+            {place.kind !== "any" && (
+              <SandboxPicker
+                settings={sandbox}
+                selection={selection}
+                value={provider}
+                onChange={setProvider}
               />
             )}
             {place.kind !== "any" && profiles !== undefined && profiles.length > 0 && (

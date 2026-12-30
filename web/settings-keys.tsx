@@ -20,6 +20,14 @@ type KnownKey = { label: string; about: string; make?: string };
 
 /** The keys that cloud-agents looks up by name, and what each is for. */
 const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
+  [
+    "e2b",
+    {
+      label: "E2B API key",
+      about: "Runs offline sandboxes on E2B.",
+      make: "https://e2b.dev/dashboard?tab=keys",
+    },
+  ],
   ["slack-bot", { label: "Slack bot token", about: "Lets agents message you in Slack." }],
   [
     "slack-signing-secret",
@@ -250,7 +258,7 @@ function NewKey({
       )}
       {make !== undefined && (
         <ButtonLink href={make} target="_blank" rel="noreferrer" hierarchy="secondary">
-          Make a key on GitHub
+          {picked === "e2b" ? "Open the E2B dashboard" : "Make a key on GitHub"}
         </ButtonLink>
       )}
       <label>

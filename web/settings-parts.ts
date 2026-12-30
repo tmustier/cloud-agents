@@ -4,6 +4,7 @@ export const SETTINGS_PARTS = {
   secrets: "Secrets",
   details: "Your details",
   projects: "Projects",
+  sandbox: "Sandbox",
   profiles: "Chrome profiles",
   members: "Members",
   appearance: "Appearance",

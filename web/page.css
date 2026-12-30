@@ -7387,11 +7387,11 @@ button.setup-line:is(:active, [data-popup-open]) {
     border-inline-start: var(--line);
   }
 
-  .setup-room > .setup > .profile-line {
+  .setup-room > .setup > :is(.profile-line, .sandbox-line) {
     grid-column: 1 / -1;
   }
 
-  .setup-room > .setup > .profile-line::before {
+  .setup-room > .setup > :is(.profile-line, .sandbox-line)::before {
     inset: 0 12px auto 48px;
     border: 0;
     border-block-start: var(--line);
@@ -7411,15 +7411,52 @@ button.setup-line:is(:active, [data-popup-open]) {
 @media (width < 860px) {
   /* As high as the card is whole, with a row for the levels and with one more for the speeds. */
   .setup-room {
-    flex: 0 1 152px;
+    flex: 0 1 calc(152px + var(--extra-lines, 0px) + var(--speeds, 0px));
     min-block-size: 52px;
     container: setup / size;
   }
 
   .setup-room:has(.levels ~ .levels) {
-    flex-basis: 198px;
+    --speeds: 46px;
   }
 
+  .setup-room:has(.sandbox-line) {
+    --extra-lines: 50px;
+  }
+
+  .setup-room:has(.profile-line) {
+    --extra-lines: 100px;
+  }
+
+  @container setup (height < 298px) {
+    .setup:has(.profile-line) > .levels ~ .levels {
+      display: none;
+    }
+  }
+  @container setup (height < 252px) {
+    .setup:has(.profile-line) > .levels {
+      display: none;
+    }
+  }
+  @container setup (height < 248px) {
+    .setup:has(.sandbox-line) > .levels ~ .levels {
+      display: none;
+    }
+  }
+  @container setup (height < 202px) {
+    .setup:has(.sandbox-line) > .levels {
+      display: none;
+    }
+    .setup:has(.profile-line) {
+      flex-flow: row wrap;
+    }
+    .setup:has(.profile-line) > .setup-line {
+      flex: 1 1 50%;
+    }
+    .setup:has(.profile-line) > .setup-line > .from {
+      display: none;
+    }
+  }
   @container setup (height < 198px) {
     .setup-room > .setup > .levels ~ .levels {
       display: none;
@@ -7428,7 +7465,18 @@ button.setup-line:is(:active, [data-popup-open]) {
 
   @container setup (height < 152px) {
     .setup-room > .setup {
-      flex-direction: row;
+      flex-flow: row nowrap;
+    }
+    .setup-room > .setup:has(.sandbox-line) > .setup-line ~ .setup-line {
+      flex-shrink: 1;
+    }
+    .setup-room > .setup:has(.sandbox-line) > :is(.profile-line, .sandbox-line) {
+      flex: 0 0 44px;
+      padding: 0;
+      justify-content: center;
+    }
+    .setup-room > .setup > :is(.profile-line, .sandbox-line) > .gist {
+      display: none;
     }
 
     .setup-room > .setup > .levels,
@@ -7519,6 +7567,21 @@ button.setup-line:is(:active, [data-popup-open]) {
   border-radius: var(--round-card);
 }
 
+.sheet.picker:has(.sandbox-options) {
+  block-size: auto;
+}
+.sandbox-options {
+  overflow: auto;
+  padding-block-end: max(16px, env(safe-area-inset-bottom));
+}
+.sandbox-options > p {
+  padding: 8px 16px 0;
+  font-size: var(--text-dense);
+  line-height: 1.45;
+}
+:is(.sandbox-options, [data-part="sandbox"]) .item-head:disabled > .what {
+  color: var(--quiet);
+}
 .picker-head {
   display: flex;
   flex: none;

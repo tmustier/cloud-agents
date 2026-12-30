@@ -13,6 +13,7 @@ import {
   MembersIcon,
   PlatformIcon,
   ProfilesIcon,
+  SandboxIcon,
   ProjectsIcon,
   VoiceIcon,
 } from "./icons.tsx";
@@ -25,6 +26,7 @@ import { AppearanceSettings } from "./settings-appearance.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
+import { SandboxSettings } from "./sandbox-picker.tsx";
 import { ChromeProfiles } from "./settings-profiles.tsx";
 import { Projects } from "./settings-projects.tsx";
 import { Secrets } from "./settings-secrets.tsx";
@@ -41,6 +43,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   details: DetailsIcon,
   projects: ProjectsIcon,
   profiles: ProfilesIcon,
+  sandbox: SandboxIcon,
   members: MembersIcon,
   appearance: AppearanceIcon,
   notifications: BellIcon,
@@ -51,7 +54,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 /** What belongs together in the index, apart from the rest. */
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["connections", "secrets", "details"],
-  ["projects", "profiles", "members"],
+  ["projects", "sandbox", "profiles", "members"],
   ["appearance", "notifications", "voice", "platform"],
 ];
 const PARTS = INDEX.flat();
@@ -154,6 +157,7 @@ export function Settings({
   const secrets = useRead(api.allSecrets);
   const details = useRead(api.details);
   const projects = useRead(api.projects);
+  const sandbox = useRead(api.sandboxProvider);
   const profiles = useRead(api.profiles);
   const workspace = useRead(api.workspace);
   useEffect(() => {
@@ -172,6 +176,7 @@ export function Settings({
     details,
     projects,
     profiles,
+    sandbox,
     workspace,
   ];
   const first = signIns.problem;
@@ -221,6 +226,8 @@ export function Settings({
         return <YourDetails details={inPart(details)} />;
       case "projects":
         return <Projects projects={inPart(projects)} agents={agents} />;
+      case "sandbox":
+        return <SandboxSettings settings={inPart(sandbox)} showKeys={() => goTo("platform")} />;
       case "profiles":
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
@@ -232,7 +239,17 @@ export function Settings({
       case "voice":
         return <VoiceSettings />;
       case "platform":
-        return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
+        return (
+          <PlatformKeys
+            credentials={{
+              ...inPart(credentials),
+              refresh: async () => {
+                await Promise.all([credentials.refresh(), sandbox.refresh()]);
+              },
+            }}
+            signIns={inPart(signIns)}
+          />
+        );
     }
   };
 

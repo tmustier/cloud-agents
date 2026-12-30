@@ -2166,6 +2166,8 @@ function stream(one, response) {
 const BEARER = 'added to HTTPS requests to registry.npmjs.org as "Authorization: Bearer {secret}"';
 const stored = (provider, type, daysAgo) => ({ provider, type, updatedAt: now - daysAgo * DAY });
 const settings = {
+  sandboxProvider: "cloudflare",
+  profiles: [],
   signIns: [
     {
       provider: "anthropic",
@@ -2401,6 +2403,27 @@ function settingsAnswer(method, kind, id, body, query) {
     }
     settings.signIns = settings.signIns.filter((one) => one.provider !== id);
     return { ok: true };
+  }
+  if (kind === "profiles") {
+    if (method === "GET") {
+      return settings.profiles;
+    }
+    if (method === "DELETE") {
+      settings.profiles = settings.profiles.filter((profile) => profile.name !== id);
+      return { ok: true };
+    }
+    const profile = { name: body.name };
+    settings.profiles.push(profile);
+    return profile;
+  }
+  if (kind === "sandbox-provider") {
+    if (method === "PUT") {
+      settings.sandboxProvider = body.provider;
+    }
+    return {
+      provider: settings.sandboxProvider,
+      hasKey: settings.keys.some((key) => key.provider === "e2b"),
+    };
   }
   if (kind === "credentials") {
     const row = settings.signIns.find((one) => one.provider === id);
