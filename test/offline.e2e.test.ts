@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
+import { crc32, deflateSync } from "node:zlib";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Observation } from "everystate";
 import {
@@ -119,7 +120,37 @@ const askSignIn = (purpose: string) =>
 /** A script that an agent's sandbox runs. */
 const scriptNamed = (name: string) => readFileSync(join(ROOT, "src", name), "utf8");
 
+function pngChunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+  length.writeUInt32BE(data.length);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+}
+
+/** A picture of one shade of grey, of the size a phone's screenshot has. */
+function greyPng(width: number, height: number, shade: number): Buffer {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8;
+  const row = Buffer.alloc(width + 1, shade);
+  row[0] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", head),
+    pngChunk(
+      "IDAT",
+      deflateSync(Buffer.concat(Array.from({ length: height }, () => row)), { level: 0 }),
+    ),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const sendPair = (after: string, before: string) =>
+  `/send_file ${JSON.stringify({ path: after, before, note: after })}`;
+
 const dotted = (...labels: Array<string>) => ({
   options: labels.map((label) => ({ label, shows: "dot.png" })),
 });
@@ -3749,9 +3780,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
-  it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {
+  it("names an agent by what it is for while it works on its first message", async () => {
+    await onRunner("names-early", async (cwd) => {
+      const task = 'This is about Biscuits. Go\n/bash {"command":"sleep 600"}';
+      const id = await start(task, { target: "runner:names-early", cwd });
+      await vi.waitFor(
+        async () =>
+          expect(await listing(id)).toMatchObject({ name: "Biscuits", status: "running" }),
+        WAIT,
+      );
+      await worker.api("POST", `/agents/${id}/stop`);
+    });
+    const chosen = await start("This is about Jam. Go", { name: "Mine" });
+    await says(chosen, "assistant", "You said: ");
+    expect(await listing(chosen)).toMatchObject({ name: "Mine" });
+  });
+
+  it("names an agent once its first run ends if its first message did not tell, and leaves the name otherwise", async () => {
     const [named, unnamed] = await Promise.all([
-      start("This is about Tea time. Shall I put the kettle on?"),
+      start("This is about Tea time. Unnamed at first. Shall I put the kettle on?"),
       start("Shall I put the kettle on?"),
     ]);
     const asks = expect.objectContaining({ needsYou: "question" });
@@ -4340,6 +4387,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const boot = document.getElementById("boot");
         if (boot) { boot.remove(); o.disconnect(); }
       }).observe(document, { childList: true, subtree: true });
+      // After six seconds without a list the splash leaves for a word about the connection.
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
       window.releaseList = () => {};
       window.fetch = (url, init) => {
@@ -4358,12 +4408,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const opening = document.getElementById("opening");
         if (opening) {
           opening.style.cssText = "position:fixed;inset:0;z-index:10;display:grid;place-items:center";
-          const svg = opening.querySelector("svg");
-          if (svg) svg.style.cssText = "inline-size:132px;pointer-events:auto";
+          const cloud = opening.querySelector("div");
+          if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
+          for (const layer of cloud?.children ?? []) {
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto;pointer-events:none";
+          }
         }
       })()`);
       const { value: spot } = await page.run(`(() => {
-        const { left, top, width, height } = document.querySelector("#opening svg").getBoundingClientRect();
+        const { left, top, width, height } = document.querySelector("#opening > div").getBoundingClientRect();
         return { x: left + width / 2, y: top + height / 2 };
       })()`);
       if (!isJsonObject(spot)) {
@@ -4377,7 +4430,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.touch("touchEnd");
       await until(`document.querySelector("#opening .lids-glad")?.style.display !== "none"`);
       await until(
-        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening svg")?.style.transform === ""`,
+        `document.getElementById("opening")?.dataset.squish === undefined && document.querySelector("#opening > div")?.style.transform === ""`,
       );
       await page.run(`window.releaseList()`);
       await until(`document.getElementById("opening") === null`);
@@ -5481,6 +5534,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const request = window.fetch;
           window.reads = [];
           window.fetch = (url, init) => {
+            if (String(url).startsWith("/api/agents/${id}/stream")) {
+              const source = new ReadableStream({start(controller){
+                window.showLatest = async busy => {
+                  const snap = await (await request("/api/agents/${id}/snapshot")).json();
+                  snap.live.busy = busy;
+                  controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(snap) + "\\n\\n"));
+                };
+                return window.showLatest(false);
+              }});
+              return Promise.resolve(new Response(source));
+            }
             if (String(url).startsWith("/api/files/")) {
               window.reads.push(url);
               if (window.reads.length === 1) return new Promise(resolve => {
@@ -5498,20 +5562,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.run("failRead()");
         await shows("This couldn’t be loaded.");
         await page.run(`window.dispatchEvent(new Event("online"))`);
-        await until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await until(`document.querySelector(".view-text .diff")?.innerText.includes("line 5")`);
         await until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
         await worker.api("POST", `/agents/${id}/messages`, {
           text: showLog({ note: "All of it." }),
         });
-        await until(`document.querySelector(".view-earlier") !== null`);
-        await until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await vi.waitFor(async () => {
+          const transcript = await rows(`/agents/${id}/transcript`);
+          expect(
+            transcript.filter(
+              (line) =>
+                line["role"] === "assistant" &&
+                String(line["text"]).includes("can read it in the conversation"),
+            ),
+          ).toHaveLength(2);
+        }, WAIT);
+        await page.run(`window.showLatest(true)`);
+        await until(
+          `document.querySelector(".view-earlier") !== null && document.querySelector(".box .stop") !== null`,
+        );
+        await until(`document.querySelector("figure figcaption")?.innerText === "All of it."`);
         await press(".view-more");
-        await until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+        await until(`document.querySelector(".view-text .diff").innerText.includes("line 40")`);
+        await page.run(
+          `window.expanded = document.querySelector(".view-more"); window.showLatest(false)`,
+        );
+        await until(`document.querySelector(".box .stop") === null`);
+        expect(
+          (await page.run(`expanded.isConnected && expanded.innerText === "Show less"`)).value,
+        ).toBe(true);
         const before = await page.run("reads");
         expect((await page.run("reads[0] === reads[1] && reads[1] !== reads[2]")).value).toBe(true);
         await page.run(`window.dispatchEvent(new Event("online"))`);
         expect((await page.run("reads")).value).toEqual(before.value);
         expect((await page.run("reads.length")).value).toBe(3);
+        const figure = `document.querySelector(".view-head").closest("figure")`;
+        expect((await page.run(`getComputedStyle(${figure}).opacity`)).value).toBe("1");
       });
       const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
       await says(refused, "assistant", "Could not read none.txt");
@@ -7077,7 +7163,115 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
         );
+        await until(
+          `document.querySelector('[role=dialog] [data-current] img')?.naturalWidth === 1`,
+        );
+        expect(
+          (
+            await page.run(`(() => {
+          const files = performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/"));
+          return {requests: files.length, bytes: files.reduce((sum,file) => sum + file.encodedBodySize, 0)};
+        })()`)
+          ).value,
+        ).toEqual({ requests: 2, bytes: 2 * DOT.byteLength });
+        await press('[role=dialog] button[aria-label="Close"]');
+        await until(`document.querySelector("[role=dialog]") === null`);
+        await page.run(
+          `history.pushState(null,"","/a/${id}/file/${before}"); window.dispatchEvent(new PopStateEvent("popstate"))`,
+        );
+        await until(`document.querySelector(".file-picture")?.naturalWidth === 1`);
+        await page.run(`(() => {
+          const create = URL.createObjectURL;
+          URL.createObjectURL = (blob) => { window.saving = blob; return create(blob); };
+          HTMLAnchorElement.prototype.click = async function () {
+            const bytes = new Uint8Array(await window.saving.arrayBuffer());
+            window.saved = { name: this.download, bytes: btoa(String.fromCharCode(...bytes)) };
+          };
+        })()`);
+        await press('.file-page [aria-label="Download"]');
+        await until(`window.saved !== undefined`);
+        expect((await page.run("window.saved")).value).toEqual({
+          name: "before.png",
+          bytes: DOT.toString("base64"),
+        });
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(2);
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
+    });
+  });
+
+  it("reads on a phone only the pictures in view, each once, and in Focus then those of one more card", async () => {
+    await onRunner("unseen", async (cwd) => {
+      const names = Array.from({ length: 6 }, (_, at) => `tall-${at}.png`);
+      for (const [at, name] of names.entries()) {
+        writeFileSync(join(cwd, name), greyPng(402, 874, at * 40));
+      }
+      const size = greyPng(402, 874, 0).byteLength;
+      const [a = "", b = "", c = "", d = "", e = "", f = ""] = names;
+      for (const _card of ["now", "next", "later"]) {
+        const other = await start(sendPair(b, a), { target: "runner:unseen", cwd });
+        await says(other, "assistant", "Shown before and after");
+      }
+      const long = await start([sendPair(b, a), sendPair(d, c), sendPair(f, e)].join("\n"), {
+        target: "runner:unseen",
+        cwd,
+      });
+      await says(long, "assistant", f);
+
+      const phone = { width: 402, height: 780 };
+      const reads = `performance.getEntriesByType("resource").filter(({ name }) => name.includes("/api/files/")).map(({ name, encodedBodySize }) => [name, encodedBodySize])`;
+      const drawn = `[...document.querySelectorAll(".change img")].filter((image) => {
+        const { top, bottom } = image.getBoundingClientRect();
+        return bottom > 0 && top < innerHeight;
+      })`;
+      const settled = `(() => { const seen = ${drawn}; return seen.length > 0 && seen.every((image) => image.naturalWidth === 402); })()`;
+      const readNow = async (page: {
+        run: (expression: string) => Promise<{ value?: unknown }>;
+      }) => {
+        const { value } = await page.run(reads);
+        const list = Array.isArray(value) ? value : [];
+        const addresses = list.map(([name]) => String(name));
+        expect(new Set(addresses).size).toBe(addresses.length);
+        expect(list.every(([, bytes]) => bytes === size)).toBe(true);
+        return list.length;
+      };
+
+      const chat = await openPage(`/a/${long}`, phone);
+      await chat.during(async () => {
+        await chat.until(`document.querySelectorAll(".change img").length === 6`);
+        await chat.until(settled);
+        await setTimeout(500);
+        const seen = (await chat.page.run(`${drawn}.length`)).value;
+        expect(seen).toBeLessThan(6);
+        expect(await readNow(chat.page)).toBe(seen);
+        for (const end of ["0", "1e6", "0"]) {
+          await chat.page.run(
+            `document.querySelector(".change").closest(".scroll").scrollTop = ${end}`,
+          );
+          await chat.until(settled);
+        }
+        await setTimeout(300);
+        expect(await readNow(chat.page)).toBeLessThanOrEqual(6);
+      });
+
+      await worker.api("POST", `/agents/${long}/archive`);
+      const focus = await openPage("/focus", phone);
+      await focus.during(async () => {
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 4`);
+        await setTimeout(1500);
+        expect(await readNow(focus.page)).toBe(4);
+        await focus.press('.pager [aria-label="Next card"]');
+        await focus.until(settled);
+        await focus.until(`${reads}.length === 6`);
+        await setTimeout(1000);
+        expect(await readNow(focus.page)).toBe(6);
       });
     });
   });
@@ -7092,14 +7286,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         { target: "runner:films", cwd },
       );
       await says(id, "assistant", "402×874 px");
-      const lateStills = `document.addEventListener("error", (event) => {
-        const image = event.target;
-        if (event.isTrusted && image.matches?.(".change .recording img")) {
-          event.stopImmediatePropagation();
-          image.dataset.missing = "";
-          document.addEventListener("play", () => image.dispatchEvent(new Event("error")), { capture: true, once: true });
-        }
-      }, true);`;
+      const lateStills = `(() => {
+        const ask = window.fetch;
+        window.waiting = 0;
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("as=still")) {
+            window.waiting++;
+            await new Promise(resolve => document.addEventListener("play", resolve, { capture: true, once: true }));
+            return new Response(null, { status: 404 });
+          }
+          return ask(input, init);
+        };
+      })();`;
       const { page, until, press, during } = await openPage(`/a/${id}`, undefined, lateStills);
       await during(async () => {
         await until(
@@ -7114,10 +7312,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
             );
           })()`,
         );
-        await until(
-          `document.querySelectorAll(".change img[data-missing]").length === 2 &&
-            [...document.querySelectorAll(".change video")].every(({ src }) => src.startsWith("blob:"))`,
-        );
+        await until(`window.waiting === 2`);
+        expect(
+          (
+            await page.run(
+              `Array.from(document.querySelectorAll(".change video"), video => video.preload)`,
+            )
+          ).value,
+        ).toEqual(["none", "none"]);
+        expect(
+          (
+            await page.run(
+              `performance.getEntriesByType("resource").filter(entry => entry.name.includes("/api/files/")).length`,
+            )
+          ).value,
+        ).toBe(0);
         const played = `document.querySelector(".change .side:last-child video").src`;
         const source = (await page.run(played)).value;
         await press(".change .side:last-child .plays");
@@ -8060,6 +8269,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const plus = `document.querySelector(".focus .hold-new .new")`;
     await during(async () => {
       await until(`location.pathname === "/focus" && ${card} !== null`);
+      expect((await page.run(`document.querySelector("main > .list") === null`)).value).toBe(true);
       await until(`${card}.getBoundingClientRect().bottom <= ${plus}.getBoundingClientRect().top`);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());

@@ -65,7 +65,6 @@ import { PulledCloud } from "./pulled-cloud.tsx";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { warmStream } from "./kept.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
-import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";

@@ -33,6 +33,7 @@ export async function answerModel(request: Request): Promise<Response> {
   }
   const turn =
     observed(body["messages"]) ??
+    named(body["messages"]) ??
     judged(body["messages"]) ??
     checked(body["messages"]) ??
     sorted(body["messages"]) ??
@@ -104,9 +105,23 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: isStuck ? "STUCK: it makes the same call again and again" : "OK" };
 }
 
+/** The name in a first message that says "This is about …"; others get none, as a model may leave it out. */
+const titleIn = (first: string | undefined): string | undefined =>
+  /^This is about (.+?)\./.exec(first ?? "")?.[1];
+
+/** How a model names an agent that begins, unless its first message says "Unnamed at first". */
+function named(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  const first = /^<first_message>\n([\s\S]*)\n<\/first_message>$/.exec(asked)?.[1];
+  if (first === undefined) {
+    return undefined;
+  }
+  const title = first.includes("Unnamed at first") ? undefined : titleIn(first);
+  return { text: JSON.stringify({ title: title ?? "" }) };
+}
+
 /**
  * What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open.
- * It names the agent only when its first message says "This is about …", as a model may leave the name out.
  */
 function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   const [asked = ""] = messages.flatMap(blocks).map(textOf);
@@ -117,7 +132,7 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   }
   const replies = needsAnswer ? ["Yes", "No"] : [];
   const first = /<first_message>\n([\s\S]*)\n<\/first_message>/.exec(asked)?.[1];
-  const title = /^This is about (.+?)\./.exec(first ?? "")?.[1];
+  const title = titleIn(first);
   return { text: JSON.stringify({ title, status: answer, needsAnswer, replies, stillOpen: true }) };
 }
 
