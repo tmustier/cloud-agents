@@ -152,7 +152,7 @@ Answer with one JSON object and nothing else:
 title: only when you get a first_message, otherwise "". ${TITLE}
 status: one line of at most 12 words and ${MAX_LINE} characters, no full stop, that tells the owner where things stand now, from the answer alone. A conversation moves on: never measure the answer against its first message, nor say what it does not answer. With a question: what it asks, such as "Asks whether to open a pull request". Otherwise the result, such as "Merged, checks green" or "Found 3 unused exports, removed them".
 needsAnswer: true if the agent asks its owner something, offers a next step that waits for a yes, or cannot go on without them. False if it only reports. If unsure, true.
-yesNo: true if the answer ends on one question to its owner that a bare "Yes" or "No" settles. False for a choice between things, for several questions and for a report.
+yesNo: true if the answer puts one question to its owner that a bare "Yes" or "No" settles, also when it goes on to say what it would pick or what a yes and a no lead to. False for a choice between things, for several questions and for a report.
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
 
 /** Whether an agent still has the name it was started with, which nobody chose. */

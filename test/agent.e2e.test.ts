@@ -1030,7 +1030,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect,
   }) => {
     const task =
-      "Don't use any tool. Tell me that the login page is fixed, and ask me whether you should open a pull request for it.";
+      "Don't use any tool. Reply with exactly this: The login page is fixed. Should I open a pull request for it? I'd open it from the fix branch against the default branch. Tell me if you want a different base branch or a draft.";
     const { agentId, status } = await runAgent(task, { model: SONNET });
     expect(status).toBe("done");
     const row = async () => {
