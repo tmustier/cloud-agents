@@ -55,7 +55,7 @@ import {
   useNotificationsWhileSignedIn,
 } from "./notifications.tsx";
 import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
-import { Palette } from "./palette.tsx";
+import { Palette, useListNeeded } from "./palette.tsx";
 import { ignoreRounds, stirClouds } from "./stirring.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { countNeeding } from "../clients/pi-roam/needs-owner.ts";
@@ -383,9 +383,11 @@ function Page() {
   useOpensOnFocus(items, agents !== undefined, listVersion);
   useMediaAhead(items, focusAt);
   const under = route.place ?? (narrow ? lastPlace() : "threads");
+  const isReady = agents !== undefined || problem !== undefined;
+  const listNeeded = useListNeeded(!narrow || (under === "threads" && isReady));
   const isOver = route.place === undefined;
   const isInside = route.path !== "/";
-  useOpening(agents !== undefined || problem !== undefined);
+  useOpening(isReady);
   const hasAgents = agents !== undefined;
   useEffect(() => {
     if (hasAgents) {
@@ -483,19 +485,21 @@ function Page() {
             <MenuCloud needs={items.length} onPress={menu.toggle} />
           </>
         )}
-        <AgentList
-          agents={agents}
-          approvals={approvals}
-          models={models}
-          problem={problem}
-          selected={route.id}
-          isInSight={!narrow || !isInside}
-          counts={counts}
-          current={sections}
-          now={now}
-          onMenu={menu.toggle}
-          refresh={refresh}
-        />
+        {listNeeded && (
+          <AgentList
+            agents={agents}
+            approvals={approvals}
+            models={models}
+            problem={problem}
+            selected={route.id}
+            isInSight={!narrow || !isInside}
+            counts={counts}
+            current={sections}
+            now={now}
+            onMenu={menu.toggle}
+            refresh={refresh}
+          />
+        )}
         {under !== "threads" && (
           <div className="place" data-under={isOver ? "" : undefined} inert={isOver}>
             <Suspense fallback={<LoadingView title={title} />}>{placeShown()}</Suspense>

@@ -4994,6 +4994,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
   });
 
+  it("leaves Threads unmounted behind the Archive on a phone until a key needs its rows", async () => {
+    const id = await start(drinkQuestion("What to drink with lunch?"));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, during, until } = await openPage("/archive", { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".place .cloud-button") !== null`);
+      expect((await page.run(`document.querySelector(".list") === null`)).value).toBe(true);
+      await page.run(
+        `document.dispatchEvent(new KeyboardEvent("keydown", {key:"j",bubbles:true,cancelable:true}))`,
+      );
+      await until(
+        `location.pathname.startsWith("/a/") && document.querySelector('.list a[aria-current="page"]') !== null`,
+      );
+    });
+  });
+
   it("moves, answers and archives with single keys, which a message box keeps to itself", async () => {
     const first = await start(drinkQuestion("What to drink first?"));
     const second = await start(drinkQuestion("What to drink second?"));
