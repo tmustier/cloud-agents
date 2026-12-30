@@ -29,6 +29,7 @@ import {
   searchNameForOwner,
   timingSafeEqualStrings,
 } from "./auth";
+import { NO_PARENT_AGENT } from "./control";
 import type { RouteAgent } from "./control";
 import type { AuthPrincipal } from "./auth";
 import type { Search } from "./said";
@@ -109,6 +110,7 @@ import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { listOrder } from "../clients/pi-roam/list-update.ts";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
@@ -533,12 +535,14 @@ async function sharedWith(
     return sharedWith(owner, sharers, defaultOwner);
   }
   return {
-    agents: batches.flatMap((batch) =>
-      batch.agents.flatMap((record) => {
-        const access = accessTo(record, owner);
-        return access === undefined || access === "owner" ? [] : [forMember(record, access)];
-      }),
-    ),
+    agents: batches
+      .flatMap((batch) =>
+        batch.agents.flatMap((record) => {
+          const access = accessTo(record, owner);
+          return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+        }),
+      )
+      .sort(listOrder),
     cursors: batches.map((batch) => batch.cursor),
     removed: batches.flatMap((batch) => batch.removed),
     replace,
@@ -715,7 +719,10 @@ async function answerApi(
         return json({ error: "POST /projects or PUT /projects/:id with a JSON object" }, 400);
       }
       const change: ProjectChange = {};
-      if (typeof body["name"] === "string") {
+      if (body["name"] !== undefined) {
+        if (typeof body["name"] !== "string") {
+          return json({ error: "a project name must be text" }, 400);
+        }
         change.name = body["name"];
       }
       if (body["sharing"] !== undefined) {
@@ -735,11 +742,20 @@ async function answerApi(
         }
         change.repo = opened.project.repo;
       } else if (body["repo"] !== undefined) {
+        if (body["repo"] !== null && typeof body["repo"] !== "string") {
+          return json({ error: "a repository is owner/name, or null for none" }, 400);
+        }
         change.repo = null;
       }
-      if (change.sharing !== undefined && change.sharing !== null && change.sharing !== "private") {
-        await directory.addSharer(owner);
-      }
+      const share = async () => {
+        if (
+          change.sharing !== undefined &&
+          change.sharing !== null &&
+          change.sharing !== "private"
+        ) {
+          await directory.addSharer(owner);
+        }
+      };
       if (id === undefined) {
         const { name, repo, sharing } = change;
         const added = await control.addProject({
@@ -747,15 +763,21 @@ async function answerApi(
           ...(typeof repo === "string" && { repo }),
           ...(typeof sharing === "string" && { sharing }),
         });
-        return "error" in added ? json(added, 400) : json(added, 201);
+        if ("error" in added) {
+          return json(added, 400);
+        }
+        await share();
+        return json(added, 201);
       }
       const changed = await control.changeProject(id, change);
       if (changed === undefined) {
         return json({ error: "no such project" }, 404);
       }
-      return "error" in changed
-        ? json(changed, 400)
-        : json({ ...changed.project, changedAgents: changed.agents });
+      if ("error" in changed) {
+        return json(changed, 400);
+      }
+      await share();
+      return json({ ...changed.project, changedAgents: changed.agents });
     }
     if (parts[0] === "workspace" && parts.length === 1) {
       if (request.method === "PUT") {
@@ -859,15 +881,17 @@ async function answerApi(
         return json(await directory.listTokens(isAdmin ? requestedOwner : owner));
       }
       if (request.method === "POST" && parts.length === 1) {
-        const body = await readJsonObject(request, "optional");
-        const targetOwner =
-          typeof body["owner"] === "string" && body["owner"].trim() !== ""
-            ? body["owner"].trim().toLowerCase()
-            : owner;
+        const { owner: forOwner = owner, label = "cli" } = await readJsonObject(
+          request,
+          "optional",
+        );
+        if (typeof forOwner !== "string" || forOwner.trim() === "" || typeof label !== "string") {
+          return json({ error: "Supply an owner id and a text label, or omit them." }, 400);
+        }
+        const targetOwner = forOwner.trim().toLowerCase();
         if (targetOwner !== owner && !isAdmin) {
           return json({ error: "admin role required to create tokens for another user" }, 403);
         }
-        const label = typeof body["label"] === "string" ? body["label"] : "cli";
         const created = await directory.createToken(targetOwner, label);
         return created === undefined
           ? json({ error: "no such active user" }, 404)
@@ -1290,8 +1314,9 @@ async function answerApi(
       if (!isCostSource(source) || (project !== null && typeof project !== "string")) {
         return json({ error: "source must be one of a bill, project an id or null" }, 400);
       }
-      return (await control.setCostProject(source, project ?? undefined))
-        ? json({ ok: true })
+      const home = await control.setCostProject(source, project ?? undefined);
+      return home !== undefined
+        ? json({ ok: true, home })
         : json({ error: "no such project" }, 404);
     }
     if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
@@ -1690,8 +1715,18 @@ async function answerApi(
           }
           spawnInput.sandboxProvider = body["sandboxProvider"];
         }
-        if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
+        if (body["parentId"] !== undefined) {
+          if (typeof body["parentId"] !== "string" || body["parentId"].trim() === "") {
+            return json({ error: "a parent agent id is required" }, 400);
+          }
           spawnInput.parentId = body["parentId"];
+        }
+        if (body["sharing"] !== undefined) {
+          const sharing = parseSharing(body["sharing"]);
+          if (sharing === undefined) {
+            return json({ error: "sharing must be private, view or prompt" }, 400);
+          }
+          spawnInput.sharing = sharing;
         }
         if (typeof body["requestId"] === "string" && body["requestId"] !== "") {
           spawnInput.requestId = body["requestId"];
@@ -1764,12 +1799,12 @@ async function answerApi(
           project = opened.project;
           spawnInput.repo = project.repo;
         }
-        const sharing = parseSharing(body["sharing"]);
-        if (sharing !== undefined) {
-          spawnInput.sharing = sharing;
+        const files = await filesOf(body, control, owner);
+        if (files === undefined) {
+          return json({ error: "no such file" }, 400);
         }
         if (task === undefined) {
-          if (project === undefined) {
+          if (project === undefined || files.length > 0) {
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
@@ -1779,10 +1814,6 @@ async function answerApi(
           });
           await startIdleAgent(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
-        }
-        const files = await filesOf(body, control, owner);
-        if (files === undefined) {
-          return json({ error: "no such file" }, 400);
         }
         const first: FirstMessage = {};
         if (project !== undefined) {
@@ -2154,11 +2185,6 @@ async function answerApi(
         }
         if (files.length > 0) {
           envelope.files = files;
-          await reached.control.bindFiles(
-            agentRecord.owner,
-            files.map((file) => file.id),
-            id,
-          );
         }
         let receipt;
         try {
@@ -2168,6 +2194,13 @@ async function answerApi(
             return json({ error: QUESTION_CLOSED }, 409);
           }
           throw error;
+        }
+        if (receipt.accepted && files.length > 0) {
+          await reached.control.bindFiles(
+            agentRecord.owner,
+            files.map((file) => file.id),
+            id,
+          );
         }
         if (body["sendsDraft"] === true) {
           const revision = body["draftRevision"];
@@ -2351,8 +2384,11 @@ async function answerApi(
           : json({ error: "There is nothing to try again." }, 409);
       }
       if (request.method === "POST" && action === "stop") {
-        const body = await readJsonObject(request, "optional");
-        const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
+        const { tree = false } = await readJsonObject(request, "optional");
+        if (typeof tree !== "boolean") {
+          return json({ error: "tree must be true or false" }, 400);
+        }
+        const plan = tree ? await control.archivePlan(owner, id) : undefined;
         const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
@@ -2370,6 +2406,9 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "archive") {
         const { stops, ends } = await readJsonObject(request, "optional");
+        if (stops !== undefined && typeof stops !== "boolean") {
+          return json({ error: "stops must be true or false" }, 400);
+        }
         if (
           ends !== undefined &&
           (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
@@ -2450,6 +2489,9 @@ async function answerApi(
     ) {
       return json({ error: formatError(error) }, 400);
     }
+    if (formatError(error) === NO_PARENT_AGENT) {
+      return json({ error: NO_PARENT_AGENT }, 404);
+    }
     if (formatError(error) === PROFILES_DISABLED) {
       return json({ error: PROFILES_DISABLED }, 412);
     }
@@ -2464,7 +2506,6 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
 
-/** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 /** The files `body` names in `files`; undefined when one is not there. */
 async function filesOf(
   body: JsonObject,
@@ -2473,13 +2514,11 @@ async function filesOf(
   },
   owner: string,
 ): Promise<Array<FileRef> | undefined> {
-  const ids = Array.isArray(body["files"]) ? body["files"] : [];
-  return ids.length === 0
-    ? []
-    : control.fileRefs(
-        owner,
-        ids.filter((id) => typeof id === "string"),
-      );
+  const { files = [] } = body;
+  if (!Array.isArray(files) || !files.every((id) => typeof id === "string")) {
+    return undefined;
+  }
+  return files.length === 0 ? [] : control.fileRefs(owner, files);
 }
 
 const EXPECTED_OBJECT = new Error("Expected a JSON object.");

@@ -9,7 +9,6 @@ import { Thumb, Views } from "./decision.tsx";
 import { ticks } from "./haptics.ts";
 import { HeldPress, HOLD_MS, useHeightMorph, useHeld, usePresence } from "./held.tsx";
 import { BackIcon, DoneIcon, PenIcon } from "./icons.tsx";
-import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 import { forgetReplies, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
@@ -101,7 +100,7 @@ function Choices({
     change((before) => ({ ...before, picked: Object.fromEntries(next) }));
   const section = useRef<HTMLElement>(null);
   const shell = useRef<HTMLDivElement>(null);
-  const { presses, sent, problems, press, undo } = useHeld();
+  const { presses, sent, press, undo } = useHeld();
   const open = (agent.asks ?? []).filter(({ id }) => !pending.has(id));
   const [lone] = open;
   const isGuess =
@@ -133,7 +132,7 @@ function Choices({
         }
         await api.answer(agent.id, answers, once);
         forgetReplies(agent.id, [...answers.map(({ id }) => id), ...closes]);
-        await onAnswered();
+        void onAnswered();
       },
     });
   };
@@ -147,7 +146,7 @@ function Choices({
       send: async () => {
         await api.skip(agent.id, ids);
         forgetReplies(agent.id, ids);
-        await onAnswered();
+        void onAnswered();
       },
     });
   };
@@ -378,7 +377,6 @@ function Choices({
               onSend={(text) => goOn(now.id, { text, own: true })}
               onSkip={() => pass(now.id)}
               onMore={asks.length === 1 ? onWords : undefined}
-              problem={<Notice problem={problems.get(key)} />}
             />
           )}
           {(isPaged ? [] : asks).map((ask) => (
@@ -393,7 +391,6 @@ function Choices({
               onSend={() => answer(picked)}
             />
           ))}
-          {!isPaged && <Notice problem={problems.get(key)} />}
           {!isPaged && (
             <div key={key} className="buttons">
               {asks.length > 1 && (
@@ -446,7 +443,6 @@ function Paged({
   onSend,
   onSkip,
   onMore,
-  problem,
 }: {
   ask: AgentAsk;
   note: string | undefined;
@@ -466,7 +462,6 @@ function Paged({
   onSend: (text: string) => void;
   onSkip: () => void;
   onMore: ((about: AboutAsk) => void) | undefined;
-  problem: ReactNode;
 }) {
   const place =
     count === 1 ? null : (
@@ -513,7 +508,6 @@ function Paged({
           onWords={onWords}
           onSkip={onSkip}
           onMore={onMore}
-          problem={problem}
         />
       </>
     );
@@ -542,7 +536,6 @@ function Paged({
           </Views>
         )}
       </Question>
-      {problem}
       <div className="buttons">
         <button type="button" className="skip" onClick={onSkip}>
           Skip
@@ -565,7 +558,6 @@ function Weighed({
   onWords,
   onSkip,
   onMore,
-  problem,
 }: {
   ask: AgentAsk;
   place: ReactNode;
@@ -579,7 +571,6 @@ function Weighed({
   onWords: (text: string | undefined) => void;
   onSkip: () => void;
   onMore: ((about: AboutAsk) => void) | undefined;
-  problem: ReactNode;
 }) {
   /** What was written when the field was closed, for when it opens again. */
   const [closed, setClosed] = useState<string>();
@@ -643,7 +634,6 @@ function Weighed({
           </Button>
         </form>
       )}
-      {problem}
       <div className="buttons">
         <button type="button" className="skip" onClick={onSkip}>
           Skip

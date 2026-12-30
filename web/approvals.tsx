@@ -352,7 +352,7 @@ export function ApprovalCard({
   const [isOpen, setOpen] = useState(asker === undefined);
   const isLong = (body ?? "").length > SHORT_BODY || (body ?? "").split("\n").length > SHORT_LINES;
   const key = callOf(approval);
-  const { presses, problems, press, sendAtOnce, undo } = useHeld();
+  const { presses, press, sendAtOnce, undo } = useHeld();
   const held = presses.get(key);
   const shell = useRef<HTMLDivElement>(null);
   const isHeld = held !== undefined;
@@ -444,7 +444,7 @@ export function ApprovalCard({
   const valueOf = (label: string) => fields.find(({ name }) => name === label)?.value;
   const about = (written ?? editable)?.subject || title.replace(/\?$/, "");
   const from = valueOf("From") ?? valueOf("Connection");
-  const notice = <Notice problem={refused ?? problems.get(key)} />;
+  const notice = <Notice problem={refused} />;
   useOffered(
     hasKeys
       ? [

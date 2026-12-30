@@ -7,7 +7,7 @@ import { takeListMiss } from "./kept.ts";
 import { keptHeight, wasTurned, WRITTEN } from "./keyboard.ts";
 import { DRAG_SURFACE } from "./haptics.ts";
 import { hearNotes } from "./note.ts";
-import { canPersist, fetchForOwner, session } from "./owner.ts";
+import { canPersist, fetchForOwner, ownerSignal, session } from "./owner.ts";
 import { elementOf } from "./swipe.ts";
 
 // What happens in the page, for whoever looks into something that went wrong in it: agents read it as `app_events`
@@ -210,6 +210,9 @@ export function record(): () => void {
   let busyUntil = 0;
 
   const add = (kind: string, details?: JsonObject) => {
+    if (signal.aborted) {
+      return;
+    }
     const event: AppEvent = [Date.now(), kind, location.pathname];
     if (details !== undefined) {
       event.push(details);
@@ -261,7 +264,7 @@ export function record(): () => void {
       answers.clear();
     }
     if (dropped > 0) {
-      add("lost", { events: dropped });
+      events.push([Date.now(), "lost", location.pathname, { events: dropped }]);
       dropped = 0;
     }
     let part: Array<string> = [];
@@ -337,6 +340,15 @@ export function record(): () => void {
     }
     if (hasKept) {
       keepUnsent();
+    }
+    if (
+      !isLeaving &&
+      navigator.onLine &&
+      !ownerSignal.aborted &&
+      document.visibilityState === "visible" &&
+      batches.some(({ isGoing }) => !isGoing)
+    ) {
+      sendIn(SEND_MS);
     }
   };
 

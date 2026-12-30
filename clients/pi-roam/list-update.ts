@@ -9,6 +9,15 @@ export type ListUpdate<Row> = {
 
 type Row = { readonly id: string; readonly createdAt: number; readonly access?: string | undefined };
 
+/** Own rows before shared ones, newest first, with coincident starts in the same order on every replica. */
+export function listOrder(a: Row, b: Row): number {
+	return (
+		Number(a.access !== undefined) - Number(b.access !== undefined) ||
+		b.createdAt - a.createdAt ||
+		(a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+	);
+}
+
 export function updateRows<T extends Row>(before: T[] | undefined, update: ListUpdate<T>): T[] {
 	if (before === undefined) return update.agents;
 	const { agents, removed, replaceShared } = update;
@@ -35,7 +44,7 @@ export function updateRows<T extends Row>(before: T[] | undefined, update: ListU
 	}
 	if (changed.size > 0) {
 		next.push(...changed.values());
-		next.sort((a, b) => Number(a.access !== undefined) - Number(b.access !== undefined) || b.createdAt - a.createdAt);
+		next.sort(listOrder);
 	}
 	return next;
 }

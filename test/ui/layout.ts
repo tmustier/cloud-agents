@@ -1,3 +1,5 @@
+import { checkControls } from "./layout-controls.ts";
+import { checkRows } from "./layout-rows.ts";
 import { checkText } from "./layout-text.ts";
 import { checkContrast } from "./layout-contrast.ts";
 import type { Example } from "./layout-cases.ts";
@@ -136,7 +138,13 @@ function check() {
   if (document.body.innerText.trim() === "") {
     found.push("Nothing to read");
   }
-  found.push(...checkText(), ...checkContrast(), ...checkNames());
+  found.push(
+    ...checkText(),
+    ...checkRows(),
+    ...checkContrast(),
+    ...checkNames(),
+    ...checkControls(),
+  );
   return found;
 }
 

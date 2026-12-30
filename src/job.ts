@@ -1,4 +1,5 @@
 import { DurableObject, exports } from "cloudflare:workers";
+import { controlNameForOwner } from "./auth";
 import { formatError } from "./parse";
 import { monthOf, nextRun, RETRY_READ_BYTES, retryTime } from "./job-spec";
 import { deadline, watchReport } from "./job-watch";
@@ -28,6 +29,7 @@ export type JobRun = {
 
 export type JobStatus = {
   spec: JobSpec;
+  deleting?: true;
   running?: { id: string; startedAt: number };
   nextRunAt?: number;
   hoursThisMonth: number;
@@ -84,6 +86,8 @@ type RunRow = {
 /** One owner's scheduled job: runs a command in a container of its own when it is due, never two at once. */
 export class Job extends DurableObject<Env> {
   #watched: string | undefined;
+  #removing: Promise<boolean | undefined> | undefined;
+  #finishing: { id: string; done: Promise<void> } | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -96,7 +100,10 @@ export class Job extends DurableObject<Env> {
       exit_code INTEGER, tail TEXT NOT NULL)`);
   }
 
-  async configure(owner: string, spec: JobSpec): Promise<JobStatus> {
+  async configure(owner: string, spec: JobSpec): Promise<JobStatus | { error: string }> {
+    if (this.#deleting()) {
+      return { error: "job is being deleted" };
+    }
     this.ctx.storage.kv.put("owner", owner);
     this.ctx.storage.kv.put("spec", spec);
     if (!spec.enabled) {
@@ -149,6 +156,9 @@ export class Job extends DurableObject<Env> {
     if (spec === undefined) {
       return { error: "no such job" };
     }
+    if (this.#deleting()) {
+      return { error: "job is being deleted" };
+    }
     if (this.#active() !== undefined) {
       return { error: "already running" };
     }
@@ -181,19 +191,43 @@ export class Job extends DurableObject<Env> {
     return true;
   }
 
-  async remove(): Promise<void> {
-    await this.stopRun();
+  /** True when removed, false while cleanup will retry, undefined if the job was not configured. */
+  remove(): Promise<boolean | undefined> {
+    return (this.#removing ??= this.#remove().finally(() => {
+      this.#removing = undefined;
+    }));
+  }
+
+  async #remove(): Promise<boolean | undefined> {
+    const spec = this.#spec();
+    if (spec === undefined) {
+      return undefined;
+    }
+    const { kv, sql } = this.ctx.storage;
+    kv.put("deleting", true);
+    kv.put("spec", { ...spec, enabled: false });
+    kv.delete("nextRunAt");
+    kv.delete("retryAt");
+    await this.#setAlarm();
+    try {
+      await this.stopRun();
+      for (const { id } of sql.exec<{ id: string }>("SELECT id FROM runs").toArray()) {
+        await this.env.FILES.delete(this.#logKey(id));
+        sql.exec("DELETE FROM runs WHERE id = ?", id);
+      }
+      const control = exports.Control.getByName(controlNameForOwner(this.#owner(), this.env.OWNER));
+      await control.removeJob(spec.name);
+    } catch (error) {
+      this.#report("job_removal_failed", { error: formatError(error) });
+      await this.#setAlarm();
+      return false;
+    }
+    kv.put("lostThrough", Date.now());
+    for (const key of ["spec", "owner", "disk", "deleting", "stopped"]) {
+      kv.delete(key);
+    }
     await this.ctx.storage.deleteAlarm();
-    for (const { id } of this.ctx.storage.sql
-      .exec<{ id: string }>("SELECT id FROM runs")
-      .toArray()) {
-      await this.env.FILES.delete(this.#logKey(id));
-    }
-    this.ctx.storage.kv.put("lostThrough", Date.now());
-    this.ctx.storage.sql.exec("DELETE FROM runs");
-    for (const key of ["spec", "nextRunAt", "retryAt", "owner", "disk"]) {
-      this.ctx.storage.kv.delete(key);
-    }
+    return true;
   }
 
   /** A run's whole log: from its container while it runs, from R2 afterwards. */
@@ -209,6 +243,10 @@ export class Job extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    if (this.#deleting()) {
+      await this.remove();
+      return;
+    }
     const run = this.#active();
     // Cloudflare gives up on an alarm that keeps failing, which would end the schedule.
     await this.ctx.storage.setAlarm(
@@ -377,7 +415,7 @@ export class Job extends DurableObject<Env> {
     await container.setInactivityTimeout(INACTIVITY_MS);
     this.#watch(run.id);
     const exit = await this.#read(["sh", "-c", "cat /run/job/exit 2>/dev/null || true"]);
-    if (exit.trim() === "") {
+    if (!this.#running(run.id) || exit.trim() === "") {
       return;
     }
     const exitCode = Number(exit.trim());
@@ -410,6 +448,22 @@ export class Job extends DurableObject<Env> {
   }
 
   async #finish(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {
+    if (this.#finishing?.id === run.id) {
+      return this.#finishing.done;
+    }
+    if (this.#active()?.id !== run.id) {
+      return;
+    }
+    const done = this.#close(run, outcome, exitCode).finally(() => {
+      if (this.#finishing?.id === run.id) {
+        this.#finishing = undefined;
+      }
+    });
+    this.#finishing = { id: run.id, done };
+    return done;
+  }
+
+  async #close(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {
     const container = this.#container();
     const stopped = this.ctx.storage.kv.get<{ id: string; reason: string }>("stopped");
     let tail =
@@ -572,12 +626,20 @@ export class Job extends DurableObject<Env> {
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
+  #deleting(): boolean {
+    return this.ctx.storage.kv.get<boolean>("deleting") === true;
+  }
+
   #waiting(): boolean {
     const retry = this.ctx.storage.kv.get<number>("retryAt");
     return retry !== undefined && retry === this.ctx.storage.kv.get<number>("nextRunAt");
   }
 
   async #setAlarm(): Promise<void> {
+    if (this.#deleting()) {
+      await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+      return;
+    }
     const due = this.ctx.storage.kv.get<number>("nextRunAt");
     const active = this.#active();
     if (active !== undefined) {
@@ -592,6 +654,7 @@ export class Job extends DurableObject<Env> {
   #status(spec: JobSpec): JobStatus {
     const status: JobStatus = {
       spec,
+      ...(this.#deleting() && { deleting: true }),
       hoursThisMonth: this.#hours(monthOf(Date.now())),
       runs: this.#runs(),
     };
@@ -666,7 +729,7 @@ export class Job extends DurableObject<Env> {
 
   #running(id: string): boolean {
     const active = this.#active();
-    return active?.id === id && active.stoppedAt === undefined;
+    return active?.id === id && active.stoppedAt === undefined && !this.#deleting();
   }
 
   #active(): ActiveRun | undefined {

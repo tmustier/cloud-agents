@@ -282,7 +282,8 @@ import { describeSchedule, parseNewSchedule } from "./schedule";
 import type { NewSchedule, Schedule } from "./schedule";
 import { Schedules } from "./schedules";
 import { PI_SENDERS, withoutSender } from "./pi-session/input";
-import type { Choice, SessionConnection } from "./pi-session/session-host";
+import type { Choice, SessionSource } from "./pi-session/session-host";
+import { PiConnections } from "./pi-session/connections";
 import {
   deriveAgentRunState,
   deriveChildRequestId,
@@ -732,7 +733,7 @@ export class Agent extends DurableObject<Env> {
   #compaction: CompactionSettings = {};
   /** Has a provider of models heed what is this conversation's. */
   #wrapProvider: (provider: Provider) => Provider = (provider) => provider;
-  #piSession: SessionConnection | undefined;
+  readonly #piConnections = new PiConnections();
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
   #imageStore: SqlImageStore | undefined;
@@ -5459,10 +5460,7 @@ export class Agent extends DurableObject<Env> {
     await this.#learnProviders();
     const { 0: client, 1: server } = new WebSocketPair();
     server.accept();
-    const previous = this.#piSession;
-    this.#piSession = undefined;
-    await previous?.close();
-    const connection = await connectSession(session, server, {
+    const source: SessionSource = {
       durable,
       idleMs,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
@@ -5501,14 +5499,12 @@ export class Agent extends DurableObject<Env> {
           JSON.stringify({ event: "pi_session_failed", what, error: formatError(error) }),
         );
       },
-    });
-    this.#piSession = connection;
-    server.addEventListener("close", () => {
-      if (this.#piSession === connection) {
-        this.#piSession = undefined;
-      }
-      this.ctx.waitUntil(connection.close());
-    });
+    };
+    await this.#piConnections.replace(
+      server,
+      () => connectSession(session, server, source),
+      (work) => this.ctx.waitUntil(work),
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 

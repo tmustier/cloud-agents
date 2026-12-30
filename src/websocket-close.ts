@@ -3,5 +3,7 @@ const CLOSE_REASON_BYTES = 123;
 
 export function closeReason(text: string): string {
   const bytes = new TextEncoder().encode(text).subarray(0, CLOSE_REASON_BYTES);
-  return new TextDecoder().decode(bytes, { stream: true });
+  return new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(bytes, {
+    stream: true,
+  });
 }

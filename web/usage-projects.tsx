@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { isCostSource, sourceName } from "../src/cost-sources.ts";
 import type { CostSource } from "../src/cost-sources.ts";
+import { patchBills } from "./answers.ts";
 import { api } from "./api.ts";
 import { costText } from "./figure-text.ts";
 import { ProjectDialog } from "./project-move.tsx";
-import { projectRows, sourceRows } from "./usage-model.ts";
+import { projectRows, sourceRows, withCostProject } from "./usage-model.ts";
 import type { Charge, Places, ProjectRow, Covered } from "./usage-model.ts";
+import { Figures } from "./usage-table.tsx";
 
 // agent-default (not a user rule): 2026-12-29 — rows before "Show all".
 const DEAREST = 6;
@@ -19,14 +21,12 @@ export function ProjectTable({
   covered,
   places,
   onPick,
-  refresh,
 }: {
   charges: ReadonlyArray<Charge>;
   /** Left out when only a part of the bill is looked at, which models that a subscription covers are not in. */
   covered: ReadonlyArray<Covered> | undefined;
   places: Places;
   onPick: (project: string) => void;
-  refresh: () => Promise<void>;
 }) {
   const [isWhole, setWhole] = useState(false);
   const { projects, others } = useMemo(
@@ -43,7 +43,7 @@ export function ProjectTable({
         <button type="button" className="link" onClick={() => onPick(key)}>
           {places.projectName(key)}
         </button>
-        {isCostSource(key) && <ChooseProject source={key} places={places} refresh={refresh} />}
+        {isCostSource(key) && <ChooseProject source={key} places={places} />}
       </th>
       {hasWorth && <td>{worth === 0 ? "–" : costText(worth)}</td>}
       <td>{billed === 0 ? "–" : costText(billed)}</td>
@@ -51,7 +51,7 @@ export function ProjectTable({
   );
   return (
     <>
-      <table className="used">
+      <Figures>
         <thead>
           <tr>
             <th scope="col">Project</th>
@@ -72,7 +72,7 @@ export function ProjectTable({
             {(isWhole ? others : others.slice(0, DEAREST)).map(line)}
           </tbody>
         )}
-      </table>
+      </Figures>
       <ShowAll of={others.length} isWhole={isWhole} onPress={() => setWhole(true)} />
       {hasWorth && (
         <p className="quiet">
@@ -87,17 +87,15 @@ export function ProjectTable({
 export function SourceTable({
   charges,
   places,
-  refresh,
 }: {
   charges: ReadonlyArray<Charge>;
   places: Places;
-  refresh: () => Promise<void>;
 }) {
   const [isWhole, setWhole] = useState(false);
   const rows = sourceRows(charges);
   return rows.length === 0 ? null : (
     <>
-      <table className="used">
+      <Figures>
         <thead>
           <tr>
             <th scope="col">Not by an agent</th>
@@ -109,13 +107,13 @@ export function SourceTable({
             <tr key={key}>
               <th scope="row">
                 {sourceName(key)}
-                <ChooseProject source={key} places={places} refresh={refresh} />
+                <ChooseProject source={key} places={places} />
               </th>
               <td>{costText(cost)}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Figures>
       <ShowAll of={rows.length} isWhole={isWhole} onPress={() => setWhole(true)} />
     </>
   );
@@ -129,15 +127,7 @@ function ShowAll({ of, isWhole, onPress }: { of: number; isWhole: boolean; onPre
   );
 }
 
-function ChooseProject({
-  source,
-  places,
-  refresh,
-}: {
-  source: CostSource;
-  places: Places;
-  refresh: () => Promise<void>;
-}) {
+function ChooseProject({ source, places }: { source: CostSource; places: Places }) {
   const [isOpen, setOpen] = useState(false);
   const current = places.homeOf(source)?.project;
   return (
@@ -151,8 +141,8 @@ function ChooseProject({
           act="Save"
           current={current}
           save={async (project) => {
-            await api.setCostProject(source, project?.id ?? null);
-            await refresh();
+            const { home } = await api.setCostProject(source, project?.id ?? null);
+            patchBills((bills) => withCostProject(bills, source, project, home));
           }}
           onClose={() => setOpen(false)}
           note={() => "All of its cost counts there, past months too."}

@@ -41,7 +41,7 @@ import type { Limits } from "../src/plan-limits.ts";
 import type { Found, Search } from "../src/said.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import type { CostSettings } from "../src/cost-settings.ts";
-import type { CostSource } from "../src/cost-sources.ts";
+import type { CostSource, SourceHome } from "../src/cost-sources.ts";
 import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type {
@@ -558,7 +558,7 @@ export const api = {
   /** What a subscription costs a month, in dollars; null takes the price away. */
   /** Counts a cost that no agent had for a project; null takes that back. */
   setCostProject: (source: CostSource, project: string | null) =>
-    change("/cost-projects", { source, project }, "PUT"),
+    write<{ home?: SourceHome }>("/cost-projects", { source, project }, TIMEOUT_MS, "PUT"),
   setCostSettings: (settings: Partial<CostSettings>) => change("/cost-settings", settings, "PUT"),
   setPlanPrice: (provider: string, monthly: number | null) =>
     change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),

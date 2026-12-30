@@ -60,6 +60,7 @@ export type Picks = {
   models: ReadonlyArray<ModelOption>;
   agents?: ReadonlyArray<UsedAgent> | undefined;
   value: Choice;
+  saving?: boolean;
   onChange: (choice: Choice) => void;
 };
 
@@ -83,8 +84,14 @@ export function ModelPicker({
           <>
             {inCard && <MakerLogo provider={providerIn(value.model)} />}
             <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
-            {chosen !== undefined && (
-              <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
+            {picks.saving ? (
+              <span className="saving-choice" role="status">
+                Saving…
+              </span>
+            ) : (
+              chosen !== undefined && (
+                <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
+              )
             )}
             {inCard && chosen !== undefined && chosen.thinking.length > 1 && (
               <span className="from mode">{modeOf(value)}</span>

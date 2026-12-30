@@ -1,6 +1,7 @@
 import type { AgentProject } from "../src/agent-projects.ts";
 import { parseMapView } from "../src/map-view.ts";
-import type { Bills } from "../src/bills.ts";
+import type { CostSettings } from "../src/cost-settings.ts";
+import type { Bills, PlanPrice } from "../src/bills.ts";
 import type { UsageReport } from "../src/usage.ts";
 import { parseSignedIn } from "../src/sign-in-view.ts";
 import { parseDesktopView, parseFileView } from "../src/work-views.ts";
@@ -31,8 +32,8 @@ function kept<T>(
 /** The same question for the same `of`, so that all who ask it share its answer. */
 function each<Of extends string | number, T>(
   ask: (of: Of) => Question<T>,
+  asked = new Map<Of, Question<T>>(),
 ): (of: Of) => Question<T> {
-  const asked = new Map<Of, Question<T>>();
   return (of) => {
     const question = asked.get(of) ?? ask(of);
     asked.set(of, question);
@@ -45,6 +46,28 @@ export const FIRST_DAYS = 7;
 
 /** The month the Worker says it is, whichever that is. */
 export const THIS_MONTH = "now";
+
+const months = new Map<string, Question<Bills>>();
+
+/** A plan price, project choice or setting holds for all months. */
+export function patchBills(change: (value: Bills) => Bills): void {
+  for (const bills of months.values()) {
+    bills.patch(change);
+  }
+}
+
+export function keepPlanPrice(price: PlanPrice): void {
+  patchBills((bills) => ({
+    ...bills,
+    plans: bills.plans.map((plan) => (plan.provider === price.provider ? price : plan)),
+  }));
+}
+
+export function keepCostSettings(next: Partial<CostSettings>): void {
+  patchBills((bills) =>
+    bills.settings === undefined ? bills : { ...bills, settings: { ...bills.settings, ...next } },
+  );
+}
 
 /** A month's bills: at once as the Worker has them, then with what Cloudflare and GitHub add by now. */
 async function readBills(month: string, note: (bills: Bills) => void): Promise<Bills> {
@@ -70,7 +93,7 @@ const viewsAt = <View>(kind: string, parse: (raw: unknown) => View | undefined) 
       }
       return view;
     };
-    return new Question(`${kind}${url}`, read, { isFinal: true, device: whole });
+    return new Question(`${kind}${url}`, read, { isFinal: true, device: whole, restore: parse });
   });
 
 /** Everything screens ask the Worker, each kept so that no screen waits for it twice. */
@@ -96,10 +119,12 @@ export const answers = {
       ? kept<UsageReport>("usage", () => api.usage(days), usageWithoutAgents)
       : new Question(`usage/${days}`, () => api.usage(days)),
   ),
-  bills: each((month: string) =>
-    month === THIS_MONTH
-      ? kept<Bills>("bills", (note) => readBills(month, note), withoutAgents)
-      : new Question<Bills>(`bills/${month}`, (note) => readBills(month, note)),
+  bills: each(
+    (month: string) =>
+      month === THIS_MONTH
+        ? kept<Bills>("bills", (note) => readBills(month, note), withoutAgents)
+        : new Question<Bills>(`bills/${month}`, (note) => readBills(month, note)),
+    months,
   ),
   usageOf: each((agent: string) => new Question(`usage-of/${agent}`, () => api.usageOf(agent))),
   profileOf: each(

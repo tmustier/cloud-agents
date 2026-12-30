@@ -1,93 +1,13 @@
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vite-plus/test";
-import { pageWorker } from "../scripts/page-worker.ts";
+import { device, origin } from "./page-cache.ts";
 import { webRequest } from "../src/web.ts";
 import { pageAt } from "../src/page-route.ts";
 import { PLACE_PATHS } from "../web/places.ts";
 
-const worker = await pageWorker();
-const origin = "https://agents.example";
 const script = "/assets/script.js";
 const styles = "/assets/theme.css";
 const shell = (title: string, file = script) =>
   `<meta name="files" content="${file} ${styles}"><title>${title}</title>`;
-
-type Fetch = {
-  request: { method: string; mode: string; url: string };
-  respondWith: (response: Promise<Response>) => void;
-};
-
-function device() {
-  const files = new Map<string, Response>();
-  const calls: Array<string> = [];
-  const cache = {
-    keys() {
-      calls.push("keys");
-      return Array.from(files.keys(), (path) => new Request(origin + path));
-    },
-    match(path: string) {
-      calls.push(`match ${path}`);
-      return files.get(path)?.clone();
-    },
-    addAll(paths: Array<string>) {
-      calls.push(`add ${paths.join(" ")}`);
-      if (paths.includes("/missing")) {
-        throw new Error("Missing file");
-      }
-      for (const path of paths) {
-        files.set(path, new Response(path));
-      }
-    },
-    put(path: string, answer: Response) {
-      calls.push(`put ${path}`);
-      files.set(path, answer);
-    },
-    delete(request: Request) {
-      const path = new URL(request.url).pathname;
-      calls.push(`delete ${path}`);
-      return files.delete(path);
-    },
-  };
-  let answer = new Response("network");
-  let fetch: ((event: Fetch) => void) | undefined;
-  runInNewContext(worker, {
-    URL,
-    self: {
-      location: { origin },
-      addEventListener(kind: string, on: (event: Fetch) => void) {
-        if (kind === "fetch") {
-          fetch = on;
-        }
-      },
-    },
-    caches: {
-      open() {
-        calls.push("open");
-        return cache;
-      },
-    },
-    fetch: () => answer.clone(),
-  });
-  function request(path: string, mode: string) {
-    let result: Promise<Response> | undefined;
-    fetch?.({
-      request: { method: "GET", mode, url: origin + path },
-      respondWith: (work) => {
-        result = work;
-      },
-    });
-    return result?.then((response) => response.text());
-  }
-  return {
-    files,
-    calls,
-    open: (path: string) => request(path, "navigate"),
-    refresh(html: string, headers?: HeadersInit) {
-      answer = new Response(html, { headers });
-      return request("/", "cors");
-    },
-  };
-}
 
 it("opens Cost offline and verifies an unchanged install once without rewriting the page", async () => {
   const { calls, open, refresh } = device();

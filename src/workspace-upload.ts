@@ -1,3 +1,5 @@
+import { MOST_PARTS } from "./upload-parts";
+
 // R2 requires uniform parts of at least 5 MiB except the last, and allows 10,000 parts.
 // agent-default (not a user rule): 2026-12-30 — each part in flight held about its own size of the isolate's memory, as
 // measured on Cloudflare; 16 MiB takes a third of the operations of 5 MiB and leaves room for other agents' backups.
@@ -42,16 +44,19 @@ export async function uploadArchive(
   const parts: Array<R2UploadedPart> = [];
   let upload: R2MultipartUpload | undefined;
   let cancelled = false;
-  async function sendFull() {
-    if (parts.length + 1 === 10_000) {
+  function nextPart() {
+    if (parts.length >= MOST_PARTS) {
       throw new Error("Workspace archive exceeds R2's 10,000 part limit");
     }
+    return parts.length + 1;
+  }
+  async function sendFull() {
     if (upload === undefined) {
       upload = await files.createMultipartUpload(key, metadata);
       noteUpload(upload.uploadId);
     }
     if (!cancelled) {
-      parts.push(await upload.uploadPart(parts.length + 1, buffer));
+      parts.push(await upload.uploadPart(nextPart(), buffer));
       used = 0;
     }
   }
@@ -112,7 +117,7 @@ export async function uploadArchive(
     const last = buffer.subarray(0, used);
     if (upload) {
       if (used) {
-        parts.push(await upload.uploadPart(parts.length + 1, last));
+        parts.push(await upload.uploadPart(nextPart(), last));
       }
       await upload.complete(parts);
     } else {

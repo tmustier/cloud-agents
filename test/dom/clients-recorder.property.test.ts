@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { parseAppBatch } from "../../src/app-events.ts";
 import type { AppBatch } from "../../src/app-events.ts";
-import { reserveSession, confirmOwner } from "../../web/owner.ts";
+import { reserveSession, confirmOwner, SESSION } from "../../web/owner.ts";
 import { note } from "../../web/note.ts";
 import { fc } from "../property.ts";
 
@@ -12,6 +13,13 @@ const { showInstead } = await import("../../web/hooks.ts");
 
 const online = (value: boolean) =>
   Object.defineProperty(navigator, "onLine", { configurable: true, value });
+const show = (visible: boolean) => {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: visible ? "visible" : "hidden",
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+};
 const leave = () => window.dispatchEvent(new PageTransitionEvent("pagehide"));
 const pending = "kept/recorded/2";
 const saved = () => localStorage.getItem(pending);
@@ -70,6 +78,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   document.body.replaceChildren();
+  Reflect.deleteProperty(document, "visibilityState");
   Reflect.deleteProperty(document, "elementFromPoint");
   Reflect.deleteProperty(document.documentElement, "clientHeight");
   Reflect.deleteProperty(navigator, "onLine");
@@ -295,6 +304,170 @@ it("reports a persistently short viewport but not one still growing as the keybo
           ).toBe(true);
         } finally {
           stop();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
+it("drains the newest offline batches without another gesture, retrying identical bytes only on transient failures", async () => {
+  const reply = fc.record({ status: fc.constantFrom(204, 400, 503, 0), last: fc.boolean() });
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 25 }),
+      fc.array(reply, { maxLength: 10 }),
+      async (size, replies) => {
+        const count = replies.length === 0 ? size : Math.min(19, size);
+        const flights: Array<{ body: string; result: PromiseWithResolvers<Response> }> = [];
+        visit((body) => {
+          const result = Promise.withResolvers<Response>();
+          flights.push({ body, result });
+          return result.promise;
+        });
+        online(false);
+        const stop = record();
+        try {
+          for (let i = 0; i < count; i++) {
+            note("opened a pdf", { pages: i });
+            show(false);
+            show(true);
+          }
+          expect(flights).toHaveLength(0);
+          online(true);
+          window.dispatchEvent(new Event("online"));
+          const first = new Map<number, string>();
+          const done = new Set<number>();
+          const responses = [...replies];
+          for (let round = 0; round <= count + replies.length + 1; round++) {
+            vi.advanceTimersByTime(30_000);
+            const replying = new Set<number>();
+            while (flights.length > 0) {
+              const { status, last } = responses.shift() ?? { status: 204, last: false };
+              const flight = last ? flights.pop() : flights.shift();
+              const batch = flight && parseAppBatch(flight.body);
+              if (!flight || !batch) {
+                throw new Error("Unparseable flight");
+              }
+              const { n } = batch;
+              expect(done.has(n) || replying.has(n)).toBe(false);
+              replying.add(n);
+              expect(flight.body).toBe(first.get(n) ?? flight.body);
+              first.set(n, flight.body);
+              if (status === 204 || status === 400) {
+                done.add(n);
+              }
+              if (status === 0) {
+                flight.result.reject(new TypeError("Offline"));
+              } else {
+                flight.result.resolve(new Response(null, { status }));
+              }
+            }
+            await setImmediate();
+            if (saved() === null) {
+              break;
+            }
+          }
+          const want = Array.from({ length: count }, (_, i) => i).slice(-20);
+          expect([...done].sort((a, b) => a - b)).toEqual([...want, count]);
+          const final = parseAppBatch(first.get(count) ?? "");
+          expect(final?.events.map(([, kind]) => kind)).toEqual(
+            expect.arrayContaining(["brought back", "online"]),
+          );
+          expect(saved()).toBeNull();
+        } finally {
+          stop();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
+it("accounts for every event evicted before sealing, even when the lost marker itself fills a batch", async () => {
+  await fc.assert(
+    fc.property(
+      fc.oneof(
+        fc.integer({ min: 0, max: 50 }),
+        fc.constantFrom(3998, 3999, 4000, 4999, 5000, 5999),
+      ),
+      (count) => {
+        const { batches } = visit();
+        const stop = record();
+        try {
+          for (let i = 0; i < count; i++) {
+            note("opened a pdf", { pages: i });
+          }
+          vi.advanceTimersByTime(30_000);
+          const events = batches.flatMap((batch) => batch.events);
+          const lost = events.find(([, kind]) => kind === "lost")?.[3]?.["events"] ?? 0;
+          expect(lost).toBe(1 + count - events.filter(([, kind]) => kind !== "lost").length);
+          const pages = events
+            .filter(([, kind]) => kind === "opened a pdf")
+            .map((event) => event[3]?.["pages"]);
+          expect(pages).toEqual(
+            Array.from({ length: pages.length }, (_, i) => count - pages.length + i),
+          );
+        } finally {
+          stop();
+          vi.useRealTimers();
+        }
+      },
+    ),
+  );
+});
+
+it("works with unavailable or full storage and does no synchronous layout, storage or posting on input", async () => {
+  await fc.assert(
+    fc.property(
+      fc.constantFrom("read", "write", "both"),
+      fc.boolean(),
+      fc.integer({ min: 1, max: 800 }),
+      (fault, key, beforeDue) => {
+        const { field, button, batches } = visit();
+        field.focus();
+        const read = Storage.prototype.getItem;
+        const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+          this: Storage,
+          name,
+        ) {
+          if (name !== SESSION && fault !== "write") {
+            throw new DOMException("unavailable", "SecurityError");
+          }
+          return read.call(this, name);
+        });
+        const write = vi.spyOn(Storage.prototype, "setItem");
+        if (fault !== "read") {
+          write.mockImplementation(() => {
+            throw new DOMException("full", "QuotaExceededError");
+          });
+        }
+        const measure = vi.spyOn(Element.prototype, "getBoundingClientRect");
+        const stop = record();
+        try {
+          vi.advanceTimersByTime(30_000 - beforeDue);
+          vi.clearAllMocks();
+          if (key) {
+            field.dispatchEvent(
+              new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true }),
+            );
+          } else {
+            touch(button, "touchstart");
+            touch(button, "touchend");
+            button.click();
+          }
+          expect(get).not.toHaveBeenCalled();
+          expect(write).not.toHaveBeenCalled();
+          expect(measure).not.toHaveBeenCalled();
+          vi.advanceTimersByTime(beforeDue);
+          expect(batches).toHaveLength(0);
+          field.blur();
+          vi.advanceTimersByTime(2000);
+          const events = batches.flatMap((batch) => batch.events);
+          expect(events.some(([, kind]) => kind === (key ? "wrote" : "tapped"))).toBe(true);
+        } finally {
+          stop();
+          vi.restoreAllMocks();
           vi.useRealTimers();
         }
       },

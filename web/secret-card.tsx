@@ -4,7 +4,7 @@ import { savedAs } from "./answered.ts";
 import { saveSecret } from "./answers.ts";
 import { api } from "./api.ts";
 import type { SecretRow } from "./api.ts";
-import { AskCard } from "./ask-card.tsx";
+import { AskCard, useAnswered } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";
 import { SecretForm } from "./secret-form.tsx";
 
@@ -17,7 +17,8 @@ export const asksSecret = (ask: AgentAsk): ask is SecretAsk => ask.secret !== un
  * itself: the agent's answer only names the secret.
  */
 export function SecretCard(props: AskCardOf<SecretAsk>) {
-  const { agent, ask, onAnswered } = props;
+  const { agent, ask } = props;
+  const onSaved = useAnswered(props);
   const { id, secret } = ask;
   const [secrets, setSecrets] = useState<ReadonlyArray<SecretRow>>();
   /** What was saved, for when only the answer that says so has to be sent once more. */
@@ -51,7 +52,7 @@ export function SecretCard(props: AskCardOf<SecretAsk>) {
               }
               await api.answer(agent.id, [{ id, text: savedAs(name) }], once);
             }}
-            onSaved={() => void onAnswered()}
+            onSaved={onSaved}
             beside={skip}
           />
         </>

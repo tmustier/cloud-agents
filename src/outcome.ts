@@ -578,7 +578,8 @@ export function attentionOf({
   }
   const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
   const waits = unread || asks;
-  const needsYou = status === "failed" ? "failure" : needsAnswer || asks ? "question" : undefined;
+  const needsYou =
+    status === "failed" && !asks ? "failure" : needsAnswer || asks ? "question" : undefined;
   return {
     ...(unread && { unread }),
     ...(waits &&

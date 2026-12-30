@@ -13,6 +13,7 @@ import {
   canPersist,
   confirmOwner,
   departure,
+  isOwner,
   ownerSignal,
   reserveSession,
   SESSION,
@@ -101,12 +102,21 @@ let bootedChatId: string | undefined;
 
 const hasDevice = (): boolean => typeof document !== "undefined";
 
+function workspaceOwner(workspace: Workspace | undefined): string | undefined {
+  const owner = workspace?.me?.owner;
+  return isOwner(owner) ? owner : undefined;
+}
+
+const deviceOwner = () => session?.owner ?? workspaceOwner(readJson<Workspace>(WORKSPACE));
+
 let notedAt = 0;
 function startSession(owner: string | undefined): void {
-  const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
-  if (previous !== undefined && previous !== owner) {
-    clearDevice();
-    forgetSavedDrafts(previous);
+  const previous = deviceOwner();
+  if (previous !== owner) {
+    clearDevice(previous === undefined);
+    if (previous !== undefined) {
+      forgetSavedDrafts(previous);
+    }
     notedAt = 0;
   }
   if (session === undefined || session.owner !== owner) {
@@ -118,7 +128,7 @@ function startSession(owner: string | undefined): void {
 /** Reserves the sign-in before the first request, including when there was no bootstrap. */
 function beginListRead(): void {
   if (session === undefined && hasDevice() && stillSignedInHere()) {
-    startSession(readJson<Workspace>(WORKSPACE)?.me?.owner);
+    startSession(deviceOwner());
   }
 }
 
@@ -145,14 +155,18 @@ function clearDevice(keepReservation = false): void {
   }
 }
 
-function readJson<T>(key: string): T | undefined {
+function readJson<T>(key: string, parse?: (raw: unknown) => T | undefined): T | undefined {
   if (!hasDevice() || !stillSignedInHere()) {
     return undefined;
   }
   try {
     const raw = localStorage.getItem(key);
+    if (raw === null) {
+      return undefined;
+    }
+    const value: unknown = JSON.parse(raw);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this module writes these keys.
-    return raw === null ? undefined : (JSON.parse(raw) as T);
+    return parse === undefined ? (value as T) : parse(value);
   } catch {
     return undefined;
   }
@@ -233,6 +247,26 @@ export function endOf(known: Known, reserved = 0): Known {
   return knownOf({ entries, earlier, opening, prompt, beforePrompt, gaps });
 }
 
+function deviceCopy(chat: KeptChat, updatedAt: number | undefined): string | undefined {
+  const { live, revision } = chat.timeline;
+  const metadata = { live, updatedAt, place: chat.place };
+  let reserved = JSON.stringify({ ...metadata, entries: [] }).length;
+  while (reserved <= DEVICE_CHAT_CHARS) {
+    const end = endOf(chat.known, reserved);
+    if (end.entries.length === 0 && chat.known.entries.length > 0) {
+      return undefined;
+    }
+    const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
+    const copy = { ...end, ...metadata, revision: isWhole ? revision : undefined };
+    const text = JSON.stringify(copy);
+    if (text.length <= DEVICE_CHAT_CHARS) {
+      return text;
+    }
+    reserved = JSON.stringify({ ...copy, entries: [] }).length;
+  }
+  return undefined;
+}
+
 function persistChatNow(id: string): void {
   clearTimeout(pendingPersist.get(id));
   pendingPersist.delete(id);
@@ -244,29 +278,8 @@ function persistChatNow(id: string): void {
     return;
   }
   try {
-    const { live, revision } = chat.timeline;
-    const metadata = { live, updatedAt: chatVersions.get(id), place: chat.place };
-    const envelope = JSON.stringify({
-      ...knownOf(chat.known),
-      ...metadata,
-      revision,
-      entries: [],
-      earlier: chat.known.entries.at(-1)?.id,
-    }).length;
-    const shortened = (reserved: number) => {
-      const end = endOf(chat.known, reserved);
-      const isWhole = !end.gaps?.length && (end.earlier ?? -1) <= (chat.timeline.earlier ?? -1);
-      const text = JSON.stringify({
-        ...end,
-        ...metadata,
-        revision: isWhole ? revision : undefined,
-      });
-      return { text, over: text.length - DEVICE_CHAT_CHARS, isEmpty: end.entries.length === 0 };
-    };
-    // The message a shorter end follows is kept with it, and takes room of its own.
-    const first = shortened(envelope);
-    const { text, over, isEmpty } = first.over > 0 ? shortened(envelope + first.over) : first;
-    if (over > 0 || (isEmpty && chat.known.entries.length > 0)) {
+    const text = deviceCopy(chat, chatVersions.get(id));
+    if (text === undefined) {
       return;
     }
     localStorage.setItem(CHAT_PREFIX + id, text);
@@ -319,19 +332,22 @@ function ensureBoot(): void {
     return;
   }
   bootRead = true;
-  readDeviceSession();
-  const last = readJson<number>(SIGNED_IN_AT);
-  if (last === undefined || Date.now() - last > SIGNED_IN_MS) {
-    const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
+  const intact = readDeviceSession();
+  const date = readJson<unknown>(SIGNED_IN_AT);
+  const last = typeof date === "number" && Number.isFinite(date) ? date : undefined;
+  const workspace = session?.owner === undefined ? readJson<Workspace>(WORKSPACE) : undefined;
+  const previous = session?.owner ?? workspaceOwner(workspace);
+  const damagedOwner = previous === undefined && (!intact || workspace !== undefined);
+  if (last === undefined || Date.now() - last > SIGNED_IN_MS || damagedOwner) {
     if (last !== undefined || previous === undefined) {
       forgetSavedDrafts(previous);
     }
     clearDevice(last === undefined);
     readDeviceSession();
   }
+  resumeDrafts(session?.owner);
   const element = document.querySelector("#boot");
   if (element === null) {
-    resumeDrafts(session?.owner);
     return;
   }
   const raw = element.textContent;
@@ -343,9 +359,7 @@ function ensureBoot(): void {
     }
     const boot = parsed as BootPayload;
     if (Array.isArray(boot.agents)) {
-      startSession(
-        boot.workspace?.me?.owner ?? session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner,
-      );
+      startSession(workspaceOwner(boot.workspace) ?? deviceOwner());
       const snapshot = restoreRows(boot.agents, boot.approvals, boot.cursor);
       storeList(snapshot);
       noteSignedIn();
@@ -356,7 +370,7 @@ function ensureBoot(): void {
     if (boot.models !== undefined) {
       storeModels(boot.models);
     }
-    if (boot.workspace !== undefined) {
+    if (boot.workspace !== undefined && workspaceOwner(boot.workspace) !== undefined) {
       storeWorkspace(boot.workspace);
     }
     if (boot.chat !== undefined) {
@@ -801,7 +815,7 @@ export function storeModels(models: Models): void {
 export function storedWorkspace(): Workspace | undefined {
   ensureBoot();
   const found = readJson<Workspace>(WORKSPACE);
-  return typeof found?.me?.owner === "string" &&
+  return isOwner(found?.me?.owner) &&
     (session?.owner === undefined || session.owner === found.me.owner) &&
     (found.me.role === "admin" || found.me.role === "member") &&
     parseSharing(found.sharing) !== undefined &&
@@ -825,9 +839,12 @@ const DEVICE_ANSWER_CHARS = 300_000;
 let isFromDevice = false;
 
 /** What the device kept of the answer to the question of this name. */
-export function answerOnDevice<T>(name: string): T | undefined {
+export function answerOnDevice<T>(
+  name: string,
+  parse?: (raw: unknown) => T | undefined,
+): T | undefined {
   ensureBoot();
-  const found = readJson<T>(ANSWER_PREFIX + name);
+  const found = readJson<T>(ANSWER_PREFIX + name, parse);
   isFromDevice ||= found !== undefined;
   return found;
 }

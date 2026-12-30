@@ -115,11 +115,27 @@ it("shares final views by URL, retries failures and never reads a settled view a
         }),
         { minLength: 2, maxLength: 12 },
       ),
-      async (steps) => {
-        await answerPage();
+      fc.oneof(
+        fc.constant(null),
+        fc.jsonValue().map((picture) => ({ picture })),
+      ),
+      fc.boolean(),
+      async (steps, invalid, cached) => {
+        const { kept } = await answerPage();
         const { answers } = await import("../web/answers.ts");
         const calls: Array<string> = [];
         const found = new Map<string, number>();
+        for (const { id } of steps) {
+          const url = `/api/files/${id}`;
+          if (cached && id === "one") {
+            found.set(url, 0);
+            kept.storeOnDevice(`desktop${url}`, { picture: url, at: 0 });
+          } else {
+            kept.storeOnDevice(`desktop${url}`, invalid);
+          }
+          kept.storeOnDevice(`map${url}`, invalid);
+          expect(answers.mapView(url).known().value).toBeUndefined();
+        }
         for (const { id, fails, copies } of steps) {
           const url = `/api/files/${id}`;
           const before = calls.length;
@@ -300,6 +316,53 @@ it("applies project and profile saves once, even when older reads finish after t
           expect(answers.projects.known().value).toEqual([...projects.values()].sort(order));
           expect(answers.profiles.known().value).toEqual([...profiles.values()].sort(order));
         }
+      },
+    ),
+  );
+});
+
+it("asks ahead for missing shared answers once and leaves per-item answers for their screens", async () => {
+  const shared = ["projects", "profiles", "repositories", "secrets", "runners"] as const;
+  await fc.assert(
+    fc.asyncProperty(
+      fc.subarray([...shared]),
+      fc.integer({ min: 1, max: 6 }),
+      async (cached, callers) => {
+        const { kept } = await answerPage();
+        const { answers, askAhead, FIRST_DAYS, THIS_MONTH } = await import("../web/answers.ts");
+        for (const name of cached) {
+          kept.storeOnDevice(name, []);
+        }
+        const privateReads = [
+          answers.changesOf("a"),
+          answers.usageOf("b"),
+          answers.bills("2026-08"),
+          answers.usage(FIRST_DAYS + 1),
+        ];
+        const paths: Array<string> = [];
+        vi.stubGlobal("fetch", async (url: string) => {
+          paths.push(url);
+          throw new Error("offline");
+        });
+        for (let i = 0; i < callers; i++) {
+          askAhead();
+        }
+        for (const name of shared) {
+          expect(answers[name].known().isAsked).toBe(!cached.includes(name));
+        }
+        expect(answers.bills(THIS_MONTH).known().isAsked).toBe(true);
+        expect(answers.usage(FIRST_DAYS).known().isAsked).toBe(true);
+        expect(privateReads.every((q) => !q.known().isAsked)).toBe(true);
+        expect(new Set(paths).size).toBe(paths.length);
+        const all = [
+          ...Object.values(answers),
+          answers.usage(FIRST_DAYS),
+          answers.bills(THIS_MONTH),
+        ];
+        await Promise.all(
+          all.flatMap((q) => (typeof q !== "function" && q.known().isAsked ? [q.look()] : [])),
+        );
+        expect(new Set(paths).size).toBe(paths.length);
       },
     ),
   );

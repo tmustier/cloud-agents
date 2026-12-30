@@ -18,6 +18,27 @@ export type PlanLimits = {
   plan?: string;
 };
 
+/** Known windows of a provider reading, with overages counting as a spent allowance. */
+export function planReading(reading: PlanLimits): PlanLimits | undefined {
+  const windows = reading.windows.flatMap(({ hours, used, resetsAt, dollars }) => {
+    if (
+      !(hours > 0) ||
+      !Number.isFinite(hours) ||
+      !Number.isFinite(used) ||
+      Number.isNaN(new Date(resetsAt).getTime())
+    ) {
+      return [];
+    }
+    const window = { hours, used: Math.max(0, Math.min(1, used)), resetsAt };
+    if (dollars === undefined) {
+      return [window];
+    }
+    const { of } = dollars;
+    return [{ ...window, dollars: { of, used: Math.max(0, Math.min(of, dollars.used)) } }];
+  });
+  return windows.length === 0 ? undefined : { ...reading, windows };
+}
+
 /** `GET /limits`: every subscription's by its provider. Beside them the Claude subscription's, as pages from before `plans` read it. */
 export type Limits = PlanLimits & {
   plans: { [provider: string]: PlanLimits };
@@ -52,7 +73,8 @@ export const mayHavePlan = (provider: string, type: "oauth" | "api_key"): boolea
 type Headers = { [name: string]: string };
 
 const numberIn = (headers: Headers, name: string): number | undefined => {
-  const value = Number.parseFloat(headers[name] ?? "");
+  const text = headers[name]?.trim();
+  const value = text === "" ? undefined : Number(text);
   return Number.isFinite(value) ? value : undefined;
 };
 
@@ -93,7 +115,7 @@ export function limitsIn(provider: string, headers: Headers, now: number): PlanL
       : provider === "openai-codex"
         ? chatGptWindows(headers, now)
         : [];
-  return windows.length === 0 ? undefined : { at: now, windows };
+  return planReading({ at: now, windows });
 }
 
 const AGY_WINDOWS = new Map([
@@ -117,24 +139,28 @@ export function agyLimits(printed: string, now: number): PlanLimits | undefined 
       isJsonObject(group) && Array.isArray(group["buckets"]) ? group["buckets"] : [],
     )
     .flatMap((bucket) => {
-      const hours = isJsonObject(bucket) ? AGY_WINDOWS.get(String(bucket["id"])) : undefined;
-      const left = isJsonObject(bucket) ? bucket["remaining_fraction"] : undefined;
-      if (hours === undefined || typeof left !== "number" || !isJsonObject(bucket)) {
+      if (!isJsonObject(bucket)) {
         return [];
       }
-      const reset = Date.parse(String(bucket["reset_time"]));
+      const { id, remaining_fraction: left, reset_time: time } = bucket;
+      const hours = typeof id === "string" ? AGY_WINDOWS.get(id) : undefined;
+      if (hours === undefined || typeof left !== "number") {
+        return [];
+      }
+      const reset = typeof time === "string" ? Date.parse(time) : Number.NaN;
       return [
         { hours, used: 1 - left, resetsAt: Number.isNaN(reset) ? now + hours * 3_600_000 : reset },
       ];
     })
     .toSorted((a, b) => a.hours - b.hours);
-  return windows.length === 0 ? undefined : { at: now, windows };
+  return planReading({ at: now, windows });
 }
 
 /** `limits` without the windows that have ended since, of which only the next answer can tell. */
 export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLimits | undefined {
-  const windows = limits?.windows.filter(({ resetsAt }) => resetsAt > now) ?? [];
-  return limits === undefined || windows.length === 0 ? undefined : { ...limits, windows };
+  return limits === undefined
+    ? undefined
+    : planReading({ ...limits, windows: limits.windows.filter(({ resetsAt }) => resetsAt > now) });
 }
 
 /** What is left of each subscription, in a line for an agent. */

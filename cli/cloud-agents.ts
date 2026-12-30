@@ -1402,7 +1402,13 @@ function describeJob(job: JsonObject): string {
       : "";
   return [
     String(spec["name"]),
-    isJsonObject(job["running"]) ? "running" : spec["enabled"] === true ? "on" : "off",
+    job["deleting"] === true
+      ? "deleting"
+      : isJsonObject(job["running"])
+        ? "running"
+        : spec["enabled"] === true
+          ? "on"
+          : "off",
     last === undefined
       ? "never ran"
       : `last ${String(last["outcome"])} ${minuteOf(last["startedAt"])}${minutes}`,

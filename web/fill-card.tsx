@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import type { AgentAsk, AskedField, AskedFill } from "../clients/pi-roam/agent-row.ts";
 import { isHidden, onceName } from "../src/fill-ask.ts";
 import { api } from "./api.ts";
-import { AskCard } from "./ask-card.tsx";
+import { AskCard, useAnswered } from "./ask-card.tsx";
 import type { AskCardOf } from "./ask-card.tsx";
 import { Views } from "./decision.tsx";
 import { go } from "./hooks.ts";
@@ -62,7 +62,8 @@ function Field({
  * that page's site: the agent's answer only names them.
  */
 export function FillCard(props: AskCardOf<FillsAsk>) {
-  const { agent, ask, onAnswered } = props;
+  const { agent, ask } = props;
+  const onSaved = useAnswered(props);
   const { site, fields } = ask.fill;
   const [values, setValues] = useState<ReadonlyArray<string>>(() =>
     fields.map(({ value }) => value ?? ""),
@@ -106,7 +107,7 @@ export function FillCard(props: AskCardOf<FillsAsk>) {
             label="Fill it in"
             isReady={values.every((value) => value.trim() !== "")}
             save={save}
-            onSaved={() => void onAnswered()}
+            onSaved={onSaved}
             beside={skip}
           >
             {fields.map((field, index) => (

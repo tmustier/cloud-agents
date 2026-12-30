@@ -1,4 +1,5 @@
 import { pageAt } from "../src/page-route.ts";
+import { signingIn } from "./shell.ts";
 
 const CACHE = "page";
 const MATCH = { ignoreSearch: true, ignoreVary: true };
@@ -32,7 +33,7 @@ async function keep(answer) {
   const html = await answer.clone().text();
   const needed = filesOf(html);
   if (needed === undefined) {
-    return;
+    return false;
   }
   const { cache, page, files } = await installed();
   const missing = needed.filter((file) => !files.has(file));
@@ -50,19 +51,34 @@ async function keep(answer) {
   const wanted = new Set(["/", ...needed]);
   for (const [path, request] of files) {
     if (!wanted.has(path)) {
-      await cache.delete(request, { ignoreVary: true });
+      try {
+        await cache.delete(request, { ignoreVary: true });
+      } catch {
+        // Cache Storage can refuse cleanup after the complete page has already committed.
+        break;
+      }
     }
   }
+  return true;
 }
 
 /** One at a time, as each takes away the files that its page doesn't name. */
 let keeping = Promise.resolve();
+let requested = 0;
+let saved = 0;
 
 /** The newest page, once all of it is on the device. */
 async function newest(request) {
-  const answer = await fetch(request);
+  const check = ++requested;
+  let answer = await fetch(request);
   if (answer.ok) {
-    const work = keeping.then(() => keep(answer));
+    const work = keeping.then(async () => {
+      if (check < saved) {
+        answer = (await wholePage()) ?? answer;
+      } else if (await keep(answer)) {
+        saved = check;
+      }
+    });
     keeping = work.catch(() => {});
     await work;
   }
@@ -81,18 +97,24 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function cachedOrNetwork(request, cached) {
+  const answer = await cached.catch(() => undefined);
+  return answer ?? fetch(request);
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  const { origin, pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { origin, pathname } = url;
   if (request.method !== "GET" || origin !== self.location.origin) {
     return;
   }
   if (request.mode === "navigate") {
-    if (pageAt(pathname) !== undefined) {
-      event.respondWith(wholePage().then((page) => page ?? fetch(request)));
+    if (pageAt(pathname) !== undefined && !signingIn(url)) {
+      event.respondWith(cachedOrNetwork(request, wholePage()));
     }
   } else if (pathname.startsWith("/assets/")) {
-    event.respondWith(kept(pathname).then((found) => found ?? fetch(request)));
+    event.respondWith(cachedOrNetwork(request, kept(pathname)));
   } else if (pathname === "/") {
     event.respondWith(newest(request));
   }

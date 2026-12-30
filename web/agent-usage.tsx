@@ -11,7 +11,7 @@ import { answers } from "./answers.ts";
 import { useAnswer } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { cachedShare, costBelow, sharesOf, tokensOf } from "./usage-model.ts";
-import { UsageTable } from "./usage-table.tsx";
+import { Figures, UsageTable } from "./usage-table.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — a usual rough measure of English and code.
 const CHARACTERS_PER_TOKEN = 4;
@@ -151,7 +151,7 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
         />
       )}
       {usage.tools.length > 0 && (
-        <table className="used">
+        <Figures>
           <thead>
             <tr>
               <th scope="col">Tool</th>
@@ -170,7 +170,7 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
                 </tr>
               ))}
           </tbody>
-        </table>
+        </Figures>
       )}
     </>
   );

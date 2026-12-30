@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vite-plus/test";
 import { parsePrice } from "../src/bills.ts";
 import {
@@ -6,6 +7,7 @@ import {
   USUAL_ALERTS,
   USUAL_SLEEP,
 } from "../src/cost-settings.ts";
+import { nodeSql } from "./node-sql.ts";
 import { Control, fake, nodeState } from "./node-worker.ts";
 import { fc } from "./property.ts";
 
@@ -30,7 +32,8 @@ it("writes complete cost settings or nothing, and leaves what was not changed al
   const env = fake<Env>({ OWNER: "ada", TIME_ZONE: "UTC" });
   await fc.assert(
     fc.property(fc.array(change, { minLength: 1 }), (changes) => {
-      const state = nodeState("control");
+      using database = new DatabaseSync(":memory:");
+      const state = nodeState("control", nodeSql(database));
       const control = new Control(state, env);
       const expected = { alerts: USUAL_ALERTS, sleep: USUAL_SLEEP };
       for (const { part, sleep, alerts, invalid } of changes) {
