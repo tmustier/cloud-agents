@@ -2,7 +2,11 @@ import type { RunnerControlMessage } from "../src/runner-protocol.ts";
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vite-plus/test";
 import { runOutboundRunner } from "../cli/runner.ts";
-import { decodeRunnerDataFrame, parseRunnerControlMessage } from "../src/runner-protocol.ts";
+import {
+  decodeRunnerDataFrame,
+  encodeRunnerDataFrame,
+  parseRunnerControlMessage,
+} from "../src/runner-protocol.ts";
 import { fc } from "./property.ts";
 
 class Pipe extends EventEmitter {
@@ -26,8 +30,8 @@ const children: Array<Child> = [];
 vi.mock("node:child_process", () => ({
   execFileSync() {},
   spawn(_bin: string, _args: Array<string>, { cwd }: { cwd: string }) {
-    if (cwd.includes("\0")) {
-      throw new TypeError("Invalid cwd");
+    if (cwd === "/exhausted") {
+      throw new Error("spawn EAGAIN");
     }
     const child = new Child();
     children.push(child);
@@ -93,7 +97,6 @@ async function daemon(shareNetwork: boolean, run: (stop: () => void) => Promise<
     await run(() => stop("SIGTERM"));
   } finally {
     stop?.("SIGTERM");
-
     await vi.runAllTimersAsync();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -132,6 +135,9 @@ it("retries dropped connections once, resets backoff on open and stops even duri
             }
             const count = sockets.length;
             ws.emit("error", new Error("dropped"));
+            if (opened) {
+              ws.receive({ type: "open", sessionId: "late", token: "dummy" });
+            }
             ws.close();
             await vi.advanceTimersByTimeAsync(Math.min(30_000, 1000 * 2 ** failures++) - 1);
             expect(sockets).toHaveLength(count);
@@ -154,5 +160,104 @@ it("retries dropped connections once, resets backoff on open and stops even duri
         });
       },
     ),
+  );
+});
+
+const action = fc.record({
+  sessionId: fc.constantFrom("a", "b"),
+  kind: fc.constantFrom(
+    "open",
+    "open",
+    "close",
+    "exit",
+    "write",
+    "pipeError",
+    "spawnError",
+    "missingDir",
+  ),
+  payload: fc.uint8Array({ maxLength: 16 }),
+});
+
+it("only the live child can read, reply or close its session, even after a failed start or late exit", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.array(action, { minLength: 1, maxLength: 24 }), async (actions) => {
+      await daemon(false, async () => {
+        const ws = currentLink();
+        ws.open();
+        const live = new Map<string, Child>();
+        const retiring = new Set<Child>();
+        for (const { kind, sessionId, payload } of actions) {
+          ws.sent.length = 0;
+          const child = live.get(sessionId);
+          const count = children.length;
+          if (kind === "open" || kind === "spawnError" || kind === "missingDir") {
+            ws.receive({
+              type: "open",
+              sessionId,
+              token: "dummy",
+              cwd: kind === "spawnError" ? "/exhausted" : "/work",
+            });
+            if (child) {
+              expect(children).toHaveLength(count);
+              expect(ws.sent).toEqual([]);
+            } else if (kind === "spawnError") {
+              expect(ws.sent).toMatchObject([{ type: "close", sessionId }]);
+            } else {
+              const started = children[count];
+              if (!started) {
+                throw new Error("No child");
+              }
+              if (kind === "missingDir") {
+                started.emit("error", new Error("ENOENT"));
+                started.emit("close", 1);
+                expect(ws.sent).toMatchObject([{ type: "close", sessionId }]);
+              } else {
+                started.emit("spawn");
+                live.set(sessionId, started);
+                expect(ws.sent).toEqual([{ type: "opened", sessionId }]);
+              }
+            }
+          } else if (kind === "write") {
+            ws.receive(encodeRunnerDataFrame(sessionId, payload));
+            for (const proc of children) {
+              expect(proc.stdin.writes.splice(0)).toEqual(child === proc ? [payload] : []);
+            }
+          } else if (child) {
+            live.delete(sessionId);
+            if (kind === "close") {
+              ws.receive({ type: "close", sessionId });
+              expect(child.kills).toBe(1);
+              retiring.add(child);
+              expect(ws.sent).toEqual([]);
+            } else {
+              if (kind === "pipeError") {
+                child.stdin.emit("error", new Error("EPIPE"));
+              }
+              child.emit("close", 1);
+              expect(ws.sent).toMatchObject([{ type: "close", sessionId }]);
+            }
+          }
+          ws.sent.length = 0;
+          for (const proc of retiring) {
+            proc.stdout.emit("data", Buffer.from(payload));
+            proc.stderr.emit("data", Buffer.from("late"));
+            if (child !== proc) {
+              proc.emit("close", null);
+              retiring.delete(proc);
+            }
+          }
+          for (const proc of live.values()) {
+            proc.stdout.emit("data", Buffer.from(payload));
+            proc.stderr.emit("data", Buffer.from("log"));
+          }
+          expect(ws.sent).toEqual(
+            [...live.keys()].flatMap((id) => [
+              { sessionId: id, payload },
+              { type: "log", sessionId: id, line: "log" },
+            ]),
+          );
+        }
+      });
+    }),
   );
 });
