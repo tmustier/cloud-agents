@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
-import type { AuthPrincipal, UserRecord } from "./auth";
-import { formatError } from "./parse";
+import type { AuthPrincipal, UserRecord } from "./auth.ts";
+import { formatError } from "./parse.ts";
 
 export type AccessSettings = {
   teamDomain: string;
@@ -21,21 +21,31 @@ function accessKeys(teamDomain: string): JWTVerifyGetKey {
   return keys;
 }
 
+/** Strips an accidental scheme or trailing slash from an Access team domain. */
+export function normalizeAccessTeamDomain(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+}
+
 /** Undefined unless every setting is there, so a half-configured Worker lets nobody in. */
 export function accessSettings(of: {
   teamDomain: string;
   audience: string;
   emails: string;
 }): AccessSettings | undefined {
+  const teamDomain = normalizeAccessTeamDomain(of.teamDomain);
+  const audience = of.audience.trim();
   const emails = new Set(
     of.emails
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter((email) => email !== ""),
   );
-  return of.teamDomain === "" || of.audience === "" || emails.size === 0
+  return teamDomain === "" || audience === "" || emails.size === 0
     ? undefined
-    : { teamDomain: of.teamDomain, audience: of.audience, emails };
+    : { teamDomain, audience, emails };
 }
 
 /**

@@ -30,7 +30,7 @@ export async function buildOffline(): Promise<string> {
   copyFileSync(join(ROOT, "index.html"), join(folder, "index.html"));
   await promisify(execFile)("node_modules/.bin/vp", ["build", "--mode", "offline"], {
     cwd: folder,
-    env: { ...process.env, VITEST: "", CLOUD_AGENTS_OWNER: "offline" },
+    env: { ...process.env, VITEST: "", CLOUD_AGENTS_OFFLINE: "1", CLOUD_AGENTS_OWNER: "offline" },
   });
   return folder;
 }

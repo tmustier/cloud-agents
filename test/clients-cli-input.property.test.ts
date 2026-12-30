@@ -39,7 +39,7 @@ it("login prints a link once, answers each prompt once and never echoes a hidden
       async (prompts, success) => {
         const { screen, raw } = terminal(prompts.map(({ text }) => `${text}\r`));
         let step = 0;
-        const run = await cli(["login", "example", "--link"], () => {
+        const run = await cli(["login", "openai-codex", "--link"], () => {
           const next = prompts[step++];
           return Response.json(
             next === undefined
@@ -53,7 +53,11 @@ it("login prints a link once, answers each prompt once and never echoes a hidden
           );
         });
         expect(run.requests).toEqual([
-          { method: "POST", path: "/logins", body: { provider: "example", method: "browser" } },
+          {
+            method: "POST",
+            path: "/logins",
+            body: { provider: "openai-codex", method: "browser" },
+          },
           ...prompts.map(({ text }) => ({
             method: "POST",
             path: "/logins/flow",
@@ -63,7 +67,7 @@ it("login prints a link once, answers each prompt once and never echoes a hidden
         expect(raw).toEqual(prompts.flatMap(() => [true, false]));
         expect(run.out).toEqual([
           "Open https://auth.example",
-          ...(success ? ["Signed in to example"] : []),
+          ...(success ? ["Signed in to openai-codex"] : []),
         ]);
         expect(run.code).toBe(success ? 0 : 1);
         for (const [index, { secret, text }] of prompts.entries()) {

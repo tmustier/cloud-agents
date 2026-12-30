@@ -6,4 +6,5 @@ container/chrome-version
 container/skills/
 .dev.vars
 .env
+.secrets.local
 .test-copy-*.env

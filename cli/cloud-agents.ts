@@ -20,12 +20,21 @@ import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
 import { login } from "./login.ts";
-import { readCard, readSecretValue } from "./secrets.ts";
+import {
+  runDeploy,
+  runDoctor,
+  runInit,
+  runModels,
+  validateKeyProvider,
+  validateLoginProvider,
+} from "./onboard.ts";
+import { readCard, readSecretFromStdin, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
-const CONFIG_DIR = join(homedir(), ".config", "cloud-agents");
-const CONFIG = join(CONFIG_DIR, "config.json");
-const RUNNERS_DIR = join(CONFIG_DIR, "runners");
+const configDir = () =>
+  process.env["CLOUD_AGENTS_CONFIG_DIR"] || join(homedir(), ".config", "cloud-agents");
+const configFile = () => join(configDir(), "config.json");
+const runnersDir = () => join(configDir(), "runners");
 
 type Config = { url: string; token: string };
 type StartAgentPayload = {
@@ -62,7 +71,13 @@ type CreateTokenPayload = {
 
 const USAGE = `cloud-agents <command>
 
-  config <url> <token>          Save the Worker URL and API token
+  doctor [--json]               Check Node, Docker, Wrangler, Cloudflare account, .env and CLI config
+  init --account <id> --owner <handle> [--backup-profile-key <path>] [--subdomain <sub>] [--force]
+                                Write .env, generate 0600 .secrets.local and save 0600 CLI config (prints no secrets)
+  deploy [--first]              Run preflight checks, deploy with .secrets.local (deleted on success), and verify
+  models [--json]               List configured model providers and available models
+  config <url> [--token-file <path> | --token-stdin | --token-cmd "<cmd>"]
+                                Save the Worker URL and API token (prompts hidden on a TTY; avoid passing raw tokens in argv)
   whoami                        Show the authenticated owner, role, email and linked Slack ID
   users                         List users (admin only)
   users add <owner> [--name N] [--email E|""] [--slack U...|""] [--admin]
@@ -92,8 +107,8 @@ const USAGE = `cloud-agents <command>
   creds push <provider> [--from <auth.json>]
                                 Upload one provider's credential from a pi-ai auth.json
                                 (default ~/.config/cloud-agents/auth.json, from \`pi-ai login\`)
-  creds key <provider> [--value-cmd "<command>"]
-                                Store a key, such as cloudflare-analytics; asks for it when no command prints it
+  creds key <provider> [--value-cmd "<command>"] [--custom]
+                                Store a key, such as anthropic or cloudflare-analytics; asks for it when no command prints it
   creds github                  Upload the GitHub token from \`gh auth token\`
   creds rm <provider>           Delete a stored provider credential
   secrets [--repo owner/name]   List your secrets, never their values (--repo: those its agents get)
@@ -159,8 +174,8 @@ const USAGE = `cloud-agents <command>
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
   network <agent> [on|off|runner-id] Show or change web routing for a sandbox
   runners                       List your paired outbound runners (online/offline)
-  runners add <id> [--name N] [--cwd dir] [--save]
-                                Register a paired runner and print its one-time token
+  runners add <id> [--name N] [--cwd dir] [--save | --print-token]
+                                Register a paired runner and save its 0600 credentials locally (pass --print-token to echo it instead)
   runners revoke <id>           Revoke a runner and sever its connection
   runner start <id> [--token rnr_...] [--cwd dir] [--share-network]
                                 Run the outbound Mac/Rex runner daemon on this machine
@@ -205,25 +220,75 @@ const USAGE = `cloud-agents <command>
   stop-sandbox <id>             Save and stop the agent's container now
   files                         List files stored in R2
   download <fileId> [outPath]   Download a file from R2 (prints to stdout if outPath omitted)
-  slack-config --bot-token <xoxb-...> --signing-secret <hex>
-                                Store Slack Bot token & signing secret for Slack front end + approval buttons
+  slack-config [--bot-token-cmd "<cmd>"] [--signing-secret-cmd "<cmd>"]
+                                Store Slack Bot token & signing secret (prompts hidden on a TTY; --bot-token / --signing-secret still accepted)
 `;
 
 export async function main(argv: Array<string>): Promise<void> {
   const [command, ...rest] = argv;
   switch (command) {
-    case "config": {
-      checkArgs(rest, 2);
-      const [url, token] = rest;
-      if (!url || !token) {
-        throw new Error("usage: cloud-agents config <url> <token>");
+    case "doctor": {
+      const report = await runDoctor(rest);
+      if (!report.ok) {
+        process.exitCode = 1;
       }
-      mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-      writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2), {
+      return;
+    }
+    case "init": {
+      await runInit(rest);
+      return;
+    }
+    case "deploy": {
+      await runDeploy(rest);
+      return;
+    }
+    case "models": {
+      await runModels(rest, apiObject);
+      return;
+    }
+    case "config": {
+      const tokenFile = option(rest, "--token-file");
+      const tokenCmd = option(rest, "--token-cmd");
+      const tokenStdin = flag(rest, "--token-stdin");
+      checkArgs(rest, 2);
+      const [url, positionalToken] = rest;
+      if (!url) {
+        throw new Error(
+          'usage: cloud-agents config <url> [--token-file <path> | --token-stdin | --token-cmd "<command>"]',
+        );
+      }
+      const sources = [
+        positionalToken !== undefined,
+        tokenFile !== undefined,
+        tokenCmd !== undefined,
+        tokenStdin,
+      ].filter(Boolean).length;
+      if (sources > 1) {
+        throw new Error(
+          "Provide the token via one method: --token-file, --token-stdin, --token-cmd, hidden prompt, or positional <token>.",
+        );
+      }
+      let token: string | undefined;
+      if (positionalToken !== undefined) {
+        token = positionalToken;
+      } else if (tokenFile !== undefined) {
+        token = readFileSync(tokenFile, "utf8").replace(/[\r\n]+$/, "");
+      } else if (tokenStdin) {
+        token = await readSecretFromStdin();
+      } else {
+        token = await readSecretValue("API_TOKEN", tokenCmd);
+      }
+      if (!token) {
+        throw new Error("No API token provided.");
+      }
+      const dir = configDir();
+      const file = configFile();
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2), {
         mode: 0o600,
       });
-      chmodSync(CONFIG, 0o600);
-      console.log(`Saved ${CONFIG}`);
+      chmodSync(file, 0o600);
+      console.log(`Saved ${file}`);
       return;
     }
     case "whoami": {
@@ -404,12 +469,13 @@ export async function main(argv: Array<string>): Promise<void> {
     }
     case "login": {
       const link = flag(rest, "--link");
-      await login(apiObject, single(rest), link ? "browser" : undefined);
+      const provider = validateLoginProvider(single(rest));
+      await login(apiObject, provider, link ? "browser" : undefined);
       return;
     }
     case "creds": {
       if (rest[0] === "push") {
-        const from = option(rest, "--from") ?? join(CONFIG_DIR, "auth.json");
+        const from = option(rest, "--from") ?? join(configDir(), "auth.json");
         const provider = single(rest.slice(1));
         const parsed: unknown = JSON.parse(readFileSync(from, "utf8"));
         if (!isJsonObject(parsed)) {
@@ -431,7 +497,8 @@ export async function main(argv: Array<string>): Promise<void> {
       }
       if (rest[0] === "key") {
         const command = option(rest, "--value-cmd");
-        const provider = single(rest.slice(1));
+        const custom = flag(rest, "--custom");
+        const provider = validateKeyProvider(single(rest.slice(1)), { custom });
         const key = await readSecretValue(provider, command);
         if (key === undefined) {
           throw new Error(`No value given for ${provider}`);
@@ -757,6 +824,10 @@ export async function main(argv: Array<string>): Promise<void> {
         const name = option(rest, "--name");
         const cwd = option(rest, "--cwd");
         const save = flag(rest, "--save");
+        const printToken = flag(rest, "--print-token");
+        if (save && printToken) {
+          throw new Error("Choose either --save (default) or --print-token, not both");
+        }
         const id = normalizeRunnerId(single(rest.slice(1)));
         const payload: RegisterRunnerPayload = { id };
         if (name) {
@@ -771,9 +842,16 @@ export async function main(argv: Array<string>): Promise<void> {
         if (!isJsonObject(runner) || runner["id"] !== id || typeof token !== "string" || !token) {
           throw new Error("Invalid runner registration from the Worker");
         }
-        if (save) {
-          mkdirSync(RUNNERS_DIR, { recursive: true, mode: 0o700 });
-          const runnerFile = join(RUNNERS_DIR, `${id}.json`);
+        if (printToken) {
+          console.log(`id=${id}\tname=${String(runner["name"] ?? id)}`);
+          console.log(`token=${token}`);
+          console.log(
+            "(save this token now; omit --print-token to store in ~/.config/cloud-agents/runners/)",
+          );
+        } else {
+          const runners = runnersDir();
+          mkdirSync(runners, { recursive: true, mode: 0o700 });
+          const runnerFile = join(runners, `${id}.json`);
           writeFileSync(
             runnerFile,
             JSON.stringify({ url: cfg.url, id, token, cwd: cwd ?? process.cwd() }, null, 2),
@@ -781,12 +859,6 @@ export async function main(argv: Array<string>): Promise<void> {
           );
           chmodSync(runnerFile, 0o600);
           console.log(`Registered runner ${id} and saved credentials to ${runnerFile}`);
-        } else {
-          console.log(`id=${id}\tname=${String(runner["name"] ?? id)}`);
-          console.log(`token=${token}`);
-          console.log(
-            "(save this token now; pass --save to store in ~/.config/cloud-agents/runners/)",
-          );
         }
         return;
       }
@@ -828,7 +900,7 @@ export async function main(argv: Array<string>): Promise<void> {
       const cwdOpt = option(rest, "--cwd");
       const shareNetwork = flag(rest, "--share-network");
       const id = normalizeRunnerId(single(rest.slice(1)));
-      const savedPath = join(RUNNERS_DIR, `${id}.json`);
+      const savedPath = join(runnersDir(), `${id}.json`);
       let workerUrl = process.env["CLOUD_AGENTS_URL"];
       let token = tokenOpt ?? process.env["CLOUD_AGENTS_RUNNER_TOKEN"];
       let cwd = cwdOpt;
@@ -1094,13 +1166,41 @@ export async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "slack-config": {
-      const botToken = option(rest, "--bot-token");
-      const signingSecret = option(rest, "--signing-secret");
+      const botTokenArg = option(rest, "--bot-token");
+      const botTokenCmd = option(rest, "--bot-token-cmd");
+      const signingSecretArg = option(rest, "--signing-secret");
+      const signingSecretCmd = option(rest, "--signing-secret-cmd");
       checkArgs(rest);
+      if (botTokenArg !== undefined && botTokenCmd !== undefined) {
+        throw new Error("Use either --bot-token or --bot-token-cmd, not both");
+      }
+      if (signingSecretArg !== undefined && signingSecretCmd !== undefined) {
+        throw new Error("Use either --signing-secret or --signing-secret-cmd, not both");
+      }
+      let botToken =
+        botTokenArg ??
+        (botTokenCmd !== undefined ? await readSecretValue("slack-bot", botTokenCmd) : undefined);
+      let signingSecret =
+        signingSecretArg ??
+        (signingSecretCmd !== undefined
+          ? await readSecretValue("slack-signing-secret", signingSecretCmd)
+          : undefined);
+      if (
+        botTokenArg === undefined &&
+        botTokenCmd === undefined &&
+        signingSecretArg === undefined &&
+        signingSecretCmd === undefined
+      ) {
+        if (!process.stdin.isTTY) {
+          throw new Error(
+            'usage: cloud-agents slack-config [--bot-token-cmd "<command>"] [--signing-secret-cmd "<command>"] (or run in a terminal for hidden prompts)',
+          );
+        }
+        botToken = await readSecretValue("slack-bot", undefined);
+        signingSecret = await readSecretValue("slack-signing-secret", undefined);
+      }
       if (!botToken && !signingSecret) {
-        throw new Error(
-          "usage: cloud-agents slack-config --bot-token <xoxb-...> --signing-secret <hex>",
-        );
+        throw new Error("No Slack bot token or signing secret given.");
       }
       if (botToken) {
         await api("PUT", "/credentials/slack-bot", { type: "api_key", key: botToken });
@@ -1535,16 +1635,17 @@ function loadConfig(): Config {
       "Set both CLOUD_AGENTS_URL and CLOUD_AGENTS_TOKEN, or unset both to use the saved config",
     );
   }
-  if (!existsSync(CONFIG)) {
-    throw new Error("Not configured: run `cloud-agents config <url> <token>`");
+  const file = configFile();
+  if (!existsSync(file)) {
+    throw new Error("Not configured: run `cloud-agents config <url>`");
   }
-  const parsed: unknown = JSON.parse(readFileSync(CONFIG, "utf8"));
+  const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (
     !isJsonObject(parsed) ||
     typeof parsed["url"] !== "string" ||
     typeof parsed["token"] !== "string"
   ) {
-    throw new Error(`Invalid config in ${CONFIG}`);
+    throw new Error(`Invalid config in ${file}`);
   }
   return { url: parsed["url"], token: parsed["token"] };
 }

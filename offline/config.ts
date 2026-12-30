@@ -23,7 +23,7 @@ export function pluginOptions({ command, mode }: { command: string; mode: string
 
 function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   const { worker } = config;
-  const { AI: _ai, MEDIA: _media, ...env } = worker?.env ?? {};
+  const { AI: _ai, MEDIA: _media, VISITS: _visits, ...env } = worker?.env ?? {};
   const exports: WorkerExports = {};
   for (const [name, value] of Object.entries(worker?.exports ?? {})) {
     if ("container" in value) {
@@ -35,11 +35,26 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   }
   return {
     ...config,
+    accountId: undefined,
     containers: [],
     worker: {
       ...worker,
+      domains: [],
+      triggers: [],
+      placement: undefined,
       env: {
         ...env,
+        OWNER: bindings.text("offline"),
+        ACCOUNT_ID: bindings.text(""),
+        DOMAIN: bindings.text(""),
+        PORTAL_DOMAIN: bindings.text(""),
+        CLOUD_AGENTS_DOMAIN: bindings.text(""),
+        ACCESS_TEAM_DOMAIN: bindings.text(""),
+        ACCESS_AUD: bindings.text(""),
+        ACCESS_EMAILS: bindings.text(""),
+        FAST_STARTS: bindings.text(""),
+        SHARED_INSTRUCTIONS_URL: bindings.text(""),
+        VISITS_D1_ID: bindings.text(""),
         SERVICE_REPO: bindings.text("offline/cloud-agents"),
         ANSWER_CHECK_REPOS: bindings.text("offline/site"),
         MAP_TILE_LIGHT_URL: bindings.text("https://tiles.example.test/light/{z}/{x}/{y}.svg"),

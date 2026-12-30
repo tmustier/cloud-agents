@@ -1,7 +1,7 @@
 # Cloud agents
 
-A Pi Roam plugin that fronts a [cloud-agents](https://github.com/tmustier/cloud-agents) Worker: durable Pi agents on
-Cloudflare. Open your Pi on this Mac or from your phone (Radius remote access) and start, prompt, steer, stop and
+A Pi Roam plugin that fronts a [cloud-agents](../../README.md) Worker: durable Pi agents on
+Cloudflare. Open your Pi on your computer or from your phone (via remote access) and start, prompt, steer, stop and
 approve cloud agents.
 
 ## What it adds
@@ -45,7 +45,7 @@ and stop agents; none decides an approval.
 
 ## Set up
 
-1. Install into a running Pi: `pi-roam plugin install ~/projects/cloud-agents/clients/pi-roam`.
+1. Install into a running Pi: `pi-roam plugin install <path-to-cloud-agents>/clients/pi-roam`.
 2. Open **Settings**, **Cloud agents**, then **Use the cloud-agents CLI's sign-in** (reads
    `~/.config/cloud-agents/config.json` on the Pi's machine) or type the Worker address and an API token.
 
