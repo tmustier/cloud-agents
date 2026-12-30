@@ -46,12 +46,14 @@ export type ImageLimits = { count: number; size: number };
 /** The base64 characters of images that fit in the 100 MiB Cloudflare lets a Durable Object send, beside about 15 MB of text. */
 const MOST_SENT = 90_000_000;
 
-export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindow">): ImageLimits {
+export function requestLimits(
+  model: Pick<Model<Api>, "provider" | "contextWindow"> & { id?: string },
+): ImageLimits {
   if (model.provider === "anthropic") {
     // Anthropic takes 128 MB, with 600 images, or 100 for models with a 200k context window.
     return { count: model.contextWindow > 200_000 ? 600 : 100, size: MOST_SENT };
   }
-  if (model.provider === "openai" || model.provider === "openai-codex") {
+  if (model.provider === "openai-codex" && model.id === "gpt-6-luna") {
     // OpenAI takes 512 MB, with 1,500 images: https://developers.openai.com/api/docs/guides/images-vision
     // agent-default (not a user rule): 2026-12-30 — 600 of them, as `KEPT_IMAGES` holds no more. Each time a limit is
     // passed, OpenAI reads most of the conversation again at full price: at 100 images and 16 MB that was a third of
