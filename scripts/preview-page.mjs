@@ -1,5 +1,6 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
 // PREVIEW_COSTS_MS=8000 makes Cloudflare and GitHub take that long to say what they charged.
+// PREVIEW_READABLE=1 keeps the names of functions, for a profile.
 // PREVIEW_ONLY=merged,asks leaves only those agents. PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message or a change to an email with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -20,7 +21,8 @@ const port = Number(process.argv[2] ?? 4173);
 const folder = join(tmpdir(), `cloud-agents-page-${port}`);
 const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 const costsMs = Number(process.env.PREVIEW_COSTS_MS ?? 0);
-execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
+const readable = process.env.PREVIEW_READABLE === undefined ? [] : ["--minify", "false"];
+execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir", ...readable], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
   stdio: "inherit",
