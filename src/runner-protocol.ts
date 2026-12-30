@@ -34,7 +34,7 @@ function fields(value: JsonObject[string] | undefined): value is Fields {
 
 function networkMessage(value: JsonObject): NetworkMessage | undefined {
   const { type, id, url, method, headers, status } = value;
-  if (typeof id !== "string" || !id.startsWith("net:")) {
+  if (!isWireId(id) || !id.startsWith("net:")) {
     return undefined;
   }
   if (type === "cancel" || type === "failed" || type === "credit" || type === "denied") {
@@ -179,13 +179,25 @@ export function runnerDoName(owner: string, runnerId: string): string {
   return `${owner}:${runnerId}`;
 }
 
+function encodeId(value: string): Uint8Array | undefined {
+  if (!value || value.length > 255 || !value.isWellFormed()) {
+    return undefined;
+  }
+  const bytes = new TextEncoder().encode(value);
+  return bytes.length <= 255 ? bytes : undefined;
+}
+
+function isWireId(value: JsonObject[string] | undefined): value is string {
+  return typeof value === "string" && encodeId(value) !== undefined;
+}
+
 /**
  * Encodes a multiplexed binary data frame: `[1 byte sessionId length][UTF-8 sessionId][payload bytes]`.
  */
 export function encodeRunnerDataFrame(sessionId: string, payload: Uint8Array): Uint8Array {
-  const idBytes = new TextEncoder().encode(sessionId);
-  if (idBytes.byteLength === 0 || idBytes.byteLength > 255) {
-    throw new Error(`Invalid sessionId length: ${idBytes.byteLength}`);
+  const idBytes = encodeId(sessionId);
+  if (idBytes === undefined) {
+    throw new Error("Expected 1–255 UTF-8 bytes for a runner session ID");
   }
   const frame = new Uint8Array(1 + idBytes.byteLength + payload.byteLength);
   frame[0] = idBytes.byteLength;
@@ -204,7 +216,14 @@ export function decodeRunnerDataFrame(
   if (idLen === 0 || frame.byteLength < 1 + idLen) {
     return undefined;
   }
-  const sessionId = new TextDecoder().decode(frame.subarray(1, 1 + idLen));
+  let sessionId: string;
+  try {
+    sessionId = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      frame.subarray(1, 1 + idLen),
+    );
+  } catch {
+    return undefined;
+  }
   const payload = frame.slice(1 + idLen);
   return { sessionId, payload };
 }
@@ -240,7 +259,7 @@ export function parseRunnerControlMessage(raw: string): RunnerControlMessage | u
       };
     }
     case "open": {
-      if (typeof parsed["sessionId"] !== "string" || typeof parsed["token"] !== "string") {
+      if (!isWireId(parsed["sessionId"]) || typeof parsed["token"] !== "string") {
         return undefined;
       }
       const msg: RunnerControlMessage =
@@ -255,15 +274,15 @@ export function parseRunnerControlMessage(raw: string): RunnerControlMessage | u
       return msg;
     }
     case "opened":
-      return typeof parsed["sessionId"] === "string"
+      return isWireId(parsed["sessionId"])
         ? { type: "opened", sessionId: parsed["sessionId"] }
         : undefined;
     case "log":
-      return typeof parsed["sessionId"] === "string" && typeof parsed["line"] === "string"
+      return isWireId(parsed["sessionId"]) && typeof parsed["line"] === "string"
         ? { type: "log", sessionId: parsed["sessionId"], line: parsed["line"] }
         : undefined;
     case "close": {
-      if (typeof parsed["sessionId"] !== "string") {
+      if (!isWireId(parsed["sessionId"])) {
         return undefined;
       }
       return typeof parsed["reason"] === "string"
@@ -271,9 +290,10 @@ export function parseRunnerControlMessage(raw: string): RunnerControlMessage | u
         : { type: "close", sessionId: parsed["sessionId"] };
     }
     case "ping":
-      return typeof parsed["ts"] === "number" ? { type: "ping", ts: parsed["ts"] } : undefined;
     case "pong":
-      return typeof parsed["ts"] === "number" ? { type: "pong", ts: parsed["ts"] } : undefined;
+      return typeof parsed["ts"] === "number" && Number.isFinite(parsed["ts"])
+        ? { type: parsed["type"], ts: parsed["ts"] }
+        : undefined;
     default:
       return networkMessage(parsed);
   }

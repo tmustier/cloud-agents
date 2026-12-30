@@ -373,7 +373,12 @@ export function parseTerminalMessage(text: string): TerminalClientMessage | unde
     return size === undefined ? undefined : { type: "resize", ...size };
   }
   const bytes = value["bytes"];
-  if (value["type"] === "ack" && typeof bytes === "number" && bytes >= 0) {
+  if (
+    value["type"] === "ack" &&
+    typeof bytes === "number" &&
+    Number.isSafeInteger(bytes) &&
+    bytes >= 0
+  ) {
     return { type: "ack", bytes };
   }
   return undefined;
