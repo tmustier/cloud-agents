@@ -656,6 +656,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn("agents", "owed", "INTEGER");
       ensureColumn("agents", "checkout_failed", "INTEGER");
       ensureColumn("agents", "said_through", "INTEGER");
+      ensureColumn("agents", "quiet_since", "INTEGER");
       ensureColumn("agents", "told_through", "INTEGER");
       ensureColumn("agents", "seen_through", "INTEGER");
       ensureColumn("agents", "needs_answer", "INTEGER");
@@ -4482,7 +4483,9 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = COALESCE(archived_at, ?), seen_through = COALESCE(said_through, seen_through) WHERE owner = ? AND id = ?",
+        `UPDATE agents SET archived_at = COALESCE(archived_at, ?),
+           seen_through = CASE WHEN seen_through IS NULL OR seen_through < said_through THEN said_through ELSE seen_through END
+         WHERE owner = ? AND id = ?`,
         now,
         owner,
         id,

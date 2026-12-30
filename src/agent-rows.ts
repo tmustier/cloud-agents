@@ -171,6 +171,7 @@ const REPORTED = [
   "needs_at",
   "said_at",
   "said_through",
+  "quiet_since",
   "owed",
   "needs_answer",
   "replies",
@@ -207,7 +208,7 @@ export function writeReport(
            WHEN ? AND (said_through IS NOT ? OR COALESCE(needs_answer, 0) = 0 AND status IS NOT 'failed') THEN ?
            ELSE 0 END) AS needs_at,
          CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END AS said_at,
-         ? AS said_through, ? AS owed, ? AS needs_answer, ? AS replies, ? AS asks, ? AS topics, ? AS plan,
+         ? AS said_through, ? AS quiet_since, ? AS owed, ? AS needs_answer, ? AS replies, ? AS asks, ? AS topics, ? AS plan,
          ? AS retry,
          CASE WHEN ? THEN NULL ELSE archived_at END AS archived_at
        FROM agents WHERE owner = ? AND id = ?) AS next
@@ -234,6 +235,7 @@ export function writeReport(
       report.saidThrough ?? null,
       now,
       report.saidThrough ?? null,
+      report.quietSince ?? null,
       report.owed === true ? 1 : 0,
       report.needsAnswer === true ? 1 : 0,
       report.replies === undefined ? null : JSON.stringify(report.replies),
@@ -268,9 +270,11 @@ export function writeLater(
 /** The owner saw the conversation up to entry `through` at `now`; 0 marks it as unread. */
 export function writeSeen(sql: Sql, owner: string, id: string, through: number, now: number): void {
   sql.exec(
-    `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0 ELSE MAX(COALESCE(seen_through, 0), ?) END,
+    `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0
+       ELSE MAX(COALESCE(seen_through, 0), ?, CASE WHEN ? >= quiet_since THEN said_through ELSE 0 END) END,
        seen_at = CASE WHEN ? = 0 THEN seen_at ELSE ? END
      WHERE owner = ? AND id = ?`,
+    through,
     through,
     through,
     through,
@@ -289,7 +293,7 @@ export function writeSeenBelow(sql: StoredSql, owner: string, id: string) {
        UNION SELECT a.id FROM agents a JOIN below ON a.parent_id = below.id WHERE a.owner = ?)
      UPDATE agents SET seen_through = said_through
      WHERE id IN (SELECT id FROM below) AND COALESCE(asked_at, 0) = 0 AND said_through IS NOT NULL
-       AND seen_through IS NOT said_through RETURNING id`,
+       AND (seen_through IS NULL OR seen_through < said_through) RETURNING id`,
       owner,
       id,
       owner,
