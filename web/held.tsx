@@ -323,7 +323,14 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       }
     };
     document.addEventListener("visibilitychange", sendAll);
-    return () => document.removeEventListener("visibilitychange", sendAll);
+    const waiting = timed.current;
+    return () => {
+      document.removeEventListener("visibilitychange", sendAll);
+      for (const { timer } of waiting.values()) {
+        clearTimeout(timer);
+      }
+      waiting.clear();
+    };
   }, [send]);
   const answers = useMemo(
     () => [

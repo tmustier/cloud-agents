@@ -4,6 +4,7 @@ import { onMoved } from "./hooks.ts";
 import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { keptHeight, WRITTEN } from "./keyboard.ts";
 import { hearNotes } from "./note.ts";
+import { challenged, fetchForOwner, stillSignedInHere } from "./owner.ts";
 import { scriptIn } from "./page-script.ts";
 import { elementOf } from "./swipe.ts";
 
@@ -54,6 +55,9 @@ const whole = (value: number) => Math.round(value);
 const shortId = () => crypto.randomUUID().slice(0, 8);
 
 function keep(name: string, value: string | undefined): void {
+  if (challenged || !stillSignedInHere()) {
+    return;
+  }
   try {
     if (value === undefined) {
       localStorage.removeItem(name);
@@ -254,10 +258,10 @@ export function record(): () => void {
   const send = async (batch: Batch, isLeaving: boolean) => {
     batch.isGoing = true;
     try {
-      const { status } = await fetch("/api/app-events", {
+      const { status } = await fetchForOwner("/api/app-events", {
         method: "POST",
         body: batch.body,
-        redirect: "manual",
+        signal,
         keepalive: isLeaving,
       });
       if (status === 410) {
@@ -277,6 +281,9 @@ export function record(): () => void {
     if (navigator.onLine) {
       const waiting = batches.filter(({ isGoing }) => !isGoing);
       await Promise.all(waiting.slice(0, LEAVING_BATCHES).map((batch) => send(batch, isLeaving)));
+    }
+    if (signal.aborted) {
+      return;
     }
     if (batches.length > MOST_BATCHES) {
       batches = batches.slice(-MOST_BATCHES);

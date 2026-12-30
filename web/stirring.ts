@@ -1,4 +1,5 @@
 import { prefersReducedMotion } from "./held.tsx";
+import { ownerSignal } from "./owner.ts";
 
 type Habit = {
   /** The part of a cloud that moves. */
@@ -66,7 +67,8 @@ export function stirClouds(): void {
         wait(0);
       }
     };
-    document.addEventListener("visibilitychange", look);
+    document.addEventListener("visibilitychange", look, { signal: ownerSignal });
+    ownerSignal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     look();
   }
 }

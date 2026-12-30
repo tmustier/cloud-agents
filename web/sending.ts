@@ -1,7 +1,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { TimelineFile } from "../src/timeline.ts";
+import { checkOwner, forOwner, ownerSignal } from "./owner.ts";
 
-/** A message on its way, with the files it brings, by ids that `localUrl` knows. */
+/** A message on its way, with the files it brings, by chip id until the Worker has them. */
 export type Sending = {
   key: string;
   text: string;
@@ -23,7 +24,21 @@ export const withoutPictureMarks = (text: string): string =>
 const empty: ReadonlyArray<Sending> = [];
 const inFlight = new Map<string, ReadonlyArray<Sending>>();
 const last = new Map<string, Promise<void>>();
-const pending = new Map<string, Set<string>>();
+const pending = new Map<string, Map<string, Sending>>();
+const delivered = new Set<ReturnType<typeof setTimeout>>();
+ownerSignal.addEventListener(
+  "abort",
+  () => {
+    for (const timer of delivered) {
+      clearTimeout(timer);
+    }
+    delivered.clear();
+    inFlight.clear();
+    last.clear();
+    pending.clear();
+  },
+  { once: true },
+);
 const changes = new EventTarget();
 function listen(notify: () => void) {
   changes.addEventListener("change", notify);
@@ -50,13 +65,15 @@ export async function stopNow<T>(
   stop: () => Promise<T>,
   catchUp: (keys: ReadonlyArray<string>) => Promise<void>,
 ): Promise<T> {
-  const waiting = [...(pending.get(id) ?? [])];
+  checkOwner();
+  const waiting = [...(pending.get(id)?.keys() ?? [])];
   const earlier = afterSends(id);
   return track(
     id,
     stop().then(async (result) => {
       if (waiting.length > 0) {
         await earlier;
+        checkOwner();
         await catchUp(waiting);
       }
       return result;
@@ -76,69 +93,78 @@ function withWaits(sending: ReadonlyArray<Sending>): ReadonlyArray<Sending> {
 }
 
 /** What `work` gives, or why `signal` was aborted before. */
-export async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export async function unlessAborted<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const settled = new AbortController();
   const aborted = new Promise<never>((_, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason), { signal: settled.signal });
   });
   try {
-    return await Promise.race([work, aborted]);
+    return await Promise.race([work(), aborted]);
   } finally {
     settled.abort();
   }
 }
 
 /** Delivers after what was sent to `id` before. `signal` takes it back, also while it is not its turn yet. */
-export async function sendInOrder(
-  id: string,
-  one: Sending,
-  deliver: Deliver,
-  signal = new AbortController().signal,
-) {
-  function wait(waits: string | undefined) {
-    const now = inFlight.get(id) ?? empty;
-    inFlight.set(
-      id,
-      now.map((item) =>
-        item.key === one.key ? { ...one, ...(waits !== undefined && { waits }) } : item,
-      ),
-    );
-    changes.dispatchEvent(new Event("change"));
-  }
-  function update(add: boolean) {
-    const rest = (inFlight.get(id) ?? empty).filter((item) => item.key !== one.key);
-    if (add) {
-      rest.push(one);
-    }
-    if (rest.length === 0) {
+export async function sendInOrder(id: string, one: Sending, deliver: Deliver, undo?: AbortSignal) {
+  const signal = forOwner(undo);
+  signal.throwIfAborted();
+  const initial = { ...one };
+  let shown = initial;
+  const keys = pending.get(id) ?? new Map<string, Sending>();
+  pending.set(id, keys);
+  keys.set(one.key, initial);
+  function show(items: ReadonlyArray<Sending>) {
+    if (items.length === 0) {
       inFlight.delete(id);
     } else {
-      inFlight.set(id, rest);
+      inFlight.set(id, items);
     }
     changes.dispatchEvent(new Event("change"));
   }
-  const keys = pending.get(id) ?? new Set<string>();
-  pending.set(id, keys);
-  keys.add(one.key);
-  update(true);
+  function wait(waits: string | undefined) {
+    const now = inFlight.get(id);
+    if (signal.aborted || !now?.includes(shown) || shown.waits === waits) {
+      return;
+    }
+    const before = shown;
+    shown = { ...one, ...(waits !== undefined && { waits }) };
+    show(now.map((item) => (item === before ? shown : item)));
+  }
+  function remove() {
+    const now = inFlight.get(id);
+    if (now?.includes(shown)) {
+      show(now.filter((item) => item !== shown));
+    }
+  }
+  show([...(inFlight.get(id) ?? empty).filter((item) => item.key !== one.key), shown]);
   try {
+    const earlier = afterSends(id);
     await track(
       id,
-      unlessAborted(
-        afterSends(id).then(() => (signal.aborted ? undefined : deliver(wait))),
-        signal,
-      ),
+      unlessAborted(async () => {
+        await earlier;
+        signal.throwIfAborted();
+        await deliver(wait);
+      }, signal),
     );
+    signal.throwIfAborted();
     wait(undefined);
-    setTimeout(() => update(false), DELIVERED_MS);
+    const timer = setTimeout(() => {
+      delivered.delete(timer);
+      remove();
+    }, DELIVERED_MS);
+    delivered.add(timer);
   } catch (error) {
-    update(false);
+    remove();
     throw error;
   } finally {
-    keys.delete(one.key);
-    if (keys.size === 0) {
-      pending.delete(id);
+    if (keys.get(one.key) === initial) {
+      keys.delete(one.key);
+      if (keys.size === 0) {
+        pending.delete(id);
+      }
     }
   }
 }
