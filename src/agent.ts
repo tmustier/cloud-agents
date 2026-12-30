@@ -225,7 +225,8 @@ import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
-import { parseTestCopy } from "./test-copy";
+import { isServiceRepo, parseTestCopy } from "./test-copy";
+import { LENT_REQUESTS } from "./model-proxy";
 import { audioBlock, MOST_HEARD, readAudio, TOO_LONG_TO_HEAR } from "./audio";
 import { imageBlock } from "./message-images";
 import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
@@ -833,6 +834,16 @@ export class Agent extends DurableObject<Env> {
           }
           ctx.storage.kv.delete("backupWarning");
         },
+        pendingUpload: {
+          get: () => ctx.storage.kv.get("workspaceUpload"),
+          set: (upload) => {
+            if (upload) {
+              ctx.storage.kv.put("workspaceUpload", upload);
+            } else {
+              ctx.storage.kv.delete("workspaceUpload");
+            }
+          },
+        },
         saveChanges: (changes) => this.#saveChanges(changes),
         loadAllowedDomains: async () =>
           (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
@@ -1087,14 +1098,6 @@ export class Agent extends DurableObject<Env> {
                 }
                 return { tool, args: { ...args, site: keeping.from.site } };
               }
-              // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before lending the live Anthropic sign-in to a test copy.
-              if (tool === "test_copy_login") {
-                const copy = parseTestCopy(
-                  typeof args["worker"] === "string" ? args["worker"] : "",
-                  args,
-                );
-                return copy !== undefined;
-              }
               // agent-rule (not a user rule): 2026-12-30 — Thomas agreed to require owner approval before an Antigravity sandbox starts an agent on a paired runner.
               if (
                 tool === "agent_start" &&
@@ -1274,6 +1277,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId, target.kind, env.TIME_ZONE, this.sandbox.capabilities),
+              ...(isServiceRepo(record?.repo) ? [this.#testCopyTool(agentId)] : []),
               ...(env.PORTAL_DOMAIN !== "" &&
               target.kind === "sandbox" &&
               this.sandbox.capabilities.previews
@@ -2641,6 +2645,46 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
+  #testCopyTool(self: string): ToolRegistration {
+    return {
+      name: "test_copy_login",
+      description: `Sign a test copy of the cloud-agents Worker in to your owner's Claude subscription, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The copy never gets the sign-in itself: it asks Anthropic through the live service with a token of its own, which lasts a few hours or ${LENT_REQUESTS} requests and ends when you delete the copy. Call again when the copy's agents stop answering.`,
+      parameters: {
+        type: "object",
+        required: ["worker", "token"],
+        properties: {
+          worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
+          token: { type: "string", description: "The copy's API token." },
+        },
+      },
+      replay: "safe",
+      execute: async (rawArgs) => {
+        const args = isJsonObject(rawArgs) ? rawArgs : {};
+        const copy = parseTestCopy(typeof args["worker"] === "string" ? args["worker"] : "", args);
+        if (copy === undefined) {
+          return toolSays("Give worker, named cloud-agents-test-…, and its token.", true);
+        }
+        const owner = await this.#owner();
+        try {
+          const lent = await this.#controlFor(owner).lendTestLogin(owner, copy, self);
+          return lent.ok
+            ? toolSays(
+                `Done. It lasts until ${new Date(lent.expires).toISOString()} or ${LENT_REQUESTS} requests.`,
+              )
+            : toolSays(lent.error, true);
+        } catch (error) {
+          if (!missingMethod(error, "lendTestLogin")) {
+            throw error;
+          }
+          return toolSays(
+            "The live service is still changing to its new release, within an hour. Nothing was lent. Try again then.",
+            true,
+          );
+        }
+      },
+    };
+  }
+
   #networkTool(self: string): ToolRegistration {
     return {
       name: "network_route",
@@ -3570,40 +3614,6 @@ export class Agent extends DurableObject<Env> {
               ? "Sent."
               : `${failed}, so this did not reach your owner. Say so in your answer.`;
           return { output: [{ type: "text", text }], isError: failed !== undefined };
-        },
-      },
-      {
-        name: "test_copy_login",
-        description:
-          "Give a test copy of the cloud-agents Worker your owner's model sign-in, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The sign-in lasts a few hours; call again when the copy's agents stop answering.",
-        parameters: {
-          type: "object",
-          required: ["worker", "token"],
-          properties: {
-            worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
-            token: { type: "string", description: "The copy's API token." },
-          },
-        },
-        replay: "safe",
-        execute: async (rawArgs) => {
-          const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const copy = parseTestCopy(
-            typeof args["worker"] === "string" ? args["worker"] : "",
-            args,
-          );
-          if (copy === undefined) {
-            const text = "Give worker, named cloud-agents-test-…, and its token.";
-            return { output: [{ type: "text", text }], isError: true };
-          }
-          const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
-            await this.#owner(),
-            copy,
-            self,
-          );
-          const text = lent.ok
-            ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
-            : lent.error;
-          return { output: [{ type: "text", text }], isError: !lent.ok };
         },
       },
       {
@@ -4696,6 +4706,10 @@ export class Agent extends DurableObject<Env> {
 
   deleteBackups(): Promise<boolean> {
     return this.sandbox.deleteBackups();
+  }
+
+  keepLatestBackup(): Promise<boolean> {
+    return this.sandbox.keepLatestBackup();
   }
 
   async closePortals(port?: number): Promise<number> {

@@ -27,6 +27,8 @@ export async function startOffline(of: {
   state: string;
   /** A folder of `buildOffline`, to serve that instead of what the source is by now. */
   build?: string;
+  /** Its `WORKER_ORIGIN`, of a build. */
+  origin?: string;
 }): Promise<OfflineWorker> {
   const url = `http://localhost:${of.port}`;
   const token = "offline";

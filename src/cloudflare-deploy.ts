@@ -221,6 +221,8 @@ export type TestCopyOwner = { agentId: string; deployedAt: number | null };
 export type CloudflareRequestOptions = {
   agentId?: string;
   testCopyOwner?: (worker: string) => Promise<TestCopyOwner | undefined>;
+  /** Told which test copy a request would delete. */
+  deletes?: (worker: string) => void;
 };
 
 function checkReadPath(pathname: string, account: string): void {
@@ -595,6 +597,9 @@ async function checkedRequest(
       await checkMetadata(metadata, worker, account, read);
       return json(metadata);
     }
+    if (action === "DELETE /" && copy) {
+      options?.deletes?.(worker);
+    }
     if (action === "DELETE /" || /^DELETE \/(secrets|tails)\/[\w-]+$/.test(action)) {
       return empty();
     }
@@ -654,6 +659,9 @@ async function checkedRequest(
     checkWorker(target["name"], "Worker deletion");
     if (typeof target["name"] === "string") {
       await checkTestCopyOwnership(target["name"], method, options);
+      if (isTestCopyName(target["name"])) {
+        options?.deletes?.(target["name"]);
+      }
     }
     return empty();
   }
