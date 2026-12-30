@@ -39,12 +39,15 @@ if (step === "dump") {
 }
 
 // Still between the steps: how often a wait looks at it depends on how fast the machine is.
-let clock = Date.UTC(2026, 11, 30);
+const start = Date.UTC(2026, 11, 30);
+let clock = start;
 const now = () => clock;
 const tick = () => {
   clock += 1000;
 };
 Date.now = now;
+// pi-ai measures assistant stream durations with the monotonic clock.
+performance.now = () => clock - start;
 let ids = 0;
 crypto.randomUUID = () => {
   ids += 1;
