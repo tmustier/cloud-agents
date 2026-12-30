@@ -25,6 +25,9 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { GivenOnce } from "./given-once";
+import { isOnceName } from "./fill-ask";
+import type { Given } from "./fill-ask";
 import { ImageCooling } from "./image-cooling";
 import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
@@ -395,6 +398,7 @@ export class Control extends DurableObject<Env> {
   readonly #slackCards: SlackCards;
   readonly #imagePacking: ImagePacking;
   readonly #imageCooling: ImageCooling;
+  readonly #givenOnce: GivenOnce;
   readonly #secrets: SecretStore;
   readonly #keepTickets: KeepTickets;
   readonly #details: DetailsStore;
@@ -557,8 +561,10 @@ export class Control extends DurableObject<Env> {
       },
       () => this.#imageCooling.isDone(),
     );
+    this.#givenOnce = new GivenOnce(ctx.storage.sql);
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
+      .use(this.#givenOnce)
       .use(this.#senders)
       .use(this.connectors.mcp)
       .use(this.#watches)
@@ -1228,7 +1234,11 @@ export class Control extends DurableObject<Env> {
     agentId: string,
     name: string,
     part: CardPart | undefined,
+    site?: string,
   ): { ticket: string } | { error: string } {
+    if (isOnceName(name)) {
+      return this.#givenOnce.ticket(agentId, name, site ?? "");
+    }
     try {
       return { ticket: this.#secrets.typedTicket(agentId, name, part, Date.now()) };
     } catch (error) {
@@ -1238,12 +1248,29 @@ export class Control extends DurableObject<Env> {
 
   /** For stateless Egress: what a ticket stands for, once. */
   redeemTypedSecret(agentId: string, ticket: string): ToType | undefined {
-    return this.#secrets.redeemTyped(agentId, ticket, Date.now());
+    return (
+      this.#givenOnce.redeem(agentId, ticket) ??
+      this.#secrets.redeemTyped(agentId, ticket, Date.now())
+    );
+  }
+
+  /** Keeps what an owner entered for one use by their agent. */
+  async giveOnce(agentId: string, given: Given): Promise<void> {
+    await this.#givenOnce.give(agentId, given);
+  }
+
+  /** For an `Agent`: why what its owner gave for one use can't be typed on `site`, if it can't. */
+  givenOnceProblem(agentId: string, name: string, site: string): string | undefined {
+    return this.#givenOnce.problem(agentId, name, site);
   }
 
   /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page or taken off one. */
   withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
-    const typed = [...this.#secrets.typedForAgent(agentId), ...this.#keptBy(agentId)];
+    const typed = [
+      ...this.#secrets.typedForAgent(agentId),
+      ...this.#keptBy(agentId),
+      ...this.#givenOnce.typedFor(agentId),
+    ];
     return outputs.map((output) => withoutTyped(output, typed));
   }
 

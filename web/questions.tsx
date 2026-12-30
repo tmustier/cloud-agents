@@ -14,6 +14,7 @@ import { useOffered } from "./offered.ts";
 import { forgetReplies, useReplies } from "./replies-kept.ts";
 import type { Reply } from "./replies-kept.ts";
 import { asksSignIn, ConnectCard } from "./connect-card.tsx";
+import { asksToFill, FillCard } from "./fill-card.tsx";
 import { asksSecret, SecretCard } from "./secret-card.tsx";
 import { askedOf, firstOf, hasShown, isWeighed, shownFor, withWords } from "./shown.ts";
 
@@ -38,7 +39,7 @@ export function Questions(props: OpenQuestions) {
   const { agent, onAnswered, leaves = false } = props;
   const asks = agent.asks ?? [];
   const own = agent.access === undefined ? asks : [];
-  const choices = asks.filter((ask) => !asksSecret(ask) && !asksSignIn(ask));
+  const choices = asks.filter((ask) => !asksSecret(ask) && !asksSignIn(ask) && !asksToFill(ask));
   return (
     <>
       {own.filter(asksSecret).map((ask) => (
@@ -46,6 +47,9 @@ export function Questions(props: OpenQuestions) {
       ))}
       {own.filter(asksSignIn).map((ask) => (
         <ConnectCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
+      ))}
+      {own.filter(asksToFill).map((ask) => (
+        <FillCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
       ))}
       <Choices {...props} agent={{ ...agent, asks: choices }} />
     </>
