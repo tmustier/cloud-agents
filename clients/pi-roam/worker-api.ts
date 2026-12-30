@@ -213,12 +213,15 @@ function toTime(r: Record<string, unknown> | undefined): ScheduleRow["time"] | u
 
 function toApproval(value: unknown): ApprovalRow | undefined {
 	const r = record(value);
-	if (r === undefined || typeof r.key !== "string" || typeof r.taskId !== "string" || r.decision !== undefined)
-		return undefined;
+	if (r === undefined || r.decision !== undefined) return undefined;
+	const key = text(r.key);
+	const agentId = text(r.agentId);
+	const taskId = text(r.taskId);
+	if (!key || !agentId || !taskId) return undefined;
 	return {
-		key: r.key,
-		agentId: text(r.agentId),
-		taskId: r.taskId,
+		key,
+		agentId,
+		taskId,
 		tool: text(r.tool),
 		arguments: JSON.stringify({ ...record(r.draft), ...record(r.arguments) }, null, 2),
 		createdAt: number(r.createdAt),
