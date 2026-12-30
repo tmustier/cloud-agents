@@ -220,7 +220,7 @@ describe("E2B envd processes", () => {
             first = false;
           } else {
             expect(part.length).toBe(bytes.length + 17);
-            values.push(part[part.length - 1] ?? -1);
+            values.push(part.at(-1) ?? -1);
           }
         }
         active = false;
