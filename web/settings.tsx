@@ -213,11 +213,16 @@ export function Settings({
     sandbox,
     workspace,
   ];
-  const first = signIns.problem;
+  const failed = reads.filter(({ problem }) => problem !== undefined);
+  const first = failed[0]?.problem;
+  // agent-default (not a user rule): 2026-12-30 — once this share can't be read, one notice says it for all of them.
+  const isMost = failed.length > reads.length / 2;
   const common =
-    first !== undefined &&
-    reads.every(
-      ({ problem }) => problem?.text === first.text && problem.signedOut === first.signedOut,
+    isMost &&
+    reads.every(({ problem, value }) =>
+      problem === undefined
+        ? value !== undefined
+        : problem.text === first?.text && problem.signedOut === first.signedOut,
     )
       ? first
       : undefined;
@@ -305,6 +310,10 @@ export function Settings({
     voice: [],
     platform: [credentials, signIns],
   };
+  const canDraw = (one: SettingsPart) =>
+    deviceOnly
+      ? ON_DEVICE.has(one)
+      : common === undefined || needs[one].every(({ value }) => value !== undefined);
 
   return (
     <Indexed
@@ -317,7 +326,7 @@ export function Settings({
       <div className="settings-parts">
         <InOrder
           says="Loading your settings…"
-          parts={PARTS.filter((one) => !deviceOnly || ON_DEVICE.has(one)).map((one) => {
+          parts={PARTS.filter(canDraw).map((one) => {
             const Icon = ICONS[one];
             return {
               key: one,

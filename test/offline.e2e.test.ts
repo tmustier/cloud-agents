@@ -4971,17 +4971,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("draws the parts of Settings from the top down, but doesn't let one that never answers hold up the rest", async () => {
     const secrets = `document.querySelector('[data-part="secrets"] h2')`;
-    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
-    await during(async () => {
-      await page.run(`(() => {
+    const { page, until, during } = await openPage(
+      "/settings",
+      { width: 390, height: 844 },
+      `(() => {
         const real = window.fetch;
         window.fetch = (input, init) => String(input) === "/api/connectors"
           ? new Promise(() => {})
           : real(input, init);
-        localStorage.removeItem("kept/answer/connectors");
-        history.pushState(null, "", "/settings");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      })()`);
+      })()`,
+    );
+    await during(async () => {
       await until(
         `document.querySelector(".settings-page .part-cover") !== null && ${secrets} === null`,
       );
@@ -5275,10 +5275,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("shows each connection and each service to add with its logo", async () => {
-    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
-    await during(async () => {
-      await until(`document.querySelector('.list .bar') !== null`);
-      await page.run(`(() => {
+    const { page, during, until, press } = await openPage(
+      "/settings/connections",
+      { width: 390, height: 844 },
+      `(() => {
         const real = window.fetch;
         const ready = {state:"ready", auth:"oauth", access:"write", tools:12, offered:12, approval:2};
         window.fetch = async (path, init) => path === "/api/connectors"
@@ -5287,23 +5287,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
               {...ready, id:"gmail-alt", service:"gmail", account:"alt"},
             ])
           : real(path, init);
-        history.pushState({}, "", "/settings/connections");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      })()`);
-      const logos = async (within: string) => {
-        await until(`document.querySelector('${within} img.logo, ${within} span.logo') !== null`);
-        await until(
-          `[...document.querySelectorAll('${within} img.logo')].every((one) => one.complete)`,
-        );
-        if (PICTURES !== undefined) {
-          writeFileSync(join(PICTURES, `logos-in${within}.png`), await page.picture());
-        }
-        const { value } = await page.run(`({
+      })()`,
+    );
+    const logos = async (within: string) => {
+      await until(`document.querySelector('${within} img.logo, ${within} span.logo') !== null`);
+      await until(
+        `[...document.querySelectorAll('${within} img.logo')].every((one) => one.complete)`,
+      );
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, `logos-in${within}.png`), await page.picture());
+      }
+      const { value } = await page.run(`({
           letters: [...document.querySelectorAll('${within} span.logo')].map((one) => one.textContent),
           shown: [...document.querySelectorAll('${within} img.logo')].filter((one) => one.naturalWidth > 0).length,
         })`);
-        return value;
-      };
+      return value;
+    };
+    await during(async () => {
       expect(await logos(".settings")).toEqual({ letters: [], shown: 7 });
       await press(`${connection("Add app")} .item-head`);
       expect(await logos(".directory")).toEqual({ letters: [], shown: 12 });
@@ -5358,10 +5358,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
-    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
-    await during(async () => {
-      await until(`document.querySelector('.list .bar') !== null`);
-      await page.run(`(() => {
+    const { page, during, until, press } = await openPage(
+      "/settings/connections",
+      { width: 390, height: 844 },
+      `(() => {
         const real = window.fetch;
         const failed = {state:"failed", auth:"oauth", access:"open", tools:0, offered:0, approval:0};
         window.fetch = async (path, init) => {
@@ -5373,9 +5373,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
           if (path === "/api/connectors/notion" && init.method === "POST") return Response.json({state:"authenticating",authUrl:"#fixture-sign-in"});
           return real(path,init);
         };
-        history.pushState({}, "", "/settings/connections");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      })()`);
+      })()`,
+    );
+    await during(async () => {
       for (const [label, text] of [
         ["Linear", "Try again"],
         ["unknown", "Sign in"],
@@ -5468,17 +5468,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
-    const { page, tapMoving, press, until, shows, during } = await openPage("/", {
-      width: 402,
-      height: 780,
-    });
+    const { page, tapMoving, press, until, shows, during } = await openPage(
+      "/",
+      { width: 402, height: 780 },
+      `(() => {
+        const ask = window.fetch;
+        const list = /^\\/api\\/(agents|approvals|whoami|workspace)/;
+        window.answers = (url) => !url.startsWith("/api/") || list.test(url);
+        window.fetch = (input, init) => window.answers(String(input))
+          ? ask(input, init) : Promise.reject(new TypeError("unavailable"));
+      })()`,
+    );
     await during(async () => {
       await until(`document.querySelector('.list .bar') !== null`);
       await page.run(`(() => {
-        const ask = window.fetch;
-        window.fetch = (input, init) => String(input).startsWith("/api/")
-          ? Promise.reject(new TypeError("unavailable")) : ask(input, init);
-        window.recover = () => { window.fetch = ask; };
+        window.answers = (url) => !url.startsWith("/api/");
+        window.recover = () => { window.answers = () => true; };
         history.pushState({}, "", "/settings/projects");
         window.dispatchEvent(new PopStateEvent("popstate"));
       })()`);
