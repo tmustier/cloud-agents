@@ -190,6 +190,7 @@ import {
   readImagesSafely,
   SqlImageStore,
   waitForWriters,
+  appearedAfterWriters,
   withImageData,
   withStoredImages,
 } from "./images";
@@ -236,7 +237,7 @@ import {
   selectModel,
 } from "./models";
 import { slackEscape } from "./slack";
-import { replyQueue } from "./replies";
+import { failedRun, replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
@@ -1253,9 +1254,24 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        let lastFailure: number | undefined;
+        const rememberFailure = (
+          failure: { taskId: number; inputs: ReadonlyArray<number> } | undefined,
+        ) => {
+          if (failure === undefined || failure.taskId === lastFailure) {
+            return;
+          }
+          this.ctx.storage.transactionSync(() => {
+            for (const id of failure.inputs) {
+              this.ctx.storage.kv.put(`failedRun:${id}`, failure.taskId);
+            }
+          });
+          lastFailure = failure.taskId;
+        };
         pi.observeCommits({
           advance: ({ changes }) => {
             this.#afterFailedRun.observe(changes);
+            rememberFailure(failedRun(changes));
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
               showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
@@ -1263,7 +1279,9 @@ export class Agent extends DurableObject<Env> {
           },
           end: () => {},
         });
-        this.#afterFailedRun.initialize(await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context));
+        const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context);
+        rememberFailure(live?.runFailure);
+        this.#afterFailedRun.initialize(live);
         await removeTurnLimits(pi, context);
         return pi;
       },
@@ -1668,7 +1686,16 @@ export class Agent extends DurableObject<Env> {
     if (api !== undefined) {
       await waitForWriters(path, api, context);
     }
-    const read = await this.#executionEnv().readBinaryFile(path, context);
+    const env = this.#executionEnv();
+    let read = await env.readBinaryFile(path, context);
+    if (
+      !read.ok &&
+      read.error.code === "not_found" &&
+      api &&
+      (await appearedAfterWriters(path, api, context))
+    ) {
+      read = await env.readBinaryFile(path, context);
+    }
     if (!read.ok) {
       return { error: `Could not read ${path}: ${read.error.message}` };
     }
@@ -1827,7 +1854,6 @@ export class Agent extends DurableObject<Env> {
     if ("error" in asked) {
       return failed(`${asked.error}\nCall ui({ kind: "file" }) without data to read the schema.`);
     }
-    await waitForWriters(asked.path, api, context);
     const about = {
       path: shownPath(this.#folder(), asked.path),
       at: Date.now(),
@@ -1836,6 +1862,7 @@ export class Agent extends DurableObject<Env> {
     let view: FileView;
     let isCut = false;
     if (asked.changes) {
+      await waitForWriters(asked.path, api, context);
       await this.#sandboxReady();
       const changes = await this.changes();
       if (!("repos" in changes)) {
@@ -1848,7 +1875,7 @@ export class Agent extends DurableObject<Env> {
       const { status, additions, deletions, patch } = file;
       view = { ...about, kind: "changes", status, additions, deletions, patch };
     } else {
-      const read = await this.#fileAt(asked.path, context);
+      const read = await this.#fileAt(asked.path, context, api);
       if ("error" in read) {
         return failed(read.error);
       }
@@ -4694,6 +4721,7 @@ export class Agent extends DurableObject<Env> {
     try {
       if (live.run === undefined) {
         await this.harness.session().continue({ operationId });
+        await this.#passReplies(live.runFailure?.inputs ?? [], operationId);
       } else {
         // Pi has no way to end a wait early, so the run gives way to one that goes on from the same place.
         const kept = await this.#keepQueued(pi);
@@ -6365,6 +6393,7 @@ export class Agent extends DurableObject<Env> {
         answeredBy(id),
         BACKGROUND_CONTEXT,
       );
+    const waited = new Map<string, string>();
     let needsRetry = await this.#flushReplies(
       {
         outstanding: () =>
@@ -6375,7 +6404,9 @@ export class Agent extends DurableObject<Env> {
             )
             .toArray(),
         wait: async (operationId) => {
-          const result = await this.harness.wait(answeredBy(operationId), {
+          const target = answeredBy(operationId);
+          waited.set(operationId, target);
+          const result = await this.harness.wait(target, {
             signal: AbortSignal.timeout(5000),
           });
           if (result.reason === "not_found") {
@@ -6390,9 +6421,14 @@ export class Agent extends DurableObject<Env> {
             ...(result.reason !== undefined && { reason: explainReason(result.reason) }),
           };
         },
-        answer: async (id) => {
+        current: (id) => !this.#isAskingAgain && waited.get(id) === answeredBy(id),
+        settlement: async (id) => {
           const input = await submission(id);
-          return input?.type === "write" ? undefined : input?.answer;
+          if (input?.status === "unanswered") {
+            const task = this.ctx.storage.kv.get<number>(`failedRun:${input.id}`);
+            return task === undefined ? undefined : `failure:${task}`;
+          }
+          return input?.answer === undefined ? undefined : `answer:${input.answer}`;
         },
         signal: async (parent, task, key, payload) => {
           await exports.Agent.getByName(parent).signalChildResult(task, key, payload);

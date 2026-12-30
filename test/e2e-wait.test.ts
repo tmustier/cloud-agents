@@ -1,0 +1,35 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it } from "vite-plus/test";
+
+it("names a missing live log and reads a custom one, even if the signed-in line is still missing", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "e2e-log-"));
+  const run = (...args: Array<string>) =>
+    spawnSync(process.execPath, [resolve("scripts/e2e-wait.mjs"), ...args], {
+      cwd,
+      encoding: "utf8",
+      timeout: 4000,
+    });
+  try {
+    const missing = run();
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(".wrangler/e2e.log");
+    expect(missing.stderr).toContain("scripts/e2e-wait.mjs");
+    const log = "my run.log";
+    const request = "Waiting for a model sign-in. Use test_copy_login";
+    writeFileSync(join(cwd, log), request + "\n");
+    expect(run(log).stdout.trim()).toBe(request);
+    writeFileSync(
+      join(cwd, log),
+      request + "\n Test Files 1 passed\n Tests 2 passed\n Duration 1s\n",
+    );
+    const ended = run(log);
+    expect(ended.status).toBe(0);
+    expect(ended.stdout).toContain("2 passed");
+    expect(ended.stdout).not.toContain(request);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

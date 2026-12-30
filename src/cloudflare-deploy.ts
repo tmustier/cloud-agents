@@ -76,6 +76,10 @@ async function checkBinding(binding: unknown, worker: string, read: ReadResource
       break;
     case "assets":
       break;
+    // agent-rule (not a user rule): 2026-12-30 — Thomas agreed that test copies may use Cloudflare's video tool, which only reads what it is handed.
+    case "media":
+      ensureAllowed(copy, `${subject}: unsupported binding`);
+      break;
     case "r2_bucket": {
       const bucket = binding["bucket_name"];
       if (copy) {

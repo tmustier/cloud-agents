@@ -610,6 +610,131 @@ describe("readImagesSafely", () => {
     expect(results.find((result) => result.toolCallId === "missing.png")?.isError).toBe(true);
   });
 
+  it("retries a missing generated path after its earlier command, outside the serial read queue", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const env = new NodeExecutionEnv({ cwd });
+    const path = join(cwd, "generated.png");
+    const image = pngOf(160, 120);
+    await writeFile(join(cwd, "other.png"), image);
+    const missing = Promise.withResolvers<void>();
+    const independent = Promise.withResolvers<void>();
+    const open = env.openBinaryReader.bind(env);
+    const reads = vi.spyOn(env, "openBinaryReader").mockImplementation(async (name, ...rest) => {
+      const result = await open(name, ...rest);
+      if (name === path && !result.ok) {
+        missing.resolve();
+      }
+      if (name.endsWith("/other.png")) {
+        independent.resolve();
+      }
+      return result;
+    });
+    vi.spyOn(env, "exec").mockImplementation(async () => {
+      await missing.promise;
+      await independent.promise;
+      await writeFile(path, image);
+      return { ok: true, value: { exitCode: 0 } };
+    });
+    const calls = [
+      fauxToolCall("bash", { command: "render $output" }),
+      read(path),
+      read("other.png"),
+    ];
+    const messages = await runReads(env, [
+      fauxAssistantMessage(calls, { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    expect(imagesIn(messages)).toEqual([image.toString("base64"), image.toString("base64")]);
+    expect(reads.mock.calls.map(([name]) => name)).toEqual([path, join(cwd, "other.png"), path]);
+  });
+
+  it("retries only the missing region and changed runner read, not a good one or unrelated error", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const env = new NodeExecutionEnv({ cwd });
+    const done = Promise.withResolvers<void>();
+    let finished = false;
+    const exec = env.exec.bind(env);
+    vi.spyOn(env, "exec").mockImplementation(async (command, ...rest) => {
+      if (typeof command === "string") {
+        await done.promise;
+        await writeFile(join(cwd, "new.png"), markedPng(50, 50));
+        await writeFile(join(cwd, "changed.txt"), "fresh");
+        finished = true;
+        return { ok: true, value: { exitCode: 0 } };
+      }
+      const result = await exec(command, ...rest);
+      done.resolve();
+      return result;
+    });
+    const seen: Array<string> = [];
+    const calls = [
+      fauxToolCall("bash", { command: "run" }),
+      read("changed.txt"),
+      read("existing.txt"),
+      read("other.txt"),
+      fauxToolCall(
+        "read",
+        { path: "new.png", region: { x: 0, y: 0, width: 1, height: 1 } },
+        { id: "crop" },
+      ),
+    ];
+    const messages = await runReads(
+      env,
+      [fauxAssistantMessage(calls, { stopReason: "toolUse" }), fauxAssistantMessage("done")],
+      async (_, api) => {
+        if (api.callId === "crop") {
+          return undefined;
+        }
+        seen.push(api.callId);
+        if (api.callId === "existing.txt") {
+          return { output: [{ type: "text", text: "unchanged" }] };
+        }
+        if (api.callId === "other.txt") {
+          throw new Error("permission denied");
+        }
+        if (!finished) {
+          throw new Error("changed.txt changed while it was read");
+        }
+        return { output: [{ type: "text", text: "fresh" }] };
+      },
+    );
+    expect(seen.sort()).toEqual(["changed.txt", "changed.txt", "existing.txt", "other.txt"]);
+    expect(messages.filter((m) => m.role === "toolResult" && m.isError)).toHaveLength(1);
+    expect(imagesIn(messages)).toHaveLength(1);
+  });
+
+  it("sees an earlier read_file_ref replacement, and leaves a later writer out of a missing read", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    const env = new NodeExecutionEnv({ cwd });
+    const path = join(cwd, "replacement.png");
+    const image = pngOf(400, 200);
+    await writeFile(path, pngOf(20, 20));
+    const save = defineTool({
+      name: "read_file_ref",
+      description: "Saves a file",
+      parameters: obj({ saveTo: str() }),
+      execute: async () => {
+        await scheduler.wait(30);
+        await writeFile(path, image);
+        return { output: [] };
+      },
+    });
+    const exists = vi.spyOn(env, "exists");
+    const calls = [
+      read("missing.txt"),
+      fauxToolCall("read_file_ref", { saveTo: "replacement.png" }),
+      read(path),
+    ];
+    const messages = await runReads(
+      env,
+      [fauxAssistantMessage(calls, { stopReason: "toolUse" }), fauxAssistantMessage("done")],
+      undefined,
+      defineExtension({ name: "files", tools: [save] }),
+    );
+    expect(imagesIn(messages)).toEqual([image.toString("base64")]);
+    expect(exists).not.toHaveBeenCalled();
+  });
+
   it("shows a file as the calls before it in the same round leave it, not as later ones do", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "images-"));
     const env = new NodeExecutionEnv({ cwd });
@@ -666,6 +791,11 @@ describe("readImagesSafely", () => {
       ),
       fauxToolCall(
         "read",
+        { path, region: { x: 2000, y: 500, width: 27, height: 2 } },
+        { id: "edge" },
+      ),
+      fauxToolCall(
+        "read",
         { path, region: { x: 2002, y: 500, width: 1, height: 1 } },
         { id: "outside" },
       ),
@@ -694,7 +824,15 @@ describe("readImagesSafely", () => {
     expect(crop.readUInt32BE(16)).toBe(1);
     const start = crop.indexOf("IDAT") + 4;
     expect([...inflateSync(crop.subarray(start))]).toEqual([0, 255, 0, 0]);
+    const edge = bytes("edge");
+    expect(JSON.stringify(result("edge"))).toMatch(/Clipped.*2x1.*2002x501.*2000,500/);
+    expect(edge.readUInt32BE(16)).toBe(2);
+    expect(edge.readUInt32BE(20)).toBe(1);
+    expect([...inflateSync(edge.subarray(edge.indexOf("IDAT") + 4))]).toEqual([
+      0, 255, 0, 0, 0, 0, 0,
+    ]);
     expect(result("outside")?.isError).toBe(true);
+    expect(JSON.stringify(result("too-wide"))).toMatch(/overlap.*region=/i);
     expect(result("too-wide")?.isError).toBe(true);
   });
 
