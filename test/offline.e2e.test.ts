@@ -5649,10 +5649,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `["Send this email?", "40 of us & a dog"].every((text) => ${card}.innerText.includes(text))`,
     );
     expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
+    const listed = (section: string) =>
+      until(
+        `document.querySelector('.group[data-section="${section}"] a[data-agent="${id}"]') !== null`,
+      );
+    await listed("needsYou");
     await pressed("Approve");
     await until(`${card}?.innerText.startsWith("Approved")`);
+    await until(
+      `(() => { const head = document.querySelector('.group[data-section="done"] .head button'); if (head?.ariaExpanded === "false") head.click(); return head !== null; })()`,
+    );
+    await listed("done");
     await pressed("Undo");
     await until(`${card}?.innerText.includes("Send this email?")`);
+    await listed("needsYou");
     expect(await approval(id)).toBeTypeOf("string");
     await pressed("Approve");
     await says(id, "assistant", "It returned: Sent draft1");
