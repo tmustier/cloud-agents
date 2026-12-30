@@ -1479,7 +1479,11 @@ export function Chat({
                                   reader={reader}
                                   onQuote={access === "view" ? undefined : quote}
                                   onChange={access === "view" ? undefined : change}
-                                  going={fresh && busy && index === newestRow}
+                                  going={
+                                    (fresh || agent?.status === "running") &&
+                                    busy &&
+                                    index === newestRow
+                                  }
                                   whole={whole}
                                   target={target}
                                   part={row === leading ? "lead" : undefined}
@@ -1921,9 +1925,12 @@ export function Chat({
             (hasDesktop ? (
               <Suspense
                 fallback={
-                  <div className="pad">
-                    <Loading what="desktop" />
-                  </div>
+                  <section className="desktop" aria-label="Desktop">
+                    <PanelHead title="Desktop" />
+                    <div className="pad">
+                      <Loading what="desktop" />
+                    </div>
+                  </section>
                 }
               >
                 <Desktop key={id} id={id} onProfile={() => setChoosingProfile(true)} />
