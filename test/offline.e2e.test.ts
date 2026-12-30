@@ -4492,6 +4492,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const boot = document.getElementById("boot");
         if (boot) { boot.remove(); o.disconnect(); }
       }).observe(document, { childList: true, subtree: true });
+      // After six seconds without a list the splash leaves for a word about the connection.
+      const later = window.setTimeout.bind(window);
+      window.setTimeout = (then, ms, ...rest) => later(then, ms === 6000 ? 600_000 : ms, ...rest);
       const original = window.fetch.bind(window);
       window.releaseList = () => {};
       window.fetch = (url, init) => {
@@ -4513,7 +4516,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           const cloud = opening.querySelector("div");
           if (cloud) cloud.style.cssText = "display:grid;inline-size:132px;pointer-events:auto";
           for (const layer of cloud?.children ?? []) {
-            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto";
+            layer.style.cssText = "grid-area:1/1;inline-size:100%;block-size:auto;pointer-events:none";
           }
         }
       })()`);
