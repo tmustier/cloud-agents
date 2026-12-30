@@ -24,14 +24,18 @@ export type Shown = {
 
 export function useKept<View>({ id, shared }: Shown, parse: (raw: unknown) => View | undefined) {
   const url = fileUrl(id, shared);
-  const { value: view, problem } = useReadFor(url, async () => {
-    const response = await fetch(url);
-    const read = response.ok ? parse(await response.json()) : undefined;
-    if (read === undefined) {
-      throw new Error("This couldn’t be loaded.");
-    }
-    return read;
-  });
+  const { value: view, problem } = useReadFor(
+    url,
+    async (signal) => {
+      const response = await fetch(url, { signal });
+      const read = response.ok ? parse(await response.json()) : undefined;
+      if (read === undefined) {
+        throw new Error("This couldn’t be loaded.");
+      }
+      return read;
+    },
+    { immutable: true },
+  );
   return { view, problem };
 }
 
