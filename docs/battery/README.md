@@ -65,8 +65,9 @@ What follows from it:
   (34.7 mW) saves nothing.
 - **A paused loop in view costs like a running one** in the simulator; only an animation that is not there rests. In the
   Mac's own WebKit a paused loop rests (3.0 mW against 14.8 running). Which of the two an iPhone follows is not known.
-- **A loop that runs out of sight in a scrolled list costs about half** (12.9 against 3.3 mW); paused there, nothing (7.1,
-  of which the compositor none). Hence `web/in-sight.ts`.
+- **A loop out of sight in a scrolled list costs about half** (12.9 against 3.3 mW). Pausing it there once it is out of
+  sight did not help (15.5). With no loop at all until its cloud shows it is 4.8, and 5.6 after the rows were seen and
+  scrolled away again, while rows in sight stay as they were (21.5). Hence `web/in-sight.ts`.
 - **A list that is covered and hidden costs nothing** (a finished chat: the compositor at none).
 - **Blinks and waves cost about as much as the juggling**, 11 to 18 mW above the floor.
 - **The same motion in ten jumps a second** costs more in the simulator (33 to 37 mW, as WebKit then moves it itself) and
