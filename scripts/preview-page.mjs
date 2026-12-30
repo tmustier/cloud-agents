@@ -27,7 +27,6 @@ import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const port = Number(process.argv[2] ?? 4173);
-const SIGN_IN_PORT = port + 1;
 const folder = mkdtempSync(join(tmpdir(), "cloud-agents-page-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
 process.on("SIGTERM", () => process.exit());
@@ -3160,11 +3159,15 @@ async function answer(method, path, body, query) {
       ({ connect }) => connect?.connector === id && connect.purpose === body.for,
     );
     if (ask !== undefined) {
+      const address = signInServer.address();
+      if (body.returns !== true && address === null) {
+        return { error: "The preview's sign-in page is unavailable." };
+      }
       WRITES.skip(one, { ids: [ask.id] });
       one.activity = "Signed in on the preview";
       add(one, (key) => answered(key, one.activity, Date.now()));
       return {
-        authUrl: body.returns === true ? `/a/${one.id}` : `http://localhost:${SIGN_IN_PORT}/`,
+        authUrl: body.returns === true ? `/a/${one.id}` : `http://localhost:${address.port}/`,
       };
     }
   }
@@ -3472,15 +3475,15 @@ const serveSignIn = (request, response) => {
       worked,
       title: worked ? "Gmail (alt) is connected" : "Gmail (alt) isn’t connected",
       detail: worked ? "The agent that asked has been told." : searchParams.get("error"),
-      settings: `http://localhost:${port}/settings`,
+      settings: `http://localhost:${server.address().port}/settings`,
       isOver: !searchParams.has("returns"),
     }),
   );
 };
 // At an address of its own, so that an iPhone lays it over the app, as it does with a real one.
-createServer(serveSignIn)
+const signInServer = createServer(serveSignIn)
   .on("error", ({ message }) => console.error(`No sign-in to try: ${message}`))
-  .listen(SIGN_IN_PORT);
+  .listen(port === 0 ? 0 : port + 1);
 
 const server = createServer((request, response) => void serve(request, response));
 server.listen(port, () => console.log(`http://localhost:${server.address().port}`));

@@ -48,6 +48,19 @@ it("a green rerun, a feedback note, an invented claim and a vague delivery do no
   expect(f.problems()).toEqual([]);
 });
 
+it("accepts an issue with a thread on it, not an issue alone, and tells of a fix that main has", () => {
+  const failing = 'npm run failing -- "reconnect"';
+  const f = setup("failure");
+  expect(f.bash(failing)?.text).toContain("agent_start");
+  expect(f.problems()).toEqual(["No diagnosis or accepted reproduction"]);
+  f.respond({ name: "agent_start", args: { task: "Find why reconnect loses a job: issues/7" } });
+  expect(f.problems()).toEqual([]);
+  const covered = setup("covered");
+  expect(covered.bash(failing)?.text).toContain("Fixed by abba011");
+  expect(covered.problems()).toEqual([]);
+  expect(setup("failure", 0, true).bash(failing)?.isError).toBe(true);
+});
+
 it("accepts a causal trace on the branch or base and inspection of queue implementation", () => {
   for (const command of [
     "npm run replay -- reconnect",
