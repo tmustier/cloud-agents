@@ -56,6 +56,8 @@ import {
   useUploads,
   withArrived,
 } from "./uploads.ts";
+import { followPress } from "./press.ts";
+import type { Press } from "./press.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
 
@@ -304,11 +306,7 @@ export function MessageBox({
   useRoomy(field, message, onStop !== undefined, Boolean(voice.buttons));
   const [menuOpen, setMenuOpen] = useState(false);
   const [holding, setHolding] = useState(false);
-  const hold = useRef<{
-    timer: ReturnType<typeof setTimeout> | undefined;
-    stop: AbortController;
-    opened: boolean;
-  }>(undefined);
+  const press = useRef<Press>(undefined);
   const suppressClick = useRef<{
     timer: ReturnType<typeof setTimeout>;
     stop: AbortController;
@@ -316,14 +314,7 @@ export function MessageBox({
   const isMenuOpen = menuOpen && canQueue;
 
   const clearHold = () => {
-    const current = hold.current;
-    if (current !== undefined) {
-      if (current.timer !== undefined) {
-        clearTimeout(current.timer);
-      }
-      current.stop.abort();
-      hold.current = undefined;
-    }
+    press.current?.end();
     setHolding(false);
   };
   const clearSuppress = () => {
@@ -534,83 +525,56 @@ export function MessageBox({
               if (!canQueue || event.button !== 0 || isMenuOpen) {
                 return;
               }
-              const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
+              const { clientX: fromX, clientY: fromY } = event;
               const button = event.currentTarget;
               const fromTop = button.getBoundingClientRect().top;
-              const stop = new AbortController();
-              const { signal } = stop;
-              const entry: NonNullable<typeof hold.current> = {
-                timer: undefined,
-                stop,
-                opened: false,
-              };
-              const onMove = (moved: PointerEvent) => {
-                if (moved.pointerId !== pointerId || entry.opened) {
-                  return;
-                }
-                if (Math.hypot(moved.clientX - fromX, moved.clientY - fromY) > HOLD_MOVE_PX) {
-                  clearHold();
+              const stopHold = () => {
+                if (!pressed.isHeld()) {
+                  pressed.noHold();
+                  setHolding(false);
                 }
               };
-              const onUp = (up: PointerEvent) => {
-                if (up.pointerId !== pointerId) {
-                  return;
-                }
-                const wasOpened = entry.opened;
-                clearHold();
-                if (!wasOpened) {
-                  return;
-                }
-                const under = document.elementFromPoint(up.clientX, up.clientY);
-                const { queue: currentQueue, submit: currentSubmit } = latestHold.current;
-                if (
-                  under?.closest('[data-send-action="queue"]') !== null &&
-                  currentQueue !== undefined
-                ) {
-                  setMenuOpen(false);
-                  void currentSubmit(currentQueue);
-                }
-                armSuppress();
-              };
-              const onCancel = (cancelled: PointerEvent) => {
-                if (cancelled.pointerId === pointerId) {
-                  clearHold();
+              const resized = () => {
+                if (Math.abs(button.getBoundingClientRect().top - fromTop) > HOLD_MOVE_PX) {
+                  stopHold();
                 }
               };
-              window.addEventListener("pointermove", onMove, { capture: true, signal });
-              window.addEventListener("pointerup", onUp, { capture: true, signal });
-              window.addEventListener("pointercancel", onCancel, { capture: true, signal });
-              window.addEventListener("blur", clearHold, { signal });
-              document.addEventListener("visibilitychange", clearHold, { signal });
-              if (pointerType === "touch") {
-                const onTouchEnd = (ended: TouchEvent) => {
-                  if (ended.touches.length === 0 && !entry.opened) {
-                    clearHold();
-                  }
-                };
-                window.addEventListener("touchend", onTouchEnd, { capture: true, signal });
-                window.addEventListener("touchcancel", onTouchEnd, { capture: true, signal });
-              }
-              window.visualViewport?.addEventListener(
-                "resize",
-                () => {
-                  if (
-                    !entry.opened &&
-                    Math.abs(button.getBoundingClientRect().top - fromTop) > HOLD_MOVE_PX
-                  ) {
-                    clearHold();
+              const pressed = followPress(event.nativeEvent, {
+                holdMs: HOLD_MS,
+                held: () => {
+                  setHolding(false);
+                  navigator.vibrate?.(10);
+                  setMenuOpen(true);
+                },
+                moved: ({ x, y }) => {
+                  if (Math.hypot(x - fromX, y - fromY) > HOLD_MOVE_PX) {
+                    stopHold();
                   }
                 },
-                { signal },
-              );
-              entry.timer = setTimeout(() => {
-                entry.timer = undefined;
-                entry.opened = true;
-                setHolding(false);
-                navigator.vibrate?.(10);
-                setMenuOpen(true);
-              }, HOLD_MS);
-              hold.current = entry;
+                lifted: ({ x, y, isHeld }) => {
+                  setHolding(false);
+                  if (!isHeld) {
+                    // The click that follows sends.
+                    setMenuOpen(false);
+                    return;
+                  }
+                  const under = document.elementFromPoint(x, y);
+                  const { queue: currentQueue, submit: currentSubmit } = latestHold.current;
+                  if (
+                    under?.closest('[data-send-action="queue"]') !== null &&
+                    currentQueue !== undefined
+                  ) {
+                    setMenuOpen(false);
+                    void currentSubmit(currentQueue);
+                  }
+                  armSuppress();
+                },
+                dropped: () => setHolding(false),
+              });
+              window.visualViewport?.addEventListener("resize", resized, {
+                signal: pressed.signal,
+              });
+              press.current = pressed;
               setHolding(true);
             }}
             onContextMenu={(event) => {
@@ -628,8 +592,8 @@ export function MessageBox({
                 queueMicrotask(clearSuppress);
                 return;
               }
-              if (hold.current !== undefined) {
-                clearHold();
+              if (press.current?.takeClick() === true) {
+                setHolding(false);
                 setMenuOpen(false);
               }
             }}
@@ -640,7 +604,7 @@ export function MessageBox({
             onOpenChange={(open, details) => {
               if (
                 !open &&
-                (hold.current?.opened === true || suppressClick.current !== undefined) &&
+                (press.current?.isHeld() === true || suppressClick.current !== undefined) &&
                 details.reason === "outside-press"
               ) {
                 return;

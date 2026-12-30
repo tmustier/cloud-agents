@@ -74,7 +74,7 @@ Source: `web/voice.tsx`, `web/record.ts`, `web/draft.ts` (`AUDIO_MODEL`, `toSend
 
 ### Codex Live calls
 
-Holding the phone button for 450 ms (moving no more than 12 px) or Shift-clicking it in a chat—or tapping the phone button on the new-agent screen—starts a WebRTC call to OpenAI's Codex Live (`gpt-live-1.2-codex`, `src/voice.ts`). This requires an OpenAI Codex sign-in in Settings; without one, the Worker refuses with "Sign in to OpenAI Codex in Settings to use live voice."
+Holding the phone button for 450 ms (moving no more than 12 px) and letting go, or Shift-clicking it in a chat—or tapping the phone button on the new-agent screen—starts a WebRTC call to OpenAI's Codex Live (`gpt-live-1.2-codex`, `src/voice.ts`). This requires an OpenAI Codex sign-in in Settings; without one, the Worker refuses with "Sign in to OpenAI Codex in Settings to use live voice."
 
 - **During the call:** the bar shows a live microphone level meter (turning into "No mic sound" if no audio is detected for 5 s), status, **You** and **Codex** captions, an **Enable sound** prompt if playback is blocked, and **Hang up**.
 - **Delegation and handoff:** Codex delegates tasks to the agent as steers, tagging each with an ID so `VoiceReplies` (`web/voice-replies.ts`) can relay progress and completed answers back into the call. A call started on the new-agent screen outlives that screen and hands off into the new chat as soon as the agent opens; if the destination is missing or read-only, the call hangs up.

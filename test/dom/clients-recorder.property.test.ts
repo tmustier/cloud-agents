@@ -575,3 +575,32 @@ it("bounds stalled uploads even after eviction and ignores late successes for ti
     }),
   );
 });
+
+it("says of a press without a touch what the browser said before it, and how late", async () => {
+  await fc.assert(
+    fc.property(fc.nat(900), fc.nat(900), (between, late) => {
+      const { button, finish } = visit();
+      const stop = record();
+      try {
+        vi.advanceTimersByTime(3000);
+        const say = (event: Event, ago = 0) => {
+          Object.defineProperty(event, "timeStamp", { value: performance.now() - ago });
+          button.dispatchEvent(event);
+        };
+        const pointer = { bubbles: true, pointerType: "mouse" };
+        say(new PointerEvent("pointerdown", pointer));
+        vi.advanceTimersByTime(between + late);
+        say(new PointerEvent("pointerup", pointer), late);
+        say(new PointerEvent("click", pointer));
+        const [clicked] = finish().filter(([, kind]) => kind === "clicked");
+        expect(clicked?.[3]?.["news"]).toEqual([
+          ["pointerdown", "mouse", 0 - (between + late), 0],
+          ["pointerup", "mouse", 0 - late, late],
+        ]);
+      } finally {
+        stop();
+        vi.useRealTimers();
+      }
+    }),
+  );
+});

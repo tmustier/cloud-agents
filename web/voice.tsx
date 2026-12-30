@@ -7,6 +7,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { ticks } from "./haptics.ts";
+import { followPress, isNear } from "./press.ts";
+import type { Press } from "./press.ts";
+import { spendClick } from "./swipe.ts";
 
 import { record, voiceSamples, wav } from "./record.ts";
 import { forgetRecording, keepInterrupted, useLeftRecording, wordsIn } from "./spoken.ts";
@@ -132,53 +135,49 @@ export function CallButton({
   onHold: () => void;
   disabled?: boolean;
 }) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const startAt = useRef<{ x: number; y: number }>(undefined);
-  const held = useRef(false);
-  const [pressing, setPressing] = useState(false);
+  const press = useRef<Press>(undefined);
+  const [pressing, setPressing] = useState<"holding" | "held">();
 
-  const clear = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    startAt.current = undefined;
-    setPressing(false);
-  };
-
-  useEffect(() => clear, []);
+  useEffect(() => () => press.current?.end(), []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (disabled || (event.pointerType === "mouse" && event.button !== 0)) {
       return;
     }
-    held.current = false;
-    startAt.current = { x: event.clientX, y: event.clientY };
-    setPressing(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      held.current = true;
-      timer.current = undefined;
-      setPressing(false);
-      navigator.vibrate?.(15);
-      onHold();
-    }, CODEX_HOLD_MS);
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const origin = startAt.current;
-    if (!origin || timer.current === undefined) {
-      return;
-    }
-    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > HOLD_MOVE_SLOP_PX) {
-      clear();
-    }
+    const { clientX: fromX, clientY: fromY } = event;
+    const box = event.currentTarget.getBoundingClientRect();
+    press.current?.end();
+    const pressed = followPress(event.nativeEvent, {
+      holdMs: CODEX_HOLD_MS,
+      held: () => {
+        setPressing("held");
+        navigator.vibrate?.(15);
+      },
+      moved: ({ x, y }) => {
+        if (!pressed.isHeld() && Math.hypot(x - fromX, y - fromY) > HOLD_MOVE_SLOP_PX) {
+          pressed.noHold();
+          setPressing(undefined);
+        }
+      },
+      // A call can't be taken back, so it waits for the lift, which tells a hold from a tap.
+      lifted: ({ x, y, isHeld }) => {
+        setPressing(undefined);
+        if (isHeld) {
+          spendClick();
+          if (isNear(box, x, y)) {
+            onHold();
+          }
+        }
+      },
+      dropped: () => setPressing(undefined),
+    });
+    press.current = pressed;
+    setPressing("holding");
   };
 
   const onClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (held.current) {
-      held.current = false;
-      return;
-    }
-    clear();
+    press.current?.takeClick();
+    setPressing(undefined);
     if (event.shiftKey) {
       onHold();
     } else {
@@ -191,15 +190,11 @@ export function CallButton({
       ref={ticks}
       hierarchy="tertiary"
       className="call call-hold"
-      data-holding={pressing ? "" : undefined}
+      data-holding={pressing === undefined ? undefined : pressing}
       aria-label="Start voice mode (hold for Codex Live)"
       title="Tap for live voice · hold for Codex Live"
       disabled={disabled}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={clear}
-      onPointerCancel={clear}
-      onPointerLeave={clear}
       onContextMenu={(event) => event.preventDefault()}
       onClick={onClick}
     >

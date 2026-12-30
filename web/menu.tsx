@@ -30,6 +30,8 @@ import {
 import { PLACE_PATHS, placeAt } from "./places.ts";
 import type { Place } from "./places.ts";
 import { cancelScreenSlide, letCloudOut, slideScreenIn, takeCloudBack } from "./menu-cloud.ts";
+import { followPress, isNear } from "./press.ts";
+import type { Press } from "./press.ts";
 import { followSwipes, rowClosed, scrollsBack, SLOP, spendClick } from "./swipe.ts";
 import type { SwipePoint } from "./swipe.ts";
 
@@ -167,7 +169,7 @@ export function Menu({
     if (element === null || !isOpen || picker === undefined) {
       return undefined;
     }
-    let from: SwipePoint | undefined;
+    let from: Pick<SwipePoint, "x" | "y"> | undefined;
     let isSliding = false;
     const ended = new AbortController();
     const { signal } = ended;
@@ -291,23 +293,15 @@ const HOLD_MS = 260;
 // agent-default (not a user rule): 2026-12-30 — how far a mouse or finger slides from the menu button before picking starts.
 const BUTTON_SLIDE_PX = 8;
 const BUTTON_SLIDE_TOUCH_PX = 20;
-// agent-default (not a user rule): 2026-12-30 — how far beside the menu button a finger may lift and still have pressed it.
-const NEAR_PX = 16;
-
-const isNear = (box: DOMRect, x: number, y: number): boolean =>
-  x > box.left - NEAR_PX &&
-  x < box.right + NEAR_PX &&
-  y > box.top - NEAR_PX &&
-  y < box.bottom + NEAR_PX;
 
 /** Lets a phone's menu button toggle on a tap, or open and pick a destination in one slide. */
 function useMenuButton(onPress: () => void) {
   const { isOpen, picker } = use(MenuContext);
   const button = useRef<HTMLButtonElement>(null);
-  const pressing = useRef<AbortController>(undefined);
+  const pressing = useRef<{ press: Press; isPicking: boolean }>(undefined);
   const haptics = useRef<HeldTicks>(undefined);
 
-  useEffect(() => () => pressing.current?.abort(), []);
+  useEffect(() => () => pressing.current?.press.end(), []);
   useEffect(() => {
     if (button.current === null) {
       return undefined;
@@ -320,83 +314,72 @@ function useMenuButton(onPress: () => void) {
     if (event.button !== 0 || !event.isPrimary || picker === undefined) {
       return;
     }
-    const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
+    const { pointerType, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
     const wasOpen = isOpen;
     const slidesFrom = pointerType === "mouse" ? BUTTON_SLIDE_PX : BUTTON_SLIDE_TOUCH_PX;
-    let isPicking = false;
+    let hasSlid = false;
     let lastY = fromY;
-    pressing.current?.abort();
-    const ended = new AbortController();
-    pressing.current = ended;
-    const { signal } = ended;
+    pressing.current?.press.end();
     const open = (y: number) => {
-      if (isPicking) {
-        return;
-      }
-      isPicking = true;
+      current.isPicking = true;
       haptics.current?.tick();
       picker.openForPick();
       if (picker.moveTo(y)) {
         haptics.current?.tick();
       }
     };
-    const timer = wasOpen ? undefined : setTimeout(() => open(lastY), HOLD_MS);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      if (isPicking) {
-        picker.clear();
-      }
-    });
-    const hear = (
-      type: "pointermove" | "pointerup" | "pointercancel",
-      heard: (one: PointerEvent) => void,
-    ) =>
-      window.addEventListener(
-        type,
-        (one) => {
-          if (one.pointerId === pointerId) {
-            heard(one);
-          }
-        },
-        { signal },
-      );
-    hear("pointermove", ({ clientX, clientY }) => {
-      lastY = clientY;
-      if (wasOpen) {
-        return;
-      }
-      if (!isPicking && Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
-        clearTimeout(timer);
-        open(clientY);
-        return;
-      }
-      if (isPicking && picker.moveTo(clientY)) {
-        haptics.current?.tick();
-      }
-    });
-    hear("pointerup", ({ clientX, clientY }) => {
-      const picked = isPicking;
-      isPicking = false;
-      ended.abort();
-      spendClick();
-      if (picked) {
-        if (picker.finishAt(clientY)) {
+    const press = followPress(event.nativeEvent, {
+      holdMs: wasOpen ? undefined : HOLD_MS,
+      held: () => open(lastY),
+      moved: ({ x, y }) => {
+        lastY = y;
+        if (wasOpen) {
+          return;
+        }
+        hasSlid ||= Math.hypot(x - fromX, y - fromY) >= slidesFrom;
+        if (!current.isPicking && hasSlid) {
+          press.noHold();
+          open(y);
+          return;
+        }
+        if (current.isPicking && picker.moveTo(y)) {
           haptics.current?.tick();
         }
-        return;
-      }
-      if (isNear(box, clientX, clientY) || pointerType === "mouse") {
-        haptics.current?.tick();
-        onPress();
-      }
+      },
+      lifted: ({ x, y, isHeld }) => {
+        spendClick();
+        if (!current.isPicking) {
+          if (isNear(box, x, y) || pointerType === "mouse") {
+            haptics.current?.tick();
+            onPress();
+          }
+        } else if (!isHeld && !hasSlid) {
+          // A tap, whose menu is open already.
+          picker.clear();
+        } else if (picker.finishAt(y)) {
+          haptics.current?.tick();
+        }
+      },
+      dropped: () => {
+        if (current.isPicking) {
+          picker.clear();
+        }
+      },
     });
-    hear("pointercancel", () => {
-      ended.abort();
-    });
+    const current = { press, isPicking: false };
+    pressing.current = current;
+  };
+  const onClick = () => {
+    const last = pressing.current;
+    if (last?.press.takeClick() === true && last.isPicking) {
+      picker?.clear();
+      return;
+    }
+    onPress();
   };
 
-  return { button, onPointerDown, onClick: onPress };
+  return { button, onPointerDown, onClick };
 }
 
 const menuLabel = (needs: number) => (needs === 0 ? "Menu" : `Menu, ${needs} for you`);
@@ -609,6 +592,8 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       target: Element;
       wasOpen: boolean;
       isPicking: boolean;
+      /** Whether the finger went up or down along the menu, rather than rested there. */
+      hasSlid: boolean;
       revealedAt?: SwipePoint;
       holdFrom?: SwipePoint;
       lastPoint?: SwipePoint;
@@ -655,7 +640,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
         const isIn =
           wasOpen || (screen?.contains(target) === true && target.closest(NOT_FROM) === null);
         return screen !== null && isIn && !rowClosed.byPress
-          ? { screen, target, wasOpen, isPicking: false }
+          ? { screen, target, wasOpen, isPicking: false, hasSlid: false }
           : undefined;
       },
       goes: ({ screen, target, wasOpen }, by) =>
@@ -663,6 +648,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       move: (swipe, by, point) => {
         swipe.lastPoint = point;
         if (swipe.isPicking) {
+          swipe.hasSlid ||=
+            swipe.revealedAt !== undefined &&
+            Math.abs(point.y - swipe.revealedAt.y) >= PICK_SLIDE_PX;
           if (picker.moveTo(point.y)) {
             tickDrag(swipe.target);
           }
@@ -688,6 +676,7 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
           if (out >= width * FAR) {
             swipe.revealedAt ??= point;
             if (Math.abs(point.y - swipe.revealedAt.y) >= PICK_SLIDE_PX) {
+              swipe.hasSlid = true;
               engagePicking(swipe, point.y);
               return;
             }
@@ -714,7 +703,9 @@ export function useMenu(main: RefObject<HTMLElement | null>, isOn: boolean, plac
       end: (swipe, by, speed, point) => {
         clearHold(swipe);
         if (swipe.isPicking) {
-          if (point !== undefined) {
+          // Told late of a lift, the page took the finger to rest: it only opened the menu.
+          const rested = (point?.at ?? 0) - (swipe.holdFrom?.at ?? 0);
+          if (point !== undefined && (swipe.hasSlid || rested >= HOLD_MS)) {
             if (picker.finishAt(point.y)) {
               tickDrag(swipe.target);
             }

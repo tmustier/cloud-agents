@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { ticks, ticksWhileHeld } from "./haptics.ts";
 import type { HeldTicks } from "./haptics.ts";
@@ -9,6 +9,8 @@ import { answers } from "./answers.ts";
 import type { Models } from "./api.ts";
 import { usePullToTalk } from "./pull-to-talk.tsx";
 import type { Pull } from "./pull-to-talk.tsx";
+import { followPress, isNear } from "./press.ts";
+import type { Press } from "./press.ts";
 import { spendClick } from "./swipe.ts";
 
 // agent-default (not a user rule): 2026-12-28 — how long the + is held before the projects show.
@@ -16,8 +18,6 @@ const HOLD_MS = 260;
 // agent-default (not a user rule): 2026-12-28 — how far a mouse or a thumb slides from the + before they show without the wait.
 const SLIDE_PX = 8;
 const SLIDE_TOUCH_PX = 28;
-// agent-default (not a user rule): 2026-12-28 — how far beside the + a finger may lift and still have pressed it.
-const NEAR_PX = 16;
 // agent-default (not a user rule): 2026-12-29 — how much further to the left than up a pull goes.
 const SIDEWAYS = 1.2;
 // agent-default (not a user rule): 2026-12-29 — the same once the projects show, when a slide to one of them also goes left.
@@ -38,12 +38,6 @@ function placesFrom(recent: ReadonlyArray<Project>): Array<Project> {
   const projects = [...listed, ...others];
   return projects.length === 0 ? [] : [...projects, NO_PROJECT];
 }
-
-const isNear = (box: DOMRect, x: number, y: number): boolean =>
-  x > box.left - NEAR_PX &&
-  x < box.right + NEAR_PX &&
-  y > box.top - NEAR_PX &&
-  y < box.bottom + NEAR_PX;
 
 /** Which of `menu`'s items is level with a finger, however far beside it. */
 function indexAt(menu: HTMLElement | null, y: number): number | undefined {
@@ -82,7 +76,12 @@ export function HoldNew({
   const [over, setOver] = useState<number>();
   const plus = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
-  const pressing = useRef<AbortController>(undefined);
+  const pressing = useRef<{
+    press: Press;
+    /** Whether the projects showed when the finger came, or since because it slid. */
+    isPick: boolean;
+    pull?: Pull;
+  }>(undefined);
   const isOpen = places !== undefined;
 
   const haptics = useRef<HeldTicks>(undefined);
@@ -94,7 +93,7 @@ export function HoldNew({
     onStarted,
   });
 
-  useEffect(() => () => pressing.current?.abort(), []);
+  useEffect(() => () => pressing.current?.press.end(), []);
   useEffect(() => {
     if (plus.current === null) {
       return undefined;
@@ -114,7 +113,7 @@ export function HoldNew({
     return next;
   };
   const close = useCallback(() => {
-    pressing.current?.abort();
+    pressing.current?.press.end();
     setPlaces(undefined);
     setOver(undefined);
   }, []);
@@ -151,91 +150,90 @@ export function HoldNew({
     if (event.button !== 0 || !event.isPrimary) {
       return;
     }
-    const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
+    const { pointerType, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
     const slidesFrom = pointerType === "mouse" ? SLIDE_PX : SLIDE_TOUCH_PX;
     let shown = places;
     let reached: number | undefined;
-    let pull: Pull | undefined;
-    pressing.current?.abort();
-    const ended = new AbortController();
-    pressing.current = ended;
-    const { signal } = ended;
-    const timer = setTimeout(() => {
-      shown ??= open();
-    }, HOLD_MS);
-    signal.addEventListener("abort", () => clearTimeout(timer));
-
-    const hear = (type: "pointermove" | "pointerup" | "pointercancel", heard: typeof move) =>
-      window.addEventListener(
-        type,
-        (one) => {
-          if (one.pointerId === pointerId) {
-            heard(one);
-          }
-        },
-        { signal },
-      );
-    const move = ({ clientX, clientY }: PointerEvent) => {
-      const left = fromX - clientX;
-      const raised = fromY - clientY;
-      const pulls =
-        shown === undefined
-          ? left >= slidesFrom && left > Math.abs(raised) * SIDEWAYS
-          : left >= PAST_PX && Math.abs(raised) <= LEVEL_PX;
-      if (pull === undefined && pulls) {
-        clearTimeout(timer);
-        setPlaces(undefined);
-        setOver(undefined);
-        pull = begin();
-      }
-      if (pull !== undefined) {
-        pull.to(left);
-        return;
-      }
-      if (Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
+    pressing.current?.press.end();
+    const press = followPress(event.nativeEvent, {
+      holdMs: HOLD_MS,
+      held: () => {
         shown ??= open();
-      }
-      const next = indexAt(menu.current, clientY);
-      if (next !== undefined && next !== reached) {
-        haptics.current?.tick();
-      }
-      reached = next;
-      setOver(next);
-    };
-    const up = ({ clientX, clientY }: PointerEvent) => {
-      ended.abort();
-      spendClick();
-      if (pull !== undefined) {
-        pull.release();
-        return;
-      }
-      const isOnPlus = isNear(box, clientX, clientY);
-      const place = shown?.[indexAt(menu.current, clientY) ?? -1];
-      if (place !== undefined) {
-        start(place);
-      } else if (!isOnPlus) {
-        close();
-      } else if (shown === undefined || places !== undefined) {
-        haptics.current?.tick();
-        // A browser makes no click of a touch that slid, so a press is told by where it lifts.
-        (shown === undefined ? onPress : close)();
-      }
-    };
-    hear("pointermove", move);
-    hear("pointerup", up);
-    hear("pointercancel", () => {
-      close();
-      pull?.interrupt();
+      },
+      moved: ({ x, y }) => {
+        const left = fromX - x;
+        const raised = fromY - y;
+        const pulls =
+          shown === undefined
+            ? left >= slidesFrom && left > Math.abs(raised) * SIDEWAYS
+            : left >= PAST_PX && Math.abs(raised) <= LEVEL_PX;
+        if (current.pull === undefined && pulls) {
+          press.noHold();
+          setPlaces(undefined);
+          setOver(undefined);
+          current.pull = begin();
+        }
+        if (current.pull !== undefined) {
+          current.pull.to(left);
+          return;
+        }
+        if (Math.hypot(x - fromX, y - fromY) >= slidesFrom) {
+          current.isPick = true;
+          shown ??= open();
+        }
+        const next = indexAt(menu.current, y);
+        if (next !== undefined && next !== reached) {
+          haptics.current?.tick();
+        }
+        reached = next;
+        setOver(next);
+      },
+      lifted: ({ x, y, isHeld }) => {
+        spendClick();
+        if (current.pull !== undefined) {
+          current.pull.release();
+          return;
+        }
+        const isOnPlus = isNear(box, x, y);
+        if (isOnPlus && !isHeld && !current.isPick) {
+          haptics.current?.tick();
+          // A browser makes no click of a touch that slid, so a press is told by where it lifts.
+          close();
+          onPress();
+          return;
+        }
+        const place = shown?.[indexAt(menu.current, y) ?? -1];
+        if (place !== undefined) {
+          start(place);
+        } else if (!isOnPlus) {
+          close();
+        } else if (places !== undefined) {
+          haptics.current?.tick();
+          close();
+        }
+      },
+      dropped: (why) => {
+        // The next press may be on one of the projects.
+        if (why === "taken") {
+          close();
+        }
+        current.pull?.interrupt();
+      },
     });
+    const current: NonNullable<typeof pressing.current> = { press, isPick: isOpen };
+    pressing.current = current;
   };
 
-  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (event.detail !== 0) {
-      event.preventDefault();
-    } else if (isOpen) {
+  const onClick = () => {
+    const last = pressing.current;
+    const isLost = last?.press.takeClick() === true;
+    if (isLost && last.pull !== undefined) {
+      last.pull.interrupt();
+    } else if (isOpen && (!isLost || last.isPick)) {
       close();
     } else {
+      close();
       onPress();
     }
   };
@@ -273,7 +271,7 @@ export function HoldNew({
         onContextMenu={(event) => {
           event.preventDefault();
           // A keyboard's menu key, or a right click; a long touch makes one too, while it is held.
-          if (pressing.current?.signal.aborted !== false && !isOpen && open() !== undefined) {
+          if (pressing.current?.press.isDown() !== true && !isOpen && open() !== undefined) {
             menu.current?.querySelector("button")?.focus();
           }
         }}

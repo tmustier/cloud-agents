@@ -1,14 +1,20 @@
 import { DRAG_SURFACE } from "./haptics.ts";
+import { note } from "./note.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how far a finger moves before it is clear which way it goes.
 export const SLOP = 10;
 // agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
 const SPEED_MS = 50;
+// agent-default (not a user rule): 2026-12-30 — how long after a finger's `pointerup` its `touchend` counts as lost.
+const LOST_MS = 100;
+// agent-default (not a user rule): 2026-12-30 — how long after a press acted a click still comes of it.
+const CLICK_MS = 1000;
 
 /** Whether the current press put a swiped row back, instead of selecting a row or opening the menu. */
 export const rowClosed = { byPress: false };
 
-export type SwipePoint = { readonly x: number; readonly y: number };
+/** Where a finger was, and when by its own clock. */
+export type SwipePoint = { readonly x: number; readonly y: number; readonly at: number };
 
 export type Swipes<T> = {
   /** How far from the screen's sides a swipe has to start, where the browser has its own way back and forward. */
@@ -69,7 +75,9 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   let isSwiping = false;
   const ended = new AbortController();
   let touchEnded: AbortController | undefined;
+  let lost: ReturnType<typeof setTimeout> | undefined;
   const release = () => {
+    clearTimeout(lost);
     touchEnded?.abort();
     touchEnded = undefined;
     from = undefined;
@@ -79,6 +87,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     if (!isTouchEvent(event)) {
       return;
     }
+    clearTimeout(lost);
     const touch = event.touches[0];
     if (from === undefined || touch === undefined) {
       return;
@@ -114,29 +123,30 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
       event.preventDefault();
     }
-    swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY });
+    swipes.move(from.what, by, { x: touch.clientX, y: touch.clientY, at: event.timeStamp });
+  };
+  /** Ends the swipe where the finger let go, or takes it back where it didn't. */
+  const settle = (letGo?: SwipePoint) => {
+    if (from !== undefined && isSwiping) {
+      const since = trail.find(({ at }) => letGo !== undefined && letGo.at - at < SPEED_MS);
+      const speed =
+        letGo !== undefined && since !== undefined
+          ? (letGo.x - since.x) / Math.max(letGo.at - since.at, 1)
+          : 0;
+      swipes.end(from.what, letGo === undefined ? 0 : letGo.x - from.x, speed, letGo);
+    }
+    release();
   };
   const end = (event: Event) => {
     if (!isTouchEvent(event)) {
       return;
     }
     const touch = event.changedTouches[0];
-    if (from !== undefined && isSwiping) {
-      const isLetGo =
-        event.type === "touchend" && event.touches.length === 0 && touch !== undefined;
-      const since = trail.find(({ at }) => event.timeStamp - at < SPEED_MS);
-      const speed =
-        isLetGo && since !== undefined
-          ? (touch.clientX - since.x) / Math.max(event.timeStamp - since.at, 1)
-          : 0;
-      swipes.end(
-        from.what,
-        isLetGo ? touch.clientX - from.x : 0,
-        speed,
-        isLetGo ? { x: touch.clientX, y: touch.clientY } : undefined,
-      );
-    }
-    release();
+    settle(
+      event.type === "touchend" && event.touches.length === 0 && touch !== undefined
+        ? { x: touch.clientX, y: touch.clientY, at: event.timeStamp }
+        : undefined,
+    );
   };
 
   element.addEventListener(
@@ -175,6 +185,41 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     },
     { passive: true, signal: ended.signal },
   );
+  // What else tells that a finger has left, when its `touchend` never comes.
+  const heard = { capture: true, signal: ended.signal };
+  window.addEventListener(
+    "pointerup",
+    ({ isPrimary, pointerType, clientX: x, clientY: y, timeStamp: at }) => {
+      if (isSwiping && isPrimary && pointerType !== "mouse") {
+        clearTimeout(lost);
+        lost = setTimeout(() => {
+          note("lost lift", { by: "pointer" });
+          settle({ x, y, at });
+        }, LOST_MS);
+      }
+    },
+    heard,
+  );
+  window.addEventListener(
+    "click",
+    ({ target }) => {
+      // The switch that ticks a swipe clicks while the finger is down.
+      if (isSwiping && elementOf(target)?.matches("input") !== true) {
+        note("lost lift", { by: "click" });
+        settle();
+      }
+    },
+    heard,
+  );
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "hidden") {
+        settle();
+      }
+    },
+    heard,
+  );
   return () => {
     release();
     ended.abort();
@@ -187,12 +232,18 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
  */
 export function spendClick(): void {
   const over = new AbortController();
+  const until = performance.now() + CLICK_MS;
   const heard = { capture: true, signal: over.signal };
   window.addEventListener("pointerdown", () => over.abort(), heard);
   window.addEventListener("keydown", () => over.abort(), heard);
   window.addEventListener(
     "click",
     (event) => {
+      // The next press may click without a `pointerdown`, on iOS.
+      if (performance.now() > until) {
+        over.abort();
+        return;
+      }
       // WebKit fires an `<input type="checkbox" switch>` tap's click with `detail === 0`, and cancelling its default
       // action prevents the switch flip that triggers the iOS tap haptic.
       const isSwitch = elementOf(event.target)?.matches("input[switch]") === true;

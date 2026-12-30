@@ -6738,6 +6738,9 @@ img[data-awaited] {
   color: var(--accent-text);
   transition: transform 0.15s ease;
 }
+.call-hold[data-holding="held"] {
+  transform: scale(1.12);
+}
 
 .voice-orb {
   --level: 0;

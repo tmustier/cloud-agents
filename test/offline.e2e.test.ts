@@ -10774,6 +10774,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
           bubbles: true,
         }));
       })()`);
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}').dataset.holding === "held"`);
+      expect((await page.run("window.speak === undefined")).value).toBe(true);
+      await page.run(`(() => {
+        const box = document.querySelector('${VOICE_MODE_BUTTON}').getBoundingClientRect();
+        window.dispatchEvent(new PointerEvent("pointerup", {
+          clientX: box.left + 8,
+          clientY: box.top + 8,
+          pointerId: 1,
+          pointerType: "mouse",
+          bubbles: true,
+        }));
+      })()`);
       await until("window.speak !== undefined");
       // It puts the email aside instead of waiting for a decision on it.
       await page.run('speak("first")');

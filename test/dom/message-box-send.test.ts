@@ -44,6 +44,12 @@ import { HeldPresses } from "../../web/held.tsx";
 import { MessageBox } from "../../web/message-box.tsx";
 import type { Sent } from "../../web/message-box.tsx";
 
+/** Has events carry the time of the false clock, as a browser's do. */
+function useClock() {
+  vi.useFakeTimers();
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
+}
+
 const act = (work: () => void | Promise<void>) =>
   reactAct(async () => {
     await work();
@@ -102,7 +108,7 @@ async function mountBox(draftId: string, initialText: string) {
 }
 
 it("still sends when pointerdown loses pointerup and click arrives after HOLD_MS", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-lost-pointerup", "check image handling");
   try {
     const button = box.sendButton();
@@ -148,7 +154,7 @@ it("still sends when pointerdown loses pointerup and click arrives after HOLD_MS
 });
 
 it("cancels the hold timer when pointerup lands outside the Send button", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-off-button-up", "hello");
   try {
     const button = box.sendButton();
@@ -188,7 +194,7 @@ it("cancels the hold timer when pointerup lands outside the Send button", async 
 });
 
 it("keeps hold-to-queue working when releasing on Send and then tapping Queue", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-hold-queue", "queue this");
   try {
     const button = box.sendButton();
@@ -259,7 +265,7 @@ it("keeps hold-to-queue working when releasing on Send and then tapping Queue", 
 });
 
 it("sends immediately when tapping Send while the queue menu is already open", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-while-menu-open", "send now");
   try {
     const button = box.sendButton();
@@ -338,7 +344,7 @@ it("sends immediately when tapping Send while the queue menu is already open", a
 });
 
 it("queues once on slide-to-queue release without double-sending on a trailing click", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-slide-to-queue", "slide queue");
   try {
     const button = box.sendButton();
@@ -396,7 +402,7 @@ it("queues once on slide-to-queue release without double-sending on a trailing c
 });
 
 it("dismisses the queue menu on outside press even when no trailing click followed the hold release", async () => {
-  vi.useFakeTimers();
+  useClock();
   const outside = document.createElement("div");
   document.body.append(outside);
   const box = await mountBox("send-outside-dismiss", "dismiss me");
@@ -470,7 +476,7 @@ it("dismisses the queue menu on outside press even when no trailing click follow
 });
 
 it("cancels the hold timer on touchend if pointerup is dropped on touch", async () => {
-  vi.useFakeTimers();
+  useClock();
   const box = await mountBox("send-touchend-cancel", "hello touch");
   try {
     const button = box.sendButton();
@@ -490,6 +496,9 @@ it("cancels the hold timer on touchend if pointerup is dropped on touch", async 
     await act(() => {
       const touchEnd = new Event("touchend", { bubbles: true, cancelable: true });
       Object.defineProperty(touchEnd, "touches", { value: [] });
+      Object.defineProperty(touchEnd, "changedTouches", {
+        value: [{ clientX: 360, clientY: 740 }],
+      });
       window.dispatchEvent(touchEnd);
     });
     await act(() => {

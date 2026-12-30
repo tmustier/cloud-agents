@@ -36,6 +36,9 @@ const SLOW_ANSWER_MS = 2000;
 // agent-default (not a user rule): 2026-12-30 — a finger that moves less, for less long, taps.
 const TAP_PX = 10;
 const TAP_MS = 500;
+// agent-default (not a user rule): 2026-12-30 — how much of what the browser said of presses goes with an odd one.
+const NEWS_MS = 2000;
+const MOST_NEWS = 12;
 // agent-default (not a user rule): 2026-12-30 — how often the same odd thing and the same error are noted.
 const ODD_AGAIN_MS = 10_000;
 const ERRORS_ALIKE = 5;
@@ -720,6 +723,39 @@ export function record(): () => void {
 
   // Fingers and presses
 
+  /** What the browser said of the latest presses, for finding out what it left out or said late. */
+  let news: Array<{ type: string; by: string; at: number; late: number }> = [];
+  for (const type of [
+    "pointerdown",
+    "pointerup",
+    "pointercancel",
+    "touchstart",
+    "touchend",
+    "touchcancel",
+    "mousedown",
+  ] as const) {
+    window.addEventListener(
+      type,
+      (event) => {
+        const at = event.timeStamp;
+        news = [
+          ...news.filter((one) => at - one.at < NEWS_MS).slice(1 - MOST_NEWS),
+          {
+            type,
+            by: "pointerType" in event ? event.pointerType : "",
+            at,
+            late: performance.now() - at,
+          },
+        ];
+      },
+      heard,
+    );
+  }
+  const newsUntil = (now: number) =>
+    news
+      .filter(({ at }) => now - at < NEWS_MS)
+      .map(({ type, by, at, late }) => [type, by, whole(at - now), whole(late)]);
+
   let finger:
     | {
         x: number;
@@ -792,6 +828,9 @@ export function record(): () => void {
       ms: whole(now - at),
       ...(late > SLOW_PRESS_MS && { late: whole(late) }),
       ...(fingers > 1 && { fingers }),
+      ...(news.some((one) => one.at >= at - SLOW_PRESS_MS && one.late > SLOW_PRESS_MS) && {
+        news: newsUntil(now),
+      }),
     };
     if (event.type === "touchcancel" || Math.hypot(toX - x, toY - y) > TAP_PX) {
       response = undefined;
@@ -860,6 +899,8 @@ export function record(): () => void {
         add("clicked", {
           at: [whole(event.clientX), whole(event.clientY)],
           on: describe(element?.closest(PRESSED) ?? element),
+          ms: whole(event.timeStamp - clickedAt),
+          news: newsUntil(clickedAt),
         });
       }
     },
