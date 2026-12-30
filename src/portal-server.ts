@@ -191,6 +191,9 @@ export class Portals {
     const opening = [...this.#opening.keys()].filter((one) => port === undefined || one === port);
     const gone = new Set([...opening, ...closed.map((portal) => portal.port)]);
     if (gone.size === 0) {
+      if (this.#kv.get("portals") !== undefined) {
+        await this.publish();
+      }
       return [];
     }
     this.#kv.put(
@@ -231,7 +234,7 @@ export class Portals {
       await this.#publishLater();
       return;
     }
-    if (!isListed) {
+    if (!isListed && rows.length > 0) {
       await this.close();
     }
   }

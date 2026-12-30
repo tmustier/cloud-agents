@@ -104,9 +104,6 @@ export class Schedules extends LifecycleCapability {
   /** Ends one schedule, or all of them, and a script it is running. */
   async remove(id?: string): Promise<Array<Schedule>> {
     const ended = this.#all().filter((one) => id === undefined || one.id === id);
-    if (ended.length === 0) {
-      return [];
-    }
     for (const { id: gone } of ended) {
       this.#sql.exec("DELETE FROM schedules WHERE id = ?", gone);
     }
