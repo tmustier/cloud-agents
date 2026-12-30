@@ -165,6 +165,9 @@ function useDeferredListData(
   }, [gate, incoming]);
   useEffect(() => {
     gate.setSwiping(isSwiping);
+    if (isSwiping) {
+      gate.setPressed(false);
+    }
   }, [gate, isSwiping]);
   useEffect(() => {
     const element = scroller.current;
@@ -185,13 +188,20 @@ function useDeferredListData(
       gate.setPressed(true);
       timer = setTimeout(release, POINTER_HOLD_MS);
     };
+    const clicked = () => {
+      // Chrome hit-tests a tap again for the click after pointerup. Keep the row under it until then.
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = setTimeout(release);
+      }
+    };
     element.addEventListener("pointerdown", down);
-    window.addEventListener("pointerup", release);
+    window.addEventListener("click", clicked, true);
     window.addEventListener("pointercancel", release);
     return () => {
       clearTimeout(timer);
       element.removeEventListener("pointerdown", down);
-      window.removeEventListener("pointerup", release);
+      window.removeEventListener("click", clicked, true);
       window.removeEventListener("pointercancel", release);
     };
   }, [gate, scroller]);
