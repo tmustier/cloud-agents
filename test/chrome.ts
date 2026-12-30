@@ -176,14 +176,16 @@ function trouble(method: string, params: JsonObject): string | undefined {
     : undefined;
 }
 
+export type PageSetup = string | { headers: Record<string, string> };
+
 /**
- * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` runs before the
- * page's own scripts each time it loads, such as an answer to a request that the page makes at once.
+ * Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. `first` is a script to run before
+ * the page's own scripts each time it loads, or headers for the page itself and its requests.
  */
 export async function openInChrome(
   url: string,
   size: Size,
-  first = "",
+  first: PageSetup = "",
   isHurried = true,
 ): Promise<ChromePage> {
   shared ??= startChrome();
@@ -234,8 +236,11 @@ export async function openInChrome(
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
+  if (typeof first !== "string") {
+    await send("Network.setExtraHTTPHeaders", { headers: first.headers });
+  }
   await send("Page.addScriptToEvaluateOnNewDocument", {
-    source: `${isHurried ? HURRIED : ""};${first}`,
+    source: `${isHurried ? HURRIED : ""};${typeof first === "string" ? first : ""}`,
   });
   await resize(size);
   await send("Page.navigate", { url });
