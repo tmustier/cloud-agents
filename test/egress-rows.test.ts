@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vite-plus/test";
-import { EGRESS_TRIM_EVERY, MAX_EGRESS_LOG_ROWS, EgressLog } from "../src/egress-rows.ts";
+import { MAX_EGRESS_LOG_ROWS, EgressLog } from "../src/egress-rows.ts";
 import type { Sql } from "../src/sql.ts";
 import { nodeSql } from "./node-sql.ts";
 
@@ -24,36 +24,47 @@ const entry = {
   durationMs: 1,
 };
 
-const write = (owner: string, ts: number) => log.write({ ...entry, owner, ts });
+const listed = (owner: string, agentId?: string, limit = 5000) =>
+  log.list<{ id: number; ts: number }>(owner, agentId, limit).map(({ ts }) => ts);
 
-const kept = (owner: string) =>
-  sql
-    .exec<{ count: number; oldest: number; newest: number }>(
-      "SELECT COUNT(*) AS count, MIN(ts) AS oldest, MAX(ts) AS newest FROM egress_logs WHERE owner = ?",
-      owner,
-    )
-    .toArray()[0];
-
-it("keeps each owner's newest entries, trimming to the cap now and then rather than on every request", () => {
-  const total = MAX_EGRESS_LOG_ROWS + 3 * EGRESS_TRIM_EVERY + 7;
+it("keeps at least the newest entries, dropping the older half whole once the newer one is full", () => {
+  const total = 3 * MAX_EGRESS_LOG_ROWS + 7;
+  const writes: Array<string> = [];
+  const counted: Sql = {
+    exec<Row extends Record<string, SqlStorageValue>>(
+      query: string,
+      ...bindings: Array<string | number | null>
+    ) {
+      if (!query.startsWith("SELECT")) {
+        writes.push(query.split(" ").slice(0, 2).join(" "));
+      }
+      return sql.exec<Row>(query, ...bindings);
+    },
+  };
+  log = new EgressLog(counted);
+  writes.length = 0;
   for (let ts = 1; ts <= total; ts++) {
-    write("ada", ts);
-    if (ts % 10 === 0) {
-      write("bob", ts);
-    }
+    log.write({ ...entry, ts });
   }
-  const ada = kept("ada");
-  expect(ada?.newest).toBe(total);
-  expect(ada?.count).toBeGreaterThanOrEqual(MAX_EGRESS_LOG_ROWS);
-  expect(ada?.count).toBeLessThan(MAX_EGRESS_LOG_ROWS + EGRESS_TRIM_EVERY);
-  expect(kept("bob")).toEqual({ count: Math.floor(total / 10), oldest: 10, newest: 2300 });
+  expect(writes.filter((write) => write === "INSERT INTO")).toHaveLength(total);
+  expect(writes.filter((write) => write === "DROP TABLE")).toHaveLength(3);
+  expect(writes.filter((write) => write === "DELETE FROM")).toHaveLength(0);
+  const kept = listed("ada");
+  expect(kept[0]).toBe(total);
+  expect(kept).toHaveLength(MAX_EGRESS_LOG_ROWS + 7);
+  expect(kept).toEqual(kept.toSorted((a, b) => b - a));
+  expect(listed("ada", undefined, 3)).toEqual([total, total - 1, total - 2]);
 });
 
-it("keeps everything below the cap", () => {
-  for (let ts = 1; ts <= 3 * EGRESS_TRIM_EVERY; ts++) {
-    write("ada", ts);
+it("lists one agent's entries, across both tables, and goes on after Control starts again", () => {
+  for (let ts = 1; ts <= MAX_EGRESS_LOG_ROWS + 2; ts++) {
+    log.write({ ...entry, ts, agentId: ts % 2 === 0 ? "a2" : "a1" });
   }
-  expect(kept("ada")).toEqual({ count: 3 * EGRESS_TRIM_EVERY, oldest: 1, newest: 300 });
+  log = new EgressLog(sql);
+  log.write({ ...entry, ts: 9999, agentId: "a2" });
+  expect(listed("ada", "a2", 3)).toEqual([9999, MAX_EGRESS_LOG_ROWS + 2, MAX_EGRESS_LOG_ROWS]);
+  expect(listed("ada", "a1").length).toBe(MAX_EGRESS_LOG_ROWS / 2 + 1);
+  expect(listed("bob")).toEqual([]);
 });
 
 it("gives an older log its present shape, keeping its entries and their order", () => {
@@ -76,7 +87,7 @@ it("gives an older log its present shape, keeping its entries and their order", 
   new EgressLog(old).write({ ...entry, owner: "ada", ts: 4, bytes: 9 });
   expect(
     old.exec("SELECT name FROM sqlite_master WHERE name LIKE '%egress%' ORDER BY name").toArray(),
-  ).toEqual([{ name: "egress_logs" }]);
+  ).toEqual([{ name: "egress_logs" }, { name: "egress_logs_older" }]);
   expect(
     old
       .exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'egress_logs'")
@@ -87,34 +98,4 @@ it("gives an older log its present shape, keeping its entries and their order", 
     { id: 3, ts: 3, bytes: null },
     { id: 4, ts: 4, bytes: 9 },
   ]);
-});
-
-it("resumes a partly filled batch after eviction and reads only the excess to trim", () => {
-  for (let i = 1; i <= MAX_EGRESS_LOG_ROWS + 1; i++) {
-    write("ada", i);
-  }
-  const offsets: Array<string | number | null | ArrayBuffer | undefined> = [];
-  let counts = 0;
-  log = new EgressLog({
-    exec: (query, ...values) => {
-      if (query.includes("OFFSET")) {
-        offsets.push(values.at(-1));
-      }
-      if (query.includes("COUNT(")) {
-        counts++;
-      }
-      return sql.exec(query, ...values);
-    },
-  });
-  const total = MAX_EGRESS_LOG_ROWS + 2 * EGRESS_TRIM_EVERY;
-  for (let i = MAX_EGRESS_LOG_ROWS + 2; i <= total; i++) {
-    write("ada", i);
-  }
-  expect(counts).toBe(1);
-  expect(offsets).toEqual([EGRESS_TRIM_EVERY - 1, EGRESS_TRIM_EVERY - 1]);
-  expect(kept("ada")).toEqual({
-    count: MAX_EGRESS_LOG_ROWS,
-    oldest: 2 * EGRESS_TRIM_EVERY + 1,
-    newest: total,
-  });
 });

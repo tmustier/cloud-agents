@@ -1,10 +1,9 @@
 import type { EgressLogEntry } from "./egress-policy";
 import type { Sql } from "./sql";
 
-// agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
+// agent-default (not a user rule): 2026-12-09 — the fewest newest egress log entries an owner's Control keeps; it
+// holds up to twice as many.
 export const MAX_EGRESS_LOG_ROWS = 2000;
-// agent-default (not a user rule): 2026-12-27 — trim to the cap once every this many extra entries.
-export const EGRESS_TRIM_EVERY = 100;
 
 const COLUMNS = `owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
   method TEXT NOT NULL, scheme TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
@@ -42,19 +41,40 @@ function prepareEgressLog(sql: Sql): void {
   sql.exec("ALTER TABLE egress_logs_reshaped RENAME TO egress_logs");
 }
 
-/** An owner's count is read once on first use; each trim then reads the excess, not all the rows retained. */
+/**
+ * A log of each owner's newest requests, kept in two tables: entries go into `egress_logs` until it holds
+ * MAX_EGRESS_LOG_ROWS, and then the older table is dropped whole and this one takes its place. Cloudflare bills dropping
+ * a table as one row written, where deleting the entries one by one costs one each. Each Control holds one owner's log.
+ */
 export class EgressLog {
   readonly #sql: Sql;
-  readonly #kept = new Map<string, number>();
+  #held: number;
+  #next: number;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     prepareEgressLog(sql);
+    sql.exec(`CREATE TABLE IF NOT EXISTS egress_logs_older (id INTEGER PRIMARY KEY, ${COLUMNS})`);
+    const [now] = sql
+      .exec<{ held: number; last: number | null; older: number | null }>(
+        `SELECT COUNT(*) AS held, MAX(id) AS last, (SELECT MAX(id) FROM egress_logs_older) AS older
+         FROM egress_logs`,
+      )
+      .toArray();
+    this.#held = now?.held ?? 0;
+    this.#next = Math.max(now?.last ?? 0, now?.older ?? 0) + 1;
   }
 
   write(entry: EgressLogEntry): void {
+    if (this.#held >= MAX_EGRESS_LOG_ROWS) {
+      this.#sql.exec("DROP TABLE egress_logs_older");
+      this.#sql.exec("ALTER TABLE egress_logs RENAME TO egress_logs_older");
+      this.#sql.exec(`CREATE TABLE egress_logs (id INTEGER PRIMARY KEY, ${COLUMNS})`);
+      this.#held = 0;
+    }
     this.#sql.exec(
-      `INSERT INTO egress_logs (${NAMES}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO egress_logs (id, ${NAMES}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      this.#next,
       entry.owner,
       entry.agentId,
       entry.ts,
@@ -68,31 +88,28 @@ export class EgressLog {
       entry.durationMs,
       entry.bytes ?? null,
     );
-    const { owner } = entry;
-    const previous = this.#kept.get(owner);
-    const count =
-      previous === undefined
-        ? this.#sql
-            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM egress_logs WHERE owner = ?", owner)
-            .toArray()[0]?.n
-        : previous + 1;
-    if (count === undefined) {
-      throw new Error("Could not count the egress log");
-    }
-    const excess = count - MAX_EGRESS_LOG_ROWS;
-    if (excess < EGRESS_TRIM_EVERY) {
-      this.#kept.set(owner, count);
-      return;
-    }
-    this.#kept.delete(owner);
-    this.#sql.exec(
-      `DELETE FROM egress_logs WHERE owner = ? AND id <= (
-      SELECT id FROM egress_logs WHERE owner = ? ORDER BY id LIMIT 1 OFFSET ?
-    )`,
-      owner,
-      owner,
-      excess - 1,
-    );
-    this.#kept.set(owner, MAX_EGRESS_LOG_ROWS);
+    this.#next += 1;
+    this.#held += 1;
+  }
+
+  /** The newest `limit` entries of `owner`, or of one of its agents, newest first. */
+  list<Row extends Record<string, SqlStorageValue>>(
+    owner: string,
+    agentId: string | undefined,
+    limit: number,
+  ): Array<Row> {
+    const which = agentId === undefined ? "owner = ?" : "owner = ? AND agent_id = ?";
+    const bindings = agentId === undefined ? [owner] : [owner, agentId];
+    return this.#sql
+      .exec<Row>(
+        `SELECT * FROM (
+           SELECT id, ${NAMES} FROM egress_logs WHERE ${which}
+           UNION ALL SELECT id, ${NAMES} FROM egress_logs_older WHERE ${which}
+         ) ORDER BY id DESC LIMIT ?`,
+        ...bindings,
+        ...bindings,
+        limit,
+      )
+      .toArray();
   }
 }

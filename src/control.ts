@@ -4792,23 +4792,7 @@ export class Control extends DurableObject<Env> {
 
   listEgress(owner: string, agentId?: string, limit = 100): Array<EgressLogEntry> {
     const capped = Math.max(1, Math.min(limit, 500));
-    const rows =
-      agentId !== undefined
-        ? this.ctx.storage.sql
-            .exec<EgressSqlRow>(
-              "SELECT * FROM egress_logs WHERE owner = ? AND agent_id = ? ORDER BY id DESC LIMIT ?",
-              owner,
-              agentId,
-              capped,
-            )
-            .toArray()
-        : this.ctx.storage.sql
-            .exec<EgressSqlRow>(
-              "SELECT * FROM egress_logs WHERE owner = ? ORDER BY id DESC LIMIT ?",
-              owner,
-              capped,
-            )
-            .toArray();
+    const rows = this.#egressLog.list<EgressSqlRow>(owner, agentId, capped);
     return rows.map(toEgressLogEntry);
   }
 
