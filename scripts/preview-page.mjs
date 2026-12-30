@@ -1951,12 +1951,13 @@ const withEnd = (one) => ({
   ...one,
   ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
 });
+let longAnswer;
 const live = (id) => {
   const one = agents.find((agent) => agent.id === id);
   return {
     busy: one?.status === "running" || one?.status === "waiting_approval",
     ...(one?.status === "failed" && { failure: { reason: "error", detail: one.activity } }),
-    partial: [],
+    partial: id === "long" && longAnswer !== undefined ? [{ type: "text", text: longAnswer }] : [],
     tools: id === "works" && one?.status === "running" ? [LONG_TEST] : [],
     queued: queuedByAgent.get(id) ?? [],
     compacting: false,
@@ -1988,6 +1989,9 @@ const replies = new Map();
 function stopWork(one, status) {
   const { id } = one;
   const running = live(id).busy;
+  if (id === "long") {
+    longAnswer = undefined;
+  }
   clearTimeout(replies.get(id));
   replies.delete(id);
   approvals = approvals.filter((ask) => ask.agentId !== id);
@@ -2011,27 +2015,39 @@ function stopWork(one, status) {
 
 const BIT = 12;
 const BIT_MS = 50;
-function answerInBits(one) {
+function nextBit(one, text) {
+  if (text !== undefined) {
+    longAnswer += text;
+    tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+    return;
+  }
+  const whole = longAnswer;
+  longAnswer = undefined;
+  one.status = "idle";
+  add(one, (id) => answered(id, whole, Date.now()));
+}
+
+function answerInBits(one, byHand) {
+  longAnswer = "";
+  tell(one.id, { type: "update", entries: [], live: live(one.id) });
+  if (byHand) {
+    return;
+  }
   const whole = `${REPORT}\n\n`.repeat(2);
-  const part = { type: "text", text: "" };
-  tell(one.id, { type: "update", entries: [], live: { ...live(one.id), partial: [part] } });
-  let written = 0;
   const timer = setInterval(() => {
+    const written = longAnswer.length;
     if (written < whole.length) {
-      const text = whole.slice(written, written + BIT);
-      written += BIT;
-      tell(one.id, { type: "update", append: [{ to: "partial", index: 0, text }] });
+      nextBit(one, whole.slice(written, written + BIT));
       return;
     }
     clearInterval(timer);
-    one.status = "idle";
-    add(one, (id) => answered(id, whole, Date.now()));
+    nextBit(one);
   }, BIT_MS);
   replies.set(one.id, timer);
 }
 
 /** The agent works for three seconds, then asks something. */
-function hear(one, text) {
+function hear(one, text, byHand = false) {
   Object.assign(one, {
     status: "running",
     activity: "Reading README.md",
@@ -2043,7 +2059,7 @@ function hear(one, text) {
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
   add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
   if (one.id === "long") {
-    answerInBits(one);
+    answerInBits(one, byHand);
     return;
   }
   replies.set(
@@ -2569,6 +2585,15 @@ function changeFamily(one, change) {
 }
 
 const WRITES = {
+  /** The phone explorer chooses when each bit reaches the reader. */
+  bit: (one, { text }) => {
+    if (one.id === "long") {
+      if (longAnswer === undefined) {
+        hear(one, "Go on", true);
+      }
+      nextBit(one, text);
+    }
+  },
   given: () => {},
   skip: (one, { ids }) => {
     if (!one.asks?.length) {
