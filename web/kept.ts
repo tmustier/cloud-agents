@@ -202,28 +202,27 @@ export function endOf(known: Known, reserved = 0): Known {
     room -= JSON.stringify(entries[from - 1]).length + (from === entries.length ? 0 : 1);
     if (room < 0) {
       const keptEntries = entries.slice(from);
-      const nextEarlier = entries[from - 1]?.id;
+      const through = (id: number | undefined) =>
+        gaps?.find((gap) => gap.after === id)?.through ?? id;
       const dropped = entries.slice(0, from);
-      const isHelper =
-        opening?.source === "agent" || prompt?.source === "agent" || entries[0]?.source === "agent";
-      const older = [
-        ...(opening !== undefined ? [opening] : []),
-        ...(prompt !== undefined && prompt.id !== opening?.id ? [prompt] : []),
-        ...dropped,
-      ];
+      const isHelper = (opening ?? prompt ?? entries[0])?.source === "agent";
+      const older = prompt === undefined ? dropped : [prompt, ...dropped];
       const context = earlierContextOf(older, keptEntries[0], isHelper);
       const firstKept = keptEntries[0]?.id ?? Number.POSITIVE_INFINITY;
       const keptGaps = gaps?.filter((gap) => gap.after >= firstKept);
       return knownOf({
         entries: keptEntries,
-        earlier: nextEarlier,
-        opening: context.opening ?? opening,
+        earlier: through(dropped.at(-1)?.id),
+        opening: opening ?? context.opening,
         prompt: context.prompt,
         beforePrompt:
-          context.prompt !== undefined
-            ? (context.beforePrompt ??
-              (context.prompt.id === prompt?.id ? beforePrompt : undefined))
-            : undefined,
+          context.prompt === undefined
+            ? undefined
+            : context.prompt === prompt
+              ? beforePrompt
+              : context.prompt === dropped[0]
+                ? earlier
+                : through(context.beforePrompt),
         gaps: keptGaps,
       });
     }

@@ -168,6 +168,7 @@ export type Turn = {
 export { joinKnown, type Known } from "./timeline.ts";
 
 export function withPage(known: Known, page: TimelinePage): Known {
+	if (page.entries.length === 0 && page.earlier !== undefined) return { ...known, earlier: page.earlier };
 	const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
 	return {
 		entries: [...page.entries.filter((entry) => entry.id < first), ...known.entries],
@@ -184,18 +185,16 @@ export function withBeforePrompt(known: Known, page: TimelinePage): Known {
 	const { prompt, earlier } = known;
 	if (prompt === undefined) return withPage(known, page);
 	const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
-	const older = page.entries.filter((entry) => entry.id < prompt.id);
-	const entries = prompt.id < first ? [...older, prompt, ...known.entries] : [...older, ...known.entries];
 	const gap = earlier !== undefined && earlier > prompt.id ? [{ after: prompt.id, through: earlier }] : [];
 	const gaps = [...gap, ...(known.gaps ?? [])];
-	return {
-		entries,
-		...(page.earlier !== undefined && { earlier: page.earlier }),
-		...(page.opening !== undefined && { opening: page.opening }),
-		...(page.prompt !== undefined && { prompt: page.prompt }),
-		...(page.beforePrompt !== undefined && { beforePrompt: page.beforePrompt }),
-		...(gaps.length > 0 && { gaps }),
-	};
+	return withPage(
+		{
+			entries: prompt.id < first ? [prompt, ...known.entries] : known.entries,
+			...(known.opening !== undefined && known.opening.id !== prompt.id && { opening: known.opening }),
+			...(gaps.length > 0 && { gaps }),
+		},
+		page,
+	);
 }
 
 /** Loads skipped steps inside a cut-off turn: either the top turn (no `gap`) or a promoted turn's `gap`. */
