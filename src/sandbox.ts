@@ -563,6 +563,9 @@ export class Sandbox {
     return this.#machine.running;
   }
 
+  get desktop(): boolean {
+    return this.#machine.desktop;
+  }
   get managedNetwork(): boolean {
     return this.#machine.network === "managed";
   }
@@ -1886,6 +1889,7 @@ export class Sandbox {
     if (!this.managedNetwork) {
       return;
     }
+    await this.#machine.ensureNetwork?.();
     // Without an answer the machine asks for itself, and has none if it gets none either.
     const version = await this.#secrets().catch(() => undefined);
     if (version !== undefined && version === this.#loadedSecrets) {

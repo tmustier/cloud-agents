@@ -1,3 +1,6 @@
+import { serveGuestNetwork } from "./guest-network";
+import { e2bExec } from "./e2b-process";
+import guestProxy from "./guest-proxy.py?raw";
 import { e2bRequest } from "./e2b-api";
 import type { E2bCall } from "./e2b-api";
 import { connect } from "cloudflare:sockets";
@@ -67,6 +70,20 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       throw new Error("No agent for the E2B sandbox");
     }
     return e2bRequest(agent, call, this.#control());
+  }
+
+  async e2bTunnel(id: string): Promise<Response> {
+    const process = await e2bExec(
+      (path, init) =>
+        this.e2b({
+          action: "process",
+          id,
+          request: new Request(`https://envd.internal${path}`, init),
+        }),
+      ["python3", "-I", "-c", guestProxy],
+      { cwd: "/", stdin: "pipe", stderr: "ignore" },
+    );
+    return serveGuestNetwork(process, (request) => this.fetch(request));
   }
 
   override async fetch(request: Request): Promise<Response> {

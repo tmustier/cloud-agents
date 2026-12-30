@@ -36,6 +36,7 @@ export interface SandboxMachine {
   readonly network: "managed" | "offline";
   readonly desktop: boolean;
   readonly networkProbe?: string;
+  ensureNetwork?(): Promise<void>;
   readonly shellEnv: Record<string, string>;
   configure(network: MachineNetwork): Promise<void>;
   start(instance: string, snapshotId?: string): Promise<"fresh" | "resumed">;
