@@ -18,7 +18,12 @@ import {
   vi,
 } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
-import { desktopFields, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import {
+  DESKTOP_ASLEEP,
+  desktopFields,
+  FIELD_OFFER,
+  FIELD_REQUEST,
+} from "../clients/pi-roam/desktop-fields.ts";
 import type { DesktopFields } from "../clients/pi-roam/desktop-fields.ts";
 import { DESKTOP_VIEW_TYPE, FILE_VIEW_TYPE } from "../src/work-views.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -1817,7 +1822,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
     const socket = openAuthenticatedWebSocket(
-      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/stream`,
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/stream?resume=1`,
       apiToken,
     );
     socket.binaryType = "arraybuffer";
@@ -1892,6 +1897,21 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     } finally {
       control.close();
       shell.close();
+    }
+    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    const reconnect = openAuthenticatedWebSocket(
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/control?resume=1`,
+      apiToken,
+    );
+    try {
+      let reply: unknown;
+      reconnect.addEventListener("message", ({ data }) => {
+        reply = data;
+      });
+      await vi.waitFor(() => expect(reply).toBe(DESKTOP_ASLEEP), poll);
+      expect((await api("GET", `/agents/${agentId}`)).json).toMatchObject({ sandbox: false });
+    } finally {
+      reconnect.close();
     }
   });
 

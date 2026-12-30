@@ -1,4 +1,5 @@
-import { formatError } from "./parse.ts";
+import { types } from "node:util";
+import { formatError, parseJsonObject } from "./parse.ts";
 import { TERMINAL_CLOSED } from "./terminal.ts";
 import { closeReason } from "./websocket-close.ts";
 
@@ -100,12 +101,23 @@ export function isDaemonToken(token: string): boolean {
 }
 
 const PING_FRAME = 6;
+const REQUEST_FRAME = 1;
+const TERMINAL_BOOKKEEPING = new Set(["ptyForeground", "ptyList", "ptyResize"]);
 
 /** What a desktop viewer sends by itself, every second while it is open, which is nobody using the machine. */
 const DESKTOP_BOOKKEEPING = new Set(["ping", "feedback", "display-presented"]);
 
 /** Whether a desktop viewer's control message is its own bookkeeping rather than someone's input. */
 export function isDesktopBookkeeping(data: unknown): boolean {
+  // Waymote retries acquisition every two seconds while another viewer has control.
+  if (data === "acquire" || data === "release") {
+    return true;
+  }
+  // Waymote's 16-byte control record has its type at byte 1: release-all (5) and resize (6).
+  if (types.isArrayBuffer(data) && data.byteLength === 16) {
+    const type = new DataView(data).getUint8(1);
+    return type === 5 || type === 6;
+  }
   if (typeof data !== "string" || !data.startsWith("{")) {
     return false;
   }
@@ -123,15 +135,32 @@ export function isDesktopBookkeeping(data: unknown): boolean {
   }
 }
 
-/** Whether a client's bytes for the daemon are nothing but its keepalive, which is no work. */
-export function isOnlyPings(data: ArrayBuffer): boolean {
+/** Whether the pi-env frames are only pings and automatic terminal status requests. */
+export function isDaemonBookkeeping(data: ArrayBuffer): boolean {
   const view = new DataView(data);
   let at = 0;
   while (at + 5 <= view.byteLength) {
-    if (view.getUint8(at + 4) !== PING_FRAME) {
+    const end = at + 4 + view.getUint32(at);
+    if (end > view.byteLength || end < at + 13) {
       return false;
     }
-    at += 4 + view.getUint32(at);
+    const type = view.getUint8(at + 4);
+    if (type !== PING_FRAME) {
+      // pi-env: length, type, id, JSON length, JSON, then any payload.
+      if (type !== REQUEST_FRAME || at + 13 + view.getUint32(at + 9) !== end) {
+        return false;
+      }
+      try {
+        const raw = new TextDecoder().decode(new Uint8Array(data, at + 13, end - at - 13));
+        const op = parseJsonObject(raw)["op"];
+        if (typeof op !== "string" || !TERMINAL_BOOKKEEPING.has(op)) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+    at = end;
   }
   return at > 0 && at === view.byteLength;
 }

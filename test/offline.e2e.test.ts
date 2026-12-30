@@ -3364,7 +3364,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       `(() => {
         Object.defineProperty(navigator, 'maxTouchPoints', { value: 2 });
         const request = window.fetch;
-        window.fetch = (url, init) => String(url).endsWith('/desktop') ? Promise.resolve(Response.json({ok:true})) : request(url, init);
+        window.starts = 0;
+        window.fetch = (url, init) => {
+          if (!String(url).endsWith('/desktop')) return request(url, init);
+          window.starts++;
+          return Promise.resolve(Response.json({ok:true}));
+        };
         const Real = window.WebSocket;
         window.clicks = [];
         window.commits = [];
@@ -3379,7 +3384,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
               if (this.readyState === 3) return;
               this.readyState = 1;
               this.dispatchEvent(new Event('open'));
-              if (String(url).endsWith('/control')) {
+              if (new URL(url).pathname.endsWith('/control')) {
+                window.asleep = () => this.tell({type:"desktop-asleep"});
+                window.drop = code => {this.close(); this.dispatchEvent(new CloseEvent('close', {code}));};
                 window.grant = () => this.tell({type:'control-state', state:'active'});
                 this.tell({type:'desktop-fields'});
               }
@@ -3468,6 +3475,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('.desktop-keys [aria-label="Switch to trackpad mode"]');
       await page.run("window.wasOpen = true; location.reload()");
       await until(`!window.wasOpen && window.offered === true`);
+      await page.run("window.initial = starts; window.offered = false; drop(1012)");
+      await until("window.offered === true");
+      expect((await page.run("starts === initial")).value).toBe(true);
+      await page.run("window.offered = false; asleep()");
+      await until(
+        `document.querySelector('.desktop .note button')?.textContent === 'Wake desktop'`,
+      );
+      expect((await page.run("starts === initial")).value).toBe(true);
+      await press(".desktop .note button");
+      await until("window.offered === true && starts > initial");
       expect(
         (
           await page.run(

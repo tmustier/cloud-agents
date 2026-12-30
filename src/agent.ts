@@ -138,7 +138,7 @@ import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
-import { FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
+import { DESKTOP_ASLEEP, FIELD_OFFER, FIELD_REQUEST } from "../clients/pi-roam/desktop-fields.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
@@ -304,7 +304,7 @@ import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
-import { isDaemonToken, isDesktopBookkeeping, isOnlyPings, relayDaemon } from "./machine";
+import { isDaemonToken, isDesktopBookkeeping, isDaemonBookkeeping, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
 import { larger, rememberedSize, rememberSize } from "./sandbox-size";
@@ -1201,10 +1201,8 @@ export class Agent extends DurableObject<Env> {
       publish: () => this.portals.publish(),
     });
     this.portals = new Portals({
-      used: () => {
-        this.sandbox.noteInteraction();
-        return portalJobs.used();
-      },
+      interaction: () => this.sandbox.noteInteraction(),
+      used: () => portalJobs.used(),
       publishLater: () => portalJobs.publishLater(),
       isOn: env.PORTAL_DOMAIN !== "",
       kv: ctx.storage.kv,
@@ -4499,9 +4497,9 @@ export class Agent extends DurableObject<Env> {
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       case "/desktop/stream":
-        return this.#openDesktop("stream");
+        return this.#openDesktop("stream", searchParams.get("resume") === "1");
       case "/desktop/control":
-        return this.#openDesktop("control");
+        return this.#openDesktop("control", searchParams.get("resume") === "1");
       default:
         return this.#openTerminal(searchParams);
     }
@@ -4654,7 +4652,7 @@ export class Agent extends DurableObject<Env> {
     server.addEventListener("message", (event) => {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
       const data = event.data as string | ArrayBuffer;
-      if (typeof data !== "string" && !isOnlyPings(data)) {
+      if (typeof data !== "string" && !isDaemonBookkeeping(data)) {
         this.sandbox.noteActivity();
       }
       receive(data);
@@ -4720,6 +4718,7 @@ export class Agent extends DurableObject<Env> {
     }
     try {
       await this.sandbox.startDesktop();
+      this.sandbox.noteInteraction();
       return {};
     } catch (error) {
       return { error: formatError(error) };
@@ -4727,10 +4726,18 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Connects a viewer to this agent's desktop. */
-  async #openDesktop(channel: DesktopChannel): Promise<Response> {
-    const { error } = await this.startDesktop();
-    if (error !== undefined) {
-      return Response.json({ error }, { status: 409 });
+  async #openDesktop(channel: DesktopChannel, resume: boolean): Promise<Response> {
+    if (!resume) {
+      const { error } = await this.startDesktop();
+      if (error !== undefined) {
+        return Response.json({ error }, { status: 409 });
+      }
+    } else if (!this.sandbox.running) {
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.send(DESKTOP_ASLEEP);
+      server.close(1000, "the sandbox is asleep");
+      return new Response(null, { status: 101, webSocket: client });
     }
     const gateway = await this.sandbox.openDesktop(channel);
     const upstream = gateway.webSocket;

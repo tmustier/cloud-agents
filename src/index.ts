@@ -1641,7 +1641,7 @@ async function answerApi(
           return json({ error: "websocket upgrade required" }, 426);
         }
         return await agent.fetch(
-          new Request(`https://agent.internal/desktop/${channel}`, {
+          new Request(`https://agent.internal/desktop/${channel}${url.search}`, {
             headers: { upgrade: "websocket" },
           }),
         );

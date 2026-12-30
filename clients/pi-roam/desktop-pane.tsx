@@ -60,8 +60,8 @@ export function DesktopView({ session }: SidePartProps<undefined>) {
 			{({ agent, pi, use }) => (
 				<Desktop
 					key={agent}
-					connect={async (channel) => {
-						const result = await overlap((ctx) => use.desktop({ workspace: pi, agent, channel }, ctx));
+					connect={async (channel, wake) => {
+						const result = await overlap((ctx) => use.desktop({ workspace: pi, agent, channel, wake }, ctx));
 						if (result.kind === "failed") throw new Error(result.error);
 						if (result.kind !== "done") throw new Error(t("terminalNoAddress"));
 						const url = new URL(result.value.url, location.href);
@@ -74,7 +74,7 @@ export function DesktopView({ session }: SidePartProps<undefined>) {
 	);
 }
 
-function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => Promise<WebSocket> }) {
+function Desktop({ connect }: { readonly connect: (channel: DesktopChannel, wake: boolean) => Promise<WebSocket> }) {
 	const { t } = useMessages(messages);
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const session = useRef<DesktopSession | undefined>(undefined);
@@ -86,7 +86,9 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => P
 	});
 	useEffect(() => {
 		if (canvas.current === null) return;
-		const started = new DesktopSession(canvas.current, (channel) => latest.current(channel), setState, { pasteHint });
+		const started = new DesktopSession(canvas.current, (channel, wake) => latest.current(channel, wake), setState, {
+			pasteHint,
+		});
 		session.current = started;
 		return () => {
 			started.stop();
@@ -94,7 +96,7 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => P
 		};
 	}, [pasteHint]);
 	const said =
-		state.kind === "live"
+		state.kind === "live" || state.kind === "asleep"
 			? undefined
 			: state.kind === "failed"
 				? t("desktopFailed", state.reason)
@@ -112,6 +114,11 @@ function Desktop({ connect }: { readonly connect: (channel: DesktopChannel) => P
 			<div className={styles.frame} data-dim={state.kind !== "live" || undefined}>
 				<canvas ref={canvas} className={styles.screen} tabIndex={0} aria-label={t("desktop")} />
 			</div>
+			{state.kind === "asleep" && (
+				<div className={styles.note}>
+					<Button onClick={() => session.current?.wake()}>{t("wakeDesktop")}</Button>
+				</div>
+			)}
 			{said !== undefined && (
 				<Text className={styles.note} role="status">
 					{said}

@@ -596,10 +596,16 @@ export const api = {
     remove(`/secrets/${name}${ofRepos(repos)}`),
 };
 
-/** Starts an agent's desktop if need be, and opens one of its sockets. */
-export async function desktopSocket(id: string, channel: DesktopChannel): Promise<WebSocket> {
-  await api.startDesktop(id);
-  const url = new URL(`/api/agents/${id}/desktop/${channel}`, location.href);
+/** Opens a desktop socket. An explicit visit starts the desktop first, a reconnect does not. */
+export async function desktopSocket(
+  id: string,
+  channel: DesktopChannel,
+  wake: boolean,
+): Promise<WebSocket> {
+  if (wake) {
+    await api.startDesktop(id);
+  }
+  const url = new URL(`/api/agents/${id}/desktop/${channel}?resume=1`, location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return new WebSocket(url);
 }

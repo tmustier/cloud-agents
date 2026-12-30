@@ -372,7 +372,7 @@ it("relays a desktop, and drops a viewer that falls too far behind", async () =>
 	await k.host.root(
 		async (ctx) => {
 			await relay(page, request, ctx, connect);
-			assert.deepEqual(asked, ["wss://worker.example/agents/a1/desktop/stream secret-token"]);
+			assert.deepEqual(asked, ["wss://worker.example/agents/a1/desktop/stream?resume=1 secret-token"]);
 			upstream.dispatchEvent(new MessageEvent("message", { data: "frame" }));
 			assert.deepEqual(page.sent, ["frame"]);
 			page.bufferedAmount = 5 * 1024 * 1024;

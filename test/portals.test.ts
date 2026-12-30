@@ -371,6 +371,8 @@ function setUp(isOn = true) {
     isDown: false,
     isArchived: false,
     later: 0,
+    used: 0,
+    interactions: 0,
     start: () => Promise.resolve("started\n"),
   };
   const portals = new Portals({
@@ -392,7 +394,8 @@ function setUp(isOn = true) {
     address: (port) => `https://${port}.example`,
     isOn,
     publishLater: async () => void state.later++,
-    used: async () => {},
+    used: async () => void state.used++,
+    interaction: () => state.interactions++,
     changed: async (rows) => {
       if (state.isDown) {
         throw new Error("Control restarts");
@@ -413,6 +416,29 @@ const settled = () =>
   });
 
 describe("an agent's portals", () => {
+  it("saves all visits but keeps the machine for a page, a new asset and actual input", async () => {
+    const { portals, state } = setUp();
+    await portals.open(APP);
+    state.answers = new Response(null);
+    await portals.serve(visit());
+    await portals.serve(visit({ "sec-fetch-dest": "script" }));
+    expect(state.interactions).toBe(2);
+    const passive: Array<Record<string, string>> = [
+      { "sec-fetch-dest": "script" },
+      { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
+      { "sec-fetch-mode": "no-cors", accept: "text/x-vite-ping" },
+      { upgrade: "websocket", "sec-websocket-protocol": "vite-hmr" },
+    ];
+    for (const headers of passive) {
+      await portals.serve(visit(headers));
+    }
+    await portals.serve(new Request(visit({}), { method: "POST" }));
+    expect([state.interactions, state.used]).toEqual([2, 7]);
+    const input = new Request(visit({ "x-cloud-agents-portal-input": "1" }), { method: "POST" });
+    expect((await portals.serve(input)).status).toBe(204);
+    expect([state.interactions, state.used]).toEqual([3, 7]);
+  });
+
   it("keeps one that works, without telling its command, until it is closed", async () => {
     const { portals, state } = setUp();
     expect(await portals.open(APP)).toBeUndefined();

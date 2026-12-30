@@ -121,7 +121,7 @@ function LiveScreen({ agent }: { agent: string }) {
     }
     const session = new DesktopSession(
       element,
-      (channel) => desktopSocket(agent, channel),
+      (channel) => desktopSocket(agent, channel, false),
       ({ kind }) => setLive(kind === "live"),
     );
     return () => {

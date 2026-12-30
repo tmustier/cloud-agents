@@ -363,6 +363,7 @@ type NextFolder = { get: () => string | undefined; take: (folder: string) => voi
 export type SandboxActivity = {
   startedAt?: number;
   workedAt: number;
+  agentWorkedAt?: number;
   seenAt: number;
   shellUntil?: ShellDeadline;
   cpu: { at: number; used: number } | undefined;
@@ -475,6 +476,7 @@ export class Sandbox {
   /** The latest script to start, while nothing else has used this machine. */
   #lastScript: symbol | undefined;
   #workedAt = 0;
+  #agentWorkedAt = 0;
   #seenAt = 0;
   #shellUntil: ShellDeadline;
   /** The machine's CPU time, in microseconds, when `rest` last looked. */
@@ -537,6 +539,7 @@ export class Sandbox {
     if (options.container.running && activity) {
       this.#startedAt = activity.startedAt;
       this.#workedAt = activity.workedAt;
+      this.#agentWorkedAt = activity.agentWorkedAt ?? activity.workedAt;
       this.#cpu = activity.cpu;
       this.#shellUntil = activity.shellUntil;
     }
@@ -715,6 +718,10 @@ export class Sandbox {
     await this.#enter("desktop");
     this.#untouched = undefined;
     this.#markUnsaved();
+    return this.#desktopToken();
+  }
+
+  async #desktopToken(): Promise<string> {
     const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
       cwd: this.#folder(),
       env: SHELL_ENV,
@@ -871,9 +878,9 @@ export class Sandbox {
     }
   }
 
-  /** Opens one of the desktop gateway's WebSockets. */
+  /** Opens one of the desktop gateway's WebSockets without waking the sandbox or extending its idle deadline. */
   async openDesktop(channel: DesktopChannel): Promise<Response> {
-    const token = await this.startDesktop();
+    const token = await this.#desktopToken();
     return this.#container
       .getTcpPort(DESKTOP_PORT)
       .fetch(`http://127.0.0.1:${DESKTOP_PORT}/${channel}`, {
@@ -1681,6 +1688,7 @@ export class Sandbox {
     this.#keepActivity({
       startedAt: this.#startedAt,
       workedAt: this.#workedAt,
+      agentWorkedAt: this.#agentWorkedAt,
       seenAt: this.#seenAt,
       shellUntil: this.#shellUntil,
       cpu: this.#cpu,
@@ -1690,7 +1698,12 @@ export class Sandbox {
 
   /** The agent, or a program it started, works in the machine. */
   noteActivity(): void {
-    this.#workedAt = Date.now();
+    this.#agentWorkedAt = Date.now();
+    this.#touchMachine(this.#agentWorkedAt);
+  }
+
+  #touchMachine(at: number): void {
+    this.#workedAt = at;
     this.#rememberActivity();
     this.#profile.active(this.#inactivityMs);
   }
@@ -1698,7 +1711,7 @@ export class Sandbox {
   /** Its owner uses the machine, or talks to its agent. */
   noteInteraction(): void {
     this.#seenAt = Date.now();
-    this.noteActivity();
+    this.#touchMachine(this.#seenAt);
   }
 
   /** Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too. */
@@ -1727,7 +1740,7 @@ export class Sandbox {
     // been up 30 minutes past the agent's last work.
     if (
       again !== undefined &&
-      Date.now() > this.#workedAt + 30 * MINUTE_MS &&
+      Date.now() > this.#agentWorkedAt + 30 * MINUTE_MS &&
       Date.now() > this.#heldLoggedAt + 10 * MINUTE_MS
     ) {
       this.#heldLoggedAt = Date.now();
@@ -1737,7 +1750,7 @@ export class Sandbox {
           event: "sandbox_held",
           agentId: this.#agentId,
           why: this.#heldBy,
-          workedMinutesAgo: Math.round((Date.now() - this.#workedAt) / MINUTE_MS),
+          workedMinutesAgo: Math.round((Date.now() - this.#agentWorkedAt) / MINUTE_MS),
           seenMinutesAgo: Math.round((Date.now() - this.#seenAt) / MINUTE_MS),
         }),
       );

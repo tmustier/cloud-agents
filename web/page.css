@@ -8991,6 +8991,14 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   transition: opacity var(--semantic-transition-fade);
 }
 
+.desktop .note button {
+  padding: 10px 18px;
+  border-radius: var(--round-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--semantic-shadow-popup);
+}
+
 @starting-style {
   .desktop .note {
     opacity: 0;

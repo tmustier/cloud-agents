@@ -1,3 +1,4 @@
+import { DESKTOP_ASLEEP } from "./desktop-fields.ts";
 import { DesktopKeyboard } from "./desktop-keyboard.ts";
 import { HOLD_MS, type MouseButton, type PadAct, Trackpad } from "./desktop-trackpad.ts";
 import type { Point } from "./desktop-two-fingers.ts";
@@ -17,7 +18,7 @@ export type TrackpadPointer = {
 };
 
 export type DesktopState =
-	| { readonly kind: "starting" | "live" | "reconnecting" | "unsupported" }
+	| { readonly kind: "starting" | "live" | "reconnecting" | "asleep" | "unsupported" }
 	| { readonly kind: "failed"; readonly reason: string };
 
 export type DesktopCallbacks = {
@@ -54,11 +55,13 @@ export class DesktopSession {
 	#sticky: readonly number[] = [];
 	#shown = false;
 	#stopped = false;
+	#asleep = false;
+	readonly #opened = new Set<DesktopChannel>();
 
-	/** `connect` starts the desktop if need be, and opens one of its sockets. It is called again to reconnect. */
+	/** `connect` opens each socket with `wake` on an explicit visit, without it for retries and inline previews. */
 	constructor(
 		canvas: HTMLCanvasElement,
-		connect: (channel: DesktopChannel) => Promise<WebSocket>,
+		connect: (channel: DesktopChannel, wake: boolean) => Promise<WebSocket>,
 		onState: (state: DesktopState) => void,
 		callbacks: DesktopCallbacks = {},
 	) {
@@ -67,7 +70,16 @@ export class DesktopSession {
 			audio: false,
 			createWebSocket: async (path) => {
 				try {
-					const socket = await connect(path === "/control" ? "control" : "stream");
+					const channel = path === "/control" ? "control" : "stream";
+					const wake = canvas.tabIndex >= 0 && !this.#opened.has(channel);
+					this.#opened.add(channel);
+					const socket = await connect(channel, wake);
+					socket.addEventListener("message", ({ data }) => {
+						if (data !== DESKTOP_ASLEEP || this.#stopped || this.#asleep) return;
+						this.#asleep = true;
+						this.#session.disconnect();
+						onState({ kind: "asleep" });
+					});
 					problem = undefined;
 					if (path === "/control") this.#keyboard?.watch(socket);
 					return socket;
@@ -86,7 +98,7 @@ export class DesktopSession {
 		});
 		this.#session.input.setSwapCommandControl(/Mac/.test(navigator.platform));
 		const tell = ({ video, input }: WaymoteSessionState) => {
-			if (this.#stopped) return;
+			if (this.#stopped || this.#asleep) return;
 			this.#keyboard?.state(input);
 			const nextSticky = input.stickyModifiers ?? [];
 			if (
@@ -113,11 +125,20 @@ export class DesktopSession {
 			return;
 		}
 		onState({ kind: "starting" });
-		// An open connection keeps the sandbox running, so a page nobody sees holds none.
-		const follow = () => (document.hidden ? this.#session.disconnect() : this.#session.connect());
+		const follow = () => {
+			if (document.hidden) this.#session.disconnect();
+			else if (!this.#asleep) this.#session.connect();
+		};
 		document.addEventListener("visibilitychange", follow);
 		this.#stops.push(() => document.removeEventListener("visibilitychange", follow));
 		if (!document.hidden) this.#session.connect();
+	}
+
+	wake(): void {
+		if (!this.#asleep || this.#stopped) return;
+		this.#asleep = false;
+		this.#opened.clear();
+		this.#session.connect();
 	}
 
 	/** Opens a phone's keyboard, typing into the desktop. Only works while handling a press. */

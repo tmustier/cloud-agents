@@ -791,6 +791,22 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
   });
 
+  it("reports owner holds relative to the agent's work even after a restart", async () => {
+    const { sandbox, restart } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    sandbox.noteInteraction();
+    const log = vi.spyOn(console, "log");
+    try {
+      await (await restart()).rest();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('"why":"owner","workedMinutesAgo":31,"seenMinutesAgo":0'),
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("keeps the owner's deadline, not the restart time, across deploys", async () => {
     const { sandbox, state, restart } = setUp();
     await sandbox.ready();
