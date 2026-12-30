@@ -214,20 +214,35 @@ const presses: ActionGenerator<ActionTemplate> = actions(() =>
   ),
 );
 
-const openingDialog = extract(({ document }) =>
-  [...document.querySelectorAll("dialog[open], [role=dialog]")].some((dialog) =>
-    dialog
-      .getAnimations()
-      .some((animation) => animation.playState === "running" && "transitionProperty" in animation),
-  ),
+const opening = extract(
+  ({ document }) =>
+    document.querySelector("#opening") !== null ||
+    [...document.querySelectorAll("dialog[open], [role=dialog]")].some((dialog) =>
+      dialog
+        .getAnimations()
+        .some(
+          (animation) => animation.playState === "running" && "transitionProperty" in animation,
+        ),
+    ),
 );
 
 export const useThePage = weighted([
   [8, presses],
   [2, scroll],
   [1, back],
-  [1, actions(() => (openingDialog.current && pressable.current.length === 0 ? ["Wait"] : []))],
+  [1, actions(() => (opening.current && pressable.current.length === 0 ? ["Wait"] : []))],
 ]);
+
+const hiddenModal = extract(({ document }) =>
+  [...document.querySelectorAll("dialog:modal")].flatMap((dialog) =>
+    dialog.getClientRects().length === 0
+      ? [`${document.location.pathname}: ${dialog.outerHTML.slice(0, 140)}`]
+      : [],
+  ),
+);
+
+/** A modal in the hidden chat made even Cancel unreachable on the phone's Desktop. */
+export const aModalCanBeSeen = always(() => hiddenModal.current.length === 0);
 
 const press = extract(({ window }) => window.lastPress ?? null);
 
