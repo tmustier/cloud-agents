@@ -10,6 +10,8 @@ export type Seen = {
 const SEEN_PX = 4;
 // agent-default (not a user rule): 2026-12-30 — how long nothing is asked for or answered before a screen counts as there.
 const QUIET_MS = 400;
+// agent-default (not a user rule): 2026-12-30 — on the second visit order the stream answers after the list and snapshot.
+const STREAM_LAST_MS = 800;
 
 /**
  * Runs in the page before its own scripts: each kind of answer takes its own time, other in each `loadOrder`, and what
@@ -28,12 +30,13 @@ export const WATCH = `(() => {
   const real = window.fetch;
   window.fetch = async (input, init) => {
     const { pathname, search } = new URL(input instanceof Request ? input.url : input, location.href);
-    if (!pathname.startsWith("/api/") || pathname.endsWith("/stream")) {
+    if (!pathname.startsWith("/api/")) {
       return real(input, init);
     }
     pending += 1;
     try {
-      await new Promise((done) => setTimeout(done, waitFor(pathname + search)));
+      const delay = pathname.endsWith("/stream") ? (window.loadOrder === 1 ? 0 : ${STREAM_LAST_MS}) : waitFor(pathname + search);
+      await new Promise((done) => setTimeout(done, delay));
       return await real(input, init);
     } finally {
       pending -= 1;
@@ -88,9 +91,11 @@ export const WATCH = `(() => {
     begin: () => { moved = []; loaders = 0; texts = []; lastAt = performance.now(); },
     settled: async () => {
       const from = performance.now();
-      while ((pending > 0 || performance.now() - lastAt < ${QUIET_MS}) && performance.now() - from < 6000) {
+      const isMounted = () => document.querySelector("#root main") !== null;
+      while ((!isMounted() || pending > 0 || performance.now() - lastAt < ${QUIET_MS}) && performance.now() - from < 6000) {
         await new Promise((done) => setTimeout(done, 50));
       }
+      if (!isMounted()) throw new Error("The app has not started");
       return { moved, loaders, texts };
     },
   };
