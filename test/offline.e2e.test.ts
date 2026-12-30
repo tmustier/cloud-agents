@@ -3373,6 +3373,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return opened;
   };
 
+  it("reads an agent's Chrome profile once while choosing, and again on reconnect", async () => {
+    const id = await start("Choosing a Chrome profile");
+    const { page, press, until, during } = await openPage(
+      `/a/${id}/desktop`,
+      { width: 390, height: 844 },
+      `(() => {
+        delete window.VideoDecoder;
+        const request = window.fetch;
+        window.profileReads = 0;
+        window.fetch = (url, init) => {
+          if (url === '/api/agents/${id}/profile') window.profileReads++;
+          return request(url, init);
+        };
+      })()`,
+    );
+    await during(async () => {
+      await press('.desktop [aria-label="Chrome profile"]');
+      await press('dialog input[value="new"]');
+      await until(`document.querySelector('dialog [aria-label="New profile name"]') !== null`);
+      expect((await page.run("window.profileReads")).value).toBe(1);
+      await page.run(`window.dispatchEvent(new Event('online'))`);
+      await until("window.profileReads >= 2");
+      expect((await page.run("window.profileReads")).value).toBe(2);
+    });
+  });
+
   it("taps a desktop field through letterboxing, opens the phone keyboard and pastes once without the remote clipboard", async () => {
     const id = await start("Desktop phone");
     const { page, press, until, during } = await openPage(

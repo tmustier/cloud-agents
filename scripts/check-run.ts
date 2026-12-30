@@ -33,8 +33,12 @@ const child = spawn("sh", ["-c", `${command} "$@"`, "sh", ...args], {
 let test: string | undefined;
 let location: string | undefined;
 let category: string | undefined;
+let recording: string | undefined;
 function inspect(raw: string) {
   const line = stripVTControlCharacters(raw).trim();
+  if (check === "test:ui") {
+    recording ??= /^UI evidence: (test-ui-[\w-]+\/output\.log)$/.exec(line)?.[1];
+  }
   if (!test) {
     test =
       check === "test:ui"
@@ -66,7 +70,12 @@ if (status === null) {
   throw new Error("Missing check exit status");
 }
 process.exitCode = status;
-const evidence = [test && !location?.startsWith(`${test}:`) ? test : undefined, location, category]
+const evidence = [
+  test && !location?.startsWith(`${test}:`) ? test : undefined,
+  location,
+  category,
+  recording,
+]
   .filter(Boolean)
   .join(" ");
 const receipt =
