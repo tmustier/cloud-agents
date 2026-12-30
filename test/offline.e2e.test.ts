@@ -8279,7 +8279,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await press(".around .opens");
       await until(`location.pathname === "/a/${parent}/agents"`);
+      await page.run("history.back()");
+      await until(`location.pathname === "/a/${parent}"`);
+      await press(".ring");
+      await press('.chat-sheet [aria-label^="Rename "]');
+      await until(`document.querySelector('dialog[aria-label="Rename"]')?.offsetWidth > 0`);
+      await page.run("history.forward()");
       await until(`document.querySelectorAll(".started-row").length === 9`);
+      expect(
+        (await page.run(`document.querySelector('dialog[aria-label="Rename"]').offsetWidth`)).value,
+      ).toBeGreaterThan(0);
+      await press('dialog[aria-label="Rename"] .plain');
       await page.run(`(() => {
         const input = document.querySelector(".started-find input");
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "reader 7");
