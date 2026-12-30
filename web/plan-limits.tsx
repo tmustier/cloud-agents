@@ -7,6 +7,7 @@ import { ago } from "./agent-list.tsx";
 import { answers } from "./answers.ts";
 import { costText, percentText } from "./figure-text.ts";
 import { useAnswer } from "./hooks.ts";
+import { useMinute } from "./minute.ts";
 import { isReading, whileReading } from "./reading.ts";
 import { FAMILIES } from "./model-families.ts";
 
@@ -109,7 +110,7 @@ export function PlansRead({ children }: { children: ReactNode }) {
 
 /** What is left of `provider`'s subscription in two words, when it is known. */
 export function PlanLeft({ provider }: { provider: string }) {
-  const [now] = useState(Date.now);
+  const now = useMinute();
   const limits = limitsLeft(useContext(PlansContext)[provider], now);
   return limits !== undefined && <span className="plan-left">{leftText(limits)}</span>;
 }
