@@ -267,3 +267,19 @@ it("does not write a chat that first arrives after sign-out, even if the respons
   expect(device.size).toBe(0);
   expect(request?.signal?.aborted).toBe(true);
 });
+
+it("forgets a retained cursor and a pending chat when the same tab changes owner", async () => {
+  const tab = await page({ ...fresh, workspace: { me: { owner: "alice" } } });
+  tab.storedList();
+  const old = { entries: [{ id: 1, role: "user" as const, parts: [] }], revision: "r", live: IDLE };
+  tab.keep("open", tab.chatFrom(old), 1, "now");
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  const reading = tab.fetchAhead("next");
+  tab.noteSignedIn("bob");
+  pending.resolve(Response.json({ type: "snapshot", ...old }));
+  await reading;
+  expect(tab.kept("open")).toBeUndefined();
+  expect(tab.kept("next")).toBeUndefined();
+  expect((await page()).kept("next")).toBeUndefined();
+});

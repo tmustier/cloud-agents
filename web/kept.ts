@@ -96,10 +96,7 @@ function sessionHere(): boolean {
 function startSession(owner: string | undefined): void {
   const previous = session?.owner ?? readJson<Workspace>(WORKSPACE)?.me?.owner;
   if (previous !== undefined && previous !== owner) {
-    clearDevice();
-    forgetSavedDrafts();
-    notedAt = 0;
-    session = undefined;
+    forgetAll();
   }
   if (session === undefined || owner === undefined || session.owner !== owner) {
     session = { id: crypto.randomUUID(), ...(owner !== undefined && { owner }) };
