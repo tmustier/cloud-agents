@@ -165,7 +165,7 @@ function NewAgents({ workspace, isAdmin }: { workspace: Workspace; isAdmin: bool
                   })
                 }
               >
-                Save
+                {sharing.pending ? "Saving…" : "Save"}
               </Button>
               <button
                 type="button"

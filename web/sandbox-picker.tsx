@@ -55,12 +55,14 @@ function Options({
   value,
   onPick,
   selection,
+  saving,
   settings,
   runners,
 }: {
   value: MachineChoice | undefined;
   onPick: (choice: MachineChoice | undefined) => void;
   selection?: Selection;
+  saving?: SandboxProvider | undefined;
   settings: SandboxProviderSettings | undefined;
   runners?: ReadonlyArray<RunnerRecord> | undefined;
 }) {
@@ -77,13 +79,20 @@ function Options({
       className="item-head"
       aria-pressed={value === provider}
       disabled={disabled}
+      aria-disabled={saving !== undefined || disabled}
       onClick={() => {
+        if (saving !== undefined) {
+          return;
+        }
         close();
         onPick(provider);
       }}
     >
       <span className="what">
-        {label}
+        <span>
+          {label}
+          {saving !== undefined && saving === provider && <span role="status"> · Saving…</span>}
+        </span>
         {note !== undefined && <span className="quiet">{note}</span>}
       </span>
       {value === provider && <DoneIcon />}
@@ -155,6 +164,7 @@ export function SandboxSettings({
   showKeys: () => void;
 }) {
   const action = useAction();
+  const [requested, setRequested] = useState<SandboxProvider>();
   return (
     <>
       <Notice problem={settings.problem} />
@@ -172,13 +182,15 @@ export function SandboxSettings({
             </>
           }
         >
-          <div inert={action.pending}>
+          <div>
             <Options
               value={settings.value.provider}
+              saving={action.pending ? requested : undefined}
               settings={settings.value}
               onPick={(provider) => {
                 if (isSandboxProvider(provider)) {
                   void action.run(async () => {
+                    setRequested(provider);
                     const saved = await api.setSandboxProvider(provider);
                     answers.sandbox.change(() => saved);
                   });
