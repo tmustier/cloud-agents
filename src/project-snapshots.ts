@@ -1,3 +1,5 @@
+import type { Sql } from "./sql";
+
 /** A machine as it was right after a repository's setup, before any agent worked on it. */
 export type ProjectSnapshot = {
   repo: string;
@@ -21,9 +23,9 @@ const isFresh = ({ begunAt }: ProjectSnapshot) => Date.now() - begunAt < MAX_AGE
 
 /** One snapshot for each branch of a repository agents were started on. */
 export class ProjectSnapshots {
-  readonly #sql: SqlStorage;
+  readonly #sql: Sql;
 
-  constructor(sql: SqlStorage) {
+  constructor(sql: Sql) {
     this.#sql = sql;
     this.#sql.exec(
       `CREATE TABLE IF NOT EXISTS project_snapshots (

@@ -2,22 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vite-plus/test";
 import { ProjectSnapshots } from "../src/project-snapshots.ts";
 import type { ProjectSnapshot } from "../src/project-snapshots.ts";
-
-function fake<T>(parts: unknown): T {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stands in for the object's database.
-  return parts as T;
-}
+import { nodeSql } from "./node-sql.ts";
 
 function setUp() {
   const database = new DatabaseSync(":memory:");
-  const sql = {
-    exec: (query: string, ...values: Array<string>) => {
-      const rows = database.prepare(query).all(...values);
-      const { changes } = database.prepare("SELECT changes() AS changes").get() ?? {};
-      return { toArray: () => rows, rowsWritten: Number(changes) };
-    },
-  };
-  const snapshots = new ProjectSnapshots(fake(sql));
+  const snapshots = new ProjectSnapshots(nodeSql(database));
   const rows = () => database.prepare("SELECT repo FROM project_snapshots").all().length;
   return { snapshots, rows };
 }
