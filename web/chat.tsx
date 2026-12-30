@@ -475,8 +475,13 @@ export function Chat({
     if (element === null || (!atEnd.current && !atAsk.current)) {
       return;
     }
+    // The browser can run layout effects and ResizeObserver before delivering an upward scroll.
+    if (!atAsk.current && element.scrollTop < scrolledTo.current && !nearEnd(element)) {
+      return;
+    }
     element.scrollTop = element.scrollHeight;
     if (!atAsk.current) {
+      scrolledTo.current = element.scrollTop;
       return;
     }
     const ask = askTop(element);

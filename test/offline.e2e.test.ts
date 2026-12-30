@@ -8717,7 +8717,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await page.run(`(() => {
         window.chatScroll = document.querySelector(".chat > .scroll");
-        chatScroll.scrollTop = 0;
+        // A resize in this frame reaches ResizeObserver before Chrome sends the scroll event.
+        requestAnimationFrame(() => {
+          chatScroll.scrollTop = 0;
+          chatScroll.querySelector(".rows").style.rowGap = "36px";
+        });
         window.strip = ${strip};
         window.height = strip.clientHeight;
         const read = window.fetch;
@@ -8731,7 +8735,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         };
       })()`);
       await until(
-        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight`,
+        `chatScroll.scrollTop === 0 && chatScroll.scrollHeight > chatScroll.clientHeight && document.querySelector(".chat .to-end[data-visible]") !== null`,
       );
       await page.run(visibility(true));
       await until(`strip.inert || !strip.isConnected`);
