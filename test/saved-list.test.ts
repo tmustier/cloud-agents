@@ -364,3 +364,58 @@ it("forgets a retained cursor and a pending chat when the same tab changes owner
   expect(tab.kept("next")).toBeUndefined();
   expect((await page()).kept("next")).toBeUndefined();
 });
+
+it("hands off a stream warmed on touch-down and aborts superseded ones", async () => {
+  const { warmStream, claimWarmStream, forgetAll } = await page(fresh);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  warmStream("w1");
+  const first = claimWarmStream("w1");
+  expect(first?.id).toBe("w1");
+  expect(claimWarmStream("w1")).toBeUndefined();
+  first?.controller.abort();
+
+  warmStream("w2");
+  warmStream("w3");
+  expect(claimWarmStream("w2")).toBeUndefined();
+  const third = claimWarmStream("w3");
+  expect(third?.id).toBe("w3");
+  third?.controller.abort();
+
+  warmStream("w4");
+  forgetAll();
+  expect(claimWarmStream("w4")).toBeUndefined();
+});
+
+it("does not re-fetch a working agent among the likeliest six at each tool step", async () => {
+  const { fetchAhead, forgetAll } = await page(fresh);
+  const { api } = await import("../web/api.ts");
+  const { chatsAhead } = await import("../web/chats-ahead.ts");
+  const id = "working-likely-unique";
+  const agent = (more: Partial<AgentRow>): AgentRow => ({ ...first, id, ...more });
+  const snapshot = vi.spyOn(api, "snapshot").mockResolvedValue({
+    type: "snapshot",
+    entries: [],
+    live: IDLE,
+  });
+  try {
+    const fetchAll = async (agents: ReadonlyArray<AgentRow>) => {
+      for (const wanted of chatsAhead(agents, undefined, [id])) {
+        await fetchAhead(wanted.id, wanted.updatedAt, wanted.isPersisted);
+      }
+    };
+
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 101 })]);
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 102 })]);
+    await fetchAll([agent({ status: "running", askedAt: 100, updatedAt: 103 })]);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+
+    await fetchAll([agent({ status: "running", askedAt: 200, updatedAt: 201 })]);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+
+    await fetchAll([agent({ status: "idle", askedAt: 200, updatedAt: 205 })]);
+    expect(snapshot).toHaveBeenCalledTimes(3);
+  } finally {
+    snapshot.mockRestore();
+    forgetAll();
+  }
+});
