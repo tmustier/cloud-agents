@@ -354,7 +354,7 @@ export function NappingCloud({ isAsleep }: { isAsleep: boolean }) {
   }, [justWoke]);
   const mood = isAsleep ? "asleep" : justWoke ? "glad" : "open";
   return (
-    <div className="napping" data-mood={mood} aria-hidden="true">
+    <div className="napping" data-flip-id="foot" data-mood={mood} aria-hidden="true">
       <div>
         <Cloud mood={mood} />
       </div>

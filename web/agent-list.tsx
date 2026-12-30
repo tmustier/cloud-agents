@@ -149,18 +149,20 @@ const POINTER_HOLD_MS = 1500;
 type ListData = {
   readonly agents: ReadonlyArray<AgentRow> | undefined;
   readonly approvals: Approvals;
+  readonly opened: ReadonlySet<string>;
 };
 
 const sameListData = (a: ListData, b: ListData) =>
-  a.agents === b.agents && a.approvals === b.approvals;
+  a.agents === b.agents && a.approvals === b.approvals && a.opened === b.opened;
 
 function useDeferredListData(
   agents: ReadonlyArray<AgentRow> | undefined,
   approvals: Approvals,
+  opened: ReadonlySet<string>,
   scroller: RefObject<HTMLDivElement | null>,
   isSwiping: boolean,
 ): ListData {
-  const incoming = useMemo(() => ({ agents, approvals }), [agents, approvals]);
+  const incoming = useMemo(() => ({ agents, approvals, opened }), [agents, approvals, opened]);
   const [gate] = useState(() => new InteractionGate<ListData>(incoming, sameListData));
   useLayoutEffect(() => {
     gate.receive(incoming);
@@ -231,7 +233,7 @@ function List({
   models,
   problem,
   selected,
-  opened,
+  opened: incomingOpened,
   isInSight,
   counts,
   now,
@@ -257,9 +259,10 @@ function List({
   const reducedMotion = useReducedMotion();
   const swipes = useRowSwipes(incomingAgents ?? []);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
-  const { agents, approvals } = useDeferredListData(
+  const { agents, approvals, opened } = useDeferredListData(
     incomingAgents,
     incomingApprovals,
+    incomingOpened,
     swipes.scroller,
     isSwiping,
   );

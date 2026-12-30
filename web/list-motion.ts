@@ -132,6 +132,10 @@ export type RowMotion =
 
 const MAX_TRAVEL_PX = 600;
 const MAX_GHOSTS = 6;
+// agent-default (not a user rule): 2026-12-30 — how a row that goes into a folded section gets there: slow enough to follow, one after the other, before the rest closes up.
+const INTO_MS = 420;
+const INTO_EACH_MS = 60;
+const EASE_IN_OUT = "cubic-bezier(0.5, 0, 0.2, 1)";
 const EASE_OUT_QUART = "cubic-bezier(0.25, 1, 0.5, 1)";
 const EASE_OUT_CUBIC = "cubic-bezier(0.33, 1, 0.68, 1)";
 const EASE_OUT_BACK = "cubic-bezier(0.2, 1.37, 0.4, 1)";
@@ -405,6 +409,8 @@ type GhostSpec = {
   readonly relLeft: number;
   readonly width: number;
   readonly height: number;
+  /** The folded section that the row goes into. */
+  readonly into: SectionName | undefined;
 };
 
 type Snapshot =
@@ -632,6 +638,11 @@ export class FlipScope extends Component<FlipScopeProps> {
           const name = asSection(id.slice("head:".length));
           return name !== undefined && !this.props.sectionCounts.has(name);
         })();
+      const nextMeta = this.props.meta.get(id.slice("agent:".length));
+      const into =
+        exitingAgent && nextMeta?.folded === true && nextMeta.section !== section
+          ? nextMeta.section
+          : undefined;
       if (exitingAgent || exitingHead) {
         const clone = makeGhost(element, id);
         if (clone !== undefined) {
@@ -641,6 +652,7 @@ export class FlipScope extends Component<FlipScopeProps> {
             relLeft: rect.left - scrollerRect.left + scrollLeft - scroller.clientLeft,
             width: rect.width,
             height: rect.height,
+            into,
           });
         }
       }
@@ -736,10 +748,11 @@ export class FlipScope extends Component<FlipScopeProps> {
         const button = head?.querySelector<HTMLButtonElement>("button[aria-expanded='false']");
         const badge = button?.querySelector<HTMLElement>(".count");
         if (badge !== null && badge !== undefined) {
+          const isJoined = snapshot.ghosts.some(({ into }) => into === section);
           this.track(
             badge.animate(
               [{ transform: "scale(1)" }, { transform: "scale(1.22)" }, { transform: "scale(1)" }],
-              { duration: 240, easing: EASE_OUT_CUBIC },
+              { duration: 240, easing: EASE_OUT_CUBIC, delay: isJoined ? INTO_MS : 0 },
             ),
           );
         }
@@ -776,15 +789,65 @@ export class FlipScope extends Component<FlipScopeProps> {
     }
     const actualScrollDelta = scroller.scrollTop - snapshot.scrollTop;
 
-    const layer = document.createElement("div");
-    layer.className = "ghosts";
-    if (snapshot.ghosts.length > 0) {
-      // Rows that leave from below the new end of the list would else lengthen it, and bring up a scrollbar.
-      layer.style.height = `${scroller.scrollHeight}px`;
-      scroller.prepend(layer);
-      this.ghostLayers.add(layer);
+    const layerOf = (specs: ReadonlyArray<GhostSpec>) => {
+      const layer = document.createElement("div");
+      layer.className = "ghosts";
+      if (specs.length > 0) {
+        // Rows that leave from below the new end of the list would else lengthen it, and bring up a scrollbar.
+        layer.style.height = `${scroller.scrollHeight}px`;
+        scroller.prepend(layer);
+        this.ghostLayers.add(layer);
+      }
+      return layer;
+    };
+    const going = snapshot.ghosts.flatMap((spec) => {
+      const id = `head:${spec.into}`;
+      const element = elements.get(id);
+      const stood = snapshot.items.get(id);
+      const next = nextItems.get(id);
+      return element === undefined || next === undefined
+        ? []
+        : [{ spec, element, top: stood ? stood.relTop + actualScrollDelta : next.relTop }];
+    });
+    const closesAfter = going.length === 0 ? 0 : INTO_MS + (going.length - 1) * INTO_EACH_MS;
+    const fading = snapshot.ghosts.filter((spec) => !going.some((one) => one.spec === spec));
+    const over = layerOf(going.map(({ spec }) => spec));
+    over.dataset["into"] = "";
+    const layer = layerOf(fading);
+    for (const [index, { spec, element: head, top: headTop }] of going.entries()) {
+      const { clone } = spec;
+      const top = spec.relTop + actualScrollDelta;
+      const end = Math.min(headTop, scroller.scrollTop + scroller.clientHeight);
+      const dy = Math.max(end, scroller.scrollTop - spec.height) - top;
+      clone.style.top = `${top}px`;
+      clone.style.left = `${spec.relLeft}px`;
+      clone.style.width = `${spec.width}px`;
+      clone.style.height = `${spec.height}px`;
+      over.append(clone);
+      const animation = clone.animate(
+        [
+          { opacity: 1, transform: "none" },
+          { opacity: 1, transform: `translateY(${dy * 0.8}px)`, offset: 0.7 },
+          { opacity: 0, transform: `translateY(${dy}px)` },
+        ],
+        {
+          duration: INTO_MS,
+          delay: (going.length - 1 - index) * INTO_EACH_MS,
+          easing: EASE_IN_OUT,
+          fill: "forwards",
+        },
+      );
+      head.dataset["receives"] = "";
+      this.track(animation, () => {
+        clone.remove();
+        if (over.childElementCount === 0) {
+          delete head.dataset["receives"];
+          this.ghostLayers.delete(over);
+          over.remove();
+        }
+      });
     }
-    for (const spec of snapshot.ghosts) {
+    for (const spec of fading) {
       const { clone } = spec;
       clone.style.top = `${spec.relTop + actualScrollDelta}px`;
       clone.style.left = `${spec.relLeft}px`;
@@ -840,7 +903,7 @@ export class FlipScope extends Component<FlipScopeProps> {
             { opacity: 0, transform: `translateY(${motion.fromY}px)` },
             { opacity: 1, transform: "none" },
           ],
-          { duration: 230, easing: EASE_OUT_CUBIC },
+          { duration: 230, easing: EASE_OUT_CUBIC, delay: closesAfter, fill: "backwards" },
         );
         this.track(animation, undefined, element);
         continue;
@@ -850,6 +913,8 @@ export class FlipScope extends Component<FlipScopeProps> {
         {
           duration: motion.elevated ? 310 : 260,
           easing: motion.elevated ? EASE_OUT_QUART : EASE_OUT_CUBIC,
+          delay: closesAfter,
+          fill: "backwards",
         },
       );
       element.dataset["gliding"] = "";

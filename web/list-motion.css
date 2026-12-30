@@ -63,6 +63,21 @@
   pointer-events: none;
 }
 
+.list .ghosts[data-into] {
+  z-index: 3;
+}
+
+.list .ghosts[data-into] > li {
+  border-radius: var(--round-small);
+  background: var(--semantic-color-background-canvas);
+}
+
+.list .group .head[data-receives] {
+  position: relative;
+  z-index: 4;
+  background: var(--semantic-color-background-canvas);
+}
+
 .list [data-flip-ghost] {
   position: absolute;
   z-index: 0;
