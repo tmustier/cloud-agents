@@ -3,6 +3,7 @@ import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
 import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { useState } from "react";
 import type { RunnerRecord } from "../src/runner-protocol.ts";
+import { isSandboxProvider } from "../src/sandbox-provider.ts";
 import type { SandboxProvider, SandboxProviderSettings } from "../src/sandbox-provider.ts";
 import { api } from "./api.ts";
 import { useAction } from "./hooks.ts";
@@ -14,8 +15,9 @@ import type { MachineChoice, sandboxChoice } from "./sandbox-choice.ts";
 import { Group } from "./settings-part.tsx";
 import type { Answered } from "./question.ts";
 
+const names = { cloudflare: "Cloudflare", e2b: "E2B", sailbox: "Sailbox" };
 const name = (provider: SandboxProvider | undefined) =>
-  provider === "e2b" ? "E2B" : provider === "cloudflare" ? "Cloudflare" : "Default";
+  provider === undefined ? "Default" : names[provider];
 
 function runnerMeta(runner: RunnerRecord): string {
   const parts = [
@@ -29,9 +31,9 @@ function SandboxDetails({ hasRunners = false }: { hasRunners?: boolean }) {
   return (
     <>
       <p className="quiet">
-        E2B uses a local proxy for HTTP and HTTPS, with no direct network access. It supports GitHub
-        repositories, domain lists, request and environment secrets, your knowledge base, files,
-        shell, Pi, terminal, pause and R2 backups.
+        E2B and Sailbox proxy HTTP and HTTPS without direct internet access. Both support GitHub,
+        domain lists, request and environment secrets, your knowledge base, files, shell, Pi,
+        terminal, memory pause and R2 backups.
       </p>
       <p className="quiet">
         Choose Cloudflare for desktop, Chrome profiles, previews, built-in skills, routing through
@@ -52,13 +54,13 @@ function Options({
   value,
   onPick,
   selection,
-  hasKey,
+  settings,
   runners,
 }: {
   value: MachineChoice | undefined;
   onPick: (choice: MachineChoice | undefined) => void;
   selection?: Selection;
-  hasKey: boolean;
+  settings: SandboxProviderSettings | undefined;
   runners?: ReadonlyArray<RunnerRecord> | undefined;
 }) {
   const close = useClosePicker();
@@ -69,6 +71,7 @@ function Options({
     disabled = false,
   ) => (
     <button
+      key={provider}
       type="button"
       className="item-head"
       aria-pressed={value === provider}
@@ -94,16 +97,16 @@ function Options({
           selection.automatic === undefined ? undefined : name(selection.automatic),
         )}
       {option("cloudflare", "Cloudflare", "Full sandbox with network access")}
-      {option(
-        "e2b",
-        "E2B",
-        selection === undefined
-          ? hasKey
-            ? undefined
-            : "Add an E2B API key in Platform keys."
-          : selection.unavailable,
-        !hasKey || selection?.unavailable !== undefined,
-      )}
+      {(["e2b", "sailbox"] as const).map((provider) => {
+        const hasKey = provider === "e2b" ? settings?.hasKey : settings?.hasSailboxKey;
+        const note =
+          selection !== undefined
+            ? selection.unavailable[provider]
+            : hasKey
+              ? undefined
+              : `Add ${provider === "e2b" ? "an E2B" : "a Sailbox"} API key in Platform keys.`;
+        return option(provider, names[provider], note, !hasKey || note !== undefined);
+      })}
       {runners !== undefined && runners.length > 0 && (
         <div className="sandbox-group">
           <h3 className="sandbox-heading">Runners</h3>
@@ -158,8 +161,8 @@ export function SandboxSettings({
           title="Default for new agents"
           note={
             <>
-              Existing offline E2B agents stay offline. New agents use Cloudflare if the E2B key is
-              missing or the setup requires it.{" "}
+              Existing offline E2B agents stay offline. New agents use Cloudflare if the selected
+              provider’s key is missing or the setup requires it.{" "}
               <button type="button" className="link" onClick={showKeys}>
                 Manage platform keys
               </button>
@@ -169,9 +172,9 @@ export function SandboxSettings({
           <div inert={action.pending}>
             <Options
               value={settings.value.provider}
-              hasKey={settings.value.hasKey}
+              settings={settings.value}
               onPick={(provider) => {
-                if (provider === "cloudflare" || provider === "e2b") {
+                if (isSandboxProvider(provider)) {
                   void action.run(async () => {
                     await api.setSandboxProvider(provider);
                     await settings.refresh();
@@ -235,7 +238,7 @@ export function SandboxPicker({
           value={value}
           runners={runners}
           selection={selection}
-          hasKey={settings.value?.hasKey === true}
+          settings={settings.value}
           onPick={onChange}
         />
         <SandboxDetails hasRunners={hasRunners} />

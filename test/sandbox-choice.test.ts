@@ -12,7 +12,11 @@ test("automatic follows the owner's sandbox and reacts to a removed key", () => 
 test("an explicit E2B choice overrides a Cloudflare default", () => {
   expect(
     sandboxChoice({ provider: "cloudflare", hasKey: true }, "e2b", undefined, "anthropic/claude"),
-  ).toEqual({ automatic: "cloudflare", unavailable: undefined, conflict: undefined });
+  ).toEqual({
+    automatic: "cloudflare",
+    unavailable: { e2b: undefined, sailbox: expect.stringContaining("Sailbox") },
+    conflict: undefined,
+  });
 });
 
 test.each([
@@ -29,3 +33,31 @@ test.each([
     expect(sandboxChoice(configured, "cloudflare", profile, model).conflict).toBeUndefined();
   },
 );
+
+const sailbox = { provider: "sailbox", hasKey: false, hasSailboxKey: true } as const;
+
+test("Sailbox and E2B keys are independent, including older settings", () => {
+  expect(sandboxChoice(sailbox, "sailbox", undefined, undefined)).toMatchObject({
+    automatic: "sailbox",
+    conflict: undefined,
+  });
+  expect(sandboxChoice(sailbox, "e2b", undefined, undefined).conflict).toContain("E2B");
+  expect(sandboxChoice(configured, "sailbox", undefined, undefined).conflict).toContain("Sailbox");
+  const removed = { ...sailbox, hasKey: true, hasSailboxKey: false };
+  expect(sandboxChoice(removed, "e2b", undefined, undefined)).toMatchObject({
+    automatic: "cloudflare",
+    conflict: undefined,
+  });
+  expect(sandboxChoice(removed, "sailbox", undefined, undefined).conflict).toContain("Sailbox");
+});
+
+test.each([
+  ["work", undefined],
+  [undefined, "antigravity/gemini"],
+])("Sailbox falls back unless explicitly picked: %s %s", (profile, model) => {
+  expect(sandboxChoice(sailbox, undefined, profile, model)).toMatchObject({
+    automatic: "cloudflare",
+    conflict: undefined,
+  });
+  expect(sandboxChoice(sailbox, "sailbox", profile, model).conflict).toContain("Cloudflare");
+});

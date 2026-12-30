@@ -2985,6 +2985,7 @@ function settingsAnswer(method, kind, id, body, query) {
     return {
       provider: settings.sandboxProvider,
       hasKey: settings.keys.some((key) => key.provider === "e2b"),
+      hasSailboxKey: settings.keys.some((key) => key.provider === "sailbox"),
     };
   }
   if (kind === "credentials") {

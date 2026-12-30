@@ -31,16 +31,29 @@ export function sandboxChoice(
   const isAntigravity = providerIn(model ?? "") === "antigravity";
   const requires =
     profile !== undefined ? "Chrome profiles" : isAntigravity ? "Antigravity models" : undefined;
-  const unavailable =
-    requires !== undefined
-      ? `${requires} need Cloudflare.`
-      : settings?.hasKey === false
-        ? "Add an E2B API key in Settings → Platform keys."
-        : undefined;
-  const automatic = unavailable === undefined ? settings?.provider : "cloudflare";
+  const unavailable = {
+    e2b:
+      requires !== undefined
+        ? `${requires} need Cloudflare.`
+        : settings?.hasKey === false
+          ? "Add an E2B API key in Settings → Platform keys."
+          : undefined,
+    sailbox:
+      requires !== undefined
+        ? `${requires} need Cloudflare.`
+        : settings !== undefined && settings.hasSailboxKey !== true
+          ? "Add a Sailbox API key in Settings → Platform keys."
+          : undefined,
+  };
+  const provider = settings?.provider;
+  const automatic =
+    provider !== undefined && provider !== "cloudflare" && unavailable[provider] !== undefined
+      ? "cloudflare"
+      : provider;
+  const reason = picked === "e2b" || picked === "sailbox" ? unavailable[picked] : undefined;
   const conflict =
-    picked === "e2b" && unavailable !== undefined
-      ? `${unavailable} Choose another sandbox.`
+    reason !== undefined
+      ? `${reason} Choose another sandbox.`
       : isRunnerChoice(picked)
         ? isAntigravity
           ? "Antigravity models need a Cloudflare sandbox. Choose another model or a sandbox."
