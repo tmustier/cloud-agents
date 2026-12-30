@@ -1,0 +1,40 @@
+# Glossary
+
+Words in quotes are labels a person can see. The same state has different names in some clients; this is not a proposed renaming.
+
+## The surface
+
+- **Page**: the browser interface, including an installed home-screen copy. **Phone** or **narrow**: below 860 px. **Wide**: from 860 px, list beside the main view. **Roomy**: from 1200 px, room for a work panel as well as the chat. Touch, width and keyboard availability are separate tests.
+- **Place**: one of the four top-level views in the menu — [Focus, Threads, Scheduled or Archive](list/places.md).
+- **Focus**: one-at-a-time triage of everything that waits for the owner (approvals, questions, failures, missed schedules), followed by unread results and returning threads, ending in a clear sky when nothing is left.
+- **List** (Threads): the owner’s families plus shared work, organised by whose move it is (`Just sent`, `Pinned`, `Needs you`, `Ready`, `Working`, `Done`, `Shared with you`). **Row**: a link and summary for a head or expanded child. **Section**: a named group that can often be folded. **Filter**: a project choice, not an agent search.
+- **Chat**: an agent’s conversation and controls. **Bar**: buttons along its top. **More**: a bottom sheet on a phone, a menu on a wide screen. **Dock**: the message area and actions near it. **Panel**: Files (changes), Desktop, Agents (children), a single file viewer, or a portal. **Palette**: search and available commands.
+
+## The objects
+
+- **Owner**: whose account, sign-ins, costs, approvals and attention apply. **Member**: someone in the workspace. A member with **read** access can inspect shared work. **Prompt** access can also address it. The writer need not be the owner or an admin.
+- **Agent**: a durable conversation and the work done there. **Task**: the initial request. **Project**: a grouping, sometimes linked to a repository. **Head**: root of the tree in this view. **Child**: an agent started by another agent. **Family**: a head and its descendants. The target of a downward action need not be the head.
+- **Entry**: numbered item in history. **Turn**: work grouped by the reader’s input. **Run**: work the agent is executing, which can settle several submissions. **Operation**: a particular submitted request with its own identifier. **Step**: an action or tool call in that work. **Wake**: news which can cause another run without a new owner message.
+- **Sandbox**: a replaceable Linux machine. Cloudflare sandboxes run the full image (Chrome, desktop, portals, network routing and Antigravity); E2B and Sailbox run lighter machines with built-in skills, proxied HTTP(S) and memory pause/resume, and hand off to Cloudflare during a trial when a Cloudflare-only feature is needed. **Runner**: a paired local machine connected over an outbound tunnel. **Desktop**: a Cloudflare sandbox’s shared display and input. **Portal**: an authenticated window on a server in the sandbox. **Live page**: a self-contained HTML attachment, not a portal. **Change** may mean a repository diff, a proposed edit to a gated action or a before-and-after pair; their controls differ.
+- **Schedule**: a time or repetition, a message and sometimes a script. **Watch**: a registration for GitHub, Cloudflare Worker or paired-runner news. **Landing**: how far a reported branch has progressed. A watch ending is not proof a release landed.
+
+## State
+
+- **Busy**: a run is active, including waiting for approval. **At rest**: no run to interrupt. **Held up**: a provider retry; offers **Try now** to cut the wait short without dropping queued messages. **Parked**: a particular tool waiting for a signal. **Stopped**: a deliberate agent stop; the square in the composer instead interrupts a single run. **Cut off**: a partial answer interrupted by a Worker restart before the run restarted it automatically.
+- **Owed**: this run can produce unread work for the owner. **Seen through**: the last entry covered by a read receipt. **Unread**: new owed work beyond it, or a manual reset. **News**: a count can include unread answers and requests for attention. It need not count families like the list does.
+- **Needs you**: an approval, explicit or inferred question, relevant failure or missed schedule. A genuine open question can outlive reading. A guess about the answer cannot keep a read chat actionable by itself. **Ready**: unread news or a timed return from Later. **Working**: active, retrying, or going on by itself with work it is in the middle of (such as a GitHub watch or an unnamed check on its own work). **Waiting**: the mark of the last of these. **Done**: no nearer claim on the ordinary list. Not a certification of success. **Just sent**: temporary section at the top of Threads showing where a "Choose for me" request was routed, with controls to move a part elsewhere.
+- **Pinned**: a family promoted to the top of Threads by a member’s pin. **Later**: deferred until news or a chosen time. **Scheduled**: the owner’s jobs, one-offs, Worker watches and what was put off, including paused jobs. **Quiet**: older rows folded within Done after three days of inactivity, or a turn with no new answer. **Archived**: put away; not synonymous with backup or deletion of the conversation.
+- **Mark**: a family’s winning sign. **Line**: words about the current need, activity or result. **Judge**: smaller model used to label an answer. **Unsure**: the interpretation could not be established; it is not an explicit ask.
+
+## The interaction
+
+- **Send**: give a message at the next opportunity; while busy this normally **steers**. **Queue after this run**: a follow-up. A queued message is accepted, not necessarily consumed. **Withdrawn**: recorded for the reader when stopped before consumption, not input to a future run.
+- **Choose for me**: speaking or writing without choosing a target thread; the Worker routes one or more parts to existing threads, new threads, or direct answers and surfaces them under **Just sent**.
+- **Pull to talk**: pulling the phone `+` left and holding to speak a request into a new agent or into "Choose for me". **Voice call**: a live spoken session (Codex Live) that delegates tasks and reports results back.
+- **Question** (`ask_owner`): an agent’s explicit request with an identity — free text, two to five choices (optionally with `shows` pictures or live pages, `about`, `effect` and `pick`), a one-time page form (`fill`), an account sign-in card (`connect`), or a secret form (`secret`). **Skip**: close without starting a reply. **Suggestion**: inferred from the last answer; not an approval.
+- **Approval**: release or refuse one prepared tool call. **Send back with this change**: refuse that version with a reason. **Keep secret** (`keep_secret`): capture a secret directly from the sandbox’s Chrome into the owner’s secrets or a connection app without exposing it to the agent. **Held press**: a local choice waiting in its Undo window before dispatch. **Undo**: prevent that dispatch; not a reversal of work already done. **Restore**: reactivate archived work without recreating registrations that ended.
+- **Plan**: steps and progress within a task; a provider’s plan ring is instead subscription availability. **Topics**: several matters and where each stands. **Context**: space used in the measured model’s prompt. **Compaction**: reduce that context without removing the old visible conversation. **Persistent**: an effort mode on supported models with a rolling 24-hour working budget. **Cache**: reused input in a model request or, separately, a local copy of a conversation.
+
+## Other interfaces
+
+[Slack](interfaces/slack.md) routes answers to particular inputs and threads. The [CLI](interfaces/cli.md) can address an operation or call directly. [Pi](interfaces/pi-plugin.md) has its own session, list and inbox. [Agent instructions](interfaces/agent-instructions.md) describe how another model is told about those readers. See also [objects](foundations/objects.md), [state transitions](state-machines.md) and [interrupts](cross-cutting/interrupts.md).

@@ -1,0 +1,116 @@
+# Focus, Threads, Scheduled and Archive
+
+## Summary
+
+The page has four places. **Focus** shows one thing at a time that the owner has to look at. **Threads** is [the list](list.md). **Scheduled** has what starts by itself. **Archive** has what was put away. Chats, Models, Cost, Settings and New agent open over the last place and go back to it.
+
+## The simple case
+
+Open the app while Rain alerts asks “Open a pull request for the rain alerts?”. It opens on Focus with that question on a card. Press “Open it” and the card leaves; the cloud hops and the next card comes. After the last one the cloud sleeps over “All clear”, with how many agents work.
+
+## The interaction, event by event
+
+### Opening
+
+`/` is Threads. The app moves to Focus by itself only when it is opened there, or returns after ten minutes out of sight, and something needs the owner. Unread results alone do not trigger that switch. Any pointer press, key press or wheel scroll before the list arrives keeps the reader where they are, except pressing the opening cloud, which can be tapped or squished while the app loads.
+
+### The menu
+
+Below 860 px the menu lies under the place on screen.
+
+- **Tap** the cloud (or the two-line menu button where the cloud sits elsewhere, as in Focus and Scheduled) to toggle the menu.
+- **Hold or slide** from the menu button — hold for 260 ms, or slide 8 px with a mouse or 20 px by touch — to open the menu and highlight the destination level with the finger, entering it on release.
+- **Swipe right** on a place — anywhere except inputs, the project strip, maps, `+`, flying clouds, the Focus hero, dialogs, or a Focus card that can flip back — to push the place aside. Once revealed past 35% of the menu’s width, sliding vertically 18 px or holding still (within 12 px) for 260 ms enters slide-to-select and opens the highlighted item on release. Sliding vertically on an already-open menu also picks an item.
+- In a chat, swiping right goes back to the place it was opened from; another swipe right shows the menu. Pressing the dimmed edge or Escape closes it.
+
+A chosen place replaces the previous one in the browser’s history. The cloud shows an amber dot while Focus has cards, and naps while no agent works.
+
+A phone has one cloud. As the menu opens it stays where it is and grows while the place on screen moves out from under it, then flies to its spot in the place chosen next: the bar, the middle of a clear Focus, the present time in Scheduled, or behind a Focus card. Pressing it closes the menu.
+
+In a browser that can put the page on a home screen or among a computer’s apps, the menu and Settings → Notifications offer “Add to home screen” or “Install as an app”: one press in Chrome and its relatives, short steps on an iPhone or iPad, where a page cannot prompt directly. An iPhone keeps the icon and name from when the app was added; to pick up a new icon, delete the app and add it again.
+
+From 860 px there is no menu. Focus, Scheduled and Archive are links above the list, and Models, Cost and Settings sit below it.
+
+### Focus
+
+Focus gathers every active family that needs the owner (including pinned ones) first, then unread or returned families from Pinned and Ready:
+
+| Card | When | What it shows | What can be pressed |
+| --- | --- | --- | --- |
+| Tool call | An approval waits | The owner’s message, the approval card (with inline or full-screen email editing where supported) | Approve / Send / Approve edits, Don’t, or what to change |
+| Questions | Explicit questions are open | The owner’s message, what was sent (when the questions have no visuals of their own), the question cards (choice, visual/paged, secret, sign-in or fill), the answer | Answer, Skip, or fill/connect/save; plus Reply, Open thread, Later |
+| Said | Its answer asks something without options | The owner’s message, what was sent, the answer | Reply, Got it, Archive, Open thread, Later |
+| Failure | A run failed | The owner’s message, “Stopped with an error” and the error text | Try again, Reply, Open thread, Later |
+| Missed run | A schedule did not start | The job name or instructions, when it was due | Run it now, Pause it (repeating) or Skip it (one-shot), Reply, Open thread, Later |
+| Result | Something unread or back from Later, after all of the above | The owner’s message, what was sent, the answer | Reply, Got it, Archive, Open thread, Later |
+
+A card can be judged without opening its thread:
+
+- **The owner’s message** is their last one, however much work came after it, clipped to its first lines until pressed. A helper’s card shows the message from the agent that asked it.
+- **What was sent** is every picture, before-and-after, live page, map, desktop view and file of the last run that sent something since then (failed uploads or UI schema lookups do not erase the previous delivery). When nothing since then can be seen, what was shown up to three messages earlier stands above the owner’s message, so a short follow-up like “Release it” still has the visual it is about. Pressing an item opens it whole, and a live page can be tried there; anything picked in a live page waits behind “Reply with your pick”.
+- **A question’s own visual** stands inside the question card, and its explanation under it. The answer’s opening paragraph appears above the question only when there is nothing visual to show.
+- **The answer** is the last one to a person: multipart replies to other agents and drafts returned by a second reader are left out.
+
+**Replying.** Every card except an approval has “Reply…” at its foot, opening the thread’s own message box with its draft, files, dictation and voice call handoff. Once anything is written in the box (or a newer draft arrives for that thread), the box stays open even if the owner presses elsewhere or navigates away and comes back. Pressing outside controls beside an empty box closes it after 300 ms, and Escape rests it. Sending dismisses the card immediately and advances to the next; if delivery fails, the card and text return with an error toast.
+
+**Dismissals and undo.** Pressing “Got it”, replying, retrying a failure, or acting on a missed run dismisses that card for that specific occasion (keyed by the agent’s last answer and read mark, or its Later return time). If the agent later says something new or is marked unread again, a new card appears. Every card has “Open thread” and “Later”, which puts its family off. An answer, skip, approval decision, deferral or archive can be undone during its hold window; Undo brings the card back to the front. A new card arriving while another is being read does not replace the current one. Two helpers of one family that each ask produce two cards.
+
+**Going between cards.** Swipe left for the next card and right for the one before (90 px, or a flick with 200 ms carry), or press the pager arrows, `J` or `K`. The pager shows dots up to eight cards, then “N of M”. Swiping past a card settles nothing. From the first card, swiping right opens the menu. Once a card is settled, the first unpassed card comes next, then those that were passed.
+
+**The sky.** Up to three agents at work drift behind the card, juggling at their own pace with eyes that follow the balls. When Focus is all clear, each shows its name underneath. They respond to touch and mouse:
+
+- Tapping a cloud makes it throw its balls higher. Further taps within a second speed it up, and on the fifth tap it drops them, looks startled, and gets new ones.
+- Dragging picks a cloud up; letting go flings it in front of the card, bouncing off the edges, other clouds and the big cloud before floating back.
+- The big cloud watches a thrown cloud and hops when bumped. Tapped, it hops (or ducks behind the card and peeks back out). Pressed and held, it squashes flatter with scrunched eyes; letting go pops it back with a gust that scatters the little clouds.
+
+None of this settles or opens anything, and with reduced motion the clouds keep still.
+
+**Clouds at rest.** Clouds anywhere blink one at a time at their own moments, and those that ask take turns waving. Screens covered by another view stay still.
+
+**Starting from Focus.** On a phone, the `+` button sits under the card in the same spot as in Threads: tap to open New agent, hold or slide up to pick a project, or pull left to talk (using “Choose for me”, then switching to Threads once sent). Back returns to Focus. The `+` and pager make room while writing in a card’s reply box. On a wide screen, `+` is in the list bar beside Search.
+
+### Scheduled
+
+Scheduled lists everything that wakes by itself, ordered through the day, then upcoming days, then timeless items:
+
+| Part | What is in it | On the left |
+| --- | --- | --- |
+| Today | What ran today and what is still to come, for jobs that run daily or less often, and families put off until later today | The time (24-hour local clock) |
+| Tomorrow | What starts tomorrow, unless it already ran today | The time |
+| Later | What starts after tomorrow, and families put off until they have news | Short weekday within 6 days, else date |
+| Through the day | Jobs that run more often than daily, most frequent first | Next run time |
+| When something fails | Cloudflare Worker failure watches | Nothing |
+| Paused | Jobs paused by the owner | The time, for daily/weekly ones |
+| Agents’ own checks | Unnamed one-shot or sub-daily jobs created by child agents. Folded unless one missed or failed | When next |
+
+Today runs along a vertical line tinted with the sky’s colours for each hour, and automatically scrolls on open so the current time (plus 80 px below it) is in view. The app’s cloud sits on the line at the present time with a countdown to the next run (or “Nothing more today”); tapping it pokes the cloud. A daily job that already ran today keeps its place with a filled dot, quiet name, and outcome (“Done”, “Nothing new”, or “Skipped, it was busy”). A run that failed or did not happen is amber. Repeating sub-daily jobs show a ring that fills toward their next run.
+
+Each row has the job’s name and a one-line summary. Without a name, a repeating job uses its thread’s name and the opening clause of its instructions; a one-shot job reverses them. Pressing a row expands its instructions, last and next run, a link to its thread, and controls (“Run now”, “Pause” / “Resume”, “End” for jobs; “Stop watching” for watches; “Bring back now” for Later).
+
+An agent’s checks on work it is in the middle of stay under Working in Threads instead of Scheduled: GitHub watches, one-shots due within an hour of the agent’s last activity, and unnamed sub-hourly repeating jobs that have run for less than a day.
+
+### Archive
+
+Archived families are grouped by when they were put away (`Today`, `Yesterday`, `Last 7 days`, then months), showing the first 60 with “Show N more” for the rest. Search filters across the whole archived family (names, tasks, activity, project and repository). The restore button at the end of a row brings the family back (cancelling a held archive if it is still within its undo window).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Focus: something needs the owner
+    [*] --> Threads: nothing does
+    Focus --> Menu: swipe right or button
+    Threads --> Menu: swipe right or button
+    Scheduled --> Menu: swipe right or button
+    Archive --> Menu: swipe right or button
+    Menu --> Threads: choose
+    Menu --> Focus: choose
+    Menu --> Scheduled: choose
+    Menu --> Archive: choose
+    Focus --> Chat: open thread
+    Chat --> Focus: swipe right
+```
+
+Source: `web/places.ts`, `web/menu.tsx`, `web/menu-cloud.ts`, `web/focus.ts`, `web/focus-view.tsx`, `web/card-reply.tsx`, `web/since-asked.ts`, `src/since-asked.ts`, `web/scheduled.ts`, `web/scheduled-view.tsx`, `web/sky.tsx`, `web/sky-motion.ts`, `web/sky-colors.ts`, `web/archive-view.tsx`, `web/main.tsx`, `web/places.css`.
+
+## Edge cases
+
+Without a connection, a Focus card shows whatever of its thread is cached on the device. Every live owned family appears in Threads or Scheduled; `test/sections.test.ts` checks this across combinations of states, schedules, watches and deferrals. An hourly check on an agent’s own work can be both Working in Threads and absent from Scheduled. Families shared by others appear only in Threads. With reduced motion enabled, clouds, card flips and flights stay still.

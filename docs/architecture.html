@@ -748,7 +748,7 @@
         <div class="brand">
           <h1>cloud-agents</h1>
           <span class="subtitle"
-            >Architecture, state transitions and their checks</span
+            >Core topology &amp; statechart (see <a href="guide/README.md" style="color: var(--c-agent)">docs/guide/</a> for full system guide)</span
           >
         </div>
         <div class="controls">
@@ -773,7 +773,7 @@
             <option value="egress-allowlist">2. Sandbox Egress Allowlist + GitHub Auth</option>
             <option value="multi-user">3. Multi-User Member Token → Isolated Control</option>
             <option value="orchestration">4. Parent → Child Agent (wait) + R2 File</option>
-            <option value="mac-runner">5. Cloud Agent → Outbound Mac/Rex Runner</option>
+            <option value="mac-runner">5. Cloud Agent → Paired Local Runner</option>
             <option value="oauth-refresh">6. MCP 401 → Serialized OAuth Refresh</option>
           </select>
         </div>
@@ -1084,19 +1084,19 @@
           w: 220,
           h: 132,
           title: "Cloud Sandbox Container",
-          sub: "Debian, pi-env, /workspace, kb",
-          badge: "standard-2 · persistent",
+          sub: "Debian, pi-env, Chrome, /workspace, kb",
+          badge: "adaptive 2–6 GiB",
           files: ["src/sandbox.ts", "container/Dockerfile", "container-jobs/pack-kb"],
           regions: ["sandbox-life"],
           summary:
-            "Per-agent Linux container spoken to over pi-env stdio. Checkpoints /workspace to R2 tar+zstd + Cloudflare snapshotContainer on idle/stop; streams KB snapshot from R2.",
+            "Per-agent Linux container spoken to over pi-env stdio (optional E2B or Sailbox VMs share the same contract). Checkpoints /workspace to R2 tar+zstd + container snapshots on idle/stop; mounts optional KB squashfs lazily on first kb use.",
           responsibilities: [
             "Serialises starts and destruction. A new tool waits for a departing machine to shut down.",
-            "Restores containerSnapshot when image matches; auto-falls back to R2 archive.",
-            "Intercepts ALL outbound HTTP & HTTPS through stateless Egress.",
-            "Sets enableInternet: false when allowedDomains is configured.",
+            "Sizes adaptively across 16 shapes (2–6 GiB RAM, 9–14 GB disk); restores snapshot or falls back to R2.",
+            "Intercepts ALL outbound HTTP & HTTPS through stateless Egress (E2B/Sailbox tunnel over guestTunnel).",
+            "Hosts Wayland desktop (labwc + Waymote + Chrome), Portals, Chrome profiles, and optional Antigravity CLI.",
           ],
-          security: "No GitHub token, no LLM key, no MCP tokens inside container.",
+          security: "No GitHub token, no LLM key, no MCP tokens inside container (except explicit --env secrets, Chrome profiles, or Antigravity sign-in).",
           checks: {
             files: "specs/SandboxLifecycle.tla · test/sandbox.test.ts",
             description: "Idle deadlines survive restarts. A return during backup interrupts shutdown. Separate tests exercise overlapping saves, snapshot expiry and recovery from R2.",
@@ -1109,19 +1109,19 @@
           y: 374,
           w: 220,
           h: 108,
-          title: "Mac / Rex Outbound Daemon",
-          sub: "wss:// connect, local pi-env + rex",
+          title: "Paired Local Runner Daemon",
+          sub: "wss:// connect, local pi-env",
           badge: "Zero inbound ports",
-          files: ["cli/runner.ts", "scripts/install-mac-runner.sh"],
+          files: ["cli/runner.ts", "src/runner.ts"],
           regions: ["runner-bridge"],
           summary:
-            "Lightweight Node daemon running on your Mac (or LaunchAgent). Opens an outbound WebSocket to Runner DO and spawns native darwin-arm64 pi-env serve per session.",
+            "Lightweight Node daemon running on your Mac or Linux machine. Opens an outbound WebSocket to Runner DO and spawns native pi-env serve per session; optionally shares network for sandbox browsing.",
           responsibilities: [
-            "Zero inbound ports, no SSH, no Tailscale required.",
-            "Detects capabilities (pi-env, rex) and reports presence in hello handshake.",
-            "25s heartbeat + exponential backoff reconnect across laptop sleep/wake.",
+            "Zero inbound ports, no SSH, no VPN required.",
+            "Reports machine presence and optional --share-network capability in the hello handshake.",
+            "Heartbeat + exponential backoff reconnect across laptop sleep/wake.",
           ],
-          security: "Kills local pi-env child immediately when an agent session closes or drops.",
+          security: "Kills local pi-env child immediately when an agent session closes or drops; runs as your local OS user (not a sandbox).",
         },
         {
           id: "egress",
@@ -1158,13 +1158,13 @@
           files: ["src/job.ts", "container-jobs/pack-kb"],
           regions: ["sandbox-life", "orchestration"],
           summary:
-            "Two private R2 buckets: cloud-agents-files (agent send_file artifacts + per-agent workspace.tar.zst backups) and cloud-agents-kb (optional knowledge base snapshot).",
+            "Two private R2 buckets: cloud-agents-files (send_file artifacts, workspace tar+zstd backups, encrypted Chrome profiles, job logs, monthly Sessions archives) and cloud-agents-kb (optional squashfs knowledge base).",
           responsibilities: [
-            "Keys workspace backups under workspaces/<owner>/<agentId>/workspace.tar.zst.",
-            "Keys agent hand-off files under files/<owner>/<fileId>.",
-            "Optional scheduled container job publishes the knowledge base squashfs image.",
+            "Keys workspace backups under workspaces/<owner>/<agentId>/… and hand-off files under files/<owner>/<fileId>.",
+            "Stores PROFILE_KEY-encrypted Chrome profiles, scheduled job logs, and archived transcripts.",
+            "Optional scheduled container job publishes kb-store.sqfs when the knowledge base updates.",
           ],
-          security: "Buckets are private; sandboxes never receive R2 credentials (streamed by Agent DO).",
+          security: "Buckets are private; sandboxes never receive R2 credentials (streamed via Agent DO / Egress).",
         },
         {
           id: "external",
@@ -1174,18 +1174,18 @@
           w: 236,
           h: 88,
           title: "LLMs, GitHub & MCP APIs",
-          sub: "Anthropic, Linear, Notion, Slack...",
+          sub: "Multi-provider LLMs, GitHub, 160+ MCPs",
           badge: "HTTPS upstreams",
-          files: ["src/connectors.ts", "src/connector-policy.ts"],
+          files: ["src/connectors.ts", "src/connector-policy.ts", "src/gmail-sender.ts"],
           regions: ["oauth-refresh"],
           summary:
-            "External SaaS and model endpoints: Anthropic/OpenRouter/OpenCode-Go for inference, GitHub for git/gh, and 6 MCP servers (Linear, Notion, Granola, Monaco, Slack, Superhuman).",
+            "External SaaS and model endpoints: Anthropic, OpenAI Codex, Google Antigravity, xAI, OpenRouter, custom OpenAI/Anthropic endpoints, GitHub, 5 built-in connectors (Linear, Notion, Granola, Monaco, Superhuman), 159+ OAuth MCP directory services (including 8 Google Workspace services), and custom MCP servers.",
           responsibilities: [
-            "Linear, Notion, and Granola allow changes by default; Monaco is read-only.",
-            "Slack is open as the owner.",
-            "Superhuman reads & drafts freely; sends/deletes require approval.",
+            "Linear, Notion, and Granola allow changes by default; Monaco is read-only; Superhuman and directory/custom connectors default to Asks first.",
+            "Optional dedicated Gmail Send button sends approved drafts directly with links preserved.",
+            "Egress pins MCP credentials strictly to each connector's exact origin.",
           ],
-          security: "Superhuman account admin tools are completely stripped from the catalog.",
+          security: "Superhuman account admin tools are stripped; browser requests never receive injected platform credentials.",
         },
       ];
 
@@ -1419,7 +1419,7 @@
         },
         {
           id: "runner-bridge",
-          title: "Outbound Mac/Rex Runner",
+          title: "Paired Local Runner",
           domain: "exec",
           nodes: ["runner-do", "mac-runner", "agent"],
           check: "runner-bridge.test.ts",
@@ -1652,7 +1652,7 @@
           ],
         },
         "mac-runner": {
-          name: "Cloud Agent → Outbound Mac/Rex Runner",
+          name: "Cloud Agent → Paired Local Runner",
           steps: [
             {
               text: "On your Mac, `cloud-agents runner start mac` opens an outbound WSS connection with `rnr_...` token. Runner DO bumps epoch and marks mac online in Control.",
@@ -1669,7 +1669,7 @@
               states: ["rn-session", "ag-running"],
             },
             {
-              text: "The Mac daemon spawns native `pi-env serve` in your local repo with `rex` in PATH and streams framed binary stdio over the tunnel. Revoking or disconnecting fences the epoch and closes all active sessions.",
+              text: "The local runner daemon spawns native `pi-env serve` in your local directory and streams framed binary stdio over the tunnel. Revoking or disconnecting fences the epoch and closes all active sessions.",
               nodes: ["mac-runner", "runner-do", "agent"],
               edges: ["e-mac-runnerdo", "e-agent-runnerdo"],
               regions: ["runner-bridge"],

@@ -4,16 +4,32 @@ Third-Party Notices for cloud-agents Web App
 Original code in cloud-agents is licensed under the MIT License (Copyright (c) 2026 Thomas Mustier).
 Bundled third-party components keep their own licences:
 
-- Niphra Sans / Arabic / Mono fonts (@earendil-works/elanor-fonts): SIL Open Font License 1.1 (OFL-1.1)
-- Elanor Icons (@earendil-works/elanor-icons-react): Apache License 2.0
-- Elanor React (@earendil-works/elanor-react) & Design Tokens (@earendil-works/design-tokens): MIT / ISC
-- Pi libraries (@earendil-works/pi-*): MIT License (Copyright (c) 2026 Earendil Inc.)
+- Niphra / Elanor fonts (@earendil-works/elanor-fonts): SIL Open Font License 1.1 (OFL-1.1).
+  Modified from Commit Mono (Copyright 2023 Commit Mono authors / Eigil Nikolajsen), Atkinson
+  Hyperlegible Next (Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors), Noto
+  Arabic (Copyright 2022 The Noto Project Authors), Niphra Serif (Copyright 2025 Steinberg Media
+  Technologies GmbH, Daniel Benjamin Miller; Copyright 2026 The Niphra Project Authors), and
+  Departure Mono (Copyright 2022-2024 Helena Zhang).
+- Elanor Icons (@earendil-works/elanor-icons-react): Apache License 2.0 (Google Material Symbols)
+- Elanor React (@earendil-works/elanor-react): MIT License (Copyright (c) 2026 Earendil Inc.),
+  except composer/editor/* derived from vercel-labs/ui (Copyright 2026 Vercel, Inc., Apache 2.0)
+- Elanor Markdown (@earendil-works/elanor-markdown): MIT License (Copyright (c) 2026 Earendil Inc.)
+- Elanor Design Tokens (@earendil-works/design-tokens): ISC License (Copyright (c) 2026 Earendil Inc.)
+- Pi libraries (@earendil-works/pi-*, @earendil-works/chord): MIT License
+  (Copyright (c) 2026 Earendil Inc. / Mario Zechner)
 - React & React DOM: MIT License (Copyright Meta Platforms, Inc. and affiliates)
+- PDF.js (pdfjs-dist): Apache License 2.0 (Mozilla Foundation)
+- Mammoth (mammoth): BSD-2-Clause License (Michael Williamson)
+- SheetJS ssf: Apache License 2.0
+- fflate: MIT License (Copyright (c) 2023 Arjun Barrett)
+- Marked (marked): MIT License (Copyright (c) Christopher Jeffrey)
 - pi-roam-voice & pi-roam-computer-use excerpts: MIT License (Copyright (c) 2026 Mario Zechner)
-- Waymote client: MIT License
-- Google Material Symbols: Apache License 2.0
+- howaboua-agent-stuff voice call excerpts: MIT License (Copyright (c) 2026 Igor Warzocha)
+- Waymote client: MIT License (Copyright (c) 2026 Tim Culverhouse)
+- Google Material Symbols: Apache License 2.0 (Copyright Google LLC)
 - LobeHub Lobe Icons: MIT License (Copyright (c) 2023 LobeHub)
 - UsefulSoftwareCo integrations directory: MIT License (Copyright (c) 2026 Rhys Sullivan)
+- Default map tiles: OpenStreetMap contributors, Open Database License (ODbL-1.0)
 
 Third-party service icons and provider logos are trademarks of their respective owners, are not
 covered by the MIT License, and are shown solely to indicate compatibility.

@@ -151,7 +151,7 @@ it("sends one failure per run and recipient, including after a lost acknowledgem
 });
 
 it("discards a superseded failure while a continuation takes over, including for waiters", async () => {
-  const { add, replies, inbox, flush } = fixture();
+  const { add, replies, inbox, rows, flush } = fixture();
   add("a", 1);
   add("b", 1, { task_id: "10", signal_key: "b" });
   replies.settlement.mockResolvedValueOnce("failure:2");
@@ -163,7 +163,7 @@ it("discards a superseded failure while a continuation takes over, including for
     reason: "aborted",
   }));
   replies.current.mockReturnValue(false);
-  await flush();
+  expect(await flush()).toBe(true);
   expect(inbox.size).toBe(0);
   expect(replies.signal).not.toHaveBeenCalled();
   replies.current.mockReturnValue(true);
@@ -177,6 +177,55 @@ it("discards a superseded failure while a continuation takes over, including for
     "b",
     expect.objectContaining({ status: "done" }),
   );
+  expect(rows.size).toBe(0);
+});
+
+it("conforms to AgentOrchestration when Retry Now supersedes an undelivered failure", async () => {
+  for (const wait of [false, true]) {
+    const { add, replies, rows, inbox, flush } = fixture();
+    const trace: Array<Observation> = [];
+    const observe = (action: string, params: Array<unknown>, retry?: boolean) => {
+      trace.push({
+        action,
+        ...(params.length > 0 && { params }),
+        state: {
+          pending: rows.size,
+          signals: replies.signal.mock.calls.length,
+          messages: inbox.size,
+          ...(retry !== undefined && { retry }),
+        },
+      });
+    };
+    add("task:kid", 1, wait ? { task_id: "10", signal_key: "task:kid" } : {});
+    observe("Start", [wait]);
+    if (!wait) {
+      add("msg:p:1", 1);
+      observe("Steer", []);
+    }
+    replies.settlement.mockResolvedValue("failure:1");
+    replies.wait.mockImplementation(async (operationId) => ({
+      childId: "kid",
+      childName: "Bo",
+      operationId,
+      status: "unanswered",
+      reason: "model_error",
+    }));
+    observe("Settle", ["model_error"]);
+    replies.current.mockReturnValue(false);
+    observe("Continue", [], await flush());
+    replies.current.mockReturnValue(true);
+    replies.settlement.mockResolvedValue("answer:2");
+    replies.wait.mockImplementation(async (operationId) => ({
+      childId: "kid",
+      childName: "Bo",
+      operationId,
+      status: "done",
+      text: "Recovered",
+    }));
+    observe("Settle", ["done"]);
+    observe("Deliver", [true], await flush());
+    assertConforms("AgentOrchestration", trace);
+  }
 });
 
 it("retries timeouts and a lost acknowledgement without waking the recipient twice", async () => {

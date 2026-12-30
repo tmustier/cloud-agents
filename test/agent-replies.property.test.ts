@@ -21,6 +21,10 @@ function child() {
   const signals = new Map<string, ChildResultPayload>();
   const threads: Array<{ channel: string; thread: string; ids: Array<string> }> = [];
   const send = replyQueue();
+  let currentFlag = true;
+  function setCurrent(isCurrent: boolean) {
+    currentFlag = isCurrent;
+  }
   function add(
     id: string,
     parent: string,
@@ -66,7 +70,7 @@ function child() {
         outstanding: () => [...rows.values()],
         wait: async (id) => answers.get(id),
         settlement: async (id) => settlements.get(id),
-        current: () => true,
+        current: () => currentFlag,
         message: async (parent, id, text) =>
           deliver(() => {
             const key = `${parent}/${id}`;
@@ -85,18 +89,20 @@ function child() {
       pending,
     );
   }
-  return { add, flush, rows, messages, signals, threads };
+  return { add, flush, setCurrent, rows, messages, signals, threads };
 }
 
-it("reaches its parent once across failures, lost acknowledgements and a steer, as in AgentOrchestration", async () => {
+it("reaches its parent once across failures, lost acknowledgements, continuations and a steer, as in AgentOrchestration", async () => {
   await fc.assert(
     fc.asyncProperty(
       fc.boolean(),
       fc.boolean(),
       result,
+      fc.boolean(),
+      fc.constantFrom("done" as const, "aborted" as const, "model_error" as const),
       fc.array(fault),
-      async (wait, steer, end, losses) => {
-        const { add, flush, rows, signals, messages } = child();
+      async (wait, steer, end, retryNow, afterRetry, losses) => {
+        const { add, flush, setCurrent, rows, signals, messages } = child();
         const trace: Array<Observation> = [];
         const observe = (action: string, params: Array<unknown>, retry?: boolean) => {
           const replies = [...messages.values()];
@@ -116,13 +122,25 @@ it("reaches its parent once across failures, lost acknowledgements and a steer, 
             },
           });
         };
-        add("task:child", "parent", wait, end === "withdrawn" ? "aborted" : end, 1);
+        const firstEnd = end === "withdrawn" && (wait || !steer) ? "aborted" : end;
+        add("task:child", "parent", wait, firstEnd === "withdrawn" ? "aborted" : firstEnd, 1);
         observe("Start", [wait]);
         if (!wait && steer) {
-          add("msg:parent:1", "parent", false, end, 1);
+          add("msg:parent:1", "parent", false, firstEnd, 1);
           observe("Steer", []);
         }
-        observe("Settle", [end === "withdrawn" && rows.size === 1 ? "aborted" : end]);
+        observe("Settle", [firstEnd]);
+        if (retryNow && (firstEnd === "aborted" || firstEnd === "model_error")) {
+          setCurrent(false);
+          const retry = await flush([]);
+          observe("Continue", [], retry);
+          setCurrent(true);
+          add("task:child", "parent", wait, afterRetry, 2);
+          if (!wait && steer) {
+            add("msg:parent:1", "parent", false, afterRetry, 2);
+          }
+          observe("Settle", [afterRetry]);
+        }
         const attempts = [...losses, "none", "none"] as const;
         for (const loss of attempts) {
           if (rows.size === 0) {
