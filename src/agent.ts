@@ -1,3 +1,4 @@
+import { startAgent } from "./start-agent";
 import { SailboxMachine } from "./sailbox-machine";
 import type { RemoteLease } from "./remote-machine";
 import { E2bMachine } from "./e2b-machine";
@@ -381,6 +382,8 @@ const LAST_ENTRIES = 10;
 const MAX_TOLD_INPUTS = 50;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// Pi Roam's own idle time for a session worker (`IDLE_MS`), for a Pi that names none.
+const PI_IDLE_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
 const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
@@ -3216,7 +3219,7 @@ export class Agent extends DurableObject<Env> {
           const replyTo: ReplyTarget = wait
             ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
             : { agentId: self };
-          await exports.Agent.getByName(record.id).start(record, replyTo, first);
+          await startAgent(record, replyTo, first);
           if (wait) {
             const state = await api.readSignal(ChildResult, requestId, context);
             if (state !== undefined) {
@@ -3915,7 +3918,7 @@ export class Agent extends DurableObject<Env> {
             if (targetId === self) {
               continue;
             }
-            await exports.Agent.getByName(targetId).stop(self);
+            await exports.Agent.getByName(targetId).stop(self, owner);
             stopped.push(targetId);
           }
           return {
@@ -4344,7 +4347,7 @@ export class Agent extends DurableObject<Env> {
       if (first.usesSandboxSettings) {
         this.ctx.storage.kv.put("usesSandboxSettings", true);
       }
-      await this.ctx.storage.put("record", record);
+      this.ctx.storage.kv.put("record", record);
       this.#takeProject(first.project);
     }
     this.#ownerCache = activeRecord.owner;
@@ -5074,8 +5077,20 @@ export class Agent extends DurableObject<Env> {
     return changed;
   }
 
-  async stop(by: string): Promise<string | undefined> {
+  async stop(by: string, owner = by): Promise<string | undefined> {
     const warning = await this.#settleInOrder(async () => {
+      if (!this.ctx.storage.kv.get("record")) {
+        await this.#controlFor(owner).reportAgentState(owner, this.#selfId(), {
+          status: "stopped",
+          sandbox: false,
+          pendingApprovals: 0,
+          usageInput: 0,
+          usageOutput: 0,
+          usageCost: 0,
+          updatedAt: 0,
+        });
+        return undefined;
+      }
       this.ctx.storage.kv.put("stopped", true);
       await this.#abortRun(by);
       await this.#runnerTarget?.stop();
@@ -5132,7 +5147,10 @@ export class Agent extends DurableObject<Env> {
     const { pathname, searchParams } = url;
     switch (pathname) {
       case "/pi":
-        return this.#connectPi(searchParams.get("session") ?? this.#selfId());
+        return this.#connectPi(
+          searchParams.get("session") ?? this.#selfId(),
+          Number(searchParams.get("idle") ?? PI_IDLE_MS),
+        );
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       case "/desktop/stream":
@@ -5144,8 +5162,11 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  /** One Pi at a time: a new connection replaces the last one. */
-  async #connectPi(session: string): Promise<Response> {
+  /**
+   * One Pi at a time: a new connection replaces the last one. It closes once nothing of Pi's has used it and the agent
+   * has not worked for `idleMs`, as Pi's own session workers stop; Pi connects again when it next needs the session.
+   */
+  async #connectPi(session: string, idleMs: number): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
     await this.#learnProviders();
@@ -5156,6 +5177,7 @@ export class Agent extends DurableObject<Env> {
     await previous?.close();
     const connection = await connectSession(session, server, {
       durable,
+      idleMs,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),

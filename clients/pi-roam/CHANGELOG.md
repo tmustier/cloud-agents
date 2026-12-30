@@ -10,6 +10,10 @@
 
 ### Changed
 
+- Pi stays connected to a cloud agent only while its session is open, the agent works or waits for a yes, and for
+  five minutes after, as with Pi's own sessions. It no longer holds a connection to every listed agent, which kept each
+  awake on Cloudflare and billed. An agent that worked elsewhere is looked at once on the next refresh, so Pi's list
+  shows when it last worked. Needs the Worker from the same commit or later.
 - On a phone, the Desktop clicks where you tap and asks for the keyboard on recognised Chrome text fields.
   Paste sends text directly, without putting it on the sandbox clipboard.
 - News that ends a watch on GitHub says what happened, and no longer "You are no longer watching it", which was meant

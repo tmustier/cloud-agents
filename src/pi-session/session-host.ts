@@ -42,6 +42,7 @@ import type { MentionExpanderEntry } from "@earendil-works/pi-roam/v1/worker/men
 import { fileMentionWorker } from "pi-roam-plugins/files/file-expansion.ts";
 import { serveShownThings } from "pi-roam-plugins/harness/shown-things.ts";
 import { serveExpansion } from "pi-roam-plugins/mentions/expansion.ts";
+import idleStop from "pi-roam-plugins/runner/worker.ts";
 import { serveMentions } from "pi-roam-plugins/mentions/mentions-object.ts";
 import { partyExpander } from "pi-roam-plugins/mentions/party.ts";
 import { workspaceExpander } from "pi-roam-plugins/mentions/workspace.ts";
@@ -64,6 +65,8 @@ const MENTIONS_MS = 60_000;
 
 export type SessionSource = {
   readonly durable: Harness;
+  /** How long the connection stays open once nothing of Pi's uses it and the agent does not work. */
+  readonly idleMs: number;
   /** Whether the agent has a provider of this name, so its models can run here. */
   readonly hasProvider: (provider: string) => boolean;
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
@@ -129,6 +132,7 @@ export async function connectSession(
       { name: "pi.harness", facet: harnessFacet(session, host, source) },
       { name: "pi.sessions", facet: sessionsFacet },
       { name: "pi.mentions", facet: mentionsFacet },
+      { name: "pi.runner", facet: idleStop },
     ],
     BACKGROUND_CONTEXT,
   );
@@ -169,9 +173,11 @@ const mentionsFacet = defineFacet((host, self) => {
 function harnessFacet(session: SessionId, host: Host<PiRoamPrincipal>, source: SessionSource) {
   return defineFacet((facet) => {
     facet.serve(WorkerRuntime, {
-      compose: () => runtimeOf(session, host),
+      compose: () => runtimeOf(session, host, source.idleMs),
     });
-    facet.serve(WorkerBusy, { compose: () => 0 });
+    facet.serve(WorkerBusy, {
+      compose: (table) => table.reduce((sum, { value }) => sum + value, 0),
+    });
     facet.serve(SessionSettings, { compose: (table) => table[0]?.value ?? null });
     facet.serve(HeldThings, { compose: () => null });
     facet.serve(SessionHarness, { compose: (table) => table[0]?.value });
@@ -180,7 +186,7 @@ function harnessFacet(session: SessionId, host: Host<PiRoamPrincipal>, source: S
   });
 }
 
-function runtimeOf(session: SessionId, host: Host<PiRoamPrincipal>): WorkerRuntime {
+function runtimeOf(session: SessionId, host: Host<PiRoamPrincipal>, idleMs: number): WorkerRuntime {
   let ending = false;
   const steps = new Set<(context: Context) => Promise<void>>();
   const close = () => void host.close(BACKGROUND_CONTEXT);
@@ -194,7 +200,7 @@ function runtimeOf(session: SessionId, host: Host<PiRoamPrincipal>): WorkerRunti
       throw new Error("a cloud session fits images in its own agent");
     },
     dir: "/",
-    idleMs: Number.MAX_SAFE_INTEGER,
+    idleMs,
     codemode: { worker: undefined },
     close,
     end: () => {
@@ -234,6 +240,11 @@ function contributeHarness(
   const wake = durable.wake();
   const active = self.writable(wake.active);
   const deadline = self.writable<Deadline>(deadlineOf(wake));
+  // Unlike a worker on Pi's machine, the agent wakes itself at its deadline: only its work keeps Pi connected.
+  self.contribute(
+    WorkerBusy,
+    self.derive([active], ([now]) => (now ? 1 : 0)),
+  );
   const given = self.get(AgentThings, { session }).things;
   const changes = self.writable(0);
   self.open(
