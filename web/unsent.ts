@@ -80,8 +80,13 @@ function put(name: string, value: string | null): void {
       localStorage.setItem(name, value);
     } catch {
       setInTab(name, value);
+      if (!inMemory.has(name)) {
+        localStorage.removeItem(name);
+      }
+      return;
     }
   }
+  setInTab(name, null);
 }
 
 export function putDraft(name: string, json: string | undefined): void {
@@ -116,7 +121,7 @@ export function unsentOf<T>(kind: string): Map<string, T> {
     if (!name.startsWith(prefix)) {
       continue;
     }
-    const json = localStorage.getItem(name) ?? inTab(name);
+    const json = inTab(name) ?? localStorage.getItem(name);
     if (json !== null) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `putUnsent` writes these names.
       found.set(name.slice(prefix.length), JSON.parse(json) as T);
