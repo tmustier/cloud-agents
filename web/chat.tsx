@@ -1485,7 +1485,8 @@ export function Chat({
             {narrow ? (
               <button
                 type="button"
-                className="icon ring"
+                className={action.pending ? "icon" : "icon ring"}
+                aria-busy={action.pending || undefined}
                 data-low={subscription === undefined ? undefined : lowOf(subscription.left)}
                 aria-label="More"
                 aria-description={[
@@ -1500,8 +1501,14 @@ export function Chat({
                 aria-expanded={showMore}
                 onClick={() => setShowMore(true)}
               >
-                {subscription !== undefined && <Arc left={subscription.left} />}
-                <MoreIcon />
+                {action.pending ? (
+                  <BusyCloud />
+                ) : (
+                  <>
+                    {subscription !== undefined && <Arc left={subscription.left} />}
+                    <MoreIcon />
+                  </>
+                )}
               </button>
             ) : (
               <Menu pending={action.pending} items={items} act={act} />
