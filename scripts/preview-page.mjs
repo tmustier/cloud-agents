@@ -6,9 +6,10 @@
 // PREVIEW_RECORDS=.wrangler/recorded.jsonl has the page record what happens in it, as Settings can switch on, and keeps each event as a line of that file.
 // PREVIEW_SIGN_IN=1 shows the service's page for a sign-in that comes back too, as from Android's home screen.
 // PREVIEW_MANY=900 fills the list up to that many agents, of which 34 are at work and change each time it is read, and adds "A long chat", whose every message is answered at length, bit by bit.
+// PREVIEW_IPHONE=1 has Chrome do what only an iPhone does with its keyboard and a finger: test/ui/iphone.js.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -54,6 +55,15 @@ execFileSync(
     stdio: "inherit",
   },
 );
+
+if (process.env.PREVIEW_IPHONE !== undefined) {
+  const index = join(folder, "index.html");
+  const phone = readFileSync(join(root, "test/ui/iphone.js"), "utf8");
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace("<head>", () => `<head><script>${phone}</script>`),
+  );
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -290,6 +300,28 @@ const agents = [
             header: "Authorization: Bearer {secret}",
           },
           link: "https://console.limrun.com/keys",
+        },
+      },
+    ],
+  }),
+  agent("fill", "Library loans", 3 * MINUTE, {
+    unread: true,
+    needsYou: "question",
+    activity: "Asks you to sign in to the library",
+    replies: [],
+    asks: [
+      {
+        id: "library",
+        question: "Sign in to the library as ada@example.com?",
+        why: "It wants your password, which I don't have.",
+        options: [],
+        shows: drawn("library-sign-in", "sign-in.svg"),
+        fill: {
+          site: "library.example.com",
+          fields: [
+            { label: "Letters in the picture", kind: "text", value: "rodimet" },
+            { label: "Password", kind: "password" },
+          ],
         },
       },
     ],
@@ -948,6 +980,14 @@ const PREVIEW_FILES = new Map([
         )
         .join(""),
     ),
+  ],
+  [
+    "library-sign-in",
+    {
+      name: "Sign-in.svg",
+      type: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 330" font-family="sans-serif" font-size="22" fill="#223"><path fill="#fff" d="M0 0h700v330H0z"/><path fill="#e8eaf0" d="M0 0h700v44H0z"/><text x="20" y="30">library.example.com</text><text x="40" y="98" font-size="30" font-weight="700">Welcome back</text><g font-family="serif" font-style="italic" font-size="44" fill="#356"><text x="44" y="160" rotate="8 -6 9 -9 5 -5 8" letter-spacing="9">rodimet</text></g><g fill="none" stroke="#99a" stroke-width="2"><rect x="300" y="120" width="360" height="52" rx="8"/><rect x="40" y="226" width="620" height="60" rx="8"/></g><path stroke="#356" stroke-width="2" d="M40 150l210-14"/><text x="40" y="212">Password</text></svg>`,
+    },
   ],
   [
     "forecast-line",
@@ -2509,6 +2549,7 @@ const READS = {
   },
 };
 const WRITES = {
+  given: () => {},
   skip: (one, { ids }) => {
     if (!one.asks?.length) {
       return;

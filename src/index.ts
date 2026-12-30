@@ -58,6 +58,7 @@ import { isMessageSource } from "./protocol";
 import type { AgentFiles, SentFile } from "./changes";
 import { isPurpose } from "./keep-secret";
 import { answerSecrets } from "./secrets-api";
+import { parseGiven } from "./fill-ask";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
   answerPortal,
@@ -1703,6 +1704,26 @@ async function answerApi(
         );
       }
       const agent = exports.Agent.getByName(id);
+      if (request.method === "POST" && action === "given") {
+        let given;
+        try {
+          given = parseGiven(await readOptionalJsonObject(request));
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        try {
+          await control.giveOnce(id, given);
+        } catch (error) {
+          const why = formatError(error);
+          return json(
+            {
+              error: `Nothing was handed over: ${why}. After an update, try again in a few minutes.`,
+            },
+            503,
+          );
+        }
+        return json({ ok: true });
+      }
       if (request.method === "POST" && action === "sharing") {
         const sharing = parseSharing((await readOptionalJsonObject(request))["sharing"]);
         if (sharing === undefined) {

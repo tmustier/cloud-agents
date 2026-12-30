@@ -1,4 +1,5 @@
 import { isIPhoneOrIPad } from "./home-screen.tsx";
+import { DRAG_SURFACE } from "./haptics.ts";
 import { roomAbove } from "./keyboard-room.ts";
 import { elementOf } from "./swipe.ts";
 
@@ -127,6 +128,58 @@ export function focusInPlace(): void {
   }
 }
 
+/** Whether a finger on `target` has something else than the page to move that way. */
+function movesOwn(target: Element, isSideways: boolean): boolean {
+  // Its ticks end with a move that the page takes from it.
+  if (target.closest(DRAG_SURFACE) !== null && isSideways) {
+    return true;
+  }
+  for (let up: Element | null = target; up !== null && up !== root; up = up.parentElement) {
+    const { overflowX, overflowY, touchAction } = getComputedStyle(up);
+    if (touchAction === "none") {
+      return true;
+    }
+    const [overflow, room] = isSideways
+      ? [overflowX, up.scrollWidth - up.clientWidth]
+      : [overflowY, up.scrollHeight - up.clientHeight];
+    if (room >= 1 && (overflow === "auto" || overflow === "scroll")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A finger moves the part that shows of a page that was pinched larger. */
+const isZoomed = () => (window.visualViewport?.scale ?? 1) > 1;
+
+/** Where a finger landed, and whether the page keeps still under it once it is clear which way it goes. */
+let finger: { x: number; y: number; isHeld?: boolean } | undefined;
+
+function land({ touches }: TouchEvent): void {
+  const [touch] = touches;
+  finger =
+    touch === undefined || touches.length > 1 ? undefined : { x: touch.clientX, y: touch.clientY };
+}
+
+/**
+ * Has a finger scroll what it is on, and never the page as a whole. With a keyboard over the page iOS lets a finger push
+ * all of it, and it goes on for a second after the finger has let go. Scrolling back meanwhile doesn't end that: the
+ * page shakes between the two.
+ */
+function holdStill(event: TouchEvent): void {
+  const [touch] = event.touches;
+  const target = elementOf(event.target);
+  if (finger === undefined || touch === undefined || target === null || isZoomed()) {
+    return;
+  }
+  const across = Math.abs(touch.clientX - finger.x);
+  const down = Math.abs(touch.clientY - finger.y);
+  finger.isHeld ??= !movesOwn(target, across > down);
+  if (finger.isHeld && event.cancelable) {
+    event.preventDefault();
+  }
+}
+
 /** Keeps the page above a phone's keyboard, as far as `roomAbove` believes what iOS says of it. */
 export function followKeyboard(viewport: VisualViewport): void {
   /** What was left above a keyboard that was open as the app was put away: iOS opens it again once the app is back. */
@@ -173,6 +226,12 @@ export function followKeyboard(viewport: VisualViewport): void {
   };
   const fit = () => {
     const height = room();
+    // From the caret on, as a finger can be on its way when the keyboard comes.
+    if (height !== undefined || document.activeElement?.matches(WRITTEN) === true) {
+      document.addEventListener("touchmove", holdStill, { passive: false });
+    } else {
+      document.removeEventListener("touchmove", holdStill);
+    }
     const wanted = height === undefined ? "" : `${height}px`;
     if (root.style.getPropertyValue("--page-height") !== wanted) {
       root.style.setProperty("--page-height", wanted);
@@ -226,6 +285,7 @@ export function followKeyboard(viewport: VisualViewport): void {
     }
     follow();
   };
+  document.addEventListener("touchstart", land, { passive: true });
   const turn = () => {
     sessionStorage.setItem(TURNED, "1");
     follow();

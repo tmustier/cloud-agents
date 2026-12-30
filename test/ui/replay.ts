@@ -2,6 +2,7 @@ import type { Tree } from "@antithesishq/bombadil/actions";
 import { actions, extract, registerCustomAction } from "@antithesishq/bombadil/browser";
 import type { ActionTemplate } from "@antithesishq/bombadil/browser";
 import { useThePage } from "./page.rules.ts";
+import { isFingerPress } from "./press.ts";
 
 function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefined {
   if ("branches" in tree) {
@@ -29,11 +30,7 @@ function find(tree: Tree<ActionTemplate>, step: string): ActionTemplate | undefi
 export function replay(steps: ReadonlyArray<string>) {
   const pressed = extract(({ lastAction, window }) => ({
     back: lastAction === "Back",
-    finger:
-      lastAction !== null &&
-      typeof lastAction === "object" &&
-      "Custom" in lastAction &&
-      lastAction.Custom.name === "FingerPress",
+    finger: isFingerPress(lastAction),
     landed: window.lastPress !== undefined,
     documentStarted: window.performance.timeOrigin,
   }));

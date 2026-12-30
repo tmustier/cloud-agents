@@ -283,6 +283,8 @@ function useThrow(cloud: RefObject<HTMLElement | null>): void {
     const resized = new ResizeObserver(follow);
     resized.observe(room);
     resized.observe(box);
+    // The card gets more lines once what it offers has loaded.
+    resized.observe(place);
     return () => resized.disconnect();
   }, [cloud, isStill]);
 }

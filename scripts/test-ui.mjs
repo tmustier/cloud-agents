@@ -28,12 +28,15 @@ if (reproduce !== undefined && press.length > 0) {
 const seconds = reproduce === undefined ? (positionals.shift() ?? "120") : undefined;
 const [width = "402", height = "780"] = positionals;
 const LAST_ACTIONS = 6;
+/** Below this width the page is laid out for a phone, as in web/page.css. */
+const NARROW = 860;
 const run = mkdtempSync(join(tmpdir(), "test-ui-"));
 const trace = join(run, "trace.bin");
 const started = performance.now();
 
 const page = spawn(process.execPath, [join(root, "scripts/preview-page.mjs"), "0"], {
   cwd: root,
+  env: { ...process.env, ...(Number(width) < NARROW && { PREVIEW_IPHONE: "1" }) },
   stdio: ["ignore", "pipe", "inherit"],
 });
 process.on("exit", () => page.kill());
