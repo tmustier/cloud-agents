@@ -19,7 +19,12 @@ approve cloud agents.
   the session does the same to its agent and children. A busy family stays in the list. Deleting a session only removes
   the Pi copy; its agent can appear again on the next refresh. Agents that run on one of your own machines through
   a runner are not listed.
-- **Under a cloud session's message box:** tool calls with a deadline to approve or refuse, an optional reason for
+- **In Pi's Inbox:** what a cloud agent asks you and the calls that wait for your yes, as requests of its session.
+  Answer there, in the chat, or from any plugin that draws Pi's requests; one settled on the web page or in Slack
+  leaves the list. A session whose agent waits for you has its cloud coloured.
+- **In the chat:** cards for the agent's questions (answered in place), its plan, where its topics stand, the files
+  it sent (pictures and recordings shown, web pages live), the agents it started and what it scheduled.
+- **Under a cloud session's message box:** likely replies to what the agent said last, tool calls with a deadline to approve or refuse, an optional reason for
   refusing, what the agent waits for on GitHub or Cloudflare, and its schedules. Email cards show the recipients,
   subject, message and attachments. If the recipient list or text is missing, open the linked chat instead of
   approving in Pi. Press a schedule for its script,
@@ -28,8 +33,9 @@ approve cloud agents.
 - **For agents** (`tmustier__cloud__connection`, behind code mode): a session's agents on this device or another of
   Pi's machines list the cloud agents with what each needs, start one on a task, message it, wait for its answer and
   stop it. Approving a cloud agent's gated call stays a person's.
-- **For other plugins** (`tmustier-cloud/contract`): the agents with what each needs from its owner, the approvals,
-  the session that shows each agent, and the calls that start, message and stop agents. A plugin of your own can
+- **For other plugins** (`tmustier-cloud/contract`): the agents with what each needs from its owner, their open
+  questions, plans and topics, the approvals, the session that shows each agent, and the calls that start, message,
+  answer and stop agents. What waits for a person is also there without this plugin's pages, as Pi's own requests. A plugin of your own can
   draw them anywhere in Pi; [docs/extending.md](docs/extending.md) says how, with a whole example.
 
 ## Who may do what
@@ -37,7 +43,7 @@ approve cloud agents.
 | Role at the connection | Can |
 | --- | --- |
 | Viewer | see agents and approvals; refresh |
-| Participant | also start, message and stop agents, decide approvals, end watches and schedules, and use the desktop |
+| Participant | also start, message and stop agents, answer questions, decide approvals, end watches and schedules, and use the desktop |
 | Admin (people) | also set the Worker address and token |
 
 A session's agents have the role their session gives them here, a Participant's at most. Their tools start, message
@@ -57,7 +63,7 @@ and stop agents; none decides an approval.
 ```sh
 npm run check   # tsc, Biome, pi-roam plugin check
 npm test        # the connection against a stand-in Worker and vault; the agents' tools on a real Pi server
-npm run test:page # approval and Undo controls in Chrome
+npm run test:page # approvals, Undo, the question form and likely replies in Chrome
 pi-roam apply   # load a change into the running Pi
 ```
 

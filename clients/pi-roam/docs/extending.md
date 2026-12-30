@@ -29,6 +29,9 @@ import it, a whole example, and what can't be done yet. Read this before changin
 | `wait({ agent, operation })` | waits about 15 seconds; answers `{ status, text?, reason? }` (`Outcome`) | Run agents |
 | `abort({ agent })` | stops the run under way | Run agents |
 | `stop({ agent, tree? })` | stops the agent, its sandbox, schedules and watches | Run agents |
+| `answer({ agent, answers })` | answers open questions (a row's `asks`), each `{ id, text }`; answers `{ operation }` | Run agents |
+| `skip({ agent, ids })` | closes open questions without an answer | Run agents |
+| `fileUrl({ workspace, agent, id, as? })` | an address at this Pi, for an hour, of a file the agent sent (the `fileId` of `send_file`); `as: "page"` frames a web page as a conversation shows it | Run agents |
 | `seen({ agent, through })` | marks it read up to entry `through` (a row's `saidThrough`); 0 marks it unread | Run agents |
 | `restore({ agent })` | restores an archived agent; answers `{ session }` | Run agents |
 | `unwatch`, `unschedule`, `decide`, `agentOf`, `desktop` | what the plugin's own parts use | Run agents |
@@ -44,6 +47,9 @@ A row of `agents`:
 | `activity` | what it does now, or one line on how its last run ended |
 | `needsYou` | `question`, `failure` or `approval`; absent when it needs nothing from its owner |
 | `replies` | up to three answers its owner is likely to give to its question |
+| `asks` | its open questions: `{ id, question, why?, options: [{ label, about?, effect? }], pick?, form? }`; `form` (`secret`, `connect`, `fill`) marks one that only the web page's card can answer |
+| `plan` | `{ steps, done }`: what it is doing, the first `done` steps finished |
+| `topics` | `{ list: [{ title, state, note? }], at }`: what its conversation is about; `state` is `yours`, `open`, `later` or `done` |
 | `unread`, `saidThrough` | its last run ended after its owner last looked; that run's newest entry |
 | `pendingApprovals` | how many of its tool calls wait for a yes |
 | `repo` | the GitHub repository it started in, `owner/name` |
@@ -56,6 +62,39 @@ A row of `agents`:
 
 An archived agent has `archivedAt` and usually no session. An agent on a runner has none either. The list is the connected
 owner’s agents. The plugin does not request agents shared with that owner by other members.
+
+## What waits for a person: Pi's own requests
+
+A question a cloud agent asks (`ask_owner`) and a tool call that waits for a yes are **requests of the Pi session that
+shows the agent**, raised by this plugin's server. So everything in Pi that knows requests has them, with no part of
+this plugin on the page: the Inbox and its count, `RequestInbox.actionablePage`, `SessionRequests`, `useRequest`, and
+any plugin that builds a list of what waits from those, as an inbox sidebar does.
+
+| Request type | Input | Answer |
+| --- | --- | --- |
+| `tmustier.cloud.question` (`QuestionRequest`) | `{ agent, id, question, options, pick? }`; the reason is the request's `why` | `{ text }`: an option's label, or other words. A decline skips the question. |
+| `tmustier.cloud.approval` (`ApprovalRequest`) | `{ agent, key, task, tool, arguments, createdAt, until }`; `arguments` is JSON | `{ allow, reason? }`. A decline refuses the call, with its `why` as the reason. |
+
+Import them from `tmustier-cloud/requests`. A Participant of the session can answer.
+
+- **Answering one tells the Worker**, through its own routes: at once while a page of Pi is open, and with the
+  server's next read of the lists otherwise, a minute at most. Nothing else needs calling.
+- **Settled elsewhere** (the web page, Slack, the command line): Pi lets only a person close a request, so an open
+  page of theirs declines it with the reason `SETTLED_ELSEWHERE`, which tells the Worker nothing. Until a page is
+  open, such a request stays in the list; answering it then is refused by the Worker and changes nothing.
+- **Not raised:** questions with a `form`, and the questions and calls of an agent that no Pi session shows
+  (an archived one, one on a runner, one started elsewhere in the last two minutes).
+- **Your own look for one:** in a part of your own, `useRequest(request)` (`/v1/web`) gives its input, how it
+  stands, and `renderForm()`; a held `Request` answers and declines (`held.can.respond`). This plugin's forms,
+  which Pi's Inbox, sheet and cards use, are in `request-forms.tsx`.
+- **Pi's row facts are not touched.** A session's `attention` is Pi's own (`working`, `failed`, `none`), written by
+  its sessions plugin after each report; a `needs-you` written beside it would be overwritten. Derive "waits for me"
+  from the requests instead.
+
+What the default look adds on top, each a registration another plugin can make first or leave out by not drawing the
+slot: cards for the agents' tools in the transcript (`toolCard`: `ask_owner`, `plan`, `where_it_stands`,
+`send_file`, `agent_start`, `schedule`, `alert_owner`; `tool-cards.tsx`), likely replies as chips under the message
+box (`reply-chips.tsx`), and the cloud before a session's name, coloured while its agent waits for the reader.
 
 ## A plugin of your own
 
@@ -245,7 +284,8 @@ const { agent, operation } = await tools.tmustier__cloud__connection__start({
 return await tools.tmustier__cloud__connection__wait({ connection, agent, operation });
 ```
 
-There is no tool to approve a cloud agent's gated call: that stays a person's, under the agent's message box.
+There is no tool to approve a cloud agent's gated call or to answer its questions: those are requests for people
+(above), answered in Pi's Inbox, in the chat or under the agent's message box.
 
 ## What can't be done yet
 
@@ -253,6 +293,9 @@ There is no tool to approve a cloud agent's gated call: that stays a person's, u
   tools above. Its worker runs in the cloud and serves only the session, its transcript and mentions.
 - **Cloud sessions' rows can't be styled through `CodingRailRows`**, which decides by kind, and theirs is Pi's own
   session kind. This plugin marks them with a style sheet (`cloud-mark.ts`).
+- **A file an agent sent shows only from this Pi's address** (`fileUrl`): Pi's page loads no frame, picture or
+  recording from elsewhere, and a frame filled from text runs no script there. Files over 50 MB are not served.
+- **Reading an agent on the phone does not mark its session read in Pi.** Reading it in Pi does tell the Worker.
 - **All of this works only while this Pi runs.** The agents work on without it; the web page shows them then.
 
 ## Changing this plugin

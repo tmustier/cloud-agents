@@ -11,38 +11,63 @@ import {
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
 import { Approvals } from "./approvals.tsx";
-import { ConnectionKind } from "./contract.ts";
+import { type AgentRow, ConnectionKind } from "./contract.ts";
 import { useFreshList } from "./fresh-list.ts";
 import { type Cloud, InCloud } from "./in-cloud.tsx";
 import { messages } from "./messages.ts";
+import { ReplyChips } from "./reply-chips.tsx";
 import type { ScheduleRow } from "./schedule-label.ts";
 import styles from "./watch-chips.module.css";
 import { isRunnerWatch, watchLabel } from "./watch-label.ts";
 
 const READ = ["agents", "approvals", "url"] as const;
 
-/** What a cloud session's agent waits for, under its message box: approvals, news and schedules. */
-export function WaitsBelow({ where }: ComposerButtonProps) {
+/** Under a cloud session's message box: the calls that wait for a yes, likely replies, and what its agent waits for. */
+export function WaitsBelow({ where, insert, focus }: ComposerButtonProps) {
 	if (where.session === undefined) return null;
 	return (
 		<InCloud key={where.session} session={where.session} otherwise={() => null}>
-			{(cloud) => <OfAgent {...cloud} />}
+			{(cloud) => <OfAgent {...cloud} insert={insert} focus={focus} />}
 		</InCloud>
 	);
 }
 
-function OfAgent({ agent, pi, thing, use }: Cloud) {
+function OfAgent({ agent, pi, thing, use, insert, focus }: Cloud & Pick<ComposerButtonProps, "insert" | "focus">) {
 	const hold = useThing(ConnectionKind, pi, thing, READ);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	useFreshList(held?.can.read, true);
 	const row = held?.data.agents.find((one) => one.id === agent);
+	useSeen(use, agent, row);
 	const approvals = held?.data.approvals.filter((one) => one.agentId === agent) ?? [];
 	return (
 		<>
 			{approvals.length > 0 && <Approvals use={use} approvals={approvals} url={held?.data.url} />}
+			<ReplyChips agent={agent} row={row} use={use} insert={insert} focus={focus} />
 			<WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />
 		</>
 	);
+}
+
+/**
+ * Tells the Worker that its owner has read what the agent said last, once a page they look at shows the session: the
+ * Worker then stops calling them to it elsewhere.
+ */
+export function useSeen(
+	use: Pick<Cloud["use"], "seen">,
+	agent: string,
+	row: Pick<AgentRow, "unread" | "saidThrough"> | undefined,
+) {
+	const { overlap } = useAction();
+	const through = row?.unread === true ? row.saidThrough : undefined;
+	useEffect(() => {
+		if (through === undefined) return;
+		const tell = () => {
+			if (document.visibilityState === "visible") void overlap((ctx) => use.seen({ agent, through }, ctx));
+		};
+		tell();
+		document.addEventListener("visibilitychange", tell);
+		return () => document.removeEventListener("visibilitychange", tell);
+	}, [use, agent, through, overlap]);
 }
 
 export function WatchChips({

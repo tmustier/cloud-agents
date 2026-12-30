@@ -36,7 +36,8 @@ export function Approvals({
 	);
 }
 
-function Approval({
+/** One call that waits for a yes, with what it would do; `use` left out shows it without the buttons. */
+export function Approval({
 	use,
 	approval,
 	url,
@@ -167,7 +168,16 @@ function argumentsOf(json: string): (readonly [string, string])[] {
 		: [["", json]];
 }
 
-function letterOf({ tool, arguments: json }: ApprovalRow) {
+/** What a call that waits is, in a few words: an email by its subject or recipients, any other by its tool. */
+export function ApprovalLine({ approval }: { readonly approval: Pick<ApprovalRow, "tool" | "arguments"> }) {
+	const { t } = useMessages(messages);
+	const email = letterOf(approval);
+	if (email?.sending !== true) return approval.tool;
+	const about = new Map(email.fields);
+	return [t("sendEmail"), about.get("Subject") ?? about.get("To")].filter(Boolean).join(" · ");
+}
+
+function letterOf({ tool, arguments: json }: Pick<ApprovalRow, "tool" | "arguments">) {
 	const args: unknown = JSON.parse(json);
 	const entries = typeof args === "object" && args !== null ? Object.entries(args) : [];
 	const values = new Map<string, unknown>(entries);

@@ -90,6 +90,9 @@ const serverAt = (version: number, approvals: readonly (typeof approval & { task
 					list: never,
 					start: never,
 					send: never,
+					answer: never,
+					skip: none,
+					fileUrl: never,
 					wait: never,
 					restore: never,
 					abort: none,
@@ -132,4 +135,9 @@ it("opens the agent list an older version stored, without approvals that don't s
 it("keeps the approvals of the last version, which do", async () => {
 	const named = { ...approval, taskId: "7" };
 	assert.deepEqual(await reopened(serverAt(7, [named])), { agents: [agent], approvals: [named] });
+});
+
+it("keeps the list of the version before agents' questions, plans and topics were in it", async () => {
+	const named = { ...approval, taskId: "7" };
+	assert.deepEqual(await reopened(serverAt(8, [named])), { agents: [agent], approvals: [named] });
 });

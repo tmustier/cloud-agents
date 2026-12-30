@@ -35,6 +35,39 @@ const ScheduleRow = obj({
 	last: opt(obj({ at: num(), result: str() })),
 });
 
+/** One answer an agent offers to a question of its own. */
+export const AskOption = obj({
+	label: str(),
+	/** What it is like, for one that is weighed against the others. */
+	about: opt(str()),
+	/** What picking it sets off. */
+	effect: opt(str()),
+});
+
+/** A question an agent put to its owner (`ask_owner`) that has no answer yet. */
+export const AskRow = obj({
+	id: str(),
+	question: str(),
+	/** Why the agent asks, or why it would pick what it would. */
+	why: opt(str()),
+	/** None: a question that only words answer. */
+	options: arr(AskOption),
+	/** The label of the option the agent would take. */
+	pick: opt(str()),
+	/** It wants a secret, a sign-in or a page filled in, which the web page's own card does: `answer` can't. */
+	form: opt(oneOf("secret", "connect", "fill")),
+	at: num(),
+});
+export type AskRow = Static<typeof AskRow>;
+
+/** The steps of what an agent is doing (`plan`), the first `done` of them finished. */
+export const PlanRow = obj({ steps: arr(str()), done: num() });
+export type PlanRow = Static<typeof PlanRow>;
+
+/** One of the things an agent's conversation is about (`where_it_stands`), and where it stands. */
+export const TopicRow = obj({ title: str(), state: oneOf("yours", "open", "later", "done"), note: opt(str()) });
+export type TopicRow = Static<typeof TopicRow>;
+
 /**
  * What an agent needs from its owner: a yes to a tool call, an answer to what it asked, or a look at a run that failed.
  */
@@ -67,6 +100,11 @@ export const AgentRow = obj({
 	needsYou: opt(Need),
 	/** Answers its owner is likely to give, the likeliest first. */
 	replies: opt(arr(str())),
+	/** What it asks its owner and has no answer to yet. */
+	asks: opt(arr(AskRow)),
+	plan: opt(PlanRow),
+	/** What its conversation is about, as of `at`. */
+	topics: opt(obj({ list: arr(TopicRow), at: num() })),
 	pinned: opt(bool()),
 	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
 	later: opt(obj({ at: num(), until: opt(num()) })),
@@ -96,6 +134,9 @@ export type Outcome = Static<typeof Outcome>;
 export const Said = str({ min: 1, max: 100_000 }); // agent-default (not a user rule): 2026-12-26
 /** An agent's id. */
 export const AgentId = str({ min: 1, max: 100 });
+
+/** An answer to one of an agent's questions, by the question's `id`. */
+export const AskAnswer = obj({ id: str({ min: 1, max: 200 }), text: str({ min: 1, max: 4000 }) });
 
 export const ApprovalRow = obj({
 	key: str(),
@@ -138,6 +179,22 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		send: method(obj({ agent: AgentId, text: Said, steer: opt(bool()) }), obj({ operation: str() })),
 		/** Waits a few seconds for a run to end. */
 		wait: method(obj({ agent: AgentId, operation: str({ min: 1, max: 300 }) }), Outcome),
+		/**
+		 * Answers questions of an agent (a row's `asks`), each by its `id`, as its owner. Answers the run to `wait` for.
+		 * The Worker refuses the whole call when one of them is not open any more.
+		 */
+		answer: method(obj({ agent: AgentId, answers: arr(AskAnswer, { min: 1, max: 10 }) }), obj({ operation: str() })),
+		/** Closes questions of an agent without an answer. It learns of that with its owner's next message. */
+		skip: method(obj({ agent: AgentId, ids: arr(str({ min: 1, max: 200 }), { min: 1, max: 10 }) })),
+		/**
+		 * An address at this Pi, for the caller's sign-in and an hour, that serves a file an agent sent (`send_file`) or was
+		 * sent, by the `fileId` its tool answered with: for a picture's or a recording's `src`. `as: "page"` serves a web
+		 * page as the Worker frames it for a conversation, with the look and the `pi` it promises agents, for a frame.
+		 */
+		fileUrl: method(
+			obj({ workspace: WorkspaceId, agent: AgentId, id: str({ min: 1, max: 200 }), as: opt(oneOf("page")) }),
+			obj({ url: str() }),
+		),
 		/** Stops what an agent does now. It stays ready for the next message. */
 		abort: method(obj({ agent: AgentId })),
 		/** Stops an agent, its sandbox, its schedules and its watches, with `tree` also those of the agents it started. */
@@ -192,6 +249,9 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 				"desktop",
 				"start",
 				"send",
+				"answer",
+				"skip",
+				"fileUrl",
 				"wait",
 				"abort",
 				"stop",

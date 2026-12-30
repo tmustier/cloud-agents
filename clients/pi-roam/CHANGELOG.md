@@ -1,8 +1,23 @@
 ## [Unreleased]
 
+## [0.22.0]
+
 - Email approvals show the letter and use the page’s wording. An incomplete draft links to the chat instead of offering Approve.
 
 ### Added
+
+- **Pi knows when a cloud agent needs you.** Its questions and the calls that wait for your yes are requests of the
+  session that shows it: they count in Pi's Inbox and are answered there, in the chat, or by whatever another plugin
+  makes of Pi's requests. The Worker is told through its own routes; a question answered elsewhere leaves Pi's list.
+  A session whose agent waits for you has its cloud coloured.
+- **Cards in the chat** for what an agent asks, its plan, where its topics stand, the files it sends (pictures and
+  recordings shown, web pages live, with a Send for the answer a page offers), the agents it starts (with a link to
+  their session), what it schedules and what it alerts you of.
+- **Likely replies** under the message box: Yes and No send at once, others go into the box to change.
+- **Read in Pi, read everywhere:** showing a cloud session in a page you look at tells the Worker you have seen it.
+- For other plugins: a row's `asks`, `plan` and `topics`, the calls `answer`, `skip` and `fileUrl`, and the request
+  types in `tmustier-cloud/requests`. The connection's kind changed in place: a plugin with an older copy of the
+  contract installs it again ([docs/extending.md](docs/extending.md)).
 
 - Each approval shows its deadline, accepts an optional reason for refusing and stays usable while another is being decided.
 - Press the cross on a watch or schedule to stop it. The chip offers Undo for five seconds.

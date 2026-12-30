@@ -1,0 +1,62 @@
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.quiet {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.options {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.option {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	padding: 8px 12px;
+	text-align: start;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.option:hover:not(:disabled) {
+	background: var(--semantic-color-background-secondary);
+}
+
+.option:disabled {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.picked {
+	border-color: var(--semantic-color-border-accent, var(--semantic-color-text-link));
+}
+
+.pick {
+	color: var(--semantic-color-text-link);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.words {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.words > :first-child {
+	flex: 1 1 12rem;
+}

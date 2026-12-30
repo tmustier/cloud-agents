@@ -240,8 +240,13 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 				if (ended.signal.aborted || connection.value === "") continue;
 				await runtime.value.host
 					.root(async (ctx) => {
-						const list = await ctx.get(SessionList, { connection: connection.value as ConnectionId });
+						const thing = connection.value as ConnectionId;
+						const list = await ctx.get(SessionList, { connection: thing });
 						keep((await list.look(ctx)).working);
+						// The connection's own read is what raises Pi's requests, also while no page asks for the lists.
+						const things = await ctx.get(Things, {});
+						const kept = await ctx.get(ConnectionKind.contract, { workspace: await things.pi({}, ctx), thing });
+						await kept.refresh?.(ctx);
 					}, lifetime)
 					.catch((error: unknown) => {
 						if (!ended.signal.aborted)

@@ -20,3 +20,12 @@ export function markStyle(sessions: readonly string[]): string {
 	mask: ${ICON} center / contain no-repeat;
 }`;
 }
+
+/** Colours that cloud for the `sessions` whose agent waits for the reader, as Pi colours what its Inbox counts. */
+export function waitingStyle(sessions: readonly string[]): string {
+	const rows = sessions.map((session) => `[data-coding-row="${CSS.escape(session)}"]`).join(",");
+	return `:is(${rows}) [data-coding-row-name]::before {
+	content: "" / "Cloud, waits for you";
+	background: var(--semantic-color-text-link);
+}`;
+}

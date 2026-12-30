@@ -18,6 +18,62 @@ const GERMAN_HEADER = new Map([
 export const messages = cloudPlugin.messages({
 	en: {
 		kindTitle: "Cloud agents",
+		requestQuestion: "Question from a cloud agent",
+		requestApproval: "Approval for a cloud agent",
+		agentPick: "agent pick",
+		somethingElse: "Something else…",
+		answerInWords: "Your answer",
+		sendAnswer: "Send",
+		skipQuestion: "Skip",
+		cardAsked: "Asked you",
+		cardAskedNothing: "Took back its questions",
+		cardAskedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Asked" : "asked"} you ${count === 1 ? "a question" : `${count} times`}`,
+		cardPlan: (done: number, total: number) => `Plan, ${done} of ${total} done`,
+		cardPlanTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Updated" : "updated"} its plan`,
+		cardTopics: (count: number) =>
+			count === 0 ? "Cleared its topics" : `Where it stands, ${count} ${count === 1 ? "topic" : "topics"}`,
+		cardTopicsTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Said" : "said"} where things stand`,
+		cardSent: "Sent you",
+		cardSentTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Sent" : "sent"} you ${count === 1 ? "a file" : `${count} files`}`,
+		cardStarted: "Started the agent",
+		cardStartedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Started" : "started"} ${count === 1 ? "an agent" : `${count} agents`}`,
+		cardScheduled: "Scheduled",
+		cardUnscheduled: "Stopped a schedule",
+		cardSchedules: "Read its schedules",
+		cardScheduledTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Changed" : "changed"} its schedules`,
+		cardAlerted: "Alerted you",
+		cardAlertedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Alerted" : "alerted"} you${count === 1 ? "" : ` ${count} times`}`,
+		answerOnPage: "This one is answered on the cloud agents page.",
+		openPage: "Open it there",
+		askAnswered: (answer: string) => `Answered: ${answer}`,
+		askSkipped: "Skipped",
+		askClosed: "Not open any more",
+		topicState: (state: "yours" | "open" | "later" | "done") =>
+			({ yours: "Waits for you", open: "Open", later: "Put off", done: "Done" })[state],
+		sentBefore: "Before",
+		sentAfter: "After",
+		startedAgent: "A new agent",
+		openStarted: "Open its session",
+		agentState: (state: "needsYou" | "failed" | "working" | "held" | "waiting" | "standing" | "stopped" | "done") =>
+			({
+				needsYou: "Needs you",
+				failed: "Failed",
+				working: "Working",
+				held: "Held up",
+				waiting: "Waiting",
+				standing: "Keeps watch",
+				stopped: "Stopped",
+				done: "Done",
+			})[state],
+		replySends: "Sends this reply",
+		replyWrites: "Puts this reply in the message box",
 		archiveTitle: "Archive",
 		archiveEmpty: "Nothing archived.",
 		archiveCloudFailed: "Can't reach the cloud, so its list may be out of date.",
@@ -124,6 +180,62 @@ export const messages = cloudPlugin.messages({
 	},
 	de: {
 		kindTitle: "Cloud-Agenten",
+		requestQuestion: "Frage eines Cloud-Agenten",
+		requestApproval: "Freigabe für einen Cloud-Agenten",
+		agentPick: "Vorschlag des Agenten",
+		somethingElse: "Etwas anderes…",
+		answerInWords: "Deine Antwort",
+		sendAnswer: "Senden",
+		skipQuestion: "Überspringen",
+		cardAsked: "Hat dich gefragt",
+		cardAskedNothing: "Hat seine Fragen zurückgenommen",
+		cardAskedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} dich ${count === 1 ? "etwas" : `${count}-mal`} gefragt`,
+		cardPlan: (done: number, total: number) => `Plan, ${done} von ${total} erledigt`,
+		cardPlanTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} den Plan angepasst`,
+		cardTopics: (count: number) =>
+			count === 0 ? "Hat seine Themen geleert" : `Stand der Dinge, ${count} ${count === 1 ? "Thema" : "Themen"}`,
+		cardTopicsTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} den Stand der Dinge genannt`,
+		cardSent: "Hat dir geschickt:",
+		cardSentTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} dir ${count === 1 ? "eine Datei" : `${count} Dateien`} geschickt`,
+		cardStarted: "Hat den Agenten gestartet:",
+		cardStartedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} ${count === 1 ? "einen Agenten" : `${count} Agenten`} gestartet`,
+		cardScheduled: "Hat geplant:",
+		cardUnscheduled: "Hat einen Zeitplan beendet",
+		cardSchedules: "Hat seine Zeitpläne gelesen",
+		cardScheduledTimes: (_count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} seine Zeitpläne geändert`,
+		cardAlerted: "Hat dich benachrichtigt",
+		cardAlertedTimes: (count: number, place: "first" | "later") =>
+			`${place === "first" ? "Hat" : "hat"} dich ${count === 1 ? "" : `${count}-mal `}benachrichtigt`,
+		answerOnPage: "Diese Frage wird auf der Seite der Cloud-Agenten beantwortet.",
+		openPage: "Dort öffnen",
+		askAnswered: (answer: string) => `Beantwortet: ${answer}`,
+		askSkipped: "Übersprungen",
+		askClosed: "Nicht mehr offen",
+		topicState: (state: "yours" | "open" | "later" | "done") =>
+			({ yours: "Wartet auf dich", open: "Offen", later: "Aufgeschoben", done: "Erledigt" })[state],
+		sentBefore: "Vorher",
+		sentAfter: "Nachher",
+		startedAgent: "Ein neuer Agent",
+		openStarted: "Sitzung öffnen",
+		agentState: (state: "needsYou" | "failed" | "working" | "held" | "waiting" | "standing" | "stopped" | "done") =>
+			({
+				needsYou: "Wartet auf dich",
+				failed: "Fehlgeschlagen",
+				working: "Arbeitet",
+				held: "Aufgehalten",
+				waiting: "Wartet",
+				standing: "Hält Wache",
+				stopped: "Angehalten",
+				done: "Fertig",
+			})[state],
+		replySends: "Sendet diese Antwort",
+		replyWrites: "Schreibt diese Antwort ins Nachrichtenfeld",
 		archiveTitle: "Archiv",
 		archiveEmpty: "Nichts archiviert.",
 		archiveCloudFailed: "Die Cloud ist nicht erreichbar, ihre Liste kann veraltet sein.",

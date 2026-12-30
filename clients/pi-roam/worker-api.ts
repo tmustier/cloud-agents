@@ -1,4 +1,4 @@
-import type { AgentRow, ApprovalRow, Outcome } from "./contract.ts";
+import type { AgentRow, ApprovalRow, AskRow, Outcome, PlanRow, TopicRow } from "./contract.ts";
 import { updateRows } from "./list-update.ts";
 import type { ScheduleRow } from "./schedule-label.ts";
 
@@ -38,6 +38,8 @@ async function refusal(response: Response): Promise<WorkerRefusal> {
 		`The Worker answered ${response.status} ${response.statusText}${why}`.trim(),
 	);
 }
+
+const TOO_LARGE = "This file is too large to show in Pi.";
 
 export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 	const call = async (
@@ -96,6 +98,29 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 		},
 		send: async (agent: string, of: { readonly text: string; readonly steer: boolean }): Promise<string> =>
 			text(record(await call("POST", `/agents/${id(agent)}/messages`, of))?.operationId),
+		answer: async (
+			agent: string,
+			answers: readonly { readonly id: string; readonly text: string }[],
+		): Promise<string> => text(record(await call("POST", `/agents/${id(agent)}/messages`, { answers }))?.operationId),
+		skip: (agent: string, ids: readonly string[]) => call("POST", `/agents/${id(agent)}/skip`, { ids }),
+		/** A file the agent sent or was sent, whole, unless it is larger than `most` bytes; `page`: as the Worker frames a web page. */
+		file: async (
+			agent: string,
+			file: string,
+			of: { readonly most: number; readonly page: boolean },
+		): Promise<{ readonly bytes: Uint8Array; readonly type: string }> => {
+			const path = `/files/${encodeURIComponent(file)}?agent=${id(agent)}${of.page ? "&as=page" : ""}`;
+			const response = await fetchImpl(`${base}${path}`, {
+				method: "GET",
+				headers: { authorization: `Bearer ${token}` },
+				signal: AbortSignal.timeout(TIMEOUT_MS),
+			});
+			if (!response.ok) throw await refusal(response);
+			if (Number(response.headers.get("content-length") ?? 0) > of.most) throw new WorkerRefusal(413, TOO_LARGE);
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			if (bytes.byteLength > of.most) throw new WorkerRefusal(413, TOO_LARGE);
+			return { bytes, type: response.headers.get("content-type") ?? "application/octet-stream" };
+		},
 		wait: async (agent: string, operation: string): Promise<Outcome> =>
 			toOutcome(await call("GET", `/agents/${id(agent)}/wait/${encodeURIComponent(operation)}?timeout=${WAIT_MS}`)),
 		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`),
@@ -160,6 +185,9 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...(typeof r.saidThrough === "number" ? { saidThrough: r.saidThrough } : {}),
 		...(isNeed(r.needsYou) ? { needsYou: r.needsYou } : {}),
 		...(Array.isArray(r.replies) ? { replies: r.replies.filter((reply) => typeof reply === "string") } : {}),
+		...(Array.isArray(r.asks) && r.asks.length > 0 ? { asks: r.asks.flatMap(toAsk) } : {}),
+		...toPlan(record(r.plan)),
+		...toTopics(record(r.topics)),
 		...(typeof r.pinned === "boolean" ? { pinned: r.pinned } : {}),
 		...toLater(record(r.later)),
 		...(typeof r.needsAt === "number" ? { needsAt: r.needsAt } : {}),
@@ -169,6 +197,54 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...(r.sharing === "private" || r.sharing === "view" || r.sharing === "prompt" ? { sharing: r.sharing } : {}),
 		...(r.access === "view" || r.access === "prompt" ? { access: r.access } : {}),
 	};
+}
+
+function toAsk(value: unknown): AskRow[] {
+	const r = record(value);
+	if (r === undefined || typeof r.id !== "string" || typeof r.question !== "string") return [];
+	const form =
+		r.secret !== undefined ? "secret" : r.connect !== undefined ? "connect" : r.fill !== undefined ? "fill" : "";
+	return [
+		{
+			id: r.id,
+			question: r.question,
+			...(typeof r.why === "string" ? { why: r.why } : {}),
+			options: (Array.isArray(r.options) ? r.options : []).flatMap((one) => {
+				const option = record(one);
+				return typeof option?.label !== "string"
+					? []
+					: [
+							{
+								label: option.label,
+								...(typeof option.about === "string" ? { about: option.about } : {}),
+								...(typeof option.effect === "string" ? { effect: option.effect } : {}),
+							},
+						];
+			}),
+			...(typeof r.pick === "string" ? { pick: r.pick } : {}),
+			...(form === "" ? {} : { form }),
+			at: number(r.at),
+		},
+	];
+}
+
+function toPlan(r: Record<string, unknown> | undefined): { plan?: PlanRow } {
+	if (!Array.isArray(r?.steps) || r.steps.length === 0) return {};
+	return { plan: { steps: r.steps.filter((step) => typeof step === "string"), done: number(r.done) } };
+}
+
+const TOPIC_STATES = ["yours", "open", "later", "done"] as const;
+
+function toTopics(r: Record<string, unknown> | undefined): Pick<AgentRow, "topics"> {
+	if (!Array.isArray(r?.list) || r.list.length === 0) return {};
+	const list = r.list.flatMap((one): TopicRow[] => {
+		const topic = record(one);
+		const state = TOPIC_STATES.find((known) => known === topic?.state);
+		return typeof topic?.title !== "string" || state === undefined
+			? []
+			: [{ title: topic.title, state, ...(typeof topic.note === "string" ? { note: topic.note } : {}) }];
+	});
+	return { topics: { list, at: number(r.at) } };
 }
 
 function toLater(r: Record<string, unknown> | undefined): Pick<AgentRow, "later"> {

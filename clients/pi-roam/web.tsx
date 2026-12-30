@@ -19,7 +19,7 @@ import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
 import { ArchiveSection } from "./archive-section.tsx";
-import { markStyle } from "./cloud-mark.ts";
+import { markStyle, waitingStyle } from "./cloud-mark.ts";
 import { CloudMessage, MessageEntry } from "./cloud-message.tsx";
 import { ConnectionSettings, SETTINGS_READ } from "./connection-settings.tsx";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
@@ -29,7 +29,10 @@ import { messages } from "./messages.ts";
 import { addStyle } from "./page-style.ts";
 import type { CloudSession } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { cloudRequestForms } from "./request-forms.tsx";
 import { StartWhere } from "./start-where.tsx";
+import { cloudToolCards } from "./tool-cards.tsx";
+import { TidyRequests, useWaiting } from "./waiting-requests.tsx";
 import { WaitsBelow } from "./watch-chips.tsx";
 
 const READ_SESSIONS = ["sessions"] as const;
@@ -55,6 +58,9 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 	});
 	pageHold(self, CloudMarks);
+	pageHold(self, TidyRequests);
+	cloudRequestForms(self);
+	cloudToolCards(self);
 	self.contribute(CodingRailSections, [
 		{ slot: "body", part: cloudPlugin.id("archive"), order: 51, component: ArchiveSection },
 	]);
@@ -97,5 +103,11 @@ function Marks({ pi, thing }: { readonly pi: WorkspaceId; readonly thing: Connec
 		if (sessions.length === 0) return;
 		return addStyle(markStyle(sessions.map(({ session }) => session)));
 	}, [sessions]);
+	const waiting = useWaiting();
+	const asking = [...new Set(waiting.map(({ session }) => session))].sort().join("\n");
+	useEffect(() => {
+		if (asking === "") return;
+		return addStyle(waitingStyle(asking.split("\n")));
+	}, [asking]);
 	return null;
 }
