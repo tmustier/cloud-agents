@@ -361,6 +361,7 @@ it("Later takes effect from the press, not its arrival; only new family events i
         const ends = events.length;
         const dispatch = Math.min(at + delay, ends);
         const last = new Map<string, AgentFleetReport>();
+        const pending = new Map<string, number>();
         const afterPress = events.slice(at);
         const interrupted = afterPress.some(
           ({ event }) =>
@@ -393,7 +394,7 @@ it("Later takes effect from the press, not its arrival; only new family events i
               const update: AgentFleetReport = { ...report, saidThrough: time, updatedAt: time };
               if (event === "approval") {
                 update.status = "waiting_approval";
-                update.pendingApprovals = (previous?.pendingApprovals ?? 0) + 1;
+                update.pendingApprovals = (pending.get(id) ?? 0) + 1;
               } else if (event === "question") {
                 update.asks = [ask(time)];
               } else if (event === "failed") {
@@ -403,6 +404,7 @@ it("Later takes effect from the press, not its arrival; only new family events i
               }
               writeReport(sql, owner, id, update, time);
               last.set(id, update);
+              pending.set(id, update.pendingApprovals);
             }
           }
           if (time === dispatch) {

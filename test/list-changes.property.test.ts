@@ -222,3 +222,74 @@ it("rebuilds the same own or shared list from any earlier poll, across restarts 
     ),
   );
 });
+
+it("a fresh approval breaks through Later even if old calls expire before the next list read, but replaying a call does not", async () => {
+  using cases = controlCases("control", env);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 3 }),
+      fc.boolean(),
+      fc.boolean(),
+      fc.constantFrom("same", "restart", "older release"),
+      fc.boolean(),
+      async (expiring, lasting, replace, when, readBetween) => {
+        const start = Date.UTC(2026, 11, 1);
+        const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+        try {
+          const { state, control } = cases.fresh();
+          spawn(control, "a");
+          const ask = (taskId: string, until: number) => ({
+            owner,
+            requester: owner,
+            taskId,
+            key: "same",
+            tool: "mail",
+            argumentsJson: "{}",
+            until: start + until,
+          });
+          const first = ask("0", 2);
+          for (let i = 0; i < expiring; i++) {
+            await control.requestApproval("a", ask(String(i), 2));
+          }
+          if (lasting) {
+            await control.requestApproval("a", ask("still open", 10));
+          }
+          const before = await control.pageList(owner);
+          clock.mockReturnValue(start + 1);
+          control.putOffAgent(owner, "a", { at: start + 1, until: start + 10 });
+          clock.mockReturnValue(start + 2);
+          if (readBetween) {
+            await control.pageList(owner);
+          }
+          const active = when === "restart" ? new Control(state, env) : control;
+          clock.mockReturnValue(start + 3);
+          await active.requestApproval(
+            "a",
+            replace ? ask("new", 10) : lasting ? ask("still open", 10) : first,
+          );
+          if (when === "older release") {
+            state.storage.sql.exec("UPDATE agents SET needs_at = ? WHERE id = 'a'", start);
+          } else {
+            expect(active.agent(owner, "a")?.needsAt).toBe(replace ? start + 3 : start);
+          }
+          clock.mockReturnValue(start + 4);
+          const reader = when === "older release" ? new Control(state, env) : active;
+          const update = await reader.pageList(owner, true, before.cursor);
+          const rows = updateRows(before.agents, update);
+          const waiting = (update.sameApprovals ? before.approvals : update.approvals).map(
+            (one) => ({ ...one, arguments: {} }),
+          );
+          expect(waiting).toHaveLength(Number(lasting) + Number(replace));
+          expect(rows[0]?.pendingApprovals).toBe(waiting.length);
+          expect(countNeeding(rows, Date.now())).toBe(Number(replace));
+          expect(focusOf(sectionsOf(rows, Date.now()), waiting, Date.now())).toHaveLength(
+            replace ? waiting.length : 0,
+          );
+          expect(rows[0]?.needsAt).toBe(replace ? start + 3 : start);
+        } finally {
+          clock.mockRestore();
+        }
+      },
+    ),
+  );
+});

@@ -2953,20 +2953,25 @@ export class Control extends DurableObject<Env> {
   #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
     this.#pending = undefined;
     const row = this.ctx.storage.sql
-      .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
+      .exec<{ count: number; latest: number | null }>(
+        "SELECT COUNT(*) AS count, MAX(created_at) AS latest FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
         agentId,
         Date.now(),
       )
       .toArray()[0];
-    this.#setAgentApprovalCount(agentId, row?.count ?? 0, status);
+    this.#setAgentApprovalCount(agentId, row?.count ?? 0, status, row?.latest ?? 0);
   }
 
-  #setAgentApprovalCount(agentId: string, count: number, status: AgentRunState): void {
+  #setAgentApprovalCount(
+    agentId: string,
+    count: number,
+    status: AgentRunState,
+    latest: number,
+  ): void {
     this.ctx.storage.sql.exec(
-      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
-      count,
-      Date.now(),
+      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(needs_at, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
+      latest,
+      latest,
       count,
       count,
       status,
@@ -4194,10 +4199,12 @@ export class Control extends DurableObject<Env> {
     if (this.#pending === undefined || this.#pending.some(({ until }) => until <= now)) {
       const pending = this.#pending?.filter(({ until }) => until > now) ?? this.approvals(true);
       const byAgent = Map.groupBy(pending, ({ agentId }) => agentId);
-      for (const { id, pendingApprovals } of this.#rowsById(owner).values()) {
-        const count = byAgent.get(id)?.length ?? 0;
-        if (pendingApprovals !== count) {
-          this.#setAgentApprovalCount(id, count, "running");
+      for (const { id, pendingApprovals, needsAt = 0 } of this.#rowsById(owner).values()) {
+        const calls = byAgent.get(id);
+        const count = calls?.length ?? 0;
+        const latest = calls?.[0]?.createdAt ?? 0;
+        if (pendingApprovals !== count || latest > needsAt) {
+          this.#setAgentApprovalCount(id, count, "running", latest);
         }
       }
       this.#pending = pending;
