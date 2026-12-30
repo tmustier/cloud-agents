@@ -39,7 +39,7 @@ import { answeredIn, isSavedSecret } from "./answered.ts";
 import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
-import { AgentsContext, answerComponents, linkAgents, useAgentIds } from "./agent-mentions.tsx";
+import { AgentsContext, chatComponents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter, sizeIn } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
@@ -1034,11 +1034,9 @@ function AnswerRow({
 }
 
 const Answer = memo(function Answer({ text, writing }: { text: string; writing: boolean }) {
-  const agents = useAgentIds();
-  const linked = useMemo(() => linkAgents(text, agents), [text, agents]);
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={linked} writing={writing} components={answerComponents} />
+      <Markdown breaks text={text} writing={writing} components={chatComponents} />
     </div>
   );
 });
