@@ -1,7 +1,9 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { parseJobSpec } from "../src/job-spec.ts";
 import { fake, nodeState, objects } from "./node-worker.ts";
 import { Job } from "../src/job.ts";
+import { nodeSql } from "./node-sql.ts";
 import { fc } from "./property.ts";
 
 const minute = 60_000;
@@ -29,7 +31,8 @@ afterEach(() => {
 function fixture() {
   vi.setSystemTime(origin);
   Object.assign(objects, { JobEgress: () => ({}) });
-  const ctx = nodeState("example");
+  const database = new DatabaseSync(":memory:");
+  const ctx = nodeState("example", nodeSql(database));
   const query = ctx.storage.sql.exec.bind(ctx.storage.sql);
   Object.assign(ctx.storage.sql, {
     exec: (statement: string, ...bindings: Array<string | number | null>) => {
@@ -91,6 +94,9 @@ function fixture() {
   const open = () => new Job(ctx, fake<Env>({}));
   let job = open();
   return {
+    [Symbol.dispose]() {
+      database.close();
+    },
     get job() {
       return job;
     },
@@ -121,7 +127,7 @@ it("every manual start has its own receipt, newest first, even if the clock repe
     fc.asyncProperty(
       fc.array(fc.tuple(jump, jump, fc.boolean()), { minLength: 1, maxLength: 8 }),
       async (runs) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", { ...spec, enabled: false });
         const receipts: Array<string> = [];
         let elapsed = 0;
@@ -160,7 +166,7 @@ it("a failed launch gets a minute to appear and a lost run one retry, even after
       late,
       fc.boolean(),
       async (delay, age, retryDelay, failStart) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", spec);
         f.container.failStart = failStart;
         await f.deliver(delay);
@@ -195,7 +201,7 @@ it("a checkpoint survives reconfiguration and restart until the requested retry 
       fc.nat(10 * minute),
       fc.constantFrom("retry", "stop", "disable"),
       async (offset, delay, action) => {
-        const f = fixture();
+        using f = fixture();
         await f.job.configure("ada", spec);
         await f.job.runNow();
         const retry = origin + offset;
@@ -245,7 +251,7 @@ it("a late or repeated alarm starts once, polls through errors and keeps the res
       fc.constantFrom("none", "before", "after"),
       fc.boolean(),
       async (delay, [code, outcome], failures, destroyError, restart) => {
-        const f = fixture();
+        using f = fixture();
         const c = f.container;
         await f.job.configure("ada", spec);
         expect(f.alarm).toBe(origin + hour);
@@ -310,7 +316,7 @@ it("only runs started in the current UTC month consume its budget, across forwar
       fc.integer({ min: 1, max: hour }),
       fc.boolean(),
       async (month, duration, backwards) => {
-        const f = fixture();
+        using f = fixture();
         const at = (offset: number) => Date.UTC(2026, month + offset, 15);
         vi.setSystemTime(at(0));
         await f.job.configure("ada", { ...spec, maxMinutes: 60, maxHoursPerMonth: 1 });

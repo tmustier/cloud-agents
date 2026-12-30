@@ -67,7 +67,7 @@ export function fake<T>(parts: unknown): T {
 }
 
 /** Reuse the state with a new instance to reopen an object with its own SQLite and KV. No alarms or RPC transport. */
-export function nodeState(name: string): DurableObjectState {
+export function nodeState(name: string, sql = nodeSql()): DurableObjectState {
   const kv = new Map<string, unknown>();
   return fake<DurableObjectState>({
     id: { name },
@@ -87,7 +87,7 @@ export function nodeState(name: string): DurableObjectState {
         kv.set(key, value);
       },
       delete: async (key: string) => kv.delete(key),
-      sql: nodeSql(),
+      sql,
       transactionSync: (work: () => void) => work(),
     },
   });
