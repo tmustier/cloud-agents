@@ -262,6 +262,17 @@ describe("timeline entries", () => {
   });
 });
 
+const sending = (args: Record<string, string>) =>
+  view([], {
+    "pi.live": {
+      generation: {
+        message: {
+          content: [{ type: "toolCall", name: "agent_send", id: "1", arguments: args }],
+        },
+      },
+    },
+  });
+
 describe("timeline feed", () => {
   it("carries a manual compaction failure across reconnects until a summary replaces it", () => {
     const feed = new TimelineFeed();
@@ -359,6 +370,78 @@ describe("timeline feed", () => {
         const streamed = follow([feed.snapshot(before), feed.next(after)]);
         expect(streamed?.live).toEqual(new TimelineFeed().snapshot(after).live);
       }
+    }
+  });
+
+  it("sends just the new argument characters to readers that can apply them, even with a large inbox", () => {
+    const inbox = { items: [{ id: 1, mode: "steer", content: "next ".repeat(5000) }] };
+    const call = (text: string, queue = inbox, name = "write") =>
+      view([], {
+        "pi.inbox": queue,
+        "pi.live": {
+          run: {},
+          generation: {
+            message: {
+              content: [
+                { type: "toolCall", name, id: "1", arguments: { path: "test", content: text } },
+              ],
+            },
+          },
+        },
+      });
+    const feed = new TimelineFeed(true);
+    const original = feed.snapshot(call(""));
+    let current: Timeline | undefined = applyTimelineEvent(undefined, original);
+    const content = "abcdefgh🔵".repeat(800);
+    let bytes = 0;
+    for (let end = 40; end <= content.length; end += 40) {
+      const event = feed.next(call(content.slice(0, end)));
+      if (!event || event.type !== "update") {
+        throw new Error("Expected argument update");
+      }
+      bytes += JSON.stringify(event).length;
+      current = applyTimelineEvent(current, event);
+      expect(current?.live.queued).toBe(original.live.queued);
+    }
+    expect(bytes).toBeLessThan(30_000);
+    expect(current?.live).toEqual(new TimelineFeed().snapshot(call(content)).live);
+    for (const replacement of [
+      call(content + "!"),
+      call("replacement"),
+      call("replacement", { items: [] }),
+      call("replacement", inbox, "edit"),
+    ]) {
+      const event = feed.next(replacement);
+      expect(event?.live).toEqual(new TimelineFeed().snapshot(replacement).live);
+    }
+    const legacy = new TimelineFeed();
+    legacy.snapshot(call(""));
+    expect(legacy.next(call("x"))?.live).toEqual(new TimelineFeed().snapshot(call("x")).live);
+  });
+
+  it("replaces reordered arguments for both versions of the page, which show the first argument", () => {
+    for (const reader of [new TimelineFeed(), new TimelineFeed(true)]) {
+      reader.snapshot(sending({ id: "abc", text: "Hi" }));
+      const event = reader.next(sending({ text: "Hi", id: "abc" }));
+      const part = event?.live?.partial[0];
+      expect(part?.type === "tool_call" && Object.keys(part.arguments)).toEqual(["text", "id"]);
+    }
+  });
+
+  it("never applies an output twice when the provider repeated a call ID", () => {
+    const before = writing("", "first");
+    const after = writing("", "first!");
+    for (const state of [before, after]) {
+      state["pi.live"].tools.push({
+        callId: "c1",
+        name: "bash",
+        status: "running",
+        output: "other",
+      });
+    }
+    for (const feed of [new TimelineFeed(), new TimelineFeed(true)]) {
+      const streamed = follow([feed.snapshot(view([], before)), feed.next(view([], after))]);
+      expect(streamed?.live.tools.map(({ output }) => output)).toEqual(["first!", "other"]);
     }
   });
 

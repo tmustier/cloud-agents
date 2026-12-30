@@ -16,7 +16,6 @@ import type {
   CredentialStore,
   ImageContent,
   Provider,
-  ToolCall,
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
@@ -153,7 +152,7 @@ import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { answerCheck, checkerOf, isChecked, noteOf, parseGap, readingOf } from "./answer-check";
-import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
+import { watchedCalls, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -180,6 +179,7 @@ import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
   storedBlock,
+  hasAssistantEntry,
   imageBytes,
   imageData,
   imagesExtension,
@@ -229,7 +229,7 @@ import {
   selectModel,
 } from "./models";
 import { slackEscape } from "./slack";
-import { replyQueue } from "./replies";
+import { INDEX_OUTSTANDING, OUTSTANDING, replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { providerWithoutRambling } from "./rambling";
 import { withoutLongRuns } from "./repeats";
@@ -270,6 +270,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { EntryView } from "./entry-view";
 import { lastSaid } from "./last-said";
 import { sinceAsked } from "./since-asked";
 import type { SinceAsked } from "./since-asked";
@@ -299,7 +300,7 @@ import {
   runnerDoName,
 } from "./runner-protocol";
 import { saidIn } from "./said";
-import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
+import { bookJudgeSpent, historyCounts, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
@@ -887,7 +888,10 @@ export class Agent extends DurableObject<Env> {
           ),
         );
         const control = this.#controlFor(owner);
-        const [catalog, connectors] = await this.#connectorTools(owner);
+        const [[catalog, connectors], providers] = await Promise.all([
+          this.#connectorTools(owner),
+          this.#ownProviders(),
+        ]);
         for (const extension of connectorExtensions(
           connectors,
           catalog,
@@ -1163,7 +1167,7 @@ export class Agent extends DurableObject<Env> {
               }
             },
           );
-        await this.#learnProviders();
+        await this.#learnProviders(providers);
         const instrumented = instrument({
           models: this.#models,
           registry: this.registry,
@@ -1192,15 +1196,27 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        const clearViews = () => {
+          this.#lastSaid.clear();
+          this.#sinceAsked.clear();
+        };
         pi.observeCommits({
           advance: ({ changes }) => {
+            if (
+              changes.some(
+                (change) =>
+                  change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID,
+              )
+            ) {
+              clearViews();
+            }
             this.#afterFailedRun.observe(changes);
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
               showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
             }
           },
-          end: () => {},
+          end: clearViews,
         });
         this.#afterFailedRun.initialize(await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context));
         await removeTurnLimits(pi, context);
@@ -1299,6 +1315,7 @@ export class Agent extends DurableObject<Env> {
 				slack_thread_ts TEXT,
 				created_at INTEGER NOT NULL,
 				delivered_at INTEGER)`);
+      this.ctx.storage.sql.exec(INDEX_OUTSTANDING);
       const columns = new Set(
         this.ctx.storage.sql
           .exec<{ name: string }>("PRAGMA table_info(pending_replies)")
@@ -1328,8 +1345,7 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
-  async #learnProviders(): Promise<void> {
+  async #ownProviders(): Promise<OwnProviders> {
     const { kv } = this.ctx.storage;
     const last = kv.get<OwnProviders>("ownProviders");
     const own = await ownProvidersFrom(async () => {
@@ -1339,7 +1355,12 @@ export class Agent extends DurableObject<Env> {
     if (JSON.stringify(own) !== JSON.stringify(last ?? NO_PROVIDERS)) {
       kv.put("ownProviders", own);
     }
-    const providers = await withOwn(modelProviders(), own);
+    return own;
+  }
+
+  /** Takes the model providers as they are now, with those of the owner's own and what each listed. */
+  async #learnProviders(known?: OwnProviders): Promise<void> {
+    const providers = await withOwn(modelProviders(), known ?? (await this.#ownProviders()));
     for (const provider of providers) {
       this.#models.setProvider(this.#wrapProvider(provider));
     }
@@ -1434,8 +1455,10 @@ export class Agent extends DurableObject<Env> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        const tools = await control.connectorCatalog();
-        const connectors = await control.connectorList();
+        const [tools, connectors] = await Promise.all([
+          control.connectorCatalog(),
+          control.connectorList(),
+        ]);
         return [agentCatalog(tools, connectors), connectors];
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -4992,12 +5015,12 @@ export class Agent extends DurableObject<Env> {
   async *#entriesBack(): AsyncGenerator<EntryRecord> {
     let max: EntryId | undefined;
     for (;;) {
-      const { items } = await this.harness
+      const { items, next } = await this.harness
         .session()
         .entries(max === undefined ? {} : { maxEntryId: max }, TIMELINE_PAGE);
       yield* items;
       const oldest = items.at(-1);
-      if (oldest === undefined) {
+      if (oldest === undefined || next === undefined) {
         return;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
@@ -5009,7 +5032,7 @@ export class Agent extends DurableObject<Env> {
   async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     let last = after;
     for (;;) {
-      const { items } = await this.harness.session().entries(
+      const { items, next } = await this.harness.session().entries(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
         { minEntryId: (last + 1) as EntryId, order: "ascending" },
         TIMELINE_PAGE,
@@ -5019,17 +5042,18 @@ export class Agent extends DurableObject<Env> {
         return;
       }
       yield items;
+      if (next === undefined) {
+        return;
+      }
       last = Number(newest.id);
     }
   }
 
   async usage(): Promise<AgentUsage> {
     const { models } = await (await this.harness.pi()).usage(BACKGROUND_CONTEXT);
-    const requests = new Map<string, number>();
-    const tools = new Map<string, AgentUsage["tools"][number]>();
-    for await (const entries of this.#history()) {
-      countHistory(entries, requests, tools);
-    }
+    const { requests, tools } = await historyCounts(this.ctx.storage.kv, (after) =>
+      this.#history(after),
+    );
     const usage: AgentUsage = {
       models: Object.entries(usageByModel(models)).map(([model, used]) => ({
         model,
@@ -5083,7 +5107,11 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** What was last asked of this agent, however long ago, and what came of it. */
-  async sinceAsked(): Promise<SinceAsked> {
+  sinceAsked(): Promise<SinceAsked> {
+    return this.#sinceAsked.get();
+  }
+
+  readonly #sinceAsked = new EntryView(async () => {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     const entries = this.#entriesBack();
     const newestFirst = async function* () {
@@ -5091,16 +5119,16 @@ export class Agent extends DurableObject<Env> {
         yield* toTimelineEntries([entry]);
       }
     };
-    return await sinceAsked(newestFirst(), record?.parentId !== undefined);
-  }
+    return sinceAsked(newestFirst(), record?.parentId !== undefined);
+  });
 
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
-  async timelineStream(): Promise<ReadableStream<Uint8Array>> {
+  async timelineStream(argumentDeltas = false): Promise<ReadableStream<Uint8Array>> {
     const watch = await this.harness.session().watch();
     const { readable, writable } = new IdentityTransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
-    const feed = new TimelineFeed();
+    const feed = new TimelineFeed(argumentDeltas);
     let sent = Promise.resolve();
     /** Keeps the order of events, some of which wait for the times of their calls. */
     const send = (event: TimelineEvent): Promise<void> => {
@@ -5297,14 +5325,14 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The answer to the last message, and when the conversation last grew. */
-  async #lastSaid() {
+  readonly #lastSaid = new EntryView(async () => {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     return lastSaid(items);
-  }
+  });
 
   /** What it last told its owner, for what answers their questions about their threads. */
   async lastAnswer(): Promise<string | undefined> {
-    return (await this.#lastSaid()).answer?.text;
+    return (await this.#lastSaid.get()).answer?.text;
   }
 
   /** Keeps which inputs' answers reached the Slack thread that asked. */
@@ -5337,11 +5365,14 @@ export class Agent extends DurableObject<Env> {
         continue;
       }
       const task = await pi.getTask(taskId, BACKGROUND_CONTEXT);
-      const call = await this.#toolCall(callId);
-      if (task?.startedAt !== undefined && call !== undefined) {
+      if (task?.startedAt === undefined || !hasAssistantEntry(task.input)) {
+        continue;
+      }
+      const call = await this.#watchedCall(task.input.assistant, callId);
+      if (call !== undefined) {
         const outputSize = droppedBytes + output.length;
         const { startedAt } = task;
-        running.push({ id: taskId, call: callText(call), startedAt, output, outputSize });
+        running.push({ id: taskId, call, startedAt, output, outputSize });
       }
     }
     const written = live.generation?.message?.content ?? [];
@@ -5689,18 +5720,7 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** A call of the current round. */
-  async #toolCall(callId: string): Promise<ToolCall | undefined> {
-    for await (const { model } of this.#entriesBack()) {
-      const message = model?.find(({ role }) => role === "assistant");
-      if (message?.role === "assistant") {
-        return message.content.find(
-          (part): part is ToolCall => part.type === "toolCall" && part.id === callId,
-        );
-      }
-    }
-    return undefined;
-  }
+  readonly #watchedCall = watchedCalls((entry) => this.#entry(entry));
 
   /**
    * Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. The Antigravity CLI is no
@@ -5749,7 +5769,7 @@ export class Agent extends DurableObject<Env> {
   /** What a second reader, the agent's own model, sends it back with over the answer it just gave, once for each time it was woken. */
   async #checkAnswer(signal: AbortSignal): Promise<string | undefined> {
     const { kv } = this.ctx.storage;
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (answer === undefined || asked === undefined || record === undefined) {
@@ -5801,7 +5821,7 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined) {
       return;
     }
-    const { answer } = await this.#lastSaid();
+    const { answer } = await this.#lastSaid.get();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
     if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
@@ -5903,7 +5923,7 @@ export class Agent extends DurableObject<Env> {
     end: "answered" | "failed" | "aborted",
   ): Promise<number | undefined> {
     const { kv } = this.ctx.storage;
-    const { through } = await this.#lastSaid();
+    const { through } = await this.#lastSaid.get();
     const asked = kv.get<Asked>("asked");
     if (asked === undefined) {
       return undefined;
@@ -5944,7 +5964,7 @@ export class Agent extends DurableObject<Env> {
     if (outcome.tellAt > Date.now()) {
       return outcome.tellAt - Date.now();
     }
-    const { answer, settledBy } = await this.#lastSaid();
+    const { answer, settledBy } = await this.#lastSaid.get();
     const inThread = await this.#repliedInSlack({
       failed: failure?.inputs ?? [],
       ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
@@ -5994,7 +6014,6 @@ export class Agent extends DurableObject<Env> {
   /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
-    const { models } = await pi.usage(BACKGROUND_CONTEXT);
     const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
     const busy = live?.run !== undefined;
     const ending = busy ? undefined : live?.runFailure;
@@ -6005,14 +6024,17 @@ export class Agent extends DurableObject<Env> {
       failure,
       aborted: ending?.reason === "aborted",
       retry: live?.generation?.retry,
-      models,
+      pi,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, retry, models } = await this.#state();
+    const { busy, stopped, failure, retry, pi } = await this.#state();
+    const [{ models }, said] = await Promise.all([
+      pi.usage(BACKGROUND_CONTEXT),
+      this.#lastSaid.get(),
+    ]);
     const usage = sumUsage(models);
-    const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
     const outcome = kv.get<Outcome>("outcome");
     const asked = kv.get<Asked>("asked");
@@ -6077,7 +6099,6 @@ export class Agent extends DurableObject<Env> {
     if (waiting === undefined || waiting.length === 0) {
       return;
     }
-    const pi = await this.harness.pi();
     const closed: Array<string> = [];
     for (const id of waiting) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
@@ -6150,13 +6171,7 @@ export class Agent extends DurableObject<Env> {
       );
     let needsRetry = await this.#flushReplies(
       {
-        outstanding: () =>
-          sql
-            .exec<PendingReplyRow>(
-              `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
-         FROM pending_replies WHERE delivered_at IS NULL ORDER BY rowid`,
-            )
-            .toArray(),
+        outstanding: () => sql.exec<PendingReplyRow>(OUTSTANDING).toArray(),
         wait: async (operationId) => {
           const result = await this.harness.wait(answeredBy(operationId), {
             signal: AbortSignal.timeout(5000),

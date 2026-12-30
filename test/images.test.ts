@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { scheduler } from "node:timers/promises";
 import { join } from "node:path";
-import { createModels } from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage,
@@ -194,6 +194,30 @@ describe("expandBody", () => {
 });
 
 describe("providerWithImages", () => {
+  it("leaves text-only turns with the original messages, fetch and payload hooks, even on Astra", () => {
+    const codex = modelProviders().find((p) => p.id === "openai-codex");
+    const model = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
+    if (!codex || !model) {
+      throw new Error("missing model");
+    }
+    const streamSimple = vi.fn<typeof codex.streamSimple>();
+    const provider = providerWithImages({ ...codex, streamSimple }, new MapStore());
+    const context = normalizeContext({
+      messages: Array.from({ length: 500 }, (_, i) => ({
+        role: "toolResult" as const,
+        timestamp: i,
+        toolCallId: String(i),
+        toolName: "read",
+        isError: false,
+        content: [{ type: "text" as const, text: "text".repeat(250) }],
+      })),
+    });
+    const options = { fetch: vi.fn<typeof fetch>() };
+    provider.streamSimple(model, context, options);
+    expect(streamSimple.mock.calls[0]?.[1]).toBe(context);
+    expect(streamSimple.mock.calls[0]?.[2]).toBe(options);
+  });
+
   const opencode = opencodeGoProvider();
   const apis = [...new Set(opencode.getModels().map((model) => model.api))];
 

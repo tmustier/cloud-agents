@@ -2,6 +2,12 @@ import { NO_REPLY } from "./outcome";
 import { deriveChildResultOperationId, formatChildResultMessage, childAnswer } from "./protocol";
 import type { ChildResultPayload } from "./protocol";
 
+export const INDEX_OUTSTANDING = `CREATE INDEX IF NOT EXISTS outstanding_replies
+  ON pending_replies(delivered_at) WHERE delivered_at IS NULL`;
+
+export const OUTSTANDING = `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
+  FROM pending_replies WHERE delivered_at IS NULL ORDER BY rowid`;
+
 export type PendingReplyRow = {
   operation_id: string;
   parent_id: string | null;
