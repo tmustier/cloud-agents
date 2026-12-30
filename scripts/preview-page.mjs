@@ -15,6 +15,8 @@ import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
 import { partOf } from "../src/downloads.ts";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { ListChanges } from "../src/list-changes.ts";
 import { livePage } from "../src/live-page.ts";
 import { MAP_VIEW_TYPE } from "../src/map-view.ts";
@@ -3125,7 +3127,12 @@ async function answer(method, path, body, query) {
     return usageReport(Number(query.get("days")));
   }
   if (kind === "search") {
-    return search(query.get("q") ?? "");
+    const text = query.get("q") ?? "";
+    const tasks = query.get("tasks");
+    const found = tasks === "only" ? [] : search(text);
+    return tasks === null
+      ? found
+      : { found, ids: matching(agents.map(withEnd), text).map(({ id }) => id) };
   }
   if (kind === "repositories") {
     return [APP, SITE, ...OTHER_REPOS].map((repo) => ({ repo, private: false }));
@@ -3184,7 +3191,10 @@ async function answer(method, path, body, query) {
   }
   if (kind === "list") {
     goOn();
-    return listSince(query.get("since"));
+    const list = listSince(query.get("since"));
+    return query.get("tasks") === "preview"
+      ? { ...list, agents: list.agents.map(compactTask) }
+      : list;
   }
   if (kind === "approvals") {
     if (method === "POST" && body.reason?.includes("fail")) {

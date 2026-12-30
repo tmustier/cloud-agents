@@ -1,15 +1,12 @@
 import { reveal } from "./covered.ts";
 import { useMinute } from "./minute.ts";
 import { SearchDialog } from "@earendil-works/elanor-react";
-import { problemOf } from "./problem.ts";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { matching } from "../clients/pi-roam/agent-groups.ts";
+import { useMatching } from "./matching.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
-import { api } from "./api.ts";
 import { go, MODELS_PATH, newIn, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
@@ -28,8 +25,6 @@ import type { Command } from "./suggestions.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — agents offered before anything is typed.
 const RECENT = 5;
-// agent-default (not a user rule): 2026-12-26 — how long typing rests before what was said is searched.
-const REST_MS = 150;
 
 const palette = SearchDialog.createHandle();
 
@@ -278,7 +273,7 @@ function Results({
   query: string;
 }) {
   const offers = useOffers();
-  const { found, problem, isSearching } = useSaid(query);
+  const { matches, pending: isSearching, problem, found } = useMatching(agents, query, true);
   const words = query.toLowerCase().split(/\s+/);
   const narrow = useNarrow();
   const each = useMemo(() => newInEach(agents), [agents]);
@@ -299,8 +294,8 @@ function Results({
             .filter((agent) => agent.archivedAt === undefined && agent.id !== selected)
             .toSorted((a, b) => b.updatedAt - a.updatedAt)
             .slice(0, RECENT)
-        : matching(agents, query),
-    [agents, selected, query],
+        : matches,
+    [agents, selected, query, matches],
   );
   const known = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
   const said = useMemo(
@@ -463,36 +458,3 @@ function ActionResult({ action }: { action: Command }) {
 
 /** What was said without Markdown's signs for bold and code, which an excerpt doesn't draw. */
 const withoutMarks = (piece: string): string => piece.replaceAll(/\*\*|`/g, "");
-
-const NOTHING: Array<Found> = [];
-
-/** What was said that has every word of `query`; the last answer stays while the next one is found. */
-function useSaid(query: string) {
-  const [answer, setAnswer] = useState<{ query: string; found: Array<Found>; problem?: string }>({
-    query: "",
-    found: NOTHING,
-  });
-  useEffect(() => {
-    if (query === "") {
-      return undefined;
-    }
-    const request = new AbortController();
-    const settle = (found: Array<Found>, problem?: string) => {
-      if (!request.signal.aborted) {
-        setAnswer(problem === undefined ? { query, found } : { query, found, problem });
-      }
-    };
-    const rest = setTimeout(() => {
-      api
-        .search(query, request.signal)
-        .then(settle, (error: unknown) => settle(NOTHING, problemOf(error).text));
-    }, REST_MS);
-    return () => {
-      request.abort();
-      clearTimeout(rest);
-    };
-  }, [query]);
-  return query === ""
-    ? { found: NOTHING, problem: undefined, isSearching: false }
-    : { found: answer.found, problem: answer.problem, isSearching: answer.query !== query };
-}

@@ -61,6 +61,10 @@ async function page(boot?: typeof fresh & { workspace?: { me: { owner: string } 
   return {
     ...kept,
     screen,
+    show: () => {
+      doc.visibilityState = "visible";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    },
     hide: () => {
       doc.visibilityState = "hidden";
       doc.dispatchEvent(new Event("visibilitychange"));
@@ -84,7 +88,7 @@ it("saves one snapshot with its cursor when hidden, not once per poll, then drop
   tab.hide();
   tab.screen.dispatchEvent(new Event("pagehide"));
   expect(storage.setItem.mock.calls.map(([key]) => key)).toEqual([
-    "kept/list/1",
+    "kept/list/2",
     "kept/list-saved-at",
   ]);
   const reopened = await page();
@@ -225,6 +229,91 @@ it("invalidates in-memory rows and pending reads without clearing the new tab's 
     expect(a.storedList()).toBeUndefined();
     expect((await page()).storedList()?.cursor).toBe("bob");
   }
+});
+
+it("keeps the good rows while repairing a damaged device or bootstrap list without a cursor", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  tab.hide();
+  const session = JSON.parse(device.get("kept/list-session") ?? "null");
+  device.set(
+    "kept/list/2",
+    JSON.stringify({
+      session: session.id,
+      list: { ...fresh, agents: [first, null, { name: "private" }], approvals: [null] },
+    }),
+  );
+  const reopened = await page();
+  expect(reopened.storedList()).toEqual({ agents: [first], approvals: [], cursor: undefined });
+  expect(reopened.takeListMiss()).toEqual({ why: "invalid rows", skipped: 3 });
+  expect(reopened.takeListMiss()).toBeUndefined();
+  const damaged = await page({ ...fresh, agents: [first, { ...other, createdAt: Number.NaN }] });
+  expect(damaged.storedList()?.agents).toEqual([first]);
+  expect(damaged.storedList()?.cursor).toBeUndefined();
+  expect(damaged.wasBootedFresh()).toBe(false);
+});
+
+it("makes room for the list only on quota, oldest chat first, never a draft or queued message", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  device.set("kept/chats/1", JSON.stringify(["older", "newer"]));
+  device.set("kept/chat/older", "old");
+  device.set("kept/chat/newer", "new");
+  device.set("draft/me", "draft");
+  device.set("unsent/me", "waiting");
+  storage.setItem.withImplementation((key, value) => {
+    if (key === "kept/list/2" && device.has("kept/chat/older")) {
+      throw new DOMException("", "QuotaExceededError");
+    }
+    device.set(key, value);
+  }, tab.hide);
+  expect(device.has("kept/chat/older")).toBe(false);
+  expect(device.get("kept/chats/1")).toBe('["newer"]');
+  expect(device.get("kept/chat/newer")).toBe("new");
+  expect(device.get("draft/me")).toBe("draft");
+  expect(device.get("unsent/me")).toBe("waiting");
+  expect((await page()).storedList()).toEqual(fresh);
+});
+
+it("retries a quota-blocked migration without the previous list taking space twice", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const session = JSON.parse(device.get("kept/list-session") ?? "null");
+  device.set("kept/list/1", JSON.stringify({ session: session.id, list: fresh }));
+  device.set("kept/chat/a", "keep");
+  device.set("kept/chats/1", '["a"]');
+  const reopened = await page();
+  expect(reopened.storedList()).toEqual(fresh);
+  storage.setItem.withImplementation((key, value) => {
+    if (key === "kept/list/2" && device.has("kept/list/1")) {
+      throw new DOMException("", "QuotaExceededError");
+    }
+    device.set(key, value);
+  }, reopened.hide);
+  expect(device.has("kept/list/1")).toBe(false);
+  expect(device.get("kept/chat/a")).toBe("keep");
+  expect((await page()).storedList()).toEqual(fresh);
+});
+
+it("reports only counts and category for a failed save and tries again on the next departure", async () => {
+  const tab = await page();
+  expect(tab.storedList()).toBeUndefined();
+  expect(tab.takeListMiss()).toEqual({ why: "absent" });
+  tab.noteSignedIn("alice");
+  const { hearNotes } = await import("../web/note.ts");
+  const event = vi.fn();
+  hearNotes(event);
+  tab.storeList(fresh);
+  storage.setItem.mockImplementationOnce(() => {
+    throw new DOMException("private", "SecurityError");
+  });
+  tab.hide();
+  expect(event.mock.calls).toEqual([
+    ["list save failed", { why: "storage", rows: 2, chars: expect.any(Number) }],
+  ]);
+  tab.show();
+  tab.screen.dispatchEvent(new Event("pagehide"));
+  expect((await page()).storedList()).toEqual(fresh);
 });
 
 it("resumes from the complete committed tail, not from a trimmed phone copy or an old warmed request", async () => {
@@ -418,4 +507,45 @@ it("does not re-fetch a working agent among the likeliest six at each tool step"
     snapshot.mockRestore();
     forgetAll();
   }
+});
+
+it("shortens older workers' long tasks on disk while retaining the matching cursor", async () => {
+  const full = { ...fresh, agents: [{ ...first, task: "a".repeat(1000) }] };
+  const tab = await page(full);
+  expect(tab.storedList()).toEqual(full);
+  tab.hide();
+  const saved = (await page()).storedList();
+  expect(saved?.cursor).toBe("fresh");
+  expect(saved?.agents[0]).toMatchObject({
+    task: "a".repeat(300),
+    taskVersion: expect.any(Number),
+  });
+});
+
+it("binds an old list immediately on an offline first opening", async () => {
+  vi.stubGlobal("navigator", { onLine: false });
+  device.set("kept/signed-in-at", String(Date.now()));
+  device.set("kept/agents/2", JSON.stringify([first]));
+  const tab = await page();
+  expect(tab.storedList()?.agents).toEqual([first]);
+  expect((await page()).storedList()?.agents).toEqual([first]);
+});
+
+it("leaves the prior list and chats in place if a growing list cannot fit even alone", async () => {
+  const tab = await page(fresh);
+  tab.storedList();
+  const session = JSON.parse(device.get("kept/list-session") ?? "null");
+  const old = JSON.stringify({ session: session.id, list: fresh });
+  device.set("kept/list/1", old);
+  device.set("kept/chat/a", "saved");
+  device.set("kept/chats/1", '["a"]');
+  storage.setItem.withImplementation((key, value) => {
+    if (key === "kept/list/2") {
+      throw new DOMException("", "QuotaExceededError");
+    }
+    device.set(key, value);
+  }, tab.hide);
+  expect(device.get("kept/list/1")).toBe(old);
+  expect(device.get("kept/chat/a")).toBe("saved");
+  expect(device.get("kept/chats/1")).toBe('["a"]');
 });

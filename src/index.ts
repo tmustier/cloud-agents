@@ -92,6 +92,8 @@ import { isCostSource } from "./cost-sources";
 import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { compactTask } from "../clients/pi-roam/task-preview.ts";
+import { matching } from "../clients/pi-roam/agent-groups.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
@@ -417,6 +419,21 @@ function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
   }));
 }
 
+async function matchingOwn(
+  control: ReturnType<typeof controlForOwner>,
+  owner: string,
+  query: string,
+) {
+  try {
+    return await control.matchingAgents(owner, query);
+  } catch (error) {
+    if (!missingMethod(error, "matchingAgents")) {
+      throw error;
+    }
+    return matching(await control.listAgents(owner, true), query).map(({ id }) => id);
+  }
+}
+
 async function sharedWith(
   owner: string,
   sharers: ReadonlyArray<string>,
@@ -473,11 +490,11 @@ async function bootFor(
   const { owner, role } = principal;
   const load = async (): Promise<string> => {
     const [boot, info] = await Promise.all([
-      controlForOwner(owner, env.OWNER).pageBoot(owner),
+      controlForOwner(owner, env.OWNER).pageBoot(owner, true),
       getDirectory().pageInfo(owner),
     ]);
     const shared = await sharedWith(owner, info.sharers, env.OWNER);
-    const agents = [...boot.agents, ...shared.agents];
+    const agents = [...boot.agents, ...shared.agents.map(compactTask)];
     const snapshot =
       chatId !== undefined && agents.some((agent) => agent.id === chatId)
         ? await exports.Agent.getByName(chatId)
@@ -1119,9 +1136,10 @@ async function answerApi(
       }
     }
     if (parts[0] === "list" && request.method === "GET" && parts.length === 1) {
+      const compact = url.searchParams.get("tasks") === "preview";
       const [from, ...others] = url.searchParams.get("since")?.split(",") ?? [];
       const [own, sharers] = await Promise.all([
-        control.pageList(owner, true, from),
+        control.pageList(owner, true, from, compact),
         directory.sharers(owner),
       ]);
       const shared = await sharedWith(owner, sharers, env.OWNER, own.delta ? others : undefined);
@@ -1130,7 +1148,7 @@ async function answerApi(
         ...(own.cursor !== undefined && { cursor: [own.cursor, ...shared.cursors].join(",") }),
         ...(own.delta && { delta: true, ...(shared.replace && { replaceShared: true }) }),
         ...(shared.removed.length > 0 && { removed: shared.removed }),
-        agents: [...own.agents, ...shared.agents],
+        agents: [...own.agents, ...(compact ? shared.agents.map(compactTask) : shared.agents)],
         ...(!own.sameApprovals && { approvals: formatApprovals(own.approvals) }),
       });
     }
@@ -1223,11 +1241,19 @@ async function answerApi(
       return json({ ok: true });
     }
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
-      return json(
-        await exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(
-          url.searchParams.get("q") ?? "",
-        ),
-      );
+      const query = url.searchParams.get("q") ?? "";
+      const tasks = url.searchParams.get("tasks");
+      const said = () => exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(query);
+      if (tasks !== "only" && tasks !== "include") {
+        return json(await said());
+      }
+      const [ids, sharers, found] = await Promise.all([
+        matchingOwn(control, owner, query),
+        directory.sharers(owner),
+        tasks === "only" ? [] : said(),
+      ]);
+      const shared = await sharedWith(owner, sharers, env.OWNER);
+      return json({ found, ids: [...ids, ...matching(shared.agents, query).map(({ id }) => id)] });
     }
     if (
       parts[0] === "sessions" &&

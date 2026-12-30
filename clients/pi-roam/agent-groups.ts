@@ -124,7 +124,7 @@ export function isAwaiting(node: AgentNode): boolean {
 
 const searched = new WeakMap<AgentRow, string>();
 
-function textOf(agent: AgentRow): string {
+export function searchText(agent: AgentRow): string {
 	const known = searched.get(agent);
 	if (known !== undefined) return known;
 	const text =
@@ -138,7 +138,7 @@ export function matching(agents: readonly AgentRow[], search: string): AgentRow[
 	const words = search.toLowerCase().split(/\s+/);
 	return agents
 		.filter((agent) => {
-			const text = textOf(agent);
+			const text = searchText(agent);
 			return words.every((word) => text.includes(word));
 		})
 		.toSorted((a, b) => b.updatedAt - a.updatedAt);
