@@ -34,6 +34,7 @@ import {
   storedBlock,
   expandBody,
   fitImages,
+  KEPT_IMAGES,
   imageBytes,
   imagesExtension,
   providerWithImages,
@@ -154,6 +155,17 @@ describe("fitImages", () => {
     const small = Array.from({ length: 101 }, () => 1);
     expect(fitImages([small.slice(1)], LIMITS).leftOut).toBe(0);
     expect(fitImages([small], LIMITS).leftOut).toBe(51);
+  });
+
+  it("keeps as many for GPT as for Claude, as each time images go its prompt cache is lost", () => {
+    const gpt = requestLimits({
+      provider: "openai-codex",
+      id: "gpt-6-luna",
+      contextWindow: 272_000,
+    });
+    expect(gpt).toEqual(KEPT_IMAGES);
+    expect(fitImages([images(90), []], gpt).leftOut).toBe(0);
+    expect(fitImages([images(91), []], gpt).leftOut).toBe(46);
   });
 
   it("leaves out the same images while more arrive, until the limit is passed again", () => {

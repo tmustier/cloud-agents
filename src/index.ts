@@ -95,6 +95,7 @@ import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
+import { MOST_UPLOADED, tooLargeToSend } from "./upload-limit";
 import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 import type { ApprovalRecord } from "./approvals";
@@ -2240,8 +2241,6 @@ async function answerApi(
 
 // agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
 const MAX_QUERY_CHARS = 20_000;
-// agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
-const MAX_UPLOAD_BYTES = 25_000_000;
 
 /** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
 async function uploadFile(
@@ -2255,22 +2254,24 @@ async function uploadFile(
   if (name === "") {
     return json({ error: "name is required" }, 400);
   }
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  const length = request.headers.get("content-length");
+  const size = Number(length);
+  if (length === null || !Number.isSafeInteger(size)) {
+    return json({ error: "content-length is required" }, 411);
   }
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-    return json({ error: `${name} is larger than 25 MB` }, 413);
+  if (size > MOST_UPLOADED) {
+    return json({ error: tooLargeToSend(name) }, 413);
   }
   const id = crypto.randomUUID();
   const file = {
     id,
     name,
     contentType: request.headers.get("content-type") ?? "application/octet-stream",
-    size: bytes.byteLength,
+    size,
   };
   const r2Key = `files/${owner}/${id}`;
-  await env.FILES.put(r2Key, bytes, {
+  const body = request.body?.pipeThrough(new FixedLengthStream(size)) ?? new Uint8Array();
+  await env.FILES.put(r2Key, body, {
     httpMetadata: { contentType: file.contentType },
     customMetadata: { owner, name },
   });
