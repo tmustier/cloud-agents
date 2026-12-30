@@ -40,6 +40,12 @@ export function Questions(props: OpenQuestions) {
   const asks = agent.asks ?? [];
   const own = agent.access === undefined ? asks : [];
   const choices = asks.filter((ask) => !asksSecret(ask) && !asksSignIn(ask) && !asksToFill(ask));
+  const { answers, presses, undo } = useHeld();
+  const group = choices.map(({ id }) => id).join(" ");
+  const current = presses.get(group)?.answers;
+  const pending = new Set(
+    answers.flatMap((one) => (one.agentId === agent.id && one !== current ? one.ids : [])),
+  );
   return (
     <>
       {own.filter(asksSecret).map((ask) => (
@@ -51,7 +57,24 @@ export function Questions(props: OpenQuestions) {
       {own.filter(asksToFill).map((ask) => (
         <FillCard key={ask.id} agent={agent} ask={ask} onAnswered={onAnswered} leaves={leaves} />
       ))}
-      <Choices {...props} agent={{ ...agent, asks: choices }} />
+      {!leaves &&
+        agent.access === undefined &&
+        [...presses].map(([key, press]) => {
+          const batch = press.answers;
+          if (batch === undefined || batch.agentId !== agent.id || batch === current) {
+            return null;
+          }
+          const stillOpen = choices.filter(({ id }) => batch.ids.includes(id));
+          return stillOpen.length === 0 ? null : (
+            <HeldPress
+              key={key}
+              press={press}
+              about={asksLine(stillOpen)}
+              onUndo={() => undo(key)}
+            />
+          );
+        })}
+      <Choices {...props} agent={{ ...agent, asks: choices }} pending={pending} />
     </>
   );
 }
@@ -61,7 +84,14 @@ export function Questions(props: OpenQuestions) {
  * press; of several, whichever are answered go together, and the others stay open. Those with something to look at are
  * asked one after another, and one that was skipped is closed.
  */
-function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }: OpenQuestions) {
+function Choices({
+  agent,
+  onAnswered,
+  leaves = false,
+  sent: lastSent,
+  onWords,
+  pending,
+}: OpenQuestions & { pending: ReadonlySet<string> }) {
   const { replies, change } = useReplies(
     agent.id,
     (agent.asks ?? []).map(({ id }) => id),
@@ -72,7 +102,7 @@ function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }:
   const section = useRef<HTMLElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
-  const open = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
+  const open = (agent.asks ?? []).filter(({ id }) => !pending.has(id));
   const [lone] = open;
   const isGuess =
     open.length === 1 && lone !== undefined && !hasShown(lone) && lastSent !== undefined;
@@ -327,7 +357,7 @@ function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }:
         >
           {now !== undefined && (
             <Paged
-              key={now.id}
+              key={`${key}/${now.id}`}
               ask={now}
               note={isGuess ? lastSent?.note : undefined}
               at={at}
@@ -353,7 +383,7 @@ function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }:
           )}
           {(isPaged ? [] : asks).map((ask) => (
             <Question
-              key={ask.id}
+              key={`${ask.id}/${asks.length === 1}`}
               ask={ask}
               isOnly={asks.length === 1}
               reply={picked.get(ask.id)}
@@ -365,7 +395,7 @@ function Choices({ agent, onAnswered, leaves = false, sent: lastSent, onWords }:
           ))}
           {!isPaged && <Notice problem={problems.get(key)} />}
           {!isPaged && (
-            <div className="buttons">
+            <div key={key} className="buttons">
               {asks.length > 1 && (
                 <Button ref={ticks} disabled={ready === 0} onClick={() => answer(picked)}>
                   {ready === 0

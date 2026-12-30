@@ -18,6 +18,8 @@ import { api } from "../../web/api.ts";
 import { HeldPresses, useHeld } from "../../web/held.tsx";
 import { useBringBack, useWithoutAway } from "../../web/away.ts";
 import { useEndings } from "../../web/endings.ts";
+import { NextSteps } from "../../web/next-steps.tsx";
+import { Questions } from "../../web/questions.tsx";
 
 const act = (work: () => void | Promise<void>) => reactAct<void>(work);
 
@@ -287,5 +289,162 @@ it("undoing a held list change after new rows arrive shows exactly those rows an
         }
       },
     ),
+  );
+});
+
+const press = (button: HTMLButtonElement) =>
+  act(async () => {
+    button.click();
+    await Promise.resolve();
+  });
+
+it("does not carry a finger or a retry key to the same suggestion on a new entry", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.constantFrom("Yes", "No", "Yes, later", "Archive"),
+      fc.boolean(),
+      fc.nat(1000),
+      async (text, fails, entry) => {
+        const box = document.createElement("div");
+        const root = createRoot(box);
+        const calls: Array<{ about: number; key?: string }> = [];
+        const draw = (about: number, catchingUp = false) =>
+          act(() =>
+            root.render(
+              createElement(NextSteps, {
+                about,
+                ready: true,
+                reserved: false,
+                busy: false,
+                catchingUp,
+                replies: text === "Archive" ? [] : [text],
+                onArchive:
+                  text === "Archive"
+                    ? async () => {
+                        calls.push({ about });
+                      }
+                    : undefined,
+                onEdit: () => {
+                  calls.push({ about });
+                },
+                send: async (reply, key) => {
+                  calls.push({ about, key });
+                  if (reply !== text || (fails && calls.length === 1)) {
+                    throw new Error("Try again");
+                  }
+                },
+              }),
+            ),
+          );
+        const button = () => {
+          const found = box.querySelector<HTMLButtonElement>("button.step");
+          if (!found) {
+            throw new Error("No step");
+          }
+          return found;
+        };
+        try {
+          await draw(entry, true);
+          expect(button().closest("[inert]")).not.toBeNull();
+          await draw(entry);
+          const down = button();
+          await draw(entry + 1);
+          await press(down);
+          expect(calls).toEqual([]);
+          await press(button());
+          const direct = text === "Yes" || text === "No";
+          expect(calls[0]?.about).toBe(entry + 1);
+          expect(calls[0]?.key !== undefined).toBe(direct);
+          if (direct && fails) {
+            await press(button());
+            expect(calls[1]).toEqual(calls[0]);
+          }
+          if (direct) {
+            expect(box.querySelector("button.step:not(:disabled)")).toBeNull();
+          }
+          await draw(entry + 2);
+          await press(button());
+          expect(calls.at(-1)?.about).toBe(entry + 2);
+          if (direct) {
+            expect(calls.at(-1)?.key).not.toBe(calls[0]?.key);
+          }
+        } finally {
+          await act(() => root.unmount());
+        }
+      },
+    ),
+  );
+});
+
+it("a changed group keeps the undo but not the skip button of the group it replaces", async () => {
+  const skip = vi.spyOn(api, "skip").mockResolvedValue();
+  await fc.assert(
+    fc.asyncProperty(fc.boolean(), fc.boolean(), fc.nat(2), async (wasHeld, sent, count) => {
+      const box = document.createElement("div");
+      const root = createRoot(box);
+      const asks = Array.from({ length: count + 1 }, (_, i) => ({
+        id: `q${i}`,
+        question: `Keep ${i}?`,
+        options: [{ label: "Yes" }, { label: "No" }],
+      }));
+      const extra = { id: "next", question: "Next?", options: [] };
+      const draw = (more: boolean) =>
+        act(() =>
+          root.render(
+            createElement(
+              HeldPresses,
+              null,
+              createElement(Questions, {
+                agent: { ...agent("a"), asks: more ? [...asks, extra] : asks },
+                onAnswered: refresh,
+              }),
+            ),
+          ),
+        );
+      const button = () => {
+        const found = box.querySelector<HTMLButtonElement>("button.skip");
+        if (!found) {
+          throw new Error("No skip");
+        }
+        return found;
+      };
+      skip.mockClear();
+      try {
+        await draw(false);
+        const down = button();
+        if (wasHeld) {
+          await act(() => down.click());
+        }
+        if (wasHeld && sent) {
+          await act(async () => {
+            hide();
+            await Promise.resolve();
+          });
+        }
+        await draw(true);
+        if (!wasHeld) {
+          await act(() => down.click());
+        }
+        if (wasHeld && !sent) {
+          expect(box.textContent).toContain("Undo");
+        }
+        if (!wasHeld) {
+          expect(box.textContent).not.toContain("Undo");
+        }
+        if (wasHeld && sent) {
+          await act(() => button().click());
+        }
+        await act(async () => {
+          hide();
+          await Promise.resolve();
+        });
+        const ids = skip.mock.calls.flatMap(([, ids]) => ids);
+        expect(ids).toEqual(
+          wasHeld ? [...asks.map(({ id }) => id), ...(sent ? [extra.id] : [])] : [],
+        );
+      } finally {
+        await act(() => root.unmount());
+      }
+    }),
   );
 });
