@@ -44,6 +44,7 @@ export class SkyMotion {
   readonly #onBump: () => void;
   readonly #over = new AbortController();
   #flyers: Array<Flyer> = [];
+  #origin: Point = { x: 0, y: 0 };
   #size: Point = { x: 0, y: 0 };
   #bigAt: Big | undefined;
   #bumpedAt = 0;
@@ -69,6 +70,30 @@ export class SkyMotion {
   stop(): void {
     this.#over.abort();
     this.#rest();
+  }
+
+  /** Scatters the clouds outward from `origin` (in viewport pixels), stronger for larger `power` (0–1). */
+  gust(origin: Point, power: number): void {
+    this.#measure();
+    if (this.#flyers.length === 0) {
+      return;
+    }
+    const from = { x: origin.x - this.#origin.x, y: origin.y - this.#origin.y };
+    for (const flyer of this.#flyers) {
+      if (this.#isHeld(flyer)) {
+        continue;
+      }
+      const away = {
+        x: flyer.home.x + flyer.at.x - from.x,
+        y: flyer.home.y + flyer.at.y - from.y,
+      };
+      const far = Math.hypot(away.x, away.y) || 1;
+      const reach = Math.min(1, Math.max(0.35, 1 - far / 480));
+      const push = (280 + 560 * power) * reach;
+      flyer.speed.x = within(flyer.speed.x + (away.x / far) * push, FASTEST);
+      flyer.speed.y = within(flyer.speed.y + (away.y / far) * push - 140 * power, FASTEST);
+    }
+    this.#run();
   }
 
   readonly #click = (event: MouseEvent) => {
@@ -147,6 +172,7 @@ export class SkyMotion {
   /** Reads where all are, so that no frame has to. */
   #measure(): void {
     const { left, top, width, height } = this.#sky.getBoundingClientRect();
+    this.#origin = { x: left, y: top };
     this.#size = { x: width, y: height };
     this.#flyers = [...this.#sky.querySelectorAll<HTMLElement>(".flyer")].map((element) => {
       const before = this.#flyers.find((one) => one.element === element);

@@ -3,11 +3,12 @@ import type { ReactNode, RefObject } from "react";
 import { ticks } from "./haptics.ts";
 import { useReducedMotion } from "./hooks.ts";
 
-export type Mood = "open" | "glad" | "asleep";
+export type Mood = "open" | "glad" | "asleep" | "squish";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
+  squish: "M32 43l9 5.5l-9 5.5M68 43l-9 5.5l9 5.5",
 };
 
 const HEART = { cx: 50, cy: 51, r: 21 };
@@ -177,6 +178,7 @@ export function Cloud({ mood, watches }: { mood: Mood; watches?: boolean }) {
         stroke="var(--cloud-eyes)"
         strokeWidth="4.8"
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
     );
   if (watches) {

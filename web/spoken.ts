@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from "react";
 import { api } from "./api.ts";
+import { onForget } from "./kept.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
 import { dictation, record, voiceSamples } from "./record.ts";
@@ -10,16 +12,47 @@ const GAIN = 7;
 const FADES = 0.97;
 
 let left: File | undefined;
-
-/** Keeps a recording that could not be turned into words for the box of the next new agent, which offers to save it. */
-export function leaveRecording(recording: File): void {
-  left = recording;
+let source: string | undefined;
+const recordings = new Set<() => void>();
+function watchRecording(listener: () => void) {
+  recordings.add(listener);
+  return () => recordings.delete(listener);
 }
 
-export const leftRecording = (): File | undefined => left;
+/** Keeps a recording that could not be turned into words for the box of the next new agent, which offers to save it. */
+export function leaveRecording(recording: File | undefined, from?: string): void {
+  left = recording;
+  source = from;
+  for (const listener of recordings) {
+    listener();
+  }
+}
+
+export const useLeftRecording = (takesLeft: boolean, box: string): File | undefined =>
+  useSyncExternalStore(watchRecording, () => (takesLeft || box === source ? left : undefined));
 
 export function forgetRecording(): void {
-  left = undefined;
+  leaveRecording(undefined);
+}
+
+onForget(forgetRecording);
+
+/** Keeps a recording cut short by losing its place, without starting another upload. */
+export function keepInterrupted(
+  person: AbortSignal,
+  audio: Blob,
+  report: (message: string) => void,
+  box?: string,
+) {
+  if (!person.aborted && audio.size > 0) {
+    const extension = audio.type.includes("mp4")
+      ? "m4a"
+      : audio.type.includes("ogg")
+        ? "ogg"
+        : "webm";
+    leaveRecording(new File([audio], `voice.${extension}`, { type: audio.type }), box);
+    report("Recording interrupted. You can save what you said in New agent.");
+  }
 }
 
 /** What is said in `samples`; empty when nothing is. */
@@ -41,7 +74,11 @@ export type Hearing = {
 };
 
 /** Records from the microphone until `finish`, and has `preview` called with the words so far. */
-export function hear(signal: AbortSignal, preview: (words: string) => void): Hearing {
+export function hear(
+  signal: AbortSignal,
+  preview: (words: string) => void,
+  stopped: (audio: Blob | undefined) => void,
+): Hearing {
   const ready = Promise.withResolvers<void>();
   const previewing = new AbortController();
   const live = liveDictation(AbortSignal.any([signal, previewing.signal]), api.transcribe, preview);
@@ -73,7 +110,10 @@ export function hear(signal: AbortSignal, preview: (words: string) => void): Hea
     },
     (stream) => void tapInto(stream),
   ).finally(() => previewing.abort());
-  recording.catch(ready.reject);
+  void recording.then(stopped, (error: unknown) => {
+    stopped(undefined);
+    ready.reject(error);
+  });
   return {
     ready: ready.promise,
     level: () => level,

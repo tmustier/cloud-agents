@@ -317,7 +317,7 @@ export function Settings({
                 </div>
               );
             })}
-            {workspace.value !== undefined && <RecordingSettings workspace={workspace.value} />}
+            {workspace.value !== undefined && <RecordingSettings />}
             {person.value !== undefined && (
               <p className="quiet">Signed in as {person.value.displayName}</p>
             )}

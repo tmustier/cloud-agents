@@ -8,6 +8,11 @@ export type ProcessOptions = {
   stderr?: "ignore";
 };
 
+export type RangeSource = {
+  size: number;
+  read: (offset: number, length: number) => Promise<ReadableStream<Uint8Array>>;
+};
+
 export type MachineProcess = {
   readonly stdin: WritableStream<Uint8Array> | null;
   readonly stdout: ReadableStream<Uint8Array> | null;
@@ -49,6 +54,8 @@ export interface SandboxMachine {
   configure(network: MachineNetwork): Promise<void>;
   start(instance: string, snapshotId?: string): Promise<"fresh" | "resumed">;
   exec(argv: Array<string>, options?: ProcessOptions): Promise<MachineProcess>;
+  /** Stages a file at a unique, caller-owned path. All writes settle before returning or throwing. */
+  stageFile?(path: string, source: RangeSource): Promise<void>;
   fetch?(port: number, request: Request): Promise<Response>;
   snapshot?(name: string): Promise<{ id: string; size: number }>;
   monitor?(): Promise<void>;
